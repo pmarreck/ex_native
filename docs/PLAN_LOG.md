@@ -1,0 +1,11 @@
+# PLAN log
+
+Completed PLAN.md items retired by plan-retire, oldest retirement first.
+
+## Retired 2026-11-23
+
+- [x] [M0] Lock and qualify the linux-amd64 Nix toolchain and bootstrap test entry point (done 2026-11-23 13:00 EST, commit 392abcf).
+- [x] [M0] Verify explicit Rust tail transfers, incompatible signatures, and the bounded-stack dispatcher (done 2026-11-23 13:00 EST, commit 392abcf).
+- [x] [M0] Verify Elixir capture of lexical expansion, generated definitions, hygiene, and source metadata (done 2026-11-23 13:00 EST, commit 392abcf).
+- [x] [M0] Build isolated generated application packages and verify dependency exclusions against positive controls and a handwritten size baseline (done 2026-11-23 13:00 EST, commit 392abcf).
+- [x] [M0] Record M0 results and architecture decisions for frontend capture, errors, actor root lifecycle, and regex (done 2026-11-23 13:00 EST, commit 392abcf).

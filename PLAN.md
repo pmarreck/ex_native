@@ -1,15 +1,9 @@
 # PLAN
 
-Evidence and gate status live in [the compatibility matrix](docs/compatibility.md).
-
-## M0
-
-- [ ] Lock and qualify the linux-amd64 Nix toolchain and bootstrap test entry point.
-- [ ] Verify explicit Rust tail transfers, incompatible signatures, and the bounded-stack dispatcher.
-- [ ] Verify Elixir capture of lexical expansion, generated definitions, hygiene, and source metadata.
-- [ ] Build isolated generated application packages and verify dependency exclusions against positive controls and a handwritten size baseline.
-- [ ] Record M0 results and architecture decisions for frontend capture, errors, actor root lifecycle, and regex.
+See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compatibility.md).
 
 ## M1
 
-- [ ] Test and implement the hello-world native slice after the M0 prerequisites pass.
+- [ ] Test and implement the framed frontend exchange and source diagnostics for the hello-world subset.
+- [ ] Normalize literals and direct calls to IR, lower reachable `IO.puts/1`, and build the inspected application through Nix.
+- [ ] Qualify the source-driven hello executable against Elixir, unreachable-code controls, and the M0 baseline.
