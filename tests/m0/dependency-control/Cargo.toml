@@ -1,0 +1,9 @@
+[package]
+name = "exnative-m0-dependency-control"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+ibig = { version = "=0.3.6", default-features = false, features = ["std"] }
+tokio = { version = "=1.48.0", default-features = false, features = ["rt"] }

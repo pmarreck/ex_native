@@ -1,0 +1,15 @@
+# ExNative
+
+ExNative compiles a statically analyzable subset of ordinary Elixir through Rust
+to native executables. Use pinned Elixir as the semantic oracle and use Nix to
+build and verify the compiler and its generated artifacts.
+
+The native target should produce small self-contained tools and include only
+the dependencies reachable from the application entry point. The optional
+actor target should add cooperative actors, selective receive, and
+supervision above Tokio. Both targets should preserve the verified subset of
+Elixir semantics, including bounded-stack tail calls and arbitrary-precision
+integers where used. Deployment should require no BEAM installation.
+
+The [technical specification](docs/ExNative-SPEC.md) defines the supported
+subset, exclusions, milestones, and acceptance evidence.
