@@ -63,7 +63,7 @@ impl Shapes {
             Some(Shape::Tuple(fields)) => {
                 fields.len() <= 12 && fields.iter().all(|ty| self.is_fixed_key(*ty))
             }
-            _ => ty.comparison_rank().is_some(),
+            _ => ty.comparison_rank().is_some() || ty == Type::Bitstring,
         }
     }
 

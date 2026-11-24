@@ -8,6 +8,7 @@ defmodule TypedMaps do
     tuple_keys(List.first(System.argv(), "fresh key"))
     fetch_values()
     insert_values(List.first(System.argv(), "fresh key"))
+    bitstring_keys(List.first(System.argv(), "fresh key"))
   end
 
   defp fetch_values do
@@ -47,6 +48,36 @@ defmodule TypedMaps do
   defp traced(label, value) do
     IO.puts(label)
     value
+  end
+
+  defp bitstring_keys(word) do
+    <<_::1, slice::bitstring-size(10), _::1>> = <<0::1, 217, 1::2, 1::1>>
+    width = if word === "fixed", do: 8, else: 10
+    <<_::1, selected::bitstring-size(^width), _::bitstring>> = <<0::1, 217, 1::2, 1::1>>
+
+    keys = %{
+      <<217>> => "byte",
+      <<217, 1::2>> => "bits",
+      <<217, 1::2, 0::1>> => "longer",
+      {:bits, <<217, 1::2>>} => "tuple"
+    }
+
+    IO.puts(Map.fetch(keys, slice) === {:ok, "bits"})
+    case keys do
+      %{<<217, 1::2>> => "bits", {:bits, ^slice} => "tuple", ^selected => found} -> IO.puts(found)
+      _ -> IO.puts("unexpected")
+    end
+    IO.puts(Map.get(keys, <<217, 1::2, 1::1>>, :missing))
+
+    updated = Map.put(keys, slice, "replaced")
+    IO.puts(map_size(updated) === map_size(keys))
+    IO.puts(Map.get(keys, slice))
+    IO.puts(Map.get(updated, slice))
+
+    case %{<<0>> => :truncated} do
+      %{<<256::8>> => result} -> IO.puts(result)
+      _ -> IO.puts("unexpected key width")
+    end
   end
 
   defp tuple_keys(word) do

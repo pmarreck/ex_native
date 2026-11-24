@@ -609,7 +609,7 @@ defmodule ExNative.Frontend.Exchange do
   end
 
   defp pattern_node(value, id, file, origin)
-       when is_atom(value) or is_integer(value) or is_float(value) or is_binary(value),
+       when is_atom(value) or is_integer(value) or is_float(value) or is_bitstring(value),
        do: %{kind: "literal", value: expression(value, id <> ".literal", file, origin)}
 
   defp pattern_node({:<<>>, _, segments}, id, file, origin) do
@@ -618,8 +618,8 @@ defmodule ExNative.Frontend.Exchange do
 
   defp pattern_node(_value, _id, _file, _origin), do: unsupported("expanded pattern")
 
-  defp tuple_pattern(items, id, file, origin) do
-    %{kind: "tuple", items: Enum.with_index(items, &pattern(&1, "#{id}.#{&2}", file, origin))}
+  defp tuple_pattern(items, id, file, origin, project \\ &pattern/4) do
+    %{kind: "tuple", items: Enum.with_index(items, &project.(&1, "#{id}.#{&2}", file, origin))}
   end
 
   defp field_pattern(fields, id, file, origin) do
@@ -627,12 +627,33 @@ defmodule ExNative.Frontend.Exchange do
       kind: "fields",
       entries: Enum.with_index(fields, fn {key, value}, index ->
         [
-          pattern(key, "#{id}.#{index}.key", file, origin),
+          map_key_pattern(key, "#{id}.#{index}.key", file, origin),
           pattern(value, "#{id}.#{index}.value", file, origin)
         ]
       end)
     }
   end
+
+  defp map_key_pattern({:<<>>, _, _} = key, id, file, fallback) do
+    value = expression(key, id <> ".literal", file, fallback)
+
+    if value.node.kind in ["binary", "bitstring"] do
+      %{span: value.span, node: %{kind: "literal", value: value}}
+    else
+      pattern(key, id, file, fallback)
+    end
+  end
+
+  defp map_key_pattern({:{}, meta, items}, id, file, fallback) do
+    origin = span(file, meta, fallback)
+    %{span: origin, node: tuple_pattern(items, id, file, origin, &map_key_pattern/4)}
+  end
+
+  defp map_key_pattern({left, right}, id, file, origin) do
+    %{span: origin, node: tuple_pattern([left, right], id, file, origin, &map_key_pattern/4)}
+  end
+
+  defp map_key_pattern(key, id, file, origin), do: pattern(key, id, file, origin)
 
   defp bit_pattern({:"::", meta, [bytes, {:binary, _, _}]}, _id, file, fallback)
        when is_binary(bytes) do

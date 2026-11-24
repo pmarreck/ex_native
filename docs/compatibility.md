@@ -54,6 +54,8 @@ The differential tests compare the Elixir exception message for an unmatched `wi
 
 Typed maps accept fixed-layout tuple keys with scalar leaves. A native map can hold several such key layouts at once. The tests exercise nested keys containing `1` and `1.0`, a pinned key chosen at runtime, a pin inside a tuple key pattern, and reconstruction through `for into: %{}`. Tuple fields with union layouts and other composite key forms remain open.
 
+Partial-byte bitstrings can be keys, including fields of fixed-layout tuple keys. Tests compare an unaligned view with a literal, distinguish an eight-bit binary from longer keys sharing the same prefix, and replace an entry through an equivalent unaligned key. Literal bit syntax in a map pattern computes the key using Elixir's construction rules, including truncation to the given width.
+
 `Map.put/3` and `:maps.put/3` insert or replace entries in typed maps. They evaluate arguments in their original source order and preserve the previous map. The tests widen both key and value layouts, retain separate entries for `1` and `1.0`, and match the resulting map with a pinned tuple key.
 
 `Map.fetch/2` and `:maps.find/2` preserve the distinction between `{:ok, nil}` and `:error`. The tests match the successful result in `with` and verify the argument evaluation order for each API.
