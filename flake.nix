@@ -169,6 +169,17 @@
         python3 -B ${./tests/m2/values.py} ${valueFixtures} ${applicationPaths "m2-values" valueApplications}
         touch "$out"
       '';
+      patternFixtures = ./tests/m3;
+      patternApplications = {
+        case = applicationFor patternFixtures "case" "NativeCase.main/0" null;
+        missing = applicationFor patternFixtures "case" "NativeCase.missing/0" null;
+      };
+      m3Case = pkgs.runCommand "exnative-m3-case-check" {
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
+      } ''
+        python3 -B ${./tests/m3/check.py} ${patternFixtures}/case.ex ${applicationPaths "m3-case" patternApplications}
+        touch "$out"
+      '';
       hostCheck = pkgs.writeShellApplication {
         name = "exnative-host-check";
         runtimeInputs = [ pkgs.python3 pkgs.bubblewrap pkgs.binutils elixir beam.erlang ];
@@ -193,6 +204,6 @@
         host-check = hostCheck;
         release-check = releaseCheck;
       };
-      checks.${system} = { inherit m0 m1 m2Numeric m2Values; };
+      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case; };
     };
 }

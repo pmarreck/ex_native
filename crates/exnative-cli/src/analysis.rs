@@ -1,3 +1,5 @@
+mod pattern;
+
 use crate::compare::Comparison;
 use crate::contracts::Contract;
 use crate::diagnostic::{Diagnostic, Span};
@@ -8,6 +10,8 @@ use crate::wire::{Expr, Function, Node};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+
+pub use pattern::CaseClause;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FunctionId {
@@ -282,6 +286,7 @@ impl TypedExpr {
             | ExprKind::IntegerUnary(_, value)
             | ExprKind::FloatUnary(_, value)
             | ExprKind::Length(value)
+            | ExprKind::Case { subject: value, .. }
             | ExprKind::Project { value, .. } => (from_ref(value.as_ref()), &[], None),
             ExprKind::ListFirst { list, default } => {
                 (from_ref(list.as_ref()), &[], default.as_deref())
@@ -311,6 +316,7 @@ impl TypedExpr {
             | ExprKind::LargeInteger(_)
             | ExprKind::Float(_)
             | ExprKind::Variable(_)
+            | ExprKind::CaseValue(_)
             | ExprKind::Argv
             | ExprKind::Map(_)
             | ExprKind::Struct(_) => (&[], &[], None),
@@ -323,11 +329,23 @@ impl TypedExpr {
             ExprKind::Struct(fields) => fields.as_slice(),
             _ => &[],
         };
+        let clauses = match &self.kind {
+            ExprKind::Case { clauses, .. } => clauses.as_slice(),
+            _ => &[],
+        };
         left.iter()
             .chain(right)
             .chain(default)
             .chain(entries.iter().flat_map(|(key, value)| [key, value]))
             .chain(fields.iter().map(|(_, value)| value))
+            .chain(clauses.iter().flat_map(|clause| {
+                clause
+                    .checks
+                    .iter()
+                    .chain(clause.bindings.iter().map(|(_, value)| value))
+                    .chain(clause.guard.as_ref())
+                    .chain([&clause.body])
+            }))
     }
 
     pub fn walk(&self, visit: &mut impl FnMut(&Self)) {
@@ -383,6 +401,12 @@ pub enum ExprKind {
         default: Option<Box<TypedExpr>>,
     },
     Variable(u32),
+    CaseValue(Vec<usize>),
+    Case {
+        subject: Box<TypedExpr>,
+        clauses: Vec<CaseClause>,
+        exhaustive: bool,
+    },
     Block(Vec<TypedExpr>),
     Call(FunctionId, Vec<TypedExpr>),
     Puts(Box<TypedExpr>),
@@ -609,6 +633,7 @@ impl Analyzer<'_> {
                 let ty = items.last().map_or(Type::Atom, |item| item.ty);
                 (ty, ExprKind::Block(items))
             }
+            Node::Case { subject, clauses } => self.case(subject, clauses, caller, params)?,
             Node::Call { module, name, args } => {
                 return self.call(expr, caller, params, module.as_deref(), name, args);
             }

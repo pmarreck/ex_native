@@ -121,6 +121,10 @@ pub enum Node {
     Block {
         items: Vec<Expr>,
     },
+    Case {
+        subject: Box<Expr>,
+        clauses: Vec<Clause>,
+    },
     Call {
         module: Option<String>,
         name: String,
@@ -151,6 +155,32 @@ pub enum Node {
     Unsupported {
         description: String,
     },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Clause {
+    pub pattern: Pattern,
+    pub guard: Option<Expr>,
+    pub body: Expr,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pattern {
+    pub span: Span,
+    pub node: PatternNode,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PatternNode {
+    Variable { version: Option<u32> },
+    Wildcard,
+    Pin { version: Option<u32> },
+    Literal { value: Expr },
+    Tuple { items: Vec<Pattern> },
+    Unsupported { description: String },
 }
 
 pub fn decode(mut frame: impl Read) -> io::Result<Packet> {

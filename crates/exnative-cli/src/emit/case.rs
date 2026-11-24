@@ -1,0 +1,129 @@
+use super::{Mapping, Representation, coerce, expression, type_name};
+use crate::analysis::{ExprKind, FunctionId, Type, TypedExpr};
+use crate::shapes::Shape;
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+pub(super) fn emit<'a>(
+    expr: &'a TypedExpr,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    let ExprKind::Case {
+        subject,
+        clauses,
+        exhaustive,
+    } = &expr.kind
+    else {
+        unreachable!("case emitter requires an ordered case");
+    };
+    write!(
+        rust,
+        "{{ let _case_subject: {} = ",
+        type_name(subject.ty, representation)
+    )
+    .unwrap();
+    expression(subject, indices, rust, line, mappings, representation);
+    rust.push_str("; 'exn_case: { ");
+    for clause in clauses {
+        rust.push_str("{ ");
+        if !clause.checks.is_empty() {
+            rust.push_str("if ");
+            for (index, check) in clause.checks.iter().enumerate() {
+                if index > 0 {
+                    rust.push_str(" && ");
+                }
+                rust.push('(');
+                expression(check, indices, rust, line, mappings, representation);
+                rust.push_str(") == \"true\"");
+            }
+            rust.push_str(" { ");
+        }
+        for (version, value) in &clause.bindings {
+            write!(
+                rust,
+                "let v{version}: {} = ",
+                type_name(value.ty, representation)
+            )
+            .unwrap();
+            expression(value, indices, rust, line, mappings, representation);
+            rust.push_str("; ");
+        }
+        if let Some(guard) = &clause.guard {
+            rust.push_str("let _guard = (|| -> Result<_, RuntimeError> { Ok(");
+            expression(guard, indices, rust, line, mappings, representation);
+            let test = guard_test(guard.ty, representation);
+            write!(rust, ") }})(); if {test} {{ ").unwrap();
+        }
+        write!(
+            rust,
+            "let _body: {} = ",
+            type_name(clause.body.ty, representation)
+        )
+        .unwrap();
+        expression(&clause.body, indices, rust, line, mappings, representation);
+        let result = coerce("_body", clause.body.ty, expr.ty, representation.shapes);
+        write!(rust, "; break 'exn_case {result}; ").unwrap();
+        if clause.guard.is_some() {
+            rust.push_str("} ");
+        }
+        if !clause.checks.is_empty() {
+            rust.push_str("} ");
+        }
+        rust.push_str("} ");
+    }
+    if !exhaustive {
+        let value = value_text("&_case_subject", subject.ty, representation);
+        write!(rust, "return Err(RuntimeError::CaseClause({value})); ").unwrap();
+    }
+    rust.push_str("} }");
+}
+
+fn guard_test(ty: Type, representation: Representation<'_>) -> String {
+    if ty == Type::Atom {
+        return "matches!(_guard, Ok(\"true\"))".into();
+    }
+    if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, representation.shapes.get(ty))
+        && let Some(index) = members.iter().position(|ty| *ty == Type::Atom)
+    {
+        return format!("matches!(_guard, Ok(Shape{id}::V{index}(\"true\")))");
+    }
+    "false".into()
+}
+
+fn value_text(value: &str, ty: Type, representation: Representation<'_>) -> String {
+    match ty {
+        Type::Atom => format!(
+            "match *({value}) {{ atom @ (\"nil\" | \"true\" | \"false\") => atom.to_owned(), atom => format!(\":{{atom}}\") }}"
+        ),
+        Type::Integer => format!("({value}).to_string()"),
+        Type::Float => format!("format!(\"{{:?}}\", f64::from_bits(({value}).0))"),
+        Type::Binary => {
+            let bytes = if representation.owned_binary {
+                format!("({value}).as_bytes()")
+            } else {
+                format!("*({value})")
+            };
+            format!("format!(\"{{:?}}\", String::from_utf8_lossy({bytes}))")
+        }
+        Type::Shape(id) => match representation.shapes.get(ty).expect("interned case type") {
+            Shape::Union(members) => {
+                let mut text = format!("match {value} {{ ");
+                for (index, ty) in members.iter().enumerate() {
+                    let text_for_type = value_text("_member", *ty, representation);
+                    write!(text, "Shape{id}::V{index}(_member) => {text_for_type}, ").unwrap();
+                }
+                text.push('}');
+                text
+            }
+            Shape::Tuple(_) => "\"tuple value\".to_owned()".into(),
+            Shape::List(_) => "\"list value\".to_owned()".into(),
+            Shape::Map(_) => "\"map value\".to_owned()".into(),
+            Shape::Struct { module, .. } => format!("{module:?}.to_owned()"),
+        },
+        Type::BinaryList => "\"list value\".to_owned()".into(),
+    }
+}

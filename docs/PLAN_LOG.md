@@ -14,3 +14,8 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [M1] Qualify the source-driven hello executable against Elixir, unreachable-code controls, and the M0 baseline (done 2026-11-23 19:28 EST, commit 2bb073f).
 - [x] [M2] Derive numeric boundary and error fixtures from the pinned Elixir tests and verify their oracle results (done 2026-11-23 20:03 EST, commit 189d6fd).
 - [x] [M2] Implement checked integer promotion through `ibig` and verify that bounded native arithmetic can omit it (done 2026-11-23 20:03 EST, commit 189d6fd).
+
+## Retired 2026-11-24
+
+- [x] [M2] Qualify additional native type contracts and unresolved boundary diagnostics for G02 (done 2026-11-24 00:24 EST, commit f52b588).
+- [x] [M2] Extend G03 coverage to integer radix parsing and formatting (done 2026-11-24 00:21 EST, commit d0a68ac).

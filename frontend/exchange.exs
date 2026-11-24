@@ -127,6 +127,14 @@ defmodule ExNative.Frontend.Exchange do
     %{kind: "block", items: children(items, id, file, origin)}
   end
 
+  defp node({:case, _, [subject, [do: clauses]]}, id, file, origin) do
+    %{
+      kind: "case",
+      subject: expression(subject, id <> ".subject", file, origin),
+      clauses: Enum.with_index(clauses, &case_clause(&1, "#{id}.clause.#{&2}", file, origin))
+    }
+  end
+
   defp node({{:., _, [module, name]}, _, args}, id, file, origin)
        when is_atom(module) and is_atom(name) and is_list(args) do
     call(module_name(module), name, args, id, file, origin)
@@ -231,6 +239,62 @@ defmodule ExNative.Frontend.Exchange do
   end
 
   defp node(_value, _id, _file, _origin), do: unsupported("unsupported expanded expression")
+
+  defp case_clause({:->, meta, [[head], body]}, id, file, fallback) do
+    origin = span(file, meta, fallback)
+    {pattern, guard} =
+      case head do
+        {:when, _, [pattern, guard]} -> {pattern, expression(guard, id <> ".guard", file, origin)}
+        pattern -> {pattern, nil}
+      end
+
+    %{
+      pattern: pattern(pattern, id <> ".pattern", file, origin),
+      guard: guard,
+      body: expression(body, id <> ".body", file, origin)
+    }
+  end
+
+  defp pattern(value, id, file, fallback) do
+    origin =
+      case value do
+        {_, meta, _} when is_list(meta) -> span(file, meta, fallback)
+        _ -> fallback
+      end
+
+    %{span: origin, node: pattern_node(value, id, file, origin)}
+  end
+
+  defp pattern_node({:^, _, [variable]}, _id, _file, _origin) do
+    %{kind: "pin", version: parameter(variable)}
+  end
+
+  defp pattern_node({:_, _, context}, _id, _file, _origin) when is_atom(context),
+    do: %{kind: "wildcard"}
+
+  defp pattern_node({name, _, context} = variable, _id, _file, _origin)
+       when is_atom(name) and is_atom(context) do
+    %{kind: "variable", version: parameter(variable)}
+  end
+
+  defp pattern_node({:{}, _, items}, id, file, origin),
+    do: tuple_pattern(items, id, file, origin)
+
+  defp pattern_node({left, right}, id, file, origin),
+    do: tuple_pattern([left, right], id, file, origin)
+
+  defp pattern_node(value, id, file, origin)
+       when is_atom(value) or is_integer(value) or is_float(value) or is_binary(value),
+       do: %{kind: "literal", value: expression(value, id <> ".literal", file, origin)}
+
+  defp pattern_node({:<<>>, _, _}, _id, _file, _origin),
+    do: unsupported("binary or bitstring segment pattern")
+
+  defp pattern_node(_value, _id, _file, _origin), do: unsupported("expanded pattern")
+
+  defp tuple_pattern(items, id, file, origin) do
+    %{kind: "tuple", items: Enum.with_index(items, &pattern(&1, "#{id}.#{&2}", file, origin))}
+  end
 
   defp list_parts([head | tail], acc), do: list_parts(tail, [head | acc])
   defp list_parts(tail, acc), do: {Enum.reverse(acc), tail}

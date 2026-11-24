@@ -1,3 +1,4 @@
+mod case;
 mod equality;
 
 use crate::analysis::{
@@ -98,7 +99,12 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .reachability
         .capabilities
         .contains_key("float-arithmetic");
-    let runtime_errors = representation.integer_runtime || float_runtime || parsing || formatting;
+    let ordered_case = program
+        .reachability
+        .capabilities
+        .contains_key("ordered-case");
+    let runtime_errors =
+        representation.integer_runtime || float_runtime || parsing || formatting || ordered_case;
     if representation.owned_binary {
         rust.push_str(include_str!("runtime/binary.rs"));
         rust.push('\n');
@@ -957,13 +963,20 @@ fn expression<'a>(
         }
         ExprKind::Variable(binding) => {
             write!(rust, "v{binding}").unwrap();
-            if (representation.owned_binary && matches!(expr.ty, Type::Binary | Type::BinaryList))
-                || (representation.bigint && expr.ty == Type::Integer)
-                || matches!(expr.ty, Type::Shape(_))
-            {
+            if needs_clone(expr.ty, representation) {
                 rust.push_str(".clone()");
             }
         }
+        ExprKind::CaseValue(fields) => {
+            rust.push_str("_case_subject");
+            for index in fields {
+                write!(rust, ".{index}").unwrap();
+            }
+            if needs_clone(expr.ty, representation) {
+                rust.push_str(".clone()");
+            }
+        }
+        ExprKind::Case { .. } => case::emit(expr, indices, rust, line, mappings, representation),
         ExprKind::Block(items) => {
             rust.push_str("{ ");
             if let Some((last, prefix)) = items.split_last() {
@@ -1025,4 +1038,10 @@ fn expression<'a>(
             rust.push(')');
         }
     }
+}
+
+fn needs_clone(ty: Type, representation: Representation<'_>) -> bool {
+    (representation.owned_binary && matches!(ty, Type::Binary | Type::BinaryList))
+        || (representation.bigint && ty == Type::Integer)
+        || matches!(ty, Type::Shape(_))
 }

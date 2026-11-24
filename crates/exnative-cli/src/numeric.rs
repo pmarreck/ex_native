@@ -148,6 +148,29 @@ impl Proof<'_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 self.call(id, facts)
             }
+            ExprKind::Case {
+                subject, clauses, ..
+            } => {
+                let subject = self.expression(subject, bindings)?;
+                for clause in clauses {
+                    for check in &clause.checks {
+                        self.expression(check, bindings)?;
+                    }
+                    let mut clause_bindings = bindings.clone();
+                    for (version, value) in &clause.bindings {
+                        let known = match &value.kind {
+                            ExprKind::CaseValue(fields) if fields.is_empty() => subject,
+                            _ => None,
+                        };
+                        clause_bindings.insert(*version, known);
+                    }
+                    if let Some(guard) = &clause.guard {
+                        self.expression(guard, &clause_bindings)?;
+                    }
+                    self.expression(&clause.body, &clause_bindings)?;
+                }
+                Ok(None)
+            }
             ExprKind::Block(items) => items
                 .iter()
                 .try_fold(None, |_, item| self.expression(item, bindings)),
@@ -184,9 +207,11 @@ impl Proof<'_> {
                 }
                 Ok(None)
             }
-            ExprKind::Binary(_) | ExprKind::Atom(_) | ExprKind::Float(_) | ExprKind::Argv => {
-                Ok(None)
-            }
+            ExprKind::Binary(_)
+            | ExprKind::Atom(_)
+            | ExprKind::Float(_)
+            | ExprKind::Argv
+            | ExprKind::CaseValue(_) => Ok(None),
         }
     }
 }

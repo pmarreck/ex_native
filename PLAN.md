@@ -3,14 +3,9 @@
 See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compatibility.md).
 
 
-## M2
-
-- [ ] Qualify additional native type contracts and unresolved boundary diagnostics for G02.
-- [ ] Extend G03 coverage to integer radix parsing and formatting.
-
 ## M3
 
-- [ ] Lower ordered clauses, structural patterns, pins, guards, and source errors, with differential checks for bindings and fallthrough.
+- [ ] Extend ordered matching to function clauses, list/map/struct patterns, guard refinements, and source errors.
 - [ ] Lower control flow including `with` and verify scope, failure values, and unmatched `else`.
 
 ## M4
