@@ -1175,24 +1175,23 @@ fn expression<'a>(
         ExprKind::Compare(operation, left, right) => {
             write!(
                 rust,
-                "{{ let _left: {} = ",
+                "{{ let _left: &{} = ",
                 type_name(left.ty, representation)
             )
             .unwrap();
-            expression(left, indices, rust, line, mappings, representation);
+            borrow_expression(left, indices, rust, line, mappings, representation);
             write!(
                 rust,
-                "; let _right: {} = ",
+                "; let _right: &{} = ",
                 type_name(right.ty, representation)
             )
             .unwrap();
-            expression(right, indices, rust, line, mappings, representation);
+            borrow_expression(right, indices, rust, line, mappings, representation);
             let test = if needs_structural(left.ty, right.ty, representation) {
                 let compare = equality::function_name(operation.exact(), left.ty, right.ty);
                 let prefix = if operation.negated() { "!" } else { "" };
-                format!("{prefix}{compare}(&_left, &_right)")
+                format!("{prefix}{compare}(_left, _right)")
             } else {
-                rust.push_str("; let _left = &_left; let _right = &_right");
                 scalar_test(*operation, left.ty, right.ty, representation)
             };
             write!(rust, "; if {test} {{ \"true\" }} else {{ \"false\" }} }}").unwrap();
@@ -1913,8 +1912,44 @@ fn emit_rescue_result<'a>(
     write!(rust, "; {result} }}").unwrap();
 }
 
+fn borrow_expression<'a>(
+    expr: &'a TypedExpr,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    let place = match &expr.kind {
+        ExprKind::Variable(binding) => format!("v{binding}"),
+        ExprKind::CaseValue { subject, steps } => match_value(*subject, steps, representation),
+        _ => {
+            let bit_frame = matches!(expr.kind, ExprKind::ForItem { bit_frame: true });
+            if bit_frame {
+                rust.push_str("&(");
+            } else {
+                write!(
+                    rust,
+                    "&{{ let _value: {} = ",
+                    type_name(expr.ty, representation)
+                )
+                .unwrap();
+            }
+            expression(expr, indices, rust, line, mappings, representation);
+            rust.push_str(if bit_frame { ")" } else { "; _value }" });
+            return;
+        }
+    };
+    mappings.push(Mapping {
+        generated_line: line,
+        node: &expr.id,
+        source: &expr.span,
+    });
+    write!(rust, "&({place})").unwrap();
+}
+
 fn match_value(subject: usize, steps: &[MatchStep], representation: Representation<'_>) -> String {
-    let mut value = format!("_case_subject{subject}");
+    let mut value = format!("(*_case_subject{subject})");
     for step in steps {
         match step {
             MatchStep::Field(index) => write!(value, ".{index}").unwrap(),

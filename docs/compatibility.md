@@ -42,6 +42,8 @@ The `tests/m4/cycles.ex` fixture performs four sequences of ten million transfer
 
 A separate seven-run comparison with two warmups measured 291 ms for the original native executable and 312 ms for precompiled Elixir with one scheduler. Their zero-transfer medians were 1.3 ms and 252 ms. These measurements include process startup and show that sustained native integer-transfer throughput still needs work on this fixture.
 
+Borrowing match subjects and comparison operands reduced the median from 147 ms at `312de47` to 112 ms on the same fixture. Each executable ran on one logical CPU for eleven runs after three warmups with Hyperfine 1.20.0. Precompiled Elixir 1.20.5 with one scheduler took 303 ms, including startup. The zero-transfer medians were 0.39 ms for both native builds and 248 ms for Elixir. The difference between the respective zero-work and full runs still points to faster sustained transfers on Elixir. All three produced identical output for the full workload.
+
 ## Pattern errors
 
 The differential tests compare the Elixir exception message for an unmatched `with` else clause, a failed assignment, and a `case` failure that contains nested tuples, lists, binaries, charlists, maps, and structs. Diagnostics render struct fields in declaration order and use a deterministic order for map keys. Native stack traces, custom inspection, and the full range of Elixir's diagnostic formatting remain open.

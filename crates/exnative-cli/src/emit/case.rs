@@ -1,6 +1,6 @@
 use super::{
-    Mapping, Representation, bit_position, bit_width, coerce, expression, little_endian,
-    map_lookup, match_value, needs_clone, scalar_order, type_name,
+    Mapping, Representation, bit_position, bit_width, borrow_expression, coerce, expression,
+    little_endian, map_lookup, match_value, needs_clone, scalar_order, type_name,
 };
 use crate::analysis::{
     BitDecoder, BitWidth, ExprKind, FunctionId, MapFieldAccess, MatchCheck, MatchFailure,
@@ -33,10 +33,10 @@ pub(super) fn emit<'a>(
     for (index, subject) in subjects.iter().enumerate() {
         write!(rust, "let _case_subject{index}").unwrap();
         if !matches!(subject.kind, ExprKind::ForItem { bit_frame: true }) {
-            write!(rust, ": {}", type_name(subject.ty, representation)).unwrap();
+            write!(rust, ": &{}", type_name(subject.ty, representation)).unwrap();
         }
         rust.push_str(" = ");
-        expression(subject, indices, rust, line, mappings, representation);
+        borrow_expression(subject, indices, rust, line, mappings, representation);
         rust.push_str("; ");
     }
     rust.push_str("'exn_case: { ");
@@ -375,7 +375,7 @@ pub(super) fn emit<'a>(
                 | MatchFailure::BinaryFrame
                 | MatchFailure::Unreachable => unreachable!(),
             };
-            let value = value_text("&_case_subject0", subjects[0].ty, representation);
+            let value = value_text("_case_subject0", subjects[0].ty, representation);
             format!("{variant}({value})")
         };
         write!(rust, "return Err(RuntimeError::{error}); ").unwrap();
