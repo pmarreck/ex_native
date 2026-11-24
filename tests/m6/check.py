@@ -56,6 +56,17 @@ def check_unique(source, paths, root, env):
             assert run(paths["unique"]["executable"], *args, root=root, env=env) == oracle
 
 
+def check_filter_bindings(source, paths, root, env):
+    oracle = run("elixir", "-r", source, "-e", "NativeFilterBindings.main()", root=root, env=env)
+    assert oracle == b"true\ntrue\n"
+    error = b"** (MatchError) no match of right hand side value:\n\n    :bad\n\n"
+    failed = run("elixir", "-r", source, "-e", "NativeFilterBindings.mismatch()", root=root, env=env, error=error)
+    assert failed == b"before\n"
+    if paths:
+        assert run(paths["filter-bindings"]["executable"], root=root, env=env) == oracle
+        assert run(paths["filter-mismatch"]["executable"], root=root, env=env, error=error) == failed
+
+
 def check_graphs(paths):
     if paths:
         for name, app in paths.items():
@@ -65,6 +76,8 @@ def check_graphs(paths):
                 assert "for-reduce" in report["capabilities"]
             elif name == "unique":
                 assert {"for-list", "for-uniq"} <= report["capabilities"].keys()
+            elif name in {"filter-bindings", "filter-mismatch"}:
+                assert {"for-list", "pattern-assignment"} <= report["capabilities"].keys()
             else:
                 generator = "for-binary" if name == "binary-generators" else "for-range"
                 assert {"for-list", generator} <= report["capabilities"].keys()
@@ -80,5 +93,6 @@ if __name__ == "__main__":
         check_binary_generators(fixtures / "binary-generators.ex", paths, root, env)
         check_reductions(fixtures / "reductions.ex", paths, root, env)
         check_unique(fixtures / "options.ex", paths, root, env)
+        check_filter_bindings(fixtures / "filters.ex", paths, root, env)
     check_graphs(paths)
     print("Comprehension generators, reductions, and exact uniqueness passed")

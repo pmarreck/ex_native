@@ -221,6 +221,8 @@
         reductions = applicationFor comprehensionFixtures "reductions" "NativeReductions.main/0" bigintVendor;
         reduce-mismatch = applicationFor comprehensionFixtures "reductions" "NativeReductions.mismatch/0" null;
         unique = applicationFor comprehensionFixtures "options" "NativeCollectionOptions.unique/0" null;
+        filter-bindings = applicationFor comprehensionFixtures "filters" "NativeFilterBindings.main/0" null;
+        filter-mismatch = applicationFor comprehensionFixtures "filters" "NativeFilterBindings.mismatch/0" null;
       };
       m6Comprehensions = pkgs.runCommand "exnative-m6-comprehensions-check" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.python3 ];

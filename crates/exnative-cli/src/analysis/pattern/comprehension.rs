@@ -110,6 +110,48 @@ impl Analyzer<'_> {
             };
         };
         match step {
+            ForStep::Filter {
+                value:
+                    assignment @ Expr {
+                        node: Node::Assignment { pattern, value },
+                        ..
+                    },
+            } => {
+                self.record_capability("pattern-assignment", "comprehension filter");
+                let value = self.expression(value, caller, scope)?;
+                let subject = Subject {
+                    index: 0,
+                    ty: value.ty,
+                    steps: Vec::new(),
+                };
+                let mut plan = PatternPlan::default();
+                let mut clauses = Vec::new();
+                let mut element = None;
+                let mut exhaustive = false;
+                if self.pattern(pattern, &subject, &mut plan, caller, scope)? {
+                    let scope = plan.scope(scope);
+                    let (output, body) =
+                        self.comprehension_steps(remaining, result, caller, &scope)?;
+                    element = output;
+                    exhaustive = plan.checks.is_empty();
+                    let condition = subject.expression(&assignment.id, &assignment.span);
+                    let filtered = flow(
+                        assignment,
+                        ExprKind::ForFilter {
+                            condition: Box::new(condition),
+                            body: Box::new(body),
+                        },
+                    );
+                    clauses.push(plan.clause(Vec::new(), filtered));
+                }
+                let (_, matched) = self.case_expression(
+                    vec![value],
+                    clauses,
+                    exhaustive,
+                    MatchFailure::Assignment,
+                );
+                Ok((element, flow(assignment, matched)))
+            }
             ForStep::Filter { value } => {
                 let condition = Box::new(self.expression(value, caller, scope)?);
                 let (element, body) = self.comprehension_steps(remaining, result, caller, scope)?;
