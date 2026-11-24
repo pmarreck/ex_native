@@ -108,7 +108,7 @@ The frontend extracts source bytes and options from literal `~r` and `~R` values
 
 ## Custom collectors
 
-For a statically typed struct, `for ... into:` can call a reachable `Collectable.into/1` implementation and invoke its returned function. The accumulator retains its native layout across `{:cont, item}` calls. The tests cover initialization before generator effects, exact uniqueness, finalization of empty input, and cleanup after the body raises. The halt callback receives the initial accumulator. An error in the halt callback replaces the protected error. A finalization error propagates directly. [Elixir compiler implementation](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/src/elixir_erl_for.erl#L156-L190)
+For a statically typed struct, `for ... into:` can call a reachable `Collectable.into/1` implementation and invoke its returned function. The native accumulator can move among a finite set of inferred layouts across `{:cont, item}` calls. Tests cover a transition from an atom to a tuple to a binary, initialization before generator effects, exact uniqueness, and finalization of empty input. The halt callback receives the initial accumulator even after a layout change. An error in the halt callback replaces the protected error. A finalization error propagates directly. An accumulator that nests its previous state can exceed the inference limit and receives a located `EXN-LIMIT` diagnostic. [Elixir compiler implementation](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/src/elixir_erl_for.erl#L156-L190)
 
 ## Custom enumerable delegation
 

@@ -29,6 +29,40 @@ defmodule NativeEnumerableBuffer do
   defstruct values: []
 end
 
+defmodule NativeChangingCollector do
+  defstruct [:mode]
+end
+
+defimpl Collectable, for: NativeChangingCollector do
+  def into(%NativeChangingCollector{}) do
+    {:initial,
+     fn
+       :initial, {:cont, word} -> IO.puts("first"); {:first, word}
+       {:first, _}, {:cont, word} -> IO.puts("second"); word
+       state, {:cont, word} when is_binary(state) -> IO.puts("next"); word
+       :initial, :done -> :empty
+       {:first, word}, :done -> word
+       word, :done when is_binary(word) -> word
+       :initial, :halt -> IO.puts("halt initial")
+     end}
+  end
+end
+
+defmodule NativeGrowingCollector do
+  defstruct []
+end
+
+defimpl Collectable, for: NativeGrowingCollector do
+  def into(%NativeGrowingCollector{}) do
+    {:initial,
+     fn
+       accumulator, {:cont, word} -> {accumulator, word}
+       accumulator, :done -> accumulator
+       _accumulator, :halt -> :ok
+     end}
+  end
+end
+
 defimpl Enumerable, for: NativeEnumerableBuffer do
   def reduce(%NativeEnumerableBuffer{values: items}, accumulator, reducer) do
     IO.puts("reduce")
@@ -175,6 +209,21 @@ defmodule NativeCustomCollection do
       item
     end
     IO.puts(length(values))
+  end
+
+  def changing_collector do
+    mode = List.first(System.argv(), "all")
+    result =
+      for word <- ["one", "two", "three"], mode !== "empty", into: %NativeChangingCollector{mode: mode} do
+        if mode === "failure" and word === "two", do: raise("collector body failed")
+        word
+      end
+
+    IO.puts(result)
+  end
+
+  def growing_collector do
+    for word <- ["one", "two"], into: %NativeGrowingCollector{}, do: word
   end
 
   defp wrapped(items) do

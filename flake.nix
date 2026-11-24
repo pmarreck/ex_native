@@ -339,6 +339,7 @@
         custom-empty = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.empty/0" null;
         custom-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.enumerable/0" null;
         guarded-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.guarded_enum/0" null;
+        changing-collector = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.changing_collector/0" null;
         into-bits = applicationFor comprehensionFixtures "options" "NativeCollectionOptions.bits/0" null;
         filter-bindings = applicationFor comprehensionFixtures "filters" "NativeFilterBindings.main/0" null;
         filter-mismatch = applicationFor comprehensionFixtures "filters" "NativeFilterBindings.mismatch/0" null;

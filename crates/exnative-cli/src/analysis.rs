@@ -1007,6 +1007,7 @@ pub enum ForDomain {
 
 pub struct CustomCollector {
     pub into: Box<TypedExpr>,
+    pub initial: Type,
     pub accumulator: Type,
     pub append: Option<(Type, Box<TypedExpr>)>,
     pub done: Box<TypedExpr>,

@@ -175,6 +175,26 @@ def check_custom_collectable(source, paths, root, env):
         diagnostic = json.loads(rejected.stderr.splitlines()[-1])
         assert diagnostic["code"] == "EXN-PROTOCOL" and "tail delegation" in diagnostic["message"]
 
+    for mode, expected, error in [
+        ("all", b"first\nsecond\nnext\nthree\n", None),
+        ("empty", b"empty\n", None),
+        ("failure", b"first\nhalt initial\n", b"** (RuntimeError) collector body failed\n"),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", "NativeCustomCollection.changing_collector()", "--", mode,
+                     root=root, env=env, error=error)
+        assert oracle == expected, (mode, oracle)
+        if paths:
+            assert run(paths["changing-collector"]["executable"], mode, root=root, env=env, error=error) == oracle
+    if paths:
+        rejected = subprocess.run(
+            ["exn", "check", source, "--native", "--entry", "NativeCustomCollection.growing_collector/0",
+             "--diagnostics", "json"], cwd=root, env=env, capture_output=True, timeout=30,
+        )
+        assert rejected.returncode == 1, rejected.stderr
+        diagnostic = json.loads(rejected.stderr.splitlines()[-1])
+        assert diagnostic["code"] == "EXN-LIMIT" and "custom collector accumulator layouts" in diagnostic["message"]
+        assert diagnostic["span"]["file"] == str(source)
+
 
 def check_event_index(source, paths, root, env):
     for arguments, expected in [
@@ -211,6 +231,8 @@ def check_graphs(paths):
                     assert {"custom-enumerable", "for-range"} <= report["capabilities"].keys()
             elif name == "guarded-enumerable":
                 assert {"custom-enumerable", "for-list"} <= report["capabilities"].keys()
+            elif name == "changing-collector":
+                assert {"custom-collectable", "custom-collector-layouts", "for-into"} <= report["capabilities"].keys()
             elif name == "event-index":
                 assert {"for-into", "try-rescue", "typed-map", "with"} <= report["capabilities"].keys()
             elif name == "into-bits":

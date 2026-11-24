@@ -1471,6 +1471,9 @@ fn expression<'a>(
             rust.push_str("; _for_accumulator }");
         }
         ExprKind::ForSource { .. } => rust.push_str("_for_source"),
+        ExprKind::ForUpdate { value, .. } if value.diverges() => {
+            expression(value, indices, rust, line, mappings, representation);
+        }
         ExprKind::ForUpdate { value, destination } => {
             write!(
                 rust,

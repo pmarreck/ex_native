@@ -260,15 +260,15 @@ impl Analyzer<'_> {
                 &origin.span,
             ));
         };
-        let [accumulator, callback] = types.as_slice() else {
+        let [initial, callback] = types.as_slice() else {
             return Err(self.reject(
                 "EXN-PROTOCOL",
                 "Collectable.into/1 must return an accumulator and a function",
                 &origin.span,
             ));
         };
-        let (accumulator, callback) = (*accumulator, *callback);
-        let action = |analyzer: &mut Self, label: &str, state, command| {
+        let (initial, callback) = (*initial, *callback);
+        let action = |analyzer: &mut Self, label: &str, accumulator, state, command| {
             let callee = local(
                 label,
                 callback,
@@ -277,45 +277,58 @@ impl Analyzer<'_> {
             let state = local("state", accumulator, state);
             let (ty, kind) =
                 analyzer.invoke_values(&origin.id, &origin.span, callee, vec![state, command])?;
-            Ok::<_, Diagnostic>(Box::new(local(label, ty, kind)))
+            Ok::<_, Diagnostic>(local(label, ty, kind))
         };
         let atom = |value: &str| local(value, Type::Atom, ExprKind::Atom(value.to_owned()));
-        let append = if let Some(element) = element {
-            let item = local(
-                "item",
-                element,
-                ExprKind::CollectorValue(CollectorValue::Item),
-            );
-            let ty = self.shapes.tuple(vec![Type::Atom, element]);
-            let command = local("continue", ty, ExprKind::Tuple(vec![atom("cont"), item]));
-            let append = action(self, "append", ExprKind::ForAccumulator, command)?;
-            let accepted = self.shapes.alternatives(&accumulator);
-            if !append.diverges()
-                && !self
-                    .shapes
-                    .alternatives(&append.ty)
-                    .iter()
-                    .all(|ty| accepted.contains(ty))
-            {
-                return Err(self.reject(
-                    "EXN-TYPE-UNRESOLVED",
-                    "custom collector must keep a stable accumulator type while collecting",
-                    &origin.span,
-                ));
-            }
-            Some((element, append))
+        let (accumulator, append) = if let Some(element) = element {
+            let command_type = self.shapes.tuple(vec![Type::Atom, element]);
+            let (accumulator, append) = self.stable_accumulator(
+                initial,
+                &origin.span,
+                "custom collector",
+                |analyzer, accumulator| {
+                    let item = local(
+                        "item",
+                        element,
+                        ExprKind::CollectorValue(CollectorValue::Item),
+                    );
+                    let command = local(
+                        "continue",
+                        command_type,
+                        ExprKind::Tuple(vec![atom("cont"), item]),
+                    );
+                    action(
+                        analyzer,
+                        "append",
+                        accumulator,
+                        ExprKind::ForAccumulator,
+                        command,
+                    )
+                },
+            )?;
+            (accumulator, Some((element, Box::new(append))))
         } else {
-            None
+            (initial, None)
         };
-        let done = action(self, "done", ExprKind::ForAccumulator, atom("done"))?;
+        let done = action(
+            self,
+            "done",
+            accumulator,
+            ExprKind::ForAccumulator,
+            atom("done"),
+        )?;
         let halt = action(
             self,
             "halt",
+            initial,
             ExprKind::CollectorValue(CollectorValue::Initial),
             atom("halt"),
         )?;
         self.record_capability("for-into", "for into");
         self.record_capability("custom-collectable", &implementation.to_string());
+        if accumulator != initial {
+            self.record_capability("custom-collector-layouts", &implementation.to_string());
+        }
         Ok((
             done.ty,
             ExprKind::ForCustomCollect {
@@ -323,10 +336,11 @@ impl Analyzer<'_> {
                 unique,
                 collector: CustomCollector {
                     into: Box::new(into),
+                    initial,
                     accumulator,
                     append,
-                    done,
-                    halt,
+                    done: Box::new(done),
+                    halt: Box::new(halt),
                 },
             },
         ))
@@ -588,56 +602,65 @@ impl Analyzer<'_> {
         caller: &FunctionId,
         scope: &[(u32, Type)],
     ) -> Result<(Type, TypedExpr), Diagnostic> {
-        let mut ty = initial;
-        // A reducer that nests the previous accumulator can expand its type
-        // on every iteration. Bound analysis for that source shape.
-        const MAX_LAYOUT_PASSES: usize = 16;
-        for _ in 0..MAX_LAYOUT_PASSES {
-            let accumulator = TypedExpr {
-                id: origin.id.clone(),
-                span: origin.span.clone(),
-                ty,
-                kind: ExprKind::ForAccumulator,
-            };
-            let (output, kind) = self.match_clauses(
-                vec![accumulator],
-                clauses,
-                caller,
-                scope,
-                MatchFailure::Case,
-            )?;
-            let output = if matches!(&kind, ExprKind::Case { clauses, .. }
-                if clauses.iter().all(|clause| clause.body.diverges()))
-            {
-                ty
-            } else {
-                output
-            };
-            let expanded = self.shapes.union([ty, output]);
-            if expanded == ty {
-                let value = TypedExpr {
+        let (ty, value) =
+            self.stable_accumulator(initial, &origin.span, "for reduce", |analyzer, ty| {
+                let accumulator = TypedExpr {
                     id: origin.id.clone(),
                     span: origin.span.clone(),
-                    ty: output,
-                    kind,
-                };
-                return Ok((
                     ty,
-                    flow(
-                        origin,
-                        ExprKind::ForUpdate {
-                            value: Box::new(value),
-                            destination: ty,
-                        },
-                    ),
-                ));
+                    kind: ExprKind::ForAccumulator,
+                };
+                let (ty, kind) = analyzer.match_clauses(
+                    vec![accumulator],
+                    clauses,
+                    caller,
+                    scope,
+                    MatchFailure::Case,
+                )?;
+                Ok(TypedExpr {
+                    id: origin.id.clone(),
+                    span: origin.span.clone(),
+                    ty,
+                    kind,
+                })
+            })?;
+        Ok((
+            ty,
+            flow(
+                origin,
+                ExprKind::ForUpdate {
+                    value: Box::new(value),
+                    destination: ty,
+                },
+            ),
+        ))
+    }
+
+    fn stable_accumulator(
+        &mut self,
+        initial: Type,
+        span: &Span,
+        operation: &str,
+        mut step: impl FnMut(&mut Self, Type) -> Result<TypedExpr, Diagnostic>,
+    ) -> Result<(Type, TypedExpr), Diagnostic> {
+        let mut ty = initial;
+        // A step that nests its previous accumulator can produce a new layout on every pass.
+        const MAX_LAYOUT_PASSES: usize = 16;
+        for _ in 0..MAX_LAYOUT_PASSES {
+            let value = step(self, ty)?;
+            if value.diverges() {
+                return Ok((ty, value));
+            }
+            let expanded = self.shapes.union([ty, value.ty]);
+            if expanded == ty {
+                return Ok((ty, value));
             }
             ty = expanded;
         }
         Err(self.reject(
             "EXN-LIMIT",
-            "for reduce accumulator layouts did not stabilize; use a fixed set of value layouts",
-            &origin.span,
+            format!("{operation} accumulator layouts did not stabilize; use a fixed set of value layouts"),
+            span,
         ))
     }
 

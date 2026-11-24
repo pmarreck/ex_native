@@ -31,7 +31,13 @@ pub(super) fn custom_collect<'a>(
     rust.push_str(
         "; let _for_initial = _for_setup.0.clone(); let _for_callback = _for_setup.1.clone(); ",
     );
-    rust.push_str("let mut _for_accumulator = _for_initial.clone(); ");
+    let accumulator = coerce(
+        "_for_initial.clone()",
+        collector.initial,
+        collector.accumulator,
+        representation.shapes,
+    );
+    write!(rust, "let mut _for_accumulator = {accumulator}; ").unwrap();
     rust.push_str("let _for_progress = (|| -> Result<(), RuntimeError> { ");
     if let Some((element, append)) = &collector.append {
         write!(
