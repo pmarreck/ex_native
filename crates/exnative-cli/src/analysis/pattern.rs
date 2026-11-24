@@ -623,7 +623,7 @@ impl Analyzer<'_> {
                 }
                 Ok(true)
             }
-            Some(Shape::Struct { module, fields })
+            Some(Shape::Struct { module, fields, .. })
                 if entries
                     .iter()
                     .all(|(key, _)| static_field_key(key).is_some()) =>
@@ -706,7 +706,7 @@ impl Analyzer<'_> {
                             },
                         ));
                     }
-                    Some(Shape::Struct { module, fields })
+                    Some(Shape::Struct { module, fields, .. })
                         if self.shapes.overlaps(Type::Atom, key.ty) =>
                     {
                         let literal = match &key.kind {

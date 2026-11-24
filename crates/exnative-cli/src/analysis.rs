@@ -1208,7 +1208,11 @@ impl Analyzer<'_> {
                 self.record_capability("typed-map", "map literal");
                 (self.shapes.map(fields), ExprKind::Map(typed))
             }
-            Node::Struct { module, fields } => {
+            Node::Struct {
+                module,
+                fields,
+                declared,
+            } => {
                 let values = fields
                     .iter()
                     .map(|(field, value)| Ok((field, self.expression(value, caller, params)?)))
@@ -1229,7 +1233,7 @@ impl Analyzer<'_> {
                     .collect();
                 self.record_capability("typed-struct", "struct literal");
                 (
-                    self.shapes.struct_type(module.clone(), layout),
+                    self.shapes.struct_type(module.clone(), layout, declared),
                     ExprKind::Struct(values),
                 )
             }
@@ -1237,7 +1241,7 @@ impl Analyzer<'_> {
                 let value = self.expression(receiver, caller, params)?;
                 let mut types = Vec::new();
                 for ty in self.shapes.alternatives(&value.ty) {
-                    let Some(Shape::Struct { module, fields }) = self.shapes.get(*ty) else {
+                    let Some(Shape::Struct { module, fields, .. }) = self.shapes.get(*ty) else {
                         return Err(self.reject(
                             "EXN-TYPE",
                             format!("field .{name} requires a statically shaped struct"),

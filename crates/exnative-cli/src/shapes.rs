@@ -18,6 +18,7 @@ pub enum Shape {
     Struct {
         module: String,
         fields: Vec<(String, Type)>,
+        declaration_order: Vec<usize>,
     },
 }
 
@@ -125,8 +126,24 @@ impl Shapes {
         self.intern(Shape::List(element))
     }
 
-    pub fn struct_type(&mut self, module: String, fields: Vec<(String, Type)>) -> Type {
-        self.intern(Shape::Struct { module, fields })
+    pub fn struct_type(
+        &mut self,
+        module: String,
+        fields: Vec<(String, Type)>,
+        declared: &[String],
+    ) -> Type {
+        let order: Option<Vec<_>> = declared
+            .iter()
+            .map(|field| fields.binary_search_by(|(name, _)| name.cmp(field)).ok())
+            .collect();
+        let declaration_order = order
+            .filter(|order| order.len() == fields.len())
+            .unwrap_or_else(|| (0..fields.len()).collect());
+        self.intern(Shape::Struct {
+            module,
+            fields,
+            declaration_order,
+        })
     }
 
     pub fn function(&mut self, id: FunctionId, remote: bool) -> Type {

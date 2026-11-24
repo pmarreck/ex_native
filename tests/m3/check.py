@@ -88,6 +88,21 @@ def check_function_clauses(source, paths, root, env):
             assert report["dependencies"] == []
 
 
+def check_map_errors(source, paths, root, env):
+    for args, value in [
+        ((), b'%{a: %NativeDetail{z: 1, a: 2}, "bad key": 10}'),
+        (("keys",), b'%{-20 => :neg, 10 => :ten, -12.5 => :other, 1.0 => :one, "key" => :end}'),
+        (("empty",), b"%{}"),
+    ]:
+        message = b"** (CaseClauseError) no case clause matching:\n\n    " + value + b"\n\n"
+        oracle = run("elixir", "-r", source, "-e", "NativeCase.map_failure()", "--", *args,
+                     root=root, env=env, status=1)
+        assert oracle.stdout == b"before\n" and message in oracle.stderr, (args, oracle.stderr)
+        if paths:
+            native = run(paths["map-failure"]["executable"], *args, root=root, env=env, status=1)
+            assert native.stdout == b"before\n" and native.stderr == message
+
+
 def check_list_patterns(source, paths, root, env):
     for args, first_lines in [
         ((), b"empty\n"),
@@ -375,6 +390,7 @@ if __name__ == "__main__":
         root = Path(scratch)
         env = {"PATH": os.environ["PATH"], "HOME": str(root), "LANG": "C.UTF-8", "ERL_FLAGS": "+S 2:2"}
         check(fixtures / "case.ex", paths, root, env)
+        check_map_errors(fixtures / "case.ex", paths, root, env)
         check_function_clauses(fixtures / "functions.ex", paths, root, env)
         check_list_patterns(fixtures / "lists.ex", paths, root, env)
         check_map_patterns(fixtures / "maps.ex", paths, root, env)

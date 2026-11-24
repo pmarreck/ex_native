@@ -44,7 +44,7 @@ A separate seven-run comparison with two warmups measured 291 ms for the origina
 
 ## Pattern errors
 
-The differential tests compare the Elixir exception message for an unmatched `with` else clause, a failed assignment, and a `case` failure that contains a nested tuple and lists, a raw binary, and a charlist. Native stack traces and map and struct inspection in error payloads remain open.
+The differential tests compare the Elixir exception message for an unmatched `with` else clause, a failed assignment, and a `case` failure that contains nested tuples, lists, binaries, charlists, maps, and structs. Diagnostics render struct fields in declaration order and use a deterministic order for map keys. Native stack traces, custom inspection, and the full range of Elixir's diagnostic formatting remain open.
 
 ## Cleanup
 

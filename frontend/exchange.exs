@@ -327,7 +327,14 @@ defmodule ExNative.Frontend.Exchange do
           [Atom.to_string(key), expression(value, "#{id}.#{index}", file, origin)]
         end)
 
-      %{kind: "struct", module: Atom.to_string(module), fields: entries}
+      declared =
+        if function_exported?(module, :__info__, 1) do
+          Enum.map(module.__info__(:struct) || [], &Atom.to_string(&1.field))
+        else
+          []
+        end
+
+      %{kind: "struct", module: Atom.to_string(module), fields: entries, declared: declared}
     else
       unsupported("struct update")
     end

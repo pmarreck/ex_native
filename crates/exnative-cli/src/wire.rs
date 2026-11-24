@@ -194,6 +194,7 @@ pub enum Node {
     Struct {
         module: String,
         fields: Vec<(String, Expr)>,
+        declared: Vec<String>,
     },
     Field {
         receiver: Box<Expr>,

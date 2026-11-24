@@ -1,11 +1,12 @@
 use super::{
     Mapping, Representation, bit_position, bit_width, coerce, expression, little_endian,
-    map_lookup, match_value, needs_clone, type_name,
+    map_lookup, match_value, needs_clone, scalar_order, type_name,
 };
 use crate::analysis::{
     BitDecoder, BitWidth, ExprKind, FunctionId, MapFieldAccess, MatchCheck, MatchFailure,
     StructFieldAccess, Type, TypedExpr,
 };
+use crate::compare::Comparison;
 use crate::shapes::Shape;
 use crate::wire::BitEncoding;
 use std::collections::BTreeMap;
@@ -507,9 +508,7 @@ fn guard_test(ty: Type, representation: Representation<'_>) -> String {
 
 pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'_>) -> String {
     match ty {
-        Type::Atom => format!(
-            "match *({value}) {{ atom @ (\"nil\" | \"true\" | \"false\") => atom.to_owned(), atom => format!(\":{{atom}}\") }}"
-        ),
+        Type::Atom => format!("inspect_atom(*({value}))"),
         Type::Integer => format!("({value}).to_string()"),
         Type::Float => format!("format!(\"{{:?}}\", f64::from_bits(({value}).0))"),
         Type::Bitstring => format!("({value}).bit_view().inspect_segments()"),
@@ -543,8 +542,26 @@ pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'
             }
             Shape::List(Some(element)) => list_text(value, *element, representation),
             Shape::List(None) => "\"[]\".to_owned()".into(),
-            Shape::Map(_) => "\"map value\".to_owned()".into(),
-            Shape::Struct { module, .. } => format!("{module:?}.to_owned()"),
+            Shape::Map(Some((key, item))) => map_text(value, *key, *item, representation),
+            Shape::Map(None) => "\"%{}\".to_owned()".into(),
+            Shape::Struct {
+                module,
+                fields,
+                declaration_order,
+            } => {
+                let fields: Vec<_> = declaration_order
+                    .iter()
+                    .map(|&index| {
+                        let (field, ty) = &fields[index];
+                        let text = value_text(&format!("&({value}).{index}"), *ty, representation);
+                        format!("format!(\"{{}}: {{}}\", atom_label({field:?}), {text})")
+                    })
+                    .collect();
+                format!(
+                    "format!(\"%{{}}{{}}\", inspect_atom({module:?}), inspect_sequence(\"{{\", \"}}\", [{}]))",
+                    fields.join(", ")
+                )
+            }
             Shape::Function { id, .. } => format!("{:?}.to_owned()", format!("&{id}")),
             Shape::Closure { .. } => "\"anonymous function\".to_owned()".into(),
         },
@@ -564,4 +581,49 @@ fn list_text(value: &str, element: Type, representation: Representation<'_>) -> 
         "u8::try_from(*_item).ok()"
     };
     format!("inspect_charlist(({value}).iter().map(|_item| {ascii})).unwrap_or_else(|| {list})")
+}
+
+fn map_text(value: &str, key: Type, item: Type, representation: Representation<'_>) -> String {
+    let order = map_key_order(key, key, representation);
+    let label = match (key, representation.shapes.get(key)) {
+        (Type::Atom, _) => "keyword_label(*_key)".into(),
+        (Type::Shape(id), Some(Shape::Union(members))) => members
+            .iter().position(|ty| *ty == Type::Atom)
+            .map_or_else(|| "None".into(), |member| {
+                format!("match _key {{ Shape{id}::V{member}(atom) => keyword_label(*atom), _ => None }}")
+            }),
+        _ => "None".into(),
+    };
+    let key = value_text("_key", key, representation);
+    let item = value_text("_item", item, representation);
+    format!(
+        "inspect_map({value}, |_left, _right| {order}, |_key| {label}, |_key| {key}, |_item| {item})"
+    )
+}
+
+fn map_key_order(left: Type, right: Type, representation: Representation<'_>) -> String {
+    for (side, ty) in [("_left", left), ("_right", right)] {
+        if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, representation.shapes.get(ty))
+        {
+            let mut order = format!("match {side} {{ ");
+            for (member, &ty) in members.iter().enumerate() {
+                let comparison = if side == "_left" {
+                    map_key_order(ty, right, representation)
+                } else {
+                    map_key_order(left, ty, representation)
+                };
+                write!(order, "Shape{id}::V{member}({side}) => {comparison}, ").unwrap();
+            }
+            order.push('}');
+            return order;
+        }
+    }
+    match (left, right) {
+        (Type::Float, Type::Float) => {
+            "f64::from_bits(_left.0).total_cmp(&f64::from_bits(_right.0))".into()
+        }
+        (Type::Integer, Type::Float) => "std::cmp::Ordering::Less".into(),
+        (Type::Float, Type::Integer) => "std::cmp::Ordering::Greater".into(),
+        _ => scalar_order(Comparison::Less, left, right, representation).into(),
+    }
 }

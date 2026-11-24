@@ -179,6 +179,7 @@
         case = applicationFor patternFixtures "case" "NativeCase.main/0" null;
         captures = applicationFor patternFixtures "captures" "NativeCaptures.main/0" null;
         compound-failure = applicationFor patternFixtures "case" "NativeCase.compound_failure/0" null;
+        map-failure = applicationFor patternFixtures "case" "NativeCase.map_failure/0" null;
         cleanup = applicationFor patternFixtures "cleanup" "NativeCleanup.main/0" null;
         cleanup-else = applicationFor patternFixtures "cleanup" "NativeCleanup.else_result/0" null;
         cleanup-rescue = applicationFor patternFixtures "cleanup" "NativeCleanup.rescued/0" null;

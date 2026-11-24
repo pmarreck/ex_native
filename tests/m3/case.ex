@@ -1,3 +1,7 @@
+defmodule NativeDetail do
+  defstruct z: 1, a: 2
+end
+
 defmodule NativeCase do
   def main do
     IO.puts(select(subject(), "pin"))
@@ -30,6 +34,21 @@ defmodule NativeCase do
 
     case identity({:received, ["text", <<0, 255>>, 4096], [97, 98]}) do
       {:wanted, _, _} -> "unexpected"
+    end
+  end
+
+  def map_failure do
+    IO.puts("before")
+
+    value =
+      case List.first(System.argv(), "struct") do
+        "keys" -> %{1.0 => :one, -20 => :neg, -12.5 => :other, 10 => :ten, "key" => :end}
+        "empty" -> %{}
+        _ -> %{a: %NativeDetail{}, "bad key": 10}
+      end
+
+    case identity(value) do
+      %{missing: :wanted} -> "unexpected"
     end
   end
 

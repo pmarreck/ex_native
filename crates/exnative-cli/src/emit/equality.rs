@@ -97,10 +97,12 @@ impl Equality {
                 Some(Shape::Struct {
                     module: left_tag,
                     fields: left_fields,
+                    ..
                 }),
                 Some(Shape::Struct {
                     module: right_tag,
                     fields: right_fields,
+                    ..
                 }),
             ) if left_tag == right_tag
                 && left_fields
@@ -117,7 +119,7 @@ impl Equality {
                     representation,
                 )
             }
-            (Some(Shape::Struct { module, fields }), Some(Shape::Map(Some((key, value))))) => {
+            (Some(Shape::Struct { module, fields, .. }), Some(Shape::Map(Some((key, value))))) => {
                 self.struct_map(exact, module, fields, (*key, *value), representation)
             }
             (Some(Shape::Map(Some(_))), Some(Shape::Struct { .. })) => {

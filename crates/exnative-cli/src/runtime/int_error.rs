@@ -172,3 +172,56 @@ fn inspect_charlist(bytes: impl Iterator<Item = Option<u8>>) -> Option<String> {
     let text = std::str::from_utf8(&bytes).expect("printable charlist uses ASCII");
     Some(format!("~c{}", quoted_text(text)))
 }
+
+fn inspect_atom(atom: &str) -> String {
+    if matches!(atom, "nil" | "false" | "true" | "Elixir") {
+        return atom.into();
+    }
+    if let Some(alias) = atom.strip_prefix("Elixir.")
+        && alias.split('.').all(|part| {
+            part.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
+                && part.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        })
+    {
+        return alias.into();
+    }
+    format!(":{}", atom_label(atom))
+}
+
+fn atom_label(atom: &str) -> String {
+    let name = atom.strip_suffix('?').or_else(|| atom.strip_suffix('!')).unwrap_or(atom);
+    let mut bytes = name.bytes();
+    let identifier = bytes.next().is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_')
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'@'));
+    if identifier || matches!(atom, "+" | "-" | "*" | "/" | "++" | "--" | "<>" | "==" | "===" |
+        "!=" | "!==" | "<" | ">" | "<=" | ">=" | "!" | "^" | "=" | "::" | ".." | "|>" | "~~~")
+    {
+        atom.into()
+    } else {
+        quoted_text(atom)
+    }
+}
+
+fn keyword_label(atom: &str) -> Option<&str> {
+    (atom != "Elixir" && !atom.starts_with("Elixir.")).then_some(atom)
+}
+
+fn inspect_map<'a, K, V>(
+    map: &'a std::collections::HashMap<K, V>,
+    order: impl Fn(&K, &K) -> std::cmp::Ordering,
+    keyword: impl Fn(&'a K) -> Option<&'a str>,
+    key_text: impl Fn(&K) -> String,
+    value_text: impl Fn(&V) -> String,
+) -> String {
+    let mut entries: Vec<_> = map.iter().collect();
+    entries.sort_by(|(left, _), (right, _)| order(left, right));
+    let use_keywords = entries.iter().all(|(key, _)| keyword(key).is_some());
+    inspect_sequence("%{", "}", entries.into_iter().map(|(key, value)| {
+        if use_keywords {
+            let label = atom_label(keyword(key).expect("all keys have keyword labels"));
+            format!("{label}: {}", value_text(value))
+        } else {
+            format!("{} => {}", key_text(key), value_text(value))
+        }
+    }))
+}

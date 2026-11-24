@@ -386,7 +386,7 @@ impl Analyzer<'_> {
             };
             return Ok((domain, element));
         }
-        if let Some(Shape::Struct { module, fields }) = self.shapes.get(source.ty)
+        if let Some(Shape::Struct { module, fields, .. }) = self.shapes.get(source.ty)
             && module == "Elixir.Range"
             && let [Some(first), Some(last), Some(step)] = ["first", "last", "step"].map(|field| {
                 fields
