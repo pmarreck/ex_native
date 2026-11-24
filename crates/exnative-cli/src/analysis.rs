@@ -328,6 +328,7 @@ impl TypedExpr {
             | ExprKind::BitSize { value, .. }
             | ExprKind::ForCollect(value)
             | ExprKind::ForYield(value)
+            | ExprKind::ForUpdate { value, .. }
             | ExprKind::Project { value, .. } => (from_ref(value.as_ref()), &[], None),
             ExprKind::ListFirst { list, default } => {
                 (from_ref(list.as_ref()), &[], default.as_deref())
@@ -346,6 +347,10 @@ impl TypedExpr {
             }
             | ExprKind::ForFilter {
                 condition: left,
+                body: right,
+            }
+            | ExprKind::ForReduce {
+                initial: left,
                 body: right,
             }
             | ExprKind::MapHasKey {
@@ -371,6 +376,7 @@ impl TypedExpr {
             | ExprKind::CaseValue { .. }
             | ExprKind::Argv
             | ExprKind::ForItem { .. }
+            | ExprKind::ForAccumulator
             | ExprKind::Map(_)
             | ExprKind::Cond(_)
             | ExprKind::Struct(_) => (&[], &[], None),
@@ -442,6 +448,15 @@ pub enum ExprKind {
     Cond(Vec<(TypedExpr, TypedExpr)>),
     ForCollect(Box<TypedExpr>),
     ForYield(Box<TypedExpr>),
+    ForReduce {
+        initial: Box<TypedExpr>,
+        body: Box<TypedExpr>,
+    },
+    ForUpdate {
+        value: Box<TypedExpr>,
+        destination: Type,
+    },
+    ForAccumulator,
     ForLoop {
         source: Box<TypedExpr>,
         domain: ForDomain,
@@ -804,7 +819,7 @@ impl Analyzer<'_> {
                 success,
                 otherwise,
             } => self.with_expression(steps, success, otherwise.as_deref(), caller, params)?,
-            Node::For { steps, body } => self.comprehension(steps, body, caller, params)?,
+            Node::For { steps, result } => self.comprehension(steps, result, caller, params)?,
             Node::Call { module, name, args } => {
                 return self.call(expr, caller, params, module.as_deref(), name, args);
             }

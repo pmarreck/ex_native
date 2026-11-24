@@ -139,7 +139,7 @@ pub enum Node {
     },
     For {
         steps: Vec<ForStep>,
-        body: Box<Expr>,
+        result: Box<ForResult>,
     },
     Call {
         module: Option<String>,
@@ -210,6 +210,13 @@ pub enum ForStep {
     Filter {
         value: Expr,
     },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ForResult {
+    List { body: Expr },
+    Reduce { initial: Expr, clauses: Vec<Clause> },
 }
 
 #[derive(Deserialize)]

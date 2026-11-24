@@ -6,9 +6,11 @@ import sys
 import tempfile
 
 
-def run(*args, root, env):
+def run(*args, root, env, error=None):
     result = subprocess.run(args, cwd=root, env=env, capture_output=True, timeout=30)
-    assert result.returncode == 0, result.stderr.decode(errors="replace")
+    assert result.returncode == (1 if error else 0), result.stderr.decode(errors="replace")
+    if error:
+        assert result.stderr.startswith(error), result.stderr
     return result.stdout
 
 
@@ -34,13 +36,27 @@ def check_binary_generators(source, paths, root, env):
             assert run(paths["binary-generators"]["executable"], *args, root=root, env=env) == oracle
 
 
+def check_reductions(source, paths, root, env):
+    oracle = run("elixir", "-r", source, "-e", "NativeReductions.main()", root=root, env=env)
+    assert oracle == b"initialize\n1\n3\nlater clause\n9\ninitialize\n1\n"
+    error = b"** (CaseClauseError) no case clause matching:\n\n    0\n\n"
+    failed = run("elixir", "-r", source, "-e", "NativeReductions.mismatch()", root=root, env=env, error=error)
+    assert failed == b"before\n"
+    if paths:
+        assert run(paths["reductions"]["executable"], root=root, env=env) == oracle
+        assert run(paths["reduce-mismatch"]["executable"], root=root, env=env, error=error) == failed
+
+
 def check_graphs(paths):
     if paths:
         for name, app in paths.items():
             report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
-            assert report["dependencies"] == (["ibig"] if name == "wide-ranges" else [])
-            generator = "for-binary" if name == "binary-generators" else "for-range"
-            assert {"for-list", generator} <= report["capabilities"].keys()
+            assert report["dependencies"] == (["ibig"] if name in {"wide-ranges", "reductions"} else [])
+            if name in {"reductions", "reduce-mismatch"}:
+                assert "for-reduce" in report["capabilities"]
+            else:
+                generator = "for-binary" if name == "binary-generators" else "for-range"
+                assert {"for-list", generator} <= report["capabilities"].keys()
 
 
 if __name__ == "__main__":
@@ -51,5 +67,6 @@ if __name__ == "__main__":
         env = {"PATH": os.environ["PATH"], "HOME": str(root), "LANG": "C.UTF-8", "ERL_FLAGS": "+S 2:2"}
         check(fixtures / "comprehensions.ex", paths, root, env)
         check_binary_generators(fixtures / "binary-generators.ex", paths, root, env)
+        check_reductions(fixtures / "reductions.ex", paths, root, env)
     check_graphs(paths)
-    print("List, integer range, and binary comprehension checks passed")
+    print("List, integer range, binary, and reduction comprehension checks passed")

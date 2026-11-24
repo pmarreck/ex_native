@@ -38,7 +38,7 @@ impl std::fmt::Display for RuntimeError {
                 "** (ArgumentError) errors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36",
             ),
             Self::InvalidChardata => formatter.write_str("** (ArgumentError) argument error"),
-            Self::CaseClause(value) => write!(formatter, "** (CaseClauseError) no case clause matching: {value}"),
+            Self::CaseClause(value) => write!(formatter, "** (CaseClauseError) no case clause matching:\n\n    {value}\n"),
             Self::FunctionClause(function) => write!(
                 formatter,
                 "** (FunctionClauseError) no function clause matching in {function}"

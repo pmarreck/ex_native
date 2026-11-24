@@ -223,6 +223,8 @@ impl Proof<'_> {
             | ExprKind::ShortBoolean(_, _, _)
             | ExprKind::ForCollect(_)
             | ExprKind::ForYield(_)
+            | ExprKind::ForReduce { .. }
+            | ExprKind::ForUpdate { .. }
             | ExprKind::ForLoop { .. }
             | ExprKind::ForFilter { .. }
             | ExprKind::BitLengthCheck { .. }
@@ -252,6 +254,7 @@ impl Proof<'_> {
             | ExprKind::Atom(_)
             | ExprKind::Float(_)
             | ExprKind::ForItem { .. }
+            | ExprKind::ForAccumulator
             | ExprKind::Argv => Ok(None),
             ExprKind::CaseValue { .. } => {
                 if wide_bit_field(&expr.kind) {

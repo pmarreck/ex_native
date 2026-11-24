@@ -184,11 +184,11 @@ defmodule ExNative.Frontend.Exchange do
   defp node({:for, _, args}, id, file, origin) do
     {options, steps} = List.pop_at(args, -1)
 
-    if Keyword.get(options, :into, []) == [] and Keyword.drop(options, [:do, :into]) == [] do
+    if result = for_result(options, id, file, origin) do
       %{
         kind: "for",
         steps: Enum.with_index(steps, &for_step(&1, "#{id}.step.#{&2}", file, origin)),
-        body: expression(Keyword.fetch!(options, :do), id <> ".body", file, origin)
+        result: result
       }
     else
       unsupported("comprehension collection options")
@@ -340,6 +340,23 @@ defmodule ExNative.Frontend.Exchange do
     do: Map.put(with_step(value, id, file, origin), :binary, false)
   defp for_step(value, id, file, origin),
     do: %{kind: "filter", value: expression(value, id <> ".filter", file, origin)}
+
+  defp for_result(options, id, file, origin) do
+    cond do
+      Keyword.has_key?(options, :reduce) and Keyword.drop(options, [:do, :reduce]) == [] ->
+        %{
+          kind: "reduce",
+          initial: expression(Keyword.fetch!(options, :reduce), id <> ".initial", file, origin),
+          clauses: Enum.with_index(Keyword.fetch!(options, :do), &case_clause(&1, "#{id}.reduce.#{&2}", file, origin))
+        }
+
+      Keyword.get(options, :into, []) == [] and Keyword.drop(options, [:do, :into]) == [] ->
+        %{kind: "list", body: expression(Keyword.fetch!(options, :do), id <> ".body", file, origin)}
+
+      true ->
+        nil
+    end
+  end
 
   defp guarded_pattern({:when, _, [pattern, guard]}), do: {pattern, guard_alternatives(guard)}
   defp guarded_pattern(pattern), do: {pattern, []}

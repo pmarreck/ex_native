@@ -951,6 +951,35 @@ fn expression<'a>(
             expression(value, indices, rust, line, mappings, representation);
             rust.push_str("); \"nil\" }");
         }
+        ExprKind::ForReduce { initial, body } => {
+            write!(
+                rust,
+                "{{ let mut _for_accumulator: {} = ",
+                type_name(initial.ty, representation)
+            )
+            .unwrap();
+            expression(initial, indices, rust, line, mappings, representation);
+            rust.push_str("; let _ = ");
+            expression(body, indices, rust, line, mappings, representation);
+            rust.push_str("; _for_accumulator }");
+        }
+        ExprKind::ForUpdate { value, destination } => {
+            write!(
+                rust,
+                "{{ let _next: {} = ",
+                type_name(value.ty, representation)
+            )
+            .unwrap();
+            expression(value, indices, rust, line, mappings, representation);
+            let next = coerce("_next", value.ty, *destination, representation.shapes);
+            write!(rust, "; _for_accumulator = {next}; \"nil\" }}").unwrap();
+        }
+        ExprKind::ForAccumulator => {
+            rust.push_str("_for_accumulator");
+            if needs_clone(expr.ty, representation) {
+                rust.push_str(".clone()");
+            }
+        }
         ExprKind::ForLoop {
             source,
             domain,

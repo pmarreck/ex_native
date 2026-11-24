@@ -2,37 +2,83 @@ use super::{Analyzer, ExprKind, FunctionId, MatchFailure, PatternPlan, Subject, 
 use crate::analysis::ForDomain;
 use crate::diagnostic::Diagnostic;
 use crate::shapes::Shape;
-use crate::wire::{BitSegment, Expr, ForStep, Node, NumericBitSize, Pattern, PatternNode};
+use crate::wire::{
+    BitSegment, Clause, Expr, ForResult, ForStep, Node, NumericBitSize, Pattern, PatternNode,
+};
+
+enum ForTerminal<'a> {
+    Yield(&'a Expr),
+    Reduce {
+        origin: &'a Expr,
+        ty: Type,
+        clauses: &'a [Clause],
+    },
+}
 
 impl Analyzer<'_> {
     pub(in crate::analysis) fn comprehension(
         &mut self,
         steps: &[ForStep],
-        body: &Expr,
+        result: &ForResult,
         caller: &FunctionId,
         scope: &[(u32, Type)],
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        self.record_capability("for-list", "for");
-        let (element, flow) = self.comprehension_steps(steps, body, caller, scope)?;
-        Ok((
-            self.shapes.list(element),
-            ExprKind::ForCollect(Box::new(flow)),
-        ))
+        match result {
+            ForResult::List { body } => {
+                self.record_capability("for-list", "for");
+                let (element, flow) =
+                    self.comprehension_steps(steps, &ForTerminal::Yield(body), caller, scope)?;
+                Ok((
+                    self.shapes.list(element),
+                    ExprKind::ForCollect(Box::new(flow)),
+                ))
+            }
+            ForResult::Reduce { initial, clauses } => {
+                self.record_capability("for-reduce", "for reduce");
+                let seed = self.expression(initial, caller, scope)?;
+                let (_, body) = self.comprehension_steps(
+                    steps,
+                    &ForTerminal::Reduce {
+                        origin: initial,
+                        ty: seed.ty,
+                        clauses,
+                    },
+                    caller,
+                    scope,
+                )?;
+                Ok((
+                    seed.ty,
+                    ExprKind::ForReduce {
+                        initial: Box::new(seed),
+                        body: Box::new(body),
+                    },
+                ))
+            }
+        }
     }
 
     fn comprehension_steps(
         &mut self,
         steps: &[ForStep],
-        result: &Expr,
+        result: &ForTerminal<'_>,
         caller: &FunctionId,
         scope: &[(u32, Type)],
     ) -> Result<(Option<Type>, TypedExpr), Diagnostic> {
         let Some((step, remaining)) = steps.split_first() else {
-            let value = self.expression(result, caller, scope)?;
-            return Ok((
-                Some(value.ty),
-                flow(result, ExprKind::ForYield(Box::new(value))),
-            ));
+            return match result {
+                ForTerminal::Yield(result) => {
+                    let value = self.expression(result, caller, scope)?;
+                    Ok((
+                        Some(value.ty),
+                        flow(result, ExprKind::ForYield(Box::new(value))),
+                    ))
+                }
+                ForTerminal::Reduce {
+                    origin,
+                    ty,
+                    clauses,
+                } => Ok((None, self.reduce_step(origin, *ty, clauses, caller, scope)?)),
+            };
         };
         match step {
             ForStep::Filter { value } => {
@@ -104,6 +150,59 @@ impl Analyzer<'_> {
                 ))
             }
         }
+    }
+
+    fn reduce_step(
+        &mut self,
+        origin: &Expr,
+        ty: Type,
+        clauses: &[Clause],
+        caller: &FunctionId,
+        scope: &[(u32, Type)],
+    ) -> Result<TypedExpr, Diagnostic> {
+        let accumulator = TypedExpr {
+            id: origin.id.clone(),
+            span: origin.span.clone(),
+            ty,
+            kind: ExprKind::ForAccumulator,
+        };
+        let (output, kind) = self.match_clauses(
+            vec![accumulator],
+            clauses,
+            caller,
+            scope,
+            MatchFailure::Case,
+        )?;
+        let output = if matches!(&kind, ExprKind::Case { clauses, .. } if clauses.is_empty()) {
+            ty
+        } else {
+            output
+        };
+        if !self
+            .shapes
+            .alternatives(&output)
+            .iter()
+            .all(|member| self.shapes.alternatives(&ty).contains(member))
+        {
+            return Err(self.reject(
+                "EXN-TYPE-UNRESOLVED",
+                "for reduce requires a stable accumulator type",
+                &origin.span,
+            ));
+        }
+        let value = TypedExpr {
+            id: origin.id.clone(),
+            span: origin.span.clone(),
+            ty: output,
+            kind,
+        };
+        Ok(flow(
+            origin,
+            ExprKind::ForUpdate {
+                value: Box::new(value),
+                destination: ty,
+            },
+        ))
     }
 
     fn generator_domain(
