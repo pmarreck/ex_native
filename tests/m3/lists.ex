@@ -15,6 +15,44 @@ defmodule NativeListPatterns do
     IO.puts(updated === ["new", "old"] and previous === "new")
   end
 
+  def access do
+    arguments = System.argv()
+
+    value =
+      case List.first(arguments) do
+        "mixed" -> ["typed list", :tail]
+        "nonlist" -> :not_a_list
+        _ -> arguments
+      end
+
+    case value do
+      list when hd(list) === "match" -> IO.puts("matched head")
+      _ -> IO.puts("guard fallthrough")
+    end
+
+    try do
+      IO.puts(hd(value))
+      IO.puts(length(tl(value)))
+    rescue
+      ArgumentError -> IO.puts("not a nonempty list")
+    end
+
+    list_width(<<1, ?A>>)
+    list_width(<<2, ?A>>)
+  end
+
+  def access_error do
+    arguments = System.argv()
+    if List.first(arguments) === "head", do: hd(tl(arguments)), else: tl(arguments)
+  end
+
+  defp list_width(packet) do
+    case packet do
+      <<width, data::binary-size(width)>> -> IO.puts(<<data::binary-size(hd([width]))>>)
+      _ -> IO.puts("wrong width")
+    end
+  end
+
   defp arguments([]), do: "empty"
   defp arguments(["literal"]), do: "literal"
   defp arguments([same, same]), do: "repeated"

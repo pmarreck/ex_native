@@ -6,6 +6,7 @@ enum RuntimeError {
     InvalidIntegerText,
     InvalidRadix,
     InvalidChardata,
+    NonemptyList,
     InvalidBinaryPart,
     BinaryPartRange(&'static str),
     BitConstruction(usize, &'static str, String),
@@ -44,6 +45,7 @@ impl RuntimeError {
             Self::InvalidIntegerText
             | Self::InvalidRadix
             | Self::InvalidChardata
+            | Self::NonemptyList
             | Self::InvalidBinaryPart
             | Self::BinaryPartRange(_)
             | Self::RegexOptions
@@ -92,6 +94,7 @@ impl std::fmt::Display for RuntimeError {
                 "** (ArgumentError) errors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36",
             ),
             Self::InvalidChardata | Self::InvalidBinaryPart => formatter.write_str("** (ArgumentError) argument error"),
+            Self::NonemptyList => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n"),
             Self::BinaryPartRange(argument) => write!(formatter,
                 "** (ArgumentError) errors were found at the given arguments:\n\n  * {argument} argument: out of range\n"
             ),

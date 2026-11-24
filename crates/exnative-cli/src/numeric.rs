@@ -267,6 +267,7 @@ impl Proof<'_> {
             | ExprKind::StringToCharlist(_)
             | ExprKind::SplitWords(_)
             | ExprKind::TrimWhitespace(..)
+            | ExprKind::ListAccess(..)
             | ExprKind::StringChars(_)
             | ExprKind::Grapheme(..)
             | ExprKind::ChardataToBinary { .. }

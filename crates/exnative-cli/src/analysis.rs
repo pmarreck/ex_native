@@ -77,6 +77,7 @@ pub enum Adapter {
     SplitWords,
     TrimWhitespace(TrimOp),
     MapList,
+    ListAccess(ListAccess),
     StringToCharlist,
     Grapheme(GraphemeOp),
     Regex(RegexCall),
@@ -183,6 +184,8 @@ impl Adapter {
             ("String", "trim_leading", 1) => Some(Self::TrimWhitespace(TrimOp::Leading)),
             ("String", "trim_trailing", 1) => Some(Self::TrimWhitespace(TrimOp::Trailing)),
             ("lists", "map", 2) => Some(Self::MapList),
+            ("erlang" | "Kernel", "hd", 1) => Some(Self::ListAccess(ListAccess::Head)),
+            ("erlang" | "Kernel", "tl", 1) => Some(Self::ListAccess(ListAccess::Tail)),
             ("String.Chars", "to_string", 1) => Some(Self::StringChars),
             ("Kernel", "=~", 2) => Some(Self::Regex(RegexCall::Operator)),
             ("List", "to_string", 1) => Some(Self::ListToString),
@@ -292,6 +295,8 @@ impl Adapter {
                 TrimOp::Trailing => "String.trim_trailing/1",
             },
             Self::MapList => "lists.map/2",
+            Self::ListAccess(ListAccess::Head) => "Kernel.hd/1",
+            Self::ListAccess(ListAccess::Tail) => "Kernel.tl/1",
             Self::Regex(RegexCall::StringFirst) => "String.match?/2",
             Self::Regex(RegexCall::Operator) | Self::BinaryContains => "Kernel.=~/2",
             Self::ListToString => "List.to_string/1",
@@ -357,6 +362,7 @@ impl Adapter {
             Self::SplitWords => "split-words",
             Self::TrimWhitespace(_) => "trim-whitespace",
             Self::MapList => "map-list",
+            Self::ListAccess(_) => "list-access",
             Self::BinaryContains => "binary-search",
             Self::Argv => "argv",
             Self::Join => "binary-assembly",
@@ -383,6 +389,12 @@ pub enum TrimOp {
     Both,
     Leading,
     Trailing,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ListAccess {
+    Head,
+    Tail,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -587,6 +599,7 @@ impl TypedExpr {
             | ExprKind::StringToCharlist(value)
             | ExprKind::SplitWords(value)
             | ExprKind::TrimWhitespace(_, value)
+            | ExprKind::ListAccess(_, value)
             | ExprKind::StringChars(value)
             | ExprKind::Grapheme(_, value)
             | ExprKind::ChardataToBinary { value, .. }
@@ -852,6 +865,7 @@ pub enum ExprKind {
     StringToCharlist(Box<TypedExpr>),
     SplitWords(Box<TypedExpr>),
     TrimWhitespace(TrimOp, Box<TypedExpr>),
+    ListAccess(ListAccess, Box<TypedExpr>),
     StringChars(Box<TypedExpr>),
     Grapheme(GraphemeOp, Box<TypedExpr>),
     ChardataToBinary {
@@ -2515,6 +2529,27 @@ impl Analyzer<'_> {
                 let callee = args.next().expect("resolved lists.map arity");
                 let list = args.next().expect("resolved lists.map arity");
                 return self.map_list(callee, list, span);
+            }
+            Adapter::ListAccess(operation) => {
+                let value = args.next().expect("resolved list access arity");
+                let output: Vec<_> = self
+                    .shapes
+                    .alternatives(&value.ty)
+                    .iter()
+                    .filter_map(|&member| {
+                        let element = self.shapes.list_element(member).flatten()?;
+                        Some(match operation {
+                            ListAccess::Head => element,
+                            ListAccess::Tail => member,
+                        })
+                    })
+                    .collect();
+                let ty = if output.is_empty() {
+                    Type::Atom
+                } else {
+                    self.shapes.union(output)
+                };
+                (ty, ExprKind::ListAccess(operation, Box::new(value)))
             }
             Adapter::BooleanNot => (
                 Type::Atom,

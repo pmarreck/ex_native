@@ -117,6 +117,27 @@ def check_list_patterns(source, paths, root, env):
         assert oracle.stdout == first_lines + suffix, (args, oracle.stdout)
         if paths:
             assert run(paths["lists"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
+
+    for args, expected in [
+        ((), b"guard fallthrough\nnot a nonempty list\n"),
+        (("match", "tail"), b"matched head\nmatch\n1\n"),
+        (("mixed",), b"guard fallthrough\ntyped list\n1\n"),
+        (("nonlist",), b"guard fallthrough\nnot a nonempty list\n"),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", "NativeListPatterns.access()", "--", *args, root=root, env=env)
+        assert oracle.stdout == expected + b"A\nwrong width\n", (args, oracle.stdout, oracle.stderr)
+        if paths:
+            native = run(paths["list-access"]["executable"], *args, root=root, env=env)
+            assert native.stdout == oracle.stdout and native.stderr == b"", (args, native.stderr)
+
+    message = b"** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\n"
+    for args in [(), ("head",)]:
+        oracle = run("elixir", "-r", source, "-e", "NativeListPatterns.access_error()", "--", *args,
+                     root=root, env=env, status=1)
+        assert oracle.stdout == b"" and message in oracle.stderr, (args, oracle.stderr)
+        if paths:
+            native = run(paths["list-access-error"]["executable"], *args, root=root, env=env, status=1)
+            assert native.stdout == b"" and native.stderr == message, (args, native.stderr)
     if paths:
         report = json.loads((Path(paths["lists"]["evidence"]) / "reachability.json").read_text())
         assert report["dependencies"] == []

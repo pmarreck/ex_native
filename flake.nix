@@ -216,6 +216,8 @@
         function-missing = applicationFor patternFixtures "functions" "NativeFunctionClauses.missing/0" null;
         guards = applicationFor patternFixtures "guards" "NativeTypeGuards.main/0" null;
         lists = applicationFor patternFixtures "lists" "NativeListPatterns.main/0" null;
+        list-access = applicationFor patternFixtures "lists" "NativeListPatterns.access/0" null;
+        list-access-error = applicationFor patternFixtures "lists" "NativeListPatterns.access_error/0" null;
         list-unions = applicationFor patternFixtures "list-unions" "NativeListUnions.main/0" null;
         maps = applicationFor patternFixtures "maps" "NativeMapPatterns.main/0" null;
         missing = applicationFor patternFixtures "case" "NativeCase.missing/0" null;

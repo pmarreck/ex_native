@@ -6,8 +6,8 @@ mod tail;
 
 use crate::analysis::{
     Adapter, BitPosition, BooleanOp, CollectorValue, ExprKind, ForDomain, FunctionId, FunctionTail,
-    GraphemeOp, MatchStep, Program, Projection, RadixOp, RegexCapture, RegexRun, RescueMessage,
-    TransferKind, TrimOp, Type, TypedExpr, puts_types,
+    GraphemeOp, ListAccess, MatchStep, Program, Projection, RadixOp, RegexCapture, RegexRun,
+    RescueMessage, TransferKind, TrimOp, Type, TypedExpr, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -187,6 +187,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         "raise",
         "throw",
         "exit",
+        "list-access",
     ]
     .iter()
     .any(|capability| program.reachability.capabilities.contains_key(*capability));
@@ -750,6 +751,39 @@ fn map_fields(ty: Type, shapes: &Shapes) -> Option<(Type, Type)> {
 
 fn list_element(ty: Type, shapes: &Shapes) -> Option<Type> {
     shapes.list_element(ty).expect("analysis requires a list")
+}
+
+fn list_access(
+    value: &str,
+    source: Type,
+    result: Type,
+    operation: ListAccess,
+    representation: Representation<'_>,
+) -> String {
+    let shapes = representation.shapes;
+    if let (Type::Shape(id), Some(Shape::Union(members))) = (source, shapes.get(source)) {
+        let mut access = format!("match {value} {{ ");
+        for (index, member) in members.iter().enumerate() {
+            let read = list_access("_member", *member, result, operation, representation);
+            write!(access, "Shape{id}::V{index}(_member) => {read}, ").unwrap();
+        }
+        access.push('}');
+        return access;
+    }
+    let Some(element) = shapes.list_element(source).flatten() else {
+        return "return Err(RuntimeError::NonemptyList)".into();
+    };
+    let (read, ty) = match operation {
+        ListAccess::Head => (
+            format!("{value}.first().cloned().ok_or(RuntimeError::NonemptyList)?"),
+            element,
+        ),
+        ListAccess::Tail => (
+            format!("{value}.match_prefix::<1>(false).ok_or(RuntimeError::NonemptyList)?.1"),
+            source,
+        ),
+    };
+    coerce(&read, ty, result, shapes)
 }
 
 fn project(
@@ -1730,6 +1764,12 @@ fn expression<'a>(
             expression(value, indices, rust, line, mappings, representation);
             let read = project(value.ty, projection, expr.ty, representation);
             write!(rust, "; {read} }}").unwrap();
+        }
+        ExprKind::ListAccess(operation, value) => {
+            rust.push_str("{ let _list = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let outcome = list_access("_list", value.ty, expr.ty, *operation, representation);
+            write!(rust, "; {outcome} }}").unwrap();
         }
         ExprKind::ListFirst { list, default } => {
             let shapes = representation.shapes;

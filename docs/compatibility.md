@@ -72,6 +72,8 @@ Assignments in eager operands and `case` subjects use the binding versions assig
 
 List construction with `[head | tail]` shares a persistent tail when all new elements fit its native layout. It evaluates the prefix before the tail, including assignments with bindings visible after the construction. A tail known to be empty supports any typed prefix. Improper lists, construction on argv list views, and changes to the tail's element layout remain open.
 
+Native `hd/1` and `tl/1` read typed nonempty lists and argv. The tests select between list layouts and a nonlist value at runtime, compare the argument error for an empty list, and verify guard fallthrough. A bitstring construction also computes its segment width through `hd/1`.
+
 ## Guard narrowing
 
 The compiler combines type restrictions from both sides of a guard conjunction and keeps the alternatives from a guard disjunction or repeated `when` clauses. The fixtures cover two independently narrowed tuple fields and guard sequences that accept either bytes or partial-byte bitstrings.
