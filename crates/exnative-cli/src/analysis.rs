@@ -1707,6 +1707,7 @@ impl Analyzer<'_> {
             Node::Float { .. } => Some(Type::Float),
             Node::Binary { .. } => Some(Type::Binary),
             Node::Bitstring { .. } => Some(Type::Bitstring),
+            Node::List { items, tail: None } if items.is_empty() => Some(self.shapes.list(None)),
             Node::Variable { version } => scope
                 .iter()
                 .find_map(|(binding, ty)| (*binding == *version).then_some(*ty)),

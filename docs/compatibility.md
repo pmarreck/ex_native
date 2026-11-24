@@ -61,6 +61,8 @@ One source function alternates between an atom and a tuple for ten million and t
 
 When a recursive call uses a provisional result layout, the compiler checks it against the completed function and analyzes its consumers again if the layout changed. Quicksort exercises this with a base clause that returns an empty list and a recursive clause that returns a list of integers. The differential test checks empty input, duplicates, and integers beyond 64 bits.
 
+An empty-list base clause supplies a provisional return layout even when the recursive clause appears first. The original matrix transpose and distance-one edit generator exercise this with nested list construction. The tests compare empty, regular, and ragged matrices, including arbitrary-precision entries. They also compare the generated edit patterns and their matches on ASCII and Unicode inputs.
+
 ## Pattern errors
 
 The differential tests compare the Elixir exception message for an unmatched `with` else clause, a failed assignment, and a `case` failure that contains nested tuples, lists, binaries, charlists, maps, and structs. Diagnostics render struct fields in declaration order and use a deterministic order for map keys. Native stack traces, custom inspection, and the full range of Elixir's diagnostic formatting remain open.
@@ -222,11 +224,9 @@ The original `Collection.divide/2` matches Elixir for runtime bucket counts and 
 | Snippet | First observed blocker |
 | --- | --- |
 | RLE | Recursive list layout specialization reaches its limit after lowering `Enum.reverse/1` |
-| Distance-one edit combinations | Recursive return type inference after lowering `Enum.reverse/1` |
 | Printable binary | `Kernel.inspect/1` after lowering `Enum.find_index/2` |
 | Halton and streaming Fibonacci | `Stream.resource/3` and `Stream.iterate/2`, respectively, upstream of `Enum.take/2` and `Enum.fetch/2` |
 | Numbers to words with its integer-power dependency | `Enum.join/2` requires a binary list after lowering `ArgumentError.exception/1` |
-| Matrix transpose | Recursive return type inference |
 | Functional FizzBuzz currying | `:erlang.apply/2` after lowering `:erlang.fun_info/2` for `:arity` |
 | Sparkline and RPN text cleanup | `String.split/2` and `Regex.replace/3`, respectively |
 | Regex exercise | An improper list |

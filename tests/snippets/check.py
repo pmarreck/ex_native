@@ -202,6 +202,31 @@ def check_additional(source, paths, root, env):
                   b"true\ntrue\nfalse\nfalse\nfalse\nfalse\n")
 
 
+def check_recursive_layouts(source, paths, root, env):
+    matrices = [
+        ((), []),
+        (("", ""), []),
+        (("1 2 3", "4 5 6"), [[1, 4], [2, 5], [3, 6]]),
+        (("", "1 2", "3", "4 5 6"), [[1, 3, 4], [2, 5], [6]]),
+        ((f"{2**100} 0", f"{-2**100} 1"), [[2**100, -2**100], [0, 1]]),
+    ]
+    for rows, columns in matrices:
+        expected = b"".join(b"column\n" + lines(column) for column in columns)
+        compare(source, paths, root, env, "transpose", rows, expected, module="NativeRecursiveSnippets")
+
+    words = ("ba", "ab", "abc", "foobar", "café", "cfaé")
+    edits = [
+        ("ab", "^(?>ab|ba|ab.|a.b|.ab|a.?|.?b)$", b"true\ntrue\nfalse\nfalse\nfalse\nfalse\n"),
+        ("café", "^(?>café|caéf|cfaé|acfé|café.|caf.é|ca.fé|c.afé|.café|caf.?|ca.?é|c.?fé|.?afé)$",
+         b"false\nfalse\nfalse\nfalse\ntrue\ntrue\n"),
+        ("abcd", "^(?>abcd|abdc|acbd|bacd|abcd.|abc.d|ab.cd|a.bcd|.abcd|abc.?|ab.?d|a.?cd|.?bcd)$",
+         b"false\nfalse\ntrue\nfalse\nfalse\nfalse\n"),
+    ]
+    for ideal, regex, matched in edits:
+        compare(source, paths, root, env, "distance_one", (ideal, *words), lines([regex]) + matched,
+                module="NativeRecursiveSnippets")
+
+
 if __name__ == "__main__":
     source = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -211,4 +236,5 @@ if __name__ == "__main__":
         check(source, paths, root, env)
         check_maze(source.with_name("maze.ex"), paths, root, env)
         check_additional(source.with_name("additional.ex"), paths, root, env)
+        check_recursive_layouts(source.with_name("recursive_layouts.ex"), paths, root, env)
     print("Original Elixir snippets matched the native executables" if paths else "Elixir snippet outputs verified")

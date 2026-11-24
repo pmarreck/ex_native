@@ -455,6 +455,11 @@
         damerau = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.damerau/0" bigintGraphemeVendor;
         quicksort = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.quicksort/0" bigintVendor;
         collection_division = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.collection_division/0" bigintVendor;
+        transpose = applicationFor snippetFixtures "recursive_layouts" "NativeRecursiveSnippets.transpose/0" bigintVendor;
+        distance_one = applicationWith snippetFixtures "recursive_layouts" "NativeRecursiveSnippets.distance_one/0" {
+          cargoVendor = graphemeVendor;
+          pcre2 = regexPcre2.out;
+        };
         integer_power = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.integer_power/0" bigintVendor;
         id3 = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.id3/0" bigintVendor;
         ordered = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.ordered/0" null;
