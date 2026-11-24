@@ -302,16 +302,30 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     }
     if join {
         rust.push_str(
-            r#"fn join_binaries(items: BinaryList, separator: Binary) -> Binary {
+            r#"fn join_binaries<'a>(mut items: impl Iterator<Item = &'a Binary>, separator: &Binary) -> Binary {
     let mut combined = Vec::new();
-    if let Some((first, rest)) = items.as_slice().split_first() {
+    if let Some(first) = items.next() {
         combined.extend_from_slice(first.as_bytes());
-        for item in rest {
+        for item in items {
             combined.extend_from_slice(separator.as_bytes());
             combined.extend_from_slice(item.as_bytes());
         }
     }
     Binary::Owned(combined.into())
+}
+
+"#,
+        );
+    }
+    if program
+        .reachability
+        .capabilities
+        .contains_key("range-construction")
+    {
+        rust.push_str(
+            r#"fn warn_descending_range() {
+    static WARNING: std::sync::Once = std::sync::Once::new();
+    WARNING.call_once(|| eprintln!("warning: Range.new/2 and first..last default to a step of -1 when last < first. Use Range.new(first, last, -1) or first..last//-1, or pass 1 if that was your intention"));
 }
 
 "#,
@@ -2219,12 +2233,46 @@ fn expression<'a>(
         }
         ExprKind::Argv => rust.push_str("system_argv()"),
         ExprKind::Join { items, separator } => {
-            rust.push_str("join_binaries(");
+            rust.push_str("{ let _items = ");
             expression(items, indices, rust, line, mappings, representation);
-            rust.push_str(", ");
+            rust.push_str("; let _separator = ");
             expression(separator, indices, rust, line, mappings, representation);
-            rust.push(')');
+            write!(rust, "; {} }}", join_list(items.ty, representation.shapes)).unwrap();
         }
+        ExprKind::RangeNew { first, last } => {
+            rust.push_str("{ let _first = ");
+            expression(first, indices, rust, line, mappings, representation);
+            rust.push_str("; let _last = ");
+            expression(last, indices, rust, line, mappings, representation);
+            let order = scalar_order(
+                Comparison::LessEqual,
+                Type::Integer,
+                Type::Integer,
+                representation,
+            );
+            let (up, down) = if representation.bigint {
+                ("Integer::Small(1)", "Integer::Small(-1)")
+            } else {
+                ("1i64", "-1i64")
+            };
+            write!(rust, "; let (_left, _right) = (&_first, &_last); let _step = if ({order}).is_le() {{ {up} }} else {{ warn_descending_range(); {down} }}; std::rc::Rc::new((_first, _last, _step)) }}").unwrap();
+        }
+    }
+}
+
+fn join_list(ty: Type, shapes: &Shapes) -> String {
+    if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, shapes.get(ty)) {
+        let mut joined = String::from("match _items { ");
+        for (index, member) in members.iter().enumerate() {
+            let arm = join_list(*member, shapes);
+            write!(joined, "Shape{id}::V{index}(_items) => {arm}, ").unwrap();
+        }
+        joined.push('}');
+        joined
+    } else if shapes.list_element(ty) == Some(None) {
+        "Binary::Literal(&[])".into()
+    } else {
+        "join_binaries(_items.iter(), &_separator)".into()
     }
 }
 

@@ -74,6 +74,7 @@ pub enum Adapter {
     Puts,
     Argv,
     Join,
+    RangeNew,
     SplitWords,
     TrimWhitespace(TrimOp),
     MapElements { enumerable: bool },
@@ -164,6 +165,7 @@ impl Adapter {
             ("IO", "puts", 1) => Some(Self::Puts),
             ("System", "argv", 0) => Some(Self::Argv),
             ("Enum", "join", 2) => Some(Self::Join),
+            ("Range", "new", 2) => Some(Self::RangeNew),
             ("String", "to_charlist", 1) => Some(Self::StringToCharlist),
             ("String", "length", 1) => Some(Self::Grapheme(GraphemeOp::Length)),
             ("String", "graphemes", 1) => Some(Self::Grapheme(GraphemeOp::Split)),
@@ -325,6 +327,7 @@ impl Adapter {
             Self::Transfer(TransferKind::Exit) => "Kernel.exit/1",
             Self::Argv => "System.argv/0",
             Self::Join => "Enum.join/2",
+            Self::RangeNew => "Range.new/2",
             Self::ParseInteger => "String.to_integer/1",
             Self::ParseIntegerRadix => "String.to_integer/2",
             Self::FormatInteger => "Integer.to_string/1",
@@ -394,6 +397,7 @@ impl Adapter {
             Self::BinaryContains => "binary-search",
             Self::Argv => "argv",
             Self::Join => "binary-assembly",
+            Self::RangeNew => "range-construction",
             Self::IntegerUnary(_) | Self::IntegerBinary(_) => "integer-arithmetic",
             Self::FloatUnary(_) | Self::FloatBinary(_) => "float-arithmetic",
             Self::ParseInteger | Self::ParseIntegerRadix => "integer-parsing",
@@ -732,6 +736,10 @@ impl TypedExpr {
             | ExprKind::Join {
                 items: left,
                 separator: right,
+            }
+            | ExprKind::RangeNew {
+                first: left,
+                last: right,
             } => (from_ref(left.as_ref()), from_ref(right.as_ref()), None),
             ExprKind::ForReduce {
                 source,
@@ -1085,6 +1093,10 @@ pub enum ExprKind {
     Join {
         items: Box<TypedExpr>,
         separator: Box<TypedExpr>,
+    },
+    RangeNew {
+        first: Box<TypedExpr>,
+        last: Box<TypedExpr>,
     },
 }
 
@@ -2723,7 +2735,13 @@ impl Analyzer<'_> {
             Adapter::Join => {
                 let items = args.next().expect("resolved Enum.join arity");
                 let separator = args.next().expect("resolved Enum.join arity");
-                if items.ty != Type::BinaryList || separator.ty != Type::Binary {
+                let binary_lists = self.shapes.alternatives(&items.ty).iter().all(|ty| {
+                    matches!(
+                        self.shapes.list_element(*ty),
+                        Some(None | Some(Type::Binary))
+                    )
+                });
+                if !binary_lists || separator.ty != Type::Binary {
                     return Err(self.reject(
                         "EXN-TYPE",
                         "Enum.join/2 requires a binary list and a binary separator",
@@ -2735,6 +2753,25 @@ impl Analyzer<'_> {
                     ExprKind::Join {
                         items: Box::new(items),
                         separator: Box::new(separator),
+                    },
+                )
+            }
+            Adapter::RangeNew => {
+                let first = args.next().expect("resolved Range.new arity");
+                let last = args.next().expect("resolved Range.new arity");
+                self.require_integer(adapter, &first)?;
+                self.require_integer(adapter, &last)?;
+                let declared = ["first", "last", "step"].map(str::to_owned);
+                let fields = declared
+                    .iter()
+                    .map(|name| (name.clone(), Type::Integer))
+                    .collect();
+                (
+                    self.shapes
+                        .struct_type("Elixir.Range".into(), fields, &declared),
+                    ExprKind::RangeNew {
+                        first: Box::new(first),
+                        last: Box::new(last),
                     },
                 )
             }

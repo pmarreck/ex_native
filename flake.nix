@@ -398,6 +398,21 @@
         python3 -B ${./tests/m6/check.py} ${comprehensionFixtures} ${applicationPaths "m6-comprehensions" comprehensionApplications} ${./examples/event-index.ex}
         touch "$out"
       '';
+      snippetFixtures = ./tests/snippets;
+      snippetApplications = {
+        population = applicationFor snippetFixtures "workloads" "NativeSnippetWorkloads.population/0" bigintVendor;
+        reverse = applicationFor snippetFixtures "workloads" "NativeSnippetWorkloads.reverse/0" null;
+        greet = applicationFor snippetFixtures "workloads" "NativeSnippetWorkloads.greet/0" null;
+        repeat_values = applicationFor snippetFixtures "workloads" "NativeSnippetWorkloads.repeat_values/0" bigintVendor;
+        fibonacci = applicationFor snippetFixtures "workloads" "NativeSnippetWorkloads.fibonacci/0" bigintVendor;
+        population_benchmark = applicationFor snippetFixtures "workloads" "NativeSnippetWorkloads.population_benchmark/0" bigintVendor;
+      };
+      snippets = pkgs.runCommand "exnative-snippets-check" {
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
+      } ''
+        python3 -B ${snippetFixtures}/check.py ${snippetFixtures}/workloads.ex ${applicationPaths "snippets" snippetApplications}
+        touch "$out"
+      '';
       hostCheck = pkgs.writeShellApplication {
         name = "exnative-host-check";
         runtimeInputs = [ pkgs.python3 pkgs.bubblewrap pkgs.binutils elixir beam.erlang ];
@@ -422,6 +437,6 @@
         host-check = hostCheck;
         release-check = releaseCheck;
       };
-      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions; };
+      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions snippets; };
     };
 }

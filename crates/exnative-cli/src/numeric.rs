@@ -240,6 +240,10 @@ impl Proof<'_> {
             | ExprKind::Join {
                 items: left,
                 separator: right,
+            }
+            | ExprKind::RangeNew {
+                first: left,
+                last: right,
             } => {
                 self.expression(left, bindings)?;
                 self.expression(right, bindings)?;

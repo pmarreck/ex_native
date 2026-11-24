@@ -1,0 +1,97 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+DESCENDING_WARNING = (
+    b"warning: Range.new/2 and first..last default to a step of -1 when last < first. "
+    b"Use Range.new(first, last, -1) or first..last//-1, or pass 1 if that was your intention"
+)
+
+
+def run(command, root, env):
+    result = subprocess.run(command, cwd=root, env=env, capture_output=True, timeout=30)
+    assert result.returncode == 0, (command, result.stderr.decode(errors="replace"))
+    return result
+
+
+def lines(items):
+    return b"".join(f"{item}\n".encode() for item in items)
+
+
+def fibonacci(index):
+    current, next_value = 0, 1
+    for _ in range(index):
+        current, next_value = next_value, current + next_value
+    return current
+
+
+def compare(source, paths, root, env, entry, arguments, expected, warning=None):
+    oracle = run(["elixir", "-r", source, "-e", f"NativeSnippetWorkloads.{entry}()", "--", *arguments], root, env)
+    assert oracle.stdout == expected, (entry, arguments, oracle.stdout)
+    if warning:
+        assert oracle.stderr.splitlines().count(warning) == 1, oracle.stderr
+    else:
+        assert oracle.stderr == b"", oracle.stderr
+
+    if paths:
+        native = run([paths[entry]["executable"], *arguments], root, env)
+        assert native.stdout == oracle.stdout, (entry, arguments, native.stdout)
+        assert native.stderr == (warning + b"\n" if warning else b""), native.stderr
+
+
+def check(source, paths, root, env):
+    def compare_entry(entry, arguments, expected, warning=None):
+        compare(source, paths, root, env, entry, arguments, expected, warning)
+
+    integers = [-257, -256, -1, 255, 256, 257, 2**130 + 253]
+    counts = lines((number & 255).bit_count() for number in list(range(256)) + integers)
+    compare_entry("population", tuple(map(str, integers)), counts)
+
+    words = ("", "Peter", "café", "👩‍🔬", "a b")
+    inputs = [bytes([0, 255, 128, 65]), *(word.encode() for word in words)]
+    reversed_bytes = b"".join(lines([len(data), *reversed(data)]) for data in inputs)
+    compare_entry("reverse", words, reversed_bytes)
+
+    for arguments, greeting in [((), "Hello, Sean, Steve"), (("es", "Ana", "Mañana"), "Hola, Ana, Mañana"),
+                                (("en",), "Hello, ")]:
+        compare_entry("greet", arguments, lines([greeting, "Hello, Ada"]))
+
+    compare_entry("repeat_values", (), b"repeat\n" * 3 + b"3\n")
+    compare_entry("repeat_values", ("1", "5"), b"repeat\n1\n" + b"repeat\n" * 5 + b"5\n")
+    descending = b"".join(b"repeat\n" * count + lines([count]) for count in [2, 4, 3])
+    compare_entry("repeat_values", ("0", "-2", "3"), descending, DESCENDING_WARNING)
+
+    indexes = [0, 1, 2, 10, 93, 250, 1024]
+    pairs = lines(value for index in indexes for value in [fibonacci(index)] * 2)
+    compare_entry("fibonacci", tuple(map(str, indexes)), pairs)
+
+    for rounds in [0, 1, 256, 1234]:
+        count = sum((number & 255).bit_count() for number in range(1, rounds + 1))
+        compare_entry("population_benchmark", (str(rounds),), lines([count]))
+
+    if paths:
+        reports = {
+            name: json.loads((Path(application["evidence"]) / "reachability.json").read_text())
+            for name, application in paths.items()
+        }
+        assert "Population.count/1" in reports["population"]["functions"]
+        assert "StringReverser.reverse/1" in reports["reverse"]["functions"]
+        assert "Greeter.hello/1" in reports["greet"]["functions"]
+        assert {"Fib.run_recursive/1", "Fib.run_enumerative/1"} <= reports["fibonacci"]["functions"].keys()
+        assert {"range-construction", "for-range"} <= reports["repeat_values"]["capabilities"].keys()
+        for name in ("reverse", "greet"):
+            assert reports[name]["dependencies"] == [], (name, reports[name]["dependencies"])
+
+
+if __name__ == "__main__":
+    source = Path(sys.argv[1]).resolve()
+    paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
+    with tempfile.TemporaryDirectory(prefix="exnative-snippets-") as scratch:
+        root = Path(scratch)
+        env = {"PATH": os.environ["PATH"], "HOME": scratch, "LANG": "C.UTF-8", "ERL_FLAGS": "+S 2:2"}
+        check(source, paths, root, env)
+    print("Original Elixir snippets matched the native executables" if paths else "Elixir snippet outputs verified")

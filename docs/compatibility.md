@@ -148,6 +148,12 @@ The [event index example](../examples/event-index.ex) parses binary prefixes wit
 
 `for ... reduce:` evaluates its outer generator expression before the initial accumulator. A custom enumerable starts its reduction after both are available. The differential tests cover these effects for list, binary, and delegated generators. An accumulator can change among a finite set of inferred layouts. The fixtures transition from an atom to a binary to a tuple and preserve the original atom for empty input. Repeatedly nesting the previous accumulator can exceed the compiler's inference limit and produces a located `EXN-LIMIT` diagnostic. [Elixir comprehension lowering](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/src/elixir_erl_for.erl#L217-L274)
 
+## Real-world snippet regressions
+
+The [snippet fixtures](../tests/snippets/workloads.ex) retain the original modules at `d1542782a574` and add entry points for differential tests. Population count covers every byte and inputs that truncate to a byte, including negative and arbitrary-precision integers. Byte reversal covers UTF-8 and arbitrary bytes. The greeter uses default arguments and joins proper binary lists, empty lists, and argv. Both the recursive and enumerative Fibonacci functions match an independent integer reference. [Source repository](https://github.com/pmarreck/elixir-snippets/tree/d1542782a5742d1e1c31eb0d142abd3e37f23de9) and [fixture license](../tests/snippets/LICENSE)
+
+The `repeat` macro uses `Range.new/2` when its bound comes from argv. The native range preserves the inferred direction and emits the pinned Elixir deprecation warning once on descending ranges. The fixture compares stdout exactly and checks the shared warning message. Elixir also prints a stack trace with the warning.
+
 ## Outside the version-1 subset
 
 The [specification](ExNative-SPEC.md#24-explicit-non-goals-for-version-1) excludes complete Elixir, Erlang, Mix, and OTP compatibility, BEAM execution, distributed Erlang, remote PIDs, code loading and upgrades, transparent NIFs, ports, ETS, process dictionaries, arbitrary Erlang modules or runtime evaluation, universal terms or package translation, automatic preemption, private heaps, alternate backends, and a stable cross-platform C ABI. Reached exclusions will need explicit diagnostics as the relevant compiler surfaces arrive.
