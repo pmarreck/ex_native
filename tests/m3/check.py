@@ -46,12 +46,12 @@ def check(source, paths, root, env):
         assert "ordered-case" in report["capabilities"]
 
     result = run(
-        "exn", "check", source, "--native", "--entry", "NativeCase.ambiguous_map/0",
+        "exn", "check", source, "--native", "--entry", "NativeCase.composite_key/0",
         "--diagnostics", "json", root=root, env=env, status=1,
     )
     diagnostic = json.loads(result.stderr.splitlines()[-1])
-    assert diagnostic["code"] == "EXN-PATTERN", diagnostic
-    assert "require one map or struct shape" in diagnostic["message"], diagnostic
+    assert diagnostic["code"] == "EXN-TYPE", diagnostic
+    assert "map pattern keys" in diagnostic["message"], diagnostic
     assert diagnostic["span"]["file"] == str(source), diagnostic
 
 
@@ -101,9 +101,16 @@ def check_list_patterns(source, paths, root, env):
 def check_map_patterns(source, paths, root, env):
     prefix = b"present nil\npresent\nabsent\n"
     suffix = b"record\nsame_tag\nwrong_module\nmap\nfloat\nnested\n"
-    for args, lookup in [((), b"42\n"), (("other",), b"missing\n")]:
+    for args, lookup, matched in [
+        ((), b"42\n", b"named\n2\nnamed\n"),
+        (("record",), b"missing\n", b"record\nrecord\n"),
+        (("tag",), b"missing\n", b"tagged\ntagged\n"),
+        (("dynamic",), b"missing\n", b"other map\npinned\n"),
+        (("empty",), b"missing\n", b"other map\nkey absent\n"),
+        (("other",), b"missing\n", b"other term\nkey absent\n"),
+    ]:
         oracle = run("elixir", "-r", source, "-e", "NativeMapPatterns.main()", "--", *args, root=root, env=env)
-        assert oracle.stdout == prefix + lookup + suffix, (args, oracle.stdout)
+        assert oracle.stdout == prefix + lookup + suffix + matched, (args, oracle.stdout)
         if paths:
             assert run(paths["maps"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
     if paths:

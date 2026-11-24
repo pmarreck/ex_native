@@ -25,10 +25,11 @@ defmodule NativeCase do
     end
   end
 
-  def ambiguous_map do
-    subject = if List.first(System.argv(), :empty) === :empty, do: %{value: 1}, else: %{value: "tag"}
-    case subject do
-      %{value: value} -> IO.puts(value)
+  def composite_key do
+    key = {List.first(System.argv(), :key), :suffix}
+    case %{value: 1} do
+      %{^key => value} -> IO.puts(value)
+      _ -> IO.puts("absent")
     end
   end
 

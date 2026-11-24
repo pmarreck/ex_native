@@ -14,6 +14,7 @@ defmodule NativeMapPatterns do
     IO.puts(any_map(%{}))
     IO.puts(exact_numeric(%{1 => :integer, 1.0 => :float}, 1.0))
     IO.puts(nested(%{payload: %{needed: :nested}}))
+    classify(List.first(System.argv(), :none))
   end
 
   defp required(%{needed: nil}), do: "present nil"
@@ -40,4 +41,30 @@ defmodule NativeMapPatterns do
   end
 
   defp nested(%{payload: %{needed: value}}), do: value
+
+  defp classify(input) do
+    subject = case input do
+      :none -> %{name: :named, version: 2}
+      "record" -> %NativePatternRecord{}
+      "tag" -> %{__struct__: NativePatternRecord, name: "tagged"}
+      "dynamic" -> %{"external" => "pinned"}
+      "empty" -> %{}
+      _ -> :other
+    end
+
+    case subject do
+      %NativePatternRecord{name: name} -> IO.puts(name)
+      %{name: name, version: version} when is_integer(version) ->
+        IO.puts(name)
+        IO.puts(version)
+      %{} -> IO.puts("other map")
+      _ -> IO.puts("other term")
+    end
+
+    key = if input === "dynamic", do: "external", else: :name
+    case subject do
+      %{^key => value} -> IO.puts(value)
+      _ -> IO.puts("key absent")
+    end
+  end
 end

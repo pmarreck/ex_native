@@ -16,7 +16,8 @@ use std::fmt;
 
 pub use bit_build::{BitPart, BitPartKind};
 pub use pattern::{
-    BitDecoder, BitPosition, BitWidth, CaseClause, MatchCheck, MatchFailure, MatchStep,
+    BitDecoder, BitPosition, BitWidth, CaseClause, MapFieldAccess, MatchCheck, MatchFailure,
+    MatchStep, StructFieldAccess,
 };
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]

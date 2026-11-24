@@ -3,7 +3,8 @@ use super::{
     map_lookup, match_value, needs_clone, type_name,
 };
 use crate::analysis::{
-    BitDecoder, BitWidth, ExprKind, FunctionId, MatchCheck, MatchFailure, Type, TypedExpr,
+    BitDecoder, BitWidth, ExprKind, FunctionId, MapFieldAccess, MatchCheck, MatchFailure,
+    StructFieldAccess, Type, TypedExpr,
 };
 use crate::shapes::Shape;
 use crate::wire::BitEncoding;
@@ -197,6 +198,46 @@ pub(super) fn emit<'a>(
                         );
                         write!(rust, "; {lookup} }}").unwrap();
                     }
+                    MatchCheck::MapFields {
+                        value,
+                        key,
+                        members,
+                        output,
+                        id,
+                    } => {
+                        let subject = match_subject(value, line, mappings, representation);
+                        write!(
+                            rust,
+                            "let Some(_map_value{id}) = {{ let _key: {} = ",
+                            type_name(key.ty, representation)
+                        )
+                        .unwrap();
+                        expression(key, indices, rust, line, mappings, representation);
+                        if let (Type::Shape(shape), Some(Shape::Union(_))) =
+                            (value.ty, representation.shapes.get(value.ty))
+                        {
+                            write!(rust, "; match &({subject}) {{ ").unwrap();
+                            for (member, access) in members {
+                                let found =
+                                    field_lookup(access, "member", key.ty, *output, representation);
+                                write!(rust, "Shape{shape}::V{member}(member) => {found}, ")
+                                    .unwrap();
+                            }
+                            rust.push_str("_ => None, } }");
+                        } else {
+                            let [(_, access)] = members.as_slice() else {
+                                unreachable!("concrete field projection has one representation");
+                            };
+                            let found = field_lookup(
+                                access,
+                                &format!("({subject})"),
+                                key.ty,
+                                *output,
+                                representation,
+                            );
+                            write!(rust, "; {found} }}").unwrap();
+                        }
+                    }
                     MatchCheck::Variant { value, member, id } => {
                         let Type::Shape(shape) = value.ty else {
                             unreachable!("variant match requires a union");
@@ -354,6 +395,61 @@ fn emit_bindings<'a>(
         .unwrap();
         expression(value, indices, rust, line, mappings, representation);
         rust.push_str("; ");
+    }
+}
+
+fn field_lookup(
+    access: &MapFieldAccess,
+    subject: &str,
+    key: Type,
+    output: Type,
+    representation: Representation<'_>,
+) -> String {
+    match access {
+        MapFieldAccess::Map { domain, field } => {
+            let lookup = map_lookup(subject, "&_key", key, *domain, representation);
+            let owned = if needs_clone(*field, representation) {
+                "field.clone()"
+            } else {
+                "*field"
+            };
+            let result = coerce(owned, *field, output, representation.shapes);
+            format!("({lookup}).map(|field| {result})")
+        }
+        MapFieldAccess::Struct(entries) => {
+            let name = if key == Type::Atom {
+                "Some(_key)".into()
+            } else {
+                let (Type::Shape(id), Some(Shape::Union(members))) =
+                    (key, representation.shapes.get(key))
+                else {
+                    unreachable!("struct lookup requires an atom key");
+                };
+                let member = members
+                    .iter()
+                    .position(|ty| *ty == Type::Atom)
+                    .expect("struct key can be an atom");
+                format!("(match &_key {{ Shape{id}::V{member}(atom) => Some(*atom), _ => None }})")
+            };
+            let mut lookup = format!("match {name} {{ ");
+            for (name, access) in entries {
+                let (field, ty) = match access {
+                    StructFieldAccess::Module(module) => (format!("{module:?}"), Type::Atom),
+                    StructFieldAccess::Field { index, ty } => {
+                        let owned = if needs_clone(*ty, representation) {
+                            ".clone()"
+                        } else {
+                            ""
+                        };
+                        (format!("{subject}.{index}{owned}"), *ty)
+                    }
+                };
+                let result = coerce(&field, ty, output, representation.shapes);
+                write!(lookup, "Some({name:?}) => Some({result}), ").unwrap();
+            }
+            lookup.push_str("_ => None, }");
+            lookup
+        }
     }
 }
 

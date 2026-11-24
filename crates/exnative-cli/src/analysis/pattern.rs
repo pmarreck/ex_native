@@ -53,6 +53,13 @@ pub enum MatchCheck {
         domain: Type,
         id: usize,
     },
+    MapFields {
+        value: TypedExpr,
+        key: TypedExpr,
+        members: Vec<(usize, MapFieldAccess)>,
+        output: Type,
+        id: usize,
+    },
     Variant {
         value: TypedExpr,
         member: usize,
@@ -82,7 +89,9 @@ impl MatchCheck {
             | Self::BitDecode { value, .. }
             | Self::Variant { value, .. }
             | Self::Variants { value, .. } => (value, None),
-            Self::MapField { value, key, .. } => (value, Some(key)),
+            Self::MapField { value, key, .. } | Self::MapFields { value, key, .. } => {
+                (value, Some(key))
+            }
             Self::BitExtent { value, width, .. } => (value, width.expression()),
         };
         std::iter::once(value)
@@ -97,6 +106,25 @@ impl MatchCheck {
                 ..
             } => bindings,
             _ => &[],
+        }
+    }
+}
+
+pub enum MapFieldAccess {
+    Map { domain: Type, field: Type },
+    Struct(Vec<(String, StructFieldAccess)>),
+}
+
+pub enum StructFieldAccess {
+    Module(String),
+    Field { index: usize, ty: Type },
+}
+
+impl StructFieldAccess {
+    fn ty(&self) -> Type {
+        match self {
+            Self::Module(_) => Type::Atom,
+            Self::Field { ty, .. } => *ty,
         }
     }
 }
@@ -162,6 +190,7 @@ pub enum MatchStep {
         prefix: usize,
     },
     MapValue(usize),
+    OwnedMapValue(usize),
     StructModule(String),
     Variant(usize),
     Variants(usize),
@@ -578,23 +607,17 @@ impl Analyzer<'_> {
         caller: &FunctionId,
         outer: &[(u32, Type)],
     ) -> Result<bool, Diagnostic> {
+        if entries.is_empty() {
+            return Ok(self
+                .narrow_subject(subject, plan, span, |ty, shapes| {
+                    matches!(shapes.get(ty), Some(Shape::Map(_) | Shape::Struct { .. }))
+                })
+                .is_some());
+        }
         match self.shapes.get(subject.ty).cloned() {
             Some(Shape::Map(Some((domain, value_type)))) => {
                 for (key, expected) in entries {
-                    let key = match &key.node {
-                        PatternNode::Pin {
-                            version: Some(version),
-                        } => self.pin(*version, outer, &key.span)?,
-                        PatternNode::Literal { value } => self.expression(value, caller, outer)?,
-                        _ => {
-                            return Err(self.reject(
-                                "EXN-PATTERN",
-                                "map pattern key requires a scalar literal or pin",
-                                &key.span,
-                            ));
-                        }
-                    };
-                    self.require_scalar_domain(key.ty, "map pattern keys", &key.span)?;
+                    let key = self.map_pattern_key(key, caller, outer)?;
                     if !self.shapes.overlaps(domain, key.ty) {
                         return Ok(false);
                     }
@@ -616,29 +639,21 @@ impl Analyzer<'_> {
                 }
                 Ok(true)
             }
-            Some(Shape::Map(None)) => Ok(entries.is_empty()),
-            Some(Shape::Struct { module, fields }) => {
+            Some(Shape::Struct { module, fields })
+                if entries
+                    .iter()
+                    .all(|(key, _)| static_field_key(key).is_some()) =>
+            {
                 for (key, expected) in entries {
-                    let PatternNode::Literal {
-                        value:
-                            Expr {
-                                node: Node::Atom { value: key },
-                                ..
-                            },
-                    } = &key.node
-                    else {
-                        return Err(self.reject(
-                            "EXN-PATTERN",
-                            "struct field patterns currently need literal atom keys",
-                            &key.span,
-                        ));
-                    };
+                    let key = static_field_key(key).expect("checked literal struct field keys");
                     let mut field = subject.clone();
                     if key == "__struct__" {
                         field.ty = Type::Atom;
                         field.steps.push(MatchStep::StructModule(module.clone()));
                     } else {
-                        let Ok(index) = fields.binary_search_by(|(field, _)| field.cmp(key)) else {
+                        let Ok(index) =
+                            fields.binary_search_by(|(field, _)| field.as_str().cmp(key))
+                        else {
                             return Ok(false);
                         };
                         field.ty = fields[index].1;
@@ -650,22 +665,113 @@ impl Analyzer<'_> {
                 }
                 Ok(true)
             }
+            Some(Shape::Union(_) | Shape::Struct { .. }) => {
+                self.field_variants(entries, span, subject, plan, caller, outer)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    fn map_pattern_key(
+        &mut self,
+        key: &Pattern,
+        caller: &FunctionId,
+        outer: &[(u32, Type)],
+    ) -> Result<TypedExpr, Diagnostic> {
+        let key = match &key.node {
+            PatternNode::Pin {
+                version: Some(version),
+            } => self.pin(*version, outer, &key.span)?,
+            PatternNode::Literal { value } => self.expression(value, caller, outer)?,
             _ => {
-                if self.shapes.alternatives(&subject.ty).iter().any(|ty| {
-                    matches!(
-                        self.shapes.get(*ty),
-                        Some(Shape::Map(_) | Shape::Struct { .. })
-                    )
-                }) {
-                    return Err(self.reject(
-                        "EXN-PATTERN",
-                        "map patterns currently require one map or struct shape",
-                        span,
-                    ));
+                return Err(self.reject(
+                    "EXN-PATTERN",
+                    "map pattern key requires a scalar literal or pin",
+                    &key.span,
+                ));
+            }
+        };
+        self.require_scalar_domain(key.ty, "map pattern keys", &key.span)?;
+        Ok(key)
+    }
+
+    fn field_variants(
+        &mut self,
+        entries: &[(Pattern, Pattern)],
+        span: &Span,
+        subject: &Subject,
+        plan: &mut PatternPlan,
+        caller: &FunctionId,
+        outer: &[(u32, Type)],
+    ) -> Result<bool, Diagnostic> {
+        for (key, expected) in entries {
+            let key = self.map_pattern_key(key, caller, outer)?;
+            let mut members = Vec::new();
+            let mut result = Vec::new();
+            for (member, &ty) in self.shapes.alternatives(&subject.ty).iter().enumerate() {
+                match self.shapes.get(ty) {
+                    Some(Shape::Map(Some((domain, field))))
+                        if self.shapes.overlaps(*domain, key.ty) =>
+                    {
+                        result.push(*field);
+                        members.push((
+                            member,
+                            MapFieldAccess::Map {
+                                domain: *domain,
+                                field: *field,
+                            },
+                        ));
+                    }
+                    Some(Shape::Struct { module, fields })
+                        if self.shapes.overlaps(Type::Atom, key.ty) =>
+                    {
+                        let literal = match &key.kind {
+                            ExprKind::Atom(atom) => Some(atom.as_str()),
+                            _ => None,
+                        };
+                        let entries: Vec<_> = fields
+                            .iter()
+                            .enumerate()
+                            .map(|(index, (field, ty))| {
+                                (field.clone(), StructFieldAccess::Field { index, ty: *ty })
+                            })
+                            .chain([(
+                                "__struct__".into(),
+                                StructFieldAccess::Module(module.clone()),
+                            )])
+                            .filter(|(name, _)| literal.is_none_or(|key| *name == key))
+                            .collect();
+                        if !entries.is_empty() {
+                            result.extend(entries.iter().map(|(_, access)| access.ty()));
+                            members.push((member, MapFieldAccess::Struct(entries)));
+                        }
+                    }
+                    _ => {}
                 }
-                Ok(false)
+            }
+            if members.is_empty() {
+                return Ok(false);
+            }
+            let output = self.shapes.union(result);
+            let id = plan.slot();
+            plan.checks.push(MatchCheck::MapFields {
+                value: subject.expression("map-pattern-subject", span),
+                key,
+                members,
+                output,
+                id,
+            });
+            let field = Subject {
+                index: subject.index,
+                ty: output,
+                steps: vec![MatchStep::OwnedMapValue(id)],
+            };
+            if !self.pattern(expected, &field, plan, caller, outer)? {
+                return Ok(false);
             }
         }
+        self.record_capability("map-pattern-projection", "map or struct field projection");
+        Ok(true)
     }
 
     fn list_pattern(
@@ -1099,6 +1205,19 @@ impl Analyzer<'_> {
             id,
         });
         Ok(BitPosition::SegmentEnd(id))
+    }
+}
+
+fn static_field_key(pattern: &Pattern) -> Option<&str> {
+    match &pattern.node {
+        PatternNode::Literal {
+            value:
+                Expr {
+                    node: Node::Atom { value },
+                    ..
+                },
+        } => Some(value),
+        _ => None,
     }
 }
 

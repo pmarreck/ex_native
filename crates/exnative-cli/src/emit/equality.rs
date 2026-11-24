@@ -265,8 +265,8 @@ pub(super) fn map_lookup(
     if let (Type::Shape(id), Some(Shape::Union(members))) = (source, shapes.get(source)) {
         let mut lookup = format!("match {key} {{ ");
         for (index, member) in members.iter().enumerate() {
-            let found = map_lookup(map, "member", *member, domain, representation);
-            write!(lookup, "Shape{id}::V{index}(member) => {found}, ").unwrap();
+            let found = map_lookup(map, "_key_member", *member, domain, representation);
+            write!(lookup, "Shape{id}::V{index}(_key_member) => {found}, ").unwrap();
         }
         lookup.push('}');
         return lookup;
