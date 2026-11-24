@@ -256,6 +256,14 @@ def check_regex(source, paths, root, env):
             native = run(paths["regex-options-invalid"]["executable"], *args, root=root, env=env, status=1)
             assert native.stdout == oracle.stdout and native.stderr == message
 
+    named = run("elixir", "-r", source, "-e", "NativeRegexFixture.named_selection()", root=root, env=env)
+    assert named.stdout == b"true\n" * 7, named.stdout
+    if paths:
+        assert run(paths["regex-options-named"]["executable"], root=root, env=env).stdout == named.stdout
+        duplicate = run(paths["regex-options-duplicates"]["executable"], root=root, env=env, status=1)
+        assert duplicate.stdout == b""
+        assert duplicate.stderr == b"** (ArgumentError) native named capture selection requires distinct group names\n"
+
     oracle = run("elixir", "-r", source, "-e", "NativeRegexFixture.bytes_only()", root=root, env=env)
     assert oracle.stdout == b"true\n"
     if paths:

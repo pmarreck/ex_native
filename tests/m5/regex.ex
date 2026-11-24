@@ -73,6 +73,23 @@ defmodule NativeRegexFixture do
     Regex.run(~r/é/u, "aéx", offset: offset)
   end
 
+  def named_selection do
+    regex = ~r/(?<word>[a-z]+)(?:-(?<suffix>[a-z]+))?/
+    IO.puts(Regex.run(regex, "token", capture: :all_names) === ["", "token"])
+    IO.puts(Regex.run(regex, "token", capture: [:word, "suffix", "absent"]) === ["token", "", ""])
+    IO.puts(Regex.run(regex, "token", capture: ["word\0extra"]) === ["token"])
+
+    indices = Regex.run(regex, "!!one-two", capture: ["suffix", :word, "absent"], return: :index)
+    IO.puts(indices === [{6, 3}, {2, 3}, {-1, 0}])
+    IO.puts(Regex.run(~r/x/, "x", capture: :all_names) === [])
+    IO.puts(Regex.run(regex, "token", capture: []) === [])
+    IO.puts(Regex.run(regex, "!!", capture: [:word]) === nil)
+  end
+
+  def duplicate_names do
+    Regex.run(~r/(?J)(?<same>a)|(?<same>b)/, "a", capture: :all_names)
+  end
+
   defp observe(name, value) do
     IO.puts(name)
     value

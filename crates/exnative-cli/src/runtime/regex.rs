@@ -1,4 +1,6 @@
+use std::collections::BTreeMap;
 use std::ffi::{c_int, c_void};
+use std::ops::Range;
 use std::ptr::{NonNull, null_mut};
 use std::rc::Rc;
 
@@ -39,6 +41,7 @@ unsafe extern "C" {
         context: *mut c_void,
     ) -> c_int;
     fn pcre2_get_ovector_pointer_8(data: *mut c_void) -> *const usize;
+    fn pcre2_pattern_info_8(pattern: *const c_void, info: u32, output: *mut c_void) -> c_int;
 }
 
 struct RegexCompileContext(NonNull<c_void>);
@@ -67,8 +70,7 @@ pub(super) struct RegexMatch {
 impl RegexMatch {
     pub(super) fn capture_ranges(
         &self,
-    ) -> impl ExactSizeIterator<Item = Option<std::ops::Range<usize>>> + DoubleEndedIterator + '_
-    {
+    ) -> impl ExactSizeIterator<Item = Option<Range<usize>>> + DoubleEndedIterator + '_ {
         // The match data owns two initialized offsets per reported capture.
         // The iterator borrows the data until it finishes reading them.
         let offsets = unsafe {
@@ -200,5 +202,80 @@ impl RegexProgram {
                 && self.0.options == other.0.options
                 && self.0.any_crlf == other.0.any_crlf
                 && self.0.source == other.0.source)
+    }
+
+    pub(super) fn named_ranges(
+        &self,
+        found: &RegexMatch,
+        selection: Option<&[&[u8]]>,
+    ) -> Result<Vec<Option<Range<usize>>>, RuntimeError> {
+        let names = self.capture_names()?;
+        let capture = |index| found.capture_ranges().nth(index).flatten();
+        Ok(match selection {
+            None => names.values().copied().map(capture).collect(),
+            Some(selection) => selection
+                .iter()
+                .map(|name| {
+                    // OTP passes the name prefix before the first NUL to PCRE2.
+                    let name = &name[..name
+                        .iter()
+                        .position(|&byte| byte == 0)
+                        .unwrap_or(name.len())];
+                    names.get(name).copied().and_then(capture)
+                })
+                .collect(),
+        })
+    }
+
+    fn capture_names(&self) -> Result<BTreeMap<&[u8], usize>, RuntimeError> {
+        const NAME_COUNT: u32 = 17;
+        const NAME_ENTRY_SIZE: u32 = 18;
+        const NAME_TABLE: u32 = 19;
+        let pattern = self.0.pointer.as_ptr();
+        let mut count = 0u32;
+        let mut width = 0u32;
+        let mut table = std::ptr::null::<u8>();
+        // PCRE2 writes a uint32_t for the first two properties and a pointer
+        // to storage owned by the compiled pattern for the name table.
+        let statuses = unsafe {
+            [
+                pcre2_pattern_info_8(pattern, NAME_COUNT, std::ptr::from_mut(&mut count).cast()),
+                pcre2_pattern_info_8(
+                    pattern,
+                    NAME_ENTRY_SIZE,
+                    std::ptr::from_mut(&mut width).cast(),
+                ),
+                pcre2_pattern_info_8(pattern, NAME_TABLE, std::ptr::from_mut(&mut table).cast()),
+            ]
+        };
+        if let Some(error) = statuses.into_iter().find(|&status| status != 0) {
+            return Err(RuntimeError::RegexCompile(error, 0));
+        }
+        let mut names = BTreeMap::new();
+        if count == 0 {
+            return Ok(names);
+        }
+        let width = width as usize;
+        let bytes = (count as usize)
+            .checked_mul(width)
+            .filter(|&length| length <= isize::MAX as usize)
+            .ok_or(RuntimeError::SystemLimit)?;
+        if width < 3 || table.is_null() {
+            return Err(RuntimeError::RegexOptions);
+        }
+        // Every entry is width bytes and the resulting names borrow self.
+        let table = unsafe { std::slice::from_raw_parts(table, bytes) };
+        for entry in table.chunks_exact(width) {
+            let index = usize::from(u16::from_be_bytes([entry[0], entry[1]]));
+            let name = &entry[2..];
+            let end = name
+                .iter()
+                .position(|&byte| byte == 0)
+                .ok_or(RuntimeError::RegexOptions)?;
+            if names.insert(&name[..end], index).is_some() {
+                return Err(RuntimeError::DuplicateRegexNames);
+            }
+        }
+        Ok(names)
     }
 }

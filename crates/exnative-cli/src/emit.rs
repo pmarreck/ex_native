@@ -1109,7 +1109,7 @@ fn expression<'a>(
                     .expect("capture result includes a binary list");
                 let none = coerce("\"nil\"", Type::Atom, expr.ty, shapes);
                 let some = coerce("_captures", list_type, expr.ty, shapes);
-                let captures = regex_capture_list(run, subject, representation.bigint);
+                let captures = regex_capture_list(run, program, subject, representation.bigint);
                 write!(rust, "; match {program}.match_subject({subject}.as_bytes(), {offset})? {{ None => {none}, Some(_found) => {{ let _captures = {captures}; {some} }} }} }}").unwrap();
             } else if representation.owned_binary {
                 write!(rust, "; {program}.is_match({subject}.as_bytes())? }}").unwrap();
@@ -1898,12 +1898,20 @@ fn expression<'a>(
     }
 }
 
-fn regex_capture_list(run: &RegexRun, subject: &str, bigint: bool) -> String {
-    let selection = match run.capture {
-        RegexCapture::All => "",
-        RegexCapture::First => ".take(1)",
-        RegexCapture::Groups => ".skip(1)",
+fn regex_capture_list(run: &RegexRun, program: &str, subject: &str, bigint: bool) -> String {
+    let ranges = match &run.capture {
+        RegexCapture::All => "_found.capture_ranges()".into(),
+        RegexCapture::First => "_found.capture_ranges().take(1)".into(),
+        RegexCapture::Groups => "_found.capture_ranges().skip(1)".into(),
         RegexCapture::None => return "List::from_array([])".into(),
+        RegexCapture::AllNames => format!("{program}.named_ranges(&_found, None)?.into_iter()"),
+        RegexCapture::Names(names) => {
+            let names: Vec<_> = names.iter().map(|name| format!("&{name:?}")).collect();
+            format!(
+                "{program}.named_ranges(&_found, Some(&[{}]))?.into_iter()",
+                names.join(", ")
+            )
+        }
     };
     let item = if run.indices {
         let offsets = "let (start, length) = capture.map_or((-1i64, 0i64), |range| (range.start as i64, range.len() as i64));";
@@ -1918,7 +1926,7 @@ fn regex_capture_list(run: &RegexRun, subject: &str, bigint: bool) -> String {
             "capture.map_or(Binary::Literal(&[]), |range| {subject}.byte_slice(range.start, range.len()))"
         )
     };
-    format!("List::from_values(_found.capture_ranges(){selection}.map(|capture| {item}))")
+    format!("List::from_values({ranges}.map(|capture| {item}))")
 }
 
 fn regex_options(options: &[RegexOption]) -> (u32, bool) {

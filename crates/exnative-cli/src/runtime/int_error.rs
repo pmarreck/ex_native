@@ -14,6 +14,7 @@ enum RuntimeError {
     Thrown(Thrown),
     RegexCompile(i32, usize),
     RegexOptions,
+    DuplicateRegexNames,
     CaseClause(String),
     FunctionClause(&'static str),
     Match(String),
@@ -42,6 +43,7 @@ impl RuntimeError {
             | Self::InvalidBinaryPart
             | Self::BinaryPartRange(_)
             | Self::RegexOptions
+            | Self::DuplicateRegexNames
             | Self::BitConstruction(..)
             | Self::InvalidBoolean => "ArgumentError",
             Self::UnicodeConversion(_) => "UnicodeConversionError",
@@ -90,6 +92,7 @@ impl std::fmt::Display for RuntimeError {
             Self::Thrown(reason) => write!(formatter, "** (throw) {reason:?}"),
             Self::RegexCompile(code, offset) => write!(formatter, "** (Regex.CompileError) PCRE2 error {code} at byte {offset}"),
             Self::RegexOptions => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 3rd argument: invalid options"),
+            Self::DuplicateRegexNames => formatter.write_str("** (ArgumentError) native named capture selection requires distinct group names"),
             Self::CaseClause(value) => write!(formatter, "** (CaseClauseError) no case clause matching:\n\n    {value}\n"),
             Self::FunctionClause(function) => write!(
                 formatter,

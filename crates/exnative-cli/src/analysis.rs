@@ -380,6 +380,34 @@ pub enum RegexCapture {
     First,
     Groups,
     None,
+    AllNames,
+    Names(Vec<Vec<u8>>),
+}
+
+impl RegexCapture {
+    fn from_expression(kind: ExprKind) -> Option<Self> {
+        match kind {
+            ExprKind::Atom(name) => match name.as_str() {
+                "all" => Some(Self::All),
+                "first" => Some(Self::First),
+                "all_but_first" => Some(Self::Groups),
+                "none" => Some(Self::None),
+                "all_names" => Some(Self::AllNames),
+                _ => None,
+            },
+            ExprKind::List { items, tail: None } if items.is_empty() => Some(Self::None),
+            ExprKind::List { items, tail: None } => items
+                .into_iter()
+                .map(|item| match item.kind {
+                    ExprKind::Atom(name) => Some(name.into_bytes()),
+                    ExprKind::Binary(name) => Some(name),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()
+                .map(Self::Names),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -2625,7 +2653,7 @@ impl Analyzer<'_> {
     }
 
     fn regex_run_options(&self, options: TypedExpr) -> Result<RegexRun, Diagnostic> {
-        let unsupported = |span| {
+        let unsupported = |span: &Span| {
             self.reject(
                 "EXN-UNSUPPORTED",
                 "Regex.run/3 requires literal :capture and :return options and integer offsets",
@@ -2651,23 +2679,20 @@ impl Analyzer<'_> {
                 resolved.offsets.push(value);
                 continue;
             }
-            let ExprKind::Atom(value_name) = &value.kind else {
-                return Err(unsupported(&value.span));
-            };
             let first = seen.insert(key.clone());
-            match (key.as_str(), value_name.as_str()) {
-                ("capture", "all") => {}
-                ("capture", "first" | "all_but_first" | "none") => {
+            match key.as_str() {
+                "capture" => {
+                    let mode = RegexCapture::from_expression(value.kind)
+                        .ok_or_else(|| unsupported(&value.span))?;
                     if first {
-                        resolved.capture = match value_name.as_str() {
-                            "first" => RegexCapture::First,
-                            "all_but_first" => RegexCapture::Groups,
-                            _ => RegexCapture::None,
-                        };
+                        resolved.capture = mode;
                     }
                 }
-                ("return", "binary") => {}
-                ("return", "index") => resolved.indices |= first,
+                "return" => match &value.kind {
+                    ExprKind::Atom(name) if name == "binary" => {}
+                    ExprKind::Atom(name) if name == "index" => resolved.indices |= first,
+                    _ => return Err(unsupported(&value.span)),
+                },
                 _ => return Err(unsupported(&value.span)),
             }
         }
