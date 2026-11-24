@@ -14,12 +14,18 @@ impl<T> List<T> {
     }
 
     fn from_values(items: impl ExactSizeIterator<Item = T> + DoubleEndedIterator) -> Self {
-        let len = items.len();
-        let mut head = None;
+        Self { head: None, len: 0 }.prepend(items)
+    }
+
+    fn prepend(mut self, items: impl ExactSizeIterator<Item = T> + DoubleEndedIterator) -> Self {
+        self.len += items.len();
         for value in items.rev() {
-            head = Some(std::rc::Rc::new(ListNode { value, next: head }));
+            self.head = Some(std::rc::Rc::new(ListNode {
+                value,
+                next: self.head.take(),
+            }));
         }
-        Self { head, len }
+        self
     }
 
     fn first(&self) -> Option<&T> {
@@ -94,7 +100,7 @@ impl<T> Drop for List<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::{List, ListNode};
+    use super::List;
     use std::rc::Rc;
 
     #[test]
@@ -102,18 +108,10 @@ mod tests {
         std::thread::Builder::new()
             .stack_size(64 * 1024)
             .spawn(|| {
-                let mut head = None;
-                for value in (0..100_000).rev() {
-                    head = Some(Rc::new(ListNode { value, next: head }));
-                }
-                let tail = List { head, len: 100_000 };
-                let prefix = List {
-                    head: Some(Rc::new(ListNode {
-                        value: -1,
-                        next: tail.head.clone(),
-                    })),
-                    len: tail.len() + 1,
-                };
+                let tail = List::from_values(0..100_000);
+                let prefix = tail.clone().prepend([-1].into_iter());
+                let suffix = prefix.head.as_ref().unwrap().next.as_ref().unwrap();
+                assert!(Rc::ptr_eq(suffix, tail.head.as_ref().unwrap()));
                 let small = List::from_array([1, 2]);
                 assert_eq!(small.first(), Some(&1));
                 assert!(small.iter().eq([&1, &2]));

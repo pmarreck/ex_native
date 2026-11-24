@@ -111,6 +111,12 @@ defmodule ExNative.Frontend.Bindings do
     {prefix, %{expr | node: %{node | items: items}}, next}
   end
 
+  defp prepare(%{node: %{kind: "list", items: items, tail: tail} = node} = expr, next) do
+    {prefix, items, next} = operands(items ++ [tail], next)
+    {tail, items} = List.pop_at(items, -1)
+    {prefix, %{expr | node: %{node | items: items, tail: tail}}, next}
+  end
+
   defp prepare(%{node: %{kind: "map", entries: entries} = node} = expr, next) do
     {prefix, items, next} = operands(Enum.concat(entries), next)
     {prefix, %{expr | node: %{node | entries: Enum.chunk_every(items, 2)}}, next}

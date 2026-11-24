@@ -54,6 +54,8 @@ Native `try/after` runs cleanup after a successful body and after a runtime erro
 
 Assignments in eager operands and `case` subjects use the binding versions assigned by the Elixir compiler. Tests cover reads of the previous binding in a sibling operand, visibility after the expression, a pin in the following `case` clause, and the effect order before a nested match fails. In `with`, bindings created inside the right side of `<-` stay there. Ordinary assignment and effect steps make their bindings available to later steps and the success body. Tests exercise both rules and the outer binding visible in `else`. Bindings within bit syntax, comprehension steps, and conditional guards still need coverage.
 
+List construction with `[head | tail]` shares a persistent tail when all new elements fit its native layout. It evaluates the prefix before the tail, including assignments with bindings visible after the construction. A tail known to be empty supports any typed prefix. Improper lists, construction on argv list views, and changes to the tail's element layout remain open.
+
 ## Guard narrowing
 
 The compiler combines type restrictions from both sides of a guard conjunction and keeps the alternatives from a guard disjunction or repeated `when` clauses. The fixtures cover two independently narrowed tuple fields and guard sequences that accept either bytes or partial-byte bitstrings.

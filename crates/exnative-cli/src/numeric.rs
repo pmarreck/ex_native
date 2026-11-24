@@ -276,7 +276,7 @@ impl Proof<'_> {
             | ExprKind::MapHasKey { .. }
             | ExprKind::Length(_)
             | ExprKind::Tuple(_)
-            | ExprKind::List(_)
+            | ExprKind::List { .. }
             | ExprKind::Project { .. }
             | ExprKind::Struct(_)
             | ExprKind::ListFirst { .. } => {

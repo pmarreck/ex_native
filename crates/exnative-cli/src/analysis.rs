@@ -409,8 +409,8 @@ impl TypedExpr {
             | ExprKind::Tuple(items)
             | ExprKind::Case {
                 subjects: items, ..
-            }
-            | ExprKind::List(items) => (items, &[], None),
+            } => (items, &[], None),
+            ExprKind::List { items, tail } => (items, &[], tail.as_deref()),
             ExprKind::Puts(value)
             | ExprKind::IntegerUnary(_, value)
             | ExprKind::FloatUnary(_, value)
@@ -707,7 +707,10 @@ pub enum ExprKind {
     },
     Length(Box<TypedExpr>),
     Tuple(Vec<TypedExpr>),
-    List(Vec<TypedExpr>),
+    List {
+        items: Vec<TypedExpr>,
+        tail: Option<Box<TypedExpr>>,
+    },
     Struct(Vec<(usize, TypedExpr)>),
     Project {
         value: Box<TypedExpr>,
@@ -1340,15 +1343,59 @@ impl Analyzer<'_> {
                     &expr.span,
                 ));
             }
-            Node::List { tail: Some(_), .. } => {
-                return Err(unsupported("improper list"));
-            }
-            Node::List { items, tail: None } => {
+            Node::List { items, tail } => {
                 let items = self.collection_items(items, caller, params)?;
-                let element = (!items.is_empty())
-                    .then(|| self.shapes.union(items.iter().map(|item| item.ty)));
+                let tail = tail
+                    .as_deref()
+                    .map(|value| self.expression(value, caller, params).map(Box::new))
+                    .transpose()?;
+                let tail_element = if let Some(tail) = &tail {
+                    match self.shapes.get(tail.ty) {
+                        Some(Shape::List(element)) => *element,
+                        _ if self
+                            .shapes
+                            .alternatives(&tail.ty)
+                            .iter()
+                            .any(|member| self.shapes.list_element(*member).is_some()) =>
+                        {
+                            return Err(self.reject(
+                                "EXN-UNSUPPORTED",
+                                "list construction requires a single persistent tail layout",
+                                &tail.span,
+                            ));
+                        }
+                        _ => {
+                            return Err(self.reject(
+                                "EXN-UNSUPPORTED",
+                                "improper list has no native lowering in this milestone",
+                                &expr.span,
+                            ));
+                        }
+                    }
+                } else {
+                    None
+                };
+                if let Some(element) = tail_element {
+                    let allowed = self.shapes.alternatives(&element);
+                    if items.iter().any(|item| {
+                        !self
+                            .shapes
+                            .alternatives(&item.ty)
+                            .iter()
+                            .all(|ty| allowed.contains(ty))
+                    }) {
+                        return Err(self.reject(
+                            "EXN-UNSUPPORTED",
+                            "list prefix would change the native layout of the existing tail",
+                            &expr.span,
+                        ));
+                    }
+                }
+                let element = tail_element.or_else(|| {
+                    (!items.is_empty()).then(|| self.shapes.union(items.iter().map(|item| item.ty)))
+                });
                 self.record_capability("typed-list", "list literal");
-                (self.shapes.list(element), ExprKind::List(items))
+                (self.shapes.list(element), ExprKind::List { items, tail })
             }
             Node::Tuple { items } => {
                 let items = self.collection_items(items, caller, params)?;

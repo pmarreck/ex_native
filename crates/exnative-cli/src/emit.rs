@@ -1479,10 +1479,10 @@ fn expression<'a>(
             }
             rust.push_str(")) }");
         }
-        ExprKind::List(items) => {
+        ExprKind::List { items, tail } => {
             let shapes = representation.shapes;
             let name = type_name(expr.ty, representation);
-            write!(rust, "{{ let list: {name} = List::from_array([").unwrap();
+            rust.push_str("{ let items = [");
             if let Some(element) = list_element(expr.ty, shapes) {
                 for item in items {
                     write!(
@@ -1496,7 +1496,20 @@ fn expression<'a>(
                     write!(rust, "; {value} }}, ").unwrap();
                 }
             }
-            rust.push_str("]); list }");
+            rust.push_str("]; ");
+            if let Some(tail) = tail {
+                rust.push_str("let _tail = ");
+                expression(tail, indices, rust, line, mappings, representation);
+                rust.push_str("; ");
+            }
+            if tail
+                .as_deref()
+                .is_some_and(|tail| list_element(tail.ty, shapes).is_some())
+            {
+                rust.push_str("_tail.prepend(items.into_iter()) }");
+            } else {
+                write!(rust, "let list: {name} = List::from_array(items); list }}").unwrap();
+            }
         }
         ExprKind::Project { value, projection } => {
             write!(
