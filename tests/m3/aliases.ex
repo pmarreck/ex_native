@@ -1,3 +1,11 @@
+defmodule NativeAliasNumber do
+  defstruct [:code]
+end
+
+defmodule NativeAliasText do
+  defstruct [:label]
+end
+
 defmodule NativePatternAliases do
   def main do
     input = List.first(System.argv(), "AB")
@@ -17,7 +25,21 @@ defmodule NativePatternAliases do
       _ ->
         IO.puts("empty")
     end
+
+    record = tagged(input)
+    case record do
+      %NativeAliasNumber{} = specific -> IO.puts(specific.code)
+      %NativeAliasText{} = specific -> IO.puts(specific.label)
+    end
+
+    case record do
+      %{code: _} = specific -> IO.puts(specific.code)
+      %{label: _} = specific -> IO.puts(specific.label)
+    end
   end
+
+  defp tagged("Z"), do: %NativeAliasText{label: "text record"}
+  defp tagged(_), do: %NativeAliasNumber{code: 7}
 
   defp parts(values = [head | tail]) do
     IO.puts(length(values))

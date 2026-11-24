@@ -399,7 +399,8 @@ def check_captures(source, paths, root, env):
 
 def check_aliases(source, paths, root, env):
     prefix = b"true\n3\nfalse\ntrue\n"
-    for args, matched in [((), b"true\n65\nB\n"), (("",), b"empty\n"), (("Z",), b"true\n90\n\n")]:
+    for args, matched in [((), b"true\n65\nB\n7\n7\n"), (("",), b"empty\n7\n7\n"),
+                          (("Z",), b"true\n90\n\ntext record\ntext record\n")]:
         oracle = run("elixir", "-r", source, "-e", "NativePatternAliases.main()", "--", *args, root=root, env=env)
         assert oracle.stdout == prefix + matched, (args, oracle.stdout)
         if paths:

@@ -26,13 +26,33 @@ fn alias_layout(pattern: &Pattern, ty: Type, shapes: &Shapes) -> bool {
         PatternNode::Tuple { items } => {
             matches!(shapes.get(ty), Some(Shape::Tuple(fields)) if fields.len() == items.len())
         }
-        PatternNode::Fields { .. } => {
-            matches!(shapes.get(ty), Some(Shape::Map(_) | Shape::Struct { .. }))
-        }
+        PatternNode::Fields { entries } => match shapes.get(ty) {
+            Some(Shape::Map(_)) => true,
+            Some(Shape::Struct { module, fields, .. }) => {
+                entries.iter().all(|(key, value)| match pattern_atom(key) {
+                    Some("__struct__") => pattern_atom(value).is_none_or(|tag| tag == module),
+                    Some(name) => fields
+                        .binary_search_by(|(field, _)| field.as_str().cmp(name))
+                        .is_ok(),
+                    None => true,
+                })
+            }
+            _ => false,
+        },
         PatternNode::List { .. } => shapes.list_element(ty).is_some(),
         PatternNode::Segments { .. } => ty.is_bit_sequence(),
         _ => true,
     }
+}
+
+fn pattern_atom(pattern: &Pattern) -> Option<&str> {
+    let PatternNode::Literal { value } = &pattern.node else {
+        return None;
+    };
+    let Node::Atom { value } = &value.node else {
+        return None;
+    };
+    Some(value)
 }
 
 pub enum MatchCheck {
