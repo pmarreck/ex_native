@@ -1983,8 +1983,41 @@ impl Analyzer<'_> {
     ) -> Result<TypedExpr, Diagnostic> {
         let id = FunctionId::new(module.unwrap_or(&caller.module), name, args.len());
         let adapter = self.resolve_call(&id, module.is_some(), &expr.span)?;
-        let args = self.collection_items(args, caller, params)?;
-        let (ty, kind) = self.lower_call(id, adapter, args, &expr.span)?;
+        let (ty, kind) = if let Some(join @ Adapter::Join { separator: false }) = adapter
+            && let [
+                Expr {
+                    span: map_span,
+                    node:
+                        Node::Call {
+                            module: Some(map_module),
+                            name: map_name,
+                            args: map_args,
+                        },
+                    ..
+                },
+            ] = args
+            && map_module == "Enum"
+            && map_name == "map"
+            && let [source, mapper] = map_args.as_slice()
+            && let Some(map @ Adapter::Iterate(Iteration::EnumMap)) =
+                self.resolve_call(&FunctionId::new(map_module, map_name, 2), true, map_span)?
+        {
+            let source = self.expression(source, caller, params)?;
+            let mapper = self.expression(mapper, caller, params)?;
+            self.record_adapter(map);
+            let result = self.iterate(
+                [source, mapper],
+                Iteration::EnumMap,
+                map_span,
+                Some(&expr.span),
+            )?;
+            self.record_adapter(join);
+            self.record_capability("enum-map-join", "Enum.map/2 |> Enum.join/1");
+            result
+        } else {
+            let args = self.collection_items(args, caller, params)?;
+            self.lower_call(id, adapter, args, &expr.span)?
+        };
         Ok(TypedExpr {
             id: expr.id.clone(),
             span: expr.span.clone(),
@@ -2401,6 +2434,15 @@ impl Analyzer<'_> {
         })
     }
 
+    fn record_adapter(&mut self, adapter: Adapter) {
+        let path = self.path(adapter.name());
+        self.reachability
+            .adapters
+            .entry(adapter.name().to_owned())
+            .or_insert(path);
+        self.record_capability(adapter.capability(), adapter.name());
+    }
+
     fn lower_adapter(
         &mut self,
         adapter: Adapter,
@@ -2408,12 +2450,7 @@ impl Analyzer<'_> {
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let adapter = adapter.specialize(&args);
-        let path = self.path(adapter.name());
-        self.reachability
-            .adapters
-            .entry(adapter.name().to_owned())
-            .or_insert(path);
-        self.record_capability(adapter.capability(), adapter.name());
+        self.record_adapter(adapter);
         let mut args = args.into_iter();
         let kind = match adapter {
             Adapter::Puts => {
@@ -2676,7 +2713,7 @@ impl Analyzer<'_> {
             Adapter::Iterate(operation) => {
                 let first = args.next().expect("resolved iteration arity");
                 let second = args.next().expect("resolved iteration arity");
-                return self.iterate([first, second], operation, span);
+                return self.iterate([first, second], operation, span, None);
             }
             Adapter::EnumReduce => {
                 let source = args.next().expect("resolved Enum.reduce arity");

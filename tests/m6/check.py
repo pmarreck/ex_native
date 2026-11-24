@@ -249,9 +249,20 @@ def check_enum_each(source, paths, root, env):
     for args, printed in [((), b""), (("one", "two"), b"one\ntwo\n")]:
         oracle = run("elixir", "-r", source, "-e", "NativeCustomCollection.each()", "--", *args,
                      root=root, env=env)
-        assert oracle == prefix + printed + b"ok\n+---+---+---+\ntrue\n", (args, oracle)
+        assert oracle == prefix + printed + b"ok\n+---+---+---+\ntrue\nsource\nmapper\na\nb\nseparator\nprefix:a|prefix:b\n", (args, oracle)
         if paths:
             assert run(paths["enum-each"]["executable"], *args, root=root, env=env) == oracle
+
+
+def check_enum_map_join(source, paths, root, env):
+    prefix = b"source\nmapper\na\nb\nprefix:aprefix:b\nmapper\ntrue\n"
+    suffix = b"\ntrue\nchoose source\nright branch\nyz\nfirst\nstop\ncaught mapper\n"
+    for args, joined in [((), b""), (("one", "", "two"), b"onetwo")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeCustomCollection.joining()", "--", *args,
+                     root=root, env=env)
+        assert oracle == prefix + joined + suffix, (args, oracle)
+        if paths:
+            assert run(paths["enum-map-join"]["executable"], *args, root=root, env=env) == oracle
 
 
 def check_graphs(paths):
@@ -280,8 +291,14 @@ def check_graphs(paths):
                 assert {"for-into", "try-rescue", "typed-map", "with"} <= report["capabilities"].keys()
             elif name == "enum-map":
                 assert {"enum-map", "custom-enumerable", "for-map", "for-range"} <= report["capabilities"].keys()
+                assert "enum-map-join" not in report["capabilities"]
             elif name == "enum-each":
                 assert {"enum-each", "binary-assembly", "for-range"} <= report["capabilities"].keys()
+                assert "enum-map-join" not in report["capabilities"]
+            elif name == "enum-map-join":
+                assert {"enum-map", "enum-map-join", "binary-assembly"} <= report["capabilities"].keys()
+                rust = (Path(app["evidence"]) / "main.rs").read_text()
+                assert "List::from_values(_collected.into_iter())" not in rust
             elif name == "enum-reduce":
                 assert {"enum-reduce", "enum-reduce-layouts", "custom-enumerable", "bit-segments"} <= report["capabilities"].keys()
             elif name == "into-bits":
@@ -306,6 +323,7 @@ if __name__ == "__main__":
         env = {"PATH": os.environ["PATH"], "HOME": str(root), "LANG": "C.UTF-8", "ERL_FLAGS": "+S 2:2"}
         check_event_index(event_index, paths, root, env)
         check_enum_map(fixtures / "collectable.ex", paths, root, env)
+        check_enum_map_join(fixtures / "collectable.ex", paths, root, env)
         check_enum_each(fixtures / "collectable.ex", paths, root, env)
         check_enum_reduce(fixtures / "collectable.ex", paths, root, env)
         check(fixtures / "comprehensions.ex", paths, root, env)

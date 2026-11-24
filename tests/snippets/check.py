@@ -127,7 +127,7 @@ def check_maze(source, paths, root, env):
     if paths:
         report = json.loads((Path(paths["maze-render"]["evidence"]) / "reachability.json").read_text())
         assert "Maze.get/3" in report["functions"], report["functions"]
-        assert {"enum-each", "enum-map", "binary-assembly", "binary-copy"} <= report["capabilities"].keys()
+        assert {"enum-each", "enum-map", "enum-map-join", "binary-assembly", "binary-copy"} <= report["capabilities"].keys()
 
     for rounds in (0, 1, 5):
         checksum = sum(

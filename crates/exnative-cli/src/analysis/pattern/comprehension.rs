@@ -29,6 +29,7 @@ impl Analyzer<'_> {
         args: [TypedExpr; 2],
         operation: Iteration,
         span: &Span,
+        join_span: Option<&Span>,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let list_map = operation == Iteration::ListMap;
         let each = operation == Iteration::EnumEach;
@@ -67,6 +68,15 @@ impl Analyzer<'_> {
             let item = local("item", element, ExprKind::ForItem { bit_frame: false });
             let call_id = format!("{}.iteration.call", source.id);
             let (mapped, call) = self.invoke_values(&call_id, span, receiver, vec![item])?;
+            if let Some(join_span) = join_span
+                && mapped != Type::Binary
+            {
+                return Err(self.reject(
+                    "EXN-TYPE",
+                    "Enum.join/1 requires a binary list and a binary separator",
+                    join_span,
+                ));
+            }
             let value = local("value", mapped, call);
             let step = if each {
                 value
@@ -92,14 +102,19 @@ impl Analyzer<'_> {
             if each {
                 local("result", Type::Atom, ExprKind::Block(vec![loop_body, ok()]))
             } else {
+                let (ty, collection) = if join_span.is_some() {
+                    (Type::Binary, ForCollection::Binary)
+                } else {
+                    (self.shapes.list(Some(mapped)), ForCollection::List)
+                };
                 local(
                     "result",
-                    self.shapes.list(Some(mapped)),
+                    ty,
                     ExprKind::ForCollect {
                         body: Box::new(loop_body),
                         seed: None,
                         element: Some(mapped),
-                        collection: ForCollection::List,
+                        collection,
                         unique: false,
                     },
                 )
@@ -108,6 +123,8 @@ impl Analyzer<'_> {
             self.iteration_callback(callee, function, 1)?;
             let result = if each {
                 ok()
+            } else if join_span.is_some() {
+                local("empty", Type::Binary, ExprKind::Binary(Vec::new()))
             } else {
                 local(
                     "empty",

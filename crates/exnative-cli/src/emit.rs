@@ -187,6 +187,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         "map-update",
         "for-list",
         "for-into",
+        "enum-map-join",
         "bit-construction",
         "bit-size-type-check",
         "try-after",

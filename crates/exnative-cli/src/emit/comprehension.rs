@@ -112,9 +112,11 @@ pub(super) fn collect<'a>(
     }
     match collection {
         ForCollection::List => rust.push_str("let mut _collected = Vec::new(); "),
-        ForCollection::Binary => {
-            rust.push_str("let mut _collected = _for_seed.as_bytes().to_vec(); ")
-        }
+        ForCollection::Binary => rust.push_str(if seed.is_some() {
+            "let mut _collected = _for_seed.as_bytes().to_vec(); "
+        } else {
+            "let mut _collected = Vec::new(); "
+        }),
         ForCollection::Bits => rust.push_str(
             "let mut _collected = BitWriter::default(); _collected.append(_for_seed.bit_view())?; ",
         ),

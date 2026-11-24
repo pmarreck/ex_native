@@ -399,6 +399,7 @@
         guarded-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.guarded_enum/0" null;
         changing-collector = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.changing_collector/0" null;
         enum-map = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.mapping/0" null;
+        enum-map-join = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.joining/0" null;
         enum-each = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.each/0" null;
         enum-reduce = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.reducing/0" null;
         into-bits = applicationFor comprehensionFixtures "options" "NativeCollectionOptions.bits/0" null;

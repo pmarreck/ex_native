@@ -151,6 +151,8 @@ A reachable struct `Enumerable.reduce/3` implementation can tail-delegate to `En
 
 `Enum.each/2` runs the callback once per item, discards its values without constructing a result list, and returns `:ok`. Differential tests cover callback creation on empty input, a descending range, and argument order. `Enum.join/1` joins typed binary lists with the default empty separator, including lists produced by `Enum.map/2`.
 
+When `Enum.join/1` immediately consumes `Enum.map/2` with binary results, the generated traversal appends each mapped value to a byte buffer. This preserves source and callback evaluation order, including empty inputs and mapper errors. Ordinary `Enum.map/2` collects into a temporary vector and materializes a linked list whose tails can share storage.
+
 `Enum.reduce/3` supports the same sources with a known two-argument callback. The source, seed, and callback expressions run in that order before traversal. Tests exercise a callback that matches partial-byte bitstrings and moves its accumulator among atom, tuple, and bitstring layouts, including empty input and a custom enumerable.
 
 ## Comprehension generators and reductions
@@ -179,6 +181,8 @@ The maze renderer benchmark uses the original `Maze.get/3` to render 500 boards 
 | 12 logical CPUs | 1.60 ms | 244.02 ms | 141.34 ms | 117.70 ms | 36.48 ms |
 
 The startup medians use zero boards and include process launch and exit. The renderer medians start at the ready line after 20 warm-up boards and end at the checksum line. Each series uses nine samples after three discarded runs, with one Elixir scheduler per available logical CPU. The native baseline is `r124-a407fb`. Both native builds use `--release`, and the Elixir modules are precompiled on the pinned runtime.
+
+Fusing the two inner `Enum.map/2 |> Enum.join/1` calls reduced the one-CPU release median from 131.35 ms at `r125-3e1620` to 80.57 ms. Precompiled Elixir took 38.52 ms in the same interleaved run. Nine measured samples followed two discarded runs per binary, each with 20 boards of in-process warm-up. All timed runs produced checksum `4223414`.
 
 The `NativeSnippetWorkloads.population_benchmark/0` entry point at `r119-94cd31` sums the original snippet's counts for integers from one through the supplied limit. The native release executable and precompiled Elixir 1.20.5 both printed `7999937` for two million inputs. Hyperfine 1.20.0 measured eleven runs after three warmups on one logical CPU, with one scheduler for Elixir. Build and compilation times are outside these process-runtime measurements.
 

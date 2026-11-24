@@ -252,6 +252,33 @@ defmodule NativeCustomCollection do
     chunks = Enum.map(1..3, fn _ -> "+---" end)
     IO.puts(Enum.join(chunks) <> "+")
     IO.puts(Enum.join([]) === "")
+    IO.puts(Enum.join(Enum.map(mapping_source(), mapping_callback()), separator()))
+  end
+
+  def joining do
+    IO.puts(Enum.map(mapping_source(), mapping_callback()) |> Enum.join())
+    IO.puts(Enum.join(Enum.map([], mapping_callback())) === "")
+    IO.puts(Enum.map(System.argv(), fn word -> word end) |> Enum.join())
+    IO.puts(Enum.join(Enum.map([<<0>>, <<255>>, <<>>], fn bytes -> bytes end)) === <<0, 255>>)
+
+    source = %NativeGuardedSource{mode: "right", left: ["no"], right: ["y", "z"]}
+    IO.puts(Enum.map(source, fn word -> word end) |> Enum.join())
+
+    try do
+      ["first", "stop", "never"]
+      |> Enum.map(fn word ->
+        IO.puts(word)
+        if word === "stop", do: raise("mapper stopped"), else: word
+      end)
+      |> Enum.join()
+    rescue
+      RuntimeError -> IO.puts("caught mapper")
+    end
+  end
+
+  defp separator do
+    IO.puts("separator")
+    "|"
   end
 
   defp mapping_callback do
