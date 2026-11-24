@@ -46,6 +46,10 @@ A separate seven-run comparison with two warmups measured 291 ms for the origina
 
 The differential tests compare the Elixir exception message for an unmatched `with` else clause, a failed assignment, and a `case` failure that contains a nested tuple and lists, a raw binary, and a charlist. Native stack traces and map and struct inspection in error payloads remain open.
 
+## Cleanup
+
+Native `try/after` runs cleanup after a successful body and after a runtime error. The tests compare return values, output order, and error propagation with Elixir. An error in cleanup takes precedence over the body outcome. Rescue, catch, and try else clauses remain open.
+
 ## Nested assignments
 
 Assignments in eager operands and `case` subjects use the binding versions assigned by the Elixir compiler. Tests cover reads of the previous binding in a sibling operand, visibility after the expression, a pin in the following `case` clause, and the effect order before a nested match fails. In `with`, bindings created inside the right side of `<-` stay there. Ordinary assignment and effect steps make their bindings available to later steps and the success body. Tests exercise both rules and the outer binding visible in `else`. Bindings within bit syntax, comprehension steps, and conditional guards still need coverage.

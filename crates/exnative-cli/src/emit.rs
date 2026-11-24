@@ -141,6 +141,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         "for-list",
         "for-into",
         "bit-construction",
+        "try-after",
     ]
     .iter()
     .any(|capability| program.reachability.capabilities.contains_key(*capability));
@@ -1441,6 +1442,18 @@ fn expression<'a>(
             }
         }
         ExprKind::Case { .. } => case::emit(expr, indices, rust, line, mappings, representation),
+        ExprKind::TryAfter { body, cleanup } => {
+            write!(
+                rust,
+                "{{ let _attempt = (|| -> Result<{}, RuntimeError> {{ Ok(",
+                type_name(body.ty, representation)
+            )
+            .unwrap();
+            expression(body, indices, rust, line, mappings, representation);
+            rust.push_str(") })(); let _ = ");
+            expression(cleanup, indices, rust, line, mappings, representation);
+            rust.push_str("; _attempt? }");
+        }
         ExprKind::Block(items) => {
             rust.push_str("{ ");
             if let Some((last, prefix)) = items.split_last() {

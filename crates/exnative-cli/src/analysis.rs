@@ -386,6 +386,10 @@ impl TypedExpr {
             | ExprKind::FloatBinary(_, left, right)
             | ExprKind::Compare(_, left, right)
             | ExprKind::ShortBoolean(_, left, right)
+            | ExprKind::TryAfter {
+                body: left,
+                cleanup: right,
+            }
             | ExprKind::ForFilter {
                 condition: left,
                 body: right,
@@ -487,6 +491,10 @@ pub enum Projection {
 
 pub enum ExprKind {
     FunctionRef,
+    TryAfter {
+        body: Box<TypedExpr>,
+        cleanup: Box<TypedExpr>,
+    },
     Binary(Vec<u8>),
     Bitstring {
         bytes: Vec<u8>,
@@ -1071,6 +1079,18 @@ impl Analyzer<'_> {
                 success,
                 otherwise,
             } => self.with_expression(steps, success, otherwise.as_deref(), caller, params)?,
+            Node::TryAfter { body, cleanup } => {
+                let body = self.expression(body, caller, params)?;
+                let cleanup = self.expression(cleanup, caller, params)?;
+                self.record_capability("try-after", "try with cleanup");
+                (
+                    body.ty,
+                    ExprKind::TryAfter {
+                        body: Box::new(body),
+                        cleanup: Box::new(cleanup),
+                    },
+                )
+            }
             Node::For { steps, result } => self.comprehension(steps, result, caller, params)?,
             Node::Call { module, name, args } => {
                 return self.call(expr, caller, params, module.as_deref(), name, args);

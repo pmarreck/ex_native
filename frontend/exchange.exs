@@ -183,6 +183,18 @@ defmodule ExNative.Frontend.Exchange do
     }
   end
 
+  defp node({:try, _, [options]}, id, file, origin) do
+    case Enum.sort(Keyword.keys(options)) do
+      [:after, :do] ->
+        %{kind: "try_after",
+          body: expression(Keyword.fetch!(options, :do), id <> ".do", file, origin),
+          cleanup: expression(Keyword.fetch!(options, :after), id <> ".after", file, origin)}
+
+      _ ->
+        unsupported("try clauses outside the supported after form")
+    end
+  end
+
   defp node({:for, _, args}, id, file, origin) do
     {options, steps} = List.pop_at(args, -1)
 

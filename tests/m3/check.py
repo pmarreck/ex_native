@@ -178,6 +178,23 @@ def check_type_guards(source, paths, root, env):
         assert report["dependencies"] == []
 
 
+def check_cleanup(source, paths, root, env):
+    for args, failure in [
+        ((), None), (("body-error",), b":body_failed"),
+        (("cleanup-error",), b":cleanup_failed"), (("both",), b":cleanup_failed"),
+    ]:
+        status = int(failure is not None)
+        expected = b"body\ncleanup\n" if failure else b"body\ncleanup\nreturned\n"
+        oracle = run("elixir", "-r", source, "-e", "NativeCleanup.main()", "--", *args,
+                     root=root, env=env, status=status)
+        assert oracle.stdout == expected, (args, oracle.stdout)
+        message = b"** (MatchError) no match of right hand side value:\n\n    " + failure + b"\n\n" if failure else b""
+        assert oracle.stderr.startswith(message), oracle.stderr
+        if paths:
+            native = run(paths["cleanup"]["executable"], *args, root=root, env=env, status=status)
+            assert native.stdout == expected and native.stderr == message
+
+
 def check_conditionals(source, paths, root, env):
     suffix = b"unless branch\nright evaluated\nright\nleft\nfalse\nzero\nhigh\ntruthy number\n"
     for args, selected in [((), b"falsy\n"), (("",), b"truthy\n"), (("word",), b"truthy\n")]:
@@ -318,6 +335,7 @@ if __name__ == "__main__":
         check_list_patterns(fixtures / "lists.ex", paths, root, env)
         check_map_patterns(fixtures / "maps.ex", paths, root, env)
         check_with(fixtures / "with.ex", paths, root, env)
+        check_cleanup(fixtures / "cleanup.ex", paths, root, env)
         check_type_guards(fixtures / "guards.ex", paths, root, env)
         check_conditionals(fixtures / "conditionals.ex", paths, root, env)
         check_bindings(fixtures / "bindings.ex", paths, root, env)
