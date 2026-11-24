@@ -176,11 +176,27 @@ def check_custom_collectable(source, paths, root, env):
         assert diagnostic["code"] == "EXN-PROTOCOL" and "tail delegation" in diagnostic["message"]
 
 
+def check_event_index(source, paths, root, env):
+    for arguments, expected in [
+        ((), b"3\ninteger\nfloat\ntext\n"),
+        (("real:one",), b"1\nmissing\nfloat\nmissing\n"),
+        (("int:1", "int:+1", "int:oops", "text:label", "ignored"), b"2\ninteger\nmissing\ntext\n"),
+        (("text:", "int:", "ignored"), b"0\nmissing\nmissing\nmissing\n"),
+        (("int:9223372036854775808", "int:09223372036854775808", "text:λ", "text:label", "real:one"),
+         b"4\nmissing\nfloat\ntext\n"),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", "ExNativeEventIndex.main()", "--", *arguments,
+                     root=root, env=env)
+        assert oracle == expected, (arguments, oracle)
+        if paths:
+            assert run(paths["event-index"]["executable"], *arguments, root=root, env=env) == oracle
+
+
 def check_graphs(paths):
     if paths:
         for name, app in paths.items():
             report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
-            assert report["dependencies"] == (["ibig"] if name in {"wide-ranges", "reductions", "map-generators"} else [])
+            assert report["dependencies"] == (["ibig"] if name in {"wide-ranges", "reductions", "map-generators", "event-index"} else [])
             if name in {"reductions", "reduce-mismatch", "reduce-layouts"}:
                 assert "for-reduce" in report["capabilities"]
                 assert ("for-reduce-layouts" in report["capabilities"]) == (name == "reduce-layouts")
@@ -195,6 +211,8 @@ def check_graphs(paths):
                     assert {"custom-enumerable", "for-range"} <= report["capabilities"].keys()
             elif name == "guarded-enumerable":
                 assert {"custom-enumerable", "for-list"} <= report["capabilities"].keys()
+            elif name == "event-index":
+                assert {"for-into", "try-rescue", "typed-map", "with"} <= report["capabilities"].keys()
             elif name == "into-bits":
                 assert {"for-uniq", "for-into", "bit-writer"} <= report["capabilities"].keys()
             elif name in {"filter-bindings", "filter-mismatch"}:
@@ -211,9 +229,11 @@ def check_graphs(paths):
 if __name__ == "__main__":
     fixtures = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
+    event_index = Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else fixtures.parents[1] / "examples/event-index.ex"
     with tempfile.TemporaryDirectory(prefix="exnative-comprehensions-") as scratch:
         root = Path(scratch)
         env = {"PATH": os.environ["PATH"], "HOME": str(root), "LANG": "C.UTF-8", "ERL_FLAGS": "+S 2:2"}
+        check_event_index(event_index, paths, root, env)
         check(fixtures / "comprehensions.ex", paths, root, env)
         check_map_generators(fixtures / "comprehensions.ex", paths, root, env)
         check_binary_generators(fixtures / "binary-generators.ex", paths, root, env)

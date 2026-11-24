@@ -114,6 +114,8 @@ A reachable struct `Enumerable.reduce/3` implementation can tail-delegate to `En
 
 A map can supply `{key, value}` pairs when the compiler can rule out an atom `:__struct__` tag. The tests cover filtering into another map, reduction, empty input, `1` and `1.0` as separate keys, and a non-atom value under `:__struct__`. Map iteration order is unspecified. The tests compare map contents and order-independent reduction results. [Elixir maps](https://elixir.hexdocs.pm/1.20.5/Map.html)
 
+The [event index example](../examples/event-index.ex) parses binary prefixes with `with`, skips malformed integer records, and builds a mixed-key map with `for into: %{}`. Tests distinguish integer `1` from float `1.0` and confirm that equivalent spellings of an arbitrary-precision integer coalesce. Run `exn run examples/event-index.ex --entry ExNativeEventIndex.main/0 --native -- int:1 real:one text:label` for the three key types.
+
 `for ... reduce:` evaluates its outer generator expression before the initial accumulator. A custom enumerable starts its reduction after both are available. The differential tests cover these effects for list, binary, and delegated generators. An accumulator can change among a finite set of inferred layouts. The fixtures transition from an atom to a binary to a tuple and preserve the original atom for empty input. Repeatedly nesting the previous accumulator can exceed the compiler's inference limit and produces a located `EXN-LIMIT` diagnostic. [Elixir comprehension lowering](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/src/elixir_erl_for.erl#L217-L274)
 
 ## Outside the version-1 subset

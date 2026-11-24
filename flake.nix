@@ -322,6 +322,7 @@
       '';
       comprehensionFixtures = ./tests/m6;
       comprehensionApplications = {
+        event-index = applicationFor ./examples "event-index" "ExNativeEventIndex.main/0" bigintVendor;
         comprehensions = applicationFor comprehensionFixtures "comprehensions" "NativeComprehensions.main/0" null;
         binary-generators = applicationFor comprehensionFixtures "binary-generators" "NativeBinaryGenerators.main/0" null;
         dynamic-generators = applicationFor comprehensionFixtures "dynamic-generators" "NativeDynamicGenerators.main/0" null;
@@ -343,7 +344,7 @@
       m6Comprehensions = pkgs.runCommand "exnative-m6-comprehensions-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
       } ''
-        python3 -B ${./tests/m6/check.py} ${comprehensionFixtures} ${applicationPaths "m6-comprehensions" comprehensionApplications}
+        python3 -B ${./tests/m6/check.py} ${comprehensionFixtures} ${applicationPaths "m6-comprehensions" comprehensionApplications} ${./examples/event-index.ex}
         touch "$out"
       '';
       hostCheck = pkgs.writeShellApplication {
