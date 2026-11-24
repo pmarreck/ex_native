@@ -5,8 +5,8 @@ mod equality;
 mod tail;
 
 use crate::analysis::{
-    Adapter, BitPosition, BooleanOp, ExprKind, ForDomain, FunctionId, FunctionTail, GraphemeOp,
-    MatchStep, Program, Projection, RadixOp, Type, TypedExpr, puts_types,
+    Adapter, BitPosition, BooleanOp, CollectorValue, ExprKind, ForDomain, FunctionId, FunctionTail,
+    GraphemeOp, MatchStep, Program, Projection, RadixOp, Type, TypedExpr, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -1249,6 +1249,20 @@ fn expression<'a>(
         }
         ExprKind::ForCollect { .. } => {
             comprehension::collect(expr, indices, rust, line, mappings, representation)
+        }
+        ExprKind::ForCustomCollect { .. } => {
+            comprehension::custom_collect(expr, indices, rust, line, mappings, representation)
+        }
+        ExprKind::CollectorValue(value) => {
+            let local = match value {
+                CollectorValue::Callback => "_for_callback",
+                CollectorValue::Initial => "_for_initial",
+                CollectorValue::Item => "_for_yielded_item",
+            };
+            rust.push_str(local);
+            if !matches!(value, CollectorValue::Item) && needs_clone(expr.ty, representation) {
+                rust.push_str(".clone()");
+            }
         }
         ExprKind::ForYield { value, unique } => {
             rust.push_str("{ let _yield = ");

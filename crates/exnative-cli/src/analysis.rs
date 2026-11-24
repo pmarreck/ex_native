@@ -431,6 +431,7 @@ impl TypedExpr {
             ExprKind::ForCollect { body, seed, .. } => {
                 (from_ref(body.as_ref()), &[], seed.as_deref())
             }
+            ExprKind::ForCustomCollect { body, .. } => (from_ref(body.as_ref()), &[], None),
             ExprKind::TryRescue { body, success, .. } => {
                 (from_ref(body.as_ref()), &[], success.as_deref())
             }
@@ -497,6 +498,7 @@ impl TypedExpr {
             | ExprKind::Argv
             | ExprKind::ForItem { .. }
             | ExprKind::ForAccumulator
+            | ExprKind::CollectorValue(_)
             | ExprKind::BitOffset(_)
             | ExprKind::Map(_)
             | ExprKind::Cond(_)
@@ -522,12 +524,25 @@ impl TypedExpr {
             ExprKind::TryRescue { rescues, .. } => rescues.as_slice(),
             _ => &[],
         };
+        let collector = match &self.kind {
+            ExprKind::ForCustomCollect { collector, .. } => Some(collector),
+            _ => None,
+        };
         left.iter()
             .chain(right)
             .chain(default)
             .chain(entries.iter().flat_map(|(key, value)| [key, value]))
             .chain(fields.iter().map(|(_, value)| value))
             .chain(rescues.iter().map(|rescue| &rescue.body))
+            .chain(collector.into_iter().flat_map(|collector| {
+                [
+                    collector.into.as_ref(),
+                    collector.done.as_ref(),
+                    collector.halt.as_ref(),
+                ]
+                .into_iter()
+                .chain(collector.append.iter().map(|(_, append)| append.as_ref()))
+            }))
             .chain(segments.iter().flat_map(|segment| {
                 std::iter::once(&segment.value)
                     .chain(segment.kind.width().and_then(BitWidth::expression))
@@ -649,6 +664,12 @@ pub enum ExprKind {
         collection: ForCollection,
         unique: bool,
     },
+    ForCustomCollect {
+        body: Box<TypedExpr>,
+        collector: CustomCollector,
+        unique: bool,
+    },
+    CollectorValue(CollectorValue),
     ForYield {
         value: Box<TypedExpr>,
         unique: bool,
@@ -764,6 +785,20 @@ pub enum ForDomain {
     VariableBits {
         measure: Box<TypedExpr>,
     },
+}
+
+pub struct CustomCollector {
+    pub into: Box<TypedExpr>,
+    pub accumulator: Type,
+    pub append: Option<(Type, Box<TypedExpr>)>,
+    pub done: Box<TypedExpr>,
+    pub halt: Box<TypedExpr>,
+}
+
+pub enum CollectorValue {
+    Callback,
+    Initial,
+    Item,
 }
 
 pub enum ForCollection {
@@ -1602,6 +1637,15 @@ impl Analyzer<'_> {
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let callee = self.expression(callee, caller, params)?;
         let args = self.collection_items(args, caller, params)?;
+        self.invoke_values(expr, callee, args)
+    }
+
+    fn invoke_values(
+        &mut self,
+        expr: &Expr,
+        callee: TypedExpr,
+        args: Vec<TypedExpr>,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
         if let Some(Shape::Union(members)) = self.shapes.get(callee.ty).cloned() {
             return self.invoke_variants(expr, callee, args, members);
         }

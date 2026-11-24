@@ -86,6 +86,28 @@ def check_filter_bindings(source, paths, root, env):
         assert run(paths["filter-mismatch"]["executable"], root=root, env=env, error=error) == failed
 
 
+def check_custom_collectable(source, paths, root, env):
+    for args, expected, error in [
+        ((), b"seed\ninto\nsource\nyield\na\nyield\nb\nyield\ndone\nb\n", None),
+        (("body-error",), b"seed\ninto\nsource\nyield\na\nyield\nhalt\ninitial\ninitial\n",
+         b"** (RuntimeError) body failed\n"),
+        (("halt-error",), b"seed\ninto\nsource\nyield\na\nyield\nhalt\nhalt-error\nhalt-error\n",
+         b"** (RuntimeError) halt failed\n"),
+        (("done-error",), b"seed\ninto\nsource\nyield\ndone-error\ndone\n",
+         b"** (RuntimeError) done failed\n"),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", "NativeCustomCollection.main()", "--", *args,
+                     root=root, env=env, error=error)
+        assert oracle == expected, (args, oracle)
+        if paths:
+            native = run(paths["custom-collectable"]["executable"], *args, root=root, env=env, error=error)
+            assert native == oracle
+    empty = run("elixir", "-r", source, "-e", "NativeCustomCollection.empty()", root=root, env=env)
+    assert empty == b"seed\ninto\ndone\ninitial\n"
+    if paths:
+        assert run(paths["custom-empty"]["executable"], root=root, env=env) == empty
+
+
 def check_graphs(paths):
     if paths:
         for name, app in paths.items():
@@ -97,6 +119,9 @@ def check_graphs(paths):
                 assert {"for-list", "for-uniq"} <= report["capabilities"].keys()
             elif name == "into":
                 assert {"for-list", "for-uniq", "for-into", "for-binary-collection"} <= report["capabilities"].keys()
+            elif name in {"custom-collectable", "custom-empty"}:
+                assert {"for-into", "custom-collectable"} <= report["capabilities"].keys()
+                assert "Collectable.NativeCollectBuffer.into/1" in report["functions"]
             elif name == "into-bits":
                 assert {"for-uniq", "for-into", "bit-writer"} <= report["capabilities"].keys()
             elif name in {"filter-bindings", "filter-mismatch"}:
@@ -120,6 +145,7 @@ if __name__ == "__main__":
         check_reductions(fixtures / "reductions.ex", paths, root, env)
         check_unique(fixtures / "options.ex", paths, root, env)
         check_into(fixtures / "options.ex", paths, root, env)
+        check_custom_collectable(fixtures / "collectable.ex", paths, root, env)
         check_filter_bindings(fixtures / "filters.ex", paths, root, env)
     check_graphs(paths)
     print("Comprehension generators, reductions, and exact uniqueness passed")

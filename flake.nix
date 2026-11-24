@@ -290,6 +290,8 @@
         reduce-mismatch = applicationFor comprehensionFixtures "reductions" "NativeReductions.mismatch/0" null;
         unique = applicationFor comprehensionFixtures "options" "NativeCollectionOptions.unique/0" null;
         into = applicationFor comprehensionFixtures "options" "NativeCollectionOptions.into/0" null;
+        custom-collectable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.main/0" null;
+        custom-empty = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.empty/0" null;
         into-bits = applicationFor comprehensionFixtures "options" "NativeCollectionOptions.bits/0" null;
         filter-bindings = applicationFor comprehensionFixtures "filters" "NativeFilterBindings.main/0" null;
         filter-mismatch = applicationFor comprehensionFixtures "filters" "NativeFilterBindings.mismatch/0" null;

@@ -1,5 +1,5 @@
 use super::{Analyzer, ExprKind, FunctionId, MatchFailure, PatternPlan, Subject, Type, TypedExpr};
-use crate::analysis::{ForCollection, ForDomain};
+use crate::analysis::{CollectorValue, CustomCollector, ForCollection, ForDomain};
 use crate::diagnostic::Diagnostic;
 use crate::shapes::Shape;
 use crate::wire::{
@@ -44,6 +44,17 @@ impl Analyzer<'_> {
                 if *unique {
                     self.record_capability("for-uniq", "for uniq");
                 }
+                if seed.as_ref().is_some_and(|seed| {
+                    matches!(self.shapes.get(seed.ty), Some(Shape::Struct { .. }))
+                }) {
+                    return self.custom_collection(
+                        body,
+                        seed.expect("struct collection seed"),
+                        element,
+                        flow,
+                        *unique,
+                    );
+                }
                 let (ty, collection) = self.for_collection(seed.as_ref(), element, &body.span)?;
                 if matches!(collection, ForCollection::List) {
                     self.record_capability("for-list", "for");
@@ -84,6 +95,114 @@ impl Analyzer<'_> {
                 ))
             }
         }
+    }
+
+    fn custom_collection(
+        &mut self,
+        origin: &Expr,
+        seed: TypedExpr,
+        element: Option<Type>,
+        body: TypedExpr,
+        unique: bool,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let Some(Shape::Struct { module, .. }) = self.shapes.get(seed.ty) else {
+            unreachable!("custom collector requires a struct seed");
+        };
+        let module = module.strip_prefix("Elixir.").unwrap_or(module);
+        let implementation = FunctionId::new(&format!("Collectable.{module}"), "into", 1);
+        if !self.definitions.contains_key(&implementation) {
+            return Err(self.reject(
+                "EXN-PROTOCOL",
+                format!("no native Collectable implementation for {module}"),
+                &seed.span,
+            ));
+        }
+        let local = |suffix: &str, ty, kind| TypedExpr {
+            id: format!("{}.collector.{suffix}", origin.id),
+            span: origin.span.clone(),
+            ty,
+            kind,
+        };
+        let adapter = self.resolve_call(&implementation, true, &seed.span)?;
+        let (ty, kind) =
+            self.lower_call(implementation.clone(), adapter, vec![seed], &origin.span)?;
+        let into = local("into", ty, kind);
+        let Some(Shape::Tuple(types)) = self.shapes.get(into.ty) else {
+            return Err(self.reject(
+                "EXN-PROTOCOL",
+                "Collectable.into/1 must return an accumulator and a function",
+                &origin.span,
+            ));
+        };
+        let [accumulator, callback] = types.as_slice() else {
+            return Err(self.reject(
+                "EXN-PROTOCOL",
+                "Collectable.into/1 must return an accumulator and a function",
+                &origin.span,
+            ));
+        };
+        let (accumulator, callback) = (*accumulator, *callback);
+        let action = |analyzer: &mut Self, label: &str, state, command| {
+            let callee = local(
+                label,
+                callback,
+                ExprKind::CollectorValue(CollectorValue::Callback),
+            );
+            let state = local("state", accumulator, state);
+            let (ty, kind) = analyzer.invoke_values(origin, callee, vec![state, command])?;
+            Ok::<_, Diagnostic>(Box::new(local(label, ty, kind)))
+        };
+        let atom = |value: &str| local(value, Type::Atom, ExprKind::Atom(value.to_owned()));
+        let append = if let Some(element) = element {
+            let item = local(
+                "item",
+                element,
+                ExprKind::CollectorValue(CollectorValue::Item),
+            );
+            let ty = self.shapes.tuple(vec![Type::Atom, element]);
+            let command = local("continue", ty, ExprKind::Tuple(vec![atom("cont"), item]));
+            let append = action(self, "append", ExprKind::ForAccumulator, command)?;
+            let accepted = self.shapes.alternatives(&accumulator);
+            if !append.diverges()
+                && !self
+                    .shapes
+                    .alternatives(&append.ty)
+                    .iter()
+                    .all(|ty| accepted.contains(ty))
+            {
+                return Err(self.reject(
+                    "EXN-TYPE-UNRESOLVED",
+                    "custom collector must keep a stable accumulator type while collecting",
+                    &origin.span,
+                ));
+            }
+            Some((element, append))
+        } else {
+            None
+        };
+        let done = action(self, "done", ExprKind::ForAccumulator, atom("done"))?;
+        let halt = action(
+            self,
+            "halt",
+            ExprKind::CollectorValue(CollectorValue::Initial),
+            atom("halt"),
+        )?;
+        self.record_capability("for-into", "for into");
+        self.record_capability("custom-collectable", &implementation.to_string());
+        Ok((
+            done.ty,
+            ExprKind::ForCustomCollect {
+                body: Box::new(body),
+                unique,
+                collector: CustomCollector {
+                    into: Box::new(into),
+                    accumulator,
+                    append,
+                    done,
+                    halt,
+                },
+            },
+        ))
     }
 
     fn for_collection(

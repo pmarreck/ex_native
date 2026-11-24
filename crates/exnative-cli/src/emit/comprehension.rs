@@ -3,6 +3,83 @@ use crate::analysis::{ExprKind, ForCollection, FunctionId, Type, TypedExpr};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+pub(super) fn custom_collect<'a>(
+    expr: &'a TypedExpr,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    let ExprKind::ForCustomCollect {
+        body,
+        collector,
+        unique,
+    } = &expr.kind
+    else {
+        unreachable!("custom collector emitter requires a protocol call");
+    };
+    rust.push_str("{ let _for_setup = ");
+    expression(
+        &collector.into,
+        indices,
+        rust,
+        line,
+        mappings,
+        representation,
+    );
+    rust.push_str(
+        "; let _for_initial = _for_setup.0.clone(); let _for_callback = _for_setup.1.clone(); ",
+    );
+    rust.push_str("let mut _for_accumulator = _for_initial.clone(); ");
+    rust.push_str("let _for_progress = (|| -> Result<(), RuntimeError> { ");
+    if let Some((element, append)) = &collector.append {
+        write!(
+            rust,
+            "let mut _for_push = |_for_yielded_item: {}| -> Result<(), RuntimeError> {{ ",
+            type_name(*element, representation)
+        )
+        .unwrap();
+        rust.push_str("let _next = ");
+        expression(append, indices, rust, line, mappings, representation);
+        rust.push_str("; ");
+        if !append.diverges() {
+            let next = coerce(
+                "_next",
+                append.ty,
+                collector.accumulator,
+                representation.shapes,
+            );
+            write!(rust, "_for_accumulator = {next}; ").unwrap();
+        }
+        rust.push_str("Ok(()) }; ");
+        if *unique {
+            rust.push_str("let mut _for_seen = std::collections::HashSet::new(); ");
+        }
+    }
+    rust.push_str("let _ = ");
+    expression(body, indices, rust, line, mappings, representation);
+    rust.push_str("; Ok(()) })(); if let Err(_for_error) = _for_progress { let _ = ");
+    expression(
+        &collector.halt,
+        indices,
+        rust,
+        line,
+        mappings,
+        representation,
+    );
+    rust.push_str("; return Err(_for_error); } ");
+    expression(
+        &collector.done,
+        indices,
+        rust,
+        line,
+        mappings,
+        representation,
+    );
+    rust.push_str(" }");
+}
+
 pub(super) fn collect<'a>(
     expr: &'a TypedExpr,
     indices: &BTreeMap<&FunctionId, usize>,

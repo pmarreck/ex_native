@@ -253,6 +253,7 @@ impl Proof<'_> {
             | ExprKind::BooleanNot(_)
             | ExprKind::BadBoolean { .. }
             | ExprKind::ForCollect { .. }
+            | ExprKind::ForCustomCollect { .. }
             | ExprKind::ForYield { .. }
             | ExprKind::ForReduce { .. }
             | ExprKind::ForUpdate { .. }
@@ -293,6 +294,7 @@ impl Proof<'_> {
             | ExprKind::Float(_)
             | ExprKind::ForItem { .. }
             | ExprKind::ForAccumulator
+            | ExprKind::CollectorValue(_)
             | ExprKind::BitOffset(_)
             | ExprKind::Argv => Ok(None),
             ExprKind::CaseValue { .. } => {
