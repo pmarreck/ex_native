@@ -54,6 +54,26 @@ def check(compiler, fixture, scratch):
         "--actor", "--diagnostics", "json", cwd=scratch, env=env, status=2,
     )
     assert json.loads(duplicate_target.stderr)["code"] == "EXN-INVOCATION", duplicate_target.stderr
+    numeric_source = scratch / "arithmetic.ex"
+    numeric_source.write_text(
+        'defmodule Arithmetic do\n  def main, do: IO.puts(add(9223372036854775807, 1))\n'
+        '  defp add(a, b), do: a + b\nend\n'
+    )
+    promoted = run(
+        compiler.with_name("exn"), "run", "arithmetic.ex", "--entry", "Arithmetic.main/0",
+        "--native", "--release", cwd=scratch, env=env,
+    )
+    assert promoted.stdout == b"9223372036854775808\n", promoted.stdout
+    error_source = scratch / "arithmetic-error.ex"
+    error_source.write_text(
+        'defmodule ArithmeticErrorCase do\n  def main, do: IO.puts(quotient(1, 0))\n'
+        '  defp quotient(a, b), do: div(a, b)\nend\n'
+    )
+    failed = run(
+        compiler.with_name("exn"), "run", "arithmetic-error.ex", "--entry", "ArithmeticErrorCase.main/0",
+        "--native", "--release", cwd=scratch, env=env, status=1,
+    )
+    assert not failed.stdout and b"(ArithmeticError)" in failed.stderr, failed.stderr
     arguments = ("build", "hello.ex", "--entry", "Hello.main/0", "--target", "native")
     release = run(compiler, *arguments, "--release", "--out", "hello release", cwd=scratch, env=env)
     assert not release.stdout, release.stdout

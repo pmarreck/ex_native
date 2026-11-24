@@ -1,4 +1,6 @@
 use crate::diagnostic::{Diagnostic, Span};
+use crate::int_checked::{BinaryOp, Unary};
+use crate::numeric;
 use crate::wire::{Expr, Function, Node};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,6 +42,8 @@ pub enum Adapter {
     Puts,
     Argv,
     Join,
+    IntegerUnary(Unary),
+    IntegerBinary(BinaryOp),
 }
 
 impl Adapter {
@@ -48,6 +52,16 @@ impl Adapter {
             ("IO", "puts", 1) => Some(Self::Puts),
             ("System", "argv", 0) => Some(Self::Argv),
             ("Enum", "join", 2) => Some(Self::Join),
+            ("erlang" | "Kernel", "+", 1) => Some(Self::IntegerUnary(Unary::Plus)),
+            ("erlang" | "Kernel", "-", 1) => Some(Self::IntegerUnary(Unary::Negate)),
+            ("erlang" | "Kernel", "abs", 1) => Some(Self::IntegerUnary(Unary::Abs)),
+            ("erlang" | "Kernel", "+", 2) => Some(Self::IntegerBinary(BinaryOp::Add)),
+            ("erlang" | "Kernel", "-", 2) => Some(Self::IntegerBinary(BinaryOp::Subtract)),
+            ("erlang" | "Kernel", "*", 2) => Some(Self::IntegerBinary(BinaryOp::Multiply)),
+            ("erlang" | "Kernel", "div", 2) => Some(Self::IntegerBinary(BinaryOp::Divide)),
+            ("erlang" | "Kernel", "rem", 2) => Some(Self::IntegerBinary(BinaryOp::Remainder)),
+            ("Integer", "floor_div", 2) => Some(Self::IntegerBinary(BinaryOp::FloorDivide)),
+            ("Integer", "mod", 2) => Some(Self::IntegerBinary(BinaryOp::Modulo)),
             _ => None,
         }
     }
@@ -57,6 +71,16 @@ impl Adapter {
             Self::Puts => "IO.puts/1",
             Self::Argv => "System.argv/0",
             Self::Join => "Enum.join/2",
+            Self::IntegerUnary(Unary::Plus) => "Kernel.+/1",
+            Self::IntegerUnary(Unary::Negate) => "Kernel.-/1",
+            Self::IntegerUnary(Unary::Abs) => "Kernel.abs/1",
+            Self::IntegerBinary(BinaryOp::Add) => "Kernel.+/2",
+            Self::IntegerBinary(BinaryOp::Subtract) => "Kernel.-/2",
+            Self::IntegerBinary(BinaryOp::Multiply) => "Kernel.*/2",
+            Self::IntegerBinary(BinaryOp::Divide) => "Kernel.div/2",
+            Self::IntegerBinary(BinaryOp::Remainder) => "Kernel.rem/2",
+            Self::IntegerBinary(BinaryOp::FloorDivide) => "Integer.floor_div/2",
+            Self::IntegerBinary(BinaryOp::Modulo) => "Integer.mod/2",
         }
     }
 
@@ -65,6 +89,7 @@ impl Adapter {
             Self::Puts => "stdout",
             Self::Argv => "argv",
             Self::Join => "binary-assembly",
+            Self::IntegerUnary(_) | Self::IntegerBinary(_) => "integer-arithmetic",
         }
     }
 }
@@ -73,6 +98,12 @@ pub struct Program {
     pub entry: FunctionId,
     pub functions: BTreeMap<FunctionId, LoweredFunction>,
     pub reachability: Reachability,
+}
+
+impl Program {
+    pub fn uses_bigint(&self) -> bool {
+        self.reachability.capabilities.contains_key("bigint")
+    }
 }
 
 #[derive(Serialize)]
@@ -103,6 +134,9 @@ pub enum ExprKind {
     Binary(Vec<u8>),
     Atom(String),
     Integer(i64),
+    LargeInteger(String),
+    IntegerUnary(Unary, Box<TypedExpr>),
+    IntegerBinary(BinaryOp, Box<TypedExpr>, Box<TypedExpr>),
     Variable(u32),
     Block(Vec<TypedExpr>),
     Call(FunctionId, Vec<TypedExpr>),
@@ -152,11 +186,19 @@ pub fn analyze(definitions: &[Function], entry: FunctionId) -> Result<Program, D
         .filter(|id| !analyzer.lowered.contains_key(*id))
         .map(ToString::to_string)
         .collect();
-    Ok(Program {
+    let mut program = Program {
         entry,
         functions: analyzer.lowered,
         reachability: analyzer.reachability,
-    })
+    };
+    if let Some(path) = numeric::bigint_reason(&program) {
+        program
+            .reachability
+            .capabilities
+            .insert("bigint".to_owned(), path);
+        program.reachability.dependencies.push("ibig".to_owned());
+    }
+    Ok(program)
 }
 
 struct Analyzer<'a> {
@@ -262,10 +304,19 @@ impl Analyzer<'_> {
         let (ty, kind) = match &expr.node {
             Node::Atom { value } => (Type::Atom, ExprKind::Atom(value.clone())),
             Node::Integer { decimal } => {
-                let value = decimal
-                    .parse()
-                    .map_err(|_| unsupported("arbitrary-precision integer"))?;
-                (Type::Integer, ExprKind::Integer(value))
+                let digits = decimal.strip_prefix('-').unwrap_or(decimal);
+                if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+                    return Err(self.reject(
+                        "EXN-INTERNAL",
+                        "invalid decimal integer from the frontend",
+                        &expr.span,
+                    ));
+                }
+                let kind = match decimal.parse() {
+                    Ok(value) => ExprKind::Integer(value),
+                    Err(_) => ExprKind::LargeInteger(decimal.clone()),
+                };
+                (Type::Integer, kind)
             }
             Node::Binary { hex } => {
                 let data = decode_hex(hex).ok_or_else(|| {
@@ -435,8 +486,37 @@ impl Analyzer<'_> {
                     },
                 )
             }
+            Adapter::IntegerUnary(operation) => {
+                let argument = args.next().expect("resolved unary arity");
+                self.require_integer(adapter, &argument)?;
+                (
+                    Type::Integer,
+                    ExprKind::IntegerUnary(operation, Box::new(argument)),
+                )
+            }
+            Adapter::IntegerBinary(operation) => {
+                let left = args.next().expect("resolved binary arity");
+                let right = args.next().expect("resolved binary arity");
+                self.require_integer(adapter, &left)?;
+                self.require_integer(adapter, &right)?;
+                (
+                    Type::Integer,
+                    ExprKind::IntegerBinary(operation, Box::new(left), Box::new(right)),
+                )
+            }
         };
         Ok(kind)
+    }
+
+    fn require_integer(&self, adapter: Adapter, argument: &TypedExpr) -> Result<(), Diagnostic> {
+        if argument.ty != Type::Integer {
+            return Err(self.reject(
+                "EXN-TYPE",
+                format!("{} requires an integer for this argument", adapter.name()),
+                &argument.span,
+            ));
+        }
+        Ok(())
     }
 
     fn actor_error(&self, operation: &str, span: &Span) -> Diagnostic {
@@ -479,6 +559,11 @@ pub fn puts_types(program: &Program) -> BTreeSet<Type> {
                 types.insert(value.ty);
                 gather(value, types);
             }
+            ExprKind::IntegerUnary(_, value) => gather(value, types),
+            ExprKind::IntegerBinary(_, left, right) => {
+                gather(left, types);
+                gather(right, types);
+            }
             ExprKind::Call(_, children) | ExprKind::Block(children) => {
                 for child in children {
                     gather(child, types);
@@ -492,6 +577,7 @@ pub fn puts_types(program: &Program) -> BTreeSet<Type> {
             | ExprKind::Binary(_)
             | ExprKind::Atom(_)
             | ExprKind::Integer(_)
+            | ExprKind::LargeInteger(_)
             | ExprKind::Variable(_) => {}
         }
     }

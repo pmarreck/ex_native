@@ -1,0 +1,149 @@
+use crate::analysis::{Adapter, ExprKind, FunctionId, Program, TypedExpr};
+use crate::int_checked::CheckedError;
+use std::collections::BTreeMap;
+
+// Direct-call analysis already rejects cycles. Memoize exact i64 facts by
+// call context. A work bound makes conservative promotion the fallback for
+// unusually large acyclic call expansions.
+const MAX_VISITS: usize = 32_768;
+
+pub fn bigint_reason(program: &Program) -> Option<Vec<String>> {
+    if !program
+        .reachability
+        .capabilities
+        .contains_key("integer-arithmetic")
+        && !program
+            .functions
+            .values()
+            .any(|function| has_large_literal(&function.body))
+    {
+        return None;
+    }
+    let mut proof = Proof {
+        program,
+        visits: MAX_VISITS,
+        stack: Vec::new(),
+        results: BTreeMap::new(),
+    };
+    proof.call(&program.entry, Vec::new()).err()
+}
+
+fn has_large_literal(expr: &TypedExpr) -> bool {
+    match &expr.kind {
+        ExprKind::LargeInteger(_) => true,
+        ExprKind::Call(_, items) | ExprKind::Block(items) => items.iter().any(has_large_literal),
+        ExprKind::Puts(value) | ExprKind::IntegerUnary(_, value) => has_large_literal(value),
+        ExprKind::Join { items, separator } | ExprKind::IntegerBinary(_, items, separator) => {
+            has_large_literal(items) || has_large_literal(separator)
+        }
+        ExprKind::Integer(_)
+        | ExprKind::Binary(_)
+        | ExprKind::Atom(_)
+        | ExprKind::Variable(_)
+        | ExprKind::Argv => false,
+    }
+}
+
+// Only integers need a value fact here. None denotes a non-integer.
+type Fact = Option<i64>;
+type Reason = Vec<String>;
+
+struct Proof<'a> {
+    program: &'a Program,
+    visits: usize,
+    stack: Vec<String>,
+    results: BTreeMap<(FunctionId, Vec<Fact>), Fact>,
+}
+
+impl Proof<'_> {
+    fn reason(&self, detail: &str) -> Reason {
+        self.stack
+            .iter()
+            .cloned()
+            .chain([detail.to_owned(), "bigint".to_owned()])
+            .collect()
+    }
+
+    fn call(&mut self, id: &FunctionId, arguments: Vec<Fact>) -> Result<Fact, Reason> {
+        if self.stack.len() == 128 {
+            return Err(self.reason("integer range analysis call-depth limit"));
+        }
+        let key = (id.clone(), arguments);
+        if let Some(fact) = self.results.get(&key) {
+            return Ok(*fact);
+        }
+        let function = &self.program.functions[id];
+        let bindings = function
+            .params
+            .iter()
+            .map(|(version, _)| *version)
+            .zip(key.1.iter().copied())
+            .collect();
+        self.stack.push(id.to_string());
+        let fact = self.expression(&function.body, &bindings)?;
+        self.stack.pop();
+        self.results.insert(key, fact);
+        Ok(fact)
+    }
+
+    fn integer(&mut self, expr: &TypedExpr, bindings: &BTreeMap<u32, Fact>) -> Result<i64, Reason> {
+        self.expression(expr, bindings)?
+            .ok_or_else(|| self.reason("integer range unavailable"))
+    }
+
+    fn expression(
+        &mut self,
+        expr: &TypedExpr,
+        bindings: &BTreeMap<u32, Fact>,
+    ) -> Result<Fact, Reason> {
+        if self.visits == 0 {
+            return Err(self.reason("integer range analysis work limit"));
+        }
+        self.visits -= 1;
+        match &expr.kind {
+            ExprKind::Integer(value) => Ok(Some(*value)),
+            ExprKind::LargeInteger(_) => Err(self.reason("integer literal outside i64")),
+            ExprKind::Variable(version) => Ok(bindings[version]),
+            ExprKind::IntegerUnary(operation, value) => {
+                let value = self.integer(value, bindings)?;
+                operation
+                    .checked(value)
+                    .map(Some)
+                    .ok_or_else(|| self.reason(Adapter::IntegerUnary(*operation).name()))
+            }
+            ExprKind::IntegerBinary(operation, left, right) => {
+                let left = self.integer(left, bindings)?;
+                let right = self.integer(right, bindings)?;
+                match operation.checked(left, right) {
+                    Ok(result) => Ok(Some(result)),
+                    // This edge raises before producing any runtime value.
+                    // Continue inspecting the emitted suffix for its own requirements.
+                    Err(CheckedError::ZeroDivisor) => Ok(Some(0)),
+                    Err(CheckedError::Overflow) => {
+                        Err(self.reason(Adapter::IntegerBinary(*operation).name()))
+                    }
+                }
+            }
+            ExprKind::Call(id, args) => {
+                let facts = args
+                    .iter()
+                    .map(|arg| self.expression(arg, bindings))
+                    .collect::<Result<Vec<_>, _>>()?;
+                self.call(id, facts)
+            }
+            ExprKind::Block(items) => items
+                .iter()
+                .try_fold(None, |_, item| self.expression(item, bindings)),
+            ExprKind::Puts(value) => {
+                self.expression(value, bindings)?;
+                Ok(None)
+            }
+            ExprKind::Join { items, separator } => {
+                self.expression(items, bindings)?;
+                self.expression(separator, bindings)?;
+                Ok(None)
+            }
+            ExprKind::Binary(_) | ExprKind::Atom(_) | ExprKind::Argv => Ok(None),
+        }
+    }
+}

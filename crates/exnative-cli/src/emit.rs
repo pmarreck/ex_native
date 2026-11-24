@@ -31,6 +31,14 @@ version = "0.0.0"
 // A separate application package keeps the compiler's Cargo workspace and
 // feature resolution out of the application build.
 const WORKSPACE: &str = "\n[workspace]\n";
+const BIGINT_DEPENDENCY: &str = "\n[dependencies]\nibig = { version = \"=0.3.6\", default-features = false, features = [\"std\"] }\n";
+
+#[derive(Clone, Copy)]
+struct Representation {
+    owned_binary: bool,
+    bigint: bool,
+    integer_runtime: bool,
+}
 
 #[derive(Serialize)]
 struct Mapping<'a> {
@@ -57,8 +65,17 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .reachability
         .adapters
         .contains_key(Adapter::Join.name());
-    let owned_binary = argv || join;
-    if owned_binary {
+    let bigint = program.uses_bigint();
+    let representation = Representation {
+        owned_binary: argv || join,
+        bigint,
+        integer_runtime: bigint
+            || program
+                .reachability
+                .capabilities
+                .contains_key("integer-arithmetic"),
+    };
+    if representation.owned_binary {
         rust.push_str(include_str!("runtime/binary.rs"));
         rust.push('\n');
     }
@@ -92,7 +109,31 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
 "#,
         );
     }
+    if representation.integer_runtime {
+        rust.push_str(include_str!("runtime/int_error.rs"));
+        rust.push_str("\nmod int_checked {\n");
+        rust.push_str(include_str!("runtime/int_checked.rs"));
+        rust.push_str("\n}\nuse int_checked::{BinaryOp, CheckedError, Unary};\n");
+        if bigint {
+            rust.push_str(include_str!("runtime/int_big.rs"));
+        } else {
+            rust.push_str(include_str!("runtime/int_small.rs"));
+        }
+        rust.push('\n');
+    }
     for ty in puts_types(program) {
+        if ty == Type::Integer && bigint {
+            rust.push_str(
+                r#"fn puts_integer(value: Integer) -> std::io::Result<&'static str> {
+    use std::io::Write;
+    writeln!(std::io::stdout().lock(), "{value}")?;
+    Ok("ok")
+}
+
+"#,
+            );
+            continue;
+        }
         rust.push_str(match ty {
             Type::Binary => {
                 r#"fn puts_binary(value: &[u8]) -> std::io::Result<&'static str> {
@@ -132,16 +173,17 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         let params = function
             .params
             .iter()
-            .map(|(version, ty)| format!("v{version}: {}", type_name(*ty, owned_binary)))
+            .map(|(version, ty)| format!("v{version}: {}", type_name(*ty, representation)))
             .collect::<Vec<_>>()
             .join(", ");
         let index = indices[id];
-        let body_type = type_name(function.body.ty, owned_binary);
-        writeln!(
-            rust,
-            "fn exn_{index}({params}) -> std::io::Result<{body_type}> {{"
-        )
-        .unwrap();
+        let body_type = type_name(function.body.ty, representation);
+        let result = if representation.integer_runtime {
+            format!("Result<{body_type}, RuntimeError>")
+        } else {
+            format!("std::io::Result<{body_type}>")
+        };
+        writeln!(rust, "fn exn_{index}({params}) -> {result} {{").unwrap();
         write!(rust, "    Ok(").unwrap();
         expression(
             &function.body,
@@ -149,7 +191,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
             &mut rust,
             line + 1,
             &mut mappings,
-            owned_binary,
+            representation,
         );
         rust.push_str(")\n}\n\n");
         mappings.push(Mapping {
@@ -158,29 +200,46 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
             source: &function.span,
         });
     }
-    writeln!(
-        rust,
-        "fn main() -> std::io::Result<()> {{\n    let _ = exn_{}()?;\n    Ok(())\n}}",
-        indices[&program.entry]
-    )
-    .unwrap();
+    let entry = indices[&program.entry];
+    if representation.integer_runtime {
+        writeln!(
+            rust,
+            "fn main() -> std::process::ExitCode {{\n    match exn_{entry}() {{\n        Ok(_) => std::process::ExitCode::SUCCESS,\n        Err(error) => {{\n            eprintln!(\"{{error}}\");\n            std::process::ExitCode::FAILURE\n        }}\n    }}\n}}"
+        ).unwrap();
+    } else {
+        writeln!(
+            rust,
+            "fn main() -> std::io::Result<()> {{\n    let _ = exn_{entry}()?;\n    Ok(())\n}}"
+        )
+        .unwrap();
+    }
     let source_map = serde_json::to_vec_pretty(&mappings)?;
     let report = serde_json::to_vec_pretty(&program.reachability)?;
 
     fs::create_dir(directory.join("src"))?;
     fs::write(directory.join("src/main.rs"), rust)?;
-    fs::write(directory.join("Cargo.toml"), [MANIFEST, WORKSPACE].concat())?;
-    fs::write(directory.join("Cargo.lock"), LOCK)?;
+    let dependencies = if bigint { BIGINT_DEPENDENCY } else { "" };
+    let lock = if bigint {
+        include_str!("runtime/Cargo.bigint.lock")
+    } else {
+        LOCK
+    };
+    fs::write(
+        directory.join("Cargo.toml"),
+        [MANIFEST, WORKSPACE, dependencies].concat(),
+    )?;
+    fs::write(directory.join("Cargo.lock"), lock)?;
     fs::write(directory.join("source-map.json"), source_map)?;
     fs::write(directory.join("reachability.json"), report)
 }
 
-fn type_name(ty: Type, owned_binary: bool) -> &'static str {
+fn type_name(ty: Type, representation: Representation) -> &'static str {
     match ty {
-        Type::Binary if owned_binary => "Binary",
+        Type::Binary if representation.owned_binary => "Binary",
         Type::Binary => "&'static [u8]",
         Type::BinaryList => "std::rc::Rc<[Binary]>",
         Type::Atom => "&'static str",
+        Type::Integer if representation.integer_runtime => "Integer",
         Type::Integer => "i64",
     }
 }
@@ -191,7 +250,7 @@ fn expression<'a>(
     rust: &mut String,
     line: usize,
     mappings: &mut Vec<Mapping<'a>>,
-    owned_binary: bool,
+    representation: Representation,
 ) {
     mappings.push(Mapping {
         generated_line: line,
@@ -199,15 +258,36 @@ fn expression<'a>(
         source: &expr.span,
     });
     match &expr.kind {
-        ExprKind::Binary(bytes) if owned_binary => {
+        ExprKind::Binary(bytes) if representation.owned_binary => {
             write!(rust, "Binary::Literal(&{bytes:?})").unwrap()
         }
         ExprKind::Binary(bytes) => write!(rust, "&{bytes:?}").unwrap(),
         ExprKind::Atom(atom) => write!(rust, "{atom:?}").unwrap(),
+        ExprKind::Integer(value) if representation.bigint => {
+            write!(rust, "Integer::Small({value}i64)").unwrap()
+        }
         ExprKind::Integer(value) => write!(rust, "{value}i64").unwrap(),
+        ExprKind::LargeInteger(decimal) => {
+            assert!(representation.bigint, "large integer requires bigint");
+            write!(rust, "Integer::from_decimal({decimal:?})?").unwrap();
+        }
+        ExprKind::IntegerUnary(operation, value) => {
+            write!(rust, "integer_unary(Unary::{operation:?}, ").unwrap();
+            expression(value, indices, rust, line, mappings, representation);
+            rust.push_str(")?");
+        }
+        ExprKind::IntegerBinary(operation, left, right) => {
+            write!(rust, "integer_binary(BinaryOp::{operation:?}, ").unwrap();
+            expression(left, indices, rust, line, mappings, representation);
+            rust.push_str(", ");
+            expression(right, indices, rust, line, mappings, representation);
+            rust.push_str(")?");
+        }
         ExprKind::Variable(binding) => {
             write!(rust, "v{binding}").unwrap();
-            if owned_binary && matches!(expr.ty, Type::Binary | Type::BinaryList) {
+            if (representation.owned_binary && matches!(expr.ty, Type::Binary | Type::BinaryList))
+                || (representation.bigint && expr.ty == Type::Integer)
+            {
                 rust.push_str(".clone()");
             }
         }
@@ -216,10 +296,10 @@ fn expression<'a>(
             if let Some((last, prefix)) = items.split_last() {
                 for item in prefix {
                     rust.push_str("let _ = ");
-                    expression(item, indices, rust, line, mappings, owned_binary);
+                    expression(item, indices, rust, line, mappings, representation);
                     rust.push_str("; ");
                 }
-                expression(last, indices, rust, line, mappings, owned_binary);
+                expression(last, indices, rust, line, mappings, representation);
             } else {
                 rust.push_str("\"nil\"");
             }
@@ -228,7 +308,7 @@ fn expression<'a>(
         ExprKind::Call(id, args) => {
             write!(rust, "exn_{}(", indices[id]).unwrap();
             for arg in args {
-                expression(arg, indices, rust, line, mappings, owned_binary);
+                expression(arg, indices, rust, line, mappings, representation);
                 rust.push_str(", ");
             }
             rust.push_str(")?");
@@ -240,8 +320,8 @@ fn expression<'a>(
                 Type::Integer => "puts_integer(",
                 Type::BinaryList => unreachable!("list argument rejected during analysis"),
             });
-            expression(value, indices, rust, line, mappings, owned_binary);
-            if owned_binary && value.ty == Type::Binary {
+            expression(value, indices, rust, line, mappings, representation);
+            if representation.owned_binary && value.ty == Type::Binary {
                 rust.push_str(".as_bytes()");
             }
             rust.push_str(")?");
@@ -249,9 +329,9 @@ fn expression<'a>(
         ExprKind::Argv => rust.push_str("system_argv()"),
         ExprKind::Join { items, separator } => {
             rust.push_str("join_binaries(");
-            expression(items, indices, rust, line, mappings, owned_binary);
+            expression(items, indices, rust, line, mappings, representation);
             rust.push_str(", ");
-            expression(separator, indices, rust, line, mappings, owned_binary);
+            expression(separator, indices, rust, line, mappings, representation);
             rust.push(')');
         }
     }

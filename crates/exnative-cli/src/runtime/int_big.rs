@@ -1,0 +1,108 @@
+use ibig::IBig;
+use std::borrow::Cow;
+use std::rc::Rc;
+
+#[derive(Clone)]
+enum Integer {
+    Small(i64),
+    Big(Rc<IBig>),
+}
+
+impl Integer {
+    fn from_decimal(value: &str) -> Result<Self, RuntimeError> {
+        value
+            .parse()
+            .map(Self::normalize)
+            .map_err(|_| RuntimeError::IntegerInvariant)
+    }
+
+    fn normalize(value: IBig) -> Self {
+        match i64::try_from(&value) {
+            Ok(value) => Self::Small(value),
+            Err(_) => Self::Big(Rc::new(value)),
+        }
+    }
+
+    fn as_big(&self) -> Cow<'_, IBig> {
+        match self {
+            Self::Small(value) => Cow::Owned(IBig::from(*value)),
+            Self::Big(value) => Cow::Borrowed(value),
+        }
+    }
+
+    fn is_zero(&self) -> bool {
+        match self {
+            Self::Small(value) => *value == 0,
+            Self::Big(value) => **value == IBig::from(0),
+        }
+    }
+}
+
+impl std::fmt::Display for Integer {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Small(value) => value.fmt(formatter),
+            Self::Big(value) => value.fmt(formatter),
+        }
+    }
+}
+
+fn integer_unary(operation: Unary, value: Integer) -> Result<Integer, RuntimeError> {
+    if let Integer::Small(small) = &value
+        && let Some(result) = operation.checked(*small)
+    {
+        return Ok(Integer::Small(result));
+    }
+    let big = value.as_big();
+    let result = match operation {
+        Unary::Plus => return Ok(value),
+        Unary::Negate => -big.as_ref(),
+        Unary::Abs if big.as_ref() < &IBig::from(0) => -big.as_ref(),
+        Unary::Abs => return Ok(value),
+    };
+    Ok(Integer::normalize(result))
+}
+
+fn integer_binary(
+    operation: BinaryOp,
+    left: Integer,
+    right: Integer,
+) -> Result<Integer, RuntimeError> {
+    if let (Integer::Small(left), Integer::Small(right)) = (&left, &right) {
+        match operation.checked(*left, *right) {
+            Ok(result) => return Ok(Integer::Small(result)),
+            Err(CheckedError::ZeroDivisor) => return Err(RuntimeError::Arithmetic),
+            Err(CheckedError::Overflow) => {}
+        }
+    } else if operation.needs_nonzero_rhs() && right.is_zero() {
+        return Err(RuntimeError::Arithmetic);
+    }
+    let left = left.as_big();
+    let right = right.as_big();
+    let (left, right) = (left.as_ref(), right.as_ref());
+    let result = match operation {
+        BinaryOp::Add => left + right,
+        BinaryOp::Subtract => left - right,
+        BinaryOp::Multiply => left * right,
+        BinaryOp::Divide => left / right,
+        BinaryOp::Remainder => left % right,
+        BinaryOp::FloorDivide | BinaryOp::Modulo => {
+            let remainder = left % right;
+            let zero = IBig::from(0);
+            let correct = remainder != zero && (remainder < zero) != (right < &zero);
+            match operation {
+                BinaryOp::FloorDivide => {
+                    let quotient = left / right;
+                    if correct {
+                        quotient - IBig::from(1)
+                    } else {
+                        quotient
+                    }
+                }
+                _ if correct => remainder + right,
+                _ => remainder,
+            }
+        }
+    };
+    Ok(Integer::normalize(result))
+}

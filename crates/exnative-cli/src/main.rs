@@ -1,6 +1,9 @@
 mod analysis;
 mod diagnostic;
 mod emit;
+#[path = "runtime/int_checked.rs"]
+mod int_checked;
+mod numeric;
 mod wire;
 
 use analysis::FunctionId;
@@ -375,6 +378,15 @@ fn build(
         .arg(builder)
         .args(["--argstr", "srcDir"])
         .arg(scratch.path())
+        .args([
+            "--arg",
+            "bigint",
+            if program.uses_bigint() {
+                "true"
+            } else {
+                "false"
+            },
+        ])
         .args([
             "--arg",
             "release",

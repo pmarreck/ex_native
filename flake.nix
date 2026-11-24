@@ -39,14 +39,18 @@
       '';
       target = "x86_64-unknown-linux-musl";
       builder = import ./nix/application.nix { inherit pkgs rust; };
+      bigintVendor = pkgs.rustPlatform.importCargoLock {
+        lockFile = ./crates/exnative-cli/src/runtime/Cargo.bigint.lock;
+      };
       appBuilder = pkgs.writeText "exnative-build.nix" ''
-        { srcDir, release }:
+        { srcDir, release, bigint }:
         (import ${./nix/application.nix} {
           pkgs = import ${nixpkgs} { system = "${system}"; };
           rust = builtins.storePath "${rust}";
         }) {
           src = builtins.path { path = /. + srcDir; name = "exnative-generated"; };
           inherit release;
+          cargoVendor = if bigint then builtins.storePath "${bigintVendor}" else null;
         }
       '';
       compilerSources = pkgs.lib.fileset.toSource {
@@ -96,16 +100,18 @@
       fixtures = ./tests/m1/fixtures;
       # Build compiler-produced application sources via the same function that
       # the public build command invokes. Nix builds this graph without nesting.
-      application = fixture: entry:
+      applicationFor = fixtureRoot: fixture: entry: cargoVendor:
         builder {
+          inherit cargoVendor;
           src = pkgs.runCommand "exnative-generated-${fixture}" {
             nativeBuildInputs = [ compiler ];
             ERL_FLAGS = "+S 2:2";
             LANG = "C.UTF-8";
           } ''
-            exnative emit-rust ${fixtures}/${fixture}.ex --entry '${entry}' --target native --out-dir "$out"
+            exnative emit-rust ${fixtureRoot}/${fixture}.ex --entry '${entry}' --target native --out-dir "$out"
           '';
         };
+      application = fixture: entry: applicationFor fixtures fixture entry null;
       applications = {
         hello = application "hello" "Hello.main/0";
         pruned = application "pruned" "Hello.main/0";
@@ -113,15 +119,29 @@
         calls = application "calls" "Calls.main/0";
         defaults = application "defaults" "Defaults.main/0";
       };
-      applicationPaths = pkgs.writeText "exnative-m1-applications.json" (builtins.toJSON (builtins.mapAttrs
+      applicationPaths = name: apps: pkgs.writeText "exnative-${name}-applications.json" (builtins.toJSON (builtins.mapAttrs
         (_: app: { executable = "${app}"; evidence = "${app.evidence}"; })
-        applications));
+        apps));
       m1 = pkgs.runCommand "exnative-m1-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 pkgs.binutils ];
         ERL_FLAGS = "+S 2:2";
         LANG = "C.UTF-8";
       } ''
-        python3 -B ${./tests/m1/check.py} ${fixtures} ${applicationPaths} ${m0} "$out"
+        python3 -B ${./tests/m1/check.py} ${fixtures} ${applicationPaths "m1" applications} ${m0} "$out"
+      '';
+      numericFixtures = ./tests/m2/fixtures;
+      numericApplications = {
+        bounded = applicationFor numericFixtures "bounded" "BoundedIntegers.main/0" null;
+        promotion = applicationFor numericFixtures "promotion" "PromotedIntegers.main/0" bigintVendor;
+        zero = applicationFor numericFixtures "zero" "ZeroDivisor.main/0" null;
+        zero-big = applicationFor numericFixtures "zero-big" "BigZeroDivisor.main/0" bigintVendor;
+      };
+      m2Numeric = pkgs.runCommand "exnative-m2-numeric-check" {
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
+        LANG = "C.UTF-8";
+      } ''
+        python3 -B ${./tests/m2/numeric.py} ${numericFixtures} ${applicationPaths "m2-numeric" numericApplications}
+        touch "$out"
       '';
       hostCheck = pkgs.writeShellApplication {
         name = "exnative-host-check";
@@ -147,6 +167,6 @@
         host-check = hostCheck;
         release-check = releaseCheck;
       };
-      checks.${system} = { inherit m0 m1; };
+      checks.${system} = { inherit m0 m1 m2Numeric; };
     };
 }

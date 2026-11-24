@@ -1,13 +1,13 @@
 # Compatibility and acceptance
 
-The matrix tracks full requirements and gates. The [M0 report](m0.md) records the linux-amd64 bootstrap results. The [M1 report](m1.md) records compiler and application evidence for the hello-world subsets of G00, G01, and G07. Those gates have a broader version-1 corpus.
+The matrix tracks full requirements and gates. The [M0 report](m0.md) records the linux-amd64 bootstrap results. The [M1 report](m1.md) records compiler and application evidence for the hello-world subsets of G00, G01, and G07. The [M2 integer checkpoint](m2.md) records the first G03 arithmetic evidence. Those gates have a broader version-1 corpus.
 
 ## Requirements
 
 | ID | Status | Acceptance evidence |
 | --- | --- | --- |
 | R01 | implemented | The M1 Elixir-to-Rust slice passes the native execution fixtures. Frontend fidelity across the static subset remains G01 work. |
-| R02 | planned | G03 through the small-integer boundary and into `ibig` |
+| R02 | implemented | Checked small arithmetic, overflow promotion, demotion, and separate Cargo graphs pass the M2 integer fixtures. G03 includes further numeric operations. |
 | R03 | planned | G07 and G08, with native and Tokio actor applications |
 | R04 | planned | G08–G10 with deterministic receive, lifecycle, and supervisor fixtures |
 | R05 | implemented | M1 prunes unreachable direct definitions and omits their dependencies. G07 covers the later fixed-point and indirect dispatch cases. |
