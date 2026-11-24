@@ -262,6 +262,7 @@
       '';
       bitFixtures = ./tests/m5;
       bitApplications = {
+        binary-codec = applicationFor ./examples "binary-codec" "ExNativeBinaryCodec.main/0" bigintVendor;
         bit-slices = applicationFor bitFixtures "bit-slices" "NativeBitstringSlices.main/0" null;
         decoded-segments = applicationFor bitFixtures "decoded-segments" "NativeDecodedSegments.main/0" null;
         construction = applicationFor bitFixtures "construction" "NativeBitConstruction.main/0" bigintVendor;
@@ -315,7 +316,7 @@
       m5FixedSegments = pkgs.runCommand "exnative-m5-fixed-segments-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 pkgs.binutils ];
       } ''
-        python3 -B ${./tests/m5/check.py} ${bitFixtures} ${applicationPaths "m5-fixed-segments" bitApplications}
+        python3 -B ${./tests/m5/check.py} ${bitFixtures} ${applicationPaths "m5-fixed-segments" bitApplications} ${./examples/binary-codec.ex}
         touch "$out"
       '';
       comprehensionFixtures = ./tests/m6;

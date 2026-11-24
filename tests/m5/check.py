@@ -346,10 +346,35 @@ def check_regex(source, paths, root, env):
         assert b"NEEDED" not in dynamic.stdout
 
 
+def check_codec(source, paths, root, env):
+    limit = "x" * 65_535
+    cases = [
+        ((), b"14\n17\nhello\n"),
+        (("roundtrip", ""), b"9\n17\n\n"),
+        (("roundtrip", "café"), "14\n17\ncafé\n".encode()),
+        (("roundtrip", limit), b"65544\n17\n" + limit.encode() + b"\n"),
+        (("roundtrip", limit + "x"), b"outside_packet_limits\n"),
+        (("checksum",), b"bad_checksum\n"),
+        (("truncated",), b"bad_frame\n"),
+        (("version",), b"bad_version\n"),
+        (("padding",), b"bad_frame\n"),
+        (("flags",), b"outside_packet_limits\n"),
+        (("raw",), b"raw bytes preserved\n"),
+        (("vector",), b"true\n"),
+    ]
+    for args, expected in cases:
+        oracle = run("elixir", "-r", source, "-e", "ExNativeBinaryCodec.main()", "--", *args,
+                     root=root, env=env)
+        assert oracle.stdout == expected and oracle.stderr == b"", (args[:1], len(oracle.stdout), oracle.stderr)
+        if paths:
+            native = run(paths["binary-codec"]["executable"], *args, root=root, env=env)
+            assert native.stdout == oracle.stdout and native.stderr == b"", (args[:1], len(native.stdout), native.stderr)
+
+
 def check_graphs(paths):
     for name, app in paths.items():
         report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
-        expected_deps = ["ibig"] if name in {"slice-large", "slice-expressions", "wide-integers", "construction", "encoding", "grapheme-big", "binary-part-errors", "regex-options-invalid", "regex-dynamic-values"} else []
+        expected_deps = ["ibig"] if name in {"binary-codec", "slice-large", "slice-expressions", "wide-integers", "construction", "encoding", "grapheme-big", "binary-part-errors", "regex-options-invalid", "regex-dynamic-values"} else []
         if name.startswith("grapheme"):
             expected_deps.append("unicode-segmentation")
         if name.startswith("regex"):
@@ -362,22 +387,26 @@ def check_graphs(paths):
         assert ("regex-compile" in report["capabilities"]) == name.startswith("regex-dynamic")
         assert ("binary-part" in report["capabilities"]) == name.startswith("binary-part")
         assert ("bit-segments" in report["capabilities"]) == (name in {"regex-captures", "regex-dynamic", "regex-dynamic-values"} or (name not in {"invalid-text", "grapheme-big", "calendar", "binary-search", "binary-part-errors"} and not name.startswith(("chardata", "regex"))))
-        assert ("binary-slices" in report["capabilities"]) == (name in {"slices", "slice-large", "slice-expressions", "pinned-prefixes", "bit-slices", "construction", "grapheme-slices", "regex-captures", "binary-part"})
-        assert ("bitstring-slices" in report["capabilities"]) == (name in {"bit-slices", "pinned-prefixes"})
+        assert ("binary-slices" in report["capabilities"]) == (name in {"binary-codec", "slices", "slice-large", "slice-expressions", "pinned-prefixes", "bit-slices", "construction", "grapheme-slices", "regex-captures", "binary-part"})
+        assert ("bitstring-slices" in report["capabilities"]) == (name in {"binary-codec", "bit-slices", "pinned-prefixes"})
         assert ("decoded-bit-segments" in report["capabilities"]) == (name == "decoded-segments")
-        assert ("bit-construction" in report["capabilities"]) == (name in {"regex-dynamic", "regex-dynamic-values", "pinned-prefixes"} or name.startswith(("construction", "encoding")))
+        assert ("bit-construction" in report["capabilities"]) == (name in {"binary-codec", "regex-dynamic", "regex-dynamic-values", "pinned-prefixes"} or name.startswith(("construction", "encoding")))
         assert ("encoded-bit-segments" in report["capabilities"]) == name.startswith("encoding")
         assert ("utf8-chardata" in report["capabilities"]) == (name.startswith("chardata") or name in {"regex-dynamic-values", "regex-dynamic-result"})
         assert ("variable-integer-segments" in report["capabilities"]) == (name in {"wide-integers", "construction"})
+        if name == "binary-codec":
+            assert {"tail-loop", "with", "bit-writer"} <= report["capabilities"].keys()
 
 
 if __name__ == "__main__":
     fixtures = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
+    codec_source = Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else fixtures.parents[1] / "examples/binary-codec.ex"
     with tempfile.TemporaryDirectory(prefix="exnative-bit-segments-") as scratch:
         root = Path(scratch)
         env = {"PATH": os.environ["PATH"], "HOME": str(root), "LANG": "C.UTF-8", "ERL_FLAGS": "+S 2:2"}
         check(fixtures / "segments.ex", paths, root, env)
+        check_codec(codec_source, paths, root, env)
         check_raw_bytes(fixtures / "raw-bytes.ex", paths, root, env)
         check_slices(fixtures / "slices.ex", paths, root, env)
         check_binary_part(fixtures / "slices.ex", paths, root, env)
