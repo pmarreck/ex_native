@@ -237,7 +237,6 @@ impl Proof<'_> {
             }
             ExprKind::Compare(_, left, right)
             | ExprKind::BinaryContains(left, right)
-            | ExprKind::Regex { left, right, .. }
             | ExprKind::Join {
                 items: left,
                 separator: right,
@@ -247,6 +246,7 @@ impl Proof<'_> {
                 Ok(None)
             }
             ExprKind::Map(_)
+            | ExprKind::Regex { .. }
             | ExprKind::Cond(_)
             | ExprKind::ShortBoolean(_, _, _)
             | ExprKind::TryHandle { .. }

@@ -163,6 +163,7 @@ impl Adapter {
             ("String", "next_grapheme_size", 1) => Some(Self::Grapheme(GraphemeOp::NextSize)),
             ("Regex", "match?", 2) => Some(Self::Regex(RegexCall::RegexFirst)),
             ("Regex", "run", 2) => Some(Self::Regex(RegexCall::Run)),
+            ("Regex", "run", 3) => Some(Self::Regex(RegexCall::RunOptions)),
             ("String", "match?", 2) => Some(Self::Regex(RegexCall::StringFirst)),
             ("Kernel", "=~", 2) => Some(Self::Regex(RegexCall::Operator)),
             ("List", "to_string", 1) => Some(Self::ListToString),
@@ -254,6 +255,7 @@ impl Adapter {
             Self::Grapheme(operation) => operation.name(),
             Self::Regex(RegexCall::RegexFirst) => "Regex.match?/2",
             Self::Regex(RegexCall::Run) => "Regex.run/2",
+            Self::Regex(RegexCall::RunOptions) => "Regex.run/3",
             Self::Regex(RegexCall::StringFirst) => "String.match?/2",
             Self::Regex(RegexCall::Operator) | Self::BinaryContains => "Kernel.=~/2",
             Self::ListToString => "List.to_string/1",
@@ -362,12 +364,29 @@ pub enum RegexCall {
     StringFirst,
     Operator,
     Run,
+    RunOptions,
 }
 
 impl RegexCall {
     pub fn regex_first(self) -> bool {
-        matches!(self, Self::RegexFirst | Self::Run)
+        matches!(self, Self::RegexFirst | Self::Run | Self::RunOptions)
     }
+}
+
+#[derive(Default)]
+pub enum RegexCapture {
+    #[default]
+    All,
+    First,
+    Groups,
+    None,
+}
+
+#[derive(Default)]
+pub struct RegexRun {
+    pub capture: RegexCapture,
+    pub indices: bool,
+    pub offsets: Vec<TypedExpr>,
 }
 
 pub struct Program {
@@ -565,9 +584,14 @@ impl TypedExpr {
             ExprKind::ForCustomCollect { collector, .. } => Some(collector),
             _ => None,
         };
+        let offsets = match &self.kind {
+            ExprKind::Regex { run: Some(run), .. } => run.offsets.as_slice(),
+            _ => &[],
+        };
         left.iter()
             .chain(right)
             .chain(default)
+            .chain(offsets)
             .chain(entries.iter().flat_map(|(key, value)| [key, value]))
             .chain(fields.iter().map(|(_, value)| value))
             .chain(rescues.iter().map(|rescue| &rescue.body))
@@ -665,6 +689,7 @@ pub enum ExprKind {
         left: Box<TypedExpr>,
         right: Box<TypedExpr>,
         call: RegexCall,
+        run: Option<RegexRun>,
     },
     BinaryContains(Box<TypedExpr>, Box<TypedExpr>),
     Bitstring {
@@ -2165,9 +2190,25 @@ impl Analyzer<'_> {
                 } else {
                     (subject, regex)
                 };
-                let result = if call == RegexCall::Run {
+                let run = match call {
+                    RegexCall::Run => Some(RegexRun::default()),
+                    RegexCall::RunOptions => {
+                        self.record_capability("regex-run-options", adapter.name());
+                        let options = args.next().expect("resolved Regex.run options arity");
+                        Some(self.regex_run_options(options)?)
+                    }
+                    _ => None,
+                };
+                let result = if let Some(run) = &run {
                     self.record_capability("regex-captures", adapter.name());
-                    let captures = self.shapes.list(Some(Type::Binary));
+                    let element = if matches!(run.capture, RegexCapture::None) {
+                        None
+                    } else if run.indices {
+                        Some(self.shapes.tuple(vec![Type::Integer; 2]))
+                    } else {
+                        Some(Type::Binary)
+                    };
+                    let captures = self.shapes.list(element);
                     self.shapes.union([Type::Atom, captures])
                 } else {
                     Type::Atom
@@ -2178,6 +2219,7 @@ impl Analyzer<'_> {
                         left: Box::new(left),
                         right: Box::new(right),
                         call,
+                        run,
                     },
                 )
             }
@@ -2577,6 +2619,56 @@ impl Analyzer<'_> {
                 span,
             ))
         }
+    }
+
+    fn regex_run_options(&self, options: TypedExpr) -> Result<RegexRun, Diagnostic> {
+        let unsupported = |span| {
+            self.reject(
+                "EXN-UNSUPPORTED",
+                "Regex.run/3 requires literal :capture and :return options and integer offsets",
+                span,
+            )
+        };
+        let ExprKind::List { items, tail: None } = options.kind else {
+            return Err(unsupported(&options.span));
+        };
+        let mut resolved = RegexRun::default();
+        let mut seen = BTreeSet::new();
+        for item in items {
+            let ExprKind::Tuple(fields) = item.kind else {
+                return Err(unsupported(&item.span));
+            };
+            let Ok([key, value]): Result<[TypedExpr; 2], _> = fields.try_into() else {
+                return Err(unsupported(&item.span));
+            };
+            let ExprKind::Atom(key) = key.kind else {
+                return Err(unsupported(&key.span));
+            };
+            if key == "offset" && value.ty == Type::Integer {
+                resolved.offsets.push(value);
+                continue;
+            }
+            let ExprKind::Atom(value_name) = &value.kind else {
+                return Err(unsupported(&value.span));
+            };
+            let first = seen.insert(key.clone());
+            match (key.as_str(), value_name.as_str()) {
+                ("capture", "all") => {}
+                ("capture", "first" | "all_but_first" | "none") => {
+                    if first {
+                        resolved.capture = match value_name.as_str() {
+                            "first" => RegexCapture::First,
+                            "all_but_first" => RegexCapture::Groups,
+                            _ => RegexCapture::None,
+                        };
+                    }
+                }
+                ("return", "binary") => {}
+                ("return", "index") => resolved.indices |= first,
+                _ => return Err(unsupported(&value.span)),
+            }
+        }
+        Ok(resolved)
     }
 
     fn require_map(&self, value: &TypedExpr) -> Result<Option<(Type, Type)>, Diagnostic> {

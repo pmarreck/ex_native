@@ -2,6 +2,14 @@ use std::ffi::{c_int, c_void};
 use std::ptr::{NonNull, null_mut};
 use std::rc::Rc;
 
+pub(super) fn regex_offset(offset: i64) -> Result<usize, RuntimeError> {
+    // OTP parses the option as a nonnegative C int before calling PCRE2.
+    c_int::try_from(offset)
+        .ok()
+        .and_then(|position| usize::try_from(position).ok())
+        .ok_or(RuntimeError::RegexOptions)
+}
+
 #[link(name = "pcre2-8", kind = "static")]
 unsafe extern "C" {
     fn pcre2_compile_8(
@@ -59,7 +67,8 @@ pub(super) struct RegexMatch {
 impl RegexMatch {
     pub(super) fn capture_ranges(
         &self,
-    ) -> impl ExactSizeIterator<Item = std::ops::Range<usize>> + DoubleEndedIterator + '_ {
+    ) -> impl ExactSizeIterator<Item = Option<std::ops::Range<usize>>> + DoubleEndedIterator + '_
+    {
         // The match data owns two initialized offsets per reported capture.
         // The iterator borrows the data until it finishes reading them.
         let offsets = unsafe {
@@ -69,7 +78,7 @@ impl RegexMatch {
         offsets.chunks_exact(2).map(|pair| {
             const UNSET: usize = usize::MAX;
             let (start, end) = (pair[0], pair[1]);
-            if start == UNSET { 0..0 } else { start..end }
+            (start != UNSET).then_some(start..end)
         })
     }
 }
@@ -140,14 +149,18 @@ impl RegexProgram {
     }
 
     pub(super) fn is_match(&self, subject: &[u8]) -> Result<&'static str, RuntimeError> {
-        Ok(if self.match_subject(subject)?.is_some() {
+        Ok(if self.match_subject(subject, 0)?.is_some() {
             "true"
         } else {
             "false"
         })
     }
 
-    pub(super) fn match_subject(&self, subject: &[u8]) -> Result<Option<RegexMatch>, RuntimeError> {
+    pub(super) fn match_subject(
+        &self,
+        subject: &[u8],
+        start: usize,
+    ) -> Result<Option<RegexMatch>, RuntimeError> {
         let pattern = self.0.pointer.as_ptr();
         // PCRE2 derives an appropriately sized match allocation from the live pattern.
         let allocated = unsafe { pcre2_match_data_create_from_pattern_8(pattern, null_mut()) };
@@ -158,7 +171,7 @@ impl RegexProgram {
                 pattern,
                 subject.as_ptr(),
                 subject.len(),
-                0,
+                start,
                 0,
                 data.0.as_ptr(),
                 null_mut(),
@@ -166,7 +179,11 @@ impl RegexProgram {
         };
         const FIRST_UTF8_ERROR: c_int = -3;
         const LAST_UTF8_ERROR: c_int = -23;
-        if (LAST_UTF8_ERROR..=FIRST_UTF8_ERROR).contains(&result) {
+        const BAD_OFFSET: c_int = -33;
+        const BAD_UTF_OFFSET: c_int = -36;
+        if (LAST_UTF8_ERROR..=FIRST_UTF8_ERROR).contains(&result)
+            || matches!(result, BAD_OFFSET | BAD_UTF_OFFSET)
+        {
             return Err(RuntimeError::InvalidChardata);
         }
         // Match data sized from the pattern has space for every capture.

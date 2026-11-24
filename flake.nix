@@ -268,6 +268,11 @@
         regex-invalid = applicationWith bitFixtures "regex" "NativeRegexFixture.invalid/0" { pcre2 = regexPcre2.out; };
         regex-captures = applicationWith bitFixtures "regex" "NativeRegexFixture.captures/0" { pcre2 = regexPcre2.out; };
         regex-captures-invalid = applicationWith bitFixtures "regex" "NativeRegexFixture.invalid_capture/0" { pcre2 = regexPcre2.out; };
+        regex-options = applicationWith bitFixtures "regex" "NativeRegexFixture.capture_options/0" { pcre2 = regexPcre2.out; };
+        regex-options-invalid = applicationWith bitFixtures "regex" "NativeRegexFixture.invalid_offset/0" {
+          pcre2 = regexPcre2.out;
+          cargoVendor = bigintVendor;
+        };
         binary-search = applicationFor bitFixtures "regex" "NativeRegexFixture.bytes_only/0" null;
         slices = applicationFor bitFixtures "slices" "NativeBitSlices.main/0" null;
         slice-large = applicationFor bitFixtures "slices" "NativeBitSlices.edge_sizes/0" bigintVendor;

@@ -238,6 +238,24 @@ def check_regex(source, paths, root, env):
             native = run(paths[name]["executable"], root=root, env=env, status=1)
             assert native.stdout == oracle.stdout and native.stderr == message
 
+    options = run("elixir", "-r", source, "-e", "NativeRegexFixture.capture_options()", root=root, env=env)
+    assert options.stdout == b"true\n" * 5 + b"pattern\nsubject\noffset\nsecond offset\ntrue\n"
+    if paths:
+        assert run(paths["regex-options"]["executable"], root=root, env=env).stdout == options.stdout
+    for args, diagnostic in [
+        ((), b"argument error"), (("beyond",), b"argument error"), (("largest",), b"argument error"),
+        (("negative",), b"errors were found at the given arguments:\n\n  * 3rd argument: invalid options"),
+        (("wide",), b"errors were found at the given arguments:\n\n  * 3rd argument: invalid options"),
+        (("large",), b"errors were found at the given arguments:\n\n  * 3rd argument: invalid options"),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", "NativeRegexFixture.invalid_offset()", "--", *args,
+                     root=root, env=env, status=1)
+        message = b"** (ArgumentError) " + diagnostic + b"\n"
+        assert oracle.stdout == b"" and message in oracle.stderr, (args, oracle.stderr)
+        if paths:
+            native = run(paths["regex-options-invalid"]["executable"], *args, root=root, env=env, status=1)
+            assert native.stdout == oracle.stdout and native.stderr == message
+
     oracle = run("elixir", "-r", source, "-e", "NativeRegexFixture.bytes_only()", root=root, env=env)
     assert oracle.stdout == b"true\n"
     if paths:
@@ -254,7 +272,7 @@ def check_regex(source, paths, root, env):
 def check_graphs(paths):
     for name, app in paths.items():
         report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
-        expected_deps = ["ibig"] if name in {"slice-large", "slice-expressions", "wide-integers", "construction", "encoding", "grapheme-big", "binary-part-errors"} else []
+        expected_deps = ["ibig"] if name in {"slice-large", "slice-expressions", "wide-integers", "construction", "encoding", "grapheme-big", "binary-part-errors", "regex-options-invalid"} else []
         if name.startswith("grapheme"):
             expected_deps.append("unicode-segmentation")
         if name.startswith("regex"):
@@ -262,7 +280,8 @@ def check_graphs(paths):
         assert report["dependencies"] == expected_deps
         assert ("unicode-grapheme" in report["capabilities"]) == name.startswith("grapheme")
         assert ("regex" in report["capabilities"]) == name.startswith("regex")
-        assert ("regex-captures" in report["capabilities"]) == name.startswith("regex-captures")
+        assert ("regex-captures" in report["capabilities"]) == name.startswith(("regex-captures", "regex-options"))
+        assert ("regex-run-options" in report["capabilities"]) == name.startswith("regex-options")
         assert ("binary-part" in report["capabilities"]) == name.startswith("binary-part")
         assert ("bit-segments" in report["capabilities"]) == (name == "regex-captures" or (name not in {"invalid-text", "grapheme-big", "calendar", "binary-search", "binary-part-errors"} and not name.startswith(("chardata", "regex"))))
         assert ("binary-slices" in report["capabilities"]) == (name in {"slices", "slice-large", "slice-expressions", "bit-slices", "construction", "grapheme-slices", "regex-captures", "binary-part"})

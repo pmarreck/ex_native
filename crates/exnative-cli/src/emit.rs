@@ -6,7 +6,8 @@ mod tail;
 
 use crate::analysis::{
     Adapter, BitPosition, BooleanOp, CollectorValue, ExprKind, ForDomain, FunctionId, FunctionTail,
-    GraphemeOp, MatchStep, Program, Projection, RadixOp, RegexCall, Type, TypedExpr, puts_types,
+    GraphemeOp, MatchStep, Program, Projection, RadixOp, RegexCapture, RegexRun, Type, TypedExpr,
+    puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -1067,7 +1068,12 @@ fn expression<'a>(
             )
             .unwrap();
         }
-        ExprKind::Regex { left, right, call } => {
+        ExprKind::Regex {
+            left,
+            right,
+            call,
+            run,
+        } => {
             rust.push_str("{ let _left = ");
             expression(left, indices, rust, line, mappings, representation);
             rust.push_str("; let _right = ");
@@ -1077,7 +1083,23 @@ fn expression<'a>(
             } else {
                 ("_right", "_left")
             };
-            if *call == RegexCall::Run {
+            if let Some(run) = run {
+                let offset = if let Some((first, rest)) = run.offsets.split_first() {
+                    rust.push_str("; let _offset = ");
+                    expression(first, indices, rust, line, mappings, representation);
+                    for value in rest {
+                        rust.push_str("; let _ = ");
+                        expression(value, indices, rust, line, mappings, representation);
+                    }
+                    if representation.bigint {
+                        rust.push_str("; let _offset = match _offset { Integer::Small(offset) => regex_runtime::regex_offset(offset)?, Integer::Big(_) => return Err(RuntimeError::RegexOptions) }");
+                    } else {
+                        rust.push_str("; let _offset = regex_runtime::regex_offset(_offset)?");
+                    }
+                    "_offset"
+                } else {
+                    "0"
+                };
                 let shapes = representation.shapes;
                 let list_type = shapes
                     .alternatives(&expr.ty)
@@ -1087,7 +1109,8 @@ fn expression<'a>(
                     .expect("capture result includes a binary list");
                 let none = coerce("\"nil\"", Type::Atom, expr.ty, shapes);
                 let some = coerce("_captures", list_type, expr.ty, shapes);
-                write!(rust, "; match {program}.match_subject({subject}.as_bytes())? {{ None => {none}, Some(found) => {{ let _captures = List::from_values(found.capture_ranges().map(|range| {subject}.byte_slice(range.start, range.len()))); {some} }} }} }}").unwrap();
+                let captures = regex_capture_list(run, subject, representation.bigint);
+                write!(rust, "; match {program}.match_subject({subject}.as_bytes(), {offset})? {{ None => {none}, Some(_found) => {{ let _captures = {captures}; {some} }} }} }}").unwrap();
             } else if representation.owned_binary {
                 write!(rust, "; {program}.is_match({subject}.as_bytes())? }}").unwrap();
             } else {
@@ -1872,6 +1895,29 @@ fn expression<'a>(
             rust.push(')');
         }
     }
+}
+
+fn regex_capture_list(run: &RegexRun, subject: &str, bigint: bool) -> String {
+    let selection = match run.capture {
+        RegexCapture::All => "",
+        RegexCapture::First => ".take(1)",
+        RegexCapture::Groups => ".skip(1)",
+        RegexCapture::None => return "List::from_array([])".into(),
+    };
+    let item = if run.indices {
+        let offsets = "let (start, length) = capture.map_or((-1i64, 0i64), |range| (range.start as i64, range.len() as i64));";
+        let pair = if bigint {
+            "Integer::Small(start), Integer::Small(length)"
+        } else {
+            "start, length"
+        };
+        format!("{{ {offsets} std::rc::Rc::new(({pair})) }}")
+    } else {
+        format!(
+            "capture.map_or(Binary::Literal(&[]), |range| {subject}.byte_slice(range.start, range.len()))"
+        )
+    };
+    format!("List::from_values(_found.capture_ranges(){selection}.map(|capture| {item}))")
 }
 
 fn regex_options(options: &[RegexOption]) -> (u32, bool) {

@@ -40,6 +40,44 @@ defmodule NativeRegexFixture do
     Regex.run(~r/é/u, <<255>>)
   end
 
+  def capture_options do
+    regex = ~r/(a)?(b)(c)?/
+    IO.puts(Regex.run(regex, "xb!", return: :index) === [{1, 1}, {-1, 0}, {1, 1}])
+    IO.puts(Regex.run(regex, "xb!", capture: :all_but_first) === ["", "b"])
+    IO.puts(Regex.run(regex, "xb!", capture: :none, return: :index) === [])
+    IO.puts(Regex.run(regex, "x!", capture: :none) === nil)
+    IO.puts(Regex.run(~r/x?/, "x", return: :index, offset: 1) === [{1, 0}])
+
+    captures =
+      Regex.run(observe("pattern", ~r/(é)(x)/u), observe("subject", "aéxéx"),
+        capture: :first,
+        return: :index,
+        offset: observe("offset", 1),
+        offset: observe("second offset", 4)
+      )
+
+    IO.puts(captures === [{1, 3}])
+  end
+
+  def invalid_offset do
+    offset =
+      case List.first(System.argv(), "interior") do
+        "negative" -> -1
+        "beyond" -> 20
+        "largest" -> 2_147_483_647
+        "wide" -> 2_147_483_648
+        "large" -> 36_893_488_147_419_103_232
+        _ -> 2
+      end
+
+    Regex.run(~r/é/u, "aéx", offset: offset)
+  end
+
+  defp observe(name, value) do
+    IO.puts(name)
+    value
+  end
+
   def bytes_only do
     IO.puts(<<0, ?x>> =~ <<0>>)
   end
