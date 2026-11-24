@@ -236,18 +236,28 @@
         touch "$out"
       '';
       tailFixtures = ./tests/m4;
+      debugTail = entry: applicationWith tailFixtures "cycles" entry {
+        cargoVendor = bigintVendor;
+        release = false;
+      };
       tailApplications = {
         tail-cycles = applicationFor tailFixtures "cycles" "NativeTailCycles.main/0" bigintVendor;
+        tail-cycles-debug = debugTail "NativeTailCycles.main/0";
         tail-inferred = applicationFor tailFixtures "cycles" "NativeTailCycles.inferred_conditionals/0" bigintVendor;
         tail-capture = applicationFor tailFixtures "cycles" "NativeTailCycles.indirect/0" bigintVendor;
         tail-choice = applicationFor tailFixtures "cycles" "NativeTailCycles.indirect_choice/0" bigintVendor;
+        tail-choice-debug = debugTail "NativeTailCycles.indirect_choice/0";
         tail-replace = applicationFor tailFixtures "cycles" "NativeTailCycles.replace_state/0" bigintVendor;
+        tail-replace-debug = debugTail "NativeTailCycles.replace_state/0";
         tail-layouts = applicationFor tailFixtures "cycles" "NativeTailCycles.changing_layout/0" bigintVendor;
+        tail-layouts-debug = debugTail "NativeTailCycles.changing_layout/0";
       };
       m4Tail = pkgs.runCommand "exnative-m4-tail-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 rust ];
       } ''
-        python3 -B ${./tests/m4/check.py} ${tailFixtures} ${applicationPaths "m4-tail" tailApplications}
+        rustc ${tailFixtures}/stack-control.rs --edition=2024 --target ${target} \
+          -Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes -o stack-control
+        python3 -B ${./tests/m4/check.py} ${tailFixtures} ${applicationPaths "m4-tail" tailApplications} "$PWD/stack-control"
         touch "$out"
       '';
       bitFixtures = ./tests/m5;

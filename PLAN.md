@@ -8,10 +8,6 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 - [ ] Extend structural matching and guard narrowing across multiple compatible shapes and complete source errors.
 - [ ] Extend M3 control flow to nested binding expressions, closures, and exception handling.
 
-## M4
-
-- [ ] Extend recursive return inference and qualify retained state and indirect tail transfers.
-
 ## M5
 
 - [ ] Qualify Unicode grapheme operations and remaining built-in sigils including regex.

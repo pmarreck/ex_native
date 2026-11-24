@@ -1,21 +1,25 @@
+defmodule NativeTailParity do
+  def even(0), do: true
+  def even(count), do: NativeTailParityPeer.odd(count - 1)
+end
+
+defmodule NativeTailParityPeer do
+  def odd(0), do: false
+  def odd(count), do: NativeTailParity.even(count - 1)
+end
+
 defmodule NativeTailCycles do
   def main do
     input = List.first(System.argv(), "10000000")
     count = String.to_integer(input)
     IO.puts(sum_steps(count, 0))
-    IO.puts(even(count))
-    IO.puts(odd(count))
+    IO.puts(NativeTailParity.even(count))
+    IO.puts(NativeTailParityPeer.odd(count))
     IO.puts(first(count, input))
   end
 
   defp sum_steps(0, total), do: total
   defp sum_steps(count, total), do: sum_steps(count - 1, total + 1)
-
-  defp even(0), do: true
-  defp even(count), do: odd(count - 1)
-
-  defp odd(0), do: false
-  defp odd(count), do: even(count - 1)
 
   @spec first(integer(), binary()) :: integer()
   defp first(0, data), do: byte_size(data)

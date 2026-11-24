@@ -2,12 +2,14 @@ import json
 import os
 from pathlib import Path
 import resource
+import signal
 import subprocess
 import sys
 import tempfile
 
 
 def restrict_native_process():
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     for limit, maximum in [
         (resource.RLIMIT_STACK, 256 * 1024),
         (resource.RLIMIT_AS, 32 * 1024 * 1024),
@@ -23,6 +25,32 @@ def run(*args, root, env, status=0, bounded_native=False):
     return result
 
 
+def check_profiles(paths, name, argument, stdout, root, env):
+    for name, optimized in [(name, True), (f"{name}-debug", False)]:
+        app = paths[name]
+        native = run(app["executable"], argument, root=root, env=env, bounded_native=True)
+        assert native.stdout == stdout, (name, argument, native.stdout)
+        trace = Path(app["evidence"]) / "cargo-build.jsonl"
+        artifacts = (json.loads(line) for line in trace.read_text().splitlines())
+        artifact = next(entry for entry in artifacts if entry["reason"] == "compiler-artifact"
+                        and entry["target"]["name"] == "exnative-application")
+        assert artifact["profile"]["opt_level"] == ("s" if optimized else "0"), name
+        assert artifact["profile"]["debug_assertions"] != optimized, name
+
+
+def check_stack_control(control, root, env):
+    shallow = run(control, "200", root=root, env=env, bounded_native=True)
+    assert shallow.stdout == b"20100\n"
+    large = run(control, "10000", root=root, env=env)
+    assert large.stdout == b"50005000\n"
+    exhausted = subprocess.run([control, "10000"], cwd=root, env=env, capture_output=True,
+                               timeout=45, preexec_fn=restrict_native_process)
+    assert exhausted.returncode in (-signal.SIGABRT, -signal.SIGSEGV), exhausted
+    assert exhausted.stdout == b""
+    if exhausted.returncode == -signal.SIGABRT:
+        assert b"stack overflow" in exhausted.stderr, exhausted.stderr
+
+
 def check(source, paths, root, env):
     for count in [0, 1, 101, 10_000_000]:
         argument = str(count)
@@ -31,8 +59,7 @@ def check(source, paths, root, env):
         oracle = run("elixir", "-r", source, "-e", "NativeTailCycles.main()", "--", argument, root=root, env=env)
         assert oracle.stdout == expected, (count, oracle.stdout)
         if paths:
-            native = run(paths["tail-cycles"]["executable"], argument, root=root, env=env, bounded_native=True)
-            assert native.stdout == oracle.stdout, (count, native.stdout)
+            check_profiles(paths, "tail-cycles", argument, oracle.stdout, root, env)
     oracle = run("elixir", "-r", source, "-e", "IO.puts(NativeTailCycles.nontail())", root=root, env=env)
     assert oracle.stdout == b"5\n"
     inferred = run("elixir", "-r", source, "-e", "NativeTailCycles.inferred_conditionals()", root=root, env=env)
@@ -48,6 +75,7 @@ def check(source, paths, root, env):
         evidence = Path(paths["tail-cycles"]["evidence"])
         report = json.loads((evidence / "reachability.json").read_text())
         assert {"tail-loop", "tail-become", "tail-dispatcher", "tail-return-inferred"} <= report["capabilities"].keys()
+        assert {"NativeTailParity.even/1", "NativeTailParityPeer.odd/1"} <= report["functions"].keys()
         assert report["dependencies"] == ["ibig"]
         generated = (evidence / "main.rs").read_text()
         assert generated.count("become exn_") == 2
@@ -69,8 +97,7 @@ def check(source, paths, root, env):
                      root=root, env=env)
         assert oracle.stdout == expected, (argv, oracle.stdout)
         if paths:
-            native = run(paths["tail-choice"]["executable"], argv, root=root, env=env, bounded_native=True)
-            assert native.stdout == oracle.stdout
+            check_profiles(paths, "tail-choice", argv, oracle.stdout, root, env)
     if paths:
         choice = Path(paths["tail-choice"]["evidence"])
         report = json.loads((choice / "reachability.json").read_text())
@@ -81,8 +108,7 @@ def check(source, paths, root, env):
                      root=root, env=env)
         assert oracle.stdout == expected
         if paths:
-            native = run(paths["tail-replace"]["executable"], count, root=root, env=env, bounded_native=True)
-            assert native.stdout == oracle.stdout
+            check_profiles(paths, "tail-replace", count, oracle.stdout, root, env)
     if paths:
         replacement = Path(paths["tail-replace"]["evidence"])
         report = json.loads((replacement / "reachability.json").read_text())
@@ -93,8 +119,7 @@ def check(source, paths, root, env):
                      root=root, env=env)
         assert oracle.stdout == expected
         if paths:
-            native = run(paths["tail-layouts"]["executable"], count, root=root, env=env, bounded_native=True)
-            assert native.stdout == oracle.stdout
+            check_profiles(paths, "tail-layouts", count, oracle.stdout, root, env)
     if paths:
         layouts = Path(paths["tail-layouts"]["evidence"])
         report = json.loads((layouts / "reachability.json").read_text())
@@ -111,5 +136,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="exnative-tail-") as scratch:
         root = Path(scratch)
         env = {"PATH": os.environ["PATH"], "HOME": str(root), "LANG": "C.UTF-8", "ERL_FLAGS": "+S 2:2"}
+        if paths:
+            check_stack_control(Path(sys.argv[3]).resolve(), root, env)
         check(fixtures / "cycles.ex", paths, root, env)
-    print("Tail loops, become transfers, and dispatchers passed with bounded native stack and address space")
+    print("Debug and release tail transfers passed with bounded native stack and address space")
