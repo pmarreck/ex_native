@@ -85,6 +85,7 @@ pub enum Adapter {
     CompileRegex { raising: bool, options: bool },
     BinaryContains,
     StringChars,
+    FloatToString { erlang: bool },
     ListToString,
     BooleanNot,
     ErlangError,
@@ -192,6 +193,8 @@ impl Adapter {
             ("erlang" | "Kernel", "hd", 1) => Some(Self::ListAccess(ListAccess::Head)),
             ("erlang" | "Kernel", "tl", 1) => Some(Self::ListAccess(ListAccess::Tail)),
             ("String.Chars", "to_string", 1) => Some(Self::StringChars),
+            ("Float", "to_string", 1) => Some(Self::FloatToString { erlang: false }),
+            ("erlang", "float_to_binary", 2) => Some(Self::FloatToString { erlang: true }),
             ("Kernel", "=~", 2) => Some(Self::Regex(RegexCall::Operator)),
             ("List", "to_string", 1) => Some(Self::ListToString),
             ("erlang", "andalso", 2) => Some(Self::ShortBoolean(BooleanOp::And)),
@@ -295,6 +298,8 @@ impl Adapter {
                 (true, true) => "Regex.compile!/2",
             },
             Self::StringChars => "String.Chars.to_string/1",
+            Self::FloatToString { erlang: false } => "Float.to_string/1",
+            Self::FloatToString { erlang: true } => "erlang.float_to_binary/2",
             Self::SplitWords => "String.split/1",
             Self::TrimWhitespace(operation) => match operation {
                 TrimOp::Both => "String.trim/1",
@@ -370,6 +375,7 @@ impl Adapter {
             Self::Regex(_) => "regex",
             Self::CompileRegex { .. } => "regex-compile",
             Self::StringChars => "string-interpolation",
+            Self::FloatToString { .. } => "float-formatting",
             Self::SplitWords => "split-words",
             Self::TrimWhitespace(_) => "trim-whitespace",
             Self::MapElements { enumerable: false } => "map-list",
@@ -563,6 +569,12 @@ impl Program {
 
     pub fn uses_regex(&self) -> bool {
         self.reachability.capabilities.contains_key("regex")
+    }
+
+    pub fn uses_float_text(&self) -> bool {
+        self.reachability
+            .capabilities
+            .contains_key("float-formatting")
     }
 }
 
@@ -1178,6 +1190,9 @@ pub fn analyze(definitions: &[Function], entry: FunctionId) -> Result<Program, D
     }
     if program.uses_regex() {
         program.reachability.dependencies.push("pcre2".to_owned());
+    }
+    if program.uses_float_text() {
+        program.reachability.dependencies.push("otp-ryu".to_owned());
     }
     Ok(program)
 }
@@ -2486,6 +2501,29 @@ impl Analyzer<'_> {
                 let value = args.next().expect("resolved String.Chars arity");
                 return self.string_chars(value);
             }
+            Adapter::FloatToString { erlang } => {
+                let value = args.next().expect("resolved float formatting arity");
+                if value.ty != Type::Float {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        format!("{} requires a float", adapter.name()),
+                        &value.span,
+                    ));
+                }
+                if erlang {
+                    let options = args.next().expect("resolved float options arity");
+                    let short = matches!(options.kind, ExprKind::List { items, tail: None }
+                        if matches!(items.as_slice(), [TypedExpr { kind: ExprKind::Atom(name), .. }] if name == "short"));
+                    if !short {
+                        return Err(self.reject(
+                            "EXN-CALL",
+                            "native float_to_binary/2 requires the literal [:short] option list",
+                            &options.span,
+                        ));
+                    }
+                }
+                (Type::Binary, ExprKind::StringChars(Box::new(value)))
+            }
             Adapter::SplitWords => {
                 let value = args.next().expect("resolved String.split arity");
                 if value.ty != Type::Binary {
@@ -2975,13 +3013,14 @@ impl Analyzer<'_> {
             match ty {
                 Type::Binary | Type::Atom => {}
                 Type::Integer => self.record_capability("integer-formatting", adapter),
+                Type::Float => self.record_capability("float-formatting", adapter),
                 ty if self.shapes.is_list_domain(ty) && self.shapes.is_chardata(ty) => {
                     self.record_capability("utf8-chardata", adapter);
                 }
                 _ => {
                     return Err(self.reject(
                         "EXN-TYPE",
-                        "native interpolation requires binary, atom, integer, or chardata list layouts",
+                        "native interpolation requires binary, atom, integer, float, or chardata list layouts",
                         &value.span,
                     ));
                 }

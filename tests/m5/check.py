@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import random
 import subprocess
 import sys
 import tempfile
@@ -429,26 +430,51 @@ def check_clip(source, paths, root, env):
             assert native.stdout == oracle.stdout and native.stderr == b"", (args[:1], native.stderr)
 
 
+def check_float_text(source, paths, root, env):
+    edges = [0, 1 << 63, 0x3FF0000000000000, 0x7FF0000000000000, 0x7FF8000000000000,
+             1, 0xFFFFFFFFFFFFF, 0x10000000000000, 0x7FEFFFFFFFFFFFFF, 0xFFEFFFFFFFFFFFFF]
+    random_bits = random.Random(816)
+    corpus = [f"{bits:016x}" for bits in edges + [random_bits.getrandbits(64) for _ in range(2048)]]
+    oracle = run("elixir", "-r", source, "-e", "NativeFloatText.main()", "--", *corpus, root=root, env=env)
+    assert oracle.stderr == b""
+    assert oracle.stdout.splitlines()[:5] == [b"0.0", b"-0.0", b"1.0", b"invalid", b"invalid"]
+    assert len(oracle.stdout.splitlines()) == len(corpus)
+    if paths:
+        native = run(paths["float-text"]["executable"], *corpus, root=root, env=env)
+        assert native.stdout == oracle.stdout and native.stderr == b""
+
+    for args, expected in [((), b"^-0.0$\n"), (("integer",), b"^42$\n")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeFloatText.regex()", "--", *args, root=root, env=env)
+        assert oracle.stdout == expected and oracle.stderr == b""
+        if paths:
+            native = run(paths["regex-dynamic-floats"]["executable"], *args, root=root, env=env)
+            assert native.stdout == oracle.stdout and native.stderr == b""
+
+
 def check_graphs(paths):
     for name, app in paths.items():
         report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
-        expected_deps = ["ibig"] if name in {"binary-codec", "slice-large", "slice-expressions", "wide-integers", "construction", "encoding", "grapheme-big", "grapheme-clip", "binary-part-errors", "regex-options-invalid", "regex-dynamic-values"} else []
+        expected_deps = ["ibig"] if name in {"binary-codec", "slice-large", "slice-expressions", "wide-integers", "construction", "encoding", "grapheme-big", "grapheme-clip", "binary-part-errors", "regex-options-invalid", "regex-dynamic-values", "float-text"} else []
         if name.startswith("grapheme"):
             expected_deps.append("unicode-segmentation")
         if name.startswith("regex"):
             expected_deps.append("pcre2")
+        has_float_text = name in {"float-text", "regex-dynamic-floats"}
+        if has_float_text:
+            expected_deps.append("otp-ryu")
         assert report["dependencies"] == expected_deps
+        assert ("float-formatting" in report["capabilities"]) == has_float_text
         assert ("unicode-grapheme" in report["capabilities"]) == name.startswith("grapheme")
         assert ("regex" in report["capabilities"]) == name.startswith("regex")
         assert ("regex-captures" in report["capabilities"]) == name.startswith(("regex-captures", "regex-options"))
         assert ("regex-run-options" in report["capabilities"]) == name.startswith("regex-options")
         assert ("regex-compile" in report["capabilities"]) == name.startswith("regex-dynamic")
         assert ("binary-part" in report["capabilities"]) == (name.startswith("binary-part") or name == "grapheme-clip")
-        assert ("bit-segments" in report["capabilities"]) == (name in {"regex-captures", "regex-dynamic", "regex-dynamic-values"} or (name not in {"invalid-text", "grapheme-big", "grapheme-clip", "calendar", "binary-search", "binary-part-errors"} and not name.startswith(("chardata", "regex"))))
+        assert ("bit-segments" in report["capabilities"]) == (name in {"regex-captures", "regex-dynamic", "regex-dynamic-values", "regex-dynamic-floats"} or (name not in {"invalid-text", "grapheme-big", "grapheme-clip", "calendar", "binary-search", "binary-part-errors"} and not name.startswith(("chardata", "regex")))), name
         assert ("binary-slices" in report["capabilities"]) == (name in {"binary-codec", "slices", "slice-large", "slice-expressions", "pinned-prefixes", "bit-slices", "construction", "grapheme-slices", "regex-captures", "binary-part", "word-sigil", "trim-edges"})
         assert ("bitstring-slices" in report["capabilities"]) == (name in {"binary-codec", "bit-slices", "pinned-prefixes"})
-        assert ("decoded-bit-segments" in report["capabilities"]) == (name == "decoded-segments")
-        assert ("bit-construction" in report["capabilities"]) == (name in {"binary-codec", "regex-dynamic", "regex-dynamic-values", "pinned-prefixes", "word-sigil", "word-sigil-charlists", "trim-edges"} or name.startswith(("construction", "encoding")))
+        assert ("decoded-bit-segments" in report["capabilities"]) == (name in {"decoded-segments", "float-text"})
+        assert ("bit-construction" in report["capabilities"]) == (name in {"binary-codec", "regex-dynamic", "regex-dynamic-values", "regex-dynamic-floats", "pinned-prefixes", "word-sigil", "word-sigil-charlists", "trim-edges", "float-text"} or name.startswith(("construction", "encoding"))), name
         assert ("encoded-bit-segments" in report["capabilities"]) == name.startswith("encoding")
         assert ("utf8-chardata" in report["capabilities"]) == (name.startswith("chardata") or name in {"regex-dynamic-values", "regex-dynamic-result", "word-sigil-charlists"})
         assert ("variable-integer-segments" in report["capabilities"]) == (name in {"wide-integers", "construction"})
@@ -484,6 +510,7 @@ if __name__ == "__main__":
         check_trim(fixtures / "chardata.ex", paths, root, env)
         check_graphemes(fixtures / "graphemes.ex", paths, root, env)
         check_regex(fixtures / "regex.ex", paths, root, env)
+        check_float_text(fixtures / "float-text.ex", paths, root, env)
     if paths:
         check_graphs(paths)
     print("Bitstring integer fields, binary slices, and byte checks passed")

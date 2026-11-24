@@ -1,5 +1,5 @@
 { pkgs, rust }:
-{ src, release ? true, cargoVendor ? null, pcre2 ? null }:
+{ src, release ? true, cargoVendor ? null, pcre2 ? null, ryu ? null }:
 pkgs.stdenvNoCC.mkDerivation {
   pname = "exnative-application";
   version = "0.0.0";
@@ -19,7 +19,7 @@ pkgs.stdenvNoCC.mkDerivation {
       directory = "${cargoVendor}"
       EOF
     ''}
-    export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes${pkgs.lib.optionalString (pcre2 != null) " -Lnative=${pcre2}/lib"}"
+    export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes${pkgs.lib.optionalString (pcre2 != null) " -Lnative=${pcre2}/lib"}${pkgs.lib.optionalString (ryu != null) " -Lnative=${ryu}/lib"}"
     cargo build --frozen ${if release then "--release" else ""} \
       --target x86_64-unknown-linux-musl --message-format=json-render-diagnostics > cargo-build.jsonl
     cargo metadata --frozen --format-version=1 --filter-platform x86_64-unknown-linux-musl > cargo-metadata.json

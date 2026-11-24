@@ -104,6 +104,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .capabilities
         .contains_key("trim-whitespace");
     let regex = program.uses_regex();
+    let float_text = program.uses_float_text();
     let binary_part = program
         .reachability
         .capabilities
@@ -137,6 +138,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
             || argv
             || join
             || formatting
+            || float_text
             || bit_runtime
             || binary_part
             || program
@@ -346,6 +348,9 @@ fn narrow_binary_length(length: &Integer) -> Option<i64> {
         rust.push_str("\nmod regex_runtime {\nuse super::RuntimeError;\n");
         rust.push_str(include_str!("runtime/regex.rs"));
         rust.push_str("\n}\nuse regex_runtime::RegexProgram;\n");
+    }
+    if float_text {
+        rust.push_str(include_str!("runtime/float_text.rs"));
     }
     if representation.integer_runtime {
         rust.push_str("\nmod int_checked {\n");
@@ -2274,6 +2279,7 @@ fn string_chars(value: &str, ty: Type, representation: Representation<'_>) -> St
             };
             format!("format_integer({value}, {radix})?")
         }
+        (Type::Float, _) => format!("format_float(f64::from_bits({value}.0))"),
         (Type::Shape(id), Some(Shape::Union(members))) => {
             let mut arms = format!("match {value} {{ ");
             for (index, member) in members.iter().enumerate() {

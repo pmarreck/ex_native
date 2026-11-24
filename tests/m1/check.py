@@ -126,11 +126,12 @@ def tests(fixtures, paths, baseline, frontend, scratch):
     pruned_rust = (Path(paths["pruned"]["evidence"]) / "main.rs").read_bytes()
     assert hello_rust == pruned_rust
     for word in (b"spawn", b"tokio", b"ibig", b"unreachable", b"puts_integer", b"puts_atom",
-                 b"pcre2_compile_8", b"unicode_segmentation", b"split_words"):
+                 b"pcre2_compile_8", b"unicode_segmentation", b"split_words", b"exnative_float_short"):
         assert word not in hello_rust, word
     pruned_report = json.loads((Path(paths["pruned"]["evidence"]) / "reachability.json").read_text())
     assert pruned_report["excluded_functions"] == [
-        "Hello.unreachable/0", "UnreachedText.graphemes/0", "UnreachedText.regex/0", "UnreachedText.words/0",
+        "Hello.unreachable/0", "UnreachedText.float/1", "UnreachedText.graphemes/0", "UnreachedText.regex/0",
+        "UnreachedText.words/0",
     ], pruned_report
     baseline_bytes = (baseline / "bin/handwritten-hello").stat().st_size
     budget = max(32_768, baseline_bytes // 4)

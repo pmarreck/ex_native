@@ -8,6 +8,7 @@ defmodule Hello do
 end
 
 defmodule UnreachedText do
+  def float(value), do: Float.to_string(value)
   def graphemes, do: String.graphemes("é👩‍🔬")
   def regex, do: Regex.match?(~r/^\p{L}+$/u, "café")
   def words, do: String.split("one two")

@@ -57,8 +57,38 @@
         };
         configureFlags = [ "--enable-static" "--disable-shared" "--disable-jit" ];
       });
+      floatShort = pkgs.pkgsMusl.stdenv.mkDerivation {
+        pname = "exnative-otp-float-short";
+        inherit (beam.erlang) src version;
+        strictDeps = true;
+        dontConfigure = true;
+        buildPhase = ''
+          runHook preBuild
+          cat > float_short.c <<'EOF'
+          #include <stddef.h>
+          #include "ryu.h"
+
+          size_t exnative_float_short(double value, unsigned char *output, size_t capacity) {
+              if (capacity < 25) {
+                  return 0;
+              }
+              return (size_t)d2s_buffered_n(value, (char *)output);
+          }
+          EOF
+          "$CC" -O2 -Ierts/emulator/ryu -c erts/emulator/ryu/d2s.c -o d2s.o
+          "$CC" -O2 -Ierts/emulator/ryu -c float_short.c -o float_short.o
+          "$AR" rcs libexnative_float_short.a float_short.o d2s.o
+          runHook postBuild
+        '';
+        installPhase = ''
+          runHook preInstall
+          install -Dm644 libexnative_float_short.a "$out/lib/libexnative_float_short.a"
+          runHook postInstall
+        '';
+        meta.license = pkgs.lib.licenses.boost;
+      };
       appBuilder = pkgs.writeText "exnative-build.nix" ''
-        { srcDir, release, bigint, graphemes ? false, regex ? false }:
+        { srcDir, release, bigint, graphemes ? false, regex ? false, floatText ? false }:
         (import ${./nix/application.nix} {
           pkgs = import ${nixpkgs} { system = "${system}"; };
           rust = builtins.storePath "${rust}";
@@ -66,6 +96,7 @@
           src = builtins.path { path = /. + srcDir; name = "exnative-generated"; };
           inherit release;
           pcre2 = if regex then builtins.storePath "${regexPcre2.out}" else null;
+          ryu = if floatText then builtins.storePath "${floatShort}" else null;
           cargoVendor =
             if bigint && graphemes then builtins.storePath "${bigintGraphemeVendor}"
             else if bigint then builtins.storePath "${bigintVendor}"
@@ -267,6 +298,10 @@
         binary-codec = applicationFor ./examples "binary-codec" "ExNativeBinaryCodec.main/0" bigintVendor;
         bit-slices = applicationFor bitFixtures "bit-slices" "NativeBitstringSlices.main/0" null;
         decoded-segments = applicationFor bitFixtures "decoded-segments" "NativeDecodedSegments.main/0" null;
+        float-text = applicationWith bitFixtures "float-text" "NativeFloatText.main/0" {
+          ryu = floatShort;
+          cargoVendor = bigintVendor;
+        };
         construction = applicationFor bitFixtures "construction" "NativeBitConstruction.main/0" bigintVendor;
         construction-negative = applicationFor bitFixtures "construction" "NativeBitConstruction.negative/0" null;
         construction-short = applicationFor bitFixtures "construction" "NativeBitConstruction.short/0" null;
@@ -297,6 +332,10 @@
         regex-dynamic = applicationWith bitFixtures "regex" "NativeRegexFixture.dynamic_compile/0" { pcre2 = regexPcre2.out; };
         regex-dynamic-invalid = applicationWith bitFixtures "regex" "NativeRegexFixture.invalid_dynamic_compile/0" { pcre2 = regexPcre2.out; };
         regex-dynamic-result = applicationWith bitFixtures "regex" "NativeRegexFixture.compile_result/0" { pcre2 = regexPcre2.out; };
+        regex-dynamic-floats = applicationWith bitFixtures "float-text" "NativeFloatText.regex/0" {
+          pcre2 = regexPcre2.out;
+          ryu = floatShort;
+        };
         regex-dynamic-values = applicationWith bitFixtures "regex" "NativeRegexFixture.dynamic_values/0" {
           pcre2 = regexPcre2.out;
           cargoVendor = bigintVendor;

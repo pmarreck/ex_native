@@ -422,6 +422,15 @@ fn build(
         ])
         .args([
             "--arg",
+            "floatText",
+            if program.uses_float_text() {
+                "true"
+            } else {
+                "false"
+            },
+        ])
+        .args([
+            "--arg",
             "release",
             if release { "true" } else { "false" },
             "--out-link",
