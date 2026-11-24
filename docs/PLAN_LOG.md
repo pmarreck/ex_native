@@ -25,3 +25,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [M3] Lower `ArgumentError.exception/1` for the numbers-to-words example (done 2026-11-24 18:18 EST, commit 6c067ea).
 - [x] [M3] Lower `:erlang.fun_info/2` for `:arity` on supported closures (done 2026-11-24 18:18 EST, commit 6c067ea).
 - [x] [M4] Support non-tail recursion and qualify factorial, Damerau-Levenshtein, and the fixed-point combinator (done 2026-11-24 18:24 EST, commit b3db857).
+- [x] [M6] Lower `Enum.find_index/2` and `Enum.split_with/2` on typed lists, and qualify quicksort (done 2026-11-24 18:46 EST, commit cb587f2).

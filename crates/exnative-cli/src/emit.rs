@@ -6,9 +6,9 @@ mod tail;
 
 use crate::analysis::{
     Adapter, BitPosition, BooleanOp, CollectorValue, ExprKind, ForDomain, FunctionId, FunctionTail,
-    GraphemeOp, ListAccess, ListOperation, ListPredicate, MatchStep, Program, Projection, RadixOp,
-    RaiseKind, RegexCapture, RegexRun, RescueMessage, TransferKind, TrimOp, Type, TypedExpr,
-    puts_types,
+    GraphemeOp, ListAccess, ListDomain, ListOperation, ListPredicate, MatchStep, Program,
+    Projection, RadixOp, RaiseKind, RegexCapture, RegexRun, RescueMessage, TransferKind, TrimOp,
+    Type, TypedExpr, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -813,6 +813,39 @@ fn map_fields(ty: Type, shapes: &Shapes) -> Option<(Type, Type)> {
 
 fn list_element(ty: Type, shapes: &Shapes) -> Option<Type> {
     shapes.list_element(ty).expect("analysis requires a list")
+}
+
+fn list_iteration(rust: &mut String, source: Type, domain: &ListDomain, shapes: &Shapes) {
+    match domain {
+        ListDomain::Direct => rust.push_str("_source.iter().cloned()"),
+        ListDomain::Union(element) => {
+            let Type::Shape(id) = source else {
+                unreachable!("list union has a shape")
+            };
+            rust.push_str("{ ");
+            // Only the selected variant has an iterator. Chaining the options
+            // preserves each iterator's type and lets the consumer stop early.
+            let mut candidates = Vec::new();
+            for (index, variant) in shapes.alternatives(&source).iter().enumerate() {
+                let Some(member) = list_element(*variant, shapes) else {
+                    continue;
+                };
+                write!(rust, "let _list_{index} = if let Shape{id}::V{index}(list) = &_source {{ Some(list.iter()) }} else {{ None }}; ").unwrap();
+                let mut iterator = format!("_list_{index}.into_iter().flatten().cloned()");
+                if member != *element {
+                    let item = coerce("item", member, *element, shapes);
+                    write!(iterator, ".map(|item| {item})").unwrap();
+                }
+                candidates.push(iterator);
+            }
+            let (first, rest) = candidates.split_first().expect("list union has elements");
+            rust.push_str(first);
+            for iterator in rest {
+                write!(rust, ".chain({iterator})").unwrap();
+            }
+            rust.push_str(" }");
+        }
+    }
 }
 
 fn collect_list_items(
@@ -1745,8 +1778,7 @@ fn expression<'a>(
                 rust.push_str("; 'exn_for: for _for_item in ");
             }
             match domain {
-                ForDomain::List => rust.push_str("_source.iter().cloned()"),
-                ForDomain::Arguments => rust.push_str("_source.as_slice().iter().cloned()"),
+                ForDomain::List(list) => list_iteration(rust, source.ty, list, representation.shapes),
                 ForDomain::Map => rust.push_str("_source.iter().map(|(key, value)| std::rc::Rc::new((key.clone(), value.clone())))"),
                 ForDomain::Range { first, last, step } if representation.bigint => {
                     write!(rust, "integer_range(&_source.{first}, &_source.{last}, &_source.{step})").unwrap();
@@ -1784,13 +1816,19 @@ fn expression<'a>(
             operation,
             source,
             predicate,
+            domain,
         } => {
             rust.push_str("{ let _source = ");
             expression(source, indices, rust, line, mappings, representation);
             match operation {
-                ListPredicate::FindIndex => rust.push_str("; 'found: { for (_index, _for_item) in _source.iter().cloned().enumerate() { let _condition = "),
-                ListPredicate::SplitWith => rust.push_str("; let mut _matching = Vec::new(); let mut _remaining = Vec::new(); for _for_item in _source.iter().cloned() { let _condition = "),
+                ListPredicate::FindIndex => rust.push_str("; 'found: { for (_index, _for_item) in "),
+                ListPredicate::SplitWith => rust.push_str("; let mut _matching = Vec::new(); let mut _remaining = Vec::new(); for _for_item in "),
             }
+            list_iteration(rust, source.ty, domain, representation.shapes);
+            if *operation == ListPredicate::FindIndex {
+                rust.push_str(".enumerate()");
+            }
+            rust.push_str(" { let _condition = ");
             expression(predicate, indices, rust, line, mappings, representation);
             let shapes = representation.shapes;
             let truth = truth_test(predicate.ty, shapes);

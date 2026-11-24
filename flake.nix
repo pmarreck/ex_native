@@ -412,6 +412,7 @@
         enum-filter = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.filtering/0" null;
         enum-find-index = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.finding_index/0" null;
         enum-split-with = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.partitioning/0" null;
+        list-layouts = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.list_layouts/0" bigintVendor;
         enum-reduce = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.reducing/0" null;
         into-bits = applicationFor comprehensionFixtures "options" "NativeCollectionOptions.bits/0" null;
         filter-bindings = applicationFor comprehensionFixtures "filters" "NativeFilterBindings.main/0" null;
@@ -453,6 +454,7 @@
         fixed_factorial = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.fixed_factorial/0" bigintVendor;
         damerau = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.damerau/0" bigintGraphemeVendor;
         quicksort = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.quicksort/0" bigintVendor;
+        collection_division = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.collection_division/0" bigintVendor;
         integer_power = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.integer_power/0" bigintVendor;
         id3 = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.id3/0" bigintVendor;
         ordered = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.ordered/0" null;

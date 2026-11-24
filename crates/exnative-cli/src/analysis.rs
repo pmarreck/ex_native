@@ -1019,6 +1019,7 @@ pub enum ExprKind {
         operation: ListPredicate,
         source: Box<TypedExpr>,
         predicate: Box<TypedExpr>,
+        domain: ListDomain,
     },
     TryAfter {
         body: Box<TypedExpr>,
@@ -1248,9 +1249,13 @@ pub struct Dispatcher {
     pub result: Type,
 }
 
+pub enum ListDomain {
+    Direct,
+    Union(Type),
+}
+
 pub enum ForDomain {
-    List,
-    Arguments,
+    List(ListDomain),
     Map,
     Range {
         first: usize,

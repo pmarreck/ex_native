@@ -209,18 +209,32 @@ defmodule QuickSort do
   end
 end
 
+# Collection.divide/2 from elixir-snippets at 732b255.
+defmodule Collection do
+  def divide(items, n), do: do_divide(items, List.duplicate([], n), [])
+  defp do_divide([], o1, o2), do: o1 ++ o2
+  defp do_divide([l | ls], [o | o1], o2), do: do_divide(ls, o1, [[l | o] | o2])
+  defp do_divide(ls, [], o2), do: do_divide(ls, o2, [])
+end
+
 defmodule NativeAdditionalSnippets do
   def quicksort do
     System.argv()
     |> Enum.map(&String.to_integer/1)
     |> QuickSort.qsort()
-    |> print_sorted()
+    |> Enum.each(&IO.puts/1)
   end
 
-  defp print_sorted([]), do: :ok
-  defp print_sorted([value | rest]) do
-    IO.puts(value)
-    print_sorted(rest)
+  def collection_division do
+    [count | values] = System.argv()
+
+    values
+    |> Enum.map(&String.to_integer/1)
+    |> Collection.divide(String.to_integer(count))
+    |> Enum.each(fn bucket ->
+      IO.puts("bucket")
+      Enum.each(bucket, &IO.puts/1)
+    end)
   end
 
   def integer_power do

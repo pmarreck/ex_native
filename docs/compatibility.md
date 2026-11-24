@@ -163,6 +163,8 @@ A reachable struct `Enumerable.reduce/3` implementation can tail-delegate to `En
 
 `Enum.find_index/2` and `Enum.split_with/2` support a known proper list layout or argv. `find_index` stops at the first truthy result. `split_with` visits each item once and preserves order in both result lists. Tests cover the order of source and callback effects, empty input, and zero as a truthy callback result. The quicksort fixture exercises partitioning and ordinary recursion together.
 
+Comprehensions and callback-based enumeration can traverse proper lists whose layout varies at runtime. The loop reads elements from the selected list directly. A differential fixture chooses among an empty list, a linked list of integers, and an argv view. It verifies iteration order, an integer guard, mapping, short-circuit indexing, and partitioning. The quicksort and collection-division fixtures use `Enum.each/2` to print the resulting lists.
+
 When `Enum.join/1` immediately consumes `Enum.map/2` with binary results, the generated traversal appends each mapped value to a byte buffer. This preserves source and callback evaluation order, including empty inputs and mapper errors. Ordinary `Enum.map/2` collects into a temporary vector and materializes a linked list whose tails can share storage.
 
 `Enum.reduce/3` supports the same sources with a known two-argument callback. The source, seed, and callback expressions run in that order before traversal. Tests exercise a callback that matches partial-byte bitstrings and moves its accumulator among atom, tuple, and bitstring layouts, including empty input and a custom enumerable.
@@ -215,13 +217,14 @@ Pinned Elixir 1.20.5 parses all 57 tracked Elixir files after the repairs at `10
 
 The [additional fixtures](../tests/snippets/additional.ex) compare the original FizzBuzz, both factorial versions, the fixed-point combinator, Damerau-Levenshtein distance, ID3v1 binary parsing, ordered-list check, power-of-two check, and `returning` macro against Elixir and independent expected outputs. ID3 tests place the tag after audio prefixes of different byte lengths and use the pinned size from sibling commit `e9a7e69`. The parser check calls `parse_binary/1` directly. The restored Caesar rotation and UUID validator also run natively. The Caesar fixture supplies input through argv and calls the binary transformation directly. The integer-power fixture calls the original `Math.Integer.algorithmic_pow/2` with zero, signed, and arbitrary-precision inputs.
 
+The original `Collection.divide/2` matches Elixir for runtime bucket counts and input values. The test compares every bucket boundary and value, including empty buckets, duplicate values, and arbitrary-precision integers.
+
 | Snippet | First observed blocker |
 | --- | --- |
 | RLE | Recursive list layout specialization reaches its limit after lowering `Enum.reverse/1` |
 | Distance-one edit combinations | Recursive return type inference after lowering `Enum.reverse/1` |
 | Printable binary | `Kernel.inspect/1` after lowering `Enum.find_index/2` |
 | Halton and streaming Fibonacci | `Stream.resource/3` and `Stream.iterate/2`, respectively, upstream of `Enum.take/2` and `Enum.fetch/2` |
-| Collection division | Tail-cycle result layout inference after lowering `List.duplicate/2` |
 | Numbers to words with its integer-power dependency | `Enum.join/2` requires a binary list after lowering `ArgumentError.exception/1` |
 | Matrix transpose | Recursive return type inference |
 | Functional FizzBuzz currying | `:erlang.apply/2` after lowering `:erlang.fun_info/2` for `:arity` |

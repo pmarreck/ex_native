@@ -2,7 +2,8 @@ use super::{
     Analyzer, CaseClause, ExprKind, FunctionId, MatchFailure, PatternPlan, Subject, Type, TypedExpr,
 };
 use crate::analysis::{
-    Adapter, CollectorValue, CustomCollector, ForCollection, ForDomain, Iteration, ListPredicate,
+    Adapter, CollectorValue, CustomCollector, ForCollection, ForDomain, Iteration, ListDomain,
+    ListPredicate,
 };
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
@@ -32,7 +33,7 @@ impl Analyzer<'_> {
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let adapter = Adapter::ListPredicate(operation);
-        let Some(element) = self.shapes.list_element(source.ty) else {
+        let Some((domain, element)) = self.list_domain(source.ty) else {
             return Err(self.reject(
                 "EXN-TYPE",
                 format!("{} requires a typed proper list", adapter.name()),
@@ -84,6 +85,7 @@ impl Analyzer<'_> {
                     operation,
                     source: Box::new(reference(0, source.ty, "source")),
                     predicate: Box::new(local("condition", condition, call)),
+                    domain,
                 },
             )
         } else {
@@ -150,7 +152,7 @@ impl Analyzer<'_> {
             )
         };
         let source_reference = reference(source_index, "source", source.ty);
-        if list_map && self.shapes.list_element(source.ty).is_none() {
+        if list_map && !self.shapes.is_list_domain(source.ty) {
             return Err(self.reject(
                 "EXN-TYPE",
                 "lists.map/2 requires a proper list",
@@ -986,7 +988,7 @@ impl Analyzer<'_> {
         let span = source.span.clone();
         let (ty, kind) = self.lower_call(delegate, None, vec![source], &span)?;
         let correct_domain = match domain {
-            EnumerableSource::List => self.shapes.list_element(ty).is_some(),
+            EnumerableSource::List => self.shapes.is_list_domain(ty),
             EnumerableSource::Range => matches!(self.shapes.get(ty),
                 Some(Shape::Struct { module, .. }) if module == "Elixir.Range"),
         };
@@ -1001,17 +1003,29 @@ impl Analyzer<'_> {
         Ok(TypedExpr { id, span, ty, kind })
     }
 
+    fn list_domain(&mut self, ty: Type) -> Option<(ListDomain, Option<Type>)> {
+        if let Some(element) = self.shapes.list_element(ty) {
+            return Some((ListDomain::Direct, element));
+        }
+        if !self.shapes.is_list_domain(ty) {
+            return None;
+        }
+        let elements: Vec<_> = self
+            .shapes
+            .alternatives(&ty)
+            .iter()
+            .filter_map(|&variant| self.shapes.list_element(variant).flatten())
+            .collect();
+        let element = self.shapes.union(elements);
+        Some((ListDomain::Union(element), Some(element)))
+    }
+
     fn generator_domain(
         &mut self,
         source: &TypedExpr,
     ) -> Result<(ForDomain, Option<Type>), Diagnostic> {
-        if let Some(element) = self.shapes.list_element(source.ty) {
-            let domain = if source.ty == Type::BinaryList {
-                ForDomain::Arguments
-            } else {
-                ForDomain::List
-            };
-            return Ok((domain, element));
+        if let Some((list, element)) = self.list_domain(source.ty) {
+            return Ok((ForDomain::List(list), element));
         }
         if let Some(Shape::Map(entries)) = self.shapes.get(source.ty) {
             if !self.source_is_plain_map(source) {

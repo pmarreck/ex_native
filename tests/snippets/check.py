@@ -169,6 +169,18 @@ def check_additional(source, paths, root, env):
     for values in [(), (7,), (6, 2, 4, 4, 3, 1), (2**100, 0, 7, -(2**100), 7)]:
         compare_entry("quicksort", [str(value) for value in values], lines(sorted(values)))
 
+    divided = [
+        (1, (6, 2, 4, 4, 3, 1), [[1, 3, 4, 4, 2, 6]]),
+        (2, (6, 2, 4, 4, 3, 1), [[1, 4, 2], [3, 4, 6]]),
+        (3, (6, 2, 4, 4, 3, 1), [[1, 6], [3, 2], [4, 4]]),
+        (7, (6, 2, 4, 4, 3, 1), [[], [1], [3], [4], [4], [2], [6]]),
+        (2, (), [[], []]),
+        (1, (2**100, -(2**100)), [[-(2**100), 2**100]]),
+    ]
+    for count, values, buckets in divided:
+        expected = b"".join(b"bucket\n" + lines(bucket) for bucket in buckets)
+        compare_entry("collection_division", list(map(str, (count, *values))), expected)
+
     for base, exponent in [(0, 0), (0, 4), (2, 180), (-3, 17), (123, 69), (2**70 + 1, 7)]:
         compare_entry("integer_power", [str(base), str(exponent)], lines([pow(base, exponent)]))
 

@@ -279,6 +279,23 @@ defmodule NativeCustomCollection do
     IO.puts(Enum.join(remaining, "|"))
   end
 
+  def list_layouts do
+    values =
+      case System.argv() do
+        [] -> []
+        ["integers"] -> [2, 0, 5]
+        words -> words
+      end
+
+    Enum.each(values, &IO.puts/1)
+    for value when is_integer(value) <- values, do: IO.puts(value + 10)
+    IO.puts(Enum.map(values, fn value -> value end) === values)
+    IO.puts(Enum.find_index(values, &(&1 === 5 or &1 === "five")))
+    {matching, remaining} = Enum.split_with(values, &is_integer/1)
+    IO.puts(length(matching))
+    IO.puts(length(remaining))
+  end
+
   defp index_source do
     IO.puts("index source")
     ["skip", "hit", "never"]

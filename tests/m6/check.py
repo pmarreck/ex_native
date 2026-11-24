@@ -284,6 +284,19 @@ def check_split_with(source, paths, root, env):
             assert run(paths["enum-split-with"]["executable"], *args, root=root, env=env) == oracle
 
 
+def check_list_layouts(source, paths, root, env):
+    for args, expected in [
+        ((), b"true\n\n0\n0\n"),
+        (("integers",), b"2\n0\n5\n12\n10\n15\ntrue\n2\n3\n0\n"),
+        (("two", "five", "later"), b"two\nfive\nlater\ntrue\n1\n0\n3\n"),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", "NativeCustomCollection.list_layouts()", "--", *args,
+                     root=root, env=env)
+        assert oracle == expected, (args, oracle)
+        if paths:
+            assert run(paths["list-layouts"]["executable"], *args, root=root, env=env) == oracle
+
+
 def check_enum_map_join(source, paths, root, env):
     prefix = b"source\nmapper\na\nb\nprefix:aprefix:b\nmapper\ntrue\n"
     suffix = b"\ntrue\nchoose source\nright branch\nyz\nfirst\nstop\ncaught mapper\n"
@@ -299,7 +312,9 @@ def check_graphs(paths):
     if paths:
         for name, app in paths.items():
             report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
-            bigint = {"wide-ranges", "reductions", "map-generators", "event-index", "external-width"}
+            bigint = {
+                "wide-ranges", "reductions", "map-generators", "event-index", "external-width", "list-layouts",
+            }
             assert report["dependencies"] == (["ibig"] if name in bigint else [])
             if name in {"reductions", "reduce-mismatch", "reduce-layouts"}:
                 assert "for-reduce" in report["capabilities"]
@@ -331,6 +346,8 @@ def check_graphs(paths):
                 assert "enum-find-index" in report["capabilities"]
             elif name == "enum-split-with":
                 assert "enum-split-with" in report["capabilities"]
+            elif name == "list-layouts":
+                assert {"for-list", "enum-each", "enum-map", "enum-find-index", "enum-split-with"} <= report["capabilities"].keys()
             elif name == "enum-map-join":
                 assert {"enum-map", "enum-map-join", "binary-assembly"} <= report["capabilities"].keys()
                 rust = (Path(app["evidence"]) / "main.rs").read_text()
@@ -364,6 +381,7 @@ if __name__ == "__main__":
         check_enum_filter(fixtures / "collectable.ex", paths, root, env)
         check_find_index(fixtures / "collectable.ex", paths, root, env)
         check_split_with(fixtures / "collectable.ex", paths, root, env)
+        check_list_layouts(fixtures / "collectable.ex", paths, root, env)
         check_enum_reduce(fixtures / "collectable.ex", paths, root, env)
         check(fixtures / "comprehensions.ex", paths, root, env)
         check_map_generators(fixtures / "comprehensions.ex", paths, root, env)
