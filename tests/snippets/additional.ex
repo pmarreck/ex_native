@@ -135,7 +135,30 @@ defmodule UUIDValidate do
   defp valid?(_, _), do: false
 end
 
+# The algorithmic power path from math_integer_power.exs at 2bcae0b.
+defmodule Math.Integer do
+  import Bitwise, only: [<<<: 2, >>>: 2]
+
+  @spec algorithmic_pow(integer, non_neg_integer) :: integer
+  def algorithmic_pow(base, exp) when is_integer(base) and is_integer(exp) and exp > -1,
+    do: _ipow(1, base, exp)
+
+  defp _ipow(result, 2, exp), do: result <<< exp
+  defp _ipow(result, _, 0), do: result
+  defp _ipow(result, base, 1), do: result * base
+
+  defp _ipow(result, base, exp) when rem(exp, 2) == 1,
+    do: _ipow(result * base, base * base, exp >>> 1)
+
+  defp _ipow(result, base, exp), do: _ipow(result, base * base, exp >>> 1)
+end
+
 defmodule NativeAdditionalSnippets do
+  def integer_power do
+    [base, exponent] = System.argv()
+    IO.puts(Math.Integer.algorithmic_pow(String.to_integer(base), String.to_integer(exponent)))
+  end
+
   def caesar do
     [shift, text] = System.argv()
     IO.puts(CaesarCipher.rotate(text, String.to_integer(shift)))

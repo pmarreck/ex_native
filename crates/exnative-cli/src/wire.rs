@@ -73,6 +73,9 @@ pub enum SpecType {
     EmptyMap,
     Float,
     Integer,
+    NonNegInteger,
+    PosInteger,
+    NegInteger,
     Number,
     List {
         element: Box<SpecType>,

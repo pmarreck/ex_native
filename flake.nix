@@ -217,6 +217,7 @@
       valueApplications = {
         collections = applicationFor valueFixtures "collections" "TypedCollections.main/0" null;
         contracts = applicationFor valueFixtures "contracts" "ContractValues.main/0" null;
+        sign-contracts = applicationFor valueFixtures "contracts" "ContractValues.signed_main/0" bigintVendor;
         equality = applicationFor valueFixtures "equality" "StructuralEquality.main/0" null;
         maps = applicationFor valueFixtures "maps" "TypedMaps.main/0" null;
         map-update = applicationFor valueFixtures "maps" "TypedMaps.missing/0" null;
@@ -441,6 +442,7 @@
         duplicate = applicationFor snippetFixtures "maze" "Maze.repeat_fixture/0" bigintVendor;
         fizzbuzz = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.fizzbuzz/0" bigintVendor;
         factorial = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.factorial/0" bigintVendor;
+        integer_power = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.integer_power/0" bigintVendor;
         id3 = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.id3/0" bigintVendor;
         ordered = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.ordered/0" null;
         power_of_two = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.power_of_two/0" bigintVendor;

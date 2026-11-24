@@ -68,7 +68,8 @@ defmodule ExNative.Frontend.Exchange do
     %{kind: "unsupported", span: origin, description: "bounded or unsupported function signature"}
   end
 
-  defp spec_type({:type, _, name, []}) when name in [:atom, :binary, :float, :integer, :number],
+  defp spec_type({:type, _, name, []})
+       when name in [:atom, :binary, :float, :integer, :non_neg_integer, :pos_integer, :neg_integer, :number],
     do: %{kind: Atom.to_string(name)}
 
   defp spec_type({:type, _, name, []}) when name in [:any, :term, :dynamic],

@@ -1413,17 +1413,29 @@ impl Analyzer<'_> {
     fn visit(
         &mut self,
         id: &FunctionId,
-        args: &[Type],
+        inputs: &[TypedExpr],
         call: &Span,
     ) -> Result<(FunctionId, Type), Diagnostic> {
-        let instance = self.instance_id(id, args);
+        let function = self.definitions[id];
+        let with_call_path = |mut diagnostic: Diagnostic| {
+            diagnostic.path = self.path(&id.to_string());
+            diagnostic
+        };
+        let contract = Contract::for_function(&function.specs, id).map_err(with_call_path)?;
+        if let Some(contract) = &contract {
+            contract
+                .check_arguments(id, inputs, call, &self.shapes)
+                .map_err(with_call_path)?;
+        }
+        let args: Vec<_> = inputs.iter().map(|argument| argument.ty).collect();
+        let instance = self.instance_id(id, &args);
         if let Some(lowered) = self.lowered.get(&instance) {
             return Ok((instance, lowered.body.ty));
         }
         if let Some(active) = self.active.get(&instance) {
             let mut inferred = active.clone();
-            let declared = Contract::for_function(&self.definitions[id].specs, id)
-                .map_err(|diagnostic| self.with_path(diagnostic))?
+            let declared = contract
+                .as_ref()
                 .and_then(|contract| contract.recursive_result(&mut self.shapes));
             if declared.is_none() {
                 let definitions = self.definitions;
@@ -1464,8 +1476,6 @@ impl Analyzer<'_> {
                 call,
             ));
         }
-        let definitions = self.definitions;
-        let function = definitions[id];
         self.reachability
             .functions
             .insert(instance.to_string(), self.path(&id.to_string()));
@@ -1473,13 +1483,6 @@ impl Analyzer<'_> {
             source: id.clone(),
             instance: instance.clone(),
         });
-        let contract = Contract::for_function(&function.specs, id)
-            .map_err(|diagnostic| self.with_path(diagnostic))?;
-        if let Some(contract) = &contract {
-            contract
-                .check_arguments(id, args, call, &self.shapes)
-                .map_err(|diagnostic| self.with_path(diagnostic))?;
-        }
         self.active.insert(instance.clone(), Vec::new());
         let implementation = function.implementation.as_ref().ok_or_else(|| {
             self.reject(
@@ -1558,7 +1561,7 @@ impl Analyzer<'_> {
         let ty = body.ty;
         if let Some(contract) = &contract {
             contract
-                .check_result(id, ty, &body.span, &self.shapes)
+                .check_result(id, &body, &self.shapes)
                 .map_err(|diagnostic| self.with_path(diagnostic))?;
         }
         self.stack.pop();
@@ -2478,8 +2481,7 @@ impl Analyzer<'_> {
         Ok(match adapter {
             Some(adapter) => self.lower_adapter(adapter, args, span)?,
             None => {
-                let types: Vec<_> = args.iter().map(|arg| arg.ty).collect();
-                let (instance, ty) = self.visit(&id, &types, span)?;
+                let (instance, ty) = self.visit(&id, &args, span)?;
                 (ty, ExprKind::Call(instance, args))
             }
         })

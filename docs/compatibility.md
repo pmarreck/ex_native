@@ -205,7 +205,7 @@ The two-million-input run took about 5.1 times as long in native code. The diffe
 
 Pinned Elixir 1.20.5 parses all 57 tracked Elixir files after the repairs at `10cad0f` and `732b255` in the snippet repository. The repairs also cover a UUID guard that previously failed during module compilation and replace the old chunk and partition APIs in two benchmarks and examples. Bounded probes extract the original module declarations where a script includes top-level benchmarks, CLI I/O, or ExUnit tests.
 
-The [additional fixtures](../tests/snippets/additional.ex) compare the original FizzBuzz, tail-recursive factorial, ID3v1 binary parsing, ordered-list check, power-of-two check, and `returning` macro against Elixir and independent expected outputs. ID3 tests place the tag after audio prefixes of different byte lengths and use the pinned size from sibling commit `e9a7e69`. The parser check calls `parse_binary/1` directly. The restored Caesar rotation and UUID validator also run natively. The Caesar fixture supplies input through argv and calls the binary transformation directly.
+The [additional fixtures](../tests/snippets/additional.ex) compare the original FizzBuzz, tail-recursive factorial, ID3v1 binary parsing, ordered-list check, power-of-two check, and `returning` macro against Elixir and independent expected outputs. ID3 tests place the tag after audio prefixes of different byte lengths and use the pinned size from sibling commit `e9a7e69`. The parser check calls `parse_binary/1` directly. The restored Caesar rotation and UUID validator also run natively. The Caesar fixture supplies input through argv and calls the binary transformation directly. The integer-power fixture calls the original `Math.Integer.algorithmic_pow/2` with zero, signed, and arbitrary-precision inputs.
 
 | Snippet | First observed blocker |
 | --- | --- |
@@ -219,7 +219,6 @@ The [additional fixtures](../tests/snippets/additional.ex) compare the original 
 | Numbers to words with its integer-power dependency | `ArgumentError.exception/1` after lowering `Enum.filter/2` |
 | Non-tail factorial and fixed-point combinator example | Non-tail recursive call |
 | Matrix transpose | Recursive return type inference |
-| Integer power | The `non_neg_integer()` typespec |
 | Functional FizzBuzz currying | `:erlang.fun_info/2` |
 | Sparkline and RPN text cleanup | `String.split/2` and `Regex.replace/3`, respectively |
 | Regex exercise | An improper list |
@@ -228,6 +227,16 @@ The [additional fixtures](../tests/snippets/additional.ex) compare the original 
 ## M7 reachability and pruning
 
 The [M7 check](../tests/m7/check.py) builds the same filtering entry with and without an extra module that defines a second `Enumerable` implementation, an unused recursive function, and a pipeline that reaches regex, grapheme segmentation, and arbitrary-precision integers. The two builds produce identical emitted Rust, Cargo manifests and lockfiles, and executable bytes. The expanded build still matches Elixir output and reports the original closure and enumerable paths. Selecting the extra pipeline as the entry makes its enumerable path and all three dependencies appear in the reachability report.
+
+## Planned BEAM interoperability
+
+A BEAM-supervised worker will exchange framed Erlang External Term Format (ETF) requests and replies. The worker will decode typed data for native computation and preserve encoded BEAM PIDs and closures as opaque fields, including fields nested in a request. The originating BEAM will decode and use the returned values. [Erlang External Term Format](https://www.erlang.org/docs/28/apps/erts/erl_ext_dist.html)
+
+A scratch probe on Elixir 1.20.5 and OTP 28.5.0.8 encoded a live PID and a captured closure with `:erlang.term_to_binary/1`. An ExNative executable transformed a separate integer and returned the hex-encoded ETF verbatim over its CLI. The originating BEAM recovered equal values with `:erlang.binary_to_term/2`, invoked the returned closure, and sent its result to the returned PID. The framed ETF worker and support for embedded opaque fields remain planned.
+
+## Planned C interoperability
+
+The first public FFI slice will consume C declarations at build time and generate calls to linked C symbols. It will cover scalars, structs, arrays, borrowed buffers, and owned handles with explicit cleanup. The compiler will check target ABI layouts, pass arbitrary bytes as pointer plus length, and include libraries when reachable calls require them. The existing PCRE2 adapter already calls statically linked C code through handwritten bindings. Shared-library loading in a loader-enabled profile and callbacks are follow-up items. [LuaJIT FFI API](https://luajit.org/ext_ffi_api.html) · [Foreign-call policy](ExNative-SPEC.md#88-standard-library-and-foreign-call-policy)
 
 ## Outside the version-1 subset
 

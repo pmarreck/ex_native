@@ -41,4 +41,40 @@ defmodule ContractValues do
 
   @spec dispatch(term()) :: term()
   defp dispatch(module), do: module.read(:item)
+
+  def signed_main do
+    IO.puts(nonnegative(0))
+    IO.puts(positive(1))
+    IO.puts(negative(-9223372036854775809))
+    IO.puts(nonnegative(String.to_integer(List.first(System.argv(), "0"))))
+  rescue
+    FunctionClauseError -> IO.puts("negative argument")
+  end
+
+  @spec nonnegative(non_neg_integer()) :: non_neg_integer()
+  defp nonnegative(value) when value >= 0, do: value
+
+  @spec positive(pos_integer()) :: pos_integer()
+  defp positive(value), do: value
+
+  @spec negative(neg_integer()) :: neg_integer()
+  defp negative(value), do: value
+
+  @spec nested_signed({[non_neg_integer()]}) :: atom()
+  defp nested_signed(_value), do: :ok
+
+  @spec invalid_sign_result() :: non_neg_integer()
+  def invalid_sign_result, do: -1
+
+  def cached_sign_violation do
+    positive(1)
+    positive(0)
+  end
+
+  def nested_sign_violation, do: nested_signed({[1, -1]})
+
+  @spec branch_sign_violation() :: non_neg_integer()
+  def branch_sign_violation do
+    if System.argv() === [], do: 1, else: -1
+  end
 end

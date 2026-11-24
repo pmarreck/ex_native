@@ -109,6 +109,31 @@ def check_contracts(source, paths, scratch, env):
             assert error["related"][0]["span"]["line"] == spec_line, error
 
 
+def check_sign_contracts(source, paths, scratch, env):
+    for args, final in [((), b"0\n"), (("17",), b"17\n"), (("-1",), b"negative argument\n")]:
+        oracle = run("elixir", "-r", source, "-e", "ContractValues.signed_main()", "--", *args,
+                     cwd=scratch, env=env)
+        assert oracle == b"0\n1\n-9223372036854775809\n" + final, oracle
+        if paths:
+            assert run(paths["executable"], *args, cwd=scratch, env=env) == oracle
+    if not paths:
+        return
+
+    for entry, detail in [("cached_sign_violation", "pos_integer()"),
+                          ("nested_sign_violation", "{[non_neg_integer()]}"),
+                          ("invalid_sign_result", "non_neg_integer()"),
+                          ("branch_sign_violation", "non_neg_integer()")]:
+        result = subprocess.run(
+            ["exn", "check", source, "--native", "--entry", f"ContractValues.{entry}/0", "--diagnostics", "json"],
+            cwd=scratch, env=env, capture_output=True, timeout=30,
+        )
+        assert result.returncode == 1, (entry, result)
+        diagnostic = json.loads(result.stderr.splitlines()[-1])
+        assert diagnostic["code"] == "EXN-TYPE-CONTRACT" and detail in diagnostic["message"], diagnostic
+        assert diagnostic["path"][0] == f"ContractValues.{entry}/0", diagnostic
+        assert diagnostic["related"][0]["message"] == "declared @spec", diagnostic
+
+
 def check_equality(source, paths, scratch, env):
     prefix = b"true\nfalse\ntrue\ntrue\ntrue\ntrue\nfalse\n"
     middle = b"false\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\nleft\nright\nfalse\n"
@@ -176,6 +201,7 @@ if __name__ == "__main__":
         check_collections(fixtures / "collections.ex", values.get("collections"), scratch, env)
         check_sequence(fixtures / "sequence.ex", values.get("sequence"), scratch, env)
         check_contracts(fixtures / "contracts.ex", values.get("contracts"), scratch, env)
+        check_sign_contracts(fixtures / "contracts.ex", values.get("sign-contracts"), scratch, env)
         check_equality(fixtures / "equality.ex", values.get("equality"), scratch, env)
         check_structs(fixtures / "structs.ex", values.get("structs"), scratch, env)
     if values:

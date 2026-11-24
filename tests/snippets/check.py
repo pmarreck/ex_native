@@ -160,6 +160,9 @@ def check_additional(source, paths, root, env):
     for number in (0, 1, 21, 35):
         compare_entry("factorial", [str(number)], lines([math.factorial(number)]))
 
+    for base, exponent in [(0, 0), (0, 4), (2, 180), (-3, 17), (123, 69), (2**70 + 1, 7)]:
+        compare_entry("integer_power", [str(base), str(exponent)], lines([pow(base, exponent)]))
+
     fields = lines(["T" * 30, "A" * 30, "L" * 30, "2026", "C" * 30])
     for audio in ["a", "musique", "音楽" * 30]:
         compare_entry("id3", [audio], fields)
