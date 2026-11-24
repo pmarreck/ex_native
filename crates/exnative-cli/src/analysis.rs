@@ -422,6 +422,21 @@ fn regex_modifiers(modifiers: &[u8]) -> Option<Vec<RegexOption>> {
     Some(options)
 }
 
+fn regex_compile_option(option: &TypedExpr) -> Option<RegexOption> {
+    match &option.kind {
+        ExprKind::Atom(name) => RegexOption::from_atom(name),
+        ExprKind::Tuple(fields) => {
+            let [key, value] = fields.as_slice() else {
+                return None;
+            };
+            (matches!(&key.kind, ExprKind::Atom(key) if key == "newline")
+                && matches!(&value.kind, ExprKind::Atom(value) if value == "anycrlf"))
+            .then_some(RegexOption::NewlineAnyCrlf)
+        }
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 pub enum RegexCapture {
     #[default]
@@ -2374,8 +2389,8 @@ impl Analyzer<'_> {
                 let options = if let Some(value) = args.next() {
                     let options = match &value.kind {
                         ExprKind::Binary(modifiers) => regex_modifiers(modifiers),
-                        ExprKind::List { items, tail: None } if items.is_empty() => {
-                            Some(Vec::new())
+                        ExprKind::List { items, tail: None } => {
+                            items.iter().map(regex_compile_option).collect()
                         }
                         _ => None,
                     };
@@ -2383,7 +2398,7 @@ impl Analyzer<'_> {
                         self.reject(
                             "EXN-UNSUPPORTED",
                             format!(
-                                "{} requires literal supported modifiers in this milestone",
+                                "{} requires supported literal regex options",
                                 adapter.name()
                             ),
                             &value.span,

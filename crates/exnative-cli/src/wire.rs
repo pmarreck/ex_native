@@ -243,6 +243,22 @@ pub enum RegexOption {
 }
 
 impl RegexOption {
+    pub fn from_atom(name: &str) -> Option<Self> {
+        [
+            Self::Caseless,
+            Self::Dotall,
+            Self::Extended,
+            Self::Export,
+            Self::Firstline,
+            Self::Multiline,
+            Self::Ucp,
+            Self::Ungreedy,
+            Self::Unicode,
+        ]
+        .into_iter()
+        .find(|option| option.atom_name() == Some(name))
+    }
+
     pub fn atom_name(self) -> Option<&'static str> {
         Some(match self {
             Self::Caseless => "caseless",

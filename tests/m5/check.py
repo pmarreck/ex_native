@@ -280,7 +280,7 @@ def check_regex(source, paths, root, env):
     for args, matched in [((), b"true\n"), (("item",), b"false\n")]:
         oracle = run("elixir", "-r", source, "-e", "NativeRegexFixture.dynamic_compile()", "--", *args,
                      root=root, env=env)
-        assert oracle.stdout == b"source\ntrue\ntrue\n" + matched + b"false\n" + matched + b"false\n" + b"true\n" * 4
+        assert oracle.stdout == b"source\ntrue\ntrue\n" + matched + b"false\n" + matched + b"false\n" + b"true\n" * 5 + matched
         if paths:
             assert run(paths["regex-dynamic"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
 

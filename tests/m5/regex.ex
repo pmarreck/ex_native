@@ -139,6 +139,9 @@ defmodule NativeRegexFixture do
     IO.puts(Regex.match?(Regex.compile!(source, []), source))
     %Regex{opts: dotall} = Regex.compile!(".", "s")
     IO.puts(dotall === [:dotall, {:newline, :anycrlf}])
+    %Regex{opts: supplied} = with_options = Regex.compile!(source, [:caseless, {:newline, :anycrlf}, :caseless])
+    IO.puts(supplied === [:caseless, {:newline, :anycrlf}, :caseless])
+    IO.puts(Regex.match?(with_options, "WORD"))
   end
 
   def invalid_dynamic_compile do
@@ -149,7 +152,7 @@ defmodule NativeRegexFixture do
     {:ok, %Regex{source: "fixed"}} = Regex.compile("fixed")
     source = observe("compile input", List.first(System.argv(), "word"))
 
-    case Regex.compile(source, "i") do
+    case Regex.compile(source, [:caseless]) do
       {:ok, %Regex{source: saved, opts: [:caseless]} = regex} ->
         IO.puts(saved)
         IO.puts(Regex.match?(regex, "WORD"))
