@@ -142,9 +142,13 @@ def check_with(source, paths, root, env):
 
 def check_type_guards(source, paths, root, env):
     suffix = b"boolean\natom\nevaluated\ntrue\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\n"
-    for args, output in [((), b"29\n"), (("bytes",), b"5\n")]:
+    for args, output, narrowed in [
+        ((), b"29\n", b"5\n2\n3\n"),
+        (("bytes",), b"5\n", b"16\n65\n1\n"),
+        (("other",), b"5\n", b"other\nother\nother\n"),
+    ]:
         oracle = run("elixir", "-r", source, "-e", "NativeTypeGuards.main()", "--", *args, root=root, env=env)
-        assert oracle.stdout == output + suffix, (args, oracle.stdout)
+        assert oracle.stdout == output + suffix + narrowed, (args, oracle.stdout)
         if paths:
             assert run(paths["guards"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
     if paths:

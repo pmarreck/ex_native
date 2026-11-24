@@ -10,6 +10,18 @@ defmodule NativeTypeGuards do
     IO.puts(is_list([]))
     IO.puts(is_tuple({}))
     IO.puts(is_map(%{}))
+
+    input = List.first(System.argv(), :none)
+    sample =
+      case input do
+        :none -> <<5::3, 3::2>>
+        "bytes" -> "AB"
+        _ -> :other
+      end
+
+    IO.puts(bits(sample))
+    IO.puts(prefix(sample))
+    IO.puts(list_size(List.first(System.argv(), :none), System.argv()))
   end
 
   defp select(value) when is_integer(value), do: Integer.to_string(value, 16)
@@ -18,6 +30,26 @@ defmodule NativeTypeGuards do
 
   defp classify(value) when is_boolean(value), do: :boolean
   defp classify(value) when is_atom(value), do: :atom
+
+  defp bits(value) when is_bitstring(value), do: bit_size(value)
+  defp bits(_), do: :other
+
+  defp prefix(<<5::3, rest::bitstring>>), do: bit_size(rest)
+  defp prefix(<<first::8, _::binary>>), do: first
+  defp prefix(_), do: :other
+
+  defp list_size(input, argv) do
+    value = case input do
+      :none -> [1, 2, 3]
+      "bytes" -> argv
+      _ -> :other
+    end
+
+    case value do
+      list when is_list(list) -> length(list)
+      _ -> :other
+    end
+  end
 
   defp observed do
     IO.puts("evaluated")

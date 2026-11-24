@@ -1,7 +1,7 @@
 use super::{Analyzer, ExprKind, FunctionId, Type, TypedExpr, decode_hex};
 use crate::compare::Comparison;
 use crate::diagnostic::{Diagnostic, Span};
-use crate::shapes::Shape;
+use crate::shapes::{Shape, Shapes};
 use crate::type_predicate::TypePredicate;
 use crate::wire::{
     BitEncoding, BitOrder, BitSegment, Clause, Expr, Node, NumericBitSize, Pattern, PatternNode,
@@ -58,6 +58,12 @@ pub enum MatchCheck {
         member: usize,
         id: usize,
     },
+    Variants {
+        value: TypedExpr,
+        members: Vec<(usize, Type)>,
+        output: Type,
+        id: usize,
+    },
     TupleFields {
         value: TypedExpr,
         members: Vec<(usize, Vec<Type>)>,
@@ -74,7 +80,8 @@ impl MatchCheck {
             | Self::ListFields { value, .. }
             | Self::TupleFields { value, .. }
             | Self::BitDecode { value, .. }
-            | Self::Variant { value, .. } => (value, None),
+            | Self::Variant { value, .. }
+            | Self::Variants { value, .. } => (value, None),
             Self::MapField { value, key, .. } => (value, Some(key)),
             Self::BitExtent { value, width, .. } => (value, width.expression()),
         };
@@ -157,6 +164,7 @@ pub enum MatchStep {
     MapValue(usize),
     StructModule(String),
     Variant(usize),
+    Variants(usize),
     Bits {
         start: BitPosition,
         end: BitPosition,
@@ -259,7 +267,7 @@ impl Analyzer<'_> {
                     continue 'clauses;
                 }
             }
-            if !self.refine_guard(&clause.guards, &mut plan)? {
+            if !self.refine_guard(&clause.guards, &mut plan) {
                 continue;
             }
             let scope = plan.scope(outer);
@@ -347,7 +355,7 @@ impl Analyzer<'_> {
                 plan.exact(subject, literal, span);
             }
             PatternNode::Tuple { items } => {
-                let Some(fields) = self.tuple_items(subject, plan, span, items.len())? else {
+                let Some(fields) = self.tuple_items(subject, plan, span, items.len()) else {
                     return Ok(false);
                 };
                 for (item, field) in items.iter().zip(fields) {
@@ -397,7 +405,7 @@ impl Analyzer<'_> {
         plan: &mut PatternPlan,
         span: &Span,
         arity: usize,
-    ) -> Result<Option<Vec<Subject>>, Diagnostic> {
+    ) -> Option<Vec<Subject>> {
         let members: Vec<_> = self
             .shapes
             .alternatives(&subject.ty)
@@ -412,9 +420,9 @@ impl Analyzer<'_> {
             })
             .collect();
         let (steps, fields) = match members.as_slice() {
-            [] => return Ok(None),
+            [] => return None,
             [(_, fields)] => {
-                let narrowed = self.narrow_subject(subject, plan, span, |ty| matches!(self.shapes.get(ty), Some(Shape::Tuple(fields)) if fields.len() == arity))?
+                let narrowed = self.narrow_subject(subject, plan, span, |ty, shapes| matches!(shapes.get(ty), Some(Shape::Tuple(fields)) if fields.len() == arity))
                     .expect("one matching tuple representation");
                 (narrowed.steps, fields.clone())
             }
@@ -436,7 +444,7 @@ impl Analyzer<'_> {
                 (vec![MatchStep::TupleFields(id)], output)
             }
         };
-        Ok(Some(
+        Some(
             fields
                 .into_iter()
                 .enumerate()
@@ -450,53 +458,63 @@ impl Analyzer<'_> {
                     }
                 })
                 .collect(),
-        ))
+        )
     }
 
     fn narrow_subject(
-        &self,
+        &mut self,
         subject: &Subject,
         plan: &mut PatternPlan,
         span: &Span,
-        accepts: impl Fn(Type) -> bool,
-    ) -> Result<Option<Subject>, Diagnostic> {
-        if accepts(subject.ty) {
-            return Ok(Some(subject.clone()));
-        }
+        accepts: impl Fn(Type, &Shapes) -> bool,
+    ) -> Option<Subject> {
         let Some(Shape::Union(members)) = self.shapes.get(subject.ty) else {
-            return Ok(None);
+            return accepts(subject.ty, &self.shapes).then(|| subject.clone());
         };
-        let mut eligible = members
+        let eligible: Vec<_> = members
             .iter()
             .copied()
             .enumerate()
-            .filter(|(_, ty)| accepts(*ty));
-        let Some((member, ty)) = eligible.next() else {
-            return Ok(None);
-        };
-        if eligible.next().is_some() {
-            return Err(self.reject(
-                "EXN-PATTERN",
-                "this structural pattern matches multiple native shapes",
-                span,
-            ));
+            .filter(|(_, ty)| accepts(*ty, &self.shapes))
+            .collect();
+        if eligible.is_empty() {
+            return None;
+        }
+        if eligible.len() == members.len() {
+            return Some(subject.clone());
         }
         let id = plan.slot();
-        plan.checks.push(MatchCheck::Variant {
-            value: subject.expression("pattern-variant", span),
-            member,
-            id,
-        });
-        Ok(Some(Subject {
+        let value = subject.expression("pattern-variant", span);
+        let (ty, step) = match eligible.as_slice() {
+            [(member, ty)] => {
+                plan.checks.push(MatchCheck::Variant {
+                    value,
+                    member: *member,
+                    id,
+                });
+                (*ty, MatchStep::Variant(id))
+            }
+            _ => {
+                let output = self.shapes.union(eligible.iter().map(|(_, ty)| *ty));
+                plan.checks.push(MatchCheck::Variants {
+                    value,
+                    members: eligible,
+                    output,
+                    id,
+                });
+                (output, MatchStep::Variants(id))
+            }
+        };
+        Some(Subject {
             index: subject.index,
             ty,
-            steps: vec![MatchStep::Variant(id)],
-        }))
+            steps: vec![step],
+        })
     }
 
-    fn refine_guard(&self, guards: &[Expr], plan: &mut PatternPlan) -> Result<bool, Diagnostic> {
+    fn refine_guard(&mut self, guards: &[Expr], plan: &mut PatternPlan) -> bool {
         let [guard] = guards else {
-            return Ok(true);
+            return true;
         };
         let Node::Call {
             module: Some(module),
@@ -504,13 +522,13 @@ impl Analyzer<'_> {
             args,
         } = &guard.node
         else {
-            return Ok(true);
+            return true;
         };
         if !matches!(module.as_str(), "erlang" | "Kernel") {
-            return Ok(true);
+            return true;
         }
         let Some(predicate) = TypePredicate::from_call(name) else {
-            return Ok(true);
+            return true;
         };
         let [
             Expr {
@@ -519,28 +537,18 @@ impl Analyzer<'_> {
             },
         ] = args.as_slice()
         else {
-            return Ok(true);
+            return true;
         };
         let Some((subject, span)) = plan.bindings.get(version).cloned() else {
-            return Ok(true);
+            return true;
         };
-        let compatible = |ty| predicate.result_for(ty, &self.shapes) != Some(false);
-        let count = self
-            .shapes
-            .alternatives(&subject.ty)
-            .iter()
-            .copied()
-            .filter(|ty| compatible(*ty))
-            .count();
-        if count == 0 {
-            return Ok(false);
-        }
-        if count == 1
-            && let Some(narrowed) = self.narrow_subject(&subject, plan, &guard.span, compatible)?
-        {
-            plan.bindings.insert(*version, (narrowed, span));
-        }
-        Ok(true)
+        let Some(narrowed) = self.narrow_subject(&subject, plan, &guard.span, |ty, shapes| {
+            predicate.result_for(ty, shapes) != Some(false)
+        }) else {
+            return false;
+        };
+        plan.bindings.insert(*version, (narrowed, span));
+        true
     }
 
     fn pin(
@@ -687,7 +695,7 @@ impl Analyzer<'_> {
             [] => return Ok(false),
             [(_, ty, element)] => {
                 let narrowed = self
-                    .narrow_subject(subject, plan, span, |candidate| candidate == *ty)?
+                    .narrow_subject(subject, plan, span, |candidate, _| candidate == *ty)
                     .expect("one matching list representation");
                 plan.checks.push(MatchCheck::ListPrefix {
                     value: narrowed.expression("list-pattern-prefix", span),
@@ -767,19 +775,9 @@ impl Analyzer<'_> {
         outer: &[(u32, Type)],
         measure: bool,
     ) -> Result<Option<BitPosition>, Diagnostic> {
-        let subject = if self
-            .shapes
-            .alternatives(&subject.ty)
-            .iter()
-            .all(|ty| ty.is_bit_sequence())
-        {
-            subject.clone()
-        } else {
-            let Some(subject) = self.narrow_subject(subject, plan, span, Type::is_bit_sequence)?
-            else {
-                return Ok(None);
-            };
-            subject
+        let Some(subject) = self.narrow_subject(subject, plan, span, |ty, _| ty.is_bit_sequence())
+        else {
+            return Ok(None);
         };
         let check_each = measure
             || segments.iter().any(|segment| {

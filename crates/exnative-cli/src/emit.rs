@@ -1531,6 +1531,7 @@ fn match_value(subject: usize, steps: &[MatchStep], representation: Representati
             MatchStep::MapValue(id) => value = format!("(*_map_value{id})"),
             MatchStep::StructModule(module) => value = format!("{module:?}"),
             MatchStep::Variant(id) => value = format!("(*_variant{id})"),
+            MatchStep::Variants(id) => value = format!("_variants{id}"),
             MatchStep::Bits {
                 start,
                 end,

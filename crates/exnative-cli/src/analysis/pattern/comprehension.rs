@@ -284,7 +284,7 @@ impl Analyzer<'_> {
                 };
                 let mut plan = PatternPlan::default();
                 if !self.pattern(pattern, &subject, &mut plan, caller, scope)?
-                    || !self.refine_guard(guards, &mut plan)?
+                    || !self.refine_guard(guards, &mut plan)
                 {
                     return Ok((None, discard(source)));
                 }

@@ -208,6 +208,29 @@ pub(super) fn emit<'a>(
                         )
                         .unwrap();
                     }
+                    MatchCheck::Variants {
+                        value,
+                        members,
+                        output,
+                        id,
+                    } => {
+                        let Type::Shape(shape) = value.ty else {
+                            unreachable!("variant match requires a union");
+                        };
+                        let value = match_subject(value, line, mappings, representation);
+                        write!(rust, "let Some(_variants{id}) = {{ match &({value}) {{ ").unwrap();
+                        for (member, ty) in members {
+                            let owned = if needs_clone(*ty, representation) {
+                                "value.clone()"
+                            } else {
+                                "*value"
+                            };
+                            let narrowed = coerce(owned, *ty, *output, representation.shapes);
+                            write!(rust, "Shape{shape}::V{member}(value) => Some({narrowed}), ")
+                                .unwrap();
+                        }
+                        rust.push_str("_ => None, } }");
+                    }
                     MatchCheck::TupleFields {
                         value,
                         members,

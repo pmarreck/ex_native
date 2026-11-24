@@ -134,7 +134,7 @@ impl Analyzer<'_> {
         let mut clauses = Vec::new();
         let mut exhaustive = false;
         if self.pattern(pattern, &subject, &mut plan, context.caller, scope)?
-            && self.refine_guard(guards, &mut plan)?
+            && self.refine_guard(guards, &mut plan)
         {
             let scope = plan.scope(scope);
             let guards = self.collection_items(guards, context.caller, &scope)?;
