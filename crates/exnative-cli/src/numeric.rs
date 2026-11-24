@@ -4,12 +4,27 @@ use crate::int_digits::{ParseSmallError, integer_radix, parse_small};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-// Direct-call analysis already rejects cycles. Memoize exact i64 facts by
+// Tail cycles are separated from ordinary calls. Memoize exact i64 facts by
 // call context. A work bound makes conservative promotion the fallback for
 // unusually large acyclic call expansions.
 const MAX_VISITS: usize = 32_768;
 
 pub fn bigint_reason(program: &Program) -> Option<Vec<String>> {
+    if program
+        .reachability
+        .capabilities
+        .contains_key("integer-arithmetic")
+        && let Some(path) = ["tail-loop", "tail-become", "tail-dispatcher"]
+            .iter()
+            .find_map(|capability| program.reachability.capabilities.get(*capability))
+    {
+        return Some(
+            path.iter()
+                .cloned()
+                .chain(["arithmetic across a tail cycle".into(), "bigint".into()])
+                .collect(),
+        );
+    }
     if !program
         .reachability
         .capabilities
@@ -165,6 +180,12 @@ impl Proof<'_> {
                     .map(|arg| self.expression(arg, bindings))
                     .collect::<Result<Vec<_>, _>>()?;
                 self.call(id, facts)
+            }
+            ExprKind::TailCall { args, .. } => {
+                for arg in args {
+                    self.expression(arg, bindings)?;
+                }
+                Ok(None)
             }
             ExprKind::Case {
                 subjects, clauses, ..

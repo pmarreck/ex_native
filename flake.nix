@@ -193,6 +193,16 @@
         python3 -B ${./tests/m3/check.py} ${patternFixtures} ${applicationPaths "m3-case" patternApplications}
         touch "$out"
       '';
+      tailFixtures = ./tests/m4;
+      tailApplications = {
+        tail-cycles = applicationFor tailFixtures "cycles" "NativeTailCycles.main/0" bigintVendor;
+      };
+      m4Tail = pkgs.runCommand "exnative-m4-tail-check" {
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
+      } ''
+        python3 -B ${./tests/m4/check.py} ${tailFixtures} ${applicationPaths "m4-tail" tailApplications}
+        touch "$out"
+      '';
       bitFixtures = ./tests/m5;
       bitApplications = {
         bit-slices = applicationFor bitFixtures "bit-slices" "NativeBitstringSlices.main/0" null;
@@ -268,6 +278,6 @@
         host-check = hostCheck;
         release-check = releaseCheck;
       };
-      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m5FixedSegments m6Comprehensions; };
+      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions; };
     };
 }

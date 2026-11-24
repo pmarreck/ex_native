@@ -95,6 +95,10 @@ impl<'a> Contract<'a> {
         }
     }
 
+    pub fn recursive_result(&self, shapes: &mut Shapes) -> Option<Type> {
+        self.result.native_result(shapes)
+    }
+
     fn mismatch(
         &self,
         location: String,
@@ -124,6 +128,39 @@ fn unsupported(id: &FunctionId, span: &Span, description: &str) -> Diagnostic {
 }
 
 impl SpecType {
+    fn native_result(&self, shapes: &mut Shapes) -> Option<Type> {
+        Some(match self {
+            Self::Atom => Type::Atom,
+            Self::Binary => Type::Binary,
+            Self::Float => Type::Float,
+            Self::Integer => Type::Integer,
+            Self::Number => shapes.union([Type::Integer, Type::Float]),
+            Self::Tuple { fields } => {
+                let fields = fields
+                    .iter()
+                    .map(|field| field.native_result(shapes))
+                    .collect::<Option<Vec<_>>>()?;
+                shapes.tuple(fields)
+            }
+            Self::List { element } => {
+                let element = element.native_result(shapes)?;
+                shapes.list(Some(element))
+            }
+            Self::Union { members } => {
+                let members = members
+                    .iter()
+                    .map(|member| member.native_result(shapes))
+                    .collect::<Option<Vec<_>>>()?;
+                shapes.union(members)
+            }
+            Self::Any
+            | Self::AnyMap
+            | Self::EmptyMap
+            | Self::Map { .. }
+            | Self::Unsupported { .. } => return None,
+        })
+    }
+
     fn unsupported(&self) -> Option<&str> {
         match self {
             Self::Unsupported { description } => Some(description),

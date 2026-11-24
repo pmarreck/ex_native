@@ -1,0 +1,57 @@
+import json
+import os
+from pathlib import Path
+import resource
+import subprocess
+import sys
+import tempfile
+
+
+def restrict_stack():
+    _, hard = resource.getrlimit(resource.RLIMIT_STACK)
+    resource.setrlimit(resource.RLIMIT_STACK, (256 * 1024, hard))
+
+
+def run(*args, root, env, status=0, small_stack=False):
+    result = subprocess.run(args, cwd=root, env=env, capture_output=True, timeout=45,
+                            preexec_fn=restrict_stack if small_stack else None)
+    assert result.returncode == status, (args, result.returncode, result.stderr.decode(errors="replace"))
+    return result
+
+
+def check(source, paths, root, env):
+    for count in [0, 1, 101, 10_000_000]:
+        argument = str(count)
+        even, odd = ("true", "false") if count % 2 == 0 else ("false", "true")
+        expected = f"{count}\n{even}\n{odd}\n{len(argument) + count % 2}\n".encode()
+        oracle = run("elixir", "-r", source, "-e", "NativeTailCycles.main()", "--", argument, root=root, env=env)
+        assert oracle.stdout == expected, (count, oracle.stdout)
+        if paths:
+            native = run(paths["tail-cycles"]["executable"], argument, root=root, env=env, small_stack=True)
+            assert native.stdout == oracle.stdout, (count, native.stdout)
+    oracle = run("elixir", "-r", source, "-e", "IO.puts(NativeTailCycles.nontail())", root=root, env=env)
+    assert oracle.stdout == b"5\n"
+    if paths:
+        rejected = run("exn", "check", source, "--native", "--entry", "NativeTailCycles.nontail/0",
+                       "--diagnostics", "json", root=root, env=env, status=1)
+        diagnostic = json.loads(rejected.stderr.splitlines()[-1])
+        assert diagnostic["code"] == "EXN-RECURSION" and "requires a tail position" in diagnostic["message"]
+        assert diagnostic["span"]["file"] == str(source)
+        evidence = Path(paths["tail-cycles"]["evidence"])
+        report = json.loads((evidence / "reachability.json").read_text())
+        assert {"tail-loop", "tail-become", "tail-dispatcher"} <= report["capabilities"].keys()
+        assert report["dependencies"] == ["ibig"]
+        generated = (evidence / "main.rs").read_text()
+        assert generated.count("become exn_") == 2
+        assert "continue 'exn_self" in generated
+        assert generated.count("continue 'exn_dispatch") == 2
+
+
+if __name__ == "__main__":
+    fixtures = Path(sys.argv[1]).resolve()
+    paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
+    with tempfile.TemporaryDirectory(prefix="exnative-tail-") as scratch:
+        root = Path(scratch)
+        env = {"PATH": os.environ["PATH"], "HOME": str(root), "LANG": "C.UTF-8", "ERL_FLAGS": "+S 2:2"}
+        check(fixtures / "cycles.ex", paths, root, env)
+    print("Native tail loops, become transfers, and dispatchers passed")

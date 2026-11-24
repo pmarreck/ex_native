@@ -1,5 +1,6 @@
 mod bit_build;
 mod pattern;
+mod tail;
 
 use crate::compare::Comparison;
 use crate::contracts::Contract;
@@ -284,6 +285,7 @@ pub struct Program {
     pub functions: BTreeMap<FunctionId, LoweredFunction>,
     pub reachability: Reachability,
     pub shapes: Shapes,
+    pub dispatchers: Vec<Dispatcher>,
 }
 
 impl Program {
@@ -307,6 +309,7 @@ pub struct LoweredFunction {
     pub span: Span,
     pub params: Vec<(u32, Type)>,
     pub body: TypedExpr,
+    pub tail: FunctionTail,
 }
 
 pub struct TypedExpr {
@@ -321,6 +324,7 @@ impl TypedExpr {
         use std::slice::from_ref;
         let (left, right, default): (&[Self], &[Self], Option<&Self>) = match &self.kind {
             ExprKind::Call(_, items)
+            | ExprKind::TailCall { args: items, .. }
             | ExprKind::Block(items)
             | ExprKind::Tuple(items)
             | ExprKind::Case {
@@ -466,6 +470,11 @@ pub enum ExprKind {
     },
     Atom(String),
     Integer(i64),
+    TailCall {
+        target: FunctionId,
+        args: Vec<TypedExpr>,
+        mechanism: TailMechanism,
+    },
     LargeInteger(String),
     Float(u64),
     IntegerUnary(Unary, Box<TypedExpr>),
@@ -570,6 +579,25 @@ pub enum ExprKind {
     },
 }
 
+#[derive(Clone)]
+pub enum TailMechanism {
+    Loop(Vec<u32>),
+    Become,
+    Dispatch(usize),
+}
+
+#[derive(Clone, Copy)]
+pub enum FunctionTail {
+    Ordinary,
+    Loop,
+    Dispatch(usize),
+}
+
+pub struct Dispatcher {
+    pub members: Vec<FunctionId>,
+    pub result: Type,
+}
+
 pub enum ForDomain {
     List,
     Arguments,
@@ -614,6 +642,8 @@ pub fn analyze(definitions: &[Function], entry: FunctionId) -> Result<Program, D
     let mut analyzer = Analyzer {
         definitions: &functions,
         lowered: BTreeMap::new(),
+        active: BTreeMap::new(),
+        recursive: BTreeSet::new(),
         stack: Vec::new(),
         shapes: Shapes::default(),
         reachability: Reachability {
@@ -643,7 +673,9 @@ pub fn analyze(definitions: &[Function], entry: FunctionId) -> Result<Program, D
         functions: analyzer.lowered,
         reachability: analyzer.reachability,
         shapes: analyzer.shapes,
+        dispatchers: Vec::new(),
     };
+    tail::lower(&mut program, &analyzer.recursive)?;
     if let Some(path) = numeric::bigint_reason(&program) {
         program
             .reachability
@@ -657,6 +689,8 @@ pub fn analyze(definitions: &[Function], entry: FunctionId) -> Result<Program, D
 struct Analyzer<'a> {
     definitions: &'a BTreeMap<FunctionId, &'a Function>,
     lowered: BTreeMap<FunctionId, LoweredFunction>,
+    active: BTreeMap<FunctionId, Vec<Type>>,
+    recursive: BTreeSet<FunctionId>,
     stack: Vec<FunctionId>,
     reachability: Reachability,
     shapes: Shapes,
@@ -691,12 +725,26 @@ impl Analyzer<'_> {
                 call,
             ));
         }
-        if self.stack.contains(id) {
-            return Err(self.reject(
-                "EXN-RECURSION",
-                format!("native recursion through {id} requires tail-call lowering"),
-                call,
-            ));
+        if let Some(expected) = self.active.get(id) {
+            if expected != args {
+                return Err(self.reject(
+                    "EXN-TYPE",
+                    format!("recursive call to {id} requires the same native argument types"),
+                    call,
+                ));
+            }
+            let result = Contract::for_function(&self.definitions[id].specs, id)
+                .map_err(|diagnostic| self.with_path(diagnostic))?
+                .and_then(|contract| contract.recursive_result(&mut self.shapes))
+                .ok_or_else(|| {
+                    self.reject(
+                        "EXN-TYPE-UNRESOLVED",
+                        format!("recursive return value of {id} needs a concrete @spec"),
+                        call,
+                    )
+                })?;
+            self.recursive.insert(id.clone());
+            return Ok(result);
         }
         if self.stack.len() == 128 {
             return Err(self.reject(
@@ -718,6 +766,7 @@ impl Analyzer<'_> {
                 .check_arguments(id, args, call, &self.shapes)
                 .map_err(|diagnostic| self.with_path(diagnostic))?;
         }
+        self.active.insert(id.clone(), args.to_vec());
         let implementation = function.implementation.as_ref().ok_or_else(|| {
             self.reject(
                 "EXN-CLAUSES",
@@ -783,12 +832,14 @@ impl Analyzer<'_> {
                 .map_err(|diagnostic| self.with_path(diagnostic))?;
         }
         self.stack.pop();
+        self.active.remove(id);
         self.lowered.insert(
             id.clone(),
             LoweredFunction {
                 span: function.span.clone(),
                 params,
                 body,
+                tail: FunctionTail::Ordinary,
             },
         );
         Ok(ty)

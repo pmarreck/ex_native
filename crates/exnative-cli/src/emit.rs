@@ -2,10 +2,11 @@ mod bit_build;
 mod case;
 mod comprehension;
 mod equality;
+mod tail;
 
 use crate::analysis::{
-    Adapter, BitPosition, BooleanOp, ExprKind, ForDomain, FunctionId, MatchStep, Program,
-    Projection, RadixOp, Type, TypedExpr, puts_types,
+    Adapter, BitPosition, BooleanOp, ExprKind, ForDomain, FunctionId, FunctionTail, MatchStep,
+    Program, Projection, RadixOp, Type, TypedExpr, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -72,6 +73,13 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .collect();
     let indices = &indices;
     let mut rust = String::new();
+    if program
+        .reachability
+        .capabilities
+        .contains_key("tail-become")
+    {
+        rust.push_str("#![feature(explicit_tail_calls)]\n\n");
+    }
     let mut mappings = Vec::new();
     let argv = program
         .reachability
@@ -360,12 +368,24 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             }
         });
     }
+    tail::dispatchers(
+        program,
+        indices,
+        &mut rust,
+        &mut mappings,
+        representation,
+        runtime_errors,
+    );
     for (id, function) in &program.functions {
         let line = rust.lines().count() + 1;
+        let looping = matches!(function.tail, FunctionTail::Loop);
         let params = function
             .params
             .iter()
-            .map(|(version, ty)| format!("v{version}: {}", type_name(*ty, representation)))
+            .map(|(version, ty)| {
+                let mutable = if looping { "mut " } else { "" };
+                format!("{mutable}v{version}: {}", type_name(*ty, representation))
+            })
             .collect::<Vec<_>>()
             .join(", ");
         let index = indices[id];
@@ -376,16 +396,37 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             format!("std::io::Result<{body_type}>")
         };
         writeln!(rust, "fn exn_{index}({params}) -> {result} {{").unwrap();
-        write!(rust, "    Ok(").unwrap();
-        expression(
-            &function.body,
-            indices,
-            &mut rust,
-            line + 1,
-            &mut mappings,
-            representation,
-        );
-        rust.push_str(")\n}\n\n");
+        match function.tail {
+            FunctionTail::Dispatch(dispatch) => {
+                let args = function
+                    .params
+                    .iter()
+                    .map(|(version, _)| format!("v{version}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                writeln!(
+                    rust,
+                    "    exn_dispatch_{dispatch}(ExnDispatch{dispatch}::F{index}({args}))\n}}\n"
+                )
+                .unwrap();
+            }
+            FunctionTail::Ordinary | FunctionTail::Loop => {
+                rust.push_str(if looping {
+                    "    'exn_self: loop { return Ok("
+                } else {
+                    "    Ok("
+                });
+                expression(
+                    &function.body,
+                    indices,
+                    &mut rust,
+                    line + 1,
+                    &mut mappings,
+                    representation,
+                );
+                rust.push_str(if looping { "); }\n}\n\n" } else { ")\n}\n\n" });
+            }
+        }
         mappings.push(Mapping {
             generated_line: line,
             node: &function.body.id,
@@ -1377,6 +1418,22 @@ fn expression<'a>(
                 rust.push_str(", ");
             }
             rust.push_str(")?");
+        }
+        ExprKind::TailCall {
+            target,
+            args,
+            mechanism,
+        } => {
+            tail::transfer(
+                target,
+                args,
+                mechanism,
+                indices,
+                rust,
+                line,
+                mappings,
+                representation,
+            );
         }
         ExprKind::Puts(value) => {
             if let (Type::Shape(id), Some(Shape::Union(members))) =

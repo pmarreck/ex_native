@@ -10,7 +10,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## M4
 
-- [ ] Lower synchronous native tail calls and verify direct and mutual recursion on a bounded stack.
+- [ ] Infer recursive return representations and qualify retained state and indirect tail transfers.
 
 ## M5
 
