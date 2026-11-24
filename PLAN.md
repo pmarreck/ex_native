@@ -10,7 +10,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## M4
 
-- [ ] Infer recursive return representations and qualify retained state and indirect tail transfers.
+- [ ] Extend recursive return inference and qualify retained state and indirect tail transfers.
 
 ## M5
 

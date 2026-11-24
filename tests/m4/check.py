@@ -31,6 +31,8 @@ def check(source, paths, root, env):
             assert native.stdout == oracle.stdout, (count, native.stdout)
     oracle = run("elixir", "-r", source, "-e", "IO.puts(NativeTailCycles.nontail())", root=root, env=env)
     assert oracle.stdout == b"5\n"
+    inferred = run("elixir", "-r", source, "-e", "NativeTailCycles.inferred_conditionals()", root=root, env=env)
+    assert inferred.stdout == b"if\ncond\nwith\n"
     if paths:
         rejected = run("exn", "check", source, "--native", "--entry", "NativeTailCycles.nontail/0",
                        "--diagnostics", "json", root=root, env=env, status=1)
@@ -39,12 +41,16 @@ def check(source, paths, root, env):
         assert diagnostic["span"]["file"] == str(source)
         evidence = Path(paths["tail-cycles"]["evidence"])
         report = json.loads((evidence / "reachability.json").read_text())
-        assert {"tail-loop", "tail-become", "tail-dispatcher"} <= report["capabilities"].keys()
+        assert {"tail-loop", "tail-become", "tail-dispatcher", "tail-return-inferred"} <= report["capabilities"].keys()
         assert report["dependencies"] == ["ibig"]
         generated = (evidence / "main.rs").read_text()
         assert generated.count("become exn_") == 2
         assert "continue 'exn_self" in generated
         assert generated.count("continue 'exn_dispatch") == 2
+        native = run(paths["tail-inferred"]["executable"], root=root, env=env, small_stack=True)
+        assert native.stdout == inferred.stdout
+        inferred_report = json.loads((Path(paths["tail-inferred"]["evidence"]) / "reachability.json").read_text())
+        assert {"tail-loop", "tail-return-inferred"} <= inferred_report["capabilities"].keys()
 
 
 if __name__ == "__main__":

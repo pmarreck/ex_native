@@ -686,10 +686,15 @@ pub fn analyze(definitions: &[Function], entry: FunctionId) -> Result<Program, D
     Ok(program)
 }
 
+struct ActiveFunction {
+    arguments: Vec<Type>,
+    results: Vec<Type>,
+}
+
 struct Analyzer<'a> {
     definitions: &'a BTreeMap<FunctionId, &'a Function>,
     lowered: BTreeMap<FunctionId, LoweredFunction>,
-    active: BTreeMap<FunctionId, Vec<Type>>,
+    active: BTreeMap<FunctionId, ActiveFunction>,
     recursive: BTreeSet<FunctionId>,
     stack: Vec<FunctionId>,
     reachability: Reachability,
@@ -725,17 +730,35 @@ impl Analyzer<'_> {
                 call,
             ));
         }
-        if let Some(expected) = self.active.get(id) {
-            if expected != args {
+        if let Some(active) = self.active.get(id) {
+            if active.arguments != args {
                 return Err(self.reject(
                     "EXN-TYPE",
                     format!("recursive call to {id} requires the same native argument types"),
                     call,
                 ));
             }
-            let result = Contract::for_function(&self.definitions[id].specs, id)
+            let mut inferred = active.results.clone();
+            let declared = Contract::for_function(&self.definitions[id].specs, id)
                 .map_err(|diagnostic| self.with_path(diagnostic))?
-                .and_then(|contract| contract.recursive_result(&mut self.shapes))
+                .and_then(|contract| contract.recursive_result(&mut self.shapes));
+            if declared.is_none() {
+                let definitions = self.definitions;
+                let hint = match definitions[id].implementation.as_ref() {
+                    Some(Implementation::Direct { params, body }) => {
+                        let scope: Vec<_> =
+                            params.iter().copied().zip(args.iter().copied()).collect();
+                        self.return_hint(body, &scope)
+                    }
+                    Some(Implementation::Clauses { clauses }) => {
+                        self.join_return_hints(clauses.iter().map(|clause| &clause.body), &[])
+                    }
+                    None => None,
+                };
+                inferred.extend(hint);
+            }
+            let result = declared
+                .or_else(|| (!inferred.is_empty()).then(|| self.shapes.union(inferred)))
                 .ok_or_else(|| {
                     self.reject(
                         "EXN-TYPE-UNRESOLVED",
@@ -744,6 +767,9 @@ impl Analyzer<'_> {
                     )
                 })?;
             self.recursive.insert(id.clone());
+            if declared.is_none() {
+                self.record_capability("tail-return-inferred", "recursive return type");
+            }
             return Ok(result);
         }
         if self.stack.len() == 128 {
@@ -766,7 +792,13 @@ impl Analyzer<'_> {
                 .check_arguments(id, args, call, &self.shapes)
                 .map_err(|diagnostic| self.with_path(diagnostic))?;
         }
-        self.active.insert(id.clone(), args.to_vec());
+        self.active.insert(
+            id.clone(),
+            ActiveFunction {
+                arguments: args.to_vec(),
+                results: Vec::new(),
+            },
+        );
         let implementation = function.implementation.as_ref().ok_or_else(|| {
             self.reject(
                 "EXN-CLAUSES",
@@ -843,6 +875,53 @@ impl Analyzer<'_> {
             },
         );
         Ok(ty)
+    }
+
+    fn seed_return(&mut self, id: &FunctionId, hint: Type) {
+        if let Some(active) = self.active.get_mut(id) {
+            active.results.push(hint);
+        }
+    }
+
+    fn return_hint(&mut self, expr: &Expr, scope: &[(u32, Type)]) -> Option<Type> {
+        match &expr.node {
+            Node::Atom { .. } => Some(Type::Atom),
+            Node::Integer { .. } => Some(Type::Integer),
+            Node::Float { .. } => Some(Type::Float),
+            Node::Binary { .. } => Some(Type::Binary),
+            Node::Bitstring { .. } => Some(Type::Bitstring),
+            Node::Variable { version } => scope
+                .iter()
+                .find_map(|(binding, ty)| (*binding == *version).then_some(*ty)),
+            Node::Block { items } => items
+                .last()
+                .and_then(|result| self.return_hint(result, scope)),
+            Node::Case { clauses, .. } => {
+                self.join_return_hints(clauses.iter().map(|clause| &clause.body), scope)
+            }
+            Node::Cond { entries } => {
+                self.join_return_hints(entries.iter().map(|(_, body)| body), scope)
+            }
+            Node::With {
+                success, otherwise, ..
+            } => {
+                let expressions = std::iter::once(success.as_ref())
+                    .chain(otherwise.iter().flatten().map(|clause| &clause.body));
+                self.join_return_hints(expressions, scope)
+            }
+            _ => None,
+        }
+    }
+
+    fn join_return_hints<'a>(
+        &mut self,
+        expressions: impl Iterator<Item = &'a Expr>,
+        scope: &[(u32, Type)],
+    ) -> Option<Type> {
+        let hints: Vec<_> = expressions
+            .filter_map(|expr| self.return_hint(expr, scope))
+            .collect();
+        (!hints.is_empty()).then(|| self.shapes.union(hints))
     }
 
     fn expression(

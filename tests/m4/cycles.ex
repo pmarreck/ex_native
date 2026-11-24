@@ -8,15 +8,12 @@ defmodule NativeTailCycles do
     IO.puts(first(count, input))
   end
 
-  @spec sum_steps(integer(), integer()) :: integer()
   defp sum_steps(0, total), do: total
   defp sum_steps(count, total), do: sum_steps(count - 1, total + 1)
 
-  @spec even(integer()) :: atom()
   defp even(0), do: true
   defp even(count), do: odd(count - 1)
 
-  @spec odd(integer()) :: atom()
   defp odd(0), do: false
   defp odd(count), do: even(count - 1)
 
@@ -27,6 +24,28 @@ defmodule NativeTailCycles do
   @spec second(integer(), binary(), atom()) :: integer()
   defp second(0, data, :active), do: byte_size(data) + 1
   defp second(count, data, :active), do: first(count - 1, data)
+
+  def inferred_conditionals do
+    IO.puts(if_loop(200))
+    IO.puts(cond_loop(200))
+    IO.puts(with_loop(200))
+  end
+
+  defp if_loop(count) do
+    if count === 0, do: "if", else: if_loop(count - 1)
+  end
+
+  defp cond_loop(count) do
+    cond do
+      count > 0 -> cond_loop(count - 1)
+      true -> "cond"
+    end
+  end
+
+  defp with_loop(0), do: "with"
+  defp with_loop(count) do
+    with :ok <- :ok, do: with_loop(count - 1)
+  end
 
   def nontail, do: retained(5)
 

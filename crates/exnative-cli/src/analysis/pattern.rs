@@ -243,6 +243,9 @@ impl Analyzer<'_> {
             let scope = plan.scope(outer);
             let guards = self.collection_items(&clause.guards, caller, &scope)?;
             let body = self.expression(&clause.body, caller, &scope)?;
+            if let MatchFailure::Function(id) = &failure {
+                self.seed_return(id, body.ty);
+            }
             exhaustive = plan.checks.is_empty() && guards.is_empty();
             lowered.push(plan.clause(guards, body));
             if exhaustive {

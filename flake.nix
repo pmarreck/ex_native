@@ -196,6 +196,7 @@
       tailFixtures = ./tests/m4;
       tailApplications = {
         tail-cycles = applicationFor tailFixtures "cycles" "NativeTailCycles.main/0" bigintVendor;
+        tail-inferred = applicationFor tailFixtures "cycles" "NativeTailCycles.inferred_conditionals/0" bigintVendor;
       };
       m4Tail = pkgs.runCommand "exnative-m4-tail-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
