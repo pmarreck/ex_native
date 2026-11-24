@@ -172,6 +172,8 @@
       patternFixtures = ./tests/m3;
       patternApplications = {
         case = applicationFor patternFixtures "case" "NativeCase.main/0" null;
+        conditionals = applicationFor patternFixtures "conditionals" "NativeConditionals.main/0" null;
+        cond-error = applicationFor patternFixtures "conditionals" "NativeConditionals.missing/0" null;
         functions = applicationFor patternFixtures "functions" "NativeFunctionClauses.main/0" null;
         function-missing = applicationFor patternFixtures "functions" "NativeFunctionClauses.missing/0" null;
         guards = applicationFor patternFixtures "guards" "NativeTypeGuards.main/0" null;

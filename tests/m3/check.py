@@ -153,6 +153,24 @@ def check_type_guards(source, paths, root, env):
         assert report["dependencies"] == []
 
 
+def check_conditionals(source, paths, root, env):
+    suffix = b"unless branch\nright evaluated\nright\nleft\nfalse\nzero\nhigh\ntruthy number\n"
+    for args, selected in [((), b"falsy\n"), (("",), b"truthy\n"), (("word",), b"truthy\n")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeConditionals.main()", "--", *args, root=root, env=env)
+        assert oracle.stdout == selected + suffix, (args, oracle.stdout)
+        if paths:
+            assert run(paths["conditionals"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
+    oracle = run("elixir", "-r", source, "-e", "NativeConditionals.missing()", root=root, env=env, status=1)
+    assert oracle.stdout == b"before\n" and b"(CondClauseError)" in oracle.stderr
+    if paths:
+        native = run(paths["cond-error"]["executable"], root=root, env=env, status=1)
+        assert native.stdout == oracle.stdout and b"(CondClauseError)" in native.stderr
+        for name in ("conditionals", "cond-error"):
+            report = json.loads((Path(paths[name]["evidence"]) / "reachability.json").read_text())
+            assert "cond" in report["capabilities"]
+            assert report["dependencies"] == []
+
+
 if __name__ == "__main__":
     fixtures = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -165,4 +183,5 @@ if __name__ == "__main__":
         check_map_patterns(fixtures / "maps.ex", paths, root, env)
         check_with(fixtures / "with.ex", paths, root, env)
         check_type_guards(fixtures / "guards.ex", paths, root, env)
-    print("Ordered matches, with, and type guards passed")
+        check_conditionals(fixtures / "conditionals.ex", paths, root, env)
+    print("Ordered matches, with, guards, and conditionals passed")

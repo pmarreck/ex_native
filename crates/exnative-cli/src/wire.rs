@@ -125,6 +125,9 @@ pub enum Node {
         subject: Box<Expr>,
         clauses: Vec<Clause>,
     },
+    Cond {
+        entries: Vec<(Expr, Expr)>,
+    },
     With {
         steps: Vec<WithStep>,
         success: Box<Expr>,

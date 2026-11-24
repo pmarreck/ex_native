@@ -208,6 +208,8 @@ impl Proof<'_> {
                 Ok(None)
             }
             ExprKind::Map(_)
+            | ExprKind::Cond(_)
+            | ExprKind::ShortBoolean(_, _, _)
             | ExprKind::BitLengthCheck { .. }
             | ExprKind::BitLiteralCheck { .. }
             | ExprKind::FloatUnary(_, _)

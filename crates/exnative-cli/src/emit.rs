@@ -2,8 +2,8 @@ mod case;
 mod equality;
 
 use crate::analysis::{
-    Adapter, ExprKind, FunctionId, MatchStep, Program, Projection, RadixOp, Type, TypedExpr,
-    puts_types,
+    Adapter, BooleanOp, ExprKind, FunctionId, MatchStep, Program, Projection, RadixOp, Type,
+    TypedExpr, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -105,9 +105,15 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .reachability
         .capabilities
         .contains_key("float-arithmetic");
-    let pattern_runtime = ["ordered-case", "function-clauses", "with"]
-        .iter()
-        .any(|capability| program.reachability.capabilities.contains_key(*capability));
+    let pattern_runtime = [
+        "ordered-case",
+        "function-clauses",
+        "with",
+        "cond",
+        "boolean-short-circuit",
+    ]
+    .iter()
+    .any(|capability| program.reachability.capabilities.contains_key(*capability));
     let output_types = puts_types(program);
     let runtime_errors = representation.integer_runtime
         || float_runtime
@@ -531,6 +537,22 @@ fn type_test(predicate: TypePredicate, ty: Type, shapes: &Shapes) -> String {
     )
 }
 
+fn truth_test(ty: Type, shapes: &Shapes) -> String {
+    match (ty, shapes.get(ty)) {
+        (Type::Atom, _) => "!matches!(_condition, \"false\" | \"nil\")".into(),
+        (Type::Shape(id), Some(Shape::Union(members))) => {
+            let mut test = String::from("match _condition { ");
+            for (index, ty) in members.iter().enumerate() {
+                let arm = truth_test(*ty, shapes);
+                write!(test, "Shape{id}::V{index}(_condition) => {arm}, ").unwrap();
+            }
+            test.push('}');
+            test
+        }
+        _ => "true".into(),
+    }
+}
+
 fn has_mixed_numeric_comparison(program: &Program) -> bool {
     let mut found = false;
     for function in program.functions.values() {
@@ -839,6 +861,56 @@ fn expression<'a>(
             expression(value, indices, rust, line, mappings, representation);
             let test = type_test(*predicate, value.ty, representation.shapes);
             write!(rust, "; if {test} {{ \"true\" }} else {{ \"false\" }} }}").unwrap();
+        }
+        ExprKind::ShortBoolean(operation, left, right) => {
+            let (short, evaluate) = match operation {
+                BooleanOp::And => ("false", "true"),
+                BooleanOp::Or => ("true", "false"),
+            };
+            rust.push_str("match ");
+            expression(left, indices, rust, line, mappings, representation);
+            let short_result = coerce(
+                &format!("{short:?}"),
+                Type::Atom,
+                expr.ty,
+                representation.shapes,
+            );
+            write!(
+                rust,
+                " {{ {short:?} => {short_result}, {evaluate:?} => {{ let _right: {} = ",
+                type_name(right.ty, representation)
+            )
+            .unwrap();
+            expression(right, indices, rust, line, mappings, representation);
+            let result = coerce("_right", right.ty, expr.ty, representation.shapes);
+            write!(
+                rust,
+                "; {result} }}, _ => return Err(RuntimeError::InvalidBoolean) }}"
+            )
+            .unwrap();
+        }
+        ExprKind::Cond(clauses) => {
+            rust.push_str("'exn_cond: { ");
+            for (condition, body) in clauses {
+                write!(
+                    rust,
+                    "let _condition: {} = ",
+                    type_name(condition.ty, representation)
+                )
+                .unwrap();
+                expression(condition, indices, rust, line, mappings, representation);
+                let test = truth_test(condition.ty, representation.shapes);
+                write!(
+                    rust,
+                    "; if {test} {{ let _body: {} = ",
+                    type_name(body.ty, representation)
+                )
+                .unwrap();
+                expression(body, indices, rust, line, mappings, representation);
+                let result = coerce("_body", body.ty, expr.ty, representation.shapes);
+                write!(rust, "; break 'exn_cond {result}; }} ").unwrap();
+            }
+            rust.push_str("return Err(RuntimeError::CondClause); }");
         }
         ExprKind::Map(entries) => {
             let name = type_name(expr.ty, representation);

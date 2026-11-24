@@ -74,6 +74,7 @@ pub enum Adapter {
     FormatIntegerRadix,
     Compare(Comparison),
     TypePredicate(TypePredicate),
+    ShortBoolean(BooleanOp),
     MapGet,
     MapGetDefault,
     MapHasKey,
@@ -101,6 +102,12 @@ pub enum RadixOp {
     Format,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum BooleanOp {
+    And,
+    Or,
+}
+
 impl FloatOp {
     pub fn symbol(self) -> char {
         match self {
@@ -118,6 +125,8 @@ impl Adapter {
             ("IO", "puts", 1) => Some(Self::Puts),
             ("System", "argv", 0) => Some(Self::Argv),
             ("Enum", "join", 2) => Some(Self::Join),
+            ("erlang", "andalso", 2) => Some(Self::ShortBoolean(BooleanOp::And)),
+            ("erlang", "orelse", 2) => Some(Self::ShortBoolean(BooleanOp::Or)),
             ("String", "to_integer", 1) | ("erlang", "binary_to_integer", 1) => {
                 Some(Self::ParseInteger)
             }
@@ -219,6 +228,8 @@ impl Adapter {
             Self::FloatBinary(FloatOp::Divide) => "Kernel.//2",
             Self::Compare(operation) => operation.name(),
             Self::TypePredicate(predicate) => predicate.name(),
+            Self::ShortBoolean(BooleanOp::And) => "erlang.andalso/2",
+            Self::ShortBoolean(BooleanOp::Or) => "erlang.orelse/2",
             Self::MapGet => "Map.get/2",
             Self::MapGetDefault => "Map.get/3",
             Self::MapHasKey => "Map.has_key?/2",
@@ -244,6 +255,7 @@ impl Adapter {
             Self::FormatInteger | Self::FormatIntegerRadix => "integer-formatting",
             Self::Compare(_) => "comparison",
             Self::TypePredicate(_) => "type-predicates",
+            Self::ShortBoolean(_) => "boolean-short-circuit",
             Self::MapGet | Self::MapGetDefault | Self::MapHasKey | Self::MapSize => "typed-map",
             Self::ListLength | Self::ListFirst | Self::ListFirstDefault => "typed-list",
             Self::TupleSize | Self::TupleElement => "typed-tuple",
@@ -318,6 +330,7 @@ impl TypedExpr {
             ExprKind::IntegerBinary(_, left, right)
             | ExprKind::FloatBinary(_, left, right)
             | ExprKind::Compare(_, left, right)
+            | ExprKind::ShortBoolean(_, left, right)
             | ExprKind::MapHasKey {
                 map: left,
                 key: right,
@@ -341,10 +354,11 @@ impl TypedExpr {
             | ExprKind::CaseValue { .. }
             | ExprKind::Argv
             | ExprKind::Map(_)
+            | ExprKind::Cond(_)
             | ExprKind::Struct(_) => (&[], &[], None),
         };
         let entries = match &self.kind {
-            ExprKind::Map(entries) => entries.as_slice(),
+            ExprKind::Map(entries) | ExprKind::Cond(entries) => entries.as_slice(),
             _ => &[],
         };
         let fields = match &self.kind {
@@ -406,6 +420,8 @@ pub enum ExprKind {
     },
     Compare(Comparison, Box<TypedExpr>, Box<TypedExpr>),
     TypePredicate(TypePredicate, Box<TypedExpr>),
+    ShortBoolean(BooleanOp, Box<TypedExpr>, Box<TypedExpr>),
+    Cond(Vec<(TypedExpr, TypedExpr)>),
     Map(Vec<(TypedExpr, TypedExpr)>),
     MapGet {
         map: Box<TypedExpr>,
@@ -713,6 +729,21 @@ impl Analyzer<'_> {
                 (ty, ExprKind::Block(items))
             }
             Node::Case { subject, clauses } => self.case(subject, clauses, caller, params)?,
+            Node::Cond { entries } => {
+                let mut clauses = Vec::with_capacity(entries.len());
+                for (condition, body) in entries {
+                    clauses.push((
+                        self.expression(condition, caller, params)?,
+                        self.expression(body, caller, params)?,
+                    ));
+                }
+                if clauses.is_empty() {
+                    return Err(self.reject("EXN-INTERNAL", "missing cond clauses", &expr.span));
+                }
+                let ty = self.shapes.union(clauses.iter().map(|(_, body)| body.ty));
+                self.record_capability("cond", "cond");
+                (ty, ExprKind::Cond(clauses))
+            }
             Node::With {
                 steps,
                 success,
@@ -1107,6 +1138,22 @@ impl Analyzer<'_> {
                 (
                     Type::Atom,
                     ExprKind::TypePredicate(predicate, Box::new(value)),
+                )
+            }
+            Adapter::ShortBoolean(operation) => {
+                let left = args.next().expect("resolved boolean arity");
+                let right = args.next().expect("resolved boolean arity");
+                if left.ty != Type::Atom {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "expected a boolean left operand",
+                        &left.span,
+                    ));
+                }
+                let ty = self.shapes.union([Type::Atom, right.ty]);
+                (
+                    ty,
+                    ExprKind::ShortBoolean(operation, Box::new(left), Box::new(right)),
                 )
             }
             Adapter::MapGet | Adapter::MapGetDefault | Adapter::MapHasKey => {

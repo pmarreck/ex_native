@@ -147,6 +147,17 @@ defmodule ExNative.Frontend.Exchange do
     }
   end
 
+  defp node({:cond, _, [[do: clauses]]}, id, file, origin) do
+    entries = Enum.with_index(clauses, fn {:->, meta, [[condition], body]}, index ->
+      origin = span(file, meta, origin)
+      [
+        expression(condition, "#{id}.clause.#{index}.condition", file, origin),
+        expression(body, "#{id}.clause.#{index}.body", file, origin)
+      ]
+    end)
+    %{kind: "cond", entries: entries}
+  end
+
   defp node({:with, _, args}, id, file, origin) do
     {options, steps} = List.pop_at(args, -1)
     otherwise = case Keyword.fetch(options, :else) do
