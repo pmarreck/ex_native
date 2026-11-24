@@ -1636,51 +1636,20 @@ impl Analyzer<'_> {
                     .as_deref()
                     .map(|value| self.expression(value, caller, params).map(Box::new))
                     .transpose()?;
-                let tail_element = if let Some(tail) = &tail {
-                    match self.shapes.get(tail.ty) {
-                        Some(Shape::List(element)) => *element,
-                        _ if self
-                            .shapes
-                            .alternatives(&tail.ty)
-                            .iter()
-                            .any(|member| self.shapes.list_element(*member).is_some()) =>
-                        {
-                            return Err(self.reject(
-                                "EXN-UNSUPPORTED",
-                                "list construction requires a single persistent tail layout",
-                                &tail.span,
-                            ));
-                        }
-                        _ => {
+                let mut elements: Vec<_> = items.iter().map(|item| item.ty).collect();
+                if let Some(tail) = &tail {
+                    for &member in self.shapes.alternatives(&tail.ty) {
+                        let Some(element) = self.shapes.list_element(member) else {
                             return Err(self.reject(
                                 "EXN-UNSUPPORTED",
                                 "improper list has no native lowering in this milestone",
                                 &expr.span,
                             ));
-                        }
-                    }
-                } else {
-                    None
-                };
-                if let Some(element) = tail_element {
-                    let allowed = self.shapes.alternatives(&element);
-                    if items.iter().any(|item| {
-                        !self
-                            .shapes
-                            .alternatives(&item.ty)
-                            .iter()
-                            .all(|ty| allowed.contains(ty))
-                    }) {
-                        return Err(self.reject(
-                            "EXN-UNSUPPORTED",
-                            "list prefix would change the native layout of the existing tail",
-                            &expr.span,
-                        ));
+                        };
+                        elements.extend(element);
                     }
                 }
-                let element = tail_element.or_else(|| {
-                    (!items.is_empty()).then(|| self.shapes.union(items.iter().map(|item| item.ty)))
-                });
+                let element = (!elements.is_empty()).then(|| self.shapes.union(elements));
                 self.record_capability("typed-list", "list literal");
                 (self.shapes.list(element), ExprKind::List { items, tail })
             }

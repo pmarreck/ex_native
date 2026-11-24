@@ -13,6 +13,16 @@ defmodule NativeListPatterns do
     previous = "old"
     updated = [previous = "new" | observed_tail([previous])]
     IO.puts(updated === ["new", "old"] and previous === "new")
+
+    [:prefix | argument_tail] = [:prefix | System.argv()]
+    IO.puts(argument_tail === System.argv())
+
+    widened = [observed("prefix") | observed_tail([1, 2])]
+    IO.puts(widened === ["prefix", 1, 2])
+
+    selected = if List.first(System.argv()) === "a", do: [1, 2], else: ["typed"]
+    [:prefix | selected_tail] = [:prefix | selected]
+    IO.puts(selected_tail === selected)
   end
 
   def access do

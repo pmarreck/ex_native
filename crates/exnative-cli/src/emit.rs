@@ -753,6 +753,29 @@ fn list_element(ty: Type, shapes: &Shapes) -> Option<Type> {
     shapes.list_element(ty).expect("analysis requires a list")
 }
 
+fn list_prepend(value: &str, source: Type, target: Type, shapes: &Shapes) -> String {
+    if source == target {
+        return format!("{value}.prepend(items.into_iter())");
+    }
+    if let (Type::Shape(id), Some(Shape::Union(members))) = (source, shapes.get(source)) {
+        let mut prepend = format!("match {value} {{ ");
+        for (index, member) in members.iter().enumerate() {
+            let branch = list_prepend("_member", *member, target, shapes);
+            write!(prepend, "Shape{id}::V{index}(_member) => {branch}, ").unwrap();
+        }
+        prepend.push('}');
+        return prepend;
+    }
+    let Some(element) = list_element(source, shapes) else {
+        return "List::from_array(items)".into();
+    };
+    let layout = list_element(target, shapes).expect("result includes the tail's element types");
+    let item = coerce("item", element, layout, shapes);
+    format!(
+        "{{ let _values = items.into_iter().chain({value}.iter().cloned().map(|item| {item})).collect::<Vec<_>>(); List::from_values(_values.into_iter()) }}"
+    )
+}
+
 fn list_access(
     value: &str,
     source: Type,
@@ -1740,19 +1763,15 @@ fn expression<'a>(
                 }
             }
             rust.push_str("]; ");
-            if let Some(tail) = tail {
+            let construction = if let Some(tail) = tail {
                 rust.push_str("let _tail = ");
                 expression(tail, indices, rust, line, mappings, representation);
                 rust.push_str("; ");
-            }
-            if tail
-                .as_deref()
-                .is_some_and(|tail| list_element(tail.ty, shapes).is_some())
-            {
-                rust.push_str("_tail.prepend(items.into_iter()) }");
+                list_prepend("_tail", tail.ty, expr.ty, shapes)
             } else {
-                write!(rust, "let list: {name} = List::from_array(items); list }}").unwrap();
-            }
+                "List::from_array(items)".into()
+            };
+            write!(rust, "let list: {name} = {construction}; list }}").unwrap();
         }
         ExprKind::Project { value, projection } => {
             write!(

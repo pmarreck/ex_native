@@ -113,7 +113,7 @@ def check_list_patterns(source, paths, root, env):
         (("single",), b"single\n\n"),
     ]:
         oracle = run("elixir", "-r", source, "-e", "NativeListPatterns.main()", "--", *args, root=root, env=env)
-        suffix = b"8\n9\n42\na\nb\ntail\ntrue\nempty tail\ntrue\ntail\ntrue\n"
+        suffix = b"8\n9\n42\na\nb\ntail\ntrue\nempty tail\ntrue\ntail\ntrue\ntrue\nprefix\ntail\ntrue\ntrue\n"
         assert oracle.stdout == first_lines + suffix, (args, oracle.stdout)
         if paths:
             assert run(paths["lists"]["executable"], *args, root=root, env=env).stdout == oracle.stdout

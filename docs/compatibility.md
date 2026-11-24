@@ -70,7 +70,7 @@ Native `throw/1` and `exit/1` carry typed reasons. Each catch matches the possib
 
 Assignments in eager operands and `case` subjects use the binding versions assigned by the Elixir compiler. Tests cover reads of the previous binding in a sibling operand, visibility after the expression, a pin in the following `case` clause, and the effect order before a nested match fails. In `with`, bindings created inside the right side of `<-` stay there. Ordinary assignment and effect steps make their bindings available to later steps and the success body. Tests exercise both rules and the outer binding visible in `else`. Bindings within bit syntax, comprehension steps, and conditional guards still need coverage.
 
-List construction with `[head | tail]` shares a persistent tail when all new elements fit its native layout. It evaluates the prefix before the tail, including assignments with bindings visible after the construction. A tail known to be empty supports any typed prefix. Improper lists, construction on argv list views, and changes to the tail's element layout remain open.
+List construction with `[head | tail]` shares a persistent tail when all new elements fit its native layout. When a prefix changes the element layout or the tail is an argv view, native code walks the tail once to build a list in the inferred layout. Tests cover choosing between tail layouts at runtime, sharing where the layout agrees, and evaluating the prefix before the tail. Improper lists remain open.
 
 Native `hd/1` and `tl/1` read typed nonempty lists and argv. The tests select between list layouts and a nonlist value at runtime, compare the argument error for an empty list, and verify guard fallthrough. A bitstring construction also computes its segment width through `hd/1`.
 
