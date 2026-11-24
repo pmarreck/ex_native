@@ -154,6 +154,15 @@ The [snippet fixtures](../tests/snippets/workloads.ex) retain the original modul
 
 The `repeat` macro uses `Range.new/2` when its bound comes from argv. The native range preserves the inferred direction and emits the pinned Elixir deprecation warning once on descending ranges. The fixture compares stdout exactly and checks the shared warning message. Elixir also prints a stack trace with the warning.
 
+The `NativeSnippetWorkloads.population_benchmark/0` entry point at `r119-94cd31` sums the original snippet's counts for integers from one through the supplied limit. The native release executable and precompiled Elixir 1.20.5 both printed `7999937` for two million inputs. Hyperfine 1.20.0 measured eleven runs after three warmups on one logical CPU, with one scheduler for Elixir. Build and compilation times are outside these process-runtime measurements.
+
+| Input count | Native median | Elixir median |
+| --- | ---: | ---: |
+| 0 | 0.38 ms | 244 ms |
+| 2,000,000 | 1,679 ms | 327 ms |
+
+The two-million-input run took about 5.1 times as long in native code. The difference between the zero-work and full-run medians is approximately 1,679 ms for native and 83 ms for Elixir.
+
 ## Outside the version-1 subset
 
 The [specification](ExNative-SPEC.md#24-explicit-non-goals-for-version-1) excludes complete Elixir, Erlang, Mix, and OTP compatibility, BEAM execution, distributed Erlang, remote PIDs, code loading and upgrades, transparent NIFs, ports, ETS, process dictionaries, arbitrary Erlang modules or runtime evaluation, universal terms or package translation, automatic preemption, private heaps, alternate backends, and a stable cross-platform C ABI. Reached exclusions will need explicit diagnostics as the relevant compiler surfaces arrive.
