@@ -175,13 +175,29 @@ pub struct Pattern {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PatternNode {
-    Variable { version: Option<u32> },
+    Variable {
+        version: Option<u32>,
+    },
     Wildcard,
-    Pin { version: Option<u32> },
-    Literal { value: Expr },
-    Tuple { items: Vec<Pattern> },
-    Segments { segments: Vec<BitSegment> },
-    Unsupported { description: String },
+    Pin {
+        version: Option<u32>,
+    },
+    Literal {
+        value: Expr,
+    },
+    Tuple {
+        items: Vec<Pattern>,
+    },
+    List {
+        items: Vec<Pattern>,
+        tail: Option<Box<Pattern>>,
+    },
+    Segments {
+        segments: Vec<BitSegment>,
+    },
+    Unsupported {
+        description: String,
+    },
 }
 
 #[derive(Deserialize)]

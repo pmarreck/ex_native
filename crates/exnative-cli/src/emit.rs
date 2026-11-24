@@ -123,13 +123,15 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         rust.push('\n');
     }
     if argv {
+        rust.push_str(include_str!("runtime/binary_list.rs"));
+        rust.push('\n');
         rust.push_str(
-            r#"fn system_argv() -> std::rc::Rc<[Binary]> {
-    std::env::args_os()
+            r#"fn system_argv() -> BinaryList {
+    let items = std::env::args_os()
         .skip(1)
         .map(|argument| Binary::Owned(argument.into_encoded_bytes().into()))
-        .collect::<Vec<_>>()
-        .into()
+        .collect::<Vec<_>>();
+    BinaryList { items: items.into(), start: 0 }
 }
 
 "#,
@@ -137,9 +139,9 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     }
     if join {
         rust.push_str(
-            r#"fn join_binaries(items: std::rc::Rc<[Binary]>, separator: Binary) -> Binary {
+            r#"fn join_binaries(items: BinaryList, separator: Binary) -> Binary {
     let mut combined = Vec::new();
-    if let Some((first, rest)) = items.split_first() {
+    if let Some((first, rest)) = items.as_slice().split_first() {
         combined.extend_from_slice(first.as_bytes());
         for item in rest {
             combined.extend_from_slice(separator.as_bytes());
@@ -344,7 +346,7 @@ fn type_name(ty: Type, representation: Representation<'_>) -> Cow<'static, str> 
         Type::Binary if representation.owned_binary => "Binary",
         Type::Binary => "&'static [u8]",
         Type::Bitstring => "Bitstring",
-        Type::BinaryList => "std::rc::Rc<[Binary]>",
+        Type::BinaryList => "BinaryList",
         Type::Atom => "&'static str",
         Type::Integer if representation.integer_runtime => "Integer",
         Type::Integer => "i64",
@@ -996,26 +998,7 @@ fn expression<'a>(
             }
         }
         ExprKind::CaseValue { subject, steps } => {
-            let mut value = format!("_case_subject{subject}");
-            for step in steps {
-                match step {
-                    MatchStep::Field(index) => write!(value, ".{index}").unwrap(),
-                    MatchStep::Bits {
-                        offset,
-                        width,
-                        little,
-                        signed,
-                    } => {
-                        value = format!(
-                            "({value}).bit_view().integer({offset}, {width}, {little}, {signed})"
-                        );
-                        if representation.bigint {
-                            value = format!("Integer::Small({value})");
-                        }
-                    }
-                }
-            }
-            rust.push_str(&value);
+            rust.push_str(&match_value(*subject, steps, representation));
             if needs_clone(expr.ty, representation) {
                 rust.push_str(".clone()");
             }
@@ -1119,6 +1102,32 @@ fn expression<'a>(
             rust.push(')');
         }
     }
+}
+
+fn match_value(subject: usize, steps: &[MatchStep], representation: Representation<'_>) -> String {
+    let mut value = format!("_case_subject{subject}");
+    for step in steps {
+        match step {
+            MatchStep::Field(index) => write!(value, ".{index}").unwrap(),
+            MatchStep::ListItem { prefix, index } => {
+                value = format!("(*_list_items{prefix}[{index}])")
+            }
+            MatchStep::ListTail { prefix } => value = format!("_list_tail{prefix}"),
+            MatchStep::Bits {
+                offset,
+                width,
+                little,
+                signed,
+            } => {
+                value =
+                    format!("({value}).bit_view().integer({offset}, {width}, {little}, {signed})");
+                if representation.bigint {
+                    value = format!("Integer::Small({value})");
+                }
+            }
+        }
+    }
+    value
 }
 
 fn needs_clone(ty: Type, representation: Representation<'_>) -> bool {

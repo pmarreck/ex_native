@@ -310,6 +310,12 @@ defmodule ExNative.Frontend.Exchange do
   defp pattern_node({left, right}, id, file, origin),
     do: tuple_pattern([left, right], id, file, origin)
 
+  defp pattern_node(value, id, file, origin) when is_list(value) do
+    {items, tail} = list_pattern_parts(value, [])
+    tail = if tail == [], do: nil, else: pattern(tail, id <> ".tail", file, origin)
+    %{kind: "list", items: Enum.with_index(items, &pattern(&1, "#{id}.#{&2}", file, origin)), tail: tail}
+  end
+
   defp pattern_node(value, id, file, origin)
        when is_atom(value) or is_integer(value) or is_float(value) or is_binary(value),
        do: %{kind: "literal", value: expression(value, id <> ".literal", file, origin)}
@@ -323,6 +329,13 @@ defmodule ExNative.Frontend.Exchange do
   defp tuple_pattern(items, id, file, origin) do
     %{kind: "tuple", items: Enum.with_index(items, &pattern(&1, "#{id}.#{&2}", file, origin))}
   end
+
+  defp list_pattern_parts([{:|, _, [head, tail]}], reversed),
+    do: {Enum.reverse([head | reversed]), tail}
+  defp list_pattern_parts([head | tail], reversed),
+    do: list_pattern_parts(tail, [head | reversed])
+  defp list_pattern_parts(tail, reversed),
+    do: {Enum.reverse(reversed), tail}
 
   defp bit_pattern({:"::", meta, [bytes, {:binary, _, _}]}, _id, file, fallback)
        when is_binary(bytes) do

@@ -168,7 +168,7 @@ impl Proof<'_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 for clause in clauses {
                     for check in &clause.checks {
-                        self.expression(check, bindings)?;
+                        self.expression(check.value(), bindings)?;
                     }
                     let mut clause_bindings = bindings.clone();
                     for (version, value) in &clause.bindings {

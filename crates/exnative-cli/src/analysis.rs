@@ -11,7 +11,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-pub use pattern::{CaseClause, MatchFailure, MatchStep};
+pub use pattern::{CaseClause, MatchCheck, MatchFailure, MatchStep};
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FunctionId {
@@ -356,6 +356,7 @@ impl TypedExpr {
                 clause
                     .checks
                     .iter()
+                    .map(MatchCheck::value)
                     .chain(clause.bindings.iter().map(|(_, value)| value))
                     .chain(&clause.guards)
                     .chain([&clause.body])

@@ -1,0 +1,36 @@
+#[derive(Clone)]
+struct BinaryList {
+    items: std::rc::Rc<[Binary]>,
+    start: usize,
+}
+
+impl BinaryList {
+    fn as_slice(&self) -> &[Binary] {
+        &self.items[self.start..]
+    }
+
+    fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    fn first(&self) -> Option<&Binary> {
+        self.as_slice().first()
+    }
+
+    fn iter(&self) -> std::slice::Iter<'_, Binary> {
+        self.as_slice().iter()
+    }
+
+    fn match_prefix<const N: usize>(&self, exact: bool) -> Option<([&Binary; N], Self)> {
+        let items = self.as_slice();
+        if items.len() < N || (exact && items.len() != N) {
+            return None;
+        }
+        let prefix = std::array::from_fn(|index| &items[index]);
+        let tail = Self {
+            items: self.items.clone(),
+            start: self.start + N,
+        };
+        Some((prefix, tail))
+    }
+}

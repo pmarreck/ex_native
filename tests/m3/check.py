@@ -81,6 +81,23 @@ def check_function_clauses(source, paths, root, env):
             assert report["dependencies"] == []
 
 
+def check_list_patterns(source, paths, root, env):
+    for args, first_lines in [
+        ((), b"empty\n"),
+        (("literal",), b"literal\n"),
+        (("word", "word"), b"repeated\n"),
+        (("a", "b", "c"), b"a\nb|c\n"),
+        (("single",), b"single\n\n"),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", "NativeListPatterns.main()", "--", *args, root=root, env=env)
+        assert oracle.stdout == first_lines + b"8\n9\n42\n", (args, oracle.stdout)
+        if paths:
+            assert run(paths["lists"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
+    if paths:
+        report = json.loads((Path(paths["lists"]["evidence"]) / "reachability.json").read_text())
+        assert report["dependencies"] == []
+
+
 if __name__ == "__main__":
     fixtures = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -89,4 +106,5 @@ if __name__ == "__main__":
         env = {"PATH": os.environ["PATH"], "HOME": str(root), "LANG": "C.UTF-8", "ERL_FLAGS": "+S 2:2"}
         check(fixtures / "case.ex", paths, root, env)
         check_function_clauses(fixtures / "functions.ex", paths, root, env)
-    print("Ordered cases and function clauses passed")
+        check_list_patterns(fixtures / "lists.ex", paths, root, env)
+    print("Ordered cases, function clauses, and list patterns passed")

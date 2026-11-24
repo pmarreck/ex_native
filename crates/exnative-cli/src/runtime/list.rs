@@ -29,6 +29,23 @@ impl<T> List<T> {
     fn len(&self) -> usize {
         self.len
     }
+
+    fn match_prefix<const N: usize>(&self, exact: bool) -> Option<([&T; N], Self)> {
+        if self.len < N || (exact && self.len != N) {
+            return None;
+        }
+        let mut next = self.head.as_ref();
+        let prefix = std::array::from_fn(|_| {
+            let node = next.expect("checked prefix length");
+            next = node.next.as_ref();
+            &node.value
+        });
+        let tail = Self {
+            head: next.cloned(),
+            len: self.len - N,
+        };
+        Some((prefix, tail))
+    }
 }
 
 impl<T> Clone for List<T> {
@@ -78,6 +95,11 @@ mod tests {
                 let small = List::from_array([1, 2]);
                 assert_eq!(small.first(), Some(&1));
                 assert!(small.iter().eq([&1, &2]));
+                assert!(small.match_prefix::<1>(true).is_none());
+                let (head, shared) = small.match_prefix::<1>(false).unwrap();
+                assert_eq!(head, [&1]);
+                drop(small);
+                assert_eq!(shared.first(), Some(&2));
                 assert_eq!(prefix.clone().first(), Some(&-1));
                 drop(prefix);
                 assert_eq!(tail.first(), Some(&0));

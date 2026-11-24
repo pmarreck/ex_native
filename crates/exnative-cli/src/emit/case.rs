@@ -1,5 +1,5 @@
-use super::{Mapping, Representation, coerce, expression, type_name};
-use crate::analysis::{ExprKind, FunctionId, MatchFailure, Type, TypedExpr};
+use super::{Mapping, Representation, coerce, expression, match_value, type_name};
+use crate::analysis::{ExprKind, FunctionId, MatchCheck, MatchFailure, Type, TypedExpr};
 use crate::shapes::Shape;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -46,9 +46,30 @@ pub(super) fn emit<'a>(
                 if index > 0 {
                     rust.push_str(" && ");
                 }
-                rust.push('(');
-                expression(check, indices, rust, line, mappings, representation);
-                rust.push_str(") == \"true\"");
+                match check {
+                    MatchCheck::Predicate(check) => {
+                        rust.push('(');
+                        expression(check, indices, rust, line, mappings, representation);
+                        rust.push_str(") == \"true\"");
+                    }
+                    MatchCheck::ListPrefix {
+                        value,
+                        id,
+                        len,
+                        exact,
+                    } => {
+                        let ExprKind::CaseValue { subject, steps } = &value.kind else {
+                            unreachable!("list pattern requires a match subject");
+                        };
+                        mappings.push(Mapping {
+                            generated_line: line,
+                            node: &value.id,
+                            source: &value.span,
+                        });
+                        let value = match_value(*subject, steps, representation);
+                        write!(rust, "let Some((_list_items{id}, _list_tail{id})) = ({value}).match_prefix::<{len}>({exact})").unwrap();
+                    }
+                }
             }
             rust.push_str(" { ");
         }

@@ -6,10 +6,28 @@ use crate::wire::{BitSegment, Clause, Expr, Pattern, PatternNode};
 use std::collections::BTreeMap;
 
 pub struct CaseClause {
-    pub checks: Vec<TypedExpr>,
+    pub checks: Vec<MatchCheck>,
     pub bindings: Vec<(u32, TypedExpr)>,
     pub guards: Vec<TypedExpr>,
     pub body: TypedExpr,
+}
+
+pub enum MatchCheck {
+    Predicate(TypedExpr),
+    ListPrefix {
+        value: TypedExpr,
+        id: usize,
+        len: usize,
+        exact: bool,
+    },
+}
+
+impl MatchCheck {
+    pub fn value(&self) -> &TypedExpr {
+        match self {
+            Self::Predicate(value) | Self::ListPrefix { value, .. } => value,
+        }
+    }
 }
 
 pub enum MatchFailure {
@@ -20,6 +38,13 @@ pub enum MatchFailure {
 #[derive(Clone)]
 pub enum MatchStep {
     Field(usize),
+    ListItem {
+        prefix: usize,
+        index: usize,
+    },
+    ListTail {
+        prefix: usize,
+    },
     Bits {
         offset: usize,
         width: usize,
@@ -51,8 +76,9 @@ impl Subject {
 
 #[derive(Default)]
 struct PatternPlan {
-    checks: Vec<TypedExpr>,
+    checks: Vec<MatchCheck>,
     bindings: BTreeMap<u32, (Subject, Span)>,
+    next_prefix: usize,
 }
 
 impl Analyzer<'_> {
@@ -236,6 +262,17 @@ impl Analyzer<'_> {
             PatternNode::Segments { segments } => {
                 return self.bit_pattern(segments, span, subject, plan, caller, outer);
             }
+            PatternNode::List { items, tail } => {
+                return self.list_pattern(
+                    items,
+                    tail.as_deref(),
+                    span,
+                    subject,
+                    plan,
+                    caller,
+                    outer,
+                );
+            }
             PatternNode::Variable { version: None } | PatternNode::Pin { version: None } => {
                 return Err(self.reject(
                     "EXN-PATTERN",
@@ -250,6 +287,65 @@ impl Analyzer<'_> {
                     span,
                 ));
             }
+        }
+        Ok(true)
+    }
+
+    fn list_pattern(
+        &mut self,
+        items: &[Pattern],
+        tail: Option<&Pattern>,
+        span: &Span,
+        subject: &Subject,
+        plan: &mut PatternPlan,
+        caller: &FunctionId,
+        outer: &[(u32, Type)],
+    ) -> Result<bool, Diagnostic> {
+        let Some(element) = self.shapes.list_element(subject.ty) else {
+            if self
+                .shapes
+                .alternatives(&subject.ty)
+                .iter()
+                .any(|ty| self.shapes.list_element(*ty).is_some())
+            {
+                return Err(self.reject(
+                    "EXN-PATTERN",
+                    "list patterns currently require one list type",
+                    span,
+                ));
+            }
+            return Ok(false);
+        };
+        if element.is_none() && !items.is_empty() {
+            return Ok(false);
+        }
+        let prefix = plan.next_prefix;
+        plan.next_prefix += 1;
+        plan.checks.push(MatchCheck::ListPrefix {
+            value: subject.expression("list-pattern-prefix", span),
+            id: prefix,
+            len: items.len(),
+            exact: tail.is_none(),
+        });
+        if let Some(ty) = element {
+            for (index, item) in items.iter().enumerate() {
+                let field = Subject {
+                    index: subject.index,
+                    ty,
+                    steps: vec![MatchStep::ListItem { prefix, index }],
+                };
+                if !self.pattern(item, &field, plan, caller, outer)? {
+                    return Ok(false);
+                }
+            }
+        }
+        if let Some(tail) = tail {
+            let rest = Subject {
+                index: subject.index,
+                ty: subject.ty,
+                steps: vec![MatchStep::ListTail { prefix }],
+            };
+            return self.pattern(tail, &rest, plan, caller, outer);
         }
         Ok(true)
     }
@@ -306,7 +402,7 @@ impl Analyzer<'_> {
                                 span,
                             )
                         })?;
-                    plan.checks.push(TypedExpr {
+                    plan.checks.push(MatchCheck::Predicate(TypedExpr {
                         id: "bit-pattern-binary".into(),
                         span: span.clone(),
                         ty: Type::Atom,
@@ -315,7 +411,7 @@ impl Analyzer<'_> {
                             offset,
                             bytes,
                         },
-                    });
+                    }));
                     offset = end;
                     continue;
                 }
@@ -365,7 +461,7 @@ impl Analyzer<'_> {
         self.record_capability("bit-segments", "binary or bitstring pattern");
         plan.checks.insert(
             check_index,
-            TypedExpr {
+            MatchCheck::Predicate(TypedExpr {
                 id: "bit-pattern-length".into(),
                 span: span.clone(),
                 ty: Type::Atom,
@@ -373,7 +469,7 @@ impl Analyzer<'_> {
                     value: Box::new(subject.expression("bit-pattern-subject", span)),
                     width: offset,
                 },
-            },
+            }),
         );
         Ok(true)
     }
@@ -382,7 +478,7 @@ impl Analyzer<'_> {
 impl PatternPlan {
     fn exact(&mut self, subject: &Subject, expected: TypedExpr, span: &Span) {
         let id = expected.id.clone();
-        self.checks.push(TypedExpr {
+        self.checks.push(MatchCheck::Predicate(TypedExpr {
             id: format!("{id}.match"),
             span: span.clone(),
             ty: Type::Atom,
@@ -391,6 +487,6 @@ impl PatternPlan {
                 Box::new(subject.expression(&format!("{id}.subject"), span)),
                 Box::new(expected),
             ),
-        });
+        }));
     }
 }
