@@ -77,4 +77,48 @@ defmodule ContractValues do
   def branch_sign_violation do
     if System.argv() === [], do: 1, else: -1
   end
+
+  @spec assignment_sign_violation() :: non_neg_integer()
+  def assignment_sign_violation, do: (_value = -1)
+
+  @spec case_sign_violation() :: non_neg_integer()
+  def case_sign_violation do
+    case -1 do
+      value -> value
+    end
+  end
+
+  @spec cleanup_sign_violation() :: non_neg_integer()
+  def cleanup_sign_violation do
+    try do
+      -1
+    after
+      :ok
+    end
+  end
+
+  @spec rescued_sign_violation() :: non_neg_integer()
+  def rescued_sign_violation do
+    try do
+      -1
+    rescue
+      _ -> 1
+    end
+  end
+
+  @spec comprehension_sign_violation() :: [non_neg_integer()]
+  def comprehension_sign_violation, do: for(_ <- [0], do: -1)
+
+  @spec unary_sign_violation() :: non_neg_integer()
+  def unary_sign_violation, do: -(1)
+
+  @spec unary_zero_violation() :: pos_integer()
+  def unary_zero_violation, do: +(0)
+
+  def unchecked_sign do
+    value = String.to_integer(List.first(System.argv(), "-1"))
+    IO.puts(positive(value))
+    IO.puts(positive(value) * 2)
+    IO.puts(positive(abs(-1)))
+  end
 end

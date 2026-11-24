@@ -59,6 +59,8 @@ Two closures selected at runtime pass ten million transfers through a typed disp
 
 One source function alternates between an atom and a tuple for ten million and ten million plus one tail transfers. The typed dispatcher keeps both compiled argument layouts and returns the final state. The fixture matches Elixir under the same resource bounds. Non-tail recursion also matches Elixir across these layouts and across mutually recursive functions with different result layouts. A mixed cycle keeps a loop for its tail calls and uses ordinary calls where the source has pending work.
 
+When a recursive call uses a provisional result layout, the compiler checks it against the completed function and analyzes its consumers again if the layout changed. Quicksort exercises this with a base clause that returns an empty list and a recursive clause that returns a list of integers. The differential test checks empty input, duplicates, and integers beyond 64 bits.
+
 ## Pattern errors
 
 The differential tests compare the Elixir exception message for an unmatched `with` else clause, a failed assignment, and a `case` failure that contains nested tuples, lists, binaries, charlists, maps, and structs. Diagnostics render struct fields in declaration order and use a deterministic order for map keys. Native stack traces, custom inspection, and the full range of Elixir's diagnostic formatting remain open.
@@ -159,6 +161,8 @@ A reachable struct `Enumerable.reduce/3` implementation can tail-delegate to `En
 
 `Enum.filter/2` uses the same sources and keeps elements whose callback result is truthy. Tests cover `nil` and zero, callback creation on empty input, descending ranges, maps, argv, and custom enumerable delegation. `Enum.reverse/1`, `Enum.take/2`, and `Enum.fetch/2` support typed proper lists and argv. `Enum.min/1` supports scalar elements on those sources, including mixed numeric ties and `Enum.EmptyError` on empty input. List tests cover negative and arbitrary-precision bounds, out-of-range fetches, and `List.duplicate/2` with zero and negative counts.
 
+`Enum.find_index/2` and `Enum.split_with/2` support a known proper list layout or argv. `find_index` stops at the first truthy result. `split_with` visits each item once and preserves order in both result lists. Tests cover the order of source and callback effects, empty input, and zero as a truthy callback result. The quicksort fixture exercises partitioning and ordinary recursion together.
+
 When `Enum.join/1` immediately consumes `Enum.map/2` with binary results, the generated traversal appends each mapped value to a byte buffer. This preserves source and callback evaluation order, including empty inputs and mapper errors. Ordinary `Enum.map/2` collects into a temporary vector and materializes a linked list whose tails can share storage.
 
 `Enum.reduce/3` supports the same sources with a known two-argument callback. The source, seed, and callback expressions run in that order before traversal. Tests exercise a callback that matches partial-byte bitstrings and moves its accumulator among atom, tuple, and bitstring layouts, including empty input and a custom enumerable.
@@ -215,10 +219,9 @@ The [additional fixtures](../tests/snippets/additional.ex) compare the original 
 | --- | --- |
 | RLE | Recursive list layout specialization reaches its limit after lowering `Enum.reverse/1` |
 | Distance-one edit combinations | Recursive return type inference after lowering `Enum.reverse/1` |
-| Printable binary | `Enum.find_index/2` |
+| Printable binary | `Kernel.inspect/1` after lowering `Enum.find_index/2` |
 | Halton and streaming Fibonacci | `Stream.resource/3` and `Stream.iterate/2`, respectively, upstream of `Enum.take/2` and `Enum.fetch/2` |
 | Collection division | Tail-cycle result layout inference after lowering `List.duplicate/2` |
-| Quicksort | `Enum.split_with/2` |
 | Numbers to words with its integer-power dependency | `Enum.join/2` requires a binary list after lowering `ArgumentError.exception/1` |
 | Matrix transpose | Recursive return type inference |
 | Functional FizzBuzz currying | `:erlang.apply/2` after lowering `:erlang.fun_info/2` for `:arity` |

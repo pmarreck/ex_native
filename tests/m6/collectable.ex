@@ -264,6 +264,35 @@ defmodule NativeCustomCollection do
     end
   end
 
+  def finding_index do
+    IO.puts(Enum.find_index(index_source(), index_predicate()))
+    IO.puts(Enum.find_index([], index_predicate()))
+    IO.puts(Enum.find_index(System.argv(), &(&1 === "hit")))
+    IO.puts(Enum.find_index([:tag, 2, "hit"], &(&1 === "hit")))
+  end
+
+  def partitioning do
+    IO.puts(Enum.split_with(index_source(), index_predicate()) === {["hit"], ["skip", "never"]})
+    IO.puts(Enum.split_with([], index_predicate()) === {[], []})
+    {matching, remaining} = Enum.split_with(System.argv(), &(&1 === "hit"))
+    IO.puts(Enum.join(matching, "|"))
+    IO.puts(Enum.join(remaining, "|"))
+  end
+
+  defp index_source do
+    IO.puts("index source")
+    ["skip", "hit", "never"]
+  end
+
+  defp index_predicate do
+    IO.puts("index predicate")
+
+    fn item ->
+      IO.puts(item)
+      if item === "hit", do: 0, else: nil
+    end
+  end
+
   def each do
     IO.puts(Enum.each(mapping_source(), mapping_callback()))
     IO.puts(Enum.each([], mapping_callback()))

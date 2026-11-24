@@ -166,6 +166,9 @@ def check_additional(source, paths, root, env):
                                     ("café", "cafe", 1), ("kitten", "sitting", 3)]:
         compare_entry("damerau", [first, second], lines([distance]))
 
+    for values in [(), (7,), (6, 2, 4, 4, 3, 1), (2**100, 0, 7, -(2**100), 7)]:
+        compare_entry("quicksort", [str(value) for value in values], lines(sorted(values)))
+
     for base, exponent in [(0, 0), (0, 4), (2, 180), (-3, 17), (123, 69), (2**70 + 1, 7)]:
         compare_entry("integer_power", [str(base), str(exponent)], lines([pow(base, exponent)]))
 

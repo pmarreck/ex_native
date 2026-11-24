@@ -2,7 +2,7 @@ use super::{
     Analyzer, CaseClause, ExprKind, FunctionId, MatchFailure, PatternPlan, Subject, Type, TypedExpr,
 };
 use crate::analysis::{
-    Adapter, CollectorValue, CustomCollector, ForCollection, ForDomain, Iteration,
+    Adapter, CollectorValue, CustomCollector, ForCollection, ForDomain, Iteration, ListPredicate,
 };
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
@@ -24,6 +24,101 @@ enum ForTerminal<'a> {
 }
 
 impl Analyzer<'_> {
+    pub(in crate::analysis) fn list_predicate(
+        &mut self,
+        operation: ListPredicate,
+        source: TypedExpr,
+        predicate: TypedExpr,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let adapter = Adapter::ListPredicate(operation);
+        let Some(element) = self.shapes.list_element(source.ty) else {
+            return Err(self.reject(
+                "EXN-TYPE",
+                format!("{} requires a typed proper list", adapter.name()),
+                &source.span,
+            ));
+        };
+        let local = |label: &str, ty, kind| TypedExpr {
+            id: format!("{}.list-predicate.{label}", source.id),
+            span: span.clone(),
+            ty,
+            kind,
+        };
+        let reference = |subject, ty, label| {
+            local(
+                label,
+                ty,
+                ExprKind::CaseValue {
+                    subject,
+                    steps: Vec::new(),
+                },
+            )
+        };
+        let list = self.shapes.list(element);
+        let result = match operation {
+            ListPredicate::FindIndex if element.is_none() => Type::Atom,
+            ListPredicate::FindIndex => self.shapes.union([Type::Integer, Type::Atom]),
+            ListPredicate::SplitWith => self.shapes.tuple(vec![list, list]),
+        };
+        let body = if let Some(element) = element {
+            let item = local(
+                "item",
+                element,
+                ExprKind::ForItem {
+                    bit_frame: false,
+                    preserve: operation == ListPredicate::SplitWith,
+                },
+            );
+            let receiver = reference(1, predicate.ty, "predicate");
+            let (condition, call) = self.invoke_values(
+                &format!("{}.predicate", source.id),
+                span,
+                receiver,
+                vec![item],
+            )?;
+            local(
+                "match",
+                result,
+                ExprKind::ListPredicate {
+                    operation,
+                    source: Box::new(reference(0, source.ty, "source")),
+                    predicate: Box::new(local("condition", condition, call)),
+                },
+            )
+        } else {
+            self.iteration_callback(&predicate, adapter.name(), 1)?;
+            let kind = match operation {
+                ListPredicate::FindIndex => ExprKind::Atom("nil".into()),
+                ListPredicate::SplitWith => {
+                    let empty = |label| {
+                        local(
+                            label,
+                            list,
+                            ExprKind::List {
+                                items: Vec::new(),
+                                tail: None,
+                            },
+                        )
+                    };
+                    ExprKind::Tuple(vec![empty("matching"), empty("remaining")])
+                }
+            };
+            local("empty", result, kind)
+        };
+        Ok(self.case_expression(
+            vec![source, predicate],
+            vec![CaseClause {
+                checks: Vec::new(),
+                bindings: Vec::new(),
+                guards: Vec::new(),
+                body,
+            }],
+            true,
+            MatchFailure::Unreachable,
+        ))
+    }
+
     pub(in crate::analysis) fn iterate(
         &mut self,
         args: [TypedExpr; 2],

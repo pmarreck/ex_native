@@ -11,7 +11,6 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## M4
 
-- [ ] Support non-tail recursion and qualify factorial, Damerau-Levenshtein, and the fixed-point combinator.
 - [ ] Stabilize recursive argument and result layouts for RLE, distance-one edits, matrix transpose, and collection division.
 
 ## M5
@@ -22,8 +21,10 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 ## M6
 
 - [ ] Resolve custom `Enumerable` and `Collectable` implementations through reachable functions and cleanup, and qualify remaining collector and accumulator types.
+- [ ] Traverse unions of compatible proper list layouts in comprehensions and `Enum` callbacks.
 - [ ] Lower lazy `Stream.iterate/2` and `Stream.resource/3` through `Enum.take/2` and `Enum.fetch/2`, and verify early termination and resource cleanup against Elixir with the Fibonacci and Halton examples.
-- [ ] Lower `Enum.find_index/2` and `Enum.split_with/2`, and qualify printable binary and quicksort.
+- [ ] Lower `Enum.find_index/2` and `Enum.split_with/2` on typed lists, and qualify quicksort.
+- [ ] Lower `Kernel.inspect/1` for typed values and qualify printable binary.
 - [ ] Extend `Enum.join/2` to typed `String.Chars` elements and qualify numbers-to-words.
 - [ ] Lower the `String.split/2,3` forms used by sparkline and XML.
 - [ ] Support typed improper lists and qualify the regex exercise.

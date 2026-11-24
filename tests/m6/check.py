@@ -264,6 +264,26 @@ def check_enum_each(source, paths, root, env):
             assert run(paths["enum-each"]["executable"], *args, root=root, env=env) == oracle
 
 
+def check_find_index(source, paths, root, env):
+    prefix = b"index source\nindex predicate\nskip\nhit\n1\nindex predicate\n\n"
+    for args, index in [((), b""), (("hit", "later"), b"0"), (("skip", "hit", "later"), b"1")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeCustomCollection.finding_index()", "--", *args,
+                     root=root, env=env)
+        assert oracle == prefix + index + b"\n2\n", (args, oracle)
+        if paths:
+            assert run(paths["enum-find-index"]["executable"], *args, root=root, env=env) == oracle
+
+
+def check_split_with(source, paths, root, env):
+    prefix = b"index source\nindex predicate\nskip\nhit\nnever\ntrue\nindex predicate\ntrue\n"
+    for args, partition in [((), b"\n\n"), (("before", "hit", "later", "hit"), b"hit|hit\nbefore|later\n")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeCustomCollection.partitioning()", "--", *args,
+                     root=root, env=env)
+        assert oracle == prefix + partition, (args, oracle)
+        if paths:
+            assert run(paths["enum-split-with"]["executable"], *args, root=root, env=env) == oracle
+
+
 def check_enum_map_join(source, paths, root, env):
     prefix = b"source\nmapper\na\nb\nprefix:aprefix:b\nmapper\ntrue\n"
     suffix = b"\ntrue\nchoose source\nright branch\nyz\nfirst\nstop\ncaught mapper\n"
@@ -307,6 +327,10 @@ def check_graphs(paths):
                 assert "enum-map-join" not in report["capabilities"]
             elif name == "enum-filter":
                 assert {"enum-filter", "custom-enumerable", "for-map", "for-range"} <= report["capabilities"].keys()
+            elif name == "enum-find-index":
+                assert "enum-find-index" in report["capabilities"]
+            elif name == "enum-split-with":
+                assert "enum-split-with" in report["capabilities"]
             elif name == "enum-map-join":
                 assert {"enum-map", "enum-map-join", "binary-assembly"} <= report["capabilities"].keys()
                 rust = (Path(app["evidence"]) / "main.rs").read_text()
@@ -338,6 +362,8 @@ if __name__ == "__main__":
         check_enum_map_join(fixtures / "collectable.ex", paths, root, env)
         check_enum_each(fixtures / "collectable.ex", paths, root, env)
         check_enum_filter(fixtures / "collectable.ex", paths, root, env)
+        check_find_index(fixtures / "collectable.ex", paths, root, env)
+        check_split_with(fixtures / "collectable.ex", paths, root, env)
         check_enum_reduce(fixtures / "collectable.ex", paths, root, env)
         check(fixtures / "comprehensions.ex", paths, root, env)
         check_map_generators(fixtures / "comprehensions.ex", paths, root, env)

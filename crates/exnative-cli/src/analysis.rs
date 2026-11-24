@@ -101,6 +101,7 @@ pub enum Adapter {
     ErlangError,
     ArgumentException,
     FunctionArity,
+    ListPredicate(ListPredicate),
     Transfer(TransferKind),
     IntegerUnary(Unary),
     IntegerBinary(BinaryOp),
@@ -142,6 +143,12 @@ pub enum ListOperation {
     Min,
     Take,
     Fetch,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ListPredicate {
+    FindIndex,
+    SplitWith,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -222,6 +229,8 @@ impl Adapter {
             ("Enum", "map", 2) => Some(Self::Iterate(Iteration::EnumMap)),
             ("Enum", "each", 2) => Some(Self::Iterate(Iteration::EnumEach)),
             ("Enum", "filter", 2) => Some(Self::Iterate(Iteration::EnumFilter)),
+            ("Enum", "find_index", 2) => Some(Self::ListPredicate(ListPredicate::FindIndex)),
+            ("Enum", "split_with", 2) => Some(Self::ListPredicate(ListPredicate::SplitWith)),
             ("Enum", "reduce", 3) => Some(Self::EnumReduce),
             ("erlang" | "Kernel", "hd", 1) => Some(Self::ListAccess(ListAccess::Head)),
             ("erlang" | "Kernel", "tl", 1) => Some(Self::ListAccess(ListAccess::Tail)),
@@ -374,6 +383,8 @@ impl Adapter {
             Self::ErlangError => "erlang.error/1",
             Self::ArgumentException => "ArgumentError.exception/1",
             Self::FunctionArity => "erlang.fun_info/2",
+            Self::ListPredicate(ListPredicate::FindIndex) => "Enum.find_index/2",
+            Self::ListPredicate(ListPredicate::SplitWith) => "Enum.split_with/2",
             Self::Transfer(TransferKind::Throw) => "Kernel.throw/1",
             Self::Transfer(TransferKind::Exit) => "Kernel.exit/1",
             Self::Argv => "System.argv/0",
@@ -472,6 +483,8 @@ impl Adapter {
             Self::ShortBoolean(_) | Self::BooleanNot | Self::ErlangError => "boolean-short-circuit",
             Self::ArgumentException => "typed-struct",
             Self::FunctionArity => "function-introspection",
+            Self::ListPredicate(ListPredicate::FindIndex) => "enum-find-index",
+            Self::ListPredicate(ListPredicate::SplitWith) => "enum-split-with",
             Self::Transfer(TransferKind::Throw) => "throw",
             Self::Transfer(TransferKind::Exit) => "exit",
             Self::MapGet
@@ -818,6 +831,11 @@ impl TypedExpr {
                 condition: left,
                 body: right,
             }
+            | ExprKind::ListPredicate {
+                source: left,
+                predicate: right,
+                ..
+            }
             | ExprKind::Join {
                 items: left,
                 separator: right,
@@ -997,6 +1015,11 @@ pub enum RaiseKind {
 pub enum ExprKind {
     FunctionRef,
     FunctionArity(Box<TypedExpr>, Vec<i64>),
+    ListPredicate {
+        operation: ListPredicate,
+        source: Box<TypedExpr>,
+        predicate: Box<TypedExpr>,
+    },
     TryAfter {
         body: Box<TypedExpr>,
         cleanup: Box<TypedExpr>,
@@ -1282,32 +1305,13 @@ pub fn analyze(definitions: &[Function], entry: FunctionId) -> Result<Program, D
         }
     }
 
-    let mut analyzer = Analyzer {
-        definitions: &functions,
-        lowered: BTreeMap::new(),
-        instances: BTreeMap::new(),
-        next_instance: 0,
-        active: BTreeMap::new(),
-        recursive: BTreeSet::new(),
-        stack: Vec::new(),
-        shapes: Shapes::default(),
-        reachability: Reachability {
-            adapter_registry: 1,
-            entry: entry.to_string(),
-            functions: BTreeMap::new(),
-            excluded_functions: Vec::new(),
-            adapters: BTreeMap::new(),
-            capabilities: BTreeMap::new(),
-            dependencies: Vec::new(),
-        },
-    };
     let function = functions
         .get(&entry)
         .filter(|function| function.public)
         .ok_or_else(|| {
             Diagnostic::error("EXN-ENTRY", format!("public entry {entry} is missing"))
         })?;
-    analyzer.visit(&entry, &[], &function.span)?;
+    let mut analyzer = lower_functions(&functions, &entry, &function.span)?;
     analyzer.reachability.excluded_functions = functions
         .iter()
         .filter(|(id, function)| !function.lifted && !analyzer.lowered.contains_key(*id))
@@ -1357,6 +1361,83 @@ pub fn analyze(definitions: &[Function], entry: FunctionId) -> Result<Program, D
     Ok(program)
 }
 
+fn lower_functions<'a>(
+    definitions: &'a BTreeMap<FunctionId, &'a Function>,
+    entry: &FunctionId,
+    span: &Span,
+) -> Result<Analyzer<'a>, Diagnostic> {
+    let mut shapes = Shapes::default();
+    let mut return_layouts = ReturnLayouts::new();
+    // Some functions grow a fresh structural layout on every recursive call.
+    // Bound refinement before those layouts reach native code generation.
+    let mut remaining = 16;
+    loop {
+        let mut analyzer = Analyzer {
+            definitions,
+            lowered: BTreeMap::new(),
+            instances: BTreeMap::new(),
+            next_instance: 0,
+            active: BTreeMap::new(),
+            recursive: BTreeSet::new(),
+            stack: Vec::new(),
+            shapes,
+            return_layouts,
+            reachability: Reachability {
+                adapter_registry: 1,
+                entry: entry.to_string(),
+                functions: BTreeMap::new(),
+                excluded_functions: Vec::new(),
+                adapters: BTreeMap::new(),
+                capabilities: BTreeMap::new(),
+                dependencies: Vec::new(),
+            },
+        };
+        analyzer.visit(entry, &[], span)?;
+        if analyzer.recursive.is_empty() {
+            return Ok(analyzer);
+        }
+
+        // A recursive call can be analyzed using only its base clause. Rebuild
+        // its consumers when a later clause changes the result representation.
+        let mut mismatches = BTreeMap::new();
+        for function in analyzer.lowered.values() {
+            function.body.walk(&mut |expr| {
+                if let ExprKind::Call(target, _) = &expr.kind
+                    && expr.ty != analyzer.lowered[target].body.ty
+                {
+                    mismatches
+                        .entry(target.clone())
+                        .or_insert_with(|| expr.span.clone());
+                }
+            });
+        }
+        let Some((target, call)) = mismatches.first_key_value() else {
+            return Ok(analyzer);
+        };
+        remaining -= 1;
+        if remaining == 0 {
+            return Err(Diagnostic::error(
+                "EXN-TYPE-UNRESOLVED",
+                format!("recursive return layout of {target} did not stabilize"),
+            )
+            .at(call));
+        }
+        for (source, instances) in &analyzer.instances {
+            for (args, instance) in instances {
+                if mismatches.contains_key(instance) {
+                    analyzer
+                        .return_layouts
+                        .entry(source.clone())
+                        .or_default()
+                        .insert(args.clone(), analyzer.lowered[instance].body.ty);
+                }
+            }
+        }
+        shapes = analyzer.shapes;
+        return_layouts = analyzer.return_layouts;
+    }
+}
+
 struct CallFrame {
     source: FunctionId,
     instance: FunctionId,
@@ -1368,6 +1449,8 @@ struct Callable {
     captures: Vec<Type>,
 }
 
+type ReturnLayouts = BTreeMap<FunctionId, BTreeMap<Vec<Type>, Type>>;
+
 struct Analyzer<'a> {
     definitions: &'a BTreeMap<FunctionId, &'a Function>,
     lowered: BTreeMap<FunctionId, LoweredFunction>,
@@ -1378,6 +1461,7 @@ struct Analyzer<'a> {
     stack: Vec<CallFrame>,
     reachability: Reachability,
     shapes: Shapes,
+    return_layouts: ReturnLayouts,
 }
 
 impl Analyzer<'_> {
@@ -1448,11 +1532,23 @@ impl Analyzer<'_> {
         if let Some(lowered) = self.lowered.get(&instance) {
             return Ok((instance, lowered.body.ty));
         }
-        if let Some(active) = self.active.get(&instance) {
-            let mut inferred = active.clone();
+        if self.active.contains_key(&instance) {
+            self.recursive.insert(instance.clone());
             let declared = contract
                 .as_ref()
                 .and_then(|contract| contract.recursive_result(&mut self.shapes));
+            if declared.is_none() {
+                self.record_capability("tail-return-inferred", "recursive return type");
+            }
+            if let Some(&layout) = self
+                .return_layouts
+                .get(id)
+                .and_then(|layouts| layouts.get(&args))
+            {
+                self.record_capability("recursive-return-refinement", "recursive return type");
+                return Ok((instance, layout));
+            }
+            let mut inferred = self.active[&instance].clone();
             if declared.is_none() {
                 let definitions = self.definitions;
                 let hint = match definitions[id].implementation.as_ref() {
@@ -1479,10 +1575,6 @@ impl Analyzer<'_> {
                         call,
                     )
                 })?;
-            self.recursive.insert(instance.clone());
-            if declared.is_none() {
-                self.record_capability("tail-return-inferred", "recursive return type");
-            }
             return Ok((instance, result));
         }
         if self.stack.len() == 128 {
@@ -2858,6 +2950,11 @@ impl Analyzer<'_> {
                 let first = args.next().expect("resolved iteration arity");
                 let second = args.next().expect("resolved iteration arity");
                 return self.iterate([first, second], operation, span, None);
+            }
+            Adapter::ListPredicate(operation) => {
+                let source = args.next().expect("resolved list predicate arity");
+                let predicate = args.next().expect("resolved list predicate arity");
+                self.list_predicate(operation, source, predicate, span)?
             }
             Adapter::EnumReduce => {
                 let source = args.next().expect("resolved Enum.reduce arity");

@@ -1,5 +1,6 @@
-use crate::analysis::{ExprKind, FunctionId, Type, TypedExpr};
+use crate::analysis::{ExprKind, ForCollection, FunctionId, Type, TypedExpr};
 use crate::diagnostic::{Diagnostic, Span};
+use crate::int_checked::Unary;
 use crate::shapes::{Shape, Shapes};
 use crate::wire::{Spec, SpecType};
 use std::{cmp::Ordering, fmt};
@@ -8,6 +9,77 @@ pub struct Contract<'a> {
     span: &'a Span,
     arguments: &'a [SpecType],
     result: &'a SpecType,
+}
+
+struct ValueScope<'a> {
+    input: ValueInput<'a>,
+    parent: Option<&'a ValueScope<'a>>,
+}
+
+enum ValueInput<'a> {
+    Case {
+        subjects: &'a [TypedExpr],
+        bindings: &'a [(u32, TypedExpr)],
+    },
+    Try(&'a TypedExpr),
+}
+
+fn resolved_value<'a>(
+    expression: &TypedExpr,
+    mut scope: Option<&'a ValueScope<'a>>,
+) -> Option<(&'a TypedExpr, Option<&'a ValueScope<'a>>)> {
+    while let Some(frame) = scope {
+        let (resolved, value_scope) = match (&expression.kind, &frame.input) {
+            (ExprKind::CaseValue { subject, steps }, ValueInput::Case { subjects, .. })
+                if steps.is_empty() =>
+            {
+                (subjects.get(*subject), frame.parent)
+            }
+            (ExprKind::Variable(version), ValueInput::Case { bindings, .. }) => {
+                let Some((_, value)) = bindings.iter().find(|(binding, _)| binding == version)
+                else {
+                    scope = frame.parent;
+                    continue;
+                };
+                (Some(value), Some(frame))
+            }
+            (ExprKind::TryValue, ValueInput::Try(value)) => (Some(*value), frame.parent),
+            _ => {
+                scope = frame.parent;
+                continue;
+            }
+        };
+        return resolved
+            .filter(|value| value.ty == expression.ty)
+            .map(|value| (value, value_scope));
+    }
+    None
+}
+
+fn literal_sign(expression: &TypedExpr, scope: Option<&ValueScope<'_>>) -> Option<Ordering> {
+    if let Some((value, outer)) = resolved_value(expression, scope) {
+        return literal_sign(value, outer);
+    }
+    match &expression.kind {
+        ExprKind::Integer(value) => Some(value.cmp(&0)),
+        ExprKind::LargeInteger(decimal) => Some(if decimal.starts_with('-') {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        }),
+        ExprKind::Block(items) => literal_sign(items.last()?, scope),
+        ExprKind::IntegerUnary(operation, value) => {
+            let sign = literal_sign(value, scope)?;
+            match operation {
+                Unary::Plus => Some(sign),
+                Unary::Negate => Some(sign.reverse()),
+                Unary::Abs if sign == Ordering::Less => Some(Ordering::Greater),
+                Unary::Abs => Some(sign),
+                Unary::BitNot => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 impl<'a> Contract<'a> {
@@ -237,42 +309,146 @@ impl SpecType {
     // Check the sign of values that are visible here. A declaration never changes
     // the integer layout or supplies a value fact to code generation.
     fn accepts_expression(&self, value: &TypedExpr, shapes: &Shapes) -> bool {
+        if self.refines_sign() {
+            self.accepts_value(value, shapes, None)
+        } else {
+            self.accepts(value.ty, shapes)
+        }
+    }
+
+    fn refines_sign(&self) -> bool {
+        match self {
+            Self::NonNegInteger | Self::PosInteger | Self::NegInteger => true,
+            Self::List { element } => element.refines_sign(),
+            Self::Tuple { fields } | Self::Union { members: fields } => {
+                fields.iter().any(Self::refines_sign)
+            }
+            _ => false,
+        }
+    }
+
+    fn accepts_value(
+        &self,
+        value: &TypedExpr,
+        shapes: &Shapes,
+        scope: Option<&ValueScope<'_>>,
+    ) -> bool {
         if !self.accepts(value.ty, shapes) {
             return false;
         }
+        if let Some((value, outer)) = resolved_value(value, scope) {
+            return self.accepts_value(value, shapes, outer);
+        }
+        if let Some(sign) = literal_sign(value, scope) {
+            return self.accepts_sign(sign);
+        }
         match (&value.kind, self) {
-            (ExprKind::Integer(integer), _) => self.accepts_sign(integer.cmp(&0)),
-            (ExprKind::LargeInteger(decimal), _) => {
-                self.accepts_sign(if decimal.starts_with('-') {
-                    Ordering::Less
-                } else {
-                    Ordering::Greater
-                })
-            }
             (ExprKind::Block(items), _) => items
                 .last()
-                .is_none_or(|last| self.accepts_expression(last, shapes)),
-            (ExprKind::Case { clauses, .. }, _) => clauses.iter().all(|clause| {
-                clause.body.diverges() || self.accepts_expression(&clause.body, shapes)
+                .is_none_or(|last| self.accepts_value(last, shapes, scope)),
+            (
+                ExprKind::Case {
+                    subjects, clauses, ..
+                },
+                _,
+            ) => clauses.iter().all(|clause| {
+                let frame = ValueScope {
+                    input: ValueInput::Case {
+                        subjects,
+                        bindings: &clause.bindings,
+                    },
+                    parent: scope,
+                };
+                clause.body.diverges() || self.accepts_value(&clause.body, shapes, Some(&frame))
             }),
             (ExprKind::Cond(clauses), _) => clauses
                 .iter()
-                .all(|(_, body)| body.diverges() || self.accepts_expression(body, shapes)),
+                .all(|(_, body)| body.diverges() || self.accepts_value(body, shapes, scope)),
+            (ExprKind::TryAfter { body, cleanup }, _) => {
+                cleanup.diverges() || self.accepts_value(body, shapes, scope)
+            }
+            (
+                ExprKind::TryHandle {
+                    body,
+                    success,
+                    rescues,
+                    caught,
+                },
+                _,
+            ) => {
+                let frame = ValueScope {
+                    input: ValueInput::Try(body),
+                    parent: scope,
+                };
+                success.as_deref().is_none_or(|value| {
+                    value.diverges() || self.accepts_value(value, shapes, Some(&frame))
+                }) && rescues
+                    .iter()
+                    .map(|handler| &handler.body)
+                    .chain(caught.iter().map(|(_, handler)| handler.as_ref()))
+                    .all(|handler| handler.diverges() || self.accepts_value(handler, shapes, scope))
+            }
             (ExprKind::Tuple(items), Self::Tuple { fields }) => fields
                 .iter()
                 .zip(items)
-                .all(|(field, item)| field.accepts_expression(item, shapes)),
+                .all(|(field, item)| field.accepts_value(item, shapes, scope)),
             (ExprKind::List { items, tail }, Self::List { element }) => {
                 items
                     .iter()
-                    .all(|item| element.accepts_expression(item, shapes))
+                    .all(|item| element.accepts_value(item, shapes, scope))
                     && tail
                         .as_ref()
-                        .is_none_or(|rest| self.accepts_expression(rest, shapes))
+                        .is_none_or(|rest| self.accepts_value(rest, shapes, scope))
             }
-            (ExprKind::Tuple(_) | ExprKind::List { .. }, Self::Union { members }) => members
+            (
+                ExprKind::ForCollect {
+                    body,
+                    collection: ForCollection::List,
+                    ..
+                },
+                Self::List { element },
+            ) => element.accepts_yields(body, shapes, scope),
+            (
+                ExprKind::Tuple(_)
+                | ExprKind::List { .. }
+                | ExprKind::ForCollect {
+                    collection: ForCollection::List,
+                    ..
+                },
+                Self::Union { members },
+            ) => members
                 .iter()
-                .any(|member| member.accepts_expression(value, shapes)),
+                .any(|member| member.accepts_value(value, shapes, scope)),
+            _ => true,
+        }
+    }
+
+    fn accepts_yields(
+        &self,
+        flow: &TypedExpr,
+        shapes: &Shapes,
+        scope: Option<&ValueScope<'_>>,
+    ) -> bool {
+        match &flow.kind {
+            ExprKind::ForYield { value, .. } => self.accepts_value(value, shapes, scope),
+            ExprKind::ForLoop { body, .. } | ExprKind::ForFilter { body, .. } => {
+                self.accepts_yields(body, shapes, scope)
+            }
+            ExprKind::Block(items) => items
+                .iter()
+                .all(|item| self.accepts_yields(item, shapes, scope)),
+            ExprKind::Case {
+                subjects, clauses, ..
+            } => clauses.iter().all(|clause| {
+                let frame = ValueScope {
+                    input: ValueInput::Case {
+                        subjects,
+                        bindings: &clause.bindings,
+                    },
+                    parent: scope,
+                };
+                self.accepts_yields(&clause.body, shapes, Some(&frame))
+            }),
             _ => true,
         }
     }

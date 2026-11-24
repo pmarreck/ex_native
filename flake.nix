@@ -218,6 +218,7 @@
         collections = applicationFor valueFixtures "collections" "TypedCollections.main/0" null;
         contracts = applicationFor valueFixtures "contracts" "ContractValues.main/0" null;
         sign-contracts = applicationFor valueFixtures "contracts" "ContractValues.signed_main/0" bigintVendor;
+        unchecked-sign = applicationFor valueFixtures "contracts" "ContractValues.unchecked_sign/0" bigintVendor;
         equality = applicationFor valueFixtures "equality" "StructuralEquality.main/0" null;
         maps = applicationFor valueFixtures "maps" "TypedMaps.main/0" null;
         map-update = applicationFor valueFixtures "maps" "TypedMaps.missing/0" null;
@@ -409,6 +410,8 @@
         enum-map-join = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.joining/0" null;
         enum-each = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.each/0" null;
         enum-filter = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.filtering/0" null;
+        enum-find-index = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.finding_index/0" null;
+        enum-split-with = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.partitioning/0" null;
         enum-reduce = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.reducing/0" null;
         into-bits = applicationFor comprehensionFixtures "options" "NativeCollectionOptions.bits/0" null;
         filter-bindings = applicationFor comprehensionFixtures "filters" "NativeFilterBindings.main/0" null;
@@ -449,6 +452,7 @@
         plain_factorial = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.plain_factorial/0" bigintVendor;
         fixed_factorial = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.fixed_factorial/0" bigintVendor;
         damerau = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.damerau/0" bigintGraphemeVendor;
+        quicksort = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.quicksort/0" bigintVendor;
         integer_power = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.integer_power/0" bigintVendor;
         id3 = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.id3/0" bigintVendor;
         ordered = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.ordered/0" null;

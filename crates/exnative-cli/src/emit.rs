@@ -6,8 +6,9 @@ mod tail;
 
 use crate::analysis::{
     Adapter, BitPosition, BooleanOp, CollectorValue, ExprKind, ForDomain, FunctionId, FunctionTail,
-    GraphemeOp, ListAccess, ListOperation, MatchStep, Program, Projection, RadixOp, RaiseKind,
-    RegexCapture, RegexRun, RescueMessage, TransferKind, TrimOp, Type, TypedExpr, puts_types,
+    GraphemeOp, ListAccess, ListOperation, ListPredicate, MatchStep, Program, Projection, RadixOp,
+    RaiseKind, RegexCapture, RegexRun, RescueMessage, TransferKind, TrimOp, Type, TypedExpr,
+    puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -1778,6 +1779,41 @@ fn expression<'a>(
             write!(rust, "; if {test} {{ ").unwrap();
             expression(body, indices, rust, line, mappings, representation);
             rust.push_str(" } else { \"nil\" } }");
+        }
+        ExprKind::ListPredicate {
+            operation,
+            source,
+            predicate,
+        } => {
+            rust.push_str("{ let _source = ");
+            expression(source, indices, rust, line, mappings, representation);
+            match operation {
+                ListPredicate::FindIndex => rust.push_str("; 'found: { for (_index, _for_item) in _source.iter().cloned().enumerate() { let _condition = "),
+                ListPredicate::SplitWith => rust.push_str("; let mut _matching = Vec::new(); let mut _remaining = Vec::new(); for _for_item in _source.iter().cloned() { let _condition = "),
+            }
+            expression(predicate, indices, rust, line, mappings, representation);
+            let shapes = representation.shapes;
+            let truth = truth_test(predicate.ty, shapes);
+            match operation {
+                ListPredicate::FindIndex => {
+                    // The allocated list and argv have at least one byte of storage per element.
+                    let index = if representation.bigint {
+                        "Integer::Small(_index as i64)"
+                    } else {
+                        "_index as i64"
+                    };
+                    let found = coerce(index, Type::Integer, expr.ty, shapes);
+                    let missing = coerce("\"nil\"", Type::Atom, expr.ty, shapes);
+                    write!(
+                        rust,
+                        "; if {truth} {{ break 'found {found}; }} }} {missing} }} }}"
+                    )
+                    .unwrap();
+                }
+                ListPredicate::SplitWith => {
+                    write!(rust, "; if {truth} {{ _matching.push(_for_item); }} else {{ _remaining.push(_for_item); }} }} std::rc::Rc::new((List::from_values(_matching.into_iter()), List::from_values(_remaining.into_iter()))) }}").unwrap();
+                }
+            }
         }
         ExprKind::ForItem { preserve, .. } => {
             rust.push_str("_for_item");

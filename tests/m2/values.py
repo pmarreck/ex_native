@@ -122,7 +122,14 @@ def check_sign_contracts(source, paths, scratch, env):
     for entry, detail in [("cached_sign_violation", "pos_integer()"),
                           ("nested_sign_violation", "{[non_neg_integer()]}"),
                           ("invalid_sign_result", "non_neg_integer()"),
-                          ("branch_sign_violation", "non_neg_integer()")]:
+                          ("branch_sign_violation", "non_neg_integer()"),
+                          ("assignment_sign_violation", "non_neg_integer()"),
+                          ("case_sign_violation", "non_neg_integer()"),
+                          ("cleanup_sign_violation", "non_neg_integer()"),
+                          ("rescued_sign_violation", "non_neg_integer()"),
+                          ("comprehension_sign_violation", "[non_neg_integer()]"),
+                          ("unary_sign_violation", "non_neg_integer()"),
+                          ("unary_zero_violation", "pos_integer()")]:
         result = subprocess.run(
             ["exn", "check", source, "--native", "--entry", f"ContractValues.{entry}/0", "--diagnostics", "json"],
             cwd=scratch, env=env, capture_output=True, timeout=30,
@@ -132,6 +139,18 @@ def check_sign_contracts(source, paths, scratch, env):
         assert diagnostic["code"] == "EXN-TYPE-CONTRACT" and detail in diagnostic["message"], diagnostic
         assert diagnostic["path"][0] == f"ContractValues.{entry}/0", diagnostic
         assert diagnostic["related"][0]["message"] == "declared @spec", diagnostic
+        if entry == "cached_sign_violation":
+            assert diagnostic["span"]["line"] == 71 and "argument 1" in diagnostic["message"], diagnostic
+
+
+def check_unchecked_sign(source, paths, scratch, env):
+    for value in (-1, 2**62 + 5):
+        args = (str(value),)
+        oracle = run("elixir", "-r", source, "-e", "ContractValues.unchecked_sign()", "--", *args,
+                     cwd=scratch, env=env)
+        assert oracle == f"{value}\n{value * 2}\n1\n".encode(), oracle
+        if paths:
+            assert run(paths["executable"], *args, cwd=scratch, env=env) == oracle
 
 
 def check_equality(source, paths, scratch, env):
@@ -202,6 +221,7 @@ if __name__ == "__main__":
         check_sequence(fixtures / "sequence.ex", values.get("sequence"), scratch, env)
         check_contracts(fixtures / "contracts.ex", values.get("contracts"), scratch, env)
         check_sign_contracts(fixtures / "contracts.ex", values.get("sign-contracts"), scratch, env)
+        check_unchecked_sign(fixtures / "contracts.ex", values.get("unchecked-sign"), scratch, env)
         check_equality(fixtures / "equality.ex", values.get("equality"), scratch, env)
         check_structs(fixtures / "structs.ex", values.get("structs"), scratch, env)
     if values:

@@ -199,7 +199,30 @@ defmodule Math.Integer do
   defp _ipow(result, base, exp), do: _ipow(result, base * base, exp >>> 1)
 end
 
+# QuickSort with Enum.split_with/2 from elixir-snippets at 10cad0f.
+defmodule QuickSort do
+  def qsort([]), do: []
+
+  def qsort([pivot | rest]) do
+    {left, right} = Enum.split_with(rest, &(&1 < pivot))
+    qsort(left) ++ [pivot] ++ qsort(right)
+  end
+end
+
 defmodule NativeAdditionalSnippets do
+  def quicksort do
+    System.argv()
+    |> Enum.map(&String.to_integer/1)
+    |> QuickSort.qsort()
+    |> print_sorted()
+  end
+
+  defp print_sorted([]), do: :ok
+  defp print_sorted([value | rest]) do
+    IO.puts(value)
+    print_sorted(rest)
+  end
+
   def integer_power do
     [base, exponent] = System.argv()
     IO.puts(Math.Integer.algorithmic_pow(String.to_integer(base), String.to_integer(exponent)))

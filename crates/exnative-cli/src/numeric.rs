@@ -279,6 +279,7 @@ impl Proof<'_> {
             | ExprKind::ForUpdate { .. }
             | ExprKind::ForLoop { .. }
             | ExprKind::ForFilter { .. }
+            | ExprKind::ListPredicate { .. }
             | ExprKind::BitLengthCheck { .. }
             | ExprKind::BitLiteralCheck { .. }
             | ExprKind::BitBuild(_)
