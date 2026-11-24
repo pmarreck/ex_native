@@ -137,6 +137,20 @@ impl Equality {
             (Some(Shape::Function { .. }), Some(Shape::Function { .. })) => {
                 (left == right).to_string()
             }
+            (
+                Some(Shape::Closure {
+                    id: left_id,
+                    captures: left,
+                }),
+                Some(Shape::Closure {
+                    id: right_id,
+                    captures: right,
+                }),
+            ) if left_id == right_id => self.product(
+                exact,
+                left.iter().copied().zip(right.iter().copied()),
+                representation,
+            ),
             (Some(Shape::Map(left)), Some(Shape::Map(right))) => {
                 let (Some((left_key, left_value)), Some((right_key, right_value))) = (left, right)
                 else {

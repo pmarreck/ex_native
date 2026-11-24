@@ -271,6 +271,7 @@ fn native_name(ty: Type, shapes: &Shapes) -> &'static str {
             Shape::Map(_) => "a typed map",
             Shape::Struct { .. } => "a struct",
             Shape::Function { .. } => "a named function capture",
+            Shape::Closure { .. } => "an anonymous function",
             Shape::Union(_) => "a finite union",
         },
     }

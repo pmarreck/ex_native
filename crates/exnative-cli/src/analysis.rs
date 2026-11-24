@@ -699,9 +699,9 @@ pub fn analyze(definitions: &[Function], entry: FunctionId) -> Result<Program, D
         })?;
     analyzer.visit(&entry, &[], &function.span)?;
     analyzer.reachability.excluded_functions = functions
-        .keys()
-        .filter(|id| !analyzer.lowered.contains_key(*id))
-        .map(ToString::to_string)
+        .iter()
+        .filter(|(id, function)| !function.lifted && !analyzer.lowered.contains_key(*id))
+        .map(|(id, _)| id.to_string())
         .collect();
     let mut program = Program {
         entry,
@@ -724,6 +724,12 @@ pub fn analyze(definitions: &[Function], entry: FunctionId) -> Result<Program, D
 struct ActiveFunction {
     arguments: Vec<Type>,
     results: Vec<Type>,
+}
+
+struct Callable {
+    target: FunctionId,
+    remote: bool,
+    captures: Vec<Type>,
 }
 
 struct Analyzer<'a> {
@@ -785,7 +791,7 @@ impl Analyzer<'_> {
                             params.iter().copied().zip(args.iter().copied()).collect();
                         self.return_hint(body, &scope)
                     }
-                    Some(Implementation::Clauses { clauses }) => {
+                    Some(Implementation::Clauses { clauses, .. }) => {
                         self.join_return_hints(clauses.iter().map(|clause| &clause.body), &[])
                     }
                     None => None,
@@ -854,17 +860,28 @@ impl Analyzer<'_> {
                 let body = self.expression(body, id, &params)?;
                 (params, body)
             }
-            Implementation::Clauses { clauses } => {
+            Implementation::Clauses { captures, clauses } => {
+                if captures.len() > args.len() {
+                    return Err(self.reject(
+                        "EXN-INTERNAL",
+                        "closure has more captures than parameters",
+                        &function.span,
+                    ));
+                }
                 let params: Vec<_> = args
                     .iter()
                     .copied()
                     .enumerate()
                     .map(|(index, ty)| {
                         // The frontend's numbered lexical bindings start at zero.
-                        (u32::MAX - index as u32, ty)
+                        let version = captures
+                            .get(index)
+                            .copied()
+                            .unwrap_or(u32::MAX - index as u32);
+                        (version, ty)
                     })
                     .collect();
-                let subjects = params
+                let subjects = params[captures.len()..]
                     .iter()
                     .enumerate()
                     .map(|(index, &(version, ty))| TypedExpr {
@@ -878,7 +895,7 @@ impl Analyzer<'_> {
                     subjects,
                     clauses,
                     id,
-                    &[],
+                    &params[..captures.len()],
                     MatchFailure::Function(id.clone()),
                 )?;
                 (
@@ -1071,34 +1088,20 @@ impl Analyzer<'_> {
                     ExprKind::FunctionRef,
                 )
             }
-            Node::Invoke { callee, args } => {
-                let callee = self.expression(callee, caller, params)?;
-                let Some(Shape::Function { id, remote }) = self.shapes.get(callee.ty).cloned()
-                else {
-                    return Err(self.reject(
-                        "EXN-CALL",
-                        "invocation requires one statically resolved function capture",
-                        &callee.span,
-                    ));
-                };
-                if args.len() != id.arity {
-                    return Err(self.reject(
-                        "EXN-CALL",
-                        format!("capture {id} cannot take {} arguments", args.len()),
-                        &expr.span,
-                    ));
-                }
-                let adapter = self.resolve_call(&id, remote, &expr.span)?;
-                let args = self.collection_items(args, caller, params)?;
-                let (ty, kind) = self.lower_call(id, adapter, args, &expr.span)?;
-                let call = TypedExpr {
-                    id: format!("{}.call", expr.id),
-                    span: expr.span.clone(),
-                    ty,
-                    kind,
-                };
-                (ty, ExprKind::Block(vec![callee, call]))
+            Node::Closure {
+                name,
+                arity,
+                captures,
+            } => {
+                let captures = self.collection_items(captures, caller, params)?;
+                let target = FunctionId::new(&caller.module, name, arity + captures.len());
+                self.record_capability("closure", "anonymous function");
+                let ty = self
+                    .shapes
+                    .closure(target, captures.iter().map(|capture| capture.ty).collect());
+                (ty, ExprKind::Tuple(captures))
             }
+            Node::Invoke { callee, args } => self.invoke(expr, callee, args, caller, params)?,
             Node::DynamicCall { name, arity } => {
                 return Err(self.reject(
                     "EXN-TYPE-UNRESOLVED",
@@ -1297,6 +1300,163 @@ impl Analyzer<'_> {
         let (ty, kind) = self.lower_call(id, adapter, args, &expr.span)?;
         Ok(TypedExpr {
             id: expr.id.clone(),
+            span: expr.span.clone(),
+            ty,
+            kind,
+        })
+    }
+
+    fn invoke(
+        &mut self,
+        expr: &Expr,
+        callee: &Expr,
+        args: &[Expr],
+        caller: &FunctionId,
+        params: &[(u32, Type)],
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let callee = self.expression(callee, caller, params)?;
+        let args = self.collection_items(args, caller, params)?;
+        if let Some(Shape::Union(members)) = self.shapes.get(callee.ty).cloned() {
+            return self.invoke_variants(expr, callee, args, members);
+        }
+        let callable = self.callable(callee.ty, &callee.span)?;
+        let has_captures = !callable.captures.is_empty();
+        let call = self.call_captured(expr, callable, args, None)?;
+        let ty = call.ty;
+        let kind = if !has_captures {
+            ExprKind::Block(vec![callee, call])
+        } else {
+            ExprKind::Case {
+                subjects: vec![callee],
+                clauses: vec![CaseClause {
+                    checks: Vec::new(),
+                    bindings: Vec::new(),
+                    guards: Vec::new(),
+                    body: call,
+                }],
+                exhaustive: true,
+                failure: MatchFailure::Case,
+            }
+        };
+        Ok((ty, kind))
+    }
+
+    fn invoke_variants(
+        &mut self,
+        expr: &Expr,
+        callee: TypedExpr,
+        args: Vec<TypedExpr>,
+        members: Vec<Type>,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let mut clauses = Vec::with_capacity(members.len());
+        for (member, ty) in members.into_iter().enumerate() {
+            let callable = self.callable(ty, &callee.span)?;
+            let arguments = args
+                .iter()
+                .enumerate()
+                .map(|(index, argument)| TypedExpr {
+                    id: format!("{}.argument.{member}.{index}", expr.id),
+                    span: argument.span.clone(),
+                    ty: argument.ty,
+                    kind: match argument.kind {
+                        ExprKind::Integer(value) => ExprKind::Integer(value),
+                        _ => ExprKind::CaseValue {
+                            subject: index + 1,
+                            steps: Vec::new(),
+                        },
+                    },
+                })
+                .collect();
+            let body = self.call_captured(expr, callable, arguments, Some(member))?;
+            let receiver = TypedExpr {
+                id: format!("{}.receiver.{member}", expr.id),
+                span: callee.span.clone(),
+                ty: callee.ty,
+                kind: ExprKind::CaseValue {
+                    subject: 0,
+                    steps: Vec::new(),
+                },
+            };
+            clauses.push(CaseClause {
+                checks: vec![MatchCheck::Variant {
+                    value: receiver,
+                    member,
+                    id: member,
+                }],
+                bindings: Vec::new(),
+                guards: Vec::new(),
+                body,
+            });
+        }
+        let subjects = std::iter::once(callee).chain(args).collect();
+        self.record_capability(
+            "closure-dispatch",
+            "call with several resolved function targets",
+        );
+        Ok(self.case_expression(subjects, clauses, false, MatchFailure::Unreachable))
+    }
+
+    fn callable(&self, ty: Type, span: &Span) -> Result<Callable, Diagnostic> {
+        match self.shapes.get(ty).cloned() {
+            Some(Shape::Function { id, remote }) => Ok(Callable {
+                target: id,
+                remote,
+                captures: Vec::new(),
+            }),
+            Some(Shape::Closure { id, captures }) => Ok(Callable {
+                target: id,
+                remote: false,
+                captures,
+            }),
+            _ => Err(self.reject(
+                "EXN-CALL",
+                "invocation requires function values for all alternatives",
+                span,
+            )),
+        }
+    }
+
+    fn call_captured(
+        &mut self,
+        expr: &Expr,
+        callable: Callable,
+        args: Vec<TypedExpr>,
+        variant: Option<usize>,
+    ) -> Result<TypedExpr, Diagnostic> {
+        let arity = callable.target.arity - callable.captures.len();
+        if args.len() != arity {
+            return Err(self.reject(
+                "EXN-CALL",
+                format!(
+                    "function expects {arity} arguments, received {}",
+                    args.len()
+                ),
+                &expr.span,
+            ));
+        }
+        let adapter = self.resolve_call(&callable.target, callable.remote, &expr.span)?;
+        let mut inputs: Vec<_> = callable
+            .captures
+            .into_iter()
+            .enumerate()
+            .map(|(index, ty)| {
+                let steps = variant
+                    .into_iter()
+                    .map(MatchStep::Variant)
+                    .chain([MatchStep::Field(index)])
+                    .collect();
+                TypedExpr {
+                    id: format!("{}.environment.{variant:?}.{index}", expr.id),
+                    span: expr.span.clone(),
+                    ty,
+                    kind: ExprKind::CaseValue { subject: 0, steps },
+                }
+            })
+            .collect();
+        inputs.extend(args);
+        let (ty, kind) = self.lower_call(callable.target, adapter, inputs, &expr.span)?;
+        Ok(TypedExpr {
+            id: format!("{}.call.{variant:?}", expr.id),
             span: expr.span.clone(),
             ty,
             kind,

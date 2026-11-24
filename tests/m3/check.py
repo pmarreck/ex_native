@@ -223,14 +223,21 @@ def check_bindings(source, paths, root, env):
 
 
 def check_captures(source, paths, root, env):
-    oracle = run("elixir", "-r", source, "-e", "NativeCaptures.main()", root=root, env=env)
-    assert oracle.stdout == b"true\nfalse\npassed\nreceiver\nargument\nargument\nremote\n"
+    prefix = b"true\nfalse\npassed\nreceiver\nargument\nargument\nremote\n"
+    for args, value in [((), b"pinned"), (("plain",), b"plain"), (("wrong",), b"wrong")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeCaptures.main()", "--", *args, root=root, env=env)
+        selected = b"choose\nselected\nlater\nselected\n" if args == ("wrong",) else b"choose\nselected\nselected\n"
+        assert oracle.stdout == (prefix + b"true\ninitial\n" + value
+                                 + b"\ntrue\nfalse\nouter\ninner\nlater\nshorthand\ntrue\nfalse\n"
+                                 + selected)
+        if paths:
+            native = run(paths["captures"]["executable"], *args, root=root, env=env)
+            assert native.stdout == oracle.stdout
     if paths:
-        native = run(paths["captures"]["executable"], root=root, env=env)
-        assert native.stdout == oracle.stdout
         evidence = Path(paths["captures"]["evidence"])
         report = json.loads((evidence / "reachability.json").read_text())
-        assert report["dependencies"] == [] and "function-capture" in report["capabilities"]
+        assert report["dependencies"] == []
+        assert {"function-capture", "closure", "closure-dispatch"} <= report["capabilities"].keys()
         assert "NativeCaptures.other/1" in report["excluded_functions"]
 
 

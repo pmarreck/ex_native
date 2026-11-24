@@ -172,6 +172,7 @@ pub enum MatchFailure {
     WithElse,
     Comprehension,
     BinaryFrame,
+    Unreachable,
 }
 
 #[derive(Clone)]
@@ -281,6 +282,7 @@ impl Analyzer<'_> {
             }
             MatchFailure::Comprehension => self.record_capability("for-list", "for"),
             MatchFailure::BinaryFrame => self.record_capability("for-binary", "binary frame"),
+            MatchFailure::Unreachable => {}
         }
         'clauses: for clause in clauses {
             if clause.patterns.len() != roots.len() {
@@ -316,7 +318,7 @@ impl Analyzer<'_> {
         Ok(self.case_expression(subjects, lowered, exhaustive, failure))
     }
 
-    fn case_expression(
+    pub(super) fn case_expression(
         &mut self,
         subjects: Vec<TypedExpr>,
         lowered: Vec<CaseClause>,

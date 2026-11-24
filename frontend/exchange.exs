@@ -1,5 +1,5 @@
 defmodule ExNative.Frontend.Exchange do
-  alias ExNative.Frontend.{Bindings, Capture}
+  alias ExNative.Frontend.{Bindings, Capture, Closures}
 
   @max_frame 16 * 1024 * 1024
 
@@ -44,10 +44,12 @@ defmodule ExNative.Frontend.Exchange do
           public: visibility == :def,
           span: origin,
           specs: Map.get(contracts, key, []),
-          implementation: clauses |> implementation(id, file, origin) |> Bindings.normalize()
+          implementation: implementation(clauses, id, file, origin)
         }
       end
     end)
+    |> Closures.lift()
+    |> Enum.map(&%{&1 | implementation: Bindings.normalize(&1.implementation)})
   end
 
   defp specs(typespecs, file) do
@@ -193,6 +195,24 @@ defmodule ExNative.Frontend.Exchange do
     else
       unsupported("comprehension collection options")
     end
+  end
+
+  defp node({:fn, _, clauses}, id, file, origin) do
+    clauses = Enum.with_index(clauses, fn {:->, meta, [head, body]}, index ->
+      origin = span(file, meta, origin)
+      {patterns, guards} = case head do
+        [{:when, _, args}] ->
+          {guard, patterns} = List.pop_at(args, -1)
+          {patterns, guard_alternatives(guard)}
+
+        patterns ->
+          {patterns, []}
+      end
+
+      clause(patterns, guards, body, "#{id}.clause.#{index}", file, origin)
+    end)
+
+    %{kind: "anonymous", clauses: clauses}
   end
 
   defp node({:&, _, [{:/, _, [{name, _, context}, arity]}]}, _id, _file, _origin)

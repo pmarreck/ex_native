@@ -358,6 +358,8 @@ pub(super) fn emit<'a>(
         } else {
             "break 'exn_case 0i64; "
         });
+    } else if !exhaustive && matches!(failure, MatchFailure::Unreachable) {
+        rust.push_str("unreachable!(\"all native variants handled\"); ");
     } else if !exhaustive {
         let error = if let MatchFailure::Function(id) = failure {
             format!("FunctionClause({:?})", id.to_string())
@@ -368,7 +370,8 @@ pub(super) fn emit<'a>(
                 MatchFailure::WithElse => "WithClause",
                 MatchFailure::Function(_)
                 | MatchFailure::Comprehension
-                | MatchFailure::BinaryFrame => unreachable!(),
+                | MatchFailure::BinaryFrame
+                | MatchFailure::Unreachable => unreachable!(),
             };
             let value = value_text("&_case_subject0", subjects[0].ty, representation);
             format!("{variant}({value})")
@@ -542,6 +545,7 @@ pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'
             Shape::Map(_) => "\"map value\".to_owned()".into(),
             Shape::Struct { module, .. } => format!("{module:?}.to_owned()"),
             Shape::Function { id, .. } => format!("{:?}.to_owned()", format!("&{id}")),
+            Shape::Closure { .. } => "\"anonymous function\".to_owned()".into(),
         },
         Type::BinaryList => list_text(value, Type::Binary, representation),
     }

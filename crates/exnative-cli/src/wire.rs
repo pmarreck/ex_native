@@ -24,6 +24,8 @@ pub struct Function {
     pub name: String,
     pub arity: usize,
     pub public: bool,
+    #[serde(default)]
+    pub lifted: bool,
     pub span: Span,
     #[serde(default)]
     pub specs: Vec<Spec>,
@@ -84,8 +86,15 @@ pub enum SpecType {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Implementation {
-    Direct { params: Vec<u32>, body: Expr },
-    Clauses { clauses: Vec<Clause> },
+    Direct {
+        params: Vec<u32>,
+        body: Expr,
+    },
+    Clauses {
+        #[serde(default)]
+        captures: Vec<u32>,
+        clauses: Vec<Clause>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -153,6 +162,11 @@ pub enum Node {
         module: Option<String>,
         name: String,
         arity: usize,
+    },
+    Closure {
+        name: String,
+        arity: usize,
+        captures: Vec<Expr>,
     },
     Invoke {
         callee: Box<Expr>,
