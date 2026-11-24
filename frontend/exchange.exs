@@ -416,19 +416,18 @@ defmodule ExNative.Frontend.Exchange do
   defp bit_pattern({:"::", meta, [value, spec]}, id, file, fallback) do
     origin = span(file, meta, fallback)
 
-    case integer_bit_format(spec) do
-      {:ok, width, order, signed} when width <= 64 ->
+    case bit_format(spec) do
+      {:ok, %{type: :binary, size: size} = format} ->
         %{
-          kind: "integer",
+          kind: "binary",
           span: origin,
-          width: width,
-          little: order == :little,
-          signed: signed,
+          size: bit_size_expression(size, id <> ".size", file, origin),
+          unit: format.unit || 8,
           pattern: pattern(value, id, file, origin)
         }
 
-      {:ok, _, _, _} ->
-        %{kind: "unsupported", span: origin, description: "integer bit segment wider than 64 bits"}
+      {:ok, %{type: :integer} = format} ->
+        integer_bit_pattern(format, value, id, file, origin)
 
       {:error, description} ->
         %{kind: "unsupported", span: origin, description: description}
@@ -438,22 +437,59 @@ defmodule ExNative.Frontend.Exchange do
   defp bit_pattern(_, _id, _file, origin),
     do: %{kind: "unsupported", span: origin, description: "unrecognized bit segment"}
 
+  defp bit_size_expression(nil, _id, _file, _origin), do: nil
+  defp bit_size_expression({:^, _, [variable]}, id, file, origin),
+    do: expression(variable, id, file, origin)
+  defp bit_size_expression(value, id, file, origin), do: expression(value, id, file, origin)
+
+  defp integer_bit_pattern(format, value, id, file, origin) do
+    case integer_bit_width(format) do
+      {:ok, width} when width <= 64 ->
+        %{
+          kind: "integer",
+          span: origin,
+          width: width,
+          little: format.order == :little,
+          signed: format.signed,
+          pattern: pattern(value, id, file, origin)
+        }
+
+      {:ok, _} ->
+        %{kind: "unsupported", span: origin, description: "integer bit segment wider than 64 bits"}
+
+      {:error, description} ->
+        %{kind: "unsupported", span: origin, description: description}
+    end
+  end
+
   defp literal_bit_part({:"::", _, [bytes, {:binary, _, _}]}) when is_binary(bytes),
     do: bytes
 
   defp literal_bit_part({:"::", _, [value, spec]}) when is_integer(value) do
-    case integer_bit_format(spec) do
-      {:ok, width, :big, _} when width <= 64 -> <<value::big-size(width)>>
-      {:ok, width, :little, _} when width <= 64 -> <<value::little-size(width)>>
+    with {:ok, %{type: :integer, order: order} = format} <- bit_format(spec),
+         {:ok, width} when width <= 64 <- integer_bit_width(format) do
+      case order do
+        :big -> <<value::big-size(width)>>
+        :little -> <<value::little-size(width)>>
+      end
+    else
       _ -> nil
     end
   end
 
   defp literal_bit_part(_), do: nil
 
-  defp integer_bit_format(spec) do
-    with {:ok, format} <- bit_options(spec, %{size: 8, unit: 1, order: :big, signed: false}) do
-      {:ok, format.size * format.unit, format.order, format.signed}
+  defp bit_format(spec) do
+    bit_options(spec, %{type: :integer, size: nil, unit: nil, order: :big, signed: false})
+  end
+
+  defp integer_bit_width(format) do
+    size = format.size || 8
+
+    if is_integer(size) and size >= 0 do
+      {:ok, size * (format.unit || 1)}
+    else
+      {:error, "dynamic bit segment size"}
     end
   end
 
@@ -461,12 +497,12 @@ defmodule ExNative.Frontend.Exchange do
     with {:ok, format} <- bit_options(left, format), do: bit_options(right, format)
   end
 
-  defp bit_options({:integer, _, _}, format), do: {:ok, format}
-  defp bit_options({:size, _, [size]}, format) when is_integer(size) and size >= 0,
+  defp bit_options({type, _, _}, format) when type in [:integer, :binary],
+    do: {:ok, %{format | type: type}}
+  defp bit_options({:size, _, [size]}, format),
     do: {:ok, %{format | size: size}}
   defp bit_options({:unit, _, [unit]}, format) when is_integer(unit) and unit > 0,
     do: {:ok, %{format | unit: unit}}
-  defp bit_options({:size, _, _}, _format), do: {:error, "dynamic bit segment size"}
   defp bit_options({order, _, _}, format) when order in [:big, :little],
     do: {:ok, %{format | order: order}}
   defp bit_options({sign, _, _}, format) when sign in [:signed, :unsigned],

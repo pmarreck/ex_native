@@ -39,11 +39,28 @@ def check_raw_bytes(source, paths, root, env):
         assert b"(ArgumentError) argument error" in native_error.stderr
 
 
+def check_slices(source, paths, root, env):
+    cases = [((), b"empty\n"), (("xyz",), b"120\nyz\n"), (("a",), b"97\n\n")]
+    suffix = b"AB\n16\nAB\n67\nD\n\n66\n\n" + b"size mismatch\n" * 3 + b"AB\nsize mismatch\n"
+    suffix += b"AB\nunit mismatch\n\n"
+    for args, taken in cases:
+        oracle = run("elixir", "-r", source, "-e", "NativeBitSlices.main()", "--", *args, root=root, env=env)
+        assert oracle.stdout == b"ABC\ntrue\n65\nBC\n" + taken + suffix, (args, oracle.stdout)
+        if paths:
+            assert run(paths["slices"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
+    oracle = run("elixir", "-r", source, "-e", "NativeBitSlices.edge_sizes()", root=root, env=env)
+    assert oracle.stdout == b"AB\nsize mismatch\nsize mismatch\n"
+    if paths:
+        assert run(paths["slice-large"]["executable"], root=root, env=env).stdout == oracle.stdout
+
+
 def check_graphs(paths):
     for name, app in paths.items():
         report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
-        assert report["dependencies"] == []
+        expected_deps = ["ibig"] if name == "slice-large" else []
+        assert report["dependencies"] == expected_deps
         assert ("bit-segments" in report["capabilities"]) == (name != "invalid-text")
+        assert ("binary-slices" in report["capabilities"]) == (name in {"slices", "slice-large"})
 
 
 if __name__ == "__main__":
@@ -54,6 +71,7 @@ if __name__ == "__main__":
         env = {"PATH": os.environ["PATH"], "HOME": str(root), "LANG": "C.UTF-8", "ERL_FLAGS": "+S 2:2"}
         check(fixtures / "segments.ex", paths, root, env)
         check_raw_bytes(fixtures / "raw-bytes.ex", paths, root, env)
+        check_slices(fixtures / "slices.ex", paths, root, env)
     if paths:
         check_graphs(paths)
-    print("Fixed binary and bitstring segment and byte checks passed")
+    print("Bitstring integer fields, binary slices, and byte checks passed")

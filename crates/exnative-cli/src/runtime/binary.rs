@@ -2,6 +2,14 @@
 enum Binary {
     Literal(&'static [u8]),
     Owned(std::rc::Rc<[u8]>),
+    Slice(std::rc::Rc<BinarySlice>),
+}
+
+struct BinarySlice {
+    source: Binary,
+    start: usize,
+    len: usize,
+    packed: std::cell::OnceCell<Box<[u8]>>,
 }
 
 impl Binary {
@@ -9,6 +17,20 @@ impl Binary {
         match self {
             Self::Literal(bytes) => bytes,
             Self::Owned(bytes) => bytes,
+            Self::Slice(slice) => {
+                let (start, shift) = (slice.start / 8, slice.start % 8);
+                let bytes = slice.source.as_bytes();
+                if shift == 0 {
+                    &bytes[start..start + slice.len]
+                } else {
+                    slice.packed.get_or_init(|| {
+                        bytes[start..=start + slice.len]
+                            .windows(2)
+                            .map(|pair| (pair[0] << shift) | (pair[1] >> (8 - shift)))
+                            .collect()
+                    })
+                }
+            }
         }
     }
 }

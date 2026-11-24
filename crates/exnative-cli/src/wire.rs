@@ -246,6 +246,12 @@ pub enum BitSegment {
         span: Span,
         hex: String,
     },
+    Binary {
+        span: Span,
+        size: Option<Expr>,
+        unit: usize,
+        pattern: Pattern,
+    },
     Unsupported {
         span: Span,
         description: String,

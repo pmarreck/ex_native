@@ -2,8 +2,8 @@ mod case;
 mod equality;
 
 use crate::analysis::{
-    Adapter, BooleanOp, ExprKind, FunctionId, MatchStep, Program, Projection, RadixOp, Type,
-    TypedExpr, puts_types,
+    Adapter, BitPosition, BooleanOp, ExprKind, FunctionId, MatchStep, Program, Projection, RadixOp,
+    Type, TypedExpr, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -1109,7 +1109,8 @@ fn expression<'a>(
             expression(value, indices, rust, line, mappings, representation);
             write!(
                 rust,
-                ").bit_view().bits == {width} {{ \"true\" }} else {{ \"false\" }}"
+                ").bit_view().bits == {} {{ \"true\" }} else {{ \"false\" }}",
+                bit_position(*width)
             )
             .unwrap();
         }
@@ -1122,7 +1123,8 @@ fn expression<'a>(
             expression(value, indices, rust, line, mappings, representation);
             write!(
                 rust,
-                ").bit_view().matches({offset}, &{bytes:?}) {{ \"true\" }} else {{ \"false\" }}"
+                ").bit_view().matches({}, &{bytes:?}) {{ \"true\" }} else {{ \"false\" }}",
+                bit_position(*offset)
             )
             .unwrap();
         }
@@ -1218,20 +1220,41 @@ fn match_value(subject: usize, steps: &[MatchStep], representation: Representati
             MatchStep::StructModule(module) => value = format!("{module:?}"),
             MatchStep::Variant(id) => value = format!("(*_variant{id})"),
             MatchStep::Bits {
-                offset,
-                width,
+                start,
+                end,
                 little,
                 signed,
             } => {
+                let width = bit_width(*start, *end);
+                let start = bit_position(*start);
                 value =
-                    format!("({value}).bit_view().integer({offset}, {width}, {little}, {signed})");
+                    format!("({value}).bit_view().integer({start}, {width}, {little}, {signed})");
                 if representation.bigint {
                     value = format!("Integer::Small({value})");
                 }
             }
+            MatchStep::BinarySlice { start, end } => {
+                let width = bit_width(*start, *end);
+                let start = bit_position(*start);
+                value = format!("({value}).slice_bits({start}, {width})");
+            }
         }
     }
     value
+}
+
+fn bit_position(position: BitPosition) -> String {
+    match position {
+        BitPosition::Constant(value) => value.to_string(),
+        BitPosition::SegmentEnd(id) => format!("_bit_end{id}"),
+    }
+}
+
+fn bit_width(start: BitPosition, end: BitPosition) -> String {
+    match (start, end) {
+        (BitPosition::Constant(start), BitPosition::Constant(end)) => (end - start).to_string(),
+        _ => format!("{} - {}", bit_position(end), bit_position(start)),
+    }
 }
 
 fn needs_clone(ty: Type, representation: Representation<'_>) -> bool {

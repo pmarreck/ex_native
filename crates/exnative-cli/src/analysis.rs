@@ -12,7 +12,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-pub use pattern::{CaseClause, MatchCheck, MatchFailure, MatchStep};
+pub use pattern::{BitPosition, BitWidth, CaseClause, MatchCheck, MatchFailure, MatchStep};
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FunctionId {
@@ -451,11 +451,11 @@ pub enum ExprKind {
     },
     BitLengthCheck {
         value: Box<TypedExpr>,
-        width: usize,
+        width: BitPosition,
     },
     BitLiteralCheck {
         value: Box<TypedExpr>,
-        offset: usize,
+        offset: BitPosition,
         bytes: Vec<u8>,
     },
     BitSize {

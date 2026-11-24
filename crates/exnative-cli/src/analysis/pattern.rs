@@ -17,6 +17,12 @@ pub struct CaseClause {
 
 pub enum MatchCheck {
     Predicate(TypedExpr),
+    BitExtent {
+        value: TypedExpr,
+        start: BitPosition,
+        width: BitWidth,
+        id: usize,
+    },
     ListPrefix {
         value: TypedExpr,
         id: usize,
@@ -43,8 +49,30 @@ impl MatchCheck {
             | Self::ListPrefix { value, .. }
             | Self::Variant { value, .. } => (value, None),
             Self::MapField { value, key, .. } => (value, Some(key)),
+            Self::BitExtent { value, width, .. } => (value, width.expression()),
         };
         std::iter::once(value).chain(key)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum BitPosition {
+    Constant(usize),
+    SegmentEnd(usize),
+}
+
+pub enum BitWidth {
+    Constant(usize),
+    Sized(Box<TypedExpr>, usize),
+    Remaining(usize),
+}
+
+impl BitWidth {
+    fn expression(&self) -> Option<&TypedExpr> {
+        match self {
+            Self::Sized(size, _) => Some(size),
+            Self::Constant(_) | Self::Remaining(_) => None,
+        }
     }
 }
 
@@ -69,10 +97,14 @@ pub enum MatchStep {
     StructModule(String),
     Variant(usize),
     Bits {
-        offset: usize,
-        width: usize,
+        start: BitPosition,
+        end: BitPosition,
         little: bool,
         signed: bool,
+    },
+    BinarySlice {
+        start: BitPosition,
+        end: BitPosition,
     },
 }
 
@@ -568,61 +600,105 @@ impl Analyzer<'_> {
         caller: &FunctionId,
         outer: &[(u32, Type)],
     ) -> Result<bool, Diagnostic> {
-        let is_bits = |ty| matches!(ty, Type::Binary | Type::Bitstring);
-        if !is_bits(subject.ty) {
-            if self
-                .shapes
-                .alternatives(&subject.ty)
-                .iter()
-                .copied()
-                .any(is_bits)
-            {
-                return Err(self.reject(
-                    "EXN-PATTERN",
-                    "segment patterns currently require one binary or bitstring type",
-                    span,
-                ));
-            }
+        let Some(subject) = self.narrow_subject(subject, plan, span, |ty| {
+            matches!(ty, Type::Binary | Type::Bitstring)
+        })?
+        else {
             return Ok(false);
-        }
+        };
+        let check_each = segments
+            .iter()
+            .any(|segment| matches!(segment, BitSegment::Binary { .. }));
         let check_index = plan.checks.len();
-        let mut offset: usize = 0;
+        let mut offset = BitPosition::Constant(0);
         for segment in segments {
-            let (width, little, signed, field, origin) = match segment {
+            let start = offset;
+            let (field, ty, step) = match segment {
                 BitSegment::Integer {
                     span,
                     width,
                     little,
                     signed,
                     pattern,
-                } => (*width, *little, *signed, pattern, span),
+                } => {
+                    if *width > 64 || (*width == 64 && !signed) {
+                        return Err(self.reject(
+                            "EXN-PATTERN",
+                            "fixed integer segments admit at most 63 unsigned bits or 64 signed bits",
+                            span,
+                        ));
+                    }
+                    offset = self.bit_extent(
+                        &subject,
+                        plan,
+                        span,
+                        start,
+                        BitWidth::Constant(*width),
+                        check_each,
+                    )?;
+                    (
+                        pattern,
+                        Type::Integer,
+                        MatchStep::Bits {
+                            start,
+                            end: offset,
+                            little: *little,
+                            signed: *signed,
+                        },
+                    )
+                }
                 BitSegment::LiteralBinary { span, hex } => {
                     let bytes = decode_hex(hex).ok_or_else(|| {
                         self.reject("EXN-INTERNAL", "invalid binary segment from frontend", span)
                     })?;
-                    let end = bytes
-                        .len()
-                        .checked_mul(8)
-                        .and_then(|width| offset.checked_add(width))
-                        .ok_or_else(|| {
-                            self.reject(
-                                "EXN-PATTERN",
-                                "bit segment widths exceed the native size range",
-                                span,
-                            )
-                        })?;
+                    offset = self.bit_extent(
+                        &subject,
+                        plan,
+                        span,
+                        start,
+                        BitWidth::Constant(bytes.len() * 8),
+                        check_each,
+                    )?;
                     plan.checks.push(MatchCheck::Predicate(TypedExpr {
                         id: "bit-pattern-binary".into(),
                         span: span.clone(),
                         ty: Type::Atom,
                         kind: ExprKind::BitLiteralCheck {
                             value: Box::new(subject.expression("bit-pattern-subject", span)),
-                            offset,
+                            offset: start,
                             bytes,
                         },
                     }));
-                    offset = end;
                     continue;
+                }
+                BitSegment::Binary {
+                    span,
+                    size,
+                    unit,
+                    pattern,
+                } => {
+                    if *unit == 0 || unit % 8 != 0 {
+                        return Err(self.reject(
+                            "EXN-PATTERN",
+                            "binary segments currently require a unit divisible by eight",
+                            span,
+                        ));
+                    }
+                    let width = if let Some(size) = size {
+                        let Some(width) = self.bit_width(size, *unit, plan, caller, outer)? else {
+                            return Ok(false);
+                        };
+                        width
+                    } else {
+                        BitWidth::Remaining(*unit)
+                    };
+                    offset = self.bit_extent(&subject, plan, span, start, width, true)?;
+                    self.record_capability("binary-slices", "sized binary segments and tails");
+                    (
+                        pattern,
+                        Type::Binary,
+                        MatchStep::BinarySlice { start, end: offset },
+                    )
                 }
                 BitSegment::Unsupported { span, description } => {
                     return Err(self.reject(
@@ -632,25 +708,13 @@ impl Analyzer<'_> {
                     ));
                 }
             };
-            if width > 64 || (width == 64 && !signed) {
-                return Err(self.reject(
-                    "EXN-PATTERN",
-                    "fixed integer segments admit at most 63 unsigned bits or 64 signed bits",
-                    origin,
-                ));
-            }
             let mut steps = subject.steps.clone();
-            steps.push(MatchStep::Bits {
-                offset,
-                width,
-                little,
-                signed,
-            });
+            steps.push(step);
             if !self.pattern(
                 field,
                 &Subject {
                     index: subject.index,
-                    ty: Type::Integer,
+                    ty,
                     steps,
                 },
                 plan,
@@ -659,17 +723,15 @@ impl Analyzer<'_> {
             )? {
                 return Ok(false);
             }
-            offset = offset.checked_add(width).ok_or_else(|| {
-                self.reject(
-                    "EXN-PATTERN",
-                    "bit segment widths exceed the native size range",
-                    origin,
-                )
-            })?;
         }
         self.record_capability("bit-segments", "binary or bitstring pattern");
+        let length_index = if check_each {
+            plan.checks.len()
+        } else {
+            check_index
+        };
         plan.checks.insert(
-            check_index,
+            length_index,
             MatchCheck::Predicate(TypedExpr {
                 id: "bit-pattern-length".into(),
                 span: span.clone(),
@@ -681,6 +743,79 @@ impl Analyzer<'_> {
             }),
         );
         Ok(true)
+    }
+
+    fn bit_width(
+        &mut self,
+        size: &Expr,
+        unit: usize,
+        plan: &PatternPlan,
+        caller: &FunctionId,
+        outer: &[(u32, Type)],
+    ) -> Result<Option<BitWidth>, Diagnostic> {
+        let value =
+            match &size.node {
+                Node::Integer { decimal } => {
+                    return Ok(decimal
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|size| size.checked_mul(unit))
+                        .map(BitWidth::Constant));
+                }
+                Node::Variable { version } => match plan.bindings.get(version) {
+                    Some((subject, _)) => subject.expression(&size.id, &size.span),
+                    None => self.expression(size, caller, outer)?,
+                },
+                _ => return Err(self.reject(
+                    "EXN-PATTERN",
+                    "native binary segment sizes currently require an integer literal or variable",
+                    &size.span,
+                )),
+            };
+        if value.ty == Type::Integer {
+            return Ok(Some(BitWidth::Sized(Box::new(value), unit)));
+        }
+        if self.shapes.alternatives(&value.ty).contains(&Type::Integer) {
+            return Err(self.reject(
+                "EXN-PATTERN",
+                "native binary segment sizes currently require one integer type",
+                &size.span,
+            ));
+        }
+        Ok(None)
+    }
+
+    fn bit_extent(
+        &self,
+        subject: &Subject,
+        plan: &mut PatternPlan,
+        span: &Span,
+        start: BitPosition,
+        width: BitWidth,
+        check_each: bool,
+    ) -> Result<BitPosition, Diagnostic> {
+        if !check_each
+            && let (BitPosition::Constant(start), BitWidth::Constant(width)) = (start, &width)
+        {
+            return start
+                .checked_add(*width)
+                .map(BitPosition::Constant)
+                .ok_or_else(|| {
+                    self.reject(
+                        "EXN-PATTERN",
+                        "bit segment widths exceed the native size range",
+                        span,
+                    )
+                });
+        }
+        let id = plan.slot();
+        plan.checks.push(MatchCheck::BitExtent {
+            value: subject.expression("bit-pattern-subject", span),
+            start,
+            width,
+            id,
+        });
+        Ok(BitPosition::SegmentEnd(id))
     }
 }
 

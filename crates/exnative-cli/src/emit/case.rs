@@ -1,5 +1,7 @@
-use super::{Mapping, Representation, coerce, expression, map_lookup, match_value, type_name};
-use crate::analysis::{ExprKind, FunctionId, MatchCheck, MatchFailure, Type, TypedExpr};
+use super::{
+    Mapping, Representation, bit_position, coerce, expression, map_lookup, match_value, type_name,
+};
+use crate::analysis::{BitWidth, ExprKind, FunctionId, MatchCheck, MatchFailure, Type, TypedExpr};
 use crate::shapes::Shape;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -51,6 +53,36 @@ pub(super) fn emit<'a>(
                         rust.push('(');
                         expression(check, indices, rust, line, mappings, representation);
                         rust.push_str(") == \"true\"");
+                    }
+                    MatchCheck::BitExtent {
+                        value,
+                        start,
+                        width,
+                        id,
+                    } => {
+                        let value = match_subject(value, line, mappings, representation);
+                        let start = bit_position(*start);
+                        write!(rust, "let Some(_bit_end{id}) = ").unwrap();
+                        match width {
+                            BitWidth::Constant(width) => {
+                                write!(rust, "({value}).bit_view().checked_end({start}, {width})")
+                                    .unwrap();
+                            }
+                            BitWidth::Remaining(unit) => {
+                                write!(rust, "({value}).bit_view().remainder_end({start}, {unit})")
+                                    .unwrap();
+                            }
+                            BitWidth::Sized(size, unit) => {
+                                rust.push_str("{ let _size = ");
+                                expression(size, indices, rust, line, mappings, representation);
+                                let size = if representation.bigint {
+                                    "match _size { Integer::Small(value) => usize::try_from(value).ok(), Integer::Big(value) => usize::try_from(value.as_ref()).ok() }"
+                                } else {
+                                    "usize::try_from(_size).ok()"
+                                };
+                                write!(rust, "; ({size}).and_then(|size| size.checked_mul({unit})).and_then(|width| ({value}).bit_view().checked_end({start}, width)) }}").unwrap();
+                            }
+                        }
                     }
                     MatchCheck::ListPrefix {
                         value,
