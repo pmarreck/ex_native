@@ -6,8 +6,8 @@ mod tail;
 
 use crate::analysis::{
     Adapter, BitPosition, BooleanOp, CollectorValue, ExprKind, ForDomain, FunctionId, FunctionTail,
-    GraphemeOp, ListAccess, ListOperation, MatchStep, Program, Projection, RadixOp, RegexCapture,
-    RegexRun, RescueMessage, TransferKind, TrimOp, Type, TypedExpr, puts_types,
+    GraphemeOp, ListAccess, ListOperation, MatchStep, Program, Projection, RadixOp, RaiseKind,
+    RegexCapture, RegexRun, RescueMessage, TransferKind, TrimOp, Type, TypedExpr, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -1219,6 +1219,29 @@ fn expression<'a>(
     });
     match &expr.kind {
         ExprKind::FunctionRef => rust.push_str("()"),
+        ExprKind::FunctionArity(function, arities) => {
+            rust.push_str("{ let _function = ");
+            expression(function, indices, rust, line, mappings, representation);
+            rust.push_str("; ");
+            if representation.bigint {
+                rust.push_str("Integer::Small(");
+            }
+            if let (Type::Shape(id), Some(Shape::Union(_))) =
+                (function.ty, representation.shapes.get(function.ty))
+            {
+                rust.push_str("match _function { ");
+                for (member, arity) in arities.iter().enumerate() {
+                    write!(rust, "Shape{id}::V{member}(_) => {arity}i64, ").unwrap();
+                }
+                rust.push('}');
+            } else {
+                write!(rust, "{}i64", arities[0]).unwrap();
+            }
+            if representation.bigint {
+                rust.push(')');
+            }
+            rust.push_str(" }");
+        }
         ExprKind::Grapheme(operation, value) => {
             rust.push_str("{ let _text = ");
             expression(value, indices, rust, line, mappings, representation);
@@ -1253,7 +1276,7 @@ fn expression<'a>(
             )
             .unwrap();
         }
-        ExprKind::Raise(message) => {
+        ExprKind::Raise(kind, message) => {
             rust.push_str("{ let _message = ");
             expression(message, indices, rust, line, mappings, representation);
             let bytes = if representation.owned_binary {
@@ -1261,9 +1284,13 @@ fn expression<'a>(
             } else {
                 "_message"
             };
+            let variant = match kind {
+                RaiseKind::Runtime => "Raised",
+                RaiseKind::Argument => "RaisedArgument",
+            };
             write!(
                 rust,
-                "; return Err(RuntimeError::Raised({bytes}.to_vec())); }}"
+                "; return Err(RuntimeError::{variant}({bytes}.to_vec())); }}"
             )
             .unwrap();
         }

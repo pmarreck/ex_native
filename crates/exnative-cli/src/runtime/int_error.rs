@@ -18,6 +18,7 @@ enum RuntimeError {
     ZeroWidthGenerator,
     UnicodeConversion(String),
     Raised(Vec<u8>),
+    RaisedArgument(Vec<u8>),
     Thrown(TransferReason),
     Exited(TransferReason),
     RegexCompile(i32, usize),
@@ -53,6 +54,7 @@ impl RuntimeError {
             | Self::InvalidRadix
             | Self::InvalidChardata
             | Self::EmptyTrimPattern
+            | Self::RaisedArgument(_)
             | Self::NonemptyList
             | Self::InvalidBinaryPart
             | Self::BinaryCopyCount
@@ -123,10 +125,13 @@ impl std::fmt::Display for RuntimeError {
                 "** (ArgumentError) native binary generator matched a zero-width frame",
             ),
             Self::UnicodeConversion(message) => write!(formatter, "** (UnicodeConversionError) {message}"),
-            Self::Raised(bytes) => match std::str::from_utf8(bytes) {
-                Ok(message) => write!(formatter, "** (RuntimeError) {message}"),
-                Err(_) => write!(formatter, "** (RuntimeError) {}", inspect_binary(bytes)),
-            },
+            Self::Raised(bytes) | Self::RaisedArgument(bytes) => {
+                let class = self.class().expect("raised exceptions have a class");
+                match std::str::from_utf8(bytes) {
+                    Ok(message) => write!(formatter, "** ({class}) {message}"),
+                    Err(_) => write!(formatter, "** ({class}) {}", inspect_binary(bytes)),
+                }
+            }
             Self::Thrown(reason) => write!(formatter, "** (throw) {reason:?}"),
             Self::Exited(reason) => {
                 let text = format!("{reason:?}");

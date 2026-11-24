@@ -240,6 +240,7 @@
         nested-binding-error = applicationFor patternFixtures "bindings" "NativeBindings.nested_failure/0" null;
         case = applicationFor patternFixtures "case" "NativeCase.main/0" null;
         captures = applicationFor patternFixtures "captures" "NativeCaptures.main/0" null;
+        capture-arity = applicationFor patternFixtures "captures" "NativeCaptures.arity/0" null;
         compound-failure = applicationFor patternFixtures "case" "NativeCase.compound_failure/0" null;
         map-failure = applicationFor patternFixtures "case" "NativeCase.map_failure/0" null;
         cleanup = applicationFor patternFixtures "cleanup" "NativeCleanup.main/0" null;
@@ -251,6 +252,8 @@
         cleanup-exit = applicationFor patternFixtures "cleanup" "NativeCleanup.caught_exit/0" bigintVendor;
         terminate-exit = applicationFor patternFixtures "cleanup" "NativeCleanup.terminates/0" bigintVendor;
         raise-error = applicationFor patternFixtures "cleanup" "NativeCleanup.explicit_raise/0" null;
+        argument-error = applicationFor patternFixtures "cleanup" "NativeCleanup.argument_error/0" null;
+        uncaught-argument-error = applicationFor patternFixtures "cleanup" "NativeCleanup.uncaught_argument_error/0" null;
         conditionals = applicationFor patternFixtures "conditionals" "NativeConditionals.main/0" null;
         cond-error = applicationFor patternFixtures "conditionals" "NativeConditionals.missing/0" null;
         functions = applicationFor patternFixtures "functions" "NativeFunctionClauses.main/0" null;

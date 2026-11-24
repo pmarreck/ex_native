@@ -3,16 +3,13 @@
 See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compatibility.md).
 
 
-## M2
-
-- [ ] Support `non_neg_integer()` contracts and qualify the integer-power example.
-
 ## M3
 
 - [ ] Extend structural matching and guard narrowing across multiple compatible shapes and complete source errors.
 - [ ] Extend M3 control flow to nested binding expressions, closures, and exception handling.
-- [ ] Lower `ArgumentError.exception/1` and qualify the numbers-to-words example.
-- [ ] Lower `:erlang.fun_info/2` for `:arity` on supported closures and qualify the functional FizzBuzz example.
+- [ ] Lower `ArgumentError.exception/1` for the numbers-to-words example.
+- [ ] Lower `:erlang.fun_info/2` for `:arity` on supported closures.
+- [ ] Lower `:erlang.apply/2` on typed argument lists and qualify functional FizzBuzz currying.
 
 ## M4
 
@@ -29,6 +26,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 - [ ] Resolve custom `Enumerable` and `Collectable` implementations through reachable functions and cleanup, and qualify remaining collector and accumulator types.
 - [ ] Lower lazy `Stream.iterate/2` and `Stream.resource/3` through `Enum.take/2` and `Enum.fetch/2`, and verify early termination and resource cleanup against Elixir with the Fibonacci and Halton examples.
 - [ ] Lower `Enum.find_index/2` and `Enum.split_with/2`, and qualify printable binary and quicksort.
+- [ ] Extend `Enum.join/2` to typed `String.Chars` elements and qualify numbers-to-words.
 - [ ] Lower the `String.split/2,3` forms used by sparkline and XML.
 - [ ] Support typed improper lists and qualify the regex exercise.
 - [ ] Compile the original map-based maze and verify seeded output, topology, startup, and traversal time.
@@ -36,7 +34,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## M7
 
-- [ ] Extend fixed-point pruning qualification to additional dispatch and typed runtime layouts.
+- [ ] Extend fixed-point pruning qualification to additional dispatch and typed runtime layouts, and verify binary size and startup time on representative workloads.
 
 ## M8
 

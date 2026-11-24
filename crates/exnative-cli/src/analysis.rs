@@ -99,6 +99,8 @@ pub enum Adapter {
     ListToString,
     BooleanNot,
     ErlangError,
+    ArgumentException,
+    FunctionArity,
     Transfer(TransferKind),
     IntegerUnary(Unary),
     IntegerBinary(BinaryOp),
@@ -232,6 +234,8 @@ impl Adapter {
             ("erlang", "orelse", 2) => Some(Self::ShortBoolean(BooleanOp::Or)),
             ("erlang", "not", 1) => Some(Self::BooleanNot),
             ("erlang", "error", 1) => Some(Self::ErlangError),
+            ("ArgumentError", "exception", 1) => Some(Self::ArgumentException),
+            ("erlang", "fun_info", 2) => Some(Self::FunctionArity),
             ("erlang" | "Kernel", "throw", 1) => Some(Self::Transfer(TransferKind::Throw)),
             ("erlang" | "Kernel", "exit", 1) => Some(Self::Transfer(TransferKind::Exit)),
             ("String", "to_integer", 1) | ("erlang", "binary_to_integer", 1) => {
@@ -368,6 +372,8 @@ impl Adapter {
             Self::ListToString => "List.to_string/1",
             Self::BooleanNot => "Kernel.not/1",
             Self::ErlangError => "erlang.error/1",
+            Self::ArgumentException => "ArgumentError.exception/1",
+            Self::FunctionArity => "erlang.fun_info/2",
             Self::Transfer(TransferKind::Throw) => "Kernel.throw/1",
             Self::Transfer(TransferKind::Exit) => "Kernel.exit/1",
             Self::Argv => "System.argv/0",
@@ -464,6 +470,8 @@ impl Adapter {
             Self::Compare(_) => "comparison",
             Self::TypePredicate(_) => "type-predicates",
             Self::ShortBoolean(_) | Self::BooleanNot | Self::ErlangError => "boolean-short-circuit",
+            Self::ArgumentException => "typed-struct",
+            Self::FunctionArity => "function-introspection",
             Self::Transfer(TransferKind::Throw) => "throw",
             Self::Transfer(TransferKind::Exit) => "exit",
             Self::MapGet
@@ -720,8 +728,9 @@ impl TypedExpr {
             | ExprKind::Grapheme(_, value)
             | ExprKind::ChardataToBinary { value, .. }
             | ExprKind::BooleanNot(value)
+            | ExprKind::FunctionArity(value, _)
             | ExprKind::BadBoolean { value, .. }
-            | ExprKind::Raise(value)
+            | ExprKind::Raise(_, value)
             | ExprKind::Transfer(_, value)
             | ExprKind::ForUpdate { value, .. }
             | ExprKind::Project { value, .. } => (from_ref(value.as_ref()), &[], None),
@@ -929,7 +938,7 @@ impl TypedExpr {
         match &self.kind {
             ExprKind::BadBoolean { .. }
             | ExprKind::TailCall { .. }
-            | ExprKind::Raise(_)
+            | ExprKind::Raise(..)
             | ExprKind::Transfer(..) => true,
             ExprKind::Block(items) => items.last().is_some_and(Self::diverges),
             ExprKind::Case { clauses, .. } => clauses.iter().all(|clause| clause.body.diverges()),
@@ -979,8 +988,15 @@ pub enum TransferKind {
     Exit,
 }
 
+#[derive(Clone, Copy)]
+pub enum RaiseKind {
+    Runtime,
+    Argument,
+}
+
 pub enum ExprKind {
     FunctionRef,
+    FunctionArity(Box<TypedExpr>, Vec<i64>),
     TryAfter {
         body: Box<TypedExpr>,
         cleanup: Box<TypedExpr>,
@@ -993,7 +1009,7 @@ pub enum ExprKind {
     },
     TryValue,
     TryReason,
-    Raise(Box<TypedExpr>),
+    Raise(RaiseKind, Box<TypedExpr>),
     Transfer(TransferKind, Box<TypedExpr>),
     Binary(Vec<u8>),
     RegexProgram {
@@ -1784,7 +1800,10 @@ impl Analyzer<'_> {
                     ));
                 }
                 self.record_capability("raise", "raise RuntimeError");
-                (Type::Atom, ExprKind::Raise(Box::new(message)))
+                (
+                    Type::Atom,
+                    ExprKind::Raise(RaiseKind::Runtime, Box::new(message)),
+                )
             }
             Node::For { steps, result } => self.comprehension(steps, result, caller, params)?,
             Node::Call { module, name, args } => {
@@ -2146,16 +2165,7 @@ impl Analyzer<'_> {
                             &rescue.body.span,
                         )),
                     };
-                    let marker = "__exception__".to_owned();
-                    let message = "message".to_owned();
-                    let ty = self.shapes.struct_type(
-                        format!("Elixir.{class}"),
-                        vec![
-                            (marker.clone(), Type::Atom),
-                            (message.clone(), Type::Binary),
-                        ],
-                        &[marker, message],
-                    );
+                    let ty = self.exception_shape(class);
                     self.record_capability(capability, &format!("{class} rescue binding"));
                     Some(RescueBinding {
                         version,
@@ -2487,6 +2497,70 @@ impl Analyzer<'_> {
         })
     }
 
+    fn exception_shape(&mut self, class: &str) -> Type {
+        let marker = "__exception__".to_owned();
+        let message = "message".to_owned();
+        self.shapes.struct_type(
+            format!("Elixir.{class}"),
+            vec![
+                (marker.clone(), Type::Atom),
+                (message.clone(), Type::Binary),
+            ],
+            &[marker, message],
+        )
+    }
+
+    fn argument_exception(&mut self, options: TypedExpr) -> Result<(Type, ExprKind), Diagnostic> {
+        let unsupported = || {
+            self.reject(
+                "EXN-CALL",
+                "native ArgumentError.exception/1 expects a binary, [], or a literal message keyword list",
+                &options.span,
+            )
+        };
+        let message = if options.ty == Type::Binary {
+            options
+        } else {
+            let ExprKind::List { items, tail: None } = options.kind else {
+                return Err(unsupported());
+            };
+            if items.is_empty() {
+                TypedExpr {
+                    id: format!("{}.default_message", options.id),
+                    span: options.span.clone(),
+                    ty: Type::Binary,
+                    kind: ExprKind::Binary(b"argument error".to_vec()),
+                }
+            } else {
+                let Ok([entry]): Result<[_; 1], _> = items.try_into() else {
+                    return Err(unsupported());
+                };
+                let ExprKind::Tuple(fields) = entry.kind else {
+                    return Err(unsupported());
+                };
+                let Ok([key, value]): Result<[_; 2], _> = fields.try_into() else {
+                    return Err(unsupported());
+                };
+                if !matches!(&key.kind, ExprKind::Atom(name) if name == "message")
+                    || value.ty != Type::Binary
+                {
+                    return Err(unsupported());
+                }
+                value
+            }
+        };
+        let marker = TypedExpr {
+            id: format!("{}.exception_marker", message.id),
+            span: message.span.clone(),
+            ty: Type::Atom,
+            kind: ExprKind::Atom("true".into()),
+        };
+        Ok((
+            self.exception_shape("ArgumentError"),
+            ExprKind::Struct(vec![(0, marker), (1, message)]),
+        ))
+    }
+
     fn record_adapter(&mut self, adapter: Adapter) {
         let path = self.path(adapter.name());
         self.reachability
@@ -2816,8 +2890,60 @@ impl Analyzer<'_> {
                 Type::Atom,
                 ExprKind::BooleanNot(Box::new(args.next().expect("resolved not arity"))),
             ),
+            Adapter::FunctionArity => {
+                let function = args.next().expect("resolved fun_info arity");
+                let field = args.next().expect("resolved fun_info arity");
+                if !matches!(&field.kind, ExprKind::Atom(name) if name == "arity") {
+                    return Err(self.reject(
+                        "EXN-CALL",
+                        "native fun_info/2 supports the literal :arity field",
+                        &field.span,
+                    ));
+                }
+                let arities = self
+                    .shapes
+                    .alternatives(&function.ty)
+                    .iter()
+                    .map(|&ty| {
+                        let callable = self.callable(ty, &function.span)?;
+                        Ok((callable.target.arity - callable.captures.len()) as i64)
+                    })
+                    .collect::<Result<_, Diagnostic>>()?;
+                let count = TypedExpr {
+                    id: format!("{}.arity", function.id),
+                    span: function.span.clone(),
+                    ty: Type::Integer,
+                    kind: ExprKind::FunctionArity(Box::new(function), arities),
+                };
+                (
+                    self.shapes.tuple(vec![Type::Atom, Type::Integer]),
+                    ExprKind::Tuple(vec![field, count]),
+                )
+            }
+            Adapter::ArgumentException => {
+                let options = args.next().expect("resolved ArgumentError.exception arity");
+                self.argument_exception(options)?
+            }
             Adapter::ErlangError => {
                 let reason = args.next().expect("resolved error arity");
+                if matches!(self.shapes.get(reason.ty), Some(Shape::Struct { module, fields, .. })
+                    if module == "Elixir.ArgumentError" && fields.iter().any(|(field, ty)| field == "message" && *ty == Type::Binary))
+                {
+                    let message = TypedExpr {
+                        id: format!("{}.message", reason.id),
+                        span: reason.span.clone(),
+                        ty: Type::Binary,
+                        kind: ExprKind::Project {
+                            value: Box::new(reason),
+                            projection: Projection::StructField("message".into()),
+                        },
+                    };
+                    self.record_capability("raise", "raise ArgumentError");
+                    return Ok((
+                        Type::Atom,
+                        ExprKind::Raise(RaiseKind::Argument, Box::new(message)),
+                    ));
+                }
                 let unsupported = || {
                     self.reject(
                         "EXN-UNSUPPORTED",

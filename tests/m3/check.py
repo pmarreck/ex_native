@@ -444,6 +444,33 @@ def check_captures(source, paths, root, env):
         assert "NativeCaptures.other/1" in report["excluded_functions"]
 
 
+def check_argument_error(source, paths, root, env):
+    expected = b"keyword message\nkeyword message\nargument error\nbinary message\ncaught error\n"
+    oracle = run("elixir", "-r", source, "-e", "NativeCleanup.argument_error()", root=root, env=env)
+    assert oracle.stdout == expected and oracle.stderr == b"", oracle
+    failure = run("elixir", "-r", source, "-e", "NativeCleanup.uncaught_argument_error()",
+                  root=root, env=env, status=1)
+    banner = b"** (ArgumentError) bad argument\n"
+    assert failure.stdout == b"bad argument\n" and failure.stderr.startswith(banner), failure
+    if paths:
+        native = run(paths["argument-error"]["executable"], root=root, env=env)
+        assert native.stdout == oracle.stdout and native.stderr == b"", native
+        native = run(paths["uncaught-argument-error"]["executable"], root=root, env=env, status=1)
+        assert native.stdout == failure.stdout and native.stderr == banner, native
+
+
+def check_capture_arity(source, paths, root, env):
+    for args, arity in [((), b"2"), (("closure",), b"1")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeCaptures.arity()", "--", *args, root=root, env=env)
+        assert oracle.stdout == b"choose arity\n" + arity + b"\n0\n2\n", (args, oracle.stdout)
+        if paths:
+            assert run(paths["capture-arity"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
+    if paths:
+        report = json.loads((Path(paths["capture-arity"]["evidence"]) / "reachability.json").read_text())
+        assert "erlang.fun_info/2" in report["adapters"] and report["dependencies"] == []
+        assert "NativeCaptures.metadata_only/2" in report["excluded_functions"]
+
+
 def check_aliases(source, paths, root, env):
     prefix = b"true\n3\nfalse\ntrue\n"
     for args, matched in [((), b"true\n65\nB\n7\n7\n"), (("",), b"empty\n7\n7\n"),
@@ -524,10 +551,12 @@ if __name__ == "__main__":
         check_map_patterns(fixtures / "maps.ex", paths, root, env)
         check_with(fixtures / "with.ex", paths, root, env)
         check_cleanup(fixtures / "cleanup.ex", paths, root, env)
+        check_argument_error(fixtures / "cleanup.ex", paths, root, env)
         check_type_guards(fixtures / "guards.ex", paths, root, env)
         check_conditionals(fixtures / "conditionals.ex", paths, root, env)
         check_bindings(fixtures / "bindings.ex", paths, root, env)
         check_captures(fixtures / "captures.ex", paths, root, env)
+        check_capture_arity(fixtures / "captures.ex", paths, root, env)
         check_aliases(fixtures / "aliases.ex", paths, root, env)
         check_strict_booleans(fixtures / "strict-booleans.ex", paths, root, env)
         check_tuple_unions(fixtures / "tuple-unions.ex", paths, root, env)

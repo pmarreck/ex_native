@@ -117,6 +117,13 @@ impl Proof<'_> {
         self.visits -= 1;
         match &expr.kind {
             ExprKind::Integer(value) => Ok(Some(*value)),
+            ExprKind::FunctionArity(function, arities) => {
+                self.expression(function, bindings)?;
+                Ok(arities
+                    .first()
+                    .copied()
+                    .filter(|first| arities.iter().all(|arity| arity == first)))
+            }
             ExprKind::LargeInteger(_) => Err(self.reason("integer literal outside i64")),
             ExprKind::Variable(version) => Ok(bindings[version]),
             ExprKind::BitSize { value, in_bytes } => {
@@ -231,7 +238,7 @@ impl Proof<'_> {
                 self.expression(cleanup, bindings)?;
                 Ok(result)
             }
-            ExprKind::Puts(value) | ExprKind::Raise(value) | ExprKind::Transfer(_, value) => {
+            ExprKind::Puts(value) | ExprKind::Raise(_, value) | ExprKind::Transfer(_, value) => {
                 self.expression(value, bindings)?;
                 Ok(None)
             }

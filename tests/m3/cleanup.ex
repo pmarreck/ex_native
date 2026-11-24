@@ -251,4 +251,22 @@ defmodule NativeCleanup do
       input === "ok" -> :ready
     end
   end
+
+  def argument_error do
+    error = ArgumentError.exception(message: raise_message("keyword message"))
+    %ArgumentError{message: message} = error
+    IO.puts(message)
+    IO.puts(ArgumentError.exception([]).message)
+    IO.puts(ArgumentError.exception("binary message").message)
+
+    try do
+      :erlang.error(error)
+    rescue
+      ArgumentError -> IO.puts("caught error")
+    end
+  end
+
+  def uncaught_argument_error do
+    raise ArgumentError, message: raise_message("bad argument")
+  end
 end

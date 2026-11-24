@@ -89,6 +89,8 @@ Native `try/after` runs cleanup after a successful body and after a runtime erro
 
 Native `throw/1` and `exit/1` carry typed reasons. Each catch matches the possible layouts for its kind inferred from the protected body and its reachable calls. A clause can match a thrown reason alone or explicitly match `:throw` or `:exit`. Ordered clauses support guards and preserve the original reason when none match. Tests cover atoms, UTF-8 and arbitrary-byte binaries, partial-byte bitstrings, nested tuple patterns, and interaction with `rescue`, `else`, and `after`. At the native command boundary, `:normal` and `:shutdown` end quietly. A shutdown tuple supplies the low eight bits of its nonnegative integer status on Linux and ends quietly with status zero for other payloads. Other tested reasons print an exit message and return status one. Catch clauses for `:error`, negative shutdown diagnostics, and complete Elixir formatting of uncaught reasons remain open. [Elixir `try`](https://elixir.hexdocs.pm/1.20.5/Kernel.SpecialForms.html#try/1) and [Elixir command status](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/lib/kernel/cli.ex#L127-L152)
 
+`ArgumentError.exception/1` creates a typed struct from a binary, an empty keyword list, or a single `:message` keyword with a binary value. The differential checks exercise struct matching, message evaluation order, an unbound class rescue, and the uncaught `ArgumentError` banner.
+
 ## Nested assignments
 
 Assignments in eager operands and `case` subjects use the binding versions assigned by the Elixir compiler. Tests cover reads of the previous binding in a sibling operand, visibility after the expression, a pin in the following `case` clause, and the effect order before a nested match fails. In `with`, bindings created inside the right side of `<-` stay there. Ordinary assignment and effect steps make their bindings available to later steps and the success body. Tests exercise both rules and the outer binding visible in `else`. Bindings within bit syntax, comprehension steps, and conditional guards still need coverage.
@@ -108,6 +110,8 @@ The compiler combines type restrictions from both sides of a guard conjunction a
 ## Function captures
 
 A named capture can be stored, returned, and passed to a function. The tests cover a local private function, a captured `IO.puts/1` adapter, and a tail call through a capture. Anonymous functions retain the values of their lexical captures, including captures used in pins. Fixtures exercise nested closures, multiple clauses and guards, capture shorthand, and exact and loose equality of captured values. A call can choose among several typed targets at runtime if each accepts the supplied arity. It evaluates the receiver before the arguments and evaluates each argument once. A source function can have distinct native bodies for different reachable argument layouts, including separately typed recursive loops. Runtime errors for non-callable values remain open.
+
+`:erlang.fun_info/2` with literal `:arity` reports the Elixir argument count for a supported function value. Tests cover captures, closures with lexical state, and a runtime choice between arities. Reading arity leaves an otherwise unreachable function body out of the executable.
 
 ## Grapheme segmentation
 
@@ -216,10 +220,10 @@ The [additional fixtures](../tests/snippets/additional.ex) compare the original 
 | Halton and streaming Fibonacci | `Stream.resource/3` and `Stream.iterate/2`, respectively, upstream of `Enum.take/2` and `Enum.fetch/2` |
 | Collection division | Tail-cycle result layout inference after lowering `List.duplicate/2` |
 | Quicksort | `Enum.split_with/2` |
-| Numbers to words with its integer-power dependency | `ArgumentError.exception/1` after lowering `Enum.filter/2` |
+| Numbers to words with its integer-power dependency | `Enum.join/2` requires a binary list after lowering `ArgumentError.exception/1` |
 | Non-tail factorial and fixed-point combinator example | Non-tail recursive call |
 | Matrix transpose | Recursive return type inference |
-| Functional FizzBuzz currying | `:erlang.fun_info/2` |
+| Functional FizzBuzz currying | `:erlang.apply/2` after lowering `:erlang.fun_info/2` for `:arity` |
 | Sparkline and RPN text cleanup | `String.split/2` and `Regex.replace/3`, respectively |
 | Regex exercise | An improper list |
 | XML | `String.split/3` |

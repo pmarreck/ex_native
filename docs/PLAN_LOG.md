@@ -21,3 +21,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [M2] Extend G03 coverage to integer radix parsing and formatting (done 2026-11-24 00:21 EST, commit d0a68ac).
 - [x] [M5] Extend runtime bitstring construction to float and UTF segments and qualify their errors (done 2026-11-24 02:42 EST, commit e06be0a).
 - [x] [M4] Extend recursive return inference and qualify retained state and indirect tail transfers.
+- [x] [M2] Support `non_neg_integer()` contracts and qualify the integer-power example (done 2026-11-24 18:08 EST, commit fd513c2).

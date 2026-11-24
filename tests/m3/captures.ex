@@ -75,4 +75,18 @@ defmodule NativeCaptures do
     IO.puts("choose")
     if selection === "wrong", do: fn value -> {prefix, value} end, else: &decorate/1
   end
+
+  def arity do
+    {:arity, value} = :erlang.fun_info(arity_choice(List.first(System.argv(), "capture")), :arity)
+    IO.puts(value)
+    IO.puts(elem(:erlang.fun_info(fn -> :ready end, :arity), 1))
+    IO.puts(elem(:erlang.fun_info(&IO.puts/2, :arity), 1))
+  end
+
+  defp arity_choice(selection) do
+    IO.puts("choose arity")
+    if selection === "closure", do: fn value -> {selection, value} end, else: &metadata_only/2
+  end
+
+  defp metadata_only(_left, _right), do: make_ref()
 end
