@@ -1,0 +1,169 @@
+use crate::diagnostic::{Diagnostic, Span};
+use serde::Deserialize;
+use std::io::{self, Read};
+
+const VERSION: u16 = 1;
+const MAX_FRAME: usize = 16 * 1024 * 1024;
+
+#[derive(Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Packet {
+    Ok {
+        functions: Vec<Function>,
+        diagnostics: Vec<Diagnostic>,
+    },
+    SourceError {
+        diagnostics: Vec<Diagnostic>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Function {
+    pub module: String,
+    pub name: String,
+    pub arity: usize,
+    pub public: bool,
+    pub span: Span,
+    pub implementation: Option<Implementation>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Implementation {
+    pub params: Vec<u32>,
+    pub body: Expr,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Expr {
+    pub id: String,
+    pub span: Span,
+    pub node: Node,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Node {
+    Atom {
+        value: String,
+    },
+    Integer {
+        decimal: String,
+    },
+    Float {
+        bits: String,
+    },
+    Binary {
+        hex: String,
+    },
+    Bitstring {
+        bit_length: usize,
+        hex: String,
+    },
+    Variable {
+        version: u32,
+    },
+    Block {
+        items: Vec<Expr>,
+    },
+    Call {
+        module: Option<String>,
+        name: String,
+        args: Vec<Expr>,
+    },
+    Tuple {
+        items: Vec<Expr>,
+    },
+    List {
+        items: Vec<Expr>,
+        tail: Option<Box<Expr>>,
+    },
+    Unsupported {
+        description: String,
+    },
+}
+
+pub fn decode(mut frame: impl Read) -> io::Result<Packet> {
+    let mut header = [0; 10];
+    frame.read_exact(&mut header)?;
+    let [
+        a,
+        b,
+        c,
+        d,
+        version_hi,
+        version_lo,
+        size_a,
+        size_b,
+        size_c,
+        size_d,
+    ] = header;
+    if [a, b, c, d] != *b"EXNF" {
+        return Err(invalid("invalid frontend frame header"));
+    }
+    let version = u16::from_be_bytes([version_hi, version_lo]);
+    if version != VERSION {
+        return Err(invalid(format!(
+            "unsupported frontend protocol version {version}"
+        )));
+    }
+    let size = u32::from_be_bytes([size_a, size_b, size_c, size_d]) as usize;
+    if size > MAX_FRAME {
+        return Err(invalid(format!("frontend frame exceeds {MAX_FRAME} bytes")));
+    }
+    let mut payload = vec![0; size];
+    frame.read_exact(&mut payload)?;
+    if frame.read(&mut [0])? != 0 {
+        return Err(invalid("unexpected bytes after the frontend frame"));
+    }
+    serde_json::from_slice(&payload).map_err(|error| invalid(error.to_string()))
+}
+
+fn invalid(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(version: u16, size: u32, payload: &[u8]) -> Vec<u8> {
+        [
+            b"EXNF",
+            &version.to_be_bytes()[..],
+            &size.to_be_bytes()[..],
+            payload,
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn independently_framed_packet_and_corrupt_controls() {
+        let bytes = br#"{"status":"ok","diagnostics":[],"functions":[]}"#;
+        let size = bytes.len() as u32;
+        assert!(matches!(
+            decode(&frame(1, size, bytes)[..]),
+            Ok(Packet::Ok { .. })
+        ));
+        for bad in [
+            frame(2, size, bytes),
+            frame(1, MAX_FRAME as u32 + 1, b""),
+            frame(1, size - 1, bytes),
+            frame(1, size + 1, bytes),
+            frame(1, size, &bytes[..size as usize - 1]),
+        ] {
+            assert!(decode(&bad[..]).is_err());
+        }
+    }
+
+    #[test]
+    fn unknown_node_variants_and_unbounded_nesting_fail() {
+        let unknown = br#"{"kind":"unassigned","items":[]}"#;
+        assert!(serde_json::from_slice::<Node>(unknown).is_err());
+        let deeply_nested = format!("{}0{}", "[".repeat(512), "]".repeat(512));
+        let packet = format!(r#"{{"status":"ok","diagnostics":[],"functions":{deeply_nested}}}"#);
+        assert!(decode(&frame(1, packet.len() as u32, packet.as_bytes())[..]).is_err());
+    }
+}

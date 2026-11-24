@@ -7,7 +7,7 @@ defmodule ExNative.Frontend.Capture do
     Code.with_diagnostics(fn ->
       try do
         quoted = Code.string_to_quoted!(source, file: file, columns: true, token_metadata: true)
-        modules = source |> Code.compile_string(file) |> Map.new(&debug_info!/1)
+        modules = quoted |> Code.compile_quoted(file) |> Map.new(&debug_info!/1)
         {:ok, %{quoted: quoted, modules: modules}}
       rescue
         error in [CompileError, SyntaxError, TokenMissingError] ->

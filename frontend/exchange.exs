@@ -1,0 +1,215 @@
+defmodule ExNative.Frontend.Exchange do
+  alias ExNative.Frontend.Capture
+
+  @max_frame 16 * 1024 * 1024
+
+  def write(source_path, output) do
+    source = File.read!(source_path)
+    {result, diagnostics} = Capture.compile(source, source_path)
+    diagnostics = Enum.map(diagnostics, &diagnostic(&1, source_path))
+
+    packet =
+      case result do
+        {:ok, %{modules: modules}} ->
+          %{status: "ok", functions: definitions(modules, source_path), diagnostics: diagnostics}
+
+        {:error, error} ->
+          %{status: "source_error", diagnostics: add_error(diagnostics, error, source_path)}
+      end
+
+    payload = JSON.encode_to_iodata!(packet)
+    size = IO.iodata_length(payload)
+
+    if size > @max_frame do
+      raise ArgumentError, "frontend frame exceeds #{@max_frame} bytes"
+    end
+
+    File.write!(output, [<<"EXNF", 1::16, size::32>>, payload], [:exclusive])
+  end
+
+  defp definitions(modules, file) do
+    for {module, info} <- Enum.sort(modules),
+        {{name, arity}, visibility, meta, clauses} <- Enum.sort(info.definitions),
+        visibility in [:def, :defp] do
+      origin = span(file, meta, nil)
+      module = module_name(module)
+      name = Atom.to_string(name)
+      id = "#{module}.#{name}/#{arity}"
+
+      %{
+        module: module,
+        name: name,
+        arity: arity,
+        public: visibility == :def,
+        span: origin,
+        implementation: implementation(clauses, id, file, origin)
+      }
+    end
+  end
+
+  defp implementation([{_meta, params, [], body}], id, file, origin) do
+    case Enum.map(params, &parameter/1) do
+      [] ->
+        %{params: [], body: expression(body, id, file, origin)}
+
+      bindings ->
+        if Enum.all?(bindings, &is_integer/1) and length(Enum.uniq(bindings)) == length(bindings) do
+          %{params: bindings, body: expression(body, id, file, origin)}
+        end
+    end
+  end
+
+  defp implementation(_clauses, _id, _file, _origin), do: nil
+
+  defp parameter({name, meta, context}) when is_atom(name) and is_atom(context), do: meta[:version]
+  defp parameter(_), do: nil
+
+  defp expression(value, id, file, fallback) do
+    meta =
+      case value do
+        {_, meta, _} when is_list(meta) -> meta
+        _ -> []
+      end
+
+    origin = span(file, meta, fallback)
+    %{id: id, span: origin, node: node(value, id, file, origin)}
+  end
+
+  defp node({:__block__, _, items}, id, file, origin) do
+    %{kind: "block", items: children(items, id, file, origin)}
+  end
+
+  defp node({{:., _, [module, name]}, _, args}, id, file, origin)
+       when is_atom(module) and is_atom(name) and is_list(args) do
+    call(module_name(module), name, args, id, file, origin)
+  end
+
+  defp node({:super, meta, args}, id, file, origin) do
+    case meta[:super] do
+      {visibility, name} when visibility in [:def, :defp] and is_atom(name) ->
+        call(nil, name, args, id, file, origin)
+
+      _ ->
+        unsupported("unresolved super call")
+    end
+  end
+
+  defp node({name, meta, context}, _id, _file, _origin)
+       when is_atom(name) and is_atom(context) do
+    case meta[:version] do
+      version when is_integer(version) -> %{kind: "variable", version: version}
+      _ -> unsupported("unresolved variable #{name}")
+    end
+  end
+
+  defp node({:{}, _, items}, id, file, origin) do
+    %{kind: "tuple", items: children(items, id, file, origin)}
+  end
+
+  defp node({:%{}, _, _items}, _id, _file, _origin), do: unsupported("map expression")
+
+  defp node({name, _, args}, id, file, origin) when is_atom(name) and is_list(args) do
+    if Macro.special_form?(name, length(args)) do
+      unsupported("special form #{name}/#{length(args)}")
+    else
+      call(nil, name, args, id, file, origin)
+    end
+  end
+
+  defp node(value, _id, _file, _origin) when is_atom(value) do
+    %{kind: "atom", value: Atom.to_string(value)}
+  end
+
+  defp node(value, _id, _file, _origin) when is_integer(value) do
+    %{kind: "integer", decimal: Integer.to_string(value)}
+  end
+
+  defp node(value, _id, _file, _origin) when is_float(value) do
+    %{kind: "float", bits: Base.encode16(<<value::float>>, case: :lower)}
+  end
+
+  defp node(value, _id, _file, _origin) when is_binary(value) do
+    %{kind: "binary", hex: Base.encode16(value, case: :lower)}
+  end
+
+  defp node(value, _id, _file, _origin) when is_bitstring(value) do
+    count = bit_size(value)
+    padding = rem(8 - rem(count, 8), 8)
+    %{kind: "bitstring", bit_length: count, hex: Base.encode16(<<value::bitstring, 0::size(padding)>>, case: :lower)}
+  end
+
+  defp node(value, id, file, origin) when is_list(value) do
+    {items, tail} = list_parts(value, [])
+    tail = if tail == [], do: nil, else: expression(tail, id <> ".tail", file, origin)
+    %{kind: "list", items: children(items, id, file, origin), tail: tail}
+  end
+
+  defp node(value, id, file, origin) when is_tuple(value) do
+    %{kind: "tuple", items: children(Tuple.to_list(value), id, file, origin)}
+  end
+
+  defp node(_value, _id, _file, _origin), do: unsupported("unsupported expanded expression")
+
+  defp list_parts([head | tail], acc), do: list_parts(tail, [head | acc])
+  defp list_parts(tail, acc), do: {Enum.reverse(acc), tail}
+
+  defp call(module, name, args, id, file, origin) do
+    %{kind: "call", module: module, name: Atom.to_string(name), args: children(args, id, file, origin)}
+  end
+
+  defp children(items, id, file, origin) do
+    Enum.with_index(items, fn item, index -> expression(item, "#{id}.#{index}", file, origin) end)
+  end
+
+  defp unsupported(description), do: %{kind: "unsupported", description: description}
+
+  defp module_name(module) do
+    module |> Atom.to_string() |> String.replace_prefix("Elixir.", "")
+  end
+
+  defp span(file, meta, fallback) do
+    line = meta[:line] || (fallback && fallback.line) || 1
+
+    %{
+      file: file,
+      line: line,
+      column: meta[:column] || (fallback && line == fallback.line && fallback.column) || 1,
+      end_line: get_in(meta, [:closing, :line]),
+      end_column: get_in(meta, [:closing, :column])
+    }
+  end
+
+  defp diagnostic(diagnostic, file) do
+    {line, column} =
+      case diagnostic.position do
+        {line, column} -> {line, column}
+        line when is_integer(line) -> {line, 1}
+        _ -> {1, 1}
+      end
+
+    %{
+      code: "EXN-SOURCE",
+      severity: Atom.to_string(diagnostic.severity),
+      message: diagnostic.message,
+      span: span(file, [line: line, column: column], nil),
+      path: []
+    }
+  end
+
+  defp add_error(diagnostics, error, file) do
+    if Enum.any?(diagnostics, &(&1.severity == "error")) do
+      diagnostics
+    else
+      [
+        %{
+          code: "EXN-SOURCE",
+          severity: "error",
+          message: Exception.message(error),
+          span: span(file, [line: Map.get(error, :line), column: Map.get(error, :column)], nil),
+          path: []
+        }
+        | diagnostics
+      ]
+    end
+  end
+end

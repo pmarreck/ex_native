@@ -1,5 +1,5 @@
 {
-  description = "ExNative compiler bootstrap and qualification probes";
+  description = "ExNative compiler and qualification probes";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/2786a2a72088ecf32aea5b3ec52099e6a7cff78f";
@@ -9,7 +9,7 @@
     };
   };
 
-  outputs = { nixpkgs, rust-overlay, ... }:
+  outputs = { self, nixpkgs, rust-overlay, ... }:
     let
       system = "x86_64-linux";
       pkgs = import nixpkgs { inherit system; overlays = [ rust-overlay.overlays.default ]; };
@@ -37,6 +37,91 @@
       } ''
         python3 -B "$src/tests/m0/run.py" "$out" ${cargoVendor}
       '';
+      target = "x86_64-unknown-linux-musl";
+      builder = import ./nix/application.nix { inherit pkgs rust; };
+      appBuilder = pkgs.writeText "exnative-build.nix" ''
+        { srcDir, release }:
+        (import ${./nix/application.nix} {
+          pkgs = import ${nixpkgs} { system = "${system}"; };
+          rust = builtins.storePath "${rust}";
+        }) {
+          src = builtins.path { path = /. + srcDir; name = "exnative-generated"; };
+          inherit release;
+        }
+      '';
+      compilerSources = pkgs.lib.fileset.toSource {
+        root = ./.;
+        fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./crates ];
+      };
+      compilerVendor = pkgs.rustPlatform.importCargoLock { lockFile = ./Cargo.lock; };
+      compiler = pkgs.stdenv.mkDerivation {
+        pname = "exnative";
+        version = "0.1.0";
+        src = compilerSources;
+        strictDeps = true;
+        nativeBuildInputs = [ rust pkgs.makeWrapper ];
+        EXN_BUILD_REVISION =
+          if self ? revCount && self ? shortRev
+          then "r${toString self.revCount}-${builtins.substring 0 6 self.shortRev}"
+          else "revision unavailable";
+        configurePhase = ''
+          export CARGO_HOME="$TMPDIR/cargo"
+          mkdir -p "$CARGO_HOME"
+          cat > "$CARGO_HOME/config.toml" <<'EOF'
+          [source.crates-io]
+          replace-with = "vendored"
+          [source.vendored]
+          directory = "${compilerVendor}"
+          EOF
+          export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes"
+        '';
+        buildPhase = ''
+          cargo build --frozen --release --target ${target}
+        '';
+        doCheck = true;
+        checkPhase = ''
+          cargo fmt --all --check
+          cargo test --frozen --target ${target}
+        '';
+        installPhase = ''
+          install -Dm755 target/${target}/release/exnative "$out/libexec/exnative"
+          makeWrapper "$out/libexec/exnative" "$out/bin/exnative" \
+            --set EXN_FRONTEND ${./frontend} \
+            --set EXN_ELIXIR ${elixir}/bin/elixir \
+            --set EXN_APP_BUILDER ${appBuilder} \
+            --prefix PATH : ${beam.erlang}/bin
+        '';
+      };
+      fixtures = ./tests/m1/fixtures;
+      # Build compiler-produced application sources via the same function that
+      # the public build command invokes. Nix builds this graph without nesting.
+      application = fixture: entry:
+        builder {
+          src = pkgs.runCommand "exnative-generated-${fixture}" {
+            nativeBuildInputs = [ compiler ];
+            ERL_FLAGS = "+S 2:2";
+            LANG = "C.UTF-8";
+          } ''
+            exnative emit-rust ${fixtures}/${fixture}.ex --entry '${entry}' --target native --out-dir "$out"
+          '';
+        };
+      applications = {
+        hello = application "hello" "Hello.main/0";
+        pruned = application "pruned" "Hello.main/0";
+        puts = application "puts" "PutCases.main/0";
+        calls = application "calls" "Calls.main/0";
+        defaults = application "defaults" "Defaults.main/0";
+      };
+      applicationPaths = pkgs.writeText "exnative-m1-applications.json" (builtins.toJSON (builtins.mapAttrs
+        (_: app: { executable = "${app}"; evidence = "${app.evidence}"; })
+        applications));
+      m1 = pkgs.runCommand "exnative-m1-check" {
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 pkgs.binutils ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        python3 -B ${./tests/m1/check.py} ${fixtures} ${applicationPaths} ${m0} "$out"
+      '';
       releaseCheck = pkgs.runCommand "exnative-release-completeness" {
         inherit src;
         nativeBuildInputs = [ pkgs.python3 ];
@@ -48,9 +133,11 @@
     {
       devShells.${system}.default = pkgs.mkShell { packages = tools; };
       packages.${system} = {
-        default = m0;
+        default = compiler;
+        inherit m0;
+        hello = applications.hello;
         release-check = releaseCheck;
       };
-      checks.${system}.m0 = m0;
+      checks.${system} = { inherit m0 m1; };
     };
 }
