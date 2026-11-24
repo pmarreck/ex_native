@@ -292,6 +292,7 @@
         wide-ranges = applicationFor comprehensionFixtures "comprehensions" "NativeComprehensions.wide_ranges/0" bigintVendor;
         reductions = applicationFor comprehensionFixtures "reductions" "NativeReductions.main/0" bigintVendor;
         reduce-mismatch = applicationFor comprehensionFixtures "reductions" "NativeReductions.mismatch/0" null;
+        reduce-layouts = applicationFor comprehensionFixtures "reductions" "NativeReductions.layouts/0" null;
         unique = applicationFor comprehensionFixtures "options" "NativeCollectionOptions.unique/0" null;
         into = applicationFor comprehensionFixtures "options" "NativeCollectionOptions.into/0" null;
         custom-collectable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.main/0" null;

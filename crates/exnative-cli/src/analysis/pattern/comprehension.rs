@@ -41,6 +41,7 @@ impl Analyzer<'_> {
                     },
                     caller,
                     scope,
+                    None,
                 )?;
                 if *unique {
                     self.record_capability("for-uniq", "for uniq");
@@ -76,8 +77,22 @@ impl Analyzer<'_> {
             }
             ForResult::Reduce { initial, clauses } => {
                 self.record_capability("for-reduce", "for reduce");
+                let Some(ForStep::Generator { value, .. }) = steps.first() else {
+                    return Err(self.reject(
+                        "EXN-INTERNAL",
+                        "for reduce requires a leading generator",
+                        &initial.span,
+                    ));
+                };
+                let source = self.expression(value, caller, scope)?;
+                let source_reference = TypedExpr {
+                    id: format!("{}.source", source.id),
+                    span: source.span.clone(),
+                    ty: source.ty,
+                    kind: ExprKind::ForSource,
+                };
                 let seed = self.expression(initial, caller, scope)?;
-                let (_, body) = self.comprehension_steps(
+                let (accumulator, body) = self.comprehension_steps(
                     steps,
                     &ForTerminal::Reduce {
                         origin: initial,
@@ -86,10 +101,16 @@ impl Analyzer<'_> {
                     },
                     caller,
                     scope,
+                    Some(source_reference),
                 )?;
+                let accumulator = accumulator.unwrap_or(seed.ty);
+                if accumulator != seed.ty {
+                    self.record_capability("for-reduce-layouts", "for reduce accumulator layouts");
+                }
                 Ok((
-                    seed.ty,
+                    accumulator,
                     ExprKind::ForReduce {
+                        source: Box::new(source),
                         initial: Box::new(seed),
                         body: Box::new(body),
                     },
@@ -297,6 +318,7 @@ impl Analyzer<'_> {
         result: &ForTerminal<'_>,
         caller: &FunctionId,
         scope: &[(u32, Type)],
+        outer_source: Option<TypedExpr>,
     ) -> Result<(Option<Type>, TypedExpr), Diagnostic> {
         let Some((step, remaining)) = steps.split_first() else {
             return match result {
@@ -324,7 +346,10 @@ impl Analyzer<'_> {
                     origin,
                     ty,
                     clauses,
-                } => Ok((None, self.reduce_step(origin, *ty, clauses, caller, scope)?)),
+                } => {
+                    let (layout, body) = self.reduce_step(origin, *ty, clauses, caller, scope)?;
+                    Ok((Some(layout), body))
+                }
             };
         };
         match step {
@@ -349,7 +374,7 @@ impl Analyzer<'_> {
                 if self.pattern(pattern, &subject, &mut plan, caller, scope)? {
                     let scope = plan.scope(scope);
                     let (output, body) =
-                        self.comprehension_steps(remaining, result, caller, &scope)?;
+                        self.comprehension_steps(remaining, result, caller, &scope, None)?;
                     element = output;
                     exhaustive = plan.checks.is_empty();
                     let condition = subject.expression(&assignment.id, &assignment.span);
@@ -372,7 +397,8 @@ impl Analyzer<'_> {
             }
             ForStep::Filter { value } => {
                 let condition = Box::new(self.expression(value, caller, scope)?);
-                let (element, body) = self.comprehension_steps(remaining, result, caller, scope)?;
+                let (element, body) =
+                    self.comprehension_steps(remaining, result, caller, scope, None)?;
                 let filtered = flow(
                     value,
                     ExprKind::ForFilter {
@@ -388,7 +414,10 @@ impl Analyzer<'_> {
                 guards,
                 value,
             } => {
-                let source = self.expression(value, caller, scope)?;
+                let source = match outer_source {
+                    Some(source) => source,
+                    None => self.expression(value, caller, scope)?,
+                };
                 let source = if *binary {
                     source
                 } else {
@@ -417,7 +446,7 @@ impl Analyzer<'_> {
                 let guards = self.collection_items(guards, caller, &scope)?;
                 let exhaustive = plan.checks.is_empty() && guards.is_empty();
                 let (element, body) =
-                    self.comprehension_steps(remaining, result, caller, &scope)?;
+                    self.comprehension_steps(remaining, result, caller, &scope, None)?;
                 let item = TypedExpr {
                     id: format!("{}.item", value.id),
                     span: value.span.clone(),
@@ -449,53 +478,61 @@ impl Analyzer<'_> {
     fn reduce_step(
         &mut self,
         origin: &Expr,
-        ty: Type,
+        initial: Type,
         clauses: &[Clause],
         caller: &FunctionId,
         scope: &[(u32, Type)],
-    ) -> Result<TypedExpr, Diagnostic> {
-        let accumulator = TypedExpr {
-            id: origin.id.clone(),
-            span: origin.span.clone(),
-            ty,
-            kind: ExprKind::ForAccumulator,
-        };
-        let (output, kind) = self.match_clauses(
-            vec![accumulator],
-            clauses,
-            caller,
-            scope,
-            MatchFailure::Case,
-        )?;
-        let output = if matches!(&kind, ExprKind::Case { clauses, .. } if clauses.is_empty()) {
-            ty
-        } else {
-            output
-        };
-        if !self
-            .shapes
-            .alternatives(&output)
-            .iter()
-            .all(|member| self.shapes.alternatives(&ty).contains(member))
-        {
-            return Err(self.reject(
-                "EXN-TYPE-UNRESOLVED",
-                "for reduce requires a stable accumulator type",
-                &origin.span,
-            ));
+    ) -> Result<(Type, TypedExpr), Diagnostic> {
+        let mut ty = initial;
+        // A reducer that nests the previous accumulator can expand its type
+        // on every iteration. Bound analysis for that source shape.
+        const MAX_LAYOUT_PASSES: usize = 16;
+        for _ in 0..MAX_LAYOUT_PASSES {
+            let accumulator = TypedExpr {
+                id: origin.id.clone(),
+                span: origin.span.clone(),
+                ty,
+                kind: ExprKind::ForAccumulator,
+            };
+            let (output, kind) = self.match_clauses(
+                vec![accumulator],
+                clauses,
+                caller,
+                scope,
+                MatchFailure::Case,
+            )?;
+            let output = if matches!(&kind, ExprKind::Case { clauses, .. }
+                if clauses.iter().all(|clause| clause.body.diverges()))
+            {
+                ty
+            } else {
+                output
+            };
+            let expanded = self.shapes.union([ty, output]);
+            if expanded == ty {
+                let value = TypedExpr {
+                    id: origin.id.clone(),
+                    span: origin.span.clone(),
+                    ty: output,
+                    kind,
+                };
+                return Ok((
+                    ty,
+                    flow(
+                        origin,
+                        ExprKind::ForUpdate {
+                            value: Box::new(value),
+                            destination: ty,
+                        },
+                    ),
+                ));
+            }
+            ty = expanded;
         }
-        let value = TypedExpr {
-            id: origin.id.clone(),
-            span: origin.span.clone(),
-            ty: output,
-            kind,
-        };
-        Ok(flow(
-            origin,
-            ExprKind::ForUpdate {
-                value: Box::new(value),
-                destination: ty,
-            },
+        Err(self.reject(
+            "EXN-LIMIT",
+            "for reduce accumulator layouts did not stabilize; use a fixed set of value layouts",
+            &origin.span,
         ))
     }
 

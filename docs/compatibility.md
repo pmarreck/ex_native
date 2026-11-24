@@ -86,6 +86,10 @@ For a statically typed struct, `for ... into:` can call a reachable `Collectable
 
 A reachable struct `Enumerable.reduce/3` implementation can tail-delegate to `Enumerable.List.reduce/3` or `Enumerable.Range.reduce/3`. The implementation supplies a typed list or range and passes the reduction state and callback through unchanged. Native execution runs the source code leading to the delegation once, then traverses its result. The tests cover source effects, filters, empty input, range traversal, and use with a custom collector. An implementation that performs work after the delegated call receives a protocol diagnostic. Guarded and multi-clause reductions and arbitrary reduction state transitions remain open.
 
+## Comprehension reductions
+
+`for ... reduce:` evaluates its outer generator expression before the initial accumulator. A custom enumerable starts its reduction after both are available. The differential tests cover these effects for list, binary, and delegated generators. An accumulator can change among a finite set of inferred layouts. The fixtures transition from an atom to a binary to a tuple and preserve the original atom for empty input. Repeatedly nesting the previous accumulator can exceed the compiler's inference limit and produces a located `EXN-LIMIT` diagnostic. [Elixir comprehension lowering](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/src/elixir_erl_for.erl#L217-L274)
+
 ## Outside the version-1 subset
 
 The [specification](ExNative-SPEC.md#24-explicit-non-goals-for-version-1) excludes complete Elixir, Erlang, Mix, and OTP compatibility, BEAM execution, distributed Erlang, remote PIDs, code loading and upgrades, transparent NIFs, ports, ETS, process dictionaries, arbitrary Erlang modules or runtime evaluation, universal terms or package translation, automatic preemption, private heaps, alternate backends, and a stable cross-platform C ABI. Reached exclusions will need explicit diagnostics as the relevant compiler surfaces arrive.

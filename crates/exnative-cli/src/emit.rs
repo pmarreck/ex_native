@@ -1312,18 +1312,36 @@ fn expression<'a>(
             }
             rust.push_str("\"nil\" }");
         }
-        ExprKind::ForReduce { initial, body } => {
+        ExprKind::ForReduce {
+            source,
+            initial,
+            body,
+        } => {
             write!(
                 rust,
-                "{{ let mut _for_accumulator: {} = ",
+                "{{ let _for_source: {} = ",
+                type_name(source.ty, representation)
+            )
+            .unwrap();
+            expression(source, indices, rust, line, mappings, representation);
+            write!(
+                rust,
+                "; let _for_initial: {} = ",
                 type_name(initial.ty, representation)
             )
             .unwrap();
             expression(initial, indices, rust, line, mappings, representation);
-            rust.push_str("; let _ = ");
+            let seed = coerce("_for_initial", initial.ty, expr.ty, representation.shapes);
+            write!(
+                rust,
+                "; let mut _for_accumulator: {} = {seed}; let _ = ",
+                type_name(expr.ty, representation)
+            )
+            .unwrap();
             expression(body, indices, rust, line, mappings, representation);
             rust.push_str("; _for_accumulator }");
         }
+        ExprKind::ForSource => rust.push_str("_for_source"),
         ExprKind::ForUpdate { value, destination } => {
             write!(
                 rust,

@@ -118,6 +118,11 @@ defmodule NativeCustomCollection do
     range = for value <- %NativeEnumerableRange{range: bounds}, value > 1, do: value
     IO.puts(length(range))
     IO.puts(List.first(range, 0))
+
+    reduced = for item <- wrapped(["r", "s"]), reduce: reduce_seed() do
+      _accumulator -> item
+    end
+    IO.puts(reduced)
   end
 
   def post_effect do
@@ -132,6 +137,11 @@ defmodule NativeCustomCollection do
   defp seed(mode) do
     IO.puts("seed")
     %NativeCollectBuffer{seed: if(mode === "halt-error", do: mode, else: "initial")}
+  end
+
+  defp reduce_seed do
+    IO.puts("reduce seed")
+    "initial"
   end
 
   defp words(mode) do

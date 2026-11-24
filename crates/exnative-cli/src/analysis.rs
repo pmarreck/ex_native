@@ -483,10 +483,6 @@ impl TypedExpr {
                 condition: left,
                 body: right,
             }
-            | ExprKind::ForReduce {
-                initial: left,
-                body: right,
-            }
             | ExprKind::MapHasKey {
                 map: left,
                 key: right,
@@ -495,6 +491,15 @@ impl TypedExpr {
                 items: left,
                 separator: right,
             } => (from_ref(left.as_ref()), from_ref(right.as_ref()), None),
+            ExprKind::ForReduce {
+                source,
+                initial,
+                body,
+            } => (
+                from_ref(source.as_ref()),
+                from_ref(initial.as_ref()),
+                Some(body.as_ref()),
+            ),
             ExprKind::MapGet { map, key, default } => (
                 from_ref(map.as_ref()),
                 from_ref(key.as_ref()),
@@ -514,6 +519,7 @@ impl TypedExpr {
             | ExprKind::CaseValue { .. }
             | ExprKind::Argv
             | ExprKind::ForItem { .. }
+            | ExprKind::ForSource
             | ExprKind::ForAccumulator
             | ExprKind::CollectorValue(_)
             | ExprKind::BitOffset(_)
@@ -692,6 +698,7 @@ pub enum ExprKind {
         unique: bool,
     },
     ForReduce {
+        source: Box<TypedExpr>,
         initial: Box<TypedExpr>,
         body: Box<TypedExpr>,
     },
@@ -700,6 +707,7 @@ pub enum ExprKind {
         destination: Type,
     },
     ForAccumulator,
+    ForSource,
     ForLoop {
         source: Box<TypedExpr>,
         domain: ForDomain,

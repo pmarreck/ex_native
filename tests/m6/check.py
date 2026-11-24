@@ -45,13 +45,31 @@ def check_dynamic_generators(source, paths, root, env):
 
 def check_reductions(source, paths, root, env):
     oracle = run("elixir", "-r", source, "-e", "NativeReductions.main()", root=root, env=env)
-    assert oracle == b"initialize\n1\n3\nlater clause\n9\ninitialize\n1\n"
+    assert oracle == b"initialize\n1\n3\nlater clause\n9\ninitialize\n1\npayload\ninitialize\n4\n"
     error = b"** (CaseClauseError) no case clause matching:\n\n    0\n\n"
     failed = run("elixir", "-r", source, "-e", "NativeReductions.mismatch()", root=root, env=env, error=error)
     assert failed == b"before\n"
     if paths:
         assert run(paths["reductions"]["executable"], root=root, env=env) == oracle
         assert run(paths["reduce-mismatch"]["executable"], root=root, env=env, error=error) == failed
+
+    for args, transitions in [
+        ((), b"unset\n"), (("one",), b"first\none\n"), (("one", "two"), b"first\nsecond\none\ntwo\n"),
+        (("one", "two", "three"), b"first\nsecond\nlater\none\nthree\n"),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", "NativeReductions.layouts()", "--", *args,
+                     root=root, env=env)
+        assert oracle == b"words\nseed\n" + transitions, (args, oracle)
+        if paths:
+            assert run(paths["reduce-layouts"]["executable"], *args, root=root, env=env) == oracle
+    if paths:
+        rejected = subprocess.run(
+            ["exn", "check", source, "--native", "--entry", "NativeReductions.unbounded_layout/0",
+             "--diagnostics", "json"], cwd=root, env=env, capture_output=True, timeout=30,
+        )
+        assert rejected.returncode == 1, rejected.stderr
+        diagnostic = json.loads(rejected.stderr.splitlines()[-1])
+        assert diagnostic["code"] == "EXN-LIMIT" and "did not stabilize" in diagnostic["message"]
 
 
 def check_unique(source, paths, root, env):
@@ -107,7 +125,8 @@ def check_custom_collectable(source, paths, root, env):
     enumeration = run("elixir", "-r", source, "-e", "NativeCustomCollection.enumerable()", root=root, env=env)
     assert enumeration == (b"wrapper\nreduce\nitems\nx\ny\n2\n"
                            b"seed\ninto\nwrapper\nreduce\nitems\nc\ndone\nc\n"
-                           b"wrapper\nreduce\nitems\n0\nrange\n2\n2\n")
+                           b"wrapper\nreduce\nitems\n0\nrange\n2\n2\n"
+                           b"wrapper\nreduce seed\nreduce\nitems\ns\n")
     post_effect = run("elixir", "-r", source, "-e", "NativeCustomCollection.post_effect()", root=root, env=env)
     assert post_effect == b"value\nafter reduce\n"
     if paths:
@@ -127,8 +146,9 @@ def check_graphs(paths):
         for name, app in paths.items():
             report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
             assert report["dependencies"] == (["ibig"] if name in {"wide-ranges", "reductions"} else [])
-            if name in {"reductions", "reduce-mismatch"}:
+            if name in {"reductions", "reduce-mismatch", "reduce-layouts"}:
                 assert "for-reduce" in report["capabilities"]
+                assert ("for-reduce-layouts" in report["capabilities"]) == (name == "reduce-layouts")
             elif name == "unique":
                 assert {"for-list", "for-uniq"} <= report["capabilities"].keys()
             elif name == "into":

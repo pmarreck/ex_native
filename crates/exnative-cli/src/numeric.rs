@@ -294,6 +294,7 @@ impl Proof<'_> {
             | ExprKind::Atom(_)
             | ExprKind::Float(_)
             | ExprKind::ForItem { .. }
+            | ExprKind::ForSource
             | ExprKind::ForAccumulator
             | ExprKind::CollectorValue(_)
             | ExprKind::BitOffset(_)
