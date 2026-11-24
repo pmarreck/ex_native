@@ -247,7 +247,9 @@
         chardata-list = applicationFor bitFixtures "chardata" "NativeChardata.bad_list/0" null;
         chardata-binary = applicationFor bitFixtures "chardata" "NativeChardata.bad_binary/0" null;
         chardata-puts = applicationFor bitFixtures "chardata" "NativeChardata.bad_puts/0" null;
+        calendar = applicationFor bitFixtures "chardata" "NativeChardata.calendar/0" null;
         graphemes = applicationFor bitFixtures "graphemes" "NativeGraphemes.main/0" graphemeVendor;
+        grapheme-slices = applicationFor bitFixtures "graphemes" "NativeGraphemes.slices/0" graphemeVendor;
         grapheme-big = applicationFor bitFixtures "graphemes" "NativeGraphemes.big/0" bigintGraphemeVendor;
         slices = applicationFor bitFixtures "slices" "NativeBitSlices.main/0" null;
         slice-large = applicationFor bitFixtures "slices" "NativeBitSlices.edge_sizes/0" bigintVendor;

@@ -260,7 +260,7 @@ impl Proof<'_> {
             | ExprKind::BitLiteralCheck { .. }
             | ExprKind::BitBuild(_)
             | ExprKind::StringToCharlist(_)
-            | ExprKind::GraphemeLength(_)
+            | ExprKind::Grapheme(..)
             | ExprKind::ChardataToBinary { .. }
             | ExprKind::FloatUnary(_, _)
             | ExprKind::TypePredicate(_, _)

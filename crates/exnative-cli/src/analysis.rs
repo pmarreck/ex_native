@@ -75,7 +75,7 @@ pub enum Adapter {
     Argv,
     Join,
     StringToCharlist,
-    GraphemeLength,
+    Grapheme(GraphemeOp),
     ListToString,
     BooleanNot,
     ErlangError,
@@ -150,7 +150,12 @@ impl Adapter {
             ("System", "argv", 0) => Some(Self::Argv),
             ("Enum", "join", 2) => Some(Self::Join),
             ("String", "to_charlist", 1) => Some(Self::StringToCharlist),
-            ("String", "length", 1) => Some(Self::GraphemeLength),
+            ("String", "length", 1) => Some(Self::Grapheme(GraphemeOp::Length)),
+            ("String", "graphemes", 1) => Some(Self::Grapheme(GraphemeOp::Split)),
+            ("String", "first", 1) => Some(Self::Grapheme(GraphemeOp::First)),
+            ("String", "last", 1) => Some(Self::Grapheme(GraphemeOp::Last)),
+            ("String", "next_grapheme", 1) => Some(Self::Grapheme(GraphemeOp::Next)),
+            ("String", "next_grapheme_size", 1) => Some(Self::Grapheme(GraphemeOp::NextSize)),
             ("List", "to_string", 1) => Some(Self::ListToString),
             ("erlang", "andalso", 2) => Some(Self::ShortBoolean(BooleanOp::And)),
             ("erlang", "orelse", 2) => Some(Self::ShortBoolean(BooleanOp::Or)),
@@ -229,7 +234,7 @@ impl Adapter {
         match self {
             Self::Puts => "IO.puts/1",
             Self::StringToCharlist => "String.to_charlist/1",
-            Self::GraphemeLength => "String.length/1",
+            Self::Grapheme(operation) => operation.name(),
             Self::ListToString => "List.to_string/1",
             Self::BooleanNot => "Kernel.not/1",
             Self::ErlangError => "erlang.error/1",
@@ -282,7 +287,7 @@ impl Adapter {
         match self {
             Self::Puts => "stdout",
             Self::StringToCharlist | Self::ListToString => "utf8-chardata",
-            Self::GraphemeLength => "unicode-grapheme",
+            Self::Grapheme(_) => "unicode-grapheme",
             Self::Argv => "argv",
             Self::Join => "binary-assembly",
             Self::IntegerUnary(_) | Self::IntegerBinary(_) => "integer-arithmetic",
@@ -296,6 +301,29 @@ impl Adapter {
             Self::ListLength | Self::ListFirst | Self::ListFirstDefault => "typed-list",
             Self::TupleSize | Self::TupleElement => "typed-tuple",
             Self::BitSize | Self::ByteSize => "bit-segments",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum GraphemeOp {
+    Length,
+    Split,
+    First,
+    Last,
+    Next,
+    NextSize,
+}
+
+impl GraphemeOp {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Length => "String.length/1",
+            Self::Split => "String.graphemes/1",
+            Self::First => "String.first/1",
+            Self::Last => "String.last/1",
+            Self::Next => "String.next_grapheme/1",
+            Self::NextSize => "String.next_grapheme_size/1",
         }
     }
 }
@@ -367,7 +395,7 @@ impl TypedExpr {
             | ExprKind::BitSize { value, .. }
             | ExprKind::ForYield { value, .. }
             | ExprKind::StringToCharlist(value)
-            | ExprKind::GraphemeLength(value)
+            | ExprKind::Grapheme(_, value)
             | ExprKind::ChardataToBinary { value, .. }
             | ExprKind::BooleanNot(value)
             | ExprKind::BadBoolean { value, .. }
@@ -542,7 +570,7 @@ pub enum ExprKind {
     },
     BitBuild(Vec<BitPart>),
     StringToCharlist(Box<TypedExpr>),
-    GraphemeLength(Box<TypedExpr>),
+    Grapheme(GraphemeOp, Box<TypedExpr>),
     ChardataToBinary {
         value: Box<TypedExpr>,
         io: bool,
@@ -1729,16 +1757,35 @@ impl Analyzer<'_> {
                     ExprKind::StringToCharlist(Box::new(value)),
                 )
             }
-            Adapter::GraphemeLength => {
+            Adapter::Grapheme(operation) => {
                 let value = args.next().expect("resolved grapheme length arity");
                 if value.ty != Type::Binary {
                     return Err(self.reject(
                         "EXN-TYPE",
-                        "String.length/1 requires a binary",
+                        format!("{} requires a binary", operation.name()),
                         &value.span,
                     ));
                 }
-                (Type::Integer, ExprKind::GraphemeLength(Box::new(value)))
+                let ty = match operation {
+                    GraphemeOp::Length => Type::Integer,
+                    GraphemeOp::Split => self.shapes.list(Some(Type::Binary)),
+                    GraphemeOp::First | GraphemeOp::Last => {
+                        self.shapes.union([Type::Atom, Type::Binary])
+                    }
+                    GraphemeOp::Next | GraphemeOp::NextSize => {
+                        let first = if operation == GraphemeOp::Next {
+                            Type::Binary
+                        } else {
+                            Type::Integer
+                        };
+                        let tuple = self.shapes.tuple(vec![first, Type::Binary]);
+                        self.shapes.union([Type::Atom, tuple])
+                    }
+                };
+                if operation != GraphemeOp::Length {
+                    self.record_capability("grapheme-slices", operation.name());
+                }
+                (ty, ExprKind::Grapheme(operation, Box::new(value)))
             }
             Adapter::ListToString => {
                 let argument = args.next().expect("resolved List.to_string arity");

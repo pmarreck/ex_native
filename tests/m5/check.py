@@ -139,7 +139,7 @@ def check_encoding(source, paths, root, env):
 
 
 def check_chardata(source, paths, root, env):
-    body = "code points é\ncafé/€\none\ntwo\none\\ntwo\nraw\\n\ntrue\n"
+    body = "code points é\ncafé/€\none\ntwo\none\\ntwo\nraw\\n\ntrue\ntrue\n"
     for args, text in [((), "café💡"), (("e\u0301",), "e\u0301")]:
         oracle = run("elixir", "-r", source, "-e", "NativeChardata.main()", "--", *args, root=root, env=env)
         assert oracle.stdout == (f"{len(text)}\n{text}\n" + body + "".join(args) + "\ntrue\n").encode()
@@ -155,6 +155,10 @@ def check_chardata(source, paths, root, env):
         if paths:
             native = run(paths[name]["executable"], root=root, env=env, status=1)
             assert native.stdout == oracle.stdout and native.stderr == message
+    calendar = run("elixir", "-r", source, "-e", "NativeChardata.calendar()", root=root, env=env)
+    assert calendar.stdout == b"2024\n2\n29\n12\n123456\n6\n29\n56\nEtc/UTC\n0\n"
+    if paths:
+        assert run(paths["calendar"]["executable"], root=root, env=env).stdout == calendar.stdout
 
 
 def check_graphemes(source, paths, root, env):
@@ -171,18 +175,29 @@ def check_graphemes(source, paths, root, env):
     assert oracle.stdout == b"9223372036854775810\n"
     if paths:
         assert run(paths["grapheme-big"]["executable"], root=root, env=env).stdout == oracle.stdout
+    for args, slices in [
+        ((), b"2\ntrue\n3\n1\ntrue\n1\n"),
+        (("",), b"0\ntrue\nempty\ntrue\nempty last\n"),
+        (("🇺🇸a",), b"2\ntrue\n8\n1\ntrue\n1\n"),
+        (("e" + "\u0301" * 1024 + "Z",), b"2\ntrue\n2049\n1\ntrue\n1\n"),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", "NativeGraphemes.slices()", "--", *args,
+                     root=root, env=env)
+        assert oracle.stdout == slices + b"true\ntrue\n", (args, oracle.stdout)
+        if paths:
+            assert run(paths["grapheme-slices"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
 
 
 def check_graphs(paths):
     for name, app in paths.items():
         report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
         expected_deps = ["ibig"] if name in {"slice-large", "slice-expressions", "wide-integers", "construction", "encoding", "grapheme-big"} else []
-        if name in {"graphemes", "grapheme-big"}:
+        if name.startswith("grapheme"):
             expected_deps.append("unicode-segmentation")
         assert report["dependencies"] == expected_deps
         assert ("unicode-grapheme" in report["capabilities"]) == name.startswith("grapheme")
-        assert ("bit-segments" in report["capabilities"]) == (name not in {"invalid-text", "grapheme-big"} and not name.startswith("chardata"))
-        assert ("binary-slices" in report["capabilities"]) == (name in {"slices", "slice-large", "slice-expressions", "bit-slices", "construction"})
+        assert ("bit-segments" in report["capabilities"]) == (name not in {"invalid-text", "grapheme-big", "calendar"} and not name.startswith("chardata"))
+        assert ("binary-slices" in report["capabilities"]) == (name in {"slices", "slice-large", "slice-expressions", "bit-slices", "construction", "grapheme-slices"})
         assert ("bitstring-slices" in report["capabilities"]) == (name == "bit-slices")
         assert ("decoded-bit-segments" in report["capabilities"]) == (name == "decoded-segments")
         assert ("bit-construction" in report["capabilities"]) == name.startswith(("construction", "encoding"))

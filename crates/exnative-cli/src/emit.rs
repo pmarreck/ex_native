@@ -5,8 +5,8 @@ mod equality;
 mod tail;
 
 use crate::analysis::{
-    Adapter, BitPosition, BooleanOp, ExprKind, ForDomain, FunctionId, FunctionTail, MatchStep,
-    Program, Projection, RadixOp, Type, TypedExpr, puts_types,
+    Adapter, BitPosition, BooleanOp, ExprKind, ForDomain, FunctionId, FunctionTail, GraphemeOp,
+    MatchStep, Program, Projection, RadixOp, Type, TypedExpr, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -93,6 +93,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .contains_key(Adapter::Join.name());
     let bigint = program.uses_bigint();
     let graphemes = program.uses_graphemes();
+    let grapheme_slices = program
+        .reachability
+        .capabilities
+        .contains_key("grapheme-slices");
     let bit_writer = program.reachability.capabilities.contains_key("bit-writer");
     let bit_runtime = bit_writer
         || program
@@ -117,6 +121,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
             || join
             || formatting
             || bit_runtime
+            || grapheme_slices
             || program
                 .reachability
                 .capabilities
@@ -234,6 +239,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     }
     if graphemes {
         rust.push_str(include_str!("runtime/graphemes.rs"));
+        rust.push('\n');
+    }
+    if grapheme_slices {
+        rust.push_str(include_str!("runtime/grapheme_slices.rs"));
         rust.push('\n');
     }
     if join {
@@ -943,7 +952,7 @@ fn expression<'a>(
     });
     match &expr.kind {
         ExprKind::FunctionRef => rust.push_str("()"),
-        ExprKind::GraphemeLength(value) => {
+        ExprKind::Grapheme(operation, value) => {
             rust.push_str("{ let _text = ");
             expression(value, indices, rust, line, mappings, representation);
             let bytes = if representation.owned_binary {
@@ -951,12 +960,8 @@ fn expression<'a>(
             } else {
                 "_text"
             };
-            let count = format!("grapheme_length({bytes}) as i64");
-            if representation.bigint {
-                write!(rust, "; Integer::Small({count}) }}").unwrap();
-            } else {
-                write!(rust, "; {count} }}").unwrap();
-            }
+            let outcome = grapheme_outcome(*operation, expr.ty, bytes, representation);
+            write!(rust, "; {outcome} }}").unwrap();
         }
         ExprKind::TryValue => rust.push_str("_try_value"),
         ExprKind::Raise(message) => {
@@ -1646,6 +1651,59 @@ fn expression<'a>(
             rust.push(')');
         }
     }
+}
+
+fn grapheme_outcome(
+    operation: GraphemeOp,
+    result: Type,
+    bytes: &str,
+    representation: Representation<'_>,
+) -> String {
+    let count = |value: &str| {
+        let small = format!("{value} as i64");
+        if representation.bigint {
+            format!("Integer::Small({small})")
+        } else {
+            small
+        }
+    };
+    match operation {
+        GraphemeOp::Length => return count(&format!("grapheme_length({bytes})")),
+        GraphemeOp::Split => {
+            return "List::from_values(split_graphemes(&_text).into_iter())".into();
+        }
+        GraphemeOp::Next | GraphemeOp::NextSize | GraphemeOp::First | GraphemeOp::Last => {}
+    }
+    let content = representation
+        .shapes
+        .alternatives(&result)
+        .iter()
+        .copied()
+        .find(|ty| *ty != Type::Atom)
+        .expect("nonempty grapheme result type");
+    let starting_width = format!("first_grapheme_length({bytes})");
+    let (width, found) = match operation {
+        GraphemeOp::First => (starting_width, "_text.byte_slice(0, width)".into()),
+        GraphemeOp::Last => (
+            format!("graphemes({bytes}).last().map(|part| part.len())"),
+            format!("_text.byte_slice({bytes}.len() - width, width)"),
+        ),
+        GraphemeOp::Next | GraphemeOp::NextSize => {
+            let first = if operation == GraphemeOp::NextSize {
+                count("width")
+            } else {
+                "_text.byte_slice(0, width)".into()
+            };
+            let tuple = format!(
+                "std::rc::Rc::new(({first}, _text.byte_slice(width, {bytes}.len() - width)))"
+            );
+            (starting_width, tuple)
+        }
+        GraphemeOp::Length | GraphemeOp::Split => unreachable!("handled grapheme computation"),
+    };
+    let found = coerce(&found, content, result, representation.shapes);
+    let nil = coerce("\"nil\"", Type::Atom, result, representation.shapes);
+    format!("match {width} {{ Some(width) => {found}, None => {nil} }}")
 }
 
 fn emit_protected<'a>(
