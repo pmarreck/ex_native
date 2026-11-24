@@ -2,6 +2,8 @@
 enum Binary {
     Literal(&'static [u8]),
     Owned(std::rc::Rc<[u8]>),
+    // Keep the builder's capacity available for a following append.
+    Buffer(std::rc::Rc<Vec<u8>>),
     Slice(std::rc::Rc<BinarySlice>),
 }
 
@@ -13,10 +15,19 @@ struct BinarySlice {
 }
 
 impl Binary {
+    fn from_buffer(bytes: Vec<u8>) -> Self {
+        if bytes.is_empty() {
+            Self::Literal(&[])
+        } else {
+            Self::Buffer(std::rc::Rc::new(bytes))
+        }
+    }
+
     fn byte_length(&self) -> usize {
         match self {
             Self::Literal(bytes) => bytes.len(),
             Self::Owned(bytes) => bytes.len(),
+            Self::Buffer(bytes) => bytes.len(),
             Self::Slice(slice) => slice.len,
         }
     }
@@ -27,7 +38,7 @@ impl Binary {
         }
         let (source, start) = match self {
             Self::Literal(bytes) => return Self::Literal(&bytes[offset..offset + len]),
-            Self::Owned(_) => (self.clone(), offset * 8),
+            Self::Owned(_) | Self::Buffer(_) => (self.clone(), offset * 8),
             Self::Slice(slice) => (slice.source.clone(), slice.start + offset * 8),
         };
         Self::Slice(std::rc::Rc::new(BinarySlice {
@@ -42,6 +53,7 @@ impl Binary {
         match self {
             Self::Literal(bytes) => bytes,
             Self::Owned(bytes) => bytes,
+            Self::Buffer(bytes) => bytes,
             Self::Slice(slice) => {
                 let (start, shift) = (slice.start / 8, slice.start % 8);
                 let bytes = slice.source.as_bytes();

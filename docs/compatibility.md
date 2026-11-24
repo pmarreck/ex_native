@@ -184,6 +184,10 @@ The startup medians use zero boards and include process launch and exit. The ren
 
 Fusing the two inner `Enum.map/2 |> Enum.join/1` calls reduced the one-CPU release median from 131.35 ms at `r125-3e1620` to 80.57 ms. Precompiled Elixir took 38.52 ms in the same interleaved run. Nine measured samples followed two discarded runs per binary, each with 20 boards of in-process warm-up. All timed runs produced checksum `4223414`.
 
+Borrowing from OTP's private binary append, native bit construction can reuse the backing vector of a uniquely held buffer. Shared binaries and slices supply their bytes through the normal bit writer. Binary collectors hand off their completed vectors without copying the payload. In a separate interleaved run on one logical CPU, the release median for 500 boards fell from 71.92 ms at `r126-aa3aa6` to 60.21 ms with the same checksum. Precompiled Elixir took 36.00 ms.
+
+For lookups with atom and integer tuple keys, the compiler scans tables whose allocated capacity is at most three entries and hashes the key for larger tables. In a separate comparison with buffer reuse enabled in both builds, this cut the 500-board release median from 61.41 ms to 50.03 ms on one CPU. Precompiled Elixir took 36.46 ms.
+
 The `NativeSnippetWorkloads.population_benchmark/0` entry point at `r119-94cd31` sums the original snippet's counts for integers from one through the supplied limit. The native release executable and precompiled Elixir 1.20.5 both printed `7999937` for two million inputs. Hyperfine 1.20.0 measured eleven runs after three warmups on one logical CPU, with one scheduler for Elixir. Build and compilation times are outside these process-runtime measurements.
 
 | Input count | Native median | Elixir median |

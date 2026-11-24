@@ -5,6 +5,22 @@ struct BitWriter {
 }
 
 impl BitWriter {
+    fn from_binary(binary: Binary) -> Result<Self, RuntimeError> {
+        let binary = match binary {
+            Binary::Buffer(bytes) => match std::rc::Rc::try_unwrap(bytes) {
+                Ok(bytes) => {
+                    let bits = bytes.len().checked_mul(8).ok_or(RuntimeError::SystemLimit)?;
+                    return Ok(Self { bytes, bits });
+                }
+                Err(shared) => Binary::Buffer(shared),
+            },
+            binary => binary,
+        };
+        let mut writer = Self::default();
+        writer.append(binary.bit_view())?;
+        Ok(writer)
+    }
+
     fn small_integer(&mut self, value: i64, width: usize, little: bool) -> Result<(), RuntimeError> {
         self.write_integer(width, little, |bit, count| {
             let shifted = if bit < 64 { value >> bit } else { value >> 63 };
@@ -69,7 +85,7 @@ impl BitWriter {
 
     fn into_binary(self) -> Binary {
         debug_assert!(self.bits.is_multiple_of(8));
-        Binary::Owned(self.bytes.into())
+        Binary::from_buffer(self.bytes)
     }
 
     fn into_bitstring(self) -> Bitstring {

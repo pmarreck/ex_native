@@ -146,7 +146,7 @@ def check_decoded_segments(source, paths, root, env):
 def check_construction(source, paths, root, env):
     for args, decoded in [((), b"55\nAB\n"), (("A",), b"-9\nA\n"), (("",), b"-9\n\n")]:
         oracle = run("elixir", "-r", source, "-e", "NativeBitConstruction.main()", "--", *args, root=root, env=env)
-        assert oracle.stdout == decoded + b"true\n" * 3, (args, oracle.stdout)
+        assert oracle.stdout == decoded + b"true\n" * 8, (args, oracle.stdout)
         if paths:
             assert run(paths["construction"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
 
@@ -496,7 +496,7 @@ def check_graphs(paths):
         assert ("regex-captures" in report["capabilities"]) == name.startswith(("regex-captures", "regex-options"))
         assert ("regex-run-options" in report["capabilities"]) == name.startswith("regex-options")
         assert ("regex-compile" in report["capabilities"]) == name.startswith("regex-dynamic")
-        assert ("binary-part" in report["capabilities"]) == (name.startswith("binary-part") or name == "grapheme-clip")
+        assert ("binary-part" in report["capabilities"]) == (name.startswith("binary-part") or name in {"grapheme-clip", "construction"})
         assert ("bit-segments" in report["capabilities"]) == (name in {"regex-captures", "regex-dynamic", "regex-dynamic-values", "regex-dynamic-floats"} or (name not in {"invalid-text", "grapheme-big", "grapheme-clip", "calendar", "binary-search", "binary-part-errors"} and not name.startswith(("chardata", "regex")))), name
         assert ("binary-slices" in report["capabilities"]) == (name in {"binary-codec", "slices", "slice-large", "slice-expressions", "pinned-prefixes", "bit-slices", "bit-order", "construction", "grapheme-slices", "regex-captures", "binary-part", "word-sigil", "trim-edges"})
         assert ("bitstring-slices" in report["capabilities"]) == (name in {"binary-codec", "bit-slices", "bit-order", "pinned-prefixes"})

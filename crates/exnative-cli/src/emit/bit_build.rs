@@ -15,9 +15,24 @@ pub(super) fn build<'a>(
     let ExprKind::BitBuild(parts) = &expr.kind else {
         unreachable!("bit builder requires bit construction");
     };
-    rust.push_str("{ let mut _writer = BitWriter::default(); ");
-    for (index, part) in parts.iter().enumerate() {
-        let segment = index + 1;
+    rust.push_str("{ let mut _writer = ");
+    let remaining = if let [prefix, remaining @ ..] = parts.as_slice()
+        && prefix.value.ty == Type::Binary
+        && matches!(
+            prefix.kind,
+            BitPartKind::Slice(BitWidth::Remaining(1 | 2 | 4 | 8))
+        ) {
+        rust.push_str("BitWriter::from_binary(");
+        expression(&prefix.value, indices, rust, line, mappings, representation);
+        rust.push_str(")?; ");
+        remaining
+    } else {
+        rust.push_str("BitWriter::default(); ");
+        parts.as_slice()
+    };
+    let prefix_parts = parts.len() - remaining.len();
+    for (index, part) in remaining.iter().enumerate() {
+        let segment = prefix_parts + index + 1;
         let name = part.kind.name();
         rust.push_str("let _bit_value = ");
         expression(&part.value, indices, rust, line, mappings, representation);

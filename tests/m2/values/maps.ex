@@ -10,6 +10,16 @@ defmodule TypedMaps do
     insert_values(List.first(System.argv(), "fresh key"))
     bitstring_keys(List.first(System.argv(), "fresh key"))
     visit_cell(List.first(System.argv(), "fresh key"))
+    scan_small_maps()
+  end
+
+  defp scan_small_maps do
+    small = %{{:cell, 0, 1} => :west, {:cell, 1, 0} => :east}
+    large = small |> Map.put({:cell, 0, 2}, :north) |> Map.put({:cell, 2, 0}, :south)
+    IO.puts(Map.get(small, {:cell, 0, 1}))
+    IO.puts(Map.get(small, {:cell, 2, 0}, :absent))
+    IO.puts(Map.get(large, {:cell, 2, 0}))
+    IO.puts(Map.get(large, {:cell, 0, 0}, :absent))
   end
 
   defp visit_cell(column) do

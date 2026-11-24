@@ -186,7 +186,7 @@ pub(super) fn collect<'a>(
     }
     rust.push_str(match collection {
         ForCollection::List => "; List::from_values(_collected.into_iter()) }",
-        ForCollection::Binary => "; Binary::Owned(_collected.into()) }",
+        ForCollection::Binary => "; Binary::from_buffer(_collected) }",
         ForCollection::Map { .. } => "; std::rc::Rc::new(_collected) }",
         ForCollection::Seed => "; _for_seed }",
         ForCollection::Bits => unreachable!(),

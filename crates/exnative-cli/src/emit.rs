@@ -1835,11 +1835,18 @@ fn expression<'a>(
         ExprKind::MapGet { map, key, default } => {
             let shapes = representation.shapes;
             let fields = map_fields(map.ty, shapes);
+            let tuple = match (&key.kind, fields) {
+                (ExprKind::Tuple(items), Some((domain, _))) if domain == key.ty => Some(items),
+                _ => None,
+            };
+            let scan_small_map = tuple.is_some_and(|items| {
+                items
+                    .iter()
+                    .all(|item| matches!(item.ty, Type::Atom | Type::Integer))
+            });
             rust.push_str("{ let _map = ");
             expression(map, indices, rust, line, mappings, representation);
-            if let ExprKind::Tuple(items) = &key.kind
-                && fields.is_some_and(|(domain, _)| domain == key.ty)
-            {
+            if let Some(items) = tuple {
                 // Rc<T> can be looked up with a borrowed T.
                 mappings.push(Mapping {
                     generated_line: line,
@@ -1867,7 +1874,12 @@ fn expression<'a>(
             let fallback = coerce("_fallback", fallback_type, expr.ty, shapes);
             match fields {
                 Some((domain, value)) if shapes.overlaps(domain, key.ty) => {
-                    let search = map_lookup("_map", "&_key", key.ty, domain, representation);
+                    let search = if scan_small_map {
+                        // A small allocated table is cheaper to scan than to hash the tuple.
+                        "if _map.capacity() <= 3 { _map.iter().find_map(|(key, value)| (key.as_ref() == &_key).then_some(value)) } else { _map.get(&_key) }".into()
+                    } else {
+                        map_lookup("_map", "&_key", key.ty, domain, representation)
+                    };
                     let found = coerce("(*value).clone()", value, expr.ty, shapes);
                     write!(
                         rust,

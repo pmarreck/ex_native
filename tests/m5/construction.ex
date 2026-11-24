@@ -16,6 +16,29 @@ defmodule NativeBitConstruction do
     IO.puts(built === @wide)
     IO.puts(<<wide::0>> === <<>>)
     IO.puts(<<text::binary-size(0)>> === <<>>)
+    buffer_prefixes(text)
+  end
+
+  defp buffer_prefixes(text) do
+    shared = for _ <- [0], into: "", do: text
+    saved = binary_part(shared, 0, byte_size(text))
+    extended = shared <> "!"
+    partial = <<shared::binary, 5::3>>
+
+    IO.puts(shared === text and saved === text)
+    IO.puts(extended === text <> "!")
+    IO.puts(partial === <<text::binary, 5::3>>)
+
+    temporary = (for _ <- [0], into: "", do: text) <> "!"
+    IO.puts(temporary === extended)
+
+    unit_checked =
+      try do
+        <<identity("A")::binary-unit(16)>>
+      rescue
+        ArgumentError -> :checked
+      end
+    IO.puts(unit_checked === :checked)
   end
 
   def negative do
