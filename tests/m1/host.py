@@ -69,16 +69,19 @@ def check(compiler, fixture, scratch):
         'defmodule ArithmeticErrorCase do\n  def main, do: IO.puts(quotient(1, 0))\n'
         '  defp quotient(a, b), do: div(a, b)\nend\n'
     )
-    failed = run(
-        compiler.with_name("exn"), "run", "arithmetic-error.ex", "--entry", "ArithmeticErrorCase.main/0",
-        "--native", "--release", cwd=scratch, env=env, status=1,
-    )
-    assert not failed.stdout and b"(ArithmeticError)" in failed.stderr, failed.stderr
+    for profile in ("--release", "--small"):
+        failed = run(
+            compiler.with_name("exn"), "run", "arithmetic-error.ex", "--entry", "ArithmeticErrorCase.main/0",
+            "--native", profile, cwd=scratch, env=env, status=1,
+        )
+        assert not failed.stdout and b"(ArithmeticError)" in failed.stderr, failed.stderr
     arguments = ("build", "hello.ex", "--entry", "Hello.main/0", "--target", "native")
     release = run(compiler, *arguments, "--release", "--out", "hello release", cwd=scratch, env=env)
     assert not release.stdout, release.stdout
+    run(compiler, *arguments, "--small", "--out", "hello small", cwd=scratch, env=env)
     run(compiler, *arguments, "--debug", cwd=scratch, env=env)
-    for name in ("hello release", "hello"):
+    assert (scratch / "hello small").stat().st_size * 2 < (scratch / "hello release").stat().st_size
+    for name in ("hello release", "hello small", "hello"):
         output = scratch / name
         assert output.is_symlink(), output
         executable = output.resolve(strict=True)

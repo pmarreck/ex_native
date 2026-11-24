@@ -416,8 +416,21 @@ def check_codec(source, paths, root, env):
                      root=root, env=env)
         assert oracle.stdout == expected and oracle.stderr == b"", (args[:1], len(oracle.stdout), oracle.stderr)
         if paths:
-            native = run(paths["binary-codec"]["executable"], *args, root=root, env=env)
-            assert native.stdout == oracle.stdout and native.stderr == b"", (args[:1], len(native.stdout), native.stderr)
+            for name in ("binary-codec", "small-codec"):
+                native = run(paths[name]["executable"], *args, root=root, env=env)
+                assert native.stdout == oracle.stdout and native.stderr == b"", (name, args[:1], len(native.stdout), native.stderr)
+    if paths:
+        ordinary = Path(paths["binary-codec"]["executable"])
+        small = Path(paths["small-codec"]["executable"])
+        assert small.stat().st_size * 2 < ordinary.stat().st_size
+        elf = run("readelf", "-l", "-d", small, root=root, env=env).stdout
+        assert b"INTERP" not in elf and b"(NEEDED)" not in elf, elf
+        evidence = Path(paths["small-codec"]["evidence"])
+        assert 'panic = "immediate-abort"' in (evidence / "Cargo.toml").read_text()
+        events = [json.loads(line) for line in (evidence / "cargo-build.jsonl").read_text().splitlines()]
+        crates = {event["target"]["name"] for event in events if event["reason"] == "compiler-artifact"}
+        assert {"exnative-application", "ibig"} <= crates
+        assert not {"core", "alloc", "std", "panic_abort"} & crates, crates
 
 
 def check_clip(source, paths, root, env):
@@ -465,6 +478,8 @@ def check_float_text(source, paths, root, env):
 
 def check_graphs(paths):
     for name, app in paths.items():
+        if name == "small-codec":
+            name = "binary-codec"
         report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
         expected_deps = ["ibig"] if name in {"binary-codec", "slice-large", "slice-expressions", "wide-integers", "construction", "encoding", "grapheme-big", "grapheme-clip", "binary-part-errors", "regex-options-invalid", "regex-dynamic-values", "float-text"} else []
         if name.startswith("grapheme"):

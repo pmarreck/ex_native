@@ -36,6 +36,17 @@ The matrix tracks full requirements and gates. The [M0 report](m0.md) records th
 | G10 | planned | Supervisor strategies, restart policies, ordering, intensity, and escalation |
 | G11 | planned | Complete verified matrix, platform qualification, licenses, runnable examples, and review |
 
+## Native executable size
+
+The optional `--small` profile uses a shared standard library built from the pinned Rust sources with `panic = "immediate-abort"` and without Cargo's default standard-library features. Both profiles use stripped static musl executables on linux-amd64.
+
+| Executable | `--release` bytes | `--small` bytes |
+| --- | ---: | ---: |
+| Generated hello | 385,184 | 52,736 |
+| Binary codec | 461,824 | 112,864 |
+
+The codec corpus compares both profiles with Elixir. The host test runs the small hello executable in an empty filesystem root and checks an ordinary Elixir arithmetic error under `--small`. Cargo build events distinguish application dependencies from the shared standard library build. A separate single-`write` C hello control measured 13,976 bytes with static musl and 14,344 bytes with dynamic glibc on the pinned Nix toolchains. [Rust panic strategies](https://doc.rust-lang.org/nightly/reference/panic.html)
+
 ## Native tail-transfer timing
 
 The `tests/m4/cycles.ex` fixture performs four sequences of ten million transfers and verifies its four output lines against pinned Elixir. On linux-amd64 with both native executables pinned to the same logical CPU, Hyperfine 1.20.0 measured a median of 284 ms before integer fast-path inlining and 154 ms after it, using nine runs and three warmups. The original Rust was identical at `e8d7caf` and `137b406`.

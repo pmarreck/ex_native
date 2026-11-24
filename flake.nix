@@ -39,6 +39,11 @@
       '';
       target = "x86_64-unknown-linux-musl";
       builder = import ./nix/application.nix { inherit pkgs rust; };
+      rustSpec = (builtins.fromTOML (builtins.readFile ./rust-toolchain.toml)).toolchain;
+      rustWithSources = pkgs.rust-bin.fromRustupToolchain (
+        rustSpec // { components = rustSpec.components ++ [ "rust-src" ]; }
+      );
+      smallSysroot = import ./nix/small-sysroot.nix { inherit pkgs rust rustWithSources target; };
       bigintVendor = pkgs.rustPlatform.importCargoLock {
         lockFile = ./crates/exnative-cli/src/runtime/Cargo.bigint.lock;
       };
@@ -88,13 +93,14 @@
         meta.license = pkgs.lib.licenses.boost;
       };
       appBuilder = pkgs.writeText "exnative-build.nix" ''
-        { srcDir, release, bigint, graphemes ? false, regex ? false, floatText ? false }:
+        { srcDir, release, bigint, graphemes ? false, regex ? false, floatText ? false, small ? false }:
         (import ${./nix/application.nix} {
           pkgs = import ${nixpkgs} { system = "${system}"; };
           rust = builtins.storePath "${rust}";
         }) {
           src = builtins.path { path = /. + srcDir; name = "exnative-generated"; };
           inherit release;
+          smallSysroot = if small then builtins.storePath "${smallSysroot}" else null;
           pcre2 = if regex then builtins.storePath "${regexPcre2.out}" else null;
           ryu = if floatText then builtins.storePath "${floatShort}" else null;
           cargoVendor =
@@ -298,6 +304,10 @@
       bitFixtures = ./tests/m5;
       bitApplications = {
         binary-codec = applicationFor ./examples "binary-codec" "ExNativeBinaryCodec.main/0" bigintVendor;
+        small-codec = applicationWith ./examples "binary-codec" "ExNativeBinaryCodec.main/0" {
+          cargoVendor = bigintVendor;
+          inherit smallSysroot;
+        };
         bit-slices = applicationFor bitFixtures "bit-slices" "NativeBitstringSlices.main/0" null;
         bit-order = applicationFor bitFixtures "bit-slices" "NativeBitstringSlices.ordering/0" null;
         decoded-segments = applicationFor bitFixtures "decoded-segments" "NativeDecodedSegments.main/0" null;

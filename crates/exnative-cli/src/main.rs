@@ -29,8 +29,8 @@ const HELP: &str = "ExNative compiles a static subset of Elixir through Rust.
 
 Usage:
   exn check SOURCE --entry Module.function/0 --target native
-  exn build SOURCE --entry Module.function/0 --target native [--release] [--out FILE]
-  exn run SOURCE --entry Module.function/0 --target native [--release] [-- ARGS...]
+  exn build SOURCE --entry Module.function/0 --target native [--release|--small] [--out FILE]
+  exn run SOURCE --entry Module.function/0 --target native [--release|--small] [-- ARGS...]
   exn emit-rust SOURCE --entry Module.function/0 --target native --out-dir DIRECTORY
   exn explain-reachability SOURCE --entry Module.function/0 --target native
   exn version [--verbose]
@@ -39,6 +39,7 @@ Options:
   --native, --actor         Short forms of --target native and --target actor
   --diagnostics human|json   Diagnostic format (default human)
   --release, --debug        Application build profile (default debug)
+  --small                  Release profile with a smaller Rust standard library
   --help, --about           Usage and build identity";
 
 type Failure = (u8, Diagnostic);
@@ -78,12 +79,20 @@ enum Action {
     Explain,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum ApplicationProfile {
+    #[default]
+    Debug,
+    Release,
+    Small,
+}
+
 struct Options {
     action: Action,
     source: PathBuf,
     entry: FunctionId,
     output: Option<PathBuf>,
-    release: bool,
+    profile: ApplicationProfile,
 }
 
 fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<ExitCode, Failure> {
@@ -150,12 +159,12 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
                         .ok_or_else(|| invocation("cannot derive executable name from source"))?,
                 ),
             };
-            build(&program, &path, options.release, json)?;
+            build(&program, &path, options.profile, json)?;
         }
         Action::Run => {
             let scratch = tempfile::tempdir().map_err(internal)?;
             let executable = scratch.path().join("application");
-            build(&program, &executable, options.release, json)?;
+            build(&program, &executable, options.profile, json)?;
             let arguments = application.map_or(&[][..], |arguments| &arguments[1..]);
             let status = Command::new(&executable)
                 .args(arguments)
@@ -192,7 +201,7 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
     let mut entry = None;
     let mut target = None;
     let mut output = None;
-    let mut release = None;
+    let mut profile = None;
     let mut diagnostics = None;
     let mut remaining = args.iter().map(String::as_str);
     while let Some(argument) = remaining.next() {
@@ -220,10 +229,14 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
             "--out-dir" if action == Action::Emit && output.is_none() => {
                 output = Some(read_value()?.into())
             }
-            "--release" | "--debug"
-                if matches!(action, Action::Build | Action::Run) && release.is_none() =>
+            "--release" | "--debug" | "--small"
+                if matches!(action, Action::Build | Action::Run) && profile.is_none() =>
             {
-                release = Some(argument == "--release")
+                profile = Some(match argument {
+                    "--release" => ApplicationProfile::Release,
+                    "--small" => ApplicationProfile::Small,
+                    _ => ApplicationProfile::Debug,
+                });
             }
             value if !value.starts_with('-') && source.is_none() => {
                 source = Some(PathBuf::from(value))
@@ -256,7 +269,7 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
         entry,
         source,
         output,
-        release: release.unwrap_or(false),
+        profile: profile.unwrap_or_default(),
     })
 }
 
@@ -354,7 +367,7 @@ fn capture(source: &Path, json: bool) -> Result<Vec<wire::Function>, Failure> {
 fn build(
     program: &analysis::Program,
     path: &Path,
-    release: bool,
+    profile: ApplicationProfile,
     json: bool,
 ) -> Result<(), Failure> {
     let parent = path
@@ -431,8 +444,21 @@ fn build(
         ])
         .args([
             "--arg",
+            "small",
+            if profile == ApplicationProfile::Small {
+                "true"
+            } else {
+                "false"
+            },
+        ])
+        .args([
+            "--arg",
             "release",
-            if release { "true" } else { "false" },
+            if profile == ApplicationProfile::Debug {
+                "false"
+            } else {
+                "true"
+            },
             "--out-link",
         ])
         .arg(path);
