@@ -49,6 +49,12 @@ pub enum MatchCheck {
         member: usize,
         id: usize,
     },
+    TupleFields {
+        value: TypedExpr,
+        members: Vec<(usize, Vec<Type>)>,
+        output: Vec<Type>,
+        id: usize,
+    },
 }
 
 impl MatchCheck {
@@ -56,6 +62,7 @@ impl MatchCheck {
         let (value, key) = match self {
             Self::Predicate(value)
             | Self::ListPrefix { value, .. }
+            | Self::TupleFields { value, .. }
             | Self::BitDecode { value, .. }
             | Self::Variant { value, .. } => (value, None),
             Self::MapField { value, key, .. } => (value, Some(key)),
@@ -125,6 +132,7 @@ pub enum MatchFailure {
 #[derive(Clone)]
 pub enum MatchStep {
     Field(usize),
+    TupleFields(usize),
     ListItem {
         prefix: usize,
         index: usize,
@@ -325,28 +333,11 @@ impl Analyzer<'_> {
                 plan.exact(subject, literal, span);
             }
             PatternNode::Tuple { items } => {
-                let Some(subject) = self.narrow_subject(subject, plan, span, |ty| {
-                    matches!(self.shapes.get(ty), Some(Shape::Tuple(fields)) if fields.len() == items.len())
-                })? else {
+                let Some(fields) = self.tuple_items(subject, plan, span, items.len())? else {
                     return Ok(false);
                 };
-                let Some(Shape::Tuple(fields)) = self.shapes.get(subject.ty) else {
-                    unreachable!("narrowed to a tuple");
-                };
-                for (index, (item, ty)) in items.iter().zip(fields.clone()).enumerate() {
-                    let mut steps = subject.steps.clone();
-                    steps.push(MatchStep::Field(index));
-                    if !self.pattern(
-                        item,
-                        &Subject {
-                            index: subject.index,
-                            ty,
-                            steps,
-                        },
-                        plan,
-                        caller,
-                        outer,
-                    )? {
+                for (item, field) in items.iter().zip(fields) {
+                    if !self.pattern(item, &field, plan, caller, outer)? {
                         return Ok(false);
                     }
                 }
@@ -384,6 +375,68 @@ impl Analyzer<'_> {
             }
         }
         Ok(true)
+    }
+
+    fn tuple_items(
+        &mut self,
+        subject: &Subject,
+        plan: &mut PatternPlan,
+        span: &Span,
+        arity: usize,
+    ) -> Result<Option<Vec<Subject>>, Diagnostic> {
+        let members: Vec<_> = self
+            .shapes
+            .alternatives(&subject.ty)
+            .iter()
+            .copied()
+            .enumerate()
+            .filter_map(|(index, ty)| {
+                let Some(Shape::Tuple(fields)) = self.shapes.get(ty) else {
+                    return None;
+                };
+                (fields.len() == arity).then(|| (index, fields.clone()))
+            })
+            .collect();
+        let (steps, fields) = match members.as_slice() {
+            [] => return Ok(None),
+            [(_, fields)] => {
+                let narrowed = self.narrow_subject(subject, plan, span, |ty| matches!(self.shapes.get(ty), Some(Shape::Tuple(fields)) if fields.len() == arity))?
+                    .expect("one matching tuple representation");
+                (narrowed.steps, fields.clone())
+            }
+            _ => {
+                let output: Vec<_> = (0..arity)
+                    .map(|field| {
+                        self.shapes
+                            .union(members.iter().map(|(_, types)| types[field]))
+                    })
+                    .collect();
+                let id = plan.slot();
+                plan.checks.push(MatchCheck::TupleFields {
+                    value: subject.expression("tuple-pattern-subject", span),
+                    members,
+                    output: output.clone(),
+                    id,
+                });
+                self.record_capability("tuple-pattern-union", "tuple projection");
+                (vec![MatchStep::TupleFields(id)], output)
+            }
+        };
+        Ok(Some(
+            fields
+                .into_iter()
+                .enumerate()
+                .map(|(index, ty)| {
+                    let mut steps = steps.clone();
+                    steps.push(MatchStep::Field(index));
+                    Subject {
+                        index: subject.index,
+                        ty,
+                        steps,
+                    }
+                })
+                .collect(),
+        ))
     }
 
     fn narrow_subject(

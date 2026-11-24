@@ -1509,6 +1509,7 @@ fn match_value(subject: usize, steps: &[MatchStep], representation: Representati
     for step in steps {
         match step {
             MatchStep::Field(index) => write!(value, ".{index}").unwrap(),
+            MatchStep::TupleFields(id) => value = format!("_tuple{id}"),
             MatchStep::ListItem { prefix, index } => {
                 value = format!("(*_list_items{prefix}[{index}])")
             }

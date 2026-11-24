@@ -1,6 +1,6 @@
 use super::{
     Mapping, Representation, bit_position, bit_width, coerce, expression, little_endian,
-    map_lookup, match_value, type_name,
+    map_lookup, match_value, needs_clone, type_name,
 };
 use crate::analysis::{
     BitDecoder, BitWidth, ExprKind, FunctionId, MatchCheck, MatchFailure, Type, TypedExpr,
@@ -166,6 +166,38 @@ pub(super) fn emit<'a>(
                             "let Shape{shape}::V{member}(_variant{id}) = &({value})"
                         )
                         .unwrap();
+                    }
+                    MatchCheck::TupleFields {
+                        value,
+                        members,
+                        output,
+                        id,
+                    } => {
+                        let Type::Shape(shape) = value.ty else {
+                            unreachable!("tuple projection requires a union");
+                        };
+                        let value = match_subject(value, line, mappings, representation);
+                        write!(rust, "let Some(_tuple{id}) = {{ match &({value}) {{ ").unwrap();
+                        for (member, fields) in members {
+                            write!(rust, "Shape{shape}::V{member}(member) => Some((").unwrap();
+                            for (index, (&source, &target)) in fields.iter().zip(output).enumerate()
+                            {
+                                let owned = if needs_clone(source, representation) {
+                                    ".clone()"
+                                } else {
+                                    ""
+                                };
+                                let field = coerce(
+                                    &format!("member.{index}{owned}"),
+                                    source,
+                                    target,
+                                    representation.shapes,
+                                );
+                                write!(rust, "{field}, ").unwrap();
+                            }
+                            rust.push_str(")), ");
+                        }
+                        rust.push_str("_ => None, } }");
                     }
                 }
             }
