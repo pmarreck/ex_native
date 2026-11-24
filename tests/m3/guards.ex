@@ -22,6 +22,8 @@ defmodule NativeTypeGuards do
     IO.puts(bits(sample))
     IO.puts(prefix(sample))
     IO.puts(list_size(List.first(System.argv(), :none), System.argv()))
+    IO.puts(bit_guards(sample))
+    IO.puts(conjunction(input))
   end
 
   defp select(value) when is_integer(value), do: Integer.to_string(value, 16)
@@ -33,6 +35,25 @@ defmodule NativeTypeGuards do
 
   defp bits(value) when is_bitstring(value), do: bit_size(value)
   defp bits(_), do: :other
+
+  defp bit_guards(value) when is_binary(value) when is_bitstring(value), do: bit_size(value)
+  defp bit_guards(_), do: :other
+
+  defp conjunction(input) do
+    value = case input do
+      :none -> {27, "AB"}
+      "bytes" -> {"bytes", 1}
+      _ -> {10, :other}
+    end
+
+    case value do
+      {number, bytes} when is_integer(number) and is_binary(bytes) ->
+        IO.puts(Integer.to_string(number, 16))
+        byte_size(bytes)
+      _ ->
+        :other
+    end
+  end
 
   defp prefix(<<5::3, rest::bitstring>>), do: bit_size(rest)
   defp prefix(<<first::8, _::binary>>), do: first

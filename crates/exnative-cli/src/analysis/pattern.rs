@@ -542,41 +542,21 @@ impl Analyzer<'_> {
     }
 
     fn refine_guard(&mut self, guards: &[Expr], plan: &mut PatternPlan) -> bool {
-        let [guard] = guards else {
+        let Some(first) = guards.first() else {
             return true;
         };
-        let Node::Call {
-            module: Some(module),
-            name,
-            args,
-        } = &guard.node
-        else {
-            return true;
-        };
-        if !matches!(module.as_str(), "erlang" | "Kernel") {
-            return true;
+        let versions: Vec<_> = plan.bindings.keys().copied().collect();
+        for version in versions {
+            let (subject, span) = plan.bindings[&version].clone();
+            let Some(narrowed) = self.narrow_subject(&subject, plan, &first.span, |ty, shapes| {
+                guards
+                    .iter()
+                    .any(|guard| guard_may_succeed(guard, version, ty, shapes))
+            }) else {
+                return false;
+            };
+            plan.bindings.insert(version, (narrowed, span));
         }
-        let Some(predicate) = TypePredicate::from_call(name) else {
-            return true;
-        };
-        let [
-            Expr {
-                node: Node::Variable { version },
-                ..
-            },
-        ] = args.as_slice()
-        else {
-            return true;
-        };
-        let Some((subject, span)) = plan.bindings.get(version).cloned() else {
-            return true;
-        };
-        let Some(narrowed) = self.narrow_subject(&subject, plan, &guard.span, |ty, shapes| {
-            predicate.result_for(ty, shapes) != Some(false)
-        }) else {
-            return false;
-        };
-        plan.bindings.insert(*version, (narrowed, span));
         true
     }
 
@@ -1205,6 +1185,38 @@ impl Analyzer<'_> {
             id,
         });
         Ok(BitPosition::SegmentEnd(id))
+    }
+}
+
+fn guard_may_succeed(guard: &Expr, version: u32, ty: Type, shapes: &Shapes) -> bool {
+    let Node::Call {
+        module: Some(module),
+        name,
+        args,
+    } = &guard.node
+    else {
+        return true;
+    };
+    if !matches!(module.as_str(), "erlang" | "Kernel") {
+        return true;
+    }
+    match args.as_slice() {
+        [left, right] if matches!(name.as_str(), "and" | "andalso") => {
+            guard_may_succeed(left, version, ty, shapes)
+                && guard_may_succeed(right, version, ty, shapes)
+        }
+        [left, right] if matches!(name.as_str(), "or" | "orelse") => {
+            guard_may_succeed(left, version, ty, shapes)
+                || guard_may_succeed(right, version, ty, shapes)
+        }
+        [
+            Expr {
+                node: Node::Variable { version: operand },
+                ..
+            },
+        ] if *operand == version => TypePredicate::from_call(name)
+            .is_none_or(|predicate| predicate.result_for(ty, shapes) != Some(false)),
+        _ => true,
     }
 }
 

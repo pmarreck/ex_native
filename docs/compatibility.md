@@ -50,6 +50,10 @@ The differential tests compare the Elixir exception message for an unmatched `wi
 
 Assignments in eager operands and `case` subjects use the binding versions assigned by the Elixir compiler. Tests cover reads of the previous binding in a sibling operand, visibility after the expression, a pin in the following `case` clause, and the effect order before a nested match fails. Bindings within bit syntax, comprehension steps, and conditional guards still need coverage.
 
+## Guard narrowing
+
+The compiler combines type restrictions from both sides of a guard conjunction and keeps the alternatives from a guard disjunction or repeated `when` clauses. The fixtures cover two independently narrowed tuple fields and guard sequences that accept either bytes or partial-byte bitstrings.
+
 ## Outside the version-1 subset
 
 The [specification](ExNative-SPEC.md#24-explicit-non-goals-for-version-1) excludes complete Elixir, Erlang, Mix, and OTP compatibility, BEAM execution, distributed Erlang, remote PIDs, code loading and upgrades, transparent NIFs, ports, ETS, process dictionaries, arbitrary Erlang modules or runtime evaluation, universal terms or package translation, automatic preemption, private heaps, alternate backends, and a stable cross-platform C ABI. Reached exclusions will need explicit diagnostics as the relevant compiler surfaces arrive.

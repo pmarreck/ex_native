@@ -157,9 +157,9 @@ def check_with(source, paths, root, env):
 def check_type_guards(source, paths, root, env):
     suffix = b"boolean\natom\nevaluated\ntrue\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\n"
     for args, output, narrowed in [
-        ((), b"29\n", b"5\n2\n3\n"),
-        (("bytes",), b"5\n", b"16\n65\n1\n"),
-        (("other",), b"5\n", b"other\nother\nother\n"),
+        ((), b"29\n", b"5\n2\n3\n5\n1B\n2\n"),
+        (("bytes",), b"5\n", b"16\n65\n1\n16\nother\n"),
+        (("other",), b"5\n", b"other\nother\nother\nother\nother\n"),
     ]:
         oracle = run("elixir", "-r", source, "-e", "NativeTypeGuards.main()", "--", *args, root=root, env=env)
         assert oracle.stdout == output + suffix + narrowed, (args, oracle.stdout)
