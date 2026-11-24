@@ -103,6 +103,8 @@ pub enum Adapter {
     TupleElement,
     BitSize,
     ByteSize,
+    BinaryPart,
+    BinaryPartPair,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -213,6 +215,8 @@ impl Adapter {
             ("Kernel", "elem", 2) => Some(Self::TupleElement),
             ("erlang" | "Kernel", "bit_size", 1) => Some(Self::BitSize),
             ("erlang" | "Kernel", "byte_size", 1) => Some(Self::ByteSize),
+            ("erlang" | "Kernel", "binary_part", 3) => Some(Self::BinaryPart),
+            ("erlang", "binary_part", 2) => Some(Self::BinaryPartPair),
             ("erlang" | "Kernel", name, 1) => {
                 TypePredicate::from_call(name).map(Self::TypePredicate)
             }
@@ -295,6 +299,8 @@ impl Adapter {
             Self::TupleElement => "Kernel.elem/2",
             Self::BitSize => "Kernel.bit_size/1",
             Self::ByteSize => "Kernel.byte_size/1",
+            Self::BinaryPart => "Kernel.binary_part/3",
+            Self::BinaryPartPair => "erlang.binary_part/2",
         }
     }
 
@@ -318,6 +324,7 @@ impl Adapter {
             Self::ListLength | Self::ListFirst | Self::ListFirstDefault => "typed-list",
             Self::TupleSize | Self::TupleElement => "typed-tuple",
             Self::BitSize | Self::ByteSize => "bit-segments",
+            Self::BinaryPart | Self::BinaryPartPair => "binary-part",
         }
     }
 }
@@ -416,6 +423,7 @@ impl TypedExpr {
             | ExprKind::TailCall { args: items, .. }
             | ExprKind::Block(items)
             | ExprKind::Tuple(items)
+            | ExprKind::BinaryPart(items)
             | ExprKind::Case {
                 subjects: items, ..
             } => (items, &[], None),
@@ -747,6 +755,7 @@ pub enum ExprKind {
         value: Box<TypedExpr>,
         in_bytes: bool,
     },
+    BinaryPart(Vec<TypedExpr>),
     BitOffset(BitPosition),
     Case {
         subjects: Vec<TypedExpr>,
@@ -2274,6 +2283,39 @@ impl Analyzer<'_> {
                         in_bytes: adapter == Adapter::ByteSize,
                     },
                 )
+            }
+            Adapter::BinaryPart | Adapter::BinaryPartPair => {
+                let args: Vec<_> = args.collect();
+                let subject = &args[0];
+                if subject.ty != Type::Binary {
+                    return Err(self.reject("EXN-TYPE", "expected a binary", &subject.span));
+                }
+                match &args[1..] {
+                    [bounds] => {
+                        if !matches!(self.shapes.get(bounds.ty), Some(Shape::Tuple(fields))
+                            if matches!(fields.as_slice(), [Type::Integer, Type::Integer]))
+                        {
+                            return Err(self.reject(
+                                "EXN-TYPE",
+                                "binary_part requires a {position, length} tuple of integers",
+                                &bounds.span,
+                            ));
+                        }
+                    }
+                    [start, len] => {
+                        for value in [start, len] {
+                            if value.ty != Type::Integer {
+                                return Err(self.reject(
+                                    "EXN-TYPE",
+                                    "binary_part requires integer positions and lengths",
+                                    &value.span,
+                                ));
+                            }
+                        }
+                    }
+                    _ => unreachable!("resolved binary_part arity"),
+                }
+                (Type::Binary, ExprKind::BinaryPart(args))
             }
             Adapter::ListLength | Adapter::ListFirst | Adapter::ListFirstDefault => {
                 let list = args.next().expect("resolved list arity");

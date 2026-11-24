@@ -13,6 +13,14 @@ struct BinarySlice {
 }
 
 impl Binary {
+    fn byte_length(&self) -> usize {
+        match self {
+            Self::Literal(bytes) => bytes.len(),
+            Self::Owned(bytes) => bytes.len(),
+            Self::Slice(slice) => slice.len,
+        }
+    }
+
     fn byte_slice(&self, offset: usize, len: usize) -> Self {
         if len == 0 {
             return Self::Literal(&[]);

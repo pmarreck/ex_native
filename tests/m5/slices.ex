@@ -39,6 +39,47 @@ defmodule NativeBitSlices do
     read_pinned(@sized, List.first(System.argv(), 2))
   end
 
+  def parts do
+    <<1::1, word::binary-size(3), 0::7>> = @unaligned
+    IO.puts(binary_part(observed("input", word), observed("start", 1), observed("length", 2)))
+    IO.puts(:erlang.binary_part(word, bounds(3, -2)))
+    IO.puts(binary_part(word, 3, 0) === "")
+    IO.puts(binary_part(<<0, 255, 128>>, 1, 2) === <<255, 128>>)
+
+    IO.puts(guarded_part(word, 3, -2))
+    IO.puts(guarded_part(word, 4, -2))
+    IO.puts(guarded_part(word, 0, -1))
+
+    <<66, value>> = binary_part(word, 1, 2)
+    IO.puts(value)
+  end
+
+  def invalid_part do
+    case List.first(System.argv(), "length") do
+      "position" -> binary_part("ABC", 4, -2)
+      "negative" -> binary_part("ABC", -1, 0)
+      "pair-position" -> :erlang.binary_part("ABC", bounds(4, -2))
+      "pair-length" -> :erlang.binary_part("ABC", bounds(1, 3))
+      "wide-position" -> :erlang.binary_part("ABC", bounds(36_893_488_147_419_103_232, 0))
+      "wide-negative" -> :erlang.binary_part("ABC", bounds(-36_893_488_147_419_103_232, 0))
+      "wide-length" -> binary_part("ABC", 0, 36_893_488_147_419_103_232)
+      "minimum-length" -> binary_part("ABC", 0, -9_223_372_036_854_775_808)
+      _ -> binary_part("ABC", 1, 3)
+    end
+  end
+
+  defp observed(label, value) do
+    IO.puts(label)
+    value
+  end
+
+  defp bounds(position, length), do: {position, length}
+
+  defp guarded_part(word, position, length) when binary_part(word, position, length) === "BC",
+    do: :matched
+
+  defp guarded_part(_, _, _), do: :guard_mismatch
+
   defp read_computed(payload, extra) do
     case payload do
       <<divisor, piece::binary-size(div(4, divisor) + ^extra)>> -> IO.puts(piece)

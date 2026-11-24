@@ -60,6 +60,29 @@ def check_slices(source, paths, root, env):
             assert run(paths["slice-expressions"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
 
 
+def check_binary_part(source, paths, root, env):
+    oracle = run("elixir", "-r", source, "-e", "NativeBitSlices.parts()", root=root, env=env)
+    assert oracle.stdout == b"input\nstart\nlength\nBC\nBC\ntrue\ntrue\nmatched\nguard_mismatch\nguard_mismatch\n67\n"
+    if paths:
+        assert run(paths["binary-part"]["executable"], root=root, env=env).stdout == oracle.stdout
+
+    for label, argument in [
+        ("length", "3rd"), ("position", "2nd"), ("negative", "2nd"),
+        ("pair-position", None), ("pair-length", "2nd"), ("wide-position", None),
+        ("wide-negative", "2nd"), ("wide-length", "3rd"), ("minimum-length", "3rd"),
+    ]:
+        if argument is None:
+            message = b"** (ArgumentError) argument error\n"
+        else:
+            message = f"** (ArgumentError) errors were found at the given arguments:\n\n  * {argument} argument: out of range\n\n".encode()
+        oracle = run("elixir", "-r", source, "-e", "NativeBitSlices.invalid_part()", "--", label,
+                     root=root, env=env, status=1)
+        assert oracle.stdout == b"" and message in oracle.stderr, (label, oracle.stderr)
+        if paths:
+            native = run(paths["binary-part-errors"]["executable"], label, root=root, env=env, status=1)
+            assert native.stdout == oracle.stdout and native.stderr == message, (label, native.stderr)
+
+
 def check_wide_integers(source, paths, root, env):
     prefix = b"true\n" * 4 + b"18364758544493064720\n15762207071530121241413\n-15762207071530121241413\n"
     prefix += b"0\n-1\nmismatch\nmismatch\n"
@@ -231,7 +254,7 @@ def check_regex(source, paths, root, env):
 def check_graphs(paths):
     for name, app in paths.items():
         report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
-        expected_deps = ["ibig"] if name in {"slice-large", "slice-expressions", "wide-integers", "construction", "encoding", "grapheme-big"} else []
+        expected_deps = ["ibig"] if name in {"slice-large", "slice-expressions", "wide-integers", "construction", "encoding", "grapheme-big", "binary-part-errors"} else []
         if name.startswith("grapheme"):
             expected_deps.append("unicode-segmentation")
         if name.startswith("regex"):
@@ -240,8 +263,9 @@ def check_graphs(paths):
         assert ("unicode-grapheme" in report["capabilities"]) == name.startswith("grapheme")
         assert ("regex" in report["capabilities"]) == name.startswith("regex")
         assert ("regex-captures" in report["capabilities"]) == name.startswith("regex-captures")
-        assert ("bit-segments" in report["capabilities"]) == (name == "regex-captures" or (name not in {"invalid-text", "grapheme-big", "calendar", "binary-search"} and not name.startswith(("chardata", "regex"))))
-        assert ("binary-slices" in report["capabilities"]) == (name in {"slices", "slice-large", "slice-expressions", "bit-slices", "construction", "grapheme-slices", "regex-captures"})
+        assert ("binary-part" in report["capabilities"]) == name.startswith("binary-part")
+        assert ("bit-segments" in report["capabilities"]) == (name == "regex-captures" or (name not in {"invalid-text", "grapheme-big", "calendar", "binary-search", "binary-part-errors"} and not name.startswith(("chardata", "regex"))))
+        assert ("binary-slices" in report["capabilities"]) == (name in {"slices", "slice-large", "slice-expressions", "bit-slices", "construction", "grapheme-slices", "regex-captures", "binary-part"})
         assert ("bitstring-slices" in report["capabilities"]) == (name == "bit-slices")
         assert ("decoded-bit-segments" in report["capabilities"]) == (name == "decoded-segments")
         assert ("bit-construction" in report["capabilities"]) == name.startswith(("construction", "encoding"))
@@ -259,6 +283,7 @@ if __name__ == "__main__":
         check(fixtures / "segments.ex", paths, root, env)
         check_raw_bytes(fixtures / "raw-bytes.ex", paths, root, env)
         check_slices(fixtures / "slices.ex", paths, root, env)
+        check_binary_part(fixtures / "slices.ex", paths, root, env)
         check_wide_integers(fixtures / "wide-integers.ex", paths, root, env)
         check_bitstring_slices(fixtures / "bit-slices.ex", paths, root, env)
         check_decoded_segments(fixtures / "decoded-segments.ex", paths, root, env)

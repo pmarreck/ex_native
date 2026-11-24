@@ -269,6 +269,8 @@
         slices = applicationFor bitFixtures "slices" "NativeBitSlices.main/0" null;
         slice-large = applicationFor bitFixtures "slices" "NativeBitSlices.edge_sizes/0" bigintVendor;
         slice-expressions = applicationFor bitFixtures "slices" "NativeBitSlices.size_expressions/0" bigintVendor;
+        binary-part = applicationFor bitFixtures "slices" "NativeBitSlices.parts/0" null;
+        binary-part-errors = applicationFor bitFixtures "slices" "NativeBitSlices.invalid_part/0" bigintVendor;
         invalid-text = applicationFor bitFixtures "raw-bytes" "NativeRawBytes.invalid_text/0" null;
         raw-bytes = applicationFor bitFixtures "raw-bytes" "NativeRawBytes.main/0" null;
         segments = applicationFor bitFixtures "segments" "NativeBitFields.main/0" null;

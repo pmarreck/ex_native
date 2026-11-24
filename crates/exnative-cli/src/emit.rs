@@ -94,6 +94,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     let bigint = program.uses_bigint();
     let graphemes = program.uses_graphemes();
     let regex = program.uses_regex();
+    let binary_part = program
+        .reachability
+        .capabilities
+        .contains_key("binary-part");
     let grapheme_slices = program
         .reachability
         .capabilities
@@ -122,6 +126,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
             || join
             || formatting
             || bit_runtime
+            || binary_part
             || grapheme_slices
             || program
                 .reachability
@@ -163,6 +168,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     .any(|capability| program.reachability.capabilities.contains_key(*capability));
     let output_types = puts_types(program);
     let runtime_errors = regex
+        || binary_part
         || representation.integer_runtime
         || float_runtime
         || parsing
@@ -270,6 +276,29 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     }
     if runtime_errors {
         rust.push_str(include_str!("runtime/int_error.rs"));
+    }
+    if binary_part {
+        rust.push_str(include_str!("runtime/binary_part.rs"));
+        if bigint {
+            rust.push_str(
+                r#"
+fn narrow_binary_position(position: &Integer) -> Option<i64> {
+    match position {
+        Integer::Small(position) => Some(*position),
+        Integer::Big(position) if position.as_ref() < &IBig::from(0) => Some(-1),
+        Integer::Big(_) => None,
+    }
+}
+
+fn narrow_binary_length(length: &Integer) -> Option<i64> {
+    match length {
+        Integer::Small(length) => Some(*length),
+        Integer::Big(_) => None,
+    }
+}
+"#,
+            );
+        }
     }
     if regex {
         rust.push_str("\nmod regex_runtime {\nuse super::RuntimeError;\n");
@@ -1609,6 +1638,29 @@ fn expression<'a>(
             rust.push_str(" as i64");
             if representation.bigint {
                 rust.push(')');
+            }
+        }
+        ExprKind::BinaryPart(args) => {
+            rust.push_str("{ ");
+            for (index, arg) in args.iter().enumerate() {
+                write!(rust, "let _part_{index} = ").unwrap();
+                expression(arg, indices, rust, line, mappings, representation);
+                rust.push_str("; ");
+            }
+            let pair = args.len() == 2;
+            let (start, len) = if pair {
+                ("_part_1.0", "_part_1.1")
+            } else {
+                ("_part_1", "_part_2")
+            };
+            if representation.bigint {
+                write!(rust, "binary_part(_part_0, narrow_binary_position(&{start}), narrow_binary_length(&{len}), {pair})? }}").unwrap();
+            } else {
+                write!(
+                    rust,
+                    "binary_part(_part_0, Some({start}), Some({len}), {pair})? }}"
+                )
+                .unwrap();
             }
         }
         ExprKind::Case { .. } => case::emit(expr, indices, rust, line, mappings, representation),

@@ -262,6 +262,7 @@ impl Proof<'_> {
             | ExprKind::BitLengthCheck { .. }
             | ExprKind::BitLiteralCheck { .. }
             | ExprKind::BitBuild(_)
+            | ExprKind::BinaryPart(_)
             | ExprKind::StringToCharlist(_)
             | ExprKind::Grapheme(..)
             | ExprKind::ChardataToBinary { .. }

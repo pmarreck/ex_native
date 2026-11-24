@@ -6,6 +6,8 @@ enum RuntimeError {
     InvalidIntegerText,
     InvalidRadix,
     InvalidChardata,
+    InvalidBinaryPart,
+    BinaryPartRange(&'static str),
     BitConstruction(usize, &'static str, String),
     UnicodeConversion(String),
     Raised(Vec<u8>),
@@ -35,6 +37,8 @@ impl RuntimeError {
             Self::InvalidIntegerText
             | Self::InvalidRadix
             | Self::InvalidChardata
+            | Self::InvalidBinaryPart
+            | Self::BinaryPartRange(_)
             | Self::BitConstruction(..)
             | Self::InvalidBoolean => "ArgumentError",
             Self::UnicodeConversion(_) => "UnicodeConversionError",
@@ -68,7 +72,10 @@ impl std::fmt::Display for RuntimeError {
             Self::InvalidRadix => formatter.write_str(
                 "** (ArgumentError) errors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36",
             ),
-            Self::InvalidChardata => formatter.write_str("** (ArgumentError) argument error"),
+            Self::InvalidChardata | Self::InvalidBinaryPart => formatter.write_str("** (ArgumentError) argument error"),
+            Self::BinaryPartRange(argument) => write!(formatter,
+                "** (ArgumentError) errors were found at the given arguments:\n\n  * {argument} argument: out of range\n"
+            ),
             Self::BitConstruction(segment, kind, detail) => write!(formatter,
                 "** (ArgumentError) construction of binary failed: segment {segment} of type '{kind}': {detail}"
             ),
