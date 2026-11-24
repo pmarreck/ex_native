@@ -5,7 +5,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## M2
 
-- [ ] Qualify the remaining M2 native type contracts, struct values, and structural equality.
+- [ ] Qualify the remaining M2 native type contracts and struct values.
 - [ ] Extend G03 coverage to float arithmetic and integer radix conversions.
 
 ## M3

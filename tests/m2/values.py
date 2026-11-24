@@ -63,6 +63,19 @@ def check_contracts(source, paths, scratch, env):
             assert error["related"][0]["span"]["line"] == spec_line, error
 
 
+def check_equality(source, paths, scratch, env):
+    prefix = b"true\nfalse\ntrue\ntrue\ntrue\ntrue\nfalse\n"
+    middle = b"false\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\nleft\nright\nfalse\n"
+    for args, argv_equality, map_result in [
+        (("hit",), b"true\n", b"yes\ntrue\n"),
+        ((), b"false\n", b"no\nfalse\n"),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", "StructuralEquality.main()", "--", *args, cwd=scratch, env=env)
+        assert oracle == prefix + argv_equality + middle + map_result, (args, oracle)
+        if paths:
+            assert run(paths["executable"], *args, cwd=scratch, env=env) == oracle, args
+
+
 def check_graph(paths, capabilities):
     build = Path(paths["evidence"])
     manifest = tomllib.loads((build / "Cargo.toml").read_text())
@@ -77,7 +90,7 @@ def check_graph(paths, capabilities):
 if __name__ == "__main__":
     fixtures = Path(sys.argv[1]).resolve()
     values = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else {}
-    assert {fixture.stem for fixture in fixtures.glob("*.ex")} == {"maps", "collections", "contracts"}
+    assert {fixture.stem for fixture in fixtures.glob("*.ex")} == {"maps", "collections", "contracts", "equality"}
     with tempfile.TemporaryDirectory(prefix="exnative-values-") as work:
         scratch = Path(work)
         home = scratch / "home"
@@ -91,8 +104,10 @@ if __name__ == "__main__":
         check_maps(fixtures / "maps.ex", values.get("maps"), scratch, env)
         check_collections(fixtures / "collections.ex", values.get("collections"), scratch, env)
         check_contracts(fixtures / "contracts.ex", values.get("contracts"), scratch, env)
+        check_equality(fixtures / "equality.ex", values.get("equality"), scratch, env)
     if values:
         check_graph(values["maps"], {"typed-map"})
         check_graph(values["collections"], {"typed-list", "typed-tuple"})
         check_graph(values["contracts"], {"typed-tuple", "stdout"})
+        check_graph(values["equality"], {"comparison", "typed-list", "typed-map", "typed-tuple"})
     print("Typed value and native contract checks passed")

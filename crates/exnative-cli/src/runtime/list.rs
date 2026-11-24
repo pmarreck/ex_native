@@ -21,6 +21,11 @@ impl<T> List<T> {
         self.head.as_deref().map(|node| &node.value)
     }
 
+    fn iter(&self) -> impl Iterator<Item = &T> {
+        std::iter::successors(self.head.as_deref(), |node| node.next.as_deref())
+            .map(|node| &node.value)
+    }
+
     fn len(&self) -> usize {
         self.len
     }
@@ -70,7 +75,9 @@ mod tests {
                     })),
                     len: tail.len() + 1,
                 };
-                assert_eq!(List::from_array([1, 2]).first(), Some(&1));
+                let small = List::from_array([1, 2]);
+                assert_eq!(small.first(), Some(&1));
+                assert!(small.iter().eq([&1, &2]));
                 assert_eq!(prefix.clone().first(), Some(&-1));
                 drop(prefix);
                 assert_eq!(tail.first(), Some(&0));

@@ -30,6 +30,25 @@ impl Shapes {
         }
     }
 
+    pub fn is_scalar(&self, ty: Type) -> bool {
+        self.alternatives(&ty)
+            .iter()
+            .all(|ty| ty.comparison_rank().is_some())
+    }
+
+    pub fn overlaps(&self, left: Type, right: Type) -> bool {
+        let right = self.alternatives(&right);
+        self.alternatives(&left).iter().any(|ty| right.contains(ty))
+    }
+
+    pub fn list_element(&self, ty: Type) -> Option<Option<Type>> {
+        match (ty, self.get(ty)) {
+            (Type::BinaryList, _) => Some(Some(Type::Binary)),
+            (_, Some(Shape::List(element))) => Some(*element),
+            _ => None,
+        }
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (usize, &Shape)> {
         self.shapes.iter().enumerate()
     }

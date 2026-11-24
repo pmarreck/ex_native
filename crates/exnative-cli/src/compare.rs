@@ -42,6 +42,17 @@ impl Comparison {
         matches!(self, Self::ExactEqual | Self::ExactNotEqual)
     }
 
+    pub fn equality(self) -> bool {
+        matches!(
+            self,
+            Self::Equal | Self::NotEqual | Self::ExactEqual | Self::ExactNotEqual
+        )
+    }
+
+    pub fn negated(self) -> bool {
+        matches!(self, Self::NotEqual | Self::ExactNotEqual)
+    }
+
     pub fn ordering_test(self) -> &'static str {
         match self {
             Self::Equal | Self::ExactEqual => "is_eq",

@@ -28,6 +28,8 @@ defmodule PromotedIntegers do
     IO.puts(add(@huge, @huge) === multiply(@huge, 2))
     IO.puts(Map.get(%{add(@huge, 1) => :large, 1 => :small}, add(1, @huge)))
     IO.puts(Map.get(%{1 => :demoted}, subtract(add(@huge, 1), @huge)))
+    IO.puts({:number, [@huge]} == {:number, [3.402823669209385e38]})
+    IO.puts({:number, [add(@huge, 1)]} == {:number, [3.402823669209385e38]})
   end
 
   defp add(a, b), do: a + b

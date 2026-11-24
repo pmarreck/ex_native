@@ -1,7 +1,10 @@
+mod equality;
+
 use crate::analysis::{Adapter, ExprKind, FunctionId, Program, Type, TypedExpr, puts_types};
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
 use crate::shapes::{Shape, Shapes};
+use equality::{Equality, map_lookup, needs_structural};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -80,6 +83,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
                 .contains_key("integer-arithmetic"),
         shapes: &program.shapes,
     };
+    let equality = Equality::collect(program, representation);
     if representation.owned_binary {
         rust.push_str(include_str!("runtime/binary.rs"));
         rust.push('\n');
@@ -129,7 +133,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         }
         rust.push('\n');
     }
-    if has_mixed_numeric_comparison(program) {
+    if equality.mixed_numeric || has_mixed_numeric_comparison(program) {
         rust.push_str(include_str!("runtime/compare_float.rs"));
         rust.push('\n');
         if bigint {
@@ -153,6 +157,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         rust.push('\n');
     }
     emit_shapes(&mut rust, representation);
+    rust.push_str(&equality.source);
     for ty in puts_types(program) {
         if ty == Type::Integer && bigint {
             rust.push_str(
@@ -363,11 +368,7 @@ fn map_fields(ty: Type, shapes: &Shapes) -> Option<(Type, Type)> {
 }
 
 fn list_element(ty: Type, shapes: &Shapes) -> Option<Type> {
-    match (ty, shapes.get(ty)) {
-        (Type::BinaryList, _) => Some(Type::Binary),
-        (_, Some(Shape::List(element))) => *element,
-        _ => unreachable!("analysis requires a list"),
-    }
+    shapes.list_element(ty).expect("analysis requires a list")
 }
 
 fn tuple_read(
@@ -478,21 +479,21 @@ fn scalar_order(
             "f64::from_bits(_left.0).partial_cmp(&f64::from_bits(_right.0)).expect(\"finite floats\")"
         }
         (Integer, Integer) if representation.bigint => {
-            "match (&_left, &_right) { (Integer::Small(left), Integer::Small(right)) => left.cmp(right), _ => _left.as_big().cmp(&_right.as_big()) }"
+            "match (_left, _right) { (Integer::Small(left), Integer::Small(right)) => left.cmp(right), _ => _left.as_big().cmp(&_right.as_big()) }"
         }
-        (Atom, Atom) | (Integer, Integer) => "_left.cmp(&_right)",
+        (Atom, Atom) | (Integer, Integer) => "_left.cmp(_right)",
         (Binary, Binary) if representation.owned_binary => {
             "_left.as_bytes().cmp(_right.as_bytes())"
         }
         (Binary, Binary) => "_left.cmp(_right)",
         (Integer, Float) if representation.bigint => {
-            "compare_big_float(&_left, f64::from_bits(_right.0))"
+            "compare_big_float(_left, f64::from_bits(_right.0))"
         }
-        (Integer, Float) => "compare_small_float(_left, f64::from_bits(_right.0))",
+        (Integer, Float) => "compare_small_float(*_left, f64::from_bits(_right.0))",
         (Float, Integer) if representation.bigint => {
-            "compare_big_float(&_right, f64::from_bits(_left.0)).reverse()"
+            "compare_big_float(_right, f64::from_bits(_left.0)).reverse()"
         }
-        (Float, Integer) => "compare_small_float(_right, f64::from_bits(_left.0)).reverse()",
+        (Float, Integer) => "compare_small_float(*_right, f64::from_bits(_left.0)).reverse()",
         (BinaryList | Shape(_), _) | (_, BinaryList | Shape(_)) => {
             unreachable!("nonscalar comparison rejected during analysis")
         }
@@ -556,7 +557,14 @@ fn expression<'a>(
             )
             .unwrap();
             expression(right, indices, rust, line, mappings, representation);
-            let test = scalar_test(*operation, left.ty, right.ty, representation);
+            let test = if needs_structural(left.ty, right.ty, representation) {
+                let compare = equality::function_name(operation.exact(), left.ty, right.ty);
+                let prefix = if operation.negated() { "!" } else { "" };
+                format!("{prefix}{compare}(&_left, &_right)")
+            } else {
+                rust.push_str("; let _left = &_left; let _right = &_right");
+                scalar_test(*operation, left.ty, right.ty, representation)
+            };
             write!(rust, "; if {test} {{ \"true\" }} else {{ \"false\" }} }}").unwrap();
         }
         ExprKind::Map(entries) => {
@@ -609,10 +617,14 @@ fn expression<'a>(
             }
             let fallback = coerce("_fallback", fallback_type, expr.ty, shapes);
             match map_fields(map.ty, shapes) {
-                Some((domain, value)) if shapes.alternatives(&domain).contains(&key.ty) => {
-                    let search = coerce("_key", key.ty, domain, shapes);
+                Some((domain, value)) if shapes.overlaps(domain, key.ty) => {
+                    let search = map_lookup("_map", "&_key", key.ty, domain, representation);
                     let found = coerce("(*value).clone()", value, expr.ty, shapes);
-                    write!(rust, "; match _map.get(&({search})) {{ Some(value) => {found}, None => {fallback} }} }}").unwrap();
+                    write!(
+                        rust,
+                        "; match ({search}) {{ Some(value) => {found}, None => {fallback} }} }}"
+                    )
+                    .unwrap();
                 }
                 _ => write!(rust, "; {fallback} }}").unwrap(),
             }
@@ -624,11 +636,11 @@ fn expression<'a>(
             write!(rust, "; let _key: {} = ", type_name(key.ty, representation)).unwrap();
             expression(key, indices, rust, line, mappings, representation);
             match map_fields(map.ty, shapes) {
-                Some((domain, _)) if shapes.alternatives(&domain).contains(&key.ty) => {
-                    let search = coerce("_key", key.ty, domain, shapes);
+                Some((domain, _)) if shapes.overlaps(domain, key.ty) => {
+                    let search = map_lookup("_map", "&_key", key.ty, domain, representation);
                     write!(
                         rust,
-                        "; if _map.contains_key(&({search})) {{ \"true\" }} else {{ \"false\" }} }}"
+                        "; if ({search}).is_some() {{ \"true\" }} else {{ \"false\" }} }}"
                     )
                     .unwrap();
                 }

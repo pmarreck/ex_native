@@ -541,7 +541,6 @@ impl Analyzer<'_> {
                     let key = self.expression(key, caller, params)?;
                     let value = self.expression(value, caller, params)?;
                     self.require_scalar_domain(key.ty, "map keys", &key.span)?;
-                    self.require_scalar_domain(value.ty, "map values", &value.span)?;
                     typed.push((key, value));
                 }
                 let fields = if typed.is_empty() {
@@ -739,8 +738,14 @@ impl Analyzer<'_> {
             Adapter::Compare(operation) => {
                 let left = args.next().expect("resolved comparison arity");
                 let right = args.next().expect("resolved comparison arity");
-                self.require_scalar_domain(left.ty, "comparison operands", &left.span)?;
-                self.require_scalar_domain(right.ty, "comparison operands", &right.span)?;
+                if !operation.equality() {
+                    self.require_scalar_domain(left.ty, "ordered comparison operands", &left.span)?;
+                    self.require_scalar_domain(
+                        right.ty,
+                        "ordered comparison operands",
+                        &right.span,
+                    )?;
+                }
                 (
                     Type::Atom,
                     ExprKind::Compare(operation, Box::new(left), Box::new(right)),
@@ -750,13 +755,7 @@ impl Analyzer<'_> {
                 let map = args.next().expect("resolved map arity");
                 let key = args.next().expect("resolved map arity");
                 let entries = self.require_map(&map)?;
-                if key.ty.comparison_rank().is_none() {
-                    return Err(self.reject(
-                        "EXN-TYPE",
-                        "map lookup currently requires a scalar key type",
-                        &key.span,
-                    ));
-                }
+                self.require_scalar_domain(key.ty, "map lookup keys", &key.span)?;
                 if adapter == Adapter::MapHasKey {
                     (
                         Type::Atom,
@@ -768,11 +767,8 @@ impl Analyzer<'_> {
                 } else {
                     let default = args.next().map(Box::new);
                     let fallback = default.as_ref().map_or(Type::Atom, |value| value.ty);
-                    self.require_scalar_domain(fallback, "map fallback", span)?;
                     let result = match entries {
-                        Some((domain, value))
-                            if self.shapes.alternatives(&domain).contains(&key.ty) =>
-                        {
+                        Some((domain, value)) if self.shapes.overlaps(domain, key.ty) => {
                             self.shapes.union([value, fallback])
                         }
                         _ => fallback,
@@ -794,11 +790,10 @@ impl Analyzer<'_> {
             }
             Adapter::ListLength | Adapter::ListFirst | Adapter::ListFirstDefault => {
                 let list = args.next().expect("resolved list arity");
-                let element = match (list.ty, self.shapes.get(list.ty)) {
-                    (Type::BinaryList, _) => Some(Type::Binary),
-                    (_, Some(Shape::List(element))) => *element,
-                    _ => return Err(self.reject("EXN-TYPE", "expected a proper list", &list.span)),
-                };
+                let element = self
+                    .shapes
+                    .list_element(list.ty)
+                    .ok_or_else(|| self.reject("EXN-TYPE", "expected a proper list", &list.span))?;
                 if adapter == Adapter::ListLength {
                     (Type::Integer, ExprKind::Length(Box::new(list)))
                 } else {
@@ -877,12 +872,7 @@ impl Analyzer<'_> {
     }
 
     fn require_scalar_domain(&self, ty: Type, role: &str, span: &Span) -> Result<(), Diagnostic> {
-        if self
-            .shapes
-            .alternatives(&ty)
-            .iter()
-            .all(|ty| ty.comparison_rank().is_some())
-        {
+        if self.shapes.is_scalar(ty) {
             Ok(())
         } else {
             Err(self.reject(

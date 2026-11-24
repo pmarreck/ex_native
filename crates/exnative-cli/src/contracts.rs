@@ -148,11 +148,9 @@ impl SpecType {
             Self::Float => actual == Type::Float,
             Self::Integer => actual == Type::Integer,
             Self::Number => matches!(actual, Type::Integer | Type::Float),
-            Self::List { element } => match (actual, shapes.get(actual)) {
-                (Type::BinaryList, _) => element.accepts(Type::Binary, shapes),
-                (_, Some(Shape::List(ty))) => ty.is_none_or(|ty| element.accepts(ty, shapes)),
-                _ => false,
-            },
+            Self::List { element } => shapes
+                .list_element(actual)
+                .is_some_and(|ty| ty.is_none_or(|ty| element.accepts(ty, shapes))),
             Self::Tuple { fields } => match shapes.get(actual) {
                 Some(Shape::Tuple(types)) => {
                     fields.len() == types.len()

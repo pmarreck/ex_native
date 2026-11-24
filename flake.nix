@@ -151,6 +151,7 @@
       valueApplications = {
         collections = applicationFor valueFixtures "collections" "TypedCollections.main/0" null;
         contracts = applicationFor valueFixtures "contracts" "ContractValues.main/0" null;
+        equality = applicationFor valueFixtures "equality" "StructuralEquality.main/0" null;
         maps = applicationFor valueFixtures "maps" "TypedMaps.main/0" null;
       };
       m2Values = pkgs.runCommand "exnative-m2-values-check" {
