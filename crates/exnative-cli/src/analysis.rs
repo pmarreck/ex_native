@@ -1,3 +1,4 @@
+mod bit_build;
 mod pattern;
 
 use crate::compare::Comparison;
@@ -12,6 +13,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+pub use bit_build::{BitPart, BitPartKind};
 pub use pattern::{
     BitDecoder, BitPosition, BitWidth, CaseClause, MatchCheck, MatchFailure, MatchStep,
 };
@@ -376,6 +378,7 @@ impl TypedExpr {
             ),
             ExprKind::Binary(_)
             | ExprKind::Bitstring { .. }
+            | ExprKind::BitBuild(_)
             | ExprKind::Atom(_)
             | ExprKind::Integer(_)
             | ExprKind::LargeInteger(_)
@@ -394,6 +397,10 @@ impl TypedExpr {
             ExprKind::Map(entries) | ExprKind::Cond(entries) => entries.as_slice(),
             _ => &[],
         };
+        let segments = match &self.kind {
+            ExprKind::BitBuild(segments) => segments.as_slice(),
+            _ => &[],
+        };
         let fields = match &self.kind {
             ExprKind::Struct(fields) => fields.as_slice(),
             _ => &[],
@@ -407,6 +414,9 @@ impl TypedExpr {
             .chain(default)
             .chain(entries.iter().flat_map(|(key, value)| [key, value]))
             .chain(fields.iter().map(|(_, value)| value))
+            .chain(segments.iter().flat_map(|segment| {
+                std::iter::once(&segment.value).chain(segment.width.expression())
+            }))
             .chain(clauses.iter().flat_map(|clause| {
                 clause
                     .checks
@@ -438,6 +448,7 @@ pub enum ExprKind {
         bytes: Vec<u8>,
         bits: usize,
     },
+    BitBuild(Vec<BitPart>),
     Atom(String),
     Integer(i64),
     LargeInteger(String),
@@ -979,6 +990,7 @@ impl Analyzer<'_> {
                 }
                 (Type::Float, ExprKind::Float(bits))
             }
+            Node::BitBuild { segments } => self.bit_build(segments, caller, params)?,
             Node::Bitstring { bit_length, hex } => {
                 let remainder = bit_length % 8;
                 let bytes = decode_hex(hex)

@@ -1,0 +1,27 @@
+impl BitWriter {
+    fn integer(&mut self, value: Integer, width: usize, little: bool) -> Result<(), RuntimeError> {
+        let value = match value {
+            Integer::Small(value) => return self.small_integer(value, width, little),
+            Integer::Big(value) => value,
+        };
+        let negative = value.as_ref() < &IBig::from(0);
+        let mut bytes = value.as_ref().unsigned_abs().to_le_bytes();
+        let fill = if negative {
+            let mut carry = true;
+            for byte in &mut bytes {
+                let (value, overflow) = (!*byte).overflowing_add(u8::from(carry));
+                *byte = value;
+                carry = overflow;
+            }
+            255
+        } else {
+            0
+        };
+        self.write_integer(width, little, |bit, width| {
+            let (index, shift) = (bit / 8, bit % 8);
+            let low = u16::from(bytes.get(index).copied().unwrap_or(fill));
+            let high = u16::from(bytes.get(index + 1).copied().unwrap_or(fill));
+            (((high << 8 | low) >> shift) & ((1u16 << width) - 1)) as u8
+        })
+    }
+}

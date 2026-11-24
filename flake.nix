@@ -197,6 +197,10 @@
       bitApplications = {
         bit-slices = applicationFor bitFixtures "bit-slices" "NativeBitstringSlices.main/0" null;
         decoded-segments = applicationFor bitFixtures "decoded-segments" "NativeDecodedSegments.main/0" null;
+        construction = applicationFor bitFixtures "construction" "NativeBitConstruction.main/0" bigintVendor;
+        construction-negative = applicationFor bitFixtures "construction" "NativeBitConstruction.negative/0" null;
+        construction-short = applicationFor bitFixtures "construction" "NativeBitConstruction.short/0" null;
+        construction-unit = applicationFor bitFixtures "construction" "NativeBitConstruction.invalid_unit/0" null;
         slices = applicationFor bitFixtures "slices" "NativeBitSlices.main/0" null;
         slice-large = applicationFor bitFixtures "slices" "NativeBitSlices.edge_sizes/0" bigintVendor;
         slice-expressions = applicationFor bitFixtures "slices" "NativeBitSlices.size_expressions/0" bigintVendor;

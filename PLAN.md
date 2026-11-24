@@ -14,7 +14,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## M5
 
-- [ ] Lower runtime bitstring construction with checked sizes, truncation, and float and UTF segments.
+- [ ] Extend runtime bitstring construction to float and UTF segments and qualify their errors.
 - [ ] Qualify Unicode, charlists, and built-in and custom sigils.
 
 ## M6

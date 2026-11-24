@@ -256,7 +256,7 @@ fn emit_bindings<'a>(
     }
 }
 
-fn integer_size(ty: Type, representation: Representation<'_>) -> String {
+pub(super) fn integer_size(ty: Type, representation: Representation<'_>) -> String {
     let conversion = if representation.bigint {
         "match _size { Integer::Small(value) => usize::try_from(value).ok(), Integer::Big(value) => usize::try_from(value.as_ref()).ok() }"
     } else {
@@ -304,14 +304,14 @@ fn guard_test(ty: Type, representation: Representation<'_>) -> String {
     "false".into()
 }
 
-fn value_text(value: &str, ty: Type, representation: Representation<'_>) -> String {
+pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'_>) -> String {
     match ty {
         Type::Atom => format!(
             "match *({value}) {{ atom @ (\"nil\" | \"true\" | \"false\") => atom.to_owned(), atom => format!(\":{{atom}}\") }}"
         ),
         Type::Integer => format!("({value}).to_string()"),
         Type::Float => format!("format!(\"{{:?}}\", f64::from_bits(({value}).0))"),
-        Type::Bitstring => format!("format!(\"{{}}-bit bitstring\", ({value}).bits)"),
+        Type::Bitstring => format!("({value}).bit_view().inspect_segments()"),
         Type::Binary => {
             let bytes = if representation.owned_binary {
                 format!("({value}).as_bytes()")

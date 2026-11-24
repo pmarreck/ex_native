@@ -6,6 +6,7 @@ enum RuntimeError {
     InvalidIntegerText,
     InvalidRadix,
     InvalidChardata,
+    BitConstruction(usize, &'static str, String),
     CaseClause(String),
     FunctionClause(&'static str),
     Match(String),
@@ -38,6 +39,9 @@ impl std::fmt::Display for RuntimeError {
                 "** (ArgumentError) errors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36",
             ),
             Self::InvalidChardata => formatter.write_str("** (ArgumentError) argument error"),
+            Self::BitConstruction(segment, kind, detail) => write!(formatter,
+                "** (ArgumentError) construction of binary failed: segment {segment} of type '{kind}': {detail}"
+            ),
             Self::CaseClause(value) => write!(formatter, "** (CaseClauseError) no case clause matching:\n\n    {value}\n"),
             Self::FunctionClause(function) => write!(
                 formatter,

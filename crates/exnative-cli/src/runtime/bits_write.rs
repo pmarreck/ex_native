@@ -5,6 +5,28 @@ struct BitWriter {
 }
 
 impl BitWriter {
+    fn small_integer(&mut self, value: i64, width: usize, little: bool) -> Result<(), RuntimeError> {
+        self.write_integer(width, little, |bit, count| {
+            let shifted = if bit < 64 { value >> bit } else { value >> 63 };
+            (shifted as u8) & ((1u16 << count) - 1) as u8
+        })
+    }
+
+    fn write_integer(
+        &mut self,
+        width: usize,
+        little: bool,
+        mut read: impl FnMut(usize, usize) -> u8,
+    ) -> Result<(), RuntimeError> {
+        let start = self.reserve_bits(width)?;
+        for consumed in (0..width).step_by(8) {
+            let count = (width - consumed).min(8);
+            let bit = if little { consumed } else { width - consumed - count };
+            self.put_chunk(start + consumed, count, read(bit, count));
+        }
+        Ok(())
+    }
+
     fn append(&mut self, view: BitView<'_>) -> Result<(), RuntimeError> {
         let start = self.reserve_bits(view.bits)?;
         let mut offset = 0;

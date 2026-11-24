@@ -105,7 +105,7 @@ pub enum BitWidth {
 }
 
 impl BitWidth {
-    fn expression(&self) -> Option<&TypedExpr> {
+    pub(super) fn expression(&self) -> Option<&TypedExpr> {
         match self {
             Self::Sized { value, .. } => Some(value),
             Self::Constant(_) | Self::Remaining(_) => None,

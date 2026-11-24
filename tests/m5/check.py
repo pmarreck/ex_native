@@ -100,16 +100,37 @@ def check_decoded_segments(source, paths, root, env):
         assert run(paths["decoded-segments"]["executable"], root=root, env=env).stdout == oracle.stdout
 
 
+def check_construction(source, paths, root, env):
+    for args, decoded in [((), b"55\nAB\n"), (("A",), b"-9\nA\n"), (("",), b"-9\n\n")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeBitConstruction.main()", "--", *args, root=root, env=env)
+        assert oracle.stdout == decoded + b"true\n" * 3, (args, oracle.stdout)
+        if paths:
+            assert run(paths["construction"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
+
+    for entry, name, before, kind, detail in [
+        ("negative", "construction-negative", b"value\nsize\n", b"integer", b"expected a non-negative integer as size but got: -1"),
+        ("short", "construction-short", b"", b"binary", b'the value "A" is shorter than the size of the segment'),
+        ("invalid_unit", "construction-unit", b"", b"binary", b"the size of the value <<3::size(2)>> is not a multiple of the unit for the segment"),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", f"NativeBitConstruction.{entry}()", root=root, env=env, status=1)
+        message = b"** (ArgumentError) construction of binary failed: segment 1 of type '" + kind + b"': " + detail + b"\n"
+        assert oracle.stdout == before and oracle.stderr.startswith(message), oracle.stderr
+        if paths:
+            native = run(paths[name]["executable"], root=root, env=env, status=1)
+            assert native.stdout == oracle.stdout and native.stderr == message
+
+
 def check_graphs(paths):
     for name, app in paths.items():
         report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
-        expected_deps = ["ibig"] if name in {"slice-large", "slice-expressions", "wide-integers"} else []
+        expected_deps = ["ibig"] if name in {"slice-large", "slice-expressions", "wide-integers", "construction"} else []
         assert report["dependencies"] == expected_deps
         assert ("bit-segments" in report["capabilities"]) == (name != "invalid-text")
-        assert ("binary-slices" in report["capabilities"]) == (name in {"slices", "slice-large", "slice-expressions", "bit-slices"})
+        assert ("binary-slices" in report["capabilities"]) == (name in {"slices", "slice-large", "slice-expressions", "bit-slices", "construction"})
         assert ("bitstring-slices" in report["capabilities"]) == (name == "bit-slices")
         assert ("decoded-bit-segments" in report["capabilities"]) == (name == "decoded-segments")
-        assert ("variable-integer-segments" in report["capabilities"]) == (name == "wide-integers")
+        assert ("bit-construction" in report["capabilities"]) == name.startswith("construction")
+        assert ("variable-integer-segments" in report["capabilities"]) == (name in {"wide-integers", "construction"})
 
 
 if __name__ == "__main__":
@@ -124,6 +145,7 @@ if __name__ == "__main__":
         check_wide_integers(fixtures / "wide-integers.ex", paths, root, env)
         check_bitstring_slices(fixtures / "bit-slices.ex", paths, root, env)
         check_decoded_segments(fixtures / "decoded-segments.ex", paths, root, env)
+        check_construction(fixtures / "construction.ex", paths, root, env)
     if paths:
         check_graphs(paths)
     print("Bitstring integer fields, binary slices, and byte checks passed")

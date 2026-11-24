@@ -237,7 +237,9 @@ defmodule ExNative.Frontend.Exchange do
     if Enum.all?(parts, &is_bitstring/1) do
       node(:erlang.list_to_bitstring(parts), id, file, origin)
     else
-      unsupported("nonliteral or unsupported bitstring construction")
+      %{kind: "bit_build", segments: Enum.with_index(Enum.zip(segments, parts), fn {segment, literal}, index ->
+        bit_build_segment(segment, literal, "#{id}.#{index}", file, origin)
+      end)}
     end
   end
 
@@ -501,7 +503,18 @@ defmodule ExNative.Frontend.Exchange do
   end
 
   defp numeric_bit_pattern(format, value, id, file, origin) do
-    size = case numeric_bit_width(format) do
+    entry = %{
+      kind: Atom.to_string(format.type),
+      span: origin,
+      size: numeric_segment_size(format, id, file, origin),
+      order: Atom.to_string(format.order),
+      pattern: pattern(value, id, file, origin)
+    }
+    if format.type == :integer, do: Map.put(entry, :signed, format.signed), else: entry
+  end
+
+  defp numeric_segment_size(format, id, file, origin) do
+    case numeric_bit_width(format) do
       {:ok, width} -> %{kind: "fixed", width: width}
       :dynamic -> %{
         kind: "variable",
@@ -509,16 +522,43 @@ defmodule ExNative.Frontend.Exchange do
         unit: format.unit || 1
       }
     end
-
-    entry = %{
-      kind: Atom.to_string(format.type),
-      span: origin,
-      size: size,
-      order: Atom.to_string(format.order),
-      pattern: pattern(value, id, file, origin)
-    }
-    if format.type == :integer, do: Map.put(entry, :signed, format.signed), else: entry
   end
+
+  defp bit_build_segment(segment, literal, id, file, fallback) when is_bitstring(literal) do
+    {:"::", meta, _} = segment
+    %{kind: "literal", value: expression(literal, id, file, span(file, meta, fallback))}
+  end
+
+  defp bit_build_segment({:"::", meta, [value, spec]}, nil, id, file, fallback) do
+    origin = span(file, meta, fallback)
+
+    case bit_format(spec) do
+      {:ok, %{type: :integer, order: order} = format} ->
+        %{
+          kind: "integer",
+          value: expression(value, id <> ".value", file, origin),
+          size: numeric_segment_size(format, id, file, origin),
+          order: Atom.to_string(order)
+        }
+
+      {:ok, %{type: type, size: size} = format} when type in [:binary, :bitstring] ->
+        %{
+          kind: "slice",
+          value: expression(value, id <> ".value", file, origin),
+          size: bit_size_expression(size, id <> ".size", file, origin),
+          unit: format.unit || if(type == :binary, do: 8, else: 1)
+        }
+
+      {:ok, %{type: type}} ->
+        %{kind: "unsupported", span: origin, description: "runtime #{type} construction"}
+
+      {:error, description} ->
+        %{kind: "unsupported", span: origin, description: description}
+    end
+  end
+
+  defp bit_build_segment(_, nil, _id, _file, origin),
+    do: %{kind: "unsupported", span: origin, description: "unrecognized bit construction segment"}
 
   defp literal_bit_part({:"::", _, [bytes, {:binary, _, _}]}) when is_binary(bytes),
     do: bytes

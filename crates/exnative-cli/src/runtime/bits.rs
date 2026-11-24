@@ -114,6 +114,19 @@ impl BitView<'_> {
         Self { start: self.start + offset, bits: width, ..*self }
     }
 
+    fn inspect_segments(&self) -> String {
+        let mut segments = Vec::new();
+        for offset in (0..self.bits).step_by(8).take(50) {
+            let width = (self.bits - offset).min(8);
+            let value = self.chunk(offset, width);
+            segments.push(if width == 8 { value.to_string() } else { format!("{value}::size({width})") });
+        }
+        if self.bits > 400 {
+            segments.push("...".into());
+        }
+        format!("<<{}>>", segments.join(", "))
+    }
+
     fn binary_slice(&self, offset: usize, width: usize) -> Binary {
         debug_assert!(offset + width <= self.bits);
         Binary::bit_slice(self.backing.clone(), self.start + offset, width)

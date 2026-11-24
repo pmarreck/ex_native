@@ -229,6 +229,7 @@ impl Proof<'_> {
             | ExprKind::ForFilter { .. }
             | ExprKind::BitLengthCheck { .. }
             | ExprKind::BitLiteralCheck { .. }
+            | ExprKind::BitBuild(_)
             | ExprKind::FloatUnary(_, _)
             | ExprKind::TypePredicate(_, _)
             | ExprKind::FloatBinary(_, _, _)

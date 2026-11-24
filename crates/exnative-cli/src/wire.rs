@@ -115,6 +115,9 @@ pub enum Node {
         bit_length: usize,
         hex: String,
     },
+    BitBuild {
+        segments: Vec<BuildSegment>,
+    },
     Variable {
         version: u32,
     },
@@ -307,6 +310,28 @@ pub enum BitSegment {
 pub enum NumericBitSize {
     Fixed { width: usize },
     Variable { value: Expr, unit: usize },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BuildSegment {
+    Literal {
+        value: Expr,
+    },
+    Integer {
+        value: Expr,
+        size: NumericBitSize,
+        order: BitOrder,
+    },
+    Slice {
+        value: Expr,
+        size: Option<Expr>,
+        unit: usize,
+    },
+    Unsupported {
+        span: Span,
+        description: String,
+    },
 }
 
 #[derive(Clone, Copy, Deserialize)]

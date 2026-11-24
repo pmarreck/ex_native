@@ -1,3 +1,4 @@
+mod bit_build;
 mod case;
 mod comprehension;
 mod equality;
@@ -125,6 +126,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         "pattern-assignment",
         "for-list",
         "for-into",
+        "bit-construction",
     ]
     .iter()
     .any(|capability| program.reachability.capabilities.contains_key(*capability));
@@ -157,6 +159,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         if bit_writer {
             rust.push_str(include_str!("runtime/bits_write.rs"));
             rust.push('\n');
+            if bigint {
+                rust.push_str(include_str!("runtime/bits_write_big.rs"));
+                rust.push('\n');
+            }
         }
     }
     if argv {
@@ -792,6 +798,9 @@ fn expression<'a>(
         ExprKind::Binary(bytes) => write!(rust, "&{bytes:?}").unwrap(),
         ExprKind::Bitstring { bytes, bits } => {
             write!(rust, "Bitstring::literal(&{bytes:?}, {bits})").unwrap();
+        }
+        ExprKind::BitBuild(_) => {
+            bit_build::build(expr, indices, rust, line, mappings, representation)
         }
         ExprKind::Atom(atom) => write!(rust, "{atom:?}").unwrap(),
         ExprKind::Integer(value) if representation.bigint => {
