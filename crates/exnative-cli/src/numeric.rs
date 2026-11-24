@@ -14,14 +14,22 @@ pub fn bigint_reason(program: &Program) -> Option<Vec<String>> {
         .reachability
         .capabilities
         .contains_key("integer-arithmetic")
-        && let Some(path) = ["tail-loop", "tail-become", "tail-dispatcher"]
-            .iter()
-            .find_map(|capability| program.reachability.capabilities.get(*capability))
+        && let Some(path) = [
+            "tail-loop",
+            "tail-become",
+            "tail-dispatcher",
+            "non-tail-recursion",
+        ]
+        .iter()
+        .find_map(|capability| program.reachability.capabilities.get(*capability))
     {
         return Some(
             path.iter()
                 .cloned()
-                .chain(["arithmetic across a tail cycle".into(), "bigint".into()])
+                .chain([
+                    "arithmetic across a recursive cycle".into(),
+                    "bigint".into(),
+                ])
                 .collect(),
         );
     }

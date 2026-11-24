@@ -7,8 +7,6 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 - [ ] Extend structural matching and guard narrowing across multiple compatible shapes and complete source errors.
 - [ ] Extend M3 control flow to nested binding expressions, closures, and exception handling.
-- [ ] Lower `ArgumentError.exception/1` for the numbers-to-words example.
-- [ ] Lower `:erlang.fun_info/2` for `:arity` on supported closures.
 - [ ] Lower `:erlang.apply/2` on typed argument lists and qualify functional FizzBuzz currying.
 
 ## M4

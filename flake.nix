@@ -299,6 +299,7 @@
         tail-replace-debug = debugTail "NativeTailCycles.replace_state/0";
         tail-layouts = applicationFor tailFixtures "cycles" "NativeTailCycles.changing_layout/0" bigintVendor;
         tail-layouts-debug = debugTail "NativeTailCycles.changing_layout/0";
+        ordinary-recursion = applicationFor tailFixtures "cycles" "NativeTailCycles.nontail_entry/0" bigintVendor;
       };
       m4Tail = pkgs.runCommand "exnative-m4-tail-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 rust ];
@@ -445,6 +446,9 @@
         duplicate = applicationFor snippetFixtures "maze" "Maze.repeat_fixture/0" bigintVendor;
         fizzbuzz = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.fizzbuzz/0" bigintVendor;
         factorial = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.factorial/0" bigintVendor;
+        plain_factorial = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.plain_factorial/0" bigintVendor;
+        fixed_factorial = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.fixed_factorial/0" bigintVendor;
+        damerau = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.damerau/0" bigintGraphemeVendor;
         integer_power = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.integer_power/0" bigintVendor;
         id3 = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.id3/0" bigintVendor;
         ordered = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.ordered/0" null;

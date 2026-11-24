@@ -35,6 +35,52 @@ defmodule FactorialWithTCORecursion do
   end
 end
 
+# Non-tail factorial, Combinator, and DamerauLevenshtein from elixir-snippets at 8aeaad6.
+defmodule FactorialWithoutTCORecursion do
+  def of(0), do: 1
+  def of(n) when n > 0 do
+    n * of(n - 1)
+  end
+end
+
+defmodule Combinator do
+  def fix(f) do
+    (fn x ->
+      f.(fn y -> (x.(x)).(y) end)
+    end).(fn x ->
+      f.(fn y -> (x.(x)).(y) end)
+    end)
+  end
+end
+
+defmodule DamerauLevenshtein do
+  def equivalent?(candidate, target, k), do: distance(candidate, target, k) <= k
+  def distance(a, b), do: distance(a, b, 10)
+  def distance(a, b, max), do: distance(a, b, max, 0)
+
+  def distance(_, _, max_cost, current_cost) when current_cost > max_cost, do: max_cost + 1
+  def distance("", "", _max_cost, current_cost), do: current_cost
+  def distance("", b, _max_cost, current_cost), do: current_cost + String.length(b)
+  def distance(a, "", _max_cost, current_cost), do: current_cost + String.length(a)
+  def distance(same, same, _max_cost, current_cost), do: current_cost
+
+  def distance(<<equal_char::utf8, candidate_tail::binary>>, <<equal_char::utf8, target_tail::binary>>, max_cost, current_cost) do
+    distance(candidate_tail, target_tail, max_cost, current_cost)
+  end
+
+  def distance(<<first_char::utf8, second_char::utf8, candidate_tail::binary>>, <<second_char::utf8, first_char::utf8, target_tail::binary>>, max_cost, current_cost) do
+    distance(candidate_tail, target_tail, max_cost, current_cost + 1)
+  end
+
+  def distance(whole_candidate = <<_candidate_head::utf8, candidate_tail::binary>>, whole_target = <<_target_head::utf8, target_tail::binary>>, max_cost, current_cost) do
+    Enum.min([
+      distance(candidate_tail, target_tail, max_cost, current_cost + 1),
+      distance(candidate_tail, whole_target, max_cost, current_cost + 1),
+      distance(whole_candidate, target_tail, max_cost, current_cost + 1)
+    ])
+  end
+end
+
 # A refactor of Benjamin Tan's ID3v1 parsing code at http://benjamintan.io/blog/2014/06/10/elixir-bit-syntax-and-id3/
 
 defmodule ID3Parser do
@@ -176,6 +222,27 @@ defmodule NativeAdditionalSnippets do
   def factorial do
     number = String.to_integer(List.first(System.argv(), "35"))
     IO.puts(FactorialWithTCORecursion.of(number))
+  end
+
+  def plain_factorial do
+    number = String.to_integer(List.first(System.argv(), "35"))
+    IO.puts(FactorialWithoutTCORecursion.of(number))
+  end
+
+  def fixed_factorial do
+    number = String.to_integer(List.first(System.argv(), "35"))
+    factorial = Combinator.fix(fn recur ->
+      fn
+        0 -> 1
+        n -> n * recur.(n - 1)
+      end
+    end)
+    IO.puts(factorial.(number))
+  end
+
+  def damerau do
+    [candidate, target] = System.argv()
+    IO.puts(DamerauLevenshtein.distance(candidate, target))
   end
 
   def id3 do

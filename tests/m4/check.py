@@ -60,18 +60,21 @@ def check(source, paths, root, env):
         assert oracle.stdout == expected, (count, oracle.stdout)
         if paths:
             check_profiles(paths, "tail-cycles", argument, oracle.stdout, root, env)
-    oracle = run("elixir", "-r", source, "-e", "IO.puts(NativeTailCycles.nontail())", root=root, env=env)
-    assert oracle.stdout == b"5\n"
+    ordinary = run("elixir", "-r", source, "-e", "NativeTailCycles.nontail_entry()", root=root, env=env)
+    assert ordinary.stdout == b"5\n2\n3\n0\n12\n"
     inferred = run("elixir", "-r", source, "-e", "NativeTailCycles.inferred_conditionals()", root=root, env=env)
     assert inferred.stdout == b"if\ncond\nwith\nbinary payload\natom_payload\n"
     indirect = run("elixir", "-r", source, "-e", "NativeTailCycles.indirect()", root=root, env=env)
     assert indirect.stdout == b"finished\n"
     if paths:
-        rejected = run("exn", "check", source, "--native", "--entry", "NativeTailCycles.nontail/0",
-                       "--diagnostics", "json", root=root, env=env, status=1)
-        diagnostic = json.loads(rejected.stderr.splitlines()[-1])
-        assert diagnostic["code"] == "EXN-RECURSION" and "requires a tail position" in diagnostic["message"]
-        assert diagnostic["span"]["file"] == str(source)
+        native = run(paths["ordinary-recursion"]["executable"], root=root, env=env, bounded_native=True)
+        assert native.stdout == ordinary.stdout
+        recursion = Path(paths["ordinary-recursion"]["evidence"])
+        report = json.loads((recursion / "reachability.json").read_text())
+        assert {"non-tail-recursion", "tail-loop", "function-specialization"} <= report["capabilities"].keys()
+        assert {"tail-dispatcher", "tail-become"}.isdisjoint(report["capabilities"])
+        rust = (recursion / "main.rs").read_text()
+        assert "continue 'exn_self" in rust and "exn_dispatch_" not in rust
         evidence = Path(paths["tail-cycles"]["evidence"])
         report = json.loads((evidence / "reachability.json").read_text())
         assert {"tail-loop", "tail-become", "tail-dispatcher", "tail-return-inferred"} <= report["capabilities"].keys()
@@ -124,10 +127,6 @@ def check(source, paths, root, env):
         layouts = Path(paths["tail-layouts"]["evidence"])
         report = json.loads((layouts / "reachability.json").read_text())
         assert {"function-specialization", "tail-dispatcher", "tail-return-inferred"} <= report["capabilities"].keys()
-        rejected = run("exn", "check", source, "--native", "--entry", "NativeTailCycles.changing_nontail/0",
-                       "--diagnostics", "json", root=root, env=env, status=1)
-        diagnostic = json.loads(rejected.stderr.splitlines()[-1])
-        assert diagnostic["code"] == "EXN-RECURSION" and "retained_layout/2" in diagnostic["message"]
 
 
 if __name__ == "__main__":

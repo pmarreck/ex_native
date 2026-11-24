@@ -114,4 +114,26 @@ defmodule NativeTailCycles do
   @spec retained(integer()) :: integer()
   defp retained(0), do: 0
   defp retained(count), do: retained(count - 1) + 1
+
+  def nontail_entry do
+    IO.puts(nontail())
+    IO.puts(changing_nontail())
+    IO.puts(retained_integer(3))
+    IO.puts(mixed(12, :tail))
+    IO.puts(mixed(12, :retain))
+  end
+
+  @spec retained_integer(integer()) :: integer()
+  defp retained_integer(0), do: 0
+  defp retained_integer(count) do
+    {value} = retained_tuple(count - 1)
+    value + 1
+  end
+
+  @spec retained_tuple(integer()) :: {integer()}
+  defp retained_tuple(count), do: {retained_integer(count)}
+
+  defp mixed(0, _mode), do: 0
+  defp mixed(count, :tail), do: mixed(count - 1, :tail)
+  defp mixed(count, :retain), do: mixed(count - 1, :retain) + 1
 end

@@ -61,16 +61,10 @@ fn lower_cycle(
 ) -> Result<(), Diagnostic> {
     let function = &program.functions[root];
     let result = function.body.ty;
-    if members
+    let mismatched_result = members
         .iter()
-        .any(|id| program.functions[id].body.ty != result)
-    {
-        return Err(Diagnostic::error(
-            "EXN-TYPE-UNRESOLVED",
-            "a native tail cycle requires one return representation",
-        )
-        .at(&function.body.span));
-    }
+        .any(|id| program.functions[id].body.ty != result);
+    let span = function.body.span.clone();
     let (capability, mechanism) = if members.len() == 1 {
         (
             "tail-loop",
@@ -91,57 +85,77 @@ fn lower_cycle(
     }) {
         ("tail-become", TailMechanism::Become)
     } else {
-        let dispatcher = program.dispatchers.len();
-        program.dispatchers.push(Dispatcher {
-            members: members.iter().cloned().collect(),
-            result,
-        });
-        ("tail-dispatcher", TailMechanism::Dispatch(dispatcher))
+        (
+            "tail-dispatcher",
+            TailMechanism::Dispatch(program.dispatchers.len()),
+        )
     };
-    let mut path = program.reachability.functions[&root.to_string()].clone();
+
+    let mut has_tail = false;
+    let mut retained_call = None;
+    for id in members {
+        let function = program
+            .functions
+            .get_mut(id)
+            .expect("reachable cycle member");
+        has_tail |= mark_tail(&mut function.body, members, &mechanism);
+        function.body.walk(&mut |expr| {
+            if retained_call.is_none()
+                && let ExprKind::Call(target, _) = &expr.kind
+                && members.contains(target)
+            {
+                retained_call = Some(id);
+            }
+        });
+    }
+    if let Some(caller) = retained_call {
+        record_cycle(program, caller, "non-tail-recursion");
+    }
+    if has_tail {
+        if mismatched_result {
+            return Err(Diagnostic::error(
+                "EXN-TYPE-UNRESOLVED",
+                "a native tail cycle requires one return representation",
+            )
+            .at(&span));
+        }
+        if matches!(mechanism, TailMechanism::Dispatch(_)) {
+            program.dispatchers.push(Dispatcher {
+                members: members.iter().cloned().collect(),
+                result,
+            });
+        }
+        for id in members {
+            let function = program
+                .functions
+                .get_mut(id)
+                .expect("reachable cycle member");
+            function.tail = match &mechanism {
+                TailMechanism::Loop(_) => FunctionTail::Loop,
+                TailMechanism::Become => FunctionTail::Ordinary,
+                TailMechanism::Dispatch(index) => FunctionTail::Dispatch(*index),
+            };
+        }
+        record_cycle(program, root, capability);
+    }
+    Ok(())
+}
+
+fn record_cycle(program: &mut Program, source: &FunctionId, capability: &str) {
+    let mut path = program.reachability.functions[&source.to_string()].clone();
     path.push(capability.into());
     program
         .reachability
         .capabilities
         .entry(capability.into())
         .or_insert(path);
-    for id in members {
-        let function = program
-            .functions
-            .get_mut(id)
-            .expect("reachable cycle member");
-        function.tail = match &mechanism {
-            TailMechanism::Loop(_) => FunctionTail::Loop,
-            TailMechanism::Become => FunctionTail::Ordinary,
-            TailMechanism::Dispatch(index) => FunctionTail::Dispatch(*index),
-        };
-        mark_tail(&mut function.body, members, &mechanism);
-        let mut error = None;
-        function.body.walk(&mut |expr| {
-            if error.is_none()
-                && let ExprKind::Call(target, _) = &expr.kind
-                && members.contains(target)
-            {
-                let source = program.reachability.functions[&target.to_string()]
-                    .last()
-                    .expect("source function in reachability path");
-                let mut diagnostic = Diagnostic::error(
-                    "EXN-RECURSION",
-                    format!("recursive call to {source} requires a tail position"),
-                )
-                .at(&expr.span);
-                diagnostic.path = program.reachability.functions[&id.to_string()].clone();
-                error = Some(diagnostic);
-            }
-        });
-        if let Some(error) = error {
-            return Err(error);
-        }
-    }
-    Ok(())
 }
 
-fn mark_tail(expr: &mut TypedExpr, members: &BTreeSet<FunctionId>, mechanism: &TailMechanism) {
+fn mark_tail(
+    expr: &mut TypedExpr,
+    members: &BTreeSet<FunctionId>,
+    mechanism: &TailMechanism,
+) -> bool {
     match &mut expr.kind {
         ExprKind::Call(id, args) if members.contains(id) => {
             expr.kind = ExprKind::TailCall {
@@ -149,23 +163,18 @@ fn mark_tail(expr: &mut TypedExpr, members: &BTreeSet<FunctionId>, mechanism: &T
                 args: std::mem::take(args),
                 mechanism: mechanism.clone(),
             };
+            true
         }
-        ExprKind::Block(items) => {
-            if let Some(result) = items.last_mut() {
-                mark_tail(result, members, mechanism);
-            }
-        }
-        ExprKind::Case { clauses, .. } => {
-            for clause in clauses {
-                mark_tail(&mut clause.body, members, mechanism);
-            }
-        }
-        ExprKind::Cond(clauses) => {
-            for (_, body) in clauses {
-                mark_tail(body, members, mechanism);
-            }
-        }
+        ExprKind::Block(items) => items
+            .last_mut()
+            .is_some_and(|result| mark_tail(result, members, mechanism)),
+        ExprKind::Case { clauses, .. } => clauses.iter_mut().fold(false, |found, clause| {
+            mark_tail(&mut clause.body, members, mechanism) || found
+        }),
+        ExprKind::Cond(clauses) => clauses.iter_mut().fold(false, |found, (_, body)| {
+            mark_tail(body, members, mechanism) || found
+        }),
         ExprKind::ShortBoolean(_, _, right) => mark_tail(right, members, mechanism),
-        _ => {}
+        _ => false,
     }
 }

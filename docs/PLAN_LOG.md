@@ -22,3 +22,5 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [M5] Extend runtime bitstring construction to float and UTF segments and qualify their errors (done 2026-11-24 02:42 EST, commit e06be0a).
 - [x] [M4] Extend recursive return inference and qualify retained state and indirect tail transfers.
 - [x] [M2] Support `non_neg_integer()` contracts and qualify the integer-power example (done 2026-11-24 18:08 EST, commit fd513c2).
+- [x] [M3] Lower `ArgumentError.exception/1` for the numbers-to-words example (done 2026-11-24 18:18 EST, commit 6c067ea).
+- [x] [M3] Lower `:erlang.fun_info/2` for `:arity` on supported closures (done 2026-11-24 18:18 EST, commit 6c067ea).

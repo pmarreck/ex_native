@@ -159,6 +159,12 @@ def check_additional(source, paths, root, env):
 
     for number in (0, 1, 21, 35):
         compare_entry("factorial", [str(number)], lines([math.factorial(number)]))
+        compare_entry("plain_factorial", [str(number)], lines([math.factorial(number)]))
+        compare_entry("fixed_factorial", [str(number)], lines([math.factorial(number)]))
+
+    for first, second, distance in [("", "abc", 3), ("abc", "ab", 1), ("cab", "acb", 1),
+                                    ("café", "cafe", 1), ("kitten", "sitting", 3)]:
+        compare_entry("damerau", [first, second], lines([distance]))
 
     for base, exponent in [(0, 0), (0, 4), (2, 180), (-3, 17), (123, 69), (2**70 + 1, 7)]:
         compare_entry("integer_power", [str(base), str(exponent)], lines([pow(base, exponent)]))
