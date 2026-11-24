@@ -1,6 +1,7 @@
 use crate::analysis::{Adapter, ExprKind, FunctionId, MatchStep, Program, RadixOp, TypedExpr};
 use crate::int_checked::CheckedError;
 use crate::int_digits::{ParseSmallError, integer_radix, parse_small};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 // Direct-call analysis already rejects cycles. Memoize exact i64 facts by
@@ -173,12 +174,15 @@ impl Proof<'_> {
                     .map(|subject| self.expression(subject, bindings))
                     .collect::<Result<Vec<_>, _>>()?;
                 for clause in clauses {
-                    for check in clause
-                        .checks
-                        .iter()
-                        .flat_map(crate::analysis::MatchCheck::expressions)
-                    {
-                        self.expression(check, bindings)?;
+                    for check in &clause.checks {
+                        let mut scope = Cow::Borrowed(bindings);
+                        for (version, value) in check.size_bindings() {
+                            let fact = self.expression(value, bindings)?;
+                            scope.to_mut().insert(*version, fact);
+                        }
+                        for term in check.expressions() {
+                            self.expression(term, &scope)?;
+                        }
                     }
                     let mut clause_bindings = bindings.clone();
                     for (version, value) in &clause.bindings {

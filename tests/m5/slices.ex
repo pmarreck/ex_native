@@ -31,6 +31,21 @@ defmodule NativeBitSlices do
     read_pinned(@sized, 36_893_488_147_419_103_232)
   end
 
+  def size_expressions do
+    read_computed(<<2, "ABC">>, 1)
+    read_computed(<<0, "ABC">>, 1)
+    read_computed(<<3, "ABC">>, 2)
+    read_computed(<<2, "ABC">>, 2)
+    read_pinned(@sized, List.first(System.argv(), 2))
+  end
+
+  defp read_computed(payload, extra) do
+    case payload do
+      <<divisor, piece::binary-size(div(4, divisor) + ^extra)>> -> IO.puts(piece)
+      _ -> IO.puts("size mismatch")
+    end
+  end
+
   defp take(<<head, tail::binary>>) do
     IO.puts(head)
     IO.puts(tail)

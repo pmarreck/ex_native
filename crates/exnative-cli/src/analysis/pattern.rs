@@ -51,7 +51,19 @@ impl MatchCheck {
             Self::MapField { value, key, .. } => (value, Some(key)),
             Self::BitExtent { value, width, .. } => (value, width.expression()),
         };
-        std::iter::once(value).chain(key)
+        std::iter::once(value)
+            .chain(key)
+            .chain(self.size_bindings().iter().map(|(_, value)| value))
+    }
+
+    pub fn size_bindings(&self) -> &[(u32, TypedExpr)] {
+        match self {
+            Self::BitExtent {
+                width: BitWidth::Sized { bindings, .. },
+                ..
+            } => bindings,
+            _ => &[],
+        }
     }
 }
 
@@ -63,14 +75,18 @@ pub enum BitPosition {
 
 pub enum BitWidth {
     Constant(usize),
-    Sized(Box<TypedExpr>, usize),
+    Sized {
+        value: Box<TypedExpr>,
+        unit: usize,
+        bindings: Vec<(u32, TypedExpr)>,
+    },
     Remaining(usize),
 }
 
 impl BitWidth {
     fn expression(&self) -> Option<&TypedExpr> {
         match self {
-            Self::Sized(size, _) => Some(size),
+            Self::Sized { value, .. } => Some(value),
             Self::Constant(_) | Self::Remaining(_) => None,
         }
     }
@@ -801,25 +817,26 @@ impl Analyzer<'_> {
                 Some((subject, _)) => subject.expression(&size.id, &size.span),
                 None => self.expression(size, caller, outer)?,
             },
-            _ => {
-                return Err(self.reject(
-                    "EXN-PATTERN",
-                    "native segment sizes currently require an integer literal or variable",
-                    &size.span,
-                ));
-            }
+            _ => self.expression(size, caller, &plan.scope(outer))?,
         };
-        if value.ty == Type::Integer {
-            return Ok(Some(BitWidth::Sized(Box::new(value), unit)));
+        if !self.shapes.alternatives(&value.ty).contains(&Type::Integer) {
+            return Ok(None);
         }
-        if self.shapes.alternatives(&value.ty).contains(&Type::Integer) {
-            return Err(self.reject(
-                "EXN-PATTERN",
-                "native segment sizes currently require one integer type",
-                &size.span,
-            ));
-        }
-        Ok(None)
+        let mut bindings = BTreeMap::new();
+        value.walk(&mut |expr| {
+            if let ExprKind::Variable(version) = expr.kind
+                && let Some((subject, _)) = plan.bindings.get(&version)
+            {
+                bindings
+                    .entry(version)
+                    .or_insert_with(|| subject.expression(&expr.id, &expr.span));
+            }
+        });
+        Ok(Some(BitWidth::Sized {
+            value: Box::new(value),
+            unit,
+            bindings: bindings.into_iter().collect(),
+        }))
     }
 
     fn bit_extent(

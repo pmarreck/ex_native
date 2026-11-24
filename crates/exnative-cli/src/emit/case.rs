@@ -72,15 +72,24 @@ pub(super) fn emit<'a>(
                                 write!(rust, "({value}).bit_view().remainder_end({start}, {unit})")
                                     .unwrap();
                             }
-                            BitWidth::Sized(size, unit) => {
-                                rust.push_str("{ let _size = ");
+                            BitWidth::Sized {
+                                value: size,
+                                unit,
+                                bindings,
+                            } => {
+                                rust.push_str("{ ");
+                                emit_bindings(
+                                    bindings,
+                                    indices,
+                                    rust,
+                                    line,
+                                    mappings,
+                                    representation,
+                                );
+                                rust.push_str("let _size = (|| -> Result<_, RuntimeError> { Ok(");
                                 expression(size, indices, rust, line, mappings, representation);
-                                let size = if representation.bigint {
-                                    "match _size { Integer::Small(value) => usize::try_from(value).ok(), Integer::Big(value) => usize::try_from(value.as_ref()).ok() }"
-                                } else {
-                                    "usize::try_from(_size).ok()"
-                                };
-                                write!(rust, "; ({size}).and_then(|size| size.checked_mul({unit})).and_then(|width| ({value}).bit_view().checked_end({start}, width)) }}").unwrap();
+                                let size = integer_size(size.ty, representation);
+                                write!(rust, ") }})().ok(); _size.and_then({size}).and_then(|size| size.checked_mul({unit})).and_then(|width| ({value}).bit_view().checked_end({start}, width)) }}").unwrap();
                             }
                         }
                     }
@@ -131,16 +140,14 @@ pub(super) fn emit<'a>(
             }
             rust.push_str(" { ");
         }
-        for (version, value) in &clause.bindings {
-            write!(
-                rust,
-                "let v{version}: {} = ",
-                type_name(value.ty, representation)
-            )
-            .unwrap();
-            expression(value, indices, rust, line, mappings, representation);
-            rust.push_str("; ");
-        }
+        emit_bindings(
+            &clause.bindings,
+            indices,
+            rust,
+            line,
+            mappings,
+            representation,
+        );
         if guarded {
             rust.push_str("if ");
             for (index, guard) in clause.guards.iter().enumerate() {
@@ -186,6 +193,45 @@ pub(super) fn emit<'a>(
         write!(rust, "return Err(RuntimeError::{error}); ").unwrap();
     }
     rust.push_str("} }");
+}
+
+fn emit_bindings<'a>(
+    bindings: &'a [(u32, TypedExpr)],
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    for (version, value) in bindings {
+        write!(
+            rust,
+            "let v{version}: {} = ",
+            type_name(value.ty, representation)
+        )
+        .unwrap();
+        expression(value, indices, rust, line, mappings, representation);
+        rust.push_str("; ");
+    }
+}
+
+fn integer_size(ty: Type, representation: Representation<'_>) -> String {
+    let conversion = if representation.bigint {
+        "match _size { Integer::Small(value) => usize::try_from(value).ok(), Integer::Big(value) => usize::try_from(value.as_ref()).ok() }"
+    } else {
+        "usize::try_from(_size).ok()"
+    };
+    if let Type::Shape(id) = ty {
+        let member = representation
+            .shapes
+            .alternatives(&ty)
+            .iter()
+            .position(|ty| *ty == Type::Integer)
+            .expect("size union contains an integer");
+        format!("|size| match size {{ Shape{id}::V{member}(_size) => {conversion}, _ => None }}")
+    } else {
+        format!("|_size| {conversion}")
+    }
 }
 
 fn match_subject<'a>(

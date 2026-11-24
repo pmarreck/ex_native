@@ -52,6 +52,12 @@ def check_slices(source, paths, root, env):
     assert oracle.stdout == b"AB\nsize mismatch\nsize mismatch\n"
     if paths:
         assert run(paths["slice-large"]["executable"], root=root, env=env).stdout == oracle.stdout
+    prefix = b"ABC\nsize mismatch\nABC\nsize mismatch\n"
+    for args, pinned in [((), b"AB\n"), (("2",), b"size mismatch\n")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeBitSlices.size_expressions()", "--", *args, root=root, env=env)
+        assert oracle.stdout == prefix + pinned, (args, oracle.stdout)
+        if paths:
+            assert run(paths["slice-expressions"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
 
 
 def check_wide_integers(source, paths, root, env):
@@ -85,10 +91,10 @@ def check_bitstring_slices(source, paths, root, env):
 def check_graphs(paths):
     for name, app in paths.items():
         report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
-        expected_deps = ["ibig"] if name in {"slice-large", "wide-integers"} else []
+        expected_deps = ["ibig"] if name in {"slice-large", "slice-expressions", "wide-integers"} else []
         assert report["dependencies"] == expected_deps
         assert ("bit-segments" in report["capabilities"]) == (name != "invalid-text")
-        assert ("binary-slices" in report["capabilities"]) == (name in {"slices", "slice-large", "bit-slices"})
+        assert ("binary-slices" in report["capabilities"]) == (name in {"slices", "slice-large", "slice-expressions", "bit-slices"})
         assert ("bitstring-slices" in report["capabilities"]) == (name == "bit-slices")
         assert ("variable-integer-segments" in report["capabilities"]) == (name == "wide-integers")
 

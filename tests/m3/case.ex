@@ -25,11 +25,9 @@ defmodule NativeCase do
     end
   end
 
-  def expression_segment, do: read_segment("A", 7)
-
-  defp read_segment(payload, size) do
-    case payload do
-      <<byte::size(size + 1)>> -> IO.puts(byte)
+  def float_segment do
+    case identity(<<0x3FF0000000000000::64>>) do
+      <<value::float>> -> IO.puts(value)
     end
   end
 

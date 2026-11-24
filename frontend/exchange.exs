@@ -438,9 +438,14 @@ defmodule ExNative.Frontend.Exchange do
     do: %{kind: "unsupported", span: origin, description: "unrecognized bit segment"}
 
   defp bit_size_expression(nil, _id, _file, _origin), do: nil
-  defp bit_size_expression({:^, _, [variable]}, id, file, origin),
-    do: expression(variable, id, file, origin)
-  defp bit_size_expression(value, id, file, origin), do: expression(value, id, file, origin)
+
+  defp bit_size_expression(value, id, file, origin) do
+    value = Macro.prewalk(value, fn
+      {:^, _, [variable]} -> variable
+      other -> other
+    end)
+    expression(value, id, file, origin)
+  end
 
   defp integer_bit_pattern(format, value, id, file, origin) do
     size = case integer_bit_width(format) do
