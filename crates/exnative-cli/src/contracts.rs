@@ -224,6 +224,7 @@ fn native_name(ty: Type, shapes: &Shapes) -> &'static str {
     match ty {
         Type::Atom => "atom()",
         Type::Binary => "binary()",
+        Type::Bitstring => "bitstring()",
         Type::BinaryList => "[binary()]",
         Type::Float => "float()",
         Type::Integer => "integer()",

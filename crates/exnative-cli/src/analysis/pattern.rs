@@ -2,7 +2,7 @@ use super::{Analyzer, ExprKind, FunctionId, Type, TypedExpr};
 use crate::compare::Comparison;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
-use crate::wire::{Clause, Expr, Pattern, PatternNode};
+use crate::wire::{BitSegment, Clause, Expr, Pattern, PatternNode};
 use std::collections::BTreeMap;
 
 pub struct CaseClause {
@@ -13,9 +13,20 @@ pub struct CaseClause {
 }
 
 #[derive(Clone)]
+pub enum MatchStep {
+    Field(usize),
+    Bits {
+        offset: usize,
+        width: usize,
+        little: bool,
+        signed: bool,
+    },
+}
+
+#[derive(Clone)]
 struct Subject {
     ty: Type,
-    fields: Vec<usize>,
+    steps: Vec<MatchStep>,
 }
 
 impl Subject {
@@ -24,7 +35,7 @@ impl Subject {
             id: id.to_owned(),
             span: span.clone(),
             ty: self.ty,
-            kind: ExprKind::CaseValue(self.fields.clone()),
+            kind: ExprKind::CaseValue(self.steps.clone()),
         }
     }
 }
@@ -46,7 +57,7 @@ impl Analyzer<'_> {
         let subject = self.expression(subject, caller, outer)?;
         let root = Subject {
             ty: subject.ty,
-            fields: Vec::new(),
+            steps: Vec::new(),
         };
         let mut lowered = Vec::new();
         let mut exhaustive = false;
@@ -168,12 +179,15 @@ impl Analyzer<'_> {
                     return Ok(false);
                 }
                 for (index, (item, ty)) in items.iter().zip(fields.clone()).enumerate() {
-                    let mut fields = subject.fields.clone();
-                    fields.push(index);
-                    if !self.pattern(item, &Subject { ty, fields }, plan, caller, outer)? {
+                    let mut steps = subject.steps.clone();
+                    steps.push(MatchStep::Field(index));
+                    if !self.pattern(item, &Subject { ty, steps }, plan, caller, outer)? {
                         return Ok(false);
                     }
                 }
+            }
+            PatternNode::Segments { segments } => {
+                return self.bit_pattern(segments, span, subject, plan, caller, outer);
             }
             PatternNode::Variable { version: None } | PatternNode::Pin { version: None } => {
                 return Err(self.reject(
@@ -190,6 +204,101 @@ impl Analyzer<'_> {
                 ));
             }
         }
+        Ok(true)
+    }
+
+    fn bit_pattern(
+        &mut self,
+        segments: &[BitSegment],
+        span: &Span,
+        subject: &Subject,
+        plan: &mut PatternPlan,
+        caller: &FunctionId,
+        outer: &[(u32, Type)],
+    ) -> Result<bool, Diagnostic> {
+        let is_bits = |ty| matches!(ty, Type::Binary | Type::Bitstring);
+        if !is_bits(subject.ty) {
+            if self
+                .shapes
+                .alternatives(&subject.ty)
+                .iter()
+                .copied()
+                .any(is_bits)
+            {
+                return Err(self.reject(
+                    "EXN-PATTERN",
+                    "segment patterns currently require one binary or bitstring type",
+                    span,
+                ));
+            }
+            return Ok(false);
+        }
+        let check_index = plan.checks.len();
+        let mut offset: usize = 0;
+        for segment in segments {
+            let (width, little, signed, field, origin) = match segment {
+                BitSegment::Integer {
+                    span,
+                    width,
+                    little,
+                    signed,
+                    pattern,
+                } => (*width, *little, *signed, pattern, span),
+                BitSegment::Unsupported { span, description } => {
+                    return Err(self.reject(
+                        "EXN-PATTERN",
+                        format!("{description} has no native lowering in this milestone"),
+                        span,
+                    ));
+                }
+            };
+            if width > 64 || (width == 64 && !signed) {
+                return Err(self.reject(
+                    "EXN-PATTERN",
+                    "fixed integer segments admit at most 63 unsigned bits or 64 signed bits",
+                    origin,
+                ));
+            }
+            let mut steps = subject.steps.clone();
+            steps.push(MatchStep::Bits {
+                offset,
+                width,
+                little,
+                signed,
+            });
+            if !self.pattern(
+                field,
+                &Subject {
+                    ty: Type::Integer,
+                    steps,
+                },
+                plan,
+                caller,
+                outer,
+            )? {
+                return Ok(false);
+            }
+            offset = offset.checked_add(width).ok_or_else(|| {
+                self.reject(
+                    "EXN-PATTERN",
+                    "bit segment widths exceed the native size range",
+                    origin,
+                )
+            })?;
+        }
+        self.record_capability("bit-segments", "binary or bitstring pattern");
+        plan.checks.insert(
+            check_index,
+            TypedExpr {
+                id: "bit-pattern-length".into(),
+                span: span.clone(),
+                ty: Type::Atom,
+                kind: ExprKind::BitLengthCheck {
+                    value: Box::new(subject.expression("bit-pattern-subject", span)),
+                    width: offset,
+                },
+            },
+        );
         Ok(true)
     }
 }

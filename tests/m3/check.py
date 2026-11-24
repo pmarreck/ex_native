@@ -29,13 +29,15 @@ def check(source, paths, root, env):
 
     oracle = run("elixir", "-r", source, "-e", "NativeCase.missing()", root=root, env=env, status=1)
     assert oracle.stdout == b"before\n" and b"(CaseClauseError)" in oracle.stderr and b":miss" in oracle.stderr
-    assert run("elixir", "-r", source, "-e", "IO.puts(NativeCase.segment())", root=root, env=env).stdout == b"65\n"
+    segment = run("elixir", "-r", source, "-e", "NativeCase.segment()", root=root, env=env).stdout
+    assert segment == b"65\n"
     if not paths:
         return
 
     native = run(paths["missing"]["executable"], root=root, env=env, status=1)
     assert native.stdout == oracle.stdout
     assert b"(CaseClauseError)" in native.stderr and b":miss" in native.stderr
+    assert run(paths["segment"]["executable"], root=root, env=env).stdout == segment
 
     for app in paths.values():
         report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
@@ -43,12 +45,12 @@ def check(source, paths, root, env):
         assert "ordered-case" in report["capabilities"]
 
     result = run(
-        "exn", "check", source, "--native", "--entry", "NativeCase.segment/0",
+        "exn", "check", source, "--native", "--entry", "NativeCase.variable_segment/0",
         "--diagnostics", "json", root=root, env=env, status=1,
     )
     diagnostic = json.loads(result.stderr.splitlines()[-1])
     assert diagnostic["code"] == "EXN-PATTERN", diagnostic
-    assert "binary or bitstring segment pattern" in diagnostic["message"], diagnostic
+    assert "dynamic bit segment size" in diagnostic["message"], diagnostic
     assert diagnostic["span"]["file"] == str(source), diagnostic
 
 

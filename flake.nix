@@ -173,11 +173,23 @@
       patternApplications = {
         case = applicationFor patternFixtures "case" "NativeCase.main/0" null;
         missing = applicationFor patternFixtures "case" "NativeCase.missing/0" null;
+        segment = applicationFor patternFixtures "case" "NativeCase.segment/0" null;
       };
       m3Case = pkgs.runCommand "exnative-m3-case-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
       } ''
         python3 -B ${./tests/m3/check.py} ${patternFixtures}/case.ex ${applicationPaths "m3-case" patternApplications}
+        touch "$out"
+      '';
+      bitFixtures = ./tests/m5;
+      bitApplications = {
+        segments = applicationFor bitFixtures "segments" "NativeBitFields.main/0" null;
+        widths = applicationFor bitFixtures "segments" "NativeBitFields.widths/0" null;
+      };
+      m5FixedSegments = pkgs.runCommand "exnative-m5-fixed-segments-check" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.python3 ];
+      } ''
+        python3 -B ${./tests/m5/check.py} ${bitFixtures}/segments.ex ${applicationPaths "m5-fixed-segments" bitApplications}
         touch "$out"
       '';
       hostCheck = pkgs.writeShellApplication {
@@ -204,6 +216,6 @@
         host-check = hostCheck;
         release-check = releaseCheck;
       };
-      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case; };
+      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m5FixedSegments; };
     };
 }

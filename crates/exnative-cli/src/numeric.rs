@@ -188,6 +188,7 @@ impl Proof<'_> {
                 Ok(None)
             }
             ExprKind::Map(_)
+            | ExprKind::BitLengthCheck { .. }
             | ExprKind::FloatUnary(_, _)
             | ExprKind::FloatBinary(_, _, _)
             | ExprKind::IntegerRadix {
@@ -208,6 +209,7 @@ impl Proof<'_> {
                 Ok(None)
             }
             ExprKind::Binary(_)
+            | ExprKind::Bitstring { .. }
             | ExprKind::Atom(_)
             | ExprKind::Float(_)
             | ExprKind::Argv

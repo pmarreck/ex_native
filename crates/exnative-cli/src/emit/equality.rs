@@ -92,6 +92,7 @@ impl Equality {
             );
         }
         match (shapes.get(left), shapes.get(right)) {
+            _ if left == Type::Bitstring && right == Type::Bitstring => "_left == _right".into(),
             (
                 Some(Shape::Struct {
                     module: left_tag,
@@ -239,6 +240,7 @@ fn type_id(ty: Type) -> String {
     match ty {
         Type::Atom => "atom".into(),
         Type::Binary => "binary".into(),
+        Type::Bitstring => "bitstring".into(),
         Type::BinaryList => "binary_list".into(),
         Type::Float => "float".into(),
         Type::Integer => "int".into(),

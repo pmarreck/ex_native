@@ -180,7 +180,24 @@ pub enum PatternNode {
     Pin { version: Option<u32> },
     Literal { value: Expr },
     Tuple { items: Vec<Pattern> },
+    Segments { segments: Vec<BitSegment> },
     Unsupported { description: String },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BitSegment {
+    Integer {
+        span: Span,
+        width: usize,
+        little: bool,
+        signed: bool,
+        pattern: Pattern,
+    },
+    Unsupported {
+        span: Span,
+        description: String,
+    },
 }
 
 pub fn decode(mut frame: impl Read) -> io::Result<Packet> {

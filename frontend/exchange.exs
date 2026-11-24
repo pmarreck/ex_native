@@ -171,6 +171,16 @@ defmodule ExNative.Frontend.Exchange do
     %{kind: "tuple", items: children(items, id, file, origin)}
   end
 
+  defp node({:<<>>, _, segments}, id, file, origin) do
+    parts = Enum.map(segments, &literal_bit_part/1)
+
+    if Enum.all?(parts, &is_bitstring/1) do
+      node(:erlang.list_to_bitstring(parts), id, file, origin)
+    else
+      unsupported("nonliteral or unsupported bitstring construction")
+    end
+  end
+
   defp node({:%, _, [module, {:%{}, _, fields}]}, id, file, origin) when is_atom(module) do
     if Keyword.keyword?(fields) do
       entries =
@@ -287,14 +297,77 @@ defmodule ExNative.Frontend.Exchange do
        when is_atom(value) or is_integer(value) or is_float(value) or is_binary(value),
        do: %{kind: "literal", value: expression(value, id <> ".literal", file, origin)}
 
-  defp pattern_node({:<<>>, _, _}, _id, _file, _origin),
-    do: unsupported("binary or bitstring segment pattern")
+  defp pattern_node({:<<>>, _, segments}, id, file, origin) do
+    %{kind: "segments", segments: Enum.with_index(segments, &bit_pattern(&1, "#{id}.#{&2}", file, origin))}
+  end
 
   defp pattern_node(_value, _id, _file, _origin), do: unsupported("expanded pattern")
 
   defp tuple_pattern(items, id, file, origin) do
     %{kind: "tuple", items: Enum.with_index(items, &pattern(&1, "#{id}.#{&2}", file, origin))}
   end
+
+  defp bit_pattern({:"::", meta, [value, spec]}, id, file, fallback) do
+    origin = span(file, meta, fallback)
+
+    case integer_bit_format(spec) do
+      {:ok, width, order, signed} when width <= 64 ->
+        %{
+          kind: "integer",
+          span: origin,
+          width: width,
+          little: order == :little,
+          signed: signed,
+          pattern: pattern(value, id, file, origin)
+        }
+
+      {:ok, _, _, _} ->
+        %{kind: "unsupported", span: origin, description: "integer bit segment wider than 64 bits"}
+
+      {:error, description} ->
+        %{kind: "unsupported", span: origin, description: description}
+    end
+  end
+
+  defp bit_pattern(_, _id, _file, origin),
+    do: %{kind: "unsupported", span: origin, description: "unrecognized bit segment"}
+
+  defp literal_bit_part({:"::", _, [bytes, {:binary, _, _}]}) when is_binary(bytes),
+    do: bytes
+
+  defp literal_bit_part({:"::", _, [value, spec]}) when is_integer(value) do
+    case integer_bit_format(spec) do
+      {:ok, width, :big, _} when width <= 64 -> <<value::big-size(width)>>
+      {:ok, width, :little, _} when width <= 64 -> <<value::little-size(width)>>
+      _ -> nil
+    end
+  end
+
+  defp literal_bit_part(_), do: nil
+
+  defp integer_bit_format(spec) do
+    with {:ok, format} <- bit_options(spec, %{size: 8, unit: 1, order: :big, signed: false}) do
+      {:ok, format.size * format.unit, format.order, format.signed}
+    end
+  end
+
+  defp bit_options({:-, _, [left, right]}, format) do
+    with {:ok, format} <- bit_options(left, format), do: bit_options(right, format)
+  end
+
+  defp bit_options({:integer, _, _}, format), do: {:ok, format}
+  defp bit_options({:size, _, [size]}, format) when is_integer(size) and size >= 0,
+    do: {:ok, %{format | size: size}}
+  defp bit_options({:unit, _, [unit]}, format) when is_integer(unit) and unit > 0,
+    do: {:ok, %{format | unit: unit}}
+  defp bit_options({:size, _, _}, _format), do: {:error, "dynamic bit segment size"}
+  defp bit_options({order, _, _}, format) when order in [:big, :little],
+    do: {:ok, %{format | order: order}}
+  defp bit_options({sign, _, _}, format) when sign in [:signed, :unsigned],
+    do: {:ok, %{format | signed: sign == :signed}}
+  defp bit_options({name, _, _}, _format) when is_atom(name),
+    do: {:error, "bit segment modifier #{name}"}
+  defp bit_options(_, _format), do: {:error, "unrecognized bit segment modifier"}
 
   defp list_parts([head | tail], acc), do: list_parts(tail, [head | acc])
   defp list_parts(tail, acc), do: {Enum.reverse(acc), tail}

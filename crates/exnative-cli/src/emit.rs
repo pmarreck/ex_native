@@ -2,7 +2,8 @@ mod case;
 mod equality;
 
 use crate::analysis::{
-    Adapter, ExprKind, FunctionId, Program, Projection, RadixOp, Type, TypedExpr, puts_types,
+    Adapter, ExprKind, FunctionId, MatchStep, Program, Projection, RadixOp, Type, TypedExpr,
+    puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -76,6 +77,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .adapters
         .contains_key(Adapter::Join.name());
     let bigint = program.uses_bigint();
+    let bit_runtime = program
+        .reachability
+        .capabilities
+        .contains_key("bit-segments");
     let parsing = program
         .reachability
         .capabilities
@@ -85,7 +90,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .capabilities
         .contains_key("integer-formatting");
     let representation = Representation {
-        owned_binary: argv || join || formatting,
+        owned_binary: argv || join || formatting || bit_runtime,
         bigint,
         integer_runtime: bigint
             || program
@@ -107,6 +112,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         representation.integer_runtime || float_runtime || parsing || formatting || ordered_case;
     if representation.owned_binary {
         rust.push_str(include_str!("runtime/binary.rs"));
+        rust.push('\n');
+    }
+    if bit_runtime {
+        rust.push_str(include_str!("runtime/bits.rs"));
         rust.push('\n');
     }
     if argv {
@@ -245,7 +254,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
 
 "#
             }
-            Type::BinaryList | Type::Float | Type::Shape(_) => {
+            Type::BinaryList | Type::Bitstring | Type::Float | Type::Shape(_) => {
                 unreachable!("unsupported output type rejected during analysis")
             }
         });
@@ -319,6 +328,7 @@ fn type_name(ty: Type, representation: Representation<'_>) -> Cow<'static, str> 
     match ty {
         Type::Binary if representation.owned_binary => "Binary",
         Type::Binary => "&'static [u8]",
+        Type::Bitstring => "Bitstring",
         Type::BinaryList => "std::rc::Rc<[Binary]>",
         Type::Atom => "&'static str",
         Type::Integer if representation.integer_runtime => "Integer",
@@ -481,7 +491,7 @@ fn puts_function(ty: Type) -> &'static str {
         Type::Binary => "puts_binary",
         Type::Atom => "puts_atom",
         Type::Integer => "puts_integer",
-        Type::BinaryList | Type::Float | Type::Shape(_) => {
+        Type::BinaryList | Type::Bitstring | Type::Float | Type::Shape(_) => {
             unreachable!("unsupported output type rejected during analysis")
         }
     }
@@ -538,7 +548,7 @@ fn scalar_order(
     right: Type,
     representation: Representation<'_>,
 ) -> &'static str {
-    use Type::{Atom, Binary, BinaryList, Float, Integer, Shape};
+    use Type::{Atom, Binary, BinaryList, Bitstring, Float, Integer, Shape};
 
     // Both operands have already been evaluated in source order.
     if operation.exact() && left != right {
@@ -565,7 +575,7 @@ fn scalar_order(
             "compare_big_float(_right, f64::from_bits(_left.0)).reverse()"
         }
         (Float, Integer) => "compare_small_float(*_right, f64::from_bits(_left.0)).reverse()",
-        (BinaryList | Shape(_), _) | (_, BinaryList | Shape(_)) => {
+        (BinaryList | Bitstring | Shape(_), _) | (_, BinaryList | Bitstring | Shape(_)) => {
             unreachable!("nonscalar comparison rejected during analysis")
         }
         _ if left.comparison_rank() < right.comparison_rank() => "std::cmp::Ordering::Less",
@@ -679,6 +689,9 @@ fn expression<'a>(
             write!(rust, "Binary::Literal(&{bytes:?})").unwrap()
         }
         ExprKind::Binary(bytes) => write!(rust, "&{bytes:?}").unwrap(),
+        ExprKind::Bitstring { bytes, bits } => {
+            write!(rust, "Bitstring {{ bytes: &{bytes:?}, bits: {bits} }}").unwrap();
+        }
         ExprKind::Atom(atom) => write!(rust, "{atom:?}").unwrap(),
         ExprKind::Integer(value) if representation.bigint => {
             write!(rust, "Integer::Small({value}i64)").unwrap()
@@ -967,14 +980,39 @@ fn expression<'a>(
                 rust.push_str(".clone()");
             }
         }
-        ExprKind::CaseValue(fields) => {
-            rust.push_str("_case_subject");
-            for index in fields {
-                write!(rust, ".{index}").unwrap();
+        ExprKind::CaseValue(steps) => {
+            let mut value = "_case_subject".to_owned();
+            for step in steps {
+                match step {
+                    MatchStep::Field(index) => write!(value, ".{index}").unwrap(),
+                    MatchStep::Bits {
+                        offset,
+                        width,
+                        little,
+                        signed,
+                    } => {
+                        value = format!(
+                            "({value}).bit_view().integer({offset}, {width}, {little}, {signed})"
+                        );
+                        if representation.bigint {
+                            value = format!("Integer::Small({value})");
+                        }
+                    }
+                }
             }
+            rust.push_str(&value);
             if needs_clone(expr.ty, representation) {
                 rust.push_str(".clone()");
             }
+        }
+        ExprKind::BitLengthCheck { value, width } => {
+            rust.push_str("if (");
+            expression(value, indices, rust, line, mappings, representation);
+            write!(
+                rust,
+                ").bit_view().bits == {width} {{ \"true\" }} else {{ \"false\" }}"
+            )
+            .unwrap();
         }
         ExprKind::Case { .. } => case::emit(expr, indices, rust, line, mappings, representation),
         ExprKind::Block(items) => {

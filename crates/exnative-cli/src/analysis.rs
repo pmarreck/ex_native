@@ -11,7 +11,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-pub use pattern::CaseClause;
+pub use pattern::{CaseClause, MatchStep};
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FunctionId {
@@ -39,6 +39,7 @@ impl fmt::Display for FunctionId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Type {
     Binary,
+    Bitstring,
     BinaryList,
     Atom,
     Integer,
@@ -52,7 +53,7 @@ impl Type {
             Self::Integer | Self::Float => Some(0),
             Self::Atom => Some(1),
             Self::Binary => Some(2),
-            Self::BinaryList | Self::Shape(_) => None,
+            Self::BinaryList | Self::Bitstring | Self::Shape(_) => None,
         }
     }
 }
@@ -286,6 +287,7 @@ impl TypedExpr {
             | ExprKind::IntegerUnary(_, value)
             | ExprKind::FloatUnary(_, value)
             | ExprKind::Length(value)
+            | ExprKind::BitLengthCheck { value, .. }
             | ExprKind::Case { subject: value, .. }
             | ExprKind::Project { value, .. } => (from_ref(value.as_ref()), &[], None),
             ExprKind::ListFirst { list, default } => {
@@ -311,6 +313,7 @@ impl TypedExpr {
                 default.as_deref(),
             ),
             ExprKind::Binary(_)
+            | ExprKind::Bitstring { .. }
             | ExprKind::Atom(_)
             | ExprKind::Integer(_)
             | ExprKind::LargeInteger(_)
@@ -364,6 +367,10 @@ pub enum Projection {
 
 pub enum ExprKind {
     Binary(Vec<u8>),
+    Bitstring {
+        bytes: Vec<u8>,
+        bits: usize,
+    },
     Atom(String),
     Integer(i64),
     LargeInteger(String),
@@ -401,7 +408,11 @@ pub enum ExprKind {
         default: Option<Box<TypedExpr>>,
     },
     Variable(u32),
-    CaseValue(Vec<usize>),
+    CaseValue(Vec<MatchStep>),
+    BitLengthCheck {
+        value: Box<TypedExpr>,
+        width: usize,
+    },
     Case {
         subject: Box<TypedExpr>,
         clauses: Vec<CaseClause>,
@@ -759,10 +770,30 @@ impl Analyzer<'_> {
                 (Type::Float, ExprKind::Float(bits))
             }
             Node::Bitstring { bit_length, hex } => {
-                return Err(unsupported(&format!(
-                    "{bit_length}-bit bitstring ({} storage bytes)",
-                    hex.len() / 2
-                )));
+                let remainder = bit_length % 8;
+                let bytes = decode_hex(hex)
+                    .filter(|bytes| {
+                        remainder != 0
+                            && bytes.len() == bit_length.div_ceil(8)
+                            && bytes
+                                .last()
+                                .is_some_and(|byte| byte.trailing_zeros() as usize >= 8 - remainder)
+                    })
+                    .ok_or_else(|| {
+                        self.reject(
+                            "EXN-INTERNAL",
+                            "invalid bitstring literal from frontend",
+                            &expr.span,
+                        )
+                    })?;
+                self.record_capability("bit-segments", "bitstring literal");
+                (
+                    Type::Bitstring,
+                    ExprKind::Bitstring {
+                        bytes,
+                        bits: *bit_length,
+                    },
+                )
             }
             Node::Unsupported { description } => {
                 if description.starts_with("special form receive/") {

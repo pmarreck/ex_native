@@ -29,8 +29,12 @@ pub(super) fn emit<'a>(
     expression(subject, indices, rust, line, mappings, representation);
     rust.push_str("; 'exn_case: { ");
     for clause in clauses {
-        rust.push_str("{ ");
-        if !clause.checks.is_empty() {
+        let has_checks = !clause.checks.is_empty();
+        let needs_scope = !has_checks && clause.guard.is_some();
+        if needs_scope {
+            rust.push_str("{ ");
+        }
+        if has_checks {
             rust.push_str("if ");
             for (index, check) in clause.checks.iter().enumerate() {
                 if index > 0 {
@@ -70,10 +74,9 @@ pub(super) fn emit<'a>(
         if clause.guard.is_some() {
             rust.push_str("} ");
         }
-        if !clause.checks.is_empty() {
+        if has_checks || needs_scope {
             rust.push_str("} ");
         }
-        rust.push_str("} ");
     }
     if !exhaustive {
         let value = value_text("&_case_subject", subject.ty, representation);
@@ -101,6 +104,7 @@ fn value_text(value: &str, ty: Type, representation: Representation<'_>) -> Stri
         ),
         Type::Integer => format!("({value}).to_string()"),
         Type::Float => format!("format!(\"{{:?}}\", f64::from_bits(({value}).0))"),
+        Type::Bitstring => format!("format!(\"{{}}-bit bitstring\", ({value}).bits)"),
         Type::Binary => {
             let bytes = if representation.owned_binary {
                 format!("({value}).as_bytes()")

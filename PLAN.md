@@ -14,7 +14,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## M5
 
-- [ ] Lower binary and bitstring construction and matching, with differential coverage for aligned and unaligned segments, signedness, endianness, dynamic sizes, failure, and trailing bits.
+- [ ] Extend binary and bitstring construction and matching to dynamic lengths, binary tails, other segment types, and arbitrary bytes.
 - [ ] Qualify Unicode, charlists, and built-in and custom sigils.
 
 ## M6
