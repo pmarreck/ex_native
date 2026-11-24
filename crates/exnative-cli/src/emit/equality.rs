@@ -92,22 +92,46 @@ impl Equality {
             );
         }
         match (shapes.get(left), shapes.get(right)) {
+            (
+                Some(Shape::Struct {
+                    module: left_tag,
+                    fields: left_fields,
+                }),
+                Some(Shape::Struct {
+                    module: right_tag,
+                    fields: right_fields,
+                }),
+            ) if left_tag == right_tag
+                && left_fields
+                    .iter()
+                    .map(|(key, _)| key)
+                    .eq(right_fields.iter().map(|(key, _)| key)) =>
+            {
+                self.product(
+                    exact,
+                    left_fields
+                        .iter()
+                        .zip(right_fields)
+                        .map(|((_, left), (_, right))| (*left, *right)),
+                    representation,
+                )
+            }
+            (Some(Shape::Struct { module, fields }), Some(Shape::Map(Some((key, value))))) => {
+                self.struct_map(exact, module, fields, (*key, *value), representation)
+            }
+            (Some(Shape::Map(Some(_))), Some(Shape::Struct { .. })) => {
+                let compare = self.require(exact, right, left, representation);
+                format!("{compare}(_right, _left)")
+            }
             (Some(Shape::Tuple(left)), Some(Shape::Tuple(right))) => {
                 if left.len() != right.len() {
                     return "false".into();
                 }
-                if left.is_empty() {
-                    return "true".into();
-                }
-                left.iter()
-                    .zip(right)
-                    .enumerate()
-                    .map(|(index, (left, right))| {
-                        let compare = self.require(exact, *left, *right, representation);
-                        format!("{compare}(&_left.{index}, &_right.{index})")
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" && ")
+                self.product(
+                    exact,
+                    left.iter().copied().zip(right.iter().copied()),
+                    representation,
+                )
             }
             (Some(Shape::Map(left)), Some(Shape::Map(right))) => {
                 let (Some((left_key, left_value)), Some((right_key, right_value))) = (left, right)
@@ -139,6 +163,61 @@ impl Equality {
             }
             _ => "false".into(),
         }
+    }
+
+    fn product(
+        &mut self,
+        exact: bool,
+        fields: impl Iterator<Item = (Type, Type)>,
+        representation: Representation<'_>,
+    ) -> String {
+        let tests: Vec<_> = fields
+            .enumerate()
+            .map(|(index, (left, right))| {
+                let compare = self.require(exact, left, right, representation);
+                format!("{compare}(&_left.{index}, &_right.{index})")
+            })
+            .collect();
+        if tests.is_empty() {
+            "true".into()
+        } else {
+            tests.join(" && ")
+        }
+    }
+
+    fn struct_map(
+        &mut self,
+        exact: bool,
+        module: &str,
+        fields: &[(String, Type)],
+        (key, value): (Type, Type),
+        representation: Representation<'_>,
+    ) -> String {
+        if !representation.shapes.overlaps(Type::Atom, key) {
+            return "false".into();
+        }
+        let atom = self.require(exact, Type::Atom, value, representation);
+        let tag = map_lookup("_right", "&\"__struct__\"", Type::Atom, key, representation);
+        let size = fields.len() + 1;
+        let mut test = format!(
+            "_right.len() == {size} && ({tag}).is_some_and(|tag| {atom}(&{module:?}, tag))"
+        );
+        for (index, (field, ty)) in fields.iter().enumerate() {
+            let compare = self.require(exact, *ty, value, representation);
+            let lookup = map_lookup(
+                "_right",
+                &format!("&{field:?}"),
+                Type::Atom,
+                key,
+                representation,
+            );
+            write!(
+                test,
+                " && ({lookup}).is_some_and(|value| {compare}(&_left.{index}, value))"
+            )
+            .unwrap();
+        }
+        test
     }
 }
 

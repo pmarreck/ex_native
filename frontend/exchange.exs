@@ -124,6 +124,14 @@ defmodule ExNative.Frontend.Exchange do
     call(module_name(module), name, args, id, file, origin)
   end
 
+  defp node({{:., _, [receiver, name]}, meta, []}, id, file, origin) when is_atom(name) do
+    if meta[:no_parens] do
+      %{kind: "field", receiver: expression(receiver, id <> ".receiver", file, origin), name: Atom.to_string(name)}
+    else
+      unsupported("dynamic remote call")
+    end
+  end
+
   defp node({:super, meta, args}, id, file, origin) do
     case meta[:super] do
       {visibility, name} when visibility in [:def, :defp] and is_atom(name) ->
@@ -144,6 +152,19 @@ defmodule ExNative.Frontend.Exchange do
 
   defp node({:{}, _, items}, id, file, origin) do
     %{kind: "tuple", items: children(items, id, file, origin)}
+  end
+
+  defp node({:%, _, [module, {:%{}, _, fields}]}, id, file, origin) when is_atom(module) do
+    if Keyword.keyword?(fields) do
+      entries =
+        Enum.with_index(fields, fn {key, value}, index ->
+          [Atom.to_string(key), expression(value, "#{id}.#{index}", file, origin)]
+        end)
+
+      %{kind: "struct", module: Atom.to_string(module), fields: entries}
+    else
+      unsupported("struct update")
+    end
   end
 
   defp node({:%{}, _, items}, id, file, origin) do

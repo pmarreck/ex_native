@@ -118,6 +118,14 @@ pub enum Node {
     Map {
         entries: Vec<(Expr, Expr)>,
     },
+    Struct {
+        module: String,
+        fields: Vec<(String, Expr)>,
+    },
+    Field {
+        receiver: Box<Expr>,
+        name: String,
+    },
     List {
         items: Vec<Expr>,
         tail: Option<Box<Expr>>,

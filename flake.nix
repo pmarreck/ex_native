@@ -153,6 +153,7 @@
         contracts = applicationFor valueFixtures "contracts" "ContractValues.main/0" null;
         equality = applicationFor valueFixtures "equality" "StructuralEquality.main/0" null;
         maps = applicationFor valueFixtures "maps" "TypedMaps.main/0" null;
+        structs = applicationFor valueFixtures "structs" "NativeStructs.main/0" null;
       };
       m2Values = pkgs.runCommand "exnative-m2-values-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];

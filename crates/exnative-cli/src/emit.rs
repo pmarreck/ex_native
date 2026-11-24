@@ -1,6 +1,8 @@
 mod equality;
 
-use crate::analysis::{Adapter, ExprKind, FunctionId, Program, Type, TypedExpr, puts_types};
+use crate::analysis::{
+    Adapter, ExprKind, FunctionId, Program, Projection, Type, TypedExpr, puts_types,
+};
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
 use crate::shapes::{Shape, Shapes};
@@ -322,11 +324,10 @@ fn emit_shapes(rust: &mut String, representation: Representation<'_>) {
                 rust.push_str("}\n\n");
             }
             Shape::Tuple(fields) => {
-                write!(rust, "type Shape{id} = std::rc::Rc<(").unwrap();
-                for ty in fields {
-                    write!(rust, "{}, ", type_name(*ty, representation)).unwrap();
-                }
-                rust.push_str(")>;\n\n");
+                emit_product(rust, representation, id, fields.iter().copied());
+            }
+            Shape::Struct { fields, .. } => {
+                emit_product(rust, representation, id, fields.iter().map(|(_, ty)| *ty));
             }
             Shape::List(element) => {
                 let element =
@@ -335,6 +336,19 @@ fn emit_shapes(rust: &mut String, representation: Representation<'_>) {
             }
         }
     }
+}
+
+fn emit_product(
+    rust: &mut String,
+    representation: Representation<'_>,
+    id: usize,
+    fields: impl Iterator<Item = Type>,
+) {
+    write!(rust, "type Shape{id} = std::rc::Rc<(").unwrap();
+    for ty in fields {
+        write!(rust, "{}, ", type_name(ty, representation)).unwrap();
+    }
+    rust.push_str(")>;\n\n");
 }
 
 fn coerce(value: &str, source: Type, destination: Type, shapes: &Shapes) -> String {
@@ -371,37 +385,53 @@ fn list_element(ty: Type, shapes: &Shapes) -> Option<Type> {
     shapes.list_element(ty).expect("analysis requires a list")
 }
 
-fn tuple_read(
-    tuple: Type,
-    index: Option<usize>,
+fn project(
+    value: Type,
+    projection: &Projection,
     result: Type,
     representation: Representation<'_>,
 ) -> String {
     let shapes = representation.shapes;
-    match shapes.get(tuple).expect("analysis requires a tuple") {
-        Shape::Tuple(fields) => match index {
-            Some(index) => coerce(
-                &format!("tuple.{index}.clone()"),
-                fields[index],
+    match (shapes.get(value), projection) {
+        (Some(Shape::Tuple(fields)), Projection::TupleElement(index)) => coerce(
+            &format!("_product.{index}.clone()"),
+            fields[*index],
+            result,
+            shapes,
+        ),
+        (Some(Shape::Tuple(fields)), Projection::TupleSize) if representation.bigint => {
+            format!("Integer::Small({}i64)", fields.len())
+        }
+        (Some(Shape::Tuple(fields)), Projection::TupleSize) => format!("{}i64", fields.len()),
+        (Some(Shape::Struct { module, .. }), Projection::StructField(field))
+            if field == "__struct__" =>
+        {
+            coerce(&format!("{module:?}"), Type::Atom, result, shapes)
+        }
+        (Some(Shape::Struct { fields, .. }), Projection::StructField(name)) => {
+            let index = fields
+                .binary_search_by(|(field, _)| field.cmp(name))
+                .expect("field resolved by analysis");
+            coerce(
+                &format!("_product.{index}.clone()"),
+                fields[index].1,
                 result,
                 shapes,
-            ),
-            None if representation.bigint => format!("Integer::Small({}i64)", fields.len()),
-            None => format!("{}i64", fields.len()),
-        },
-        Shape::Union(types) => {
-            let Type::Shape(id) = tuple else {
+            )
+        }
+        (Some(Shape::Union(types)), _) => {
+            let Type::Shape(id) = value else {
                 unreachable!()
             };
-            let mut read = String::from("match tuple { ");
+            let mut read = String::from("match _product { ");
             for (member, ty) in types.iter().enumerate() {
-                let projection = tuple_read(*ty, index, result, representation);
-                write!(read, "Shape{id}::V{member}(tuple) => {projection}, ").unwrap();
+                let field = project(*ty, projection, result, representation);
+                write!(read, "Shape{id}::V{member}(_product) => {field}, ").unwrap();
             }
             read.push('}');
             read
         }
-        _ => unreachable!("analysis requires a tuple"),
+        _ => unreachable!("invalid field projection"),
     }
 }
 
@@ -667,6 +697,27 @@ fn expression<'a>(
             }
             rust.push_str("))");
         }
+        ExprKind::Struct(values) => {
+            let Some(Shape::Struct { fields, .. }) = representation.shapes.get(expr.ty) else {
+                unreachable!("analysis requires a struct");
+            };
+            rust.push_str("{ ");
+            for (index, value) in values {
+                write!(
+                    rust,
+                    "let _field{index}: {} = ",
+                    type_name(value.ty, representation)
+                )
+                .unwrap();
+                expression(value, indices, rust, line, mappings, representation);
+                rust.push_str("; ");
+            }
+            rust.push_str("std::rc::Rc::new((");
+            for index in 0..fields.len() {
+                write!(rust, "_field{index}, ").unwrap();
+            }
+            rust.push_str(")) }");
+        }
         ExprKind::List(items) => {
             let shapes = representation.shapes;
             let name = type_name(expr.ty, representation);
@@ -686,15 +737,15 @@ fn expression<'a>(
             }
             rust.push_str("]); list }");
         }
-        ExprKind::TupleRead { tuple, index } => {
+        ExprKind::Project { value, projection } => {
             write!(
                 rust,
-                "{{ let tuple: {} = ",
-                type_name(tuple.ty, representation)
+                "{{ let _product: {} = ",
+                type_name(value.ty, representation)
             )
             .unwrap();
-            expression(tuple, indices, rust, line, mappings, representation);
-            let read = tuple_read(tuple.ty, *index, expr.ty, representation);
+            expression(value, indices, rust, line, mappings, representation);
+            let read = project(value.ty, projection, expr.ty, representation);
             write!(rust, "; {read} }}").unwrap();
         }
         ExprKind::ListFirst { list, default } => {

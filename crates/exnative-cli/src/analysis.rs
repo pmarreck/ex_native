@@ -210,7 +210,7 @@ impl TypedExpr {
             ExprKind::Puts(value)
             | ExprKind::IntegerUnary(_, value)
             | ExprKind::Length(value)
-            | ExprKind::TupleRead { tuple: value, .. } => (from_ref(value.as_ref()), &[], None),
+            | ExprKind::Project { value, .. } => (from_ref(value.as_ref()), &[], None),
             ExprKind::ListFirst { list, default } => {
                 (from_ref(list.as_ref()), &[], default.as_deref())
             }
@@ -236,16 +236,22 @@ impl TypedExpr {
             | ExprKind::Float(_)
             | ExprKind::Variable(_)
             | ExprKind::Argv
-            | ExprKind::Map(_) => (&[], &[], None),
+            | ExprKind::Map(_)
+            | ExprKind::Struct(_) => (&[], &[], None),
         };
         let entries = match &self.kind {
             ExprKind::Map(entries) => entries.as_slice(),
+            _ => &[],
+        };
+        let fields = match &self.kind {
+            ExprKind::Struct(fields) => fields.as_slice(),
             _ => &[],
         };
         left.iter()
             .chain(right)
             .chain(default)
             .chain(entries.iter().flat_map(|(key, value)| [key, value]))
+            .chain(fields.iter().map(|(_, value)| value))
     }
 
     pub fn walk(&self, visit: &mut impl FnMut(&Self)) {
@@ -254,6 +260,12 @@ impl TypedExpr {
             child.walk(visit);
         }
     }
+}
+
+pub enum Projection {
+    TupleSize,
+    TupleElement(usize),
+    StructField(String),
 }
 
 pub enum ExprKind {
@@ -278,9 +290,10 @@ pub enum ExprKind {
     Length(Box<TypedExpr>),
     Tuple(Vec<TypedExpr>),
     List(Vec<TypedExpr>),
-    TupleRead {
-        tuple: Box<TypedExpr>,
-        index: Option<usize>,
+    Struct(Vec<(usize, TypedExpr)>),
+    Project {
+        value: Box<TypedExpr>,
+        projection: Projection,
     },
     ListFirst {
         list: Box<TypedExpr>,
@@ -552,6 +565,66 @@ impl Analyzer<'_> {
                 };
                 self.record_capability("typed-map", "map literal");
                 (self.shapes.map(fields), ExprKind::Map(typed))
+            }
+            Node::Struct { module, fields } => {
+                let values = fields
+                    .iter()
+                    .map(|(field, value)| Ok((field, self.expression(value, caller, params)?)))
+                    .collect::<Result<Vec<_>, Diagnostic>>()?;
+                let layout: BTreeMap<_, _> = values
+                    .iter()
+                    .map(|(field, value)| ((*field).clone(), value.ty))
+                    .collect();
+                let layout: Vec<_> = layout.into_iter().collect();
+                let values = values
+                    .into_iter()
+                    .map(|(field, value)| {
+                        let index = layout
+                            .binary_search_by(|(name, _)| name.cmp(field))
+                            .expect("declared struct field");
+                        (index, value)
+                    })
+                    .collect();
+                self.record_capability("typed-struct", "struct literal");
+                (
+                    self.shapes.struct_type(module.clone(), layout),
+                    ExprKind::Struct(values),
+                )
+            }
+            Node::Field { receiver, name } => {
+                let value = self.expression(receiver, caller, params)?;
+                let mut types = Vec::new();
+                for ty in self.shapes.alternatives(&value.ty) {
+                    let Some(Shape::Struct { module, fields }) = self.shapes.get(*ty) else {
+                        return Err(self.reject(
+                            "EXN-TYPE",
+                            format!("field .{name} requires a statically shaped struct"),
+                            &expr.span,
+                        ));
+                    };
+                    let ty = if name == "__struct__" {
+                        Type::Atom
+                    } else {
+                        let index = fields
+                            .binary_search_by(|(field, _)| field.cmp(name))
+                            .map_err(|_| {
+                                self.reject(
+                                    "EXN-FIELD",
+                                    format!("{module} has no field .{name}"),
+                                    &expr.span,
+                                )
+                            })?;
+                        fields[index].1
+                    };
+                    types.push(ty);
+                }
+                (
+                    self.shapes.union(types),
+                    ExprKind::Project {
+                        value: Box::new(value),
+                        projection: Projection::StructField(name.clone()),
+                    },
+                )
             }
             Node::Float { bits } => {
                 let bits = u64::from_str_radix(bits, 16).map_err(|_| {
@@ -861,9 +934,9 @@ impl Analyzer<'_> {
                 let ty = self.shapes.union(members);
                 (
                     ty,
-                    ExprKind::TupleRead {
-                        tuple: Box::new(tuple),
-                        index,
+                    ExprKind::Project {
+                        value: Box::new(tuple),
+                        projection: index.map_or(Projection::TupleSize, Projection::TupleElement),
                     },
                 )
             }

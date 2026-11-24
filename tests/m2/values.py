@@ -76,6 +76,30 @@ def check_equality(source, paths, scratch, env):
             assert run(paths["executable"], *args, cwd=scratch, env=env) == oracle, args
 
 
+def check_structs(source, paths, scratch, env):
+    expected = (
+        b"0\ndefault\nElixir.NativeRecord\n7\ntrue\nfalse\nfalse\ntrue\ntrue\nfalse\nfalse\n"
+        b"9\n10\nfirst\nsecond\n11\n"
+    )
+    oracle = run("elixir", "-r", source, "-e", "NativeStructs.main()", cwd=scratch, env=env)
+    assert oracle == expected, oracle
+    if not paths:
+        return
+    assert run(paths["executable"], cwd=scratch, env=env) == oracle
+    for entry, code, detail in [
+        ("missing", "EXN-FIELD", ".missing"),
+        ("updated", "EXN-UNSUPPORTED", "struct update"),
+    ]:
+        result = subprocess.run(
+            ["exn", "check", source, "--native", "--entry", f"NativeStructs.{entry}/0", "--diagnostics", "json"],
+            cwd=scratch, env=env, capture_output=True, timeout=30,
+        )
+        assert result.returncode == 1, (entry, result)
+        error = json.loads(result.stderr.splitlines()[-1])
+        assert error["code"] == code and detail in error["message"], error
+        assert error["span"]["file"] == str(source), error
+
+
 def check_graph(paths, capabilities):
     build = Path(paths["evidence"])
     manifest = tomllib.loads((build / "Cargo.toml").read_text())
@@ -90,7 +114,7 @@ def check_graph(paths, capabilities):
 if __name__ == "__main__":
     fixtures = Path(sys.argv[1]).resolve()
     values = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else {}
-    assert {fixture.stem for fixture in fixtures.glob("*.ex")} == {"maps", "collections", "contracts", "equality"}
+    assert {fixture.stem for fixture in fixtures.glob("*.ex")} == {"maps", "collections", "contracts", "equality", "structs"}
     with tempfile.TemporaryDirectory(prefix="exnative-values-") as work:
         scratch = Path(work)
         home = scratch / "home"
@@ -105,9 +129,11 @@ if __name__ == "__main__":
         check_collections(fixtures / "collections.ex", values.get("collections"), scratch, env)
         check_contracts(fixtures / "contracts.ex", values.get("contracts"), scratch, env)
         check_equality(fixtures / "equality.ex", values.get("equality"), scratch, env)
+        check_structs(fixtures / "structs.ex", values.get("structs"), scratch, env)
     if values:
         check_graph(values["maps"], {"typed-map"})
         check_graph(values["collections"], {"typed-list", "typed-tuple"})
         check_graph(values["contracts"], {"typed-tuple", "stdout"})
         check_graph(values["equality"], {"comparison", "typed-list", "typed-map", "typed-tuple"})
+        check_graph(values["structs"], {"typed-struct"})
     print("Typed value and native contract checks passed")

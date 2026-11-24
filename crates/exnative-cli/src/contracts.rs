@@ -205,6 +205,7 @@ fn native_name(ty: Type, shapes: &Shapes) -> &'static str {
             Shape::List(_) => "a proper list",
             Shape::Tuple(_) => "a fixed-shape tuple",
             Shape::Map(_) => "a typed map",
+            Shape::Struct { .. } => "a struct",
             Shape::Union(_) => "a finite union",
         },
     }

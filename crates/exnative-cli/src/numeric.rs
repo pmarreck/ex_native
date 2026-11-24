@@ -141,7 +141,8 @@ impl Proof<'_> {
             | ExprKind::Length(_)
             | ExprKind::Tuple(_)
             | ExprKind::List(_)
-            | ExprKind::TupleRead { .. }
+            | ExprKind::Project { .. }
+            | ExprKind::Struct(_)
             | ExprKind::ListFirst { .. } => {
                 for child in expr.children() {
                     self.expression(child, bindings)?;

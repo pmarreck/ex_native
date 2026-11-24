@@ -7,6 +7,10 @@ pub enum Shape {
     Tuple(Vec<Type>),
     List(Option<Type>),
     Map(Option<(Type, Type)>),
+    Struct {
+        module: String,
+        fields: Vec<(String, Type)>,
+    },
 }
 
 #[derive(Default)]
@@ -76,6 +80,10 @@ impl Shapes {
 
     pub fn list(&mut self, element: Option<Type>) -> Type {
         self.intern(Shape::List(element))
+    }
+
+    pub fn struct_type(&mut self, module: String, fields: Vec<(String, Type)>) -> Type {
+        self.intern(Shape::Struct { module, fields })
     }
 
     fn intern(&mut self, shape: Shape) -> Type {
