@@ -204,7 +204,7 @@
         cleanup = applicationFor patternFixtures "cleanup" "NativeCleanup.main/0" null;
         cleanup-else = applicationFor patternFixtures "cleanup" "NativeCleanup.else_result/0" null;
         cleanup-rescue = applicationFor patternFixtures "cleanup" "NativeCleanup.rescued/0" null;
-        cleanup-rescue-value = applicationFor patternFixtures "cleanup" "NativeCleanup.rescued_value/0" null;
+        cleanup-rescue-value = applicationFor patternFixtures "cleanup" "NativeCleanup.rescued_value/0" bigintVendor;
         cleanup-throw = applicationFor patternFixtures "cleanup" "NativeCleanup.caught_throw/0" null;
         cleanup-throw-payload = applicationFor patternFixtures "cleanup" "NativeCleanup.caught_payload/0" bigintVendor;
         cleanup-exit = applicationFor patternFixtures "cleanup" "NativeCleanup.caught_exit/0" bigintVendor;

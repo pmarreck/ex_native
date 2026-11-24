@@ -761,8 +761,19 @@ pub enum Projection {
 
 pub struct RescueHandler {
     pub classes: Option<Vec<String>>,
-    pub binding: Option<(u32, Type)>,
+    pub binding: Option<RescueBinding>,
     pub body: TypedExpr,
+}
+
+pub struct RescueBinding {
+    pub version: u32,
+    pub ty: Type,
+    pub message: RescueMessage,
+}
+
+pub enum RescueMessage {
+    Raised,
+    Arithmetic,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1873,31 +1884,44 @@ impl Analyzer<'_> {
             let mut handlers = Vec::new();
             for rescue in rescues {
                 let binding = if let Some(version) = rescue.version {
-                    if !matches!(rescue.classes.as_deref(), Some([class]) if class == "RuntimeError")
-                    {
-                        return Err(self.reject(
+                    let (class, source, capability) = match rescue.classes.as_deref() {
+                        Some([class]) if class == "RuntimeError" => {
+                            (class, RescueMessage::Raised, "rescue-runtime-error")
+                        }
+                        Some([class]) if class == "ArithmeticError" => {
+                            (class, RescueMessage::Arithmetic, "rescue-arithmetic-error")
+                        }
+                        _ => return Err(self.reject(
                             "EXN-UNSUPPORTED",
-                            "rescue bindings require the RuntimeError class in this milestone",
+                            "rescue bindings require a single RuntimeError or ArithmeticError class",
                             &rescue.body.span,
-                        ));
-                    }
+                        )),
+                    };
                     let marker = "__exception__".to_owned();
                     let message = "message".to_owned();
                     let ty = self.shapes.struct_type(
-                        "Elixir.RuntimeError".into(),
+                        format!("Elixir.{class}"),
                         vec![
                             (marker.clone(), Type::Atom),
                             (message.clone(), Type::Binary),
                         ],
                         &[marker, message],
                     );
-                    self.record_capability("rescue-runtime-error", "RuntimeError rescue binding");
-                    Some((version, ty))
+                    self.record_capability(capability, &format!("{class} rescue binding"));
+                    Some(RescueBinding {
+                        version,
+                        ty,
+                        message: source,
+                    })
                 } else {
                     None
                 };
                 let mut scope = params.to_vec();
-                scope.extend(binding);
+                scope.extend(
+                    binding
+                        .as_ref()
+                        .map(|binding| (binding.version, binding.ty)),
+                );
                 handlers.push(RescueHandler {
                     classes: rescue.classes.clone(),
                     binding,

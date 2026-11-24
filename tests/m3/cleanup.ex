@@ -90,11 +90,20 @@ defmodule NativeCleanup do
 
     result =
       try do
-        if message === "success", do: :unraised, else: raise(raise_message(message))
+        case message do
+          "success" -> :unraised
+          "math" -> div(9, divisor(message))
+          _ -> raise(raise_message(message))
+        end
       rescue
         error in RuntimeError ->
           %RuntimeError{message: text} = error
           IO.puts(error === %RuntimeError{message: text})
+          {:recovered, text}
+
+        error in ArithmeticError ->
+          %ArithmeticError{message: text} = error
+          IO.puts(error === %ArithmeticError{})
           {:recovered, text}
       after
         IO.puts("cleanup")
@@ -221,6 +230,9 @@ defmodule NativeCleanup do
     IO.puts(message)
     message
   end
+
+  defp divisor("math"), do: 0
+  defp divisor(_), do: 1
 
   defp protected("case"), do: only_ok(List.first(System.argv(), "ok"))
   defp protected("match"), do: "ok" = List.first(System.argv(), "ok")

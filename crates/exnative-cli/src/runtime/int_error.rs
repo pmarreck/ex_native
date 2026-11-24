@@ -28,6 +28,8 @@ enum RuntimeError {
     IntegerInvariant,
 }
 
+const ARITHMETIC_ERROR_MESSAGE: &str = "bad argument in arithmetic expression";
+
 impl From<std::io::Error> for RuntimeError {
     fn from(error: std::io::Error) -> Self {
         Self::Io(error)
@@ -78,7 +80,7 @@ impl std::fmt::Display for RuntimeError {
         match self {
             Self::Io(error) => error.fmt(formatter),
             Self::Arithmetic => {
-                formatter.write_str("** (ArithmeticError) bad argument in arithmetic expression")
+                write!(formatter, "** (ArithmeticError) {ARITHMETIC_ERROR_MESSAGE}")
             }
             Self::SystemLimit => {
                 formatter.write_str("** (SystemLimitError) a system limit has been reached")

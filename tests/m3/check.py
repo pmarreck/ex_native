@@ -259,6 +259,7 @@ def check_cleanup(source, paths, root, env):
         ((), "café\ntrue\ncleanup\ncafé\n".encode()),
         (("dynamic message",), b"dynamic message\ntrue\ncleanup\ndynamic message\n"),
         (("success",), b"cleanup\nno error\n"),
+        (("math",), b"true\ncleanup\nbad argument in arithmetic expression\n"),
     ]:
         oracle = run("elixir", "-r", source, "-e", "NativeCleanup.rescued_value()", "--", *args,
                      root=root, env=env)

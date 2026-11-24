@@ -6,8 +6,8 @@ mod tail;
 
 use crate::analysis::{
     Adapter, BitPosition, BooleanOp, CollectorValue, ExprKind, ForDomain, FunctionId, FunctionTail,
-    GraphemeOp, MatchStep, Program, Projection, RadixOp, RegexCapture, RegexRun, TransferKind,
-    Type, TypedExpr, puts_types,
+    GraphemeOp, MatchStep, Program, Projection, RadixOp, RegexCapture, RegexRun, RescueMessage,
+    TransferKind, Type, TypedExpr, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -1856,9 +1856,28 @@ fn expression<'a>(
                     rust.push('_');
                 }
                 rust.push_str(") => ");
-                if let Some((binding, ty)) = rescue.binding {
-                    let ty = type_name(ty, representation);
-                    write!(rust, "{{ let RuntimeError::Raised(bytes) = _try_error else {{ unreachable!(\"RuntimeError has a message\") }}; let v{binding}: {ty} = std::rc::Rc::new((\"true\", Binary::Owned(bytes.into()))); ").unwrap();
+                if let Some(binding) = &rescue.binding {
+                    let ty = type_name(binding.ty, representation);
+                    let message = match binding.message {
+                        RescueMessage::Raised => {
+                            rust.push_str("{ let RuntimeError::Raised(bytes) = _try_error else { unreachable!(\"RuntimeError has a message\") }; ");
+                            "Binary::Owned(bytes.into())"
+                        }
+                        RescueMessage::Arithmetic => {
+                            rust.push_str("{ ");
+                            if representation.owned_binary {
+                                "Binary::Literal(ARITHMETIC_ERROR_MESSAGE.as_bytes())"
+                            } else {
+                                "ARITHMETIC_ERROR_MESSAGE.as_bytes()"
+                            }
+                        }
+                    };
+                    write!(
+                        rust,
+                        "let v{}: {ty} = std::rc::Rc::new((\"true\", {message})); ",
+                        binding.version
+                    )
+                    .unwrap();
                 }
                 emit_rescue_result(
                     &rescue.body,
