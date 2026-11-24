@@ -10,6 +10,7 @@ enum RuntimeError {
     InvalidBinaryPart,
     BinaryPartRange(&'static str),
     BitConstruction(usize, &'static str, String),
+    ZeroWidthGenerator,
     UnicodeConversion(String),
     Raised(Vec<u8>),
     Thrown(TransferReason),
@@ -51,6 +52,7 @@ impl RuntimeError {
             | Self::RegexOptions
             | Self::DuplicateRegexNames
             | Self::BitConstruction(..)
+            | Self::ZeroWidthGenerator
             | Self::InvalidBoolean => "ArgumentError",
             Self::UnicodeConversion(_) => "UnicodeConversionError",
             Self::Raised(_) => "RuntimeError",
@@ -100,6 +102,9 @@ impl std::fmt::Display for RuntimeError {
             ),
             Self::BitConstruction(segment, kind, detail) => write!(formatter,
                 "** (ArgumentError) construction of binary failed: segment {segment} of type '{kind}': {detail}"
+            ),
+            Self::ZeroWidthGenerator => formatter.write_str(
+                "** (ArgumentError) native binary generator matched a zero-width frame",
             ),
             Self::UnicodeConversion(message) => write!(formatter, "** (UnicodeConversionError) {message}"),
             Self::Raised(bytes) => match std::str::from_utf8(bytes) {

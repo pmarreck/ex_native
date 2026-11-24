@@ -18,4 +18,17 @@ defmodule NativeDynamicGenerators do
     floats = for <<width, value::float-size(width) <- @float_frames>>, do: value
     IO.puts(floats === [1.5])
   end
+
+  def external_width do
+    width = System.argv() |> List.first("4") |> String.to_integer()
+    <<_::1, bits::bitstring>> = <<0::1, 13::4, 5::4, 7::3>>
+
+    chunks = for <<value::unsigned-integer-size(^width) <- bits>>, do: value
+    IO.puts(length(chunks))
+    for value <- chunks, do: IO.puts(value)
+
+    bytes = for <<value::binary-size(^width) <- bits>>, do: value
+    IO.puts(length(bytes))
+    for value <- bytes, do: IO.puts(byte_size(value))
+  end
 end

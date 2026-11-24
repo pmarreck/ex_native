@@ -59,6 +59,18 @@ def check_dynamic_generators(source, paths, root, env):
     if paths:
         assert run(paths["dynamic-generators"]["executable"], root=root, env=env) == oracle
 
+    for width, output in [("4", b"2\n13\n5\n0\n"), ("5", b"2\n26\n23\n0\n"),
+                          ("1", b"11\n1\n1\n0\n1\n0\n1\n0\n1\n1\n1\n1\n1\n1\n"),
+                          ("-1", b"0\n0\n"), ("12", b"0\n0\n"), (str(2**80), b"0\n0\n")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeDynamicGenerators.external_width()",
+                     "--", width, root=root, env=env)
+        assert oracle == output, (width, oracle)
+        if paths:
+            assert run(paths["external-width"]["executable"], width, root=root, env=env) == oracle
+    if paths:
+        error = b"** (ArgumentError) native binary generator matched a zero-width frame\n"
+        assert run(paths["external-width"]["executable"], "0", root=root, env=env, error=error) == b""
+
 
 def check_reductions(source, paths, root, env):
     oracle = run("elixir", "-r", source, "-e", "NativeReductions.main()", root=root, env=env)
@@ -226,7 +238,8 @@ def check_graphs(paths):
     if paths:
         for name, app in paths.items():
             report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
-            assert report["dependencies"] == (["ibig"] if name in {"wide-ranges", "reductions", "map-generators", "event-index"} else [])
+            bigint = {"wide-ranges", "reductions", "map-generators", "event-index", "external-width"}
+            assert report["dependencies"] == (["ibig"] if name in bigint else [])
             if name in {"reductions", "reduce-mismatch", "reduce-layouts"}:
                 assert "for-reduce" in report["capabilities"]
                 assert ("for-reduce-layouts" in report["capabilities"]) == (name == "reduce-layouts")
@@ -251,7 +264,7 @@ def check_graphs(paths):
                 assert {"for-uniq", "for-into", "bit-writer"} <= report["capabilities"].keys()
             elif name in {"filter-bindings", "filter-mismatch"}:
                 assert {"for-list", "pattern-assignment"} <= report["capabilities"].keys()
-            elif name == "dynamic-generators":
+            elif name in {"dynamic-generators", "external-width"}:
                 assert {"for-list", "for-binary", "for-variable-binary"} <= report["capabilities"].keys()
             elif name == "map-generators":
                 assert {"for-map", "for-reduce", "for-into"} <= report["capabilities"].keys()

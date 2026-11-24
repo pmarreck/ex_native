@@ -1600,7 +1600,7 @@ fn expression<'a>(
                     } else {
                         rust.push_str("; ");
                     }
-                    rust.push_str("let _width = _width as usize; if _width == 0 { break 'exn_for; } let _for_item = _remaining.frame(0, _width); _remaining = _remaining.frame(_width, _remaining.bits - _width); ");
+                    rust.push_str("if _width < 0 { break 'exn_for; } if _width == 0 { return Err(RuntimeError::ZeroWidthGenerator); } let _width = _width as usize; let _for_item = _remaining.frame(0, _width); _remaining = _remaining.frame(_width, _remaining.bits - _width); ");
                 }
             }
             rust.push_str(if variable { "let _ = " } else { " { let _ = " });
@@ -1617,11 +1617,14 @@ fn expression<'a>(
         }
         ExprKind::ForItem { .. } => rust.push_str("_for_item"),
         ExprKind::BitOffset(position) => {
-            let position = bit_position(*position);
+            let position = format!(
+                "i64::try_from({}).map_err(|_| RuntimeError::SystemLimit)?",
+                bit_position(*position)
+            );
             if representation.bigint {
-                write!(rust, "Integer::Small({position} as i64)").unwrap();
+                write!(rust, "Integer::Small({position})").unwrap();
             } else {
-                write!(rust, "{position} as i64").unwrap();
+                rust.push_str(&position);
             }
         }
         ExprKind::Map(entries) => {

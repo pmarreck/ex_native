@@ -124,6 +124,8 @@ A reachable struct `Enumerable.reduce/3` implementation can tail-delegate to `En
 
 ## Comprehension generators and reductions
 
+Binary generators can take their full frame width from a pinned runtime integer. The tests cover unaligned sources, widths in bits and bytes, incomplete final frames, and negative or arbitrary-precision widths. A fixed zero-width generator receives a compile-time diagnostic. A computed zero-width frame raises `ArgumentError` in native execution because traversal cannot advance.
+
 A map can supply `{key, value}` pairs when the compiler can rule out an atom `:__struct__` tag. The tests cover filtering into another map, reduction, empty input, `1` and `1.0` as separate keys, and a non-atom value under `:__struct__`. Map iteration order is unspecified. The tests compare map contents and order-independent reduction results. [Elixir maps](https://elixir.hexdocs.pm/1.20.5/Map.html)
 
 The [event index example](../examples/event-index.ex) parses binary prefixes with `with`, skips malformed integer records, and builds a mixed-key map with `for into: %{}`. Tests distinguish integer `1` from float `1.0` and confirm that equivalent spellings of an arbitrary-precision integer coalesce. Run `exn run examples/event-index.ex --entry ExNativeEventIndex.main/0 --native -- int:1 real:one text:label` for the three key types.

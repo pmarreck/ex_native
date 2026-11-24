@@ -822,24 +822,20 @@ impl Analyzer<'_> {
         self.record_capability("for-binary", "binary generator");
         if let Some(width) = segments.iter().try_fold(0usize, |total, segment| {
             total.checked_add(fixed_width(segment)?)
-        }) && width > 0
-        {
+        }) {
+            if width == 0 {
+                return Err(self.reject(
+                    "EXN-PATTERN",
+                    "binary generator needs a segment that consumes input",
+                    &pattern.span,
+                ));
+            }
             let element = if width % 8 == 0 {
                 Type::Binary
             } else {
                 Type::Bitstring
             };
             return Ok((ForDomain::Bits { width }, Some(element)));
-        }
-        if !segments.iter().any(|bit| {
-            fixed_width(bit).is_some_and(|width| width > 0)
-                || matches!(bit, BitSegment::Unicode { .. })
-        }) {
-            return Err(self.reject(
-                "EXN-PATTERN",
-                "binary generator needs a segment that consumes input",
-                &pattern.span,
-            ));
         }
         let span = &pattern.span;
         let subject = Subject {

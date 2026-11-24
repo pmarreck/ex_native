@@ -355,9 +355,9 @@ pub(super) fn emit<'a>(
         rust.push_str("continue 'exn_for; ");
     } else if !exhaustive && matches!(failure, MatchFailure::BinaryFrame) {
         rust.push_str(if representation.bigint {
-            "break 'exn_case Integer::Small(0); "
+            "break 'exn_case Integer::Small(-1); "
         } else {
-            "break 'exn_case 0i64; "
+            "break 'exn_case -1i64; "
         });
     } else if !exhaustive && matches!(failure, MatchFailure::Unreachable) {
         rust.push_str("unreachable!(\"all native variants handled\"); ");
