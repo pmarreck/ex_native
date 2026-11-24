@@ -1,6 +1,6 @@
 # Compatibility and acceptance
 
-The matrix tracks full requirements and gates. The [M0 report](m0.md) records the linux-amd64 bootstrap results. The [M1 report](m1.md) records compiler and application evidence for the hello-world subsets of G00, G01, and G07. The [M2 integer checkpoint](m2.md) records the first G03 arithmetic evidence. Those gates have a broader version-1 corpus.
+The matrix tracks full requirements and gates. The [M0 report](m0.md) records the linux-amd64 bootstrap results. The [M1 report](m1.md) records compiler and application evidence for the hello-world subsets of G00, G01, and G07. The [M2 report](m2.md) records current G02 and G03 value and numeric evidence. Those gates have a broader version-1 corpus.
 
 ## Requirements
 
@@ -13,7 +13,7 @@ The matrix tracks full requirements and gates. The [M0 report](m0.md) records th
 | R05 | implemented | M1 prunes unreachable direct definitions and omits their dependencies. G07 covers the later fixed-point and indirect dispatch cases. |
 | R06 | planned | G04–G05 with the required language corpus and comprehension fixtures |
 | R07 | planned | G06 with actual `become`, a dispatcher, and measured stack/state bounds |
-| R08 | planned | G02 with finite unions, typed dynamic-key maps, and boundary rejection |
+| R08 | planned | Finite unions, typed dynamic-key maps, tuples, and proper list literals pass differential checks. Checked native boundary contracts remain G02 work. |
 | R09 | implemented | M1 has human and JSON source diagnostics, source mappings, and capability paths. G01 includes the broader expansion provenance cases. |
 | R10 | planned | G00–G11 through the complete `./test` and an Elixir differential oracle |
 | R11 | planned | Deployment independence under G07 and runtime qualification under G08–G10 |
@@ -26,9 +26,9 @@ The matrix tracks full requirements and gates. The [M0 report](m0.md) records th
 | G00 | planned | Locked environment, canonical build, full tests, clean-source rebuild, and version report |
 | G01 | planned | Lexical expansion, hygiene, spans, tagged exchange, and compile-failure fixtures |
 | G02 | planned | Native representations, unions, maps, checked contracts, and unresolved boundary diagnostics |
-| G03 | planned | Integer differential corpus spanning small and arbitrary-precision values |
-| G04 | planned | Oracle comparisons for clauses, guards, control, closures, operators, and exceptions |
-| G05 | planned | Exhaustive small bit widths, unaligned fields, Unicode, sigils, and regex corpus |
+| G03 | planned | Bounded and arbitrary-precision integers, scalar equality and ordering, and exact numeric map keys pass differential checks. Float arithmetic, bitwise operations, and radix conversions remain open. |
+| G04 | planned | Clause priority, nested patterns, pins, list tails, map presence and struct identity, guard failure, `with` failure values and `else`, closures, exception classes, and evaluation order. The M6 corpus also exercises `for` pattern filtering and `into:`, `uniq:`, and `reduce:`. |
+| G05 | planned | Binary and bitstring patterns and construction with widths 0–16, unaligned fields, signedness, endianness, dynamic sizes, short input and trailing bits, plus Unicode, sigils, and regex. A custom macro-defined sigil with a portable expansion already passes the M1 fixture. |
 | G06 | planned | Code inspection, bounded stack, ten million transfers, and retained-state measurements |
 | G07 | planned | Hello-world oracle bytes, dependency exclusions, runtime independence, pruning, and size |
 | G08 | planned | Ordered selective receive, timeout boundaries, lost-wakeup and ordering controls |

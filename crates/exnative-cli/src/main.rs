@@ -4,6 +4,9 @@ mod diagnostic;
 mod emit;
 #[path = "runtime/int_checked.rs"]
 mod int_checked;
+#[cfg(test)]
+#[path = "runtime/list.rs"]
+mod list;
 mod numeric;
 mod shapes;
 mod wire;

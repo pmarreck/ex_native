@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Shape {
     Union(Vec<Type>),
+    Tuple(Vec<Type>),
+    List(Option<Type>),
     Map(Option<(Type, Type)>),
 }
 
@@ -47,6 +49,14 @@ impl Shapes {
 
     pub fn map(&mut self, fields: Option<(Type, Type)>) -> Type {
         self.intern(Shape::Map(fields))
+    }
+
+    pub fn tuple(&mut self, fields: Vec<Type>) -> Type {
+        self.intern(Shape::Tuple(fields))
+    }
+
+    pub fn list(&mut self, element: Option<Type>) -> Type {
+        self.intern(Shape::List(element))
     }
 
     fn intern(&mut self, shape: Shape) -> Type {

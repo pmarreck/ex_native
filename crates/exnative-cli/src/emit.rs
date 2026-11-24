@@ -144,6 +144,14 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     {
         rust.push_str("#[derive(Clone, Copy, PartialEq, Eq, Hash)]\nstruct Float(u64);\n\n");
     }
+    if program
+        .shapes
+        .iter()
+        .any(|(_, shape)| matches!(shape, Shape::List(_)))
+    {
+        rust.push_str(include_str!("runtime/list.rs"));
+        rust.push('\n');
+    }
     emit_shapes(&mut rust, representation);
     for ty in puts_types(program) {
         if ty == Type::Integer && bigint {
@@ -297,15 +305,28 @@ fn emit_shapes(rust: &mut String, representation: Representation<'_>) {
                 .unwrap();
             }
             Shape::Union(types) => {
-                writeln!(
-                    rust,
-                    "#[derive(Clone, PartialEq, Eq, Hash)]\nenum Shape{id} {{"
-                )
-                .unwrap();
+                let traits = if types.iter().all(|ty| ty.comparison_rank().is_some()) {
+                    "Clone, PartialEq, Eq, Hash"
+                } else {
+                    "Clone"
+                };
+                writeln!(rust, "#[derive({traits})]\nenum Shape{id} {{").unwrap();
                 for (index, ty) in types.iter().enumerate() {
                     writeln!(rust, "    V{index}({}),", type_name(*ty, representation)).unwrap();
                 }
                 rust.push_str("}\n\n");
+            }
+            Shape::Tuple(fields) => {
+                write!(rust, "type Shape{id} = std::rc::Rc<(").unwrap();
+                for ty in fields {
+                    write!(rust, "{}, ", type_name(*ty, representation)).unwrap();
+                }
+                rust.push_str(")>;\n\n");
+            }
+            Shape::List(element) => {
+                let element =
+                    element.map_or(Cow::Borrowed("()"), |ty| type_name(ty, representation));
+                writeln!(rust, "type Shape{id} = List<{element}>;\n").unwrap();
             }
         }
     }
@@ -338,6 +359,48 @@ fn map_fields(ty: Type, shapes: &Shapes) -> Option<(Type, Type)> {
     match shapes.get(ty) {
         Some(Shape::Map(fields)) => *fields,
         _ => unreachable!("analysis requires a map"),
+    }
+}
+
+fn list_element(ty: Type, shapes: &Shapes) -> Option<Type> {
+    match (ty, shapes.get(ty)) {
+        (Type::BinaryList, _) => Some(Type::Binary),
+        (_, Some(Shape::List(element))) => *element,
+        _ => unreachable!("analysis requires a list"),
+    }
+}
+
+fn tuple_read(
+    tuple: Type,
+    index: Option<usize>,
+    result: Type,
+    representation: Representation<'_>,
+) -> String {
+    let shapes = representation.shapes;
+    match shapes.get(tuple).expect("analysis requires a tuple") {
+        Shape::Tuple(fields) => match index {
+            Some(index) => coerce(
+                &format!("tuple.{index}.clone()"),
+                fields[index],
+                result,
+                shapes,
+            ),
+            None if representation.bigint => format!("Integer::Small({}i64)", fields.len()),
+            None => format!("{}i64", fields.len()),
+        },
+        Shape::Union(types) => {
+            let Type::Shape(id) = tuple else {
+                unreachable!()
+            };
+            let mut read = String::from("match tuple { ");
+            for (member, ty) in types.iter().enumerate() {
+                let projection = tuple_read(*ty, index, result, representation);
+                write!(read, "Shape{id}::V{member}(tuple) => {projection}, ").unwrap();
+            }
+            read.push('}');
+            read
+        }
+        _ => unreachable!("analysis requires a tuple"),
     }
 }
 
@@ -572,16 +635,82 @@ fn expression<'a>(
                 _ => rust.push_str("; \"false\" }"),
             }
         }
-        ExprKind::MapSize(map) => {
+        ExprKind::Length(value) => {
             if representation.bigint {
                 rust.push_str("Integer::Small((");
             } else {
                 rust.push('(');
             }
-            expression(map, indices, rust, line, mappings, representation);
+            expression(value, indices, rust, line, mappings, representation);
             rust.push_str(").len() as i64");
             if representation.bigint {
                 rust.push(')');
+            }
+        }
+        ExprKind::Tuple(items) => {
+            rust.push_str("std::rc::Rc::new((");
+            for item in items {
+                expression(item, indices, rust, line, mappings, representation);
+                rust.push_str(", ");
+            }
+            rust.push_str("))");
+        }
+        ExprKind::List(items) => {
+            let shapes = representation.shapes;
+            let name = type_name(expr.ty, representation);
+            write!(rust, "{{ let list: {name} = List::from_array([").unwrap();
+            if let Some(element) = list_element(expr.ty, shapes) {
+                for item in items {
+                    write!(
+                        rust,
+                        "{{ let item: {} = ",
+                        type_name(item.ty, representation)
+                    )
+                    .unwrap();
+                    expression(item, indices, rust, line, mappings, representation);
+                    let value = coerce("item", item.ty, element, shapes);
+                    write!(rust, "; {value} }}, ").unwrap();
+                }
+            }
+            rust.push_str("]); list }");
+        }
+        ExprKind::TupleRead { tuple, index } => {
+            write!(
+                rust,
+                "{{ let tuple: {} = ",
+                type_name(tuple.ty, representation)
+            )
+            .unwrap();
+            expression(tuple, indices, rust, line, mappings, representation);
+            let read = tuple_read(tuple.ty, *index, expr.ty, representation);
+            write!(rust, "; {read} }}").unwrap();
+        }
+        ExprKind::ListFirst { list, default } => {
+            let shapes = representation.shapes;
+            rust.push_str("{ let list = ");
+            expression(list, indices, rust, line, mappings, representation);
+            let fallback_type = default.as_ref().map_or(Type::Atom, |value| value.ty);
+            write!(
+                rust,
+                "; let fallback: {} = ",
+                type_name(fallback_type, representation)
+            )
+            .unwrap();
+            if let Some(value) = default {
+                expression(value, indices, rust, line, mappings, representation);
+            } else {
+                rust.push_str("\"nil\"");
+            }
+            let fallback = coerce("fallback", fallback_type, expr.ty, shapes);
+            if let Some(element) = list_element(list.ty, shapes) {
+                let first = coerce("(*value).clone()", element, expr.ty, shapes);
+                write!(
+                    rust,
+                    "; match list.first() {{ Some(value) => {first}, None => {fallback} }} }}"
+                )
+                .unwrap();
+            } else {
+                write!(rust, "; {fallback} }}").unwrap();
             }
         }
         ExprKind::Variable(binding) => {

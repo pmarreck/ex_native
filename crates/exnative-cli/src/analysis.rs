@@ -64,6 +64,11 @@ pub enum Adapter {
     MapGetDefault,
     MapHasKey,
     MapSize,
+    ListLength,
+    ListFirst,
+    ListFirstDefault,
+    TupleSize,
+    TupleElement,
 }
 
 impl Adapter {
@@ -86,6 +91,11 @@ impl Adapter {
             ("Map", "get", 3) => Some(Self::MapGetDefault),
             ("Map", "has_key?", 2) => Some(Self::MapHasKey),
             ("erlang" | "Kernel", "map_size", 1) => Some(Self::MapSize),
+            ("erlang" | "Kernel", "length", 1) => Some(Self::ListLength),
+            ("List", "first", 1) => Some(Self::ListFirst),
+            ("List", "first", 2) => Some(Self::ListFirstDefault),
+            ("erlang" | "Kernel", "tuple_size", 1) => Some(Self::TupleSize),
+            ("Kernel", "elem", 2) => Some(Self::TupleElement),
             ("erlang" | "Kernel", name, 2) => Comparison::from_call(name).map(Self::Compare),
             _ => None,
         }
@@ -111,6 +121,11 @@ impl Adapter {
             Self::MapGetDefault => "Map.get/3",
             Self::MapHasKey => "Map.has_key?/2",
             Self::MapSize => "Kernel.map_size/1",
+            Self::ListLength => "Kernel.length/1",
+            Self::ListFirst => "List.first/1",
+            Self::ListFirstDefault => "List.first/2",
+            Self::TupleSize => "Kernel.tuple_size/1",
+            Self::TupleElement => "Kernel.elem/2",
         }
     }
 
@@ -122,6 +137,8 @@ impl Adapter {
             Self::IntegerUnary(_) | Self::IntegerBinary(_) => "integer-arithmetic",
             Self::Compare(_) => "comparison",
             Self::MapGet | Self::MapGetDefault | Self::MapHasKey | Self::MapSize => "typed-map",
+            Self::ListLength | Self::ListFirst | Self::ListFirstDefault => "typed-list",
+            Self::TupleSize | Self::TupleElement => "typed-tuple",
         }
     }
 }
@@ -167,9 +184,16 @@ impl TypedExpr {
     pub fn children(&self) -> impl Iterator<Item = &Self> {
         use std::slice::from_ref;
         let (left, right, default): (&[Self], &[Self], Option<&Self>) = match &self.kind {
-            ExprKind::Call(_, items) | ExprKind::Block(items) => (items, &[], None),
-            ExprKind::Puts(value) | ExprKind::IntegerUnary(_, value) | ExprKind::MapSize(value) => {
-                (from_ref(value.as_ref()), &[], None)
+            ExprKind::Call(_, items)
+            | ExprKind::Block(items)
+            | ExprKind::Tuple(items)
+            | ExprKind::List(items) => (items, &[], None),
+            ExprKind::Puts(value)
+            | ExprKind::IntegerUnary(_, value)
+            | ExprKind::Length(value)
+            | ExprKind::TupleRead { tuple: value, .. } => (from_ref(value.as_ref()), &[], None),
+            ExprKind::ListFirst { list, default } => {
+                (from_ref(list.as_ref()), &[], default.as_deref())
             }
             ExprKind::IntegerBinary(_, left, right)
             | ExprKind::Compare(_, left, right)
@@ -232,7 +256,17 @@ pub enum ExprKind {
         map: Box<TypedExpr>,
         key: Box<TypedExpr>,
     },
-    MapSize(Box<TypedExpr>),
+    Length(Box<TypedExpr>),
+    Tuple(Vec<TypedExpr>),
+    List(Vec<TypedExpr>),
+    TupleRead {
+        tuple: Box<TypedExpr>,
+        index: Option<usize>,
+    },
+    ListFirst {
+        list: Box<TypedExpr>,
+        default: Option<Box<TypedExpr>>,
+    },
     Variable(u32),
     Block(Vec<TypedExpr>),
     Call(FunctionId, Vec<TypedExpr>),
@@ -448,16 +482,24 @@ impl Analyzer<'_> {
             Node::Call { module, name, args } => {
                 return self.call(expr, caller, params, module.as_deref(), name, args);
             }
-            Node::List { items, tail } => {
-                let form = if tail.is_some() {
-                    "improper list"
-                } else {
-                    "list or charlist"
-                };
-                return Err(unsupported(&format!("{form} ({} elements)", items.len())));
+            Node::List { tail: Some(_), .. } => {
+                return Err(unsupported("improper list"));
+            }
+            Node::List { items, tail: None } => {
+                let items = self.collection_items(items, caller, params)?;
+                let element = (!items.is_empty())
+                    .then(|| self.shapes.union(items.iter().map(|item| item.ty)));
+                self.record_capability("typed-list", "list literal");
+                (self.shapes.list(element), ExprKind::List(items))
             }
             Node::Tuple { items } => {
-                return Err(unsupported(&format!("tuple of arity {}", items.len())));
+                let items = self.collection_items(items, caller, params)?;
+                self.record_capability("typed-tuple", "tuple literal");
+                (
+                    self.shapes
+                        .tuple(items.iter().map(|item| item.ty).collect()),
+                    ExprKind::Tuple(items),
+                )
             }
             Node::Map { entries } => {
                 let mut typed = Vec::with_capacity(entries.len());
@@ -475,11 +517,7 @@ impl Analyzer<'_> {
                     let values = self.shapes.union(typed.iter().map(|(_, value)| value.ty));
                     Some((keys, values))
                 };
-                let path = self.path("map literal");
-                self.reachability
-                    .capabilities
-                    .entry("typed-map".into())
-                    .or_insert_with(|| path.into_iter().chain(["typed-map".into()]).collect());
+                self.record_capability("typed-map", "map literal");
                 (self.shapes.map(fields), ExprKind::Map(typed))
             }
             Node::Float { bits } => {
@@ -520,6 +558,26 @@ impl Analyzer<'_> {
         })
     }
 
+    fn collection_items(
+        &mut self,
+        items: &[Expr],
+        caller: &FunctionId,
+        params: &[(u32, Type)],
+    ) -> Result<Vec<TypedExpr>, Diagnostic> {
+        items
+            .iter()
+            .map(|item| self.expression(item, caller, params))
+            .collect()
+    }
+
+    fn record_capability(&mut self, capability: &str, operation: &str) {
+        let path = self.path(operation);
+        self.reachability
+            .capabilities
+            .entry(capability.to_owned())
+            .or_insert_with(|| path.into_iter().chain([capability.to_owned()]).collect());
+    }
+
     fn call(
         &mut self,
         expr: &Expr,
@@ -551,10 +609,7 @@ impl Analyzer<'_> {
                 )
             });
         }
-        let args = args
-            .iter()
-            .map(|arg| self.expression(arg, caller, params))
-            .collect::<Result<Vec<_>, _>>()?;
+        let args = self.collection_items(args, caller, params)?;
         let (ty, kind) = match adapter {
             Some(adapter) => self.lower_adapter(adapter, args, &expr.span)?,
             None => {
@@ -583,19 +638,19 @@ impl Analyzer<'_> {
         self.reachability
             .adapters
             .entry(adapter.name().to_owned())
-            .or_insert_with(|| path.clone());
-        self.reachability
-            .capabilities
-            .entry(adapter.capability().to_owned())
-            .or_insert_with(|| {
-                path.into_iter()
-                    .chain([adapter.capability().to_owned()])
-                    .collect()
-            });
+            .or_insert(path);
+        self.record_capability(adapter.capability(), adapter.name());
         let mut args = args.into_iter();
         let kind = match adapter {
             Adapter::Puts => {
                 let argument = args.next().expect("resolved IO.puts arity");
+                if matches!(self.shapes.get(argument.ty), Some(Shape::List(_))) {
+                    return Err(self.reject(
+                        "EXN-UNSUPPORTED",
+                        "IO.puts/1 has no native charlist or chardata conversion in this milestone",
+                        &argument.span,
+                    ));
+                }
                 if !self
                     .shapes
                     .alternatives(&argument.ty)
@@ -701,7 +756,87 @@ impl Analyzer<'_> {
             Adapter::MapSize => {
                 let map = args.next().expect("resolved map_size arity");
                 self.require_map(&map)?;
-                (Type::Integer, ExprKind::MapSize(Box::new(map)))
+                (Type::Integer, ExprKind::Length(Box::new(map)))
+            }
+            Adapter::ListLength | Adapter::ListFirst | Adapter::ListFirstDefault => {
+                let list = args.next().expect("resolved list arity");
+                let element = match (list.ty, self.shapes.get(list.ty)) {
+                    (Type::BinaryList, _) => Some(Type::Binary),
+                    (_, Some(Shape::List(element))) => *element,
+                    _ => return Err(self.reject("EXN-TYPE", "expected a proper list", &list.span)),
+                };
+                if adapter == Adapter::ListLength {
+                    (Type::Integer, ExprKind::Length(Box::new(list)))
+                } else {
+                    let default = args.next().map(Box::new);
+                    let fallback = default.as_ref().map_or(Type::Atom, |value| value.ty);
+                    let ty = self.shapes.union(element.into_iter().chain([fallback]));
+                    (
+                        ty,
+                        ExprKind::ListFirst {
+                            list: Box::new(list),
+                            default,
+                        },
+                    )
+                }
+            }
+            Adapter::TupleSize | Adapter::TupleElement => {
+                let tuple = args.next().expect("resolved tuple arity");
+                let index =
+                    args.next()
+                        .map(|index| match index.kind {
+                            ExprKind::Integer(value) if value >= 0 => usize::try_from(value)
+                                .map_err(|_| {
+                                    self.reject(
+                                        "EXN-TYPE",
+                                        "tuple index exceeds the native index range",
+                                        &index.span,
+                                    )
+                                }),
+                            ExprKind::Integer(_) | ExprKind::LargeInteger(_) => Err(self.reject(
+                                "EXN-TYPE",
+                                "tuple index is outside the supported range",
+                                &index.span,
+                            )),
+                            _ => Err(self.reject(
+                                "EXN-UNSUPPORTED",
+                                "Kernel.elem/2 currently requires a literal index",
+                                &index.span,
+                            )),
+                        })
+                        .transpose()?;
+                let mut members = Vec::new();
+                for ty in self.shapes.alternatives(&tuple.ty) {
+                    let Some(Shape::Tuple(fields)) = self.shapes.get(*ty) else {
+                        return Err(self.reject(
+                            "EXN-TYPE",
+                            "expected a fixed-shape tuple",
+                            &tuple.span,
+                        ));
+                    };
+                    let member = match index {
+                        Some(index) => fields.get(index).copied().ok_or_else(|| {
+                            self.reject(
+                                "EXN-TYPE",
+                                format!(
+                                    "tuple index {index} is out of bounds for a tuple of arity {}",
+                                    fields.len()
+                                ),
+                                span,
+                            )
+                        })?,
+                        None => Type::Integer,
+                    };
+                    members.push(member);
+                }
+                let ty = self.shapes.union(members);
+                (
+                    ty,
+                    ExprKind::TupleRead {
+                        tuple: Box::new(tuple),
+                        index,
+                    },
+                )
             }
         };
         Ok(kind)

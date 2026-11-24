@@ -138,7 +138,11 @@ impl Proof<'_> {
             ExprKind::Map(_)
             | ExprKind::MapGet { .. }
             | ExprKind::MapHasKey { .. }
-            | ExprKind::MapSize(_) => {
+            | ExprKind::Length(_)
+            | ExprKind::Tuple(_)
+            | ExprKind::List(_)
+            | ExprKind::TupleRead { .. }
+            | ExprKind::ListFirst { .. } => {
                 for child in expr.children() {
                     self.expression(child, bindings)?;
                 }
