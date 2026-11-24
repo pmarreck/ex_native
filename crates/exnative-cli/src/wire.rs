@@ -231,12 +231,30 @@ pub enum RegexOption {
     Caseless,
     Dotall,
     Extended,
+    Export,
     Firstline,
     Multiline,
     NewlineAnyCrlf,
     Ucp,
     Ungreedy,
     Unicode,
+}
+
+impl RegexOption {
+    pub fn atom_name(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Caseless => "caseless",
+            Self::Dotall => "dotall",
+            Self::Extended => "extended",
+            Self::Export => "export",
+            Self::Firstline => "firstline",
+            Self::Multiline => "multiline",
+            Self::Ucp => "ucp",
+            Self::Ungreedy => "ungreedy",
+            Self::Unicode => "unicode",
+            Self::NewlineAnyCrlf => return None,
+        })
+    }
 }
 
 #[derive(Deserialize)]

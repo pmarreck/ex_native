@@ -247,6 +247,7 @@ impl Proof<'_> {
             }
             ExprKind::Map(_)
             | ExprKind::Regex { .. }
+            | ExprKind::RegexCompile { .. }
             | ExprKind::Cond(_)
             | ExprKind::ShortBoolean(_, _, _)
             | ExprKind::TryHandle { .. }

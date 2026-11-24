@@ -106,6 +106,30 @@ defmodule NativeRegexFixture do
     IO.puts(Regex.named_captures(regex, "!!") === nil)
   end
 
+  def dynamic_compile do
+    source = observe("source", List.first(System.argv(), "word"))
+    regex = Regex.compile!(source, "iu")
+    %Regex{source: saved, opts: options} = regex
+    IO.puts(saved === source)
+    IO.puts(options === [:unicode, :ucp, :caseless])
+    IO.puts(Regex.match?(regex, "WORD"))
+    IO.puts(Regex.match?(Regex.compile!(source), "WORD"))
+
+    interpolated = ~r/^#{source}$/i
+    IO.puts(Regex.match?(interpolated, "WORD"))
+    IO.puts(Regex.match?(interpolated, "XWORDX"))
+
+    IO.puts(Regex.compile!(source, "E") === Regex.compile!(source, "E"))
+    IO.puts(Regex.match?(Regex.compile!(<<0, ?x>>), <<0, ?x>>))
+    IO.puts(Regex.match?(Regex.compile!(source, []), source))
+    %Regex{opts: dotall} = Regex.compile!(".", "s")
+    IO.puts(dotall === [:dotall, {:newline, :anycrlf}])
+  end
+
+  def invalid_dynamic_compile do
+    Regex.compile!(List.first(System.argv(), "("))
+  end
+
   defp observe(name, value) do
     IO.puts(name)
     value

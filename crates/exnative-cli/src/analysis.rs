@@ -77,7 +77,10 @@ pub enum Adapter {
     StringToCharlist,
     Grapheme(GraphemeOp),
     Regex(RegexCall),
+    CompileRegex,
+    CompileRegexOptions,
     BinaryContains,
+    StringChars,
     ListToString,
     BooleanNot,
     ErlangError,
@@ -166,7 +169,10 @@ impl Adapter {
             ("Regex", "run", 3) => Some(Self::Regex(RegexCall::RunOptions)),
             ("Regex", "named_captures", 2) => Some(Self::Regex(RegexCall::Named)),
             ("Regex", "named_captures", 3) => Some(Self::Regex(RegexCall::NamedOptions)),
+            ("Regex", "compile!", 1) => Some(Self::CompileRegex),
+            ("Regex", "compile!", 2) => Some(Self::CompileRegexOptions),
             ("String", "match?", 2) => Some(Self::Regex(RegexCall::StringFirst)),
+            ("String.Chars", "to_string", 1) => Some(Self::StringChars),
             ("Kernel", "=~", 2) => Some(Self::Regex(RegexCall::Operator)),
             ("List", "to_string", 1) => Some(Self::ListToString),
             ("erlang", "andalso", 2) => Some(Self::ShortBoolean(BooleanOp::And)),
@@ -260,6 +266,9 @@ impl Adapter {
             Self::Regex(RegexCall::RunOptions) => "Regex.run/3",
             Self::Regex(RegexCall::Named) => "Regex.named_captures/2",
             Self::Regex(RegexCall::NamedOptions) => "Regex.named_captures/3",
+            Self::CompileRegex => "Regex.compile!/1",
+            Self::CompileRegexOptions => "Regex.compile!/2",
+            Self::StringChars => "String.Chars.to_string/1",
             Self::Regex(RegexCall::StringFirst) => "String.match?/2",
             Self::Regex(RegexCall::Operator) | Self::BinaryContains => "Kernel.=~/2",
             Self::ListToString => "List.to_string/1",
@@ -319,6 +328,8 @@ impl Adapter {
             Self::StringToCharlist | Self::ListToString => "utf8-chardata",
             Self::Grapheme(_) => "unicode-grapheme",
             Self::Regex(_) => "regex",
+            Self::CompileRegex | Self::CompileRegexOptions => "regex-compile",
+            Self::StringChars => "string-interpolation",
             Self::BinaryContains => "binary-search",
             Self::Argv => "argv",
             Self::Join => "binary-assembly",
@@ -380,6 +391,25 @@ impl RegexCall {
             Self::RegexFirst | Self::Run | Self::RunOptions | Self::Named | Self::NamedOptions
         )
     }
+}
+
+fn regex_modifiers(modifiers: &[u8]) -> Option<Vec<RegexOption>> {
+    let mut options = Vec::new();
+    for modifier in modifiers.iter().rev() {
+        let translated: &[RegexOption] = match modifier {
+            b's' => &[RegexOption::Dotall, RegexOption::NewlineAnyCrlf],
+            b'u' => &[RegexOption::Unicode, RegexOption::Ucp],
+            b'i' => &[RegexOption::Caseless],
+            b'x' => &[RegexOption::Extended],
+            b'f' => &[RegexOption::Firstline],
+            b'U' => &[RegexOption::Ungreedy],
+            b'm' => &[RegexOption::Multiline],
+            b'E' => &[RegexOption::Export],
+            _ => return None,
+        };
+        options.extend_from_slice(translated);
+    }
+    Some(options)
 }
 
 #[derive(Default)]
@@ -544,6 +574,11 @@ impl TypedExpr {
             | ExprKind::Compare(_, left, right)
             | ExprKind::BinaryContains(left, right)
             | ExprKind::Regex { left, right, .. }
+            | ExprKind::RegexCompile {
+                source: left,
+                terms: right,
+                ..
+            }
             | ExprKind::ShortBoolean(_, left, right)
             | ExprKind::TryAfter {
                 body: left,
@@ -722,6 +757,11 @@ pub enum ExprKind {
         source: Vec<u8>,
         options: Vec<RegexOption>,
         exported: bool,
+    },
+    RegexCompile {
+        source: Box<TypedExpr>,
+        options: Vec<RegexOption>,
+        terms: Box<TypedExpr>,
     },
     Regex {
         left: Box<TypedExpr>,
@@ -2289,6 +2329,47 @@ impl Analyzer<'_> {
                     },
                 )
             }
+            Adapter::CompileRegex | Adapter::CompileRegexOptions => {
+                let source = args.next().expect("resolved regex compile arity");
+                if source.ty != Type::Binary {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "Regex.compile! requires a binary pattern",
+                        &source.span,
+                    ));
+                }
+                let options = if let Some(value) = args.next() {
+                    let options = match &value.kind {
+                        ExprKind::Binary(modifiers) => regex_modifiers(modifiers),
+                        ExprKind::List { items, tail: None } if items.is_empty() => {
+                            Some(Vec::new())
+                        }
+                        _ => None,
+                    };
+                    options.ok_or_else(|| {
+                        self.reject(
+                            "EXN-UNSUPPORTED",
+                            "Regex.compile! requires literal supported modifiers in this milestone",
+                            &value.span,
+                        )
+                    })?
+                } else {
+                    Vec::new()
+                };
+                self.record_capability("regex", adapter.name());
+                self.compiled_regex(source, options, span)
+            }
+            Adapter::StringChars => {
+                let value = args.next().expect("resolved String.Chars arity");
+                if value.ty != Type::Binary {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "native interpolation requires a binary value",
+                        &value.span,
+                    ));
+                }
+                (value.ty, value.kind)
+            }
             Adapter::BinaryContains => (
                 Type::Atom,
                 ExprKind::BinaryContains(
@@ -2732,6 +2813,65 @@ impl Analyzer<'_> {
             }
         }
         Ok(resolved)
+    }
+
+    fn compiled_regex(
+        &mut self,
+        source: TypedExpr,
+        options: Vec<RegexOption>,
+        span: &Span,
+    ) -> (Type, ExprKind) {
+        let atom = |id: String, name: &str| TypedExpr {
+            id,
+            span: span.clone(),
+            ty: Type::Atom,
+            kind: ExprKind::Atom(name.into()),
+        };
+        let items: Vec<_> = options
+            .iter()
+            .enumerate()
+            .map(|(index, option)| {
+                let id = format!("{}.option.{index}", source.id);
+                match option.atom_name() {
+                    Some(name) => atom(id, name),
+                    None => TypedExpr {
+                        span: span.clone(),
+                        ty: self.shapes.tuple(vec![Type::Atom; 2]),
+                        kind: ExprKind::Tuple(vec![
+                            atom(format!("{id}.key"), "newline"),
+                            atom(format!("{id}.value"), "anycrlf"),
+                        ]),
+                        id,
+                    },
+                }
+            })
+            .collect();
+        let element =
+            (!items.is_empty()).then(|| self.shapes.union(items.iter().map(|item| item.ty)));
+        let terms = TypedExpr {
+            id: format!("{}.options", source.id),
+            span: span.clone(),
+            ty: self.shapes.list(element),
+            kind: ExprKind::List { items, tail: None },
+        };
+        let program = self.shapes.regex_program();
+        let ty = self.shapes.struct_type(
+            "Elixir.Regex".into(),
+            vec![
+                ("opts".into(), terms.ty),
+                ("re_pattern".into(), program),
+                ("source".into(), Type::Binary),
+            ],
+            &["re_pattern".into(), "source".into(), "opts".into()],
+        );
+        (
+            ty,
+            ExprKind::RegexCompile {
+                source: Box::new(source),
+                options,
+                terms: Box::new(terms),
+            },
+        )
     }
 
     fn require_map(&self, value: &TypedExpr) -> Result<Option<(Type, Type)>, Diagnostic> {

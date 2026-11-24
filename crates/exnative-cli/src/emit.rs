@@ -132,6 +132,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
             || program
                 .reachability
                 .capabilities
+                .contains_key("regex-compile")
+            || program
+                .reachability
+                .capabilities
                 .contains_key("rescue-runtime-error")
             || grapheme_slices
             || program
@@ -1068,6 +1072,21 @@ fn expression<'a>(
             )
             .unwrap();
         }
+        ExprKind::RegexCompile {
+            source,
+            options,
+            terms,
+        } => {
+            rust.push_str("{ let _source = ");
+            expression(source, indices, rust, line, mappings, representation);
+            let (flags, crlf) = regex_options(options);
+            let exported = options
+                .iter()
+                .any(|option| matches!(option, RegexOption::Export));
+            write!(rust, "; let _program = RegexProgram::compile_dynamic(_source.as_bytes(), {flags}, {crlf}, {exported})?; std::rc::Rc::new((").unwrap();
+            expression(terms, indices, rust, line, mappings, representation);
+            rust.push_str(", _program, _source)) }");
+        }
         ExprKind::Regex {
             left,
             right,
@@ -1943,6 +1962,7 @@ fn regex_options(options: &[RegexOption]) -> (u32, bool) {
             RegexOption::Caseless => 0x0000_0008,
             RegexOption::Dotall => 0x0000_0020,
             RegexOption::Extended => 0x0000_0080,
+            RegexOption::Export => 0,
             RegexOption::Firstline => 0x0000_0100,
             RegexOption::Multiline => 0x0000_0400,
             RegexOption::Ucp => 0x0002_0000,

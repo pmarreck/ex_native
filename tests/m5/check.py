@@ -269,6 +269,25 @@ def check_regex(source, paths, root, env):
     if paths:
         assert run(paths["regex-options-named-maps"]["executable"], root=root, env=env).stdout == named_maps.stdout
 
+    for args, matched in [((), b"true\n"), (("item",), b"false\n")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeRegexFixture.dynamic_compile()", "--", *args,
+                     root=root, env=env)
+        assert oracle.stdout == b"source\ntrue\ntrue\n" + matched + b"false\n" + matched + b"false\n" + b"true\n" * 4
+        if paths:
+            assert run(paths["regex-dynamic"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
+
+    for args, reason in [
+        ((), b"missing closing parenthesis at position 1"),
+        (("*one",), b"quantifier does not follow a repeatable item at position 1"),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", "NativeRegexFixture.invalid_dynamic_compile()", "--", *args,
+                     root=root, env=env, status=1)
+        message = b"** (Regex.CompileError) " + reason + b"\n"
+        assert oracle.stdout == b"" and message in oracle.stderr, (args, oracle.stderr)
+        if paths:
+            native = run(paths["regex-dynamic-invalid"]["executable"], *args, root=root, env=env, status=1)
+            assert native.stdout == oracle.stdout and native.stderr == message
+
     oracle = run("elixir", "-r", source, "-e", "NativeRegexFixture.bytes_only()", root=root, env=env)
     assert oracle.stdout == b"true\n"
     if paths:
@@ -295,12 +314,13 @@ def check_graphs(paths):
         assert ("regex" in report["capabilities"]) == name.startswith("regex")
         assert ("regex-captures" in report["capabilities"]) == name.startswith(("regex-captures", "regex-options"))
         assert ("regex-run-options" in report["capabilities"]) == name.startswith("regex-options")
+        assert ("regex-compile" in report["capabilities"]) == name.startswith("regex-dynamic")
         assert ("binary-part" in report["capabilities"]) == name.startswith("binary-part")
-        assert ("bit-segments" in report["capabilities"]) == (name == "regex-captures" or (name not in {"invalid-text", "grapheme-big", "calendar", "binary-search", "binary-part-errors"} and not name.startswith(("chardata", "regex"))))
+        assert ("bit-segments" in report["capabilities"]) == (name in {"regex-captures", "regex-dynamic"} or (name not in {"invalid-text", "grapheme-big", "calendar", "binary-search", "binary-part-errors"} and not name.startswith(("chardata", "regex"))))
         assert ("binary-slices" in report["capabilities"]) == (name in {"slices", "slice-large", "slice-expressions", "bit-slices", "construction", "grapheme-slices", "regex-captures", "binary-part"})
         assert ("bitstring-slices" in report["capabilities"]) == (name == "bit-slices")
         assert ("decoded-bit-segments" in report["capabilities"]) == (name == "decoded-segments")
-        assert ("bit-construction" in report["capabilities"]) == name.startswith(("construction", "encoding"))
+        assert ("bit-construction" in report["capabilities"]) == (name == "regex-dynamic" or name.startswith(("construction", "encoding")))
         assert ("encoded-bit-segments" in report["capabilities"]) == name.startswith("encoding")
         assert ("utf8-chardata" in report["capabilities"]) == name.startswith("chardata")
         assert ("variable-integer-segments" in report["capabilities"]) == (name in {"wide-integers", "construction"})

@@ -274,6 +274,8 @@
         regex-options-named = applicationWith bitFixtures "regex" "NativeRegexFixture.named_selection/0" { pcre2 = regexPcre2.out; };
         regex-options-duplicates = applicationWith bitFixtures "regex" "NativeRegexFixture.duplicate_names/0" { pcre2 = regexPcre2.out; };
         regex-options-named-maps = applicationWith bitFixtures "regex" "NativeRegexFixture.named_maps/0" { pcre2 = regexPcre2.out; };
+        regex-dynamic = applicationWith bitFixtures "regex" "NativeRegexFixture.dynamic_compile/0" { pcre2 = regexPcre2.out; };
+        regex-dynamic-invalid = applicationWith bitFixtures "regex" "NativeRegexFixture.invalid_dynamic_compile/0" { pcre2 = regexPcre2.out; };
         regex-options-invalid = applicationWith bitFixtures "regex" "NativeRegexFixture.invalid_offset/0" {
           pcre2 = regexPcre2.out;
           cargoVendor = bigintVendor;

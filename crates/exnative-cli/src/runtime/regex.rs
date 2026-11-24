@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ffi::{c_int, c_void};
 use std::ops::Range;
@@ -42,6 +43,7 @@ unsafe extern "C" {
     ) -> c_int;
     fn pcre2_get_ovector_pointer_8(data: *mut c_void) -> *const usize;
     fn pcre2_pattern_info_8(pattern: *const c_void, info: u32, output: *mut c_void) -> c_int;
+    fn pcre2_get_error_message_8(error: c_int, buffer: *mut u8, length: usize) -> c_int;
 }
 
 struct RegexCompileContext(NonNull<c_void>);
@@ -87,10 +89,9 @@ impl RegexMatch {
 
 struct RegexCode {
     pointer: NonNull<c_void>,
-    source: &'static [u8],
+    source: Option<Cow<'static, [u8]>>,
     options: u32,
     any_crlf: bool,
-    exported: bool,
 }
 
 impl Drop for RegexCode {
@@ -109,6 +110,29 @@ impl RegexProgram {
         options: u32,
         any_crlf: bool,
         exported: bool,
+    ) -> Result<Self, RuntimeError> {
+        Self::compile_pattern(source, options, any_crlf, exported, || {
+            Cow::Borrowed(source)
+        })
+    }
+
+    pub(super) fn compile_dynamic(
+        source: &[u8],
+        options: u32,
+        any_crlf: bool,
+        exported: bool,
+    ) -> Result<Self, RuntimeError> {
+        Self::compile_pattern(source, options, any_crlf, exported, || {
+            Cow::Owned(source.to_vec())
+        })
+    }
+
+    fn compile_pattern(
+        source: &[u8],
+        options: u32,
+        any_crlf: bool,
+        exported: bool,
+        save_source: impl FnOnce() -> Cow<'static, [u8]>,
     ) -> Result<Self, RuntimeError> {
         let mut context = None;
         if any_crlf {
@@ -140,13 +164,12 @@ impl RegexProgram {
                     .map_or(null_mut(), |context| context.0.as_ptr()),
             )
         };
-        let pointer = NonNull::new(pointer).ok_or(RuntimeError::RegexCompile(error, offset))?;
+        let pointer = NonNull::new(pointer).ok_or_else(|| pattern_error(error, offset))?;
         Ok(Self(Rc::new(RegexCode {
             pointer,
-            source,
+            source: exported.then(save_source),
             options,
             any_crlf,
-            exported,
         })))
     }
 
@@ -197,8 +220,7 @@ impl RegexProgram {
 
     pub(super) fn same_pattern(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
-            || (self.0.exported
-                && other.0.exported
+            || (self.0.source.is_some()
                 && self.0.options == other.0.options
                 && self.0.any_crlf == other.0.any_crlf
                 && self.0.source == other.0.source)
@@ -287,5 +309,19 @@ impl RegexProgram {
             }
         }
         Ok(names)
+    }
+}
+
+fn pattern_error(error: c_int, offset: usize) -> RuntimeError {
+    let mut bytes = [0u8; 256];
+    // The library writes the error message into this live byte buffer.
+    let length = unsafe { pcre2_get_error_message_8(error, bytes.as_mut_ptr(), bytes.len()) };
+    let reason = usize::try_from(length)
+        .ok()
+        .and_then(|length| bytes.get(..length))
+        .and_then(|message| std::str::from_utf8(message).ok());
+    match reason {
+        Some(text) => RuntimeError::RegexPattern(text.to_owned(), offset),
+        None => RuntimeError::RegexCompile(error, offset),
     }
 }
