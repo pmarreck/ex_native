@@ -21,6 +21,7 @@ def check_maps(source, paths, scratch, env):
         expected = (
             prefix + f"{key}\nvalue\ndefault\n{value}\n{present_nil}\ntrue\ntrue\n42\nfalse\n{size}\n".encode() + suffix
             + selected + b"false\nno match\n" + selected + b"true\n"
+            + b"map evaluated\npresent\npresent nil\ntrue\ntrue\nready\nmap evaluated\ntrue\n"
         )
         oracle = run("elixir", "-r", source, "-e", "TypedMaps.main()", "--", key, cwd=scratch, env=env)
         assert oracle == expected, (key, oracle)

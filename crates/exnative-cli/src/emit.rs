@@ -1686,6 +1686,48 @@ fn expression<'a>(
                 _ => write!(rust, "; {fallback} }}").unwrap(),
             }
         }
+        ExprKind::MapFetch {
+            map,
+            key,
+            hit,
+            key_first,
+        } => {
+            let operands = if *key_first {
+                [("_key", key), ("_map", map)]
+            } else {
+                [("_map", map), ("_key", key)]
+            };
+            rust.push_str("{ ");
+            for (name, value) in operands {
+                write!(
+                    rust,
+                    "let {name}: {} = ",
+                    type_name(value.ty, representation)
+                )
+                .unwrap();
+                expression(value, indices, rust, line, mappings, representation);
+                rust.push_str("; ");
+            }
+            let shapes = representation.shapes;
+            if let Some(hit) = hit {
+                let (domain, _) = map_fields(map.ty, shapes).expect("lookup can find a map entry");
+                let search = map_lookup("_map", "&_key", key.ty, domain, representation);
+                let found = coerce(
+                    "std::rc::Rc::new((\"ok\", (*_value).clone()))",
+                    *hit,
+                    expr.ty,
+                    shapes,
+                );
+                let missing = coerce("\"error\"", Type::Atom, expr.ty, shapes);
+                write!(
+                    rust,
+                    "match ({search}) {{ Some(_value) => {found}, None => {missing} }} }}"
+                )
+                .unwrap();
+            } else {
+                rust.push_str("\"error\" }");
+            }
+        }
         ExprKind::MapHasKey { map, key } => {
             let shapes = representation.shapes;
             rust.push_str("{ let _map = ");

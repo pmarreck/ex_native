@@ -6,6 +6,25 @@ defmodule TypedMaps do
     IO.puts(Map.has_key?(%{}, :missing))
     IO.puts(Map.get(%{marker("duplicate") => 1, marker("duplicate") => 2}, "duplicate"))
     tuple_keys(List.first(System.argv(), "fresh key"))
+    fetch_values()
+  end
+
+  defp fetch_values do
+    table = %{"present" => nil, "ready" => "value"}
+
+    with {:ok, found} <- Map.fetch(observed_map(table), marker("present")),
+         true <- found === nil do
+      IO.puts("present nil")
+    end
+
+    IO.puts(Map.fetch(table, "absent") === :error)
+    IO.puts(Map.fetch(%{}, 1) === :error)
+    IO.puts(:maps.find(marker("ready"), observed_map(table)) === {:ok, "value"})
+  end
+
+  defp observed_map(map) do
+    IO.puts("map evaluated")
+    map
   end
 
   defp tuple_keys(word) do

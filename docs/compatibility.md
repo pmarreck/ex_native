@@ -54,6 +54,8 @@ The differential tests compare the Elixir exception message for an unmatched `wi
 
 Typed maps accept fixed-layout tuple keys with scalar leaves. A native map can hold several such key layouts at once. The tests exercise nested keys containing `1` and `1.0`, a pinned key chosen at runtime, a pin inside a tuple key pattern, and reconstruction through `for into: %{}`. Tuple fields with union layouts and other composite key forms remain open.
 
+`Map.fetch/2` and `:maps.find/2` preserve the distinction between `{:ok, nil}` and `:error`. The tests match the successful result in `with` and verify the argument evaluation order for each API.
+
 A pattern alias keeps the layouts that can satisfy its structural pattern. Tests select between two struct types by their module tags and by required field names, then read a field from the alias in each clause.
 
 The pinned-prefix fixture adapts cases from Elixir's binary tests. An inferred-size pinned substring and a pinned `<>` pattern both match a prefix supplied at runtime, including the empty prefix and views that start one bit into their backing storage. Pinned non-byte-aligned bitstrings match their exact bit width and leave the tail intact. Tests exercise an empty tail, a differing prefix of the same length, and a prefix longer than the subject. [Elixir binary tests](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/test/elixir/kernel/binary_test.exs#L262-L294)

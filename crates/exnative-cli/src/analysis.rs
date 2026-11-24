@@ -101,6 +101,7 @@ pub enum Adapter {
     ShortBoolean(BooleanOp),
     MapGet,
     MapGetDefault,
+    MapFetch { key_first: bool },
     MapHasKey,
     MapSize,
     ListLength,
@@ -232,6 +233,8 @@ impl Adapter {
             }
             ("Map", "get", 2) => Some(Self::MapGet),
             ("Map", "get", 3) => Some(Self::MapGetDefault),
+            ("Map", "fetch", 2) => Some(Self::MapFetch { key_first: false }),
+            ("maps", "find", 2) => Some(Self::MapFetch { key_first: true }),
             ("Map", "has_key?", 2) => Some(Self::MapHasKey),
             ("erlang" | "Kernel", "map_size", 1) => Some(Self::MapSize),
             ("erlang" | "Kernel", "length", 1) => Some(Self::ListLength),
@@ -337,6 +340,8 @@ impl Adapter {
             Self::ShortBoolean(BooleanOp::Or) => "erlang.orelse/2",
             Self::MapGet => "Map.get/2",
             Self::MapGetDefault => "Map.get/3",
+            Self::MapFetch { key_first: false } => "Map.fetch/2",
+            Self::MapFetch { key_first: true } => "maps.find/2",
             Self::MapHasKey => "Map.has_key?/2",
             Self::MapSize => "Kernel.map_size/1",
             Self::ListLength => "Kernel.length/1",
@@ -375,7 +380,11 @@ impl Adapter {
             Self::ShortBoolean(_) | Self::BooleanNot | Self::ErlangError => "boolean-short-circuit",
             Self::Transfer(TransferKind::Throw) => "throw",
             Self::Transfer(TransferKind::Exit) => "exit",
-            Self::MapGet | Self::MapGetDefault | Self::MapHasKey | Self::MapSize => "typed-map",
+            Self::MapGet
+            | Self::MapGetDefault
+            | Self::MapFetch { .. }
+            | Self::MapHasKey
+            | Self::MapSize => "typed-map",
             Self::ListLength | Self::ListFirst | Self::ListFirstDefault => "typed-list",
             Self::TupleSize | Self::TupleElement => "typed-tuple",
             Self::BitSize | Self::ByteSize => "bit-segments",
@@ -629,6 +638,15 @@ impl TypedExpr {
             }
             ExprKind::ListFirst { list, default } => {
                 (from_ref(list.as_ref()), &[], default.as_deref())
+            }
+            ExprKind::MapFetch {
+                map,
+                key,
+                key_first,
+                ..
+            } => {
+                let (first, second) = if *key_first { (key, map) } else { (map, key) };
+                (from_ref(first.as_ref()), from_ref(second.as_ref()), None)
             }
             ExprKind::IntegerRadix { value, radix, .. } => {
                 (from_ref(value.as_ref()), &[], radix.as_deref())
@@ -946,6 +964,12 @@ pub enum ExprKind {
         map: Box<TypedExpr>,
         key: Box<TypedExpr>,
         default: Option<Box<TypedExpr>>,
+    },
+    MapFetch {
+        map: Box<TypedExpr>,
+        key: Box<TypedExpr>,
+        hit: Option<Type>,
+        key_first: bool,
     },
     MapHasKey {
         map: Box<TypedExpr>,
@@ -2725,6 +2749,30 @@ impl Analyzer<'_> {
                         },
                     )
                 }
+            }
+            Adapter::MapFetch { key_first } => {
+                let first = args.next().expect("resolved map fetch arity");
+                let second = args.next().expect("resolved map fetch arity");
+                let (map, key) = if key_first {
+                    (second, first)
+                } else {
+                    (first, second)
+                };
+                let entries = self.require_map(&map)?;
+                self.require_map_key(key.ty, "map lookup keys", &key.span)?;
+                let hit = entries
+                    .filter(|(domain, _)| self.shapes.overlaps(*domain, key.ty))
+                    .map(|(_, value)| self.shapes.tuple(vec![Type::Atom, value]));
+                let ty = self.shapes.union(hit.into_iter().chain([Type::Atom]));
+                (
+                    ty,
+                    ExprKind::MapFetch {
+                        map: Box::new(map),
+                        key: Box::new(key),
+                        hit,
+                        key_first,
+                    },
+                )
             }
             Adapter::MapSize => {
                 let map = args.next().expect("resolved map_size arity");
