@@ -6,6 +6,7 @@ use crate::diagnostic::{Diagnostic, Span};
 use crate::int_checked::{BinaryOp, Unary};
 use crate::numeric;
 use crate::shapes::{Shape, Shapes};
+use crate::type_predicate::TypePredicate;
 use crate::wire::{Expr, Function, Implementation, Node};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -72,6 +73,7 @@ pub enum Adapter {
     FormatInteger,
     FormatIntegerRadix,
     Compare(Comparison),
+    TypePredicate(TypePredicate),
     MapGet,
     MapGetDefault,
     MapHasKey,
@@ -162,6 +164,9 @@ impl Adapter {
             ("Kernel", "elem", 2) => Some(Self::TupleElement),
             ("erlang" | "Kernel", "bit_size", 1) => Some(Self::BitSize),
             ("erlang" | "Kernel", "byte_size", 1) => Some(Self::ByteSize),
+            ("erlang" | "Kernel", name, 1) => {
+                TypePredicate::from_call(name).map(Self::TypePredicate)
+            }
             ("erlang" | "Kernel", name, 2) => Comparison::from_call(name).map(Self::Compare),
             _ => None,
         }
@@ -213,6 +218,7 @@ impl Adapter {
             Self::FloatBinary(FloatOp::Multiply) => "Kernel.*/2",
             Self::FloatBinary(FloatOp::Divide) => "Kernel.//2",
             Self::Compare(operation) => operation.name(),
+            Self::TypePredicate(predicate) => predicate.name(),
             Self::MapGet => "Map.get/2",
             Self::MapGetDefault => "Map.get/3",
             Self::MapHasKey => "Map.has_key?/2",
@@ -237,6 +243,7 @@ impl Adapter {
             Self::ParseInteger | Self::ParseIntegerRadix => "integer-parsing",
             Self::FormatInteger | Self::FormatIntegerRadix => "integer-formatting",
             Self::Compare(_) => "comparison",
+            Self::TypePredicate(_) => "type-predicates",
             Self::MapGet | Self::MapGetDefault | Self::MapHasKey | Self::MapSize => "typed-map",
             Self::ListLength | Self::ListFirst | Self::ListFirstDefault => "typed-list",
             Self::TupleSize | Self::TupleElement => "typed-tuple",
@@ -296,6 +303,7 @@ impl TypedExpr {
             ExprKind::Puts(value)
             | ExprKind::IntegerUnary(_, value)
             | ExprKind::FloatUnary(_, value)
+            | ExprKind::TypePredicate(_, value)
             | ExprKind::Length(value)
             | ExprKind::BitLengthCheck { value, .. }
             | ExprKind::BitLiteralCheck { value, .. }
@@ -397,6 +405,7 @@ pub enum ExprKind {
         radix: Option<Box<TypedExpr>>,
     },
     Compare(Comparison, Box<TypedExpr>, Box<TypedExpr>),
+    TypePredicate(TypePredicate, Box<TypedExpr>),
     Map(Vec<(TypedExpr, TypedExpr)>),
     MapGet {
         map: Box<TypedExpr>,
@@ -1091,6 +1100,13 @@ impl Analyzer<'_> {
                 (
                     Type::Atom,
                     ExprKind::Compare(operation, Box::new(left), Box::new(right)),
+                )
+            }
+            Adapter::TypePredicate(predicate) => {
+                let value = args.next().expect("resolved type predicate arity");
+                (
+                    Type::Atom,
+                    ExprKind::TypePredicate(predicate, Box::new(value)),
                 )
             }
             Adapter::MapGet | Adapter::MapGetDefault | Adapter::MapHasKey => {

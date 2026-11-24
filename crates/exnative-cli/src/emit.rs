@@ -8,6 +8,7 @@ use crate::analysis::{
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
 use crate::shapes::{Shape, Shapes};
+use crate::type_predicate::TypePredicate;
 use equality::{Equality, map_lookup, needs_structural};
 use serde::Serialize;
 use std::borrow::Cow;
@@ -514,6 +515,22 @@ fn puts_function(ty: Type) -> &'static str {
     }
 }
 
+fn type_test(predicate: TypePredicate, ty: Type, shapes: &Shapes) -> String {
+    if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, shapes.get(ty)) {
+        let mut test = String::from("match _type_value { ");
+        for (index, ty) in members.iter().enumerate() {
+            let arm = type_test(predicate, *ty, shapes);
+            write!(test, "Shape{id}::V{index}(_type_value) => {arm}, ").unwrap();
+        }
+        test.push('}');
+        return test;
+    }
+    predicate.result_for(ty, shapes).map_or_else(
+        || "matches!(_type_value, \"true\" | \"false\")".into(),
+        |result| result.to_string(),
+    )
+}
+
 fn has_mixed_numeric_comparison(program: &Program) -> bool {
     let mut found = false;
     for function in program.functions.values() {
@@ -810,6 +827,17 @@ fn expression<'a>(
                 rust.push_str("; let _left = &_left; let _right = &_right");
                 scalar_test(*operation, left.ty, right.ty, representation)
             };
+            write!(rust, "; if {test} {{ \"true\" }} else {{ \"false\" }} }}").unwrap();
+        }
+        ExprKind::TypePredicate(predicate, value) => {
+            write!(
+                rust,
+                "{{ let _type_value: {} = ",
+                type_name(value.ty, representation)
+            )
+            .unwrap();
+            expression(value, indices, rust, line, mappings, representation);
+            let test = type_test(*predicate, value.ty, representation.shapes);
             write!(rust, "; if {test} {{ \"true\" }} else {{ \"false\" }} }}").unwrap();
         }
         ExprKind::Map(entries) => {

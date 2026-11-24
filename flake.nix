@@ -174,6 +174,7 @@
         case = applicationFor patternFixtures "case" "NativeCase.main/0" null;
         functions = applicationFor patternFixtures "functions" "NativeFunctionClauses.main/0" null;
         function-missing = applicationFor patternFixtures "functions" "NativeFunctionClauses.missing/0" null;
+        guards = applicationFor patternFixtures "guards" "NativeTypeGuards.main/0" null;
         lists = applicationFor patternFixtures "lists" "NativeListPatterns.main/0" null;
         maps = applicationFor patternFixtures "maps" "NativeMapPatterns.main/0" null;
         missing = applicationFor patternFixtures "case" "NativeCase.missing/0" null;

@@ -12,6 +12,7 @@ mod int_digits;
 mod list;
 mod numeric;
 mod shapes;
+mod type_predicate;
 mod wire;
 
 use analysis::FunctionId;

@@ -2,6 +2,7 @@ use super::{Analyzer, ExprKind, FunctionId, Type, TypedExpr, decode_hex};
 use crate::compare::Comparison;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
+use crate::type_predicate::TypePredicate;
 use crate::wire::{BitSegment, Clause, Expr, Node, Pattern, PatternNode};
 use std::collections::BTreeMap;
 
@@ -156,6 +157,9 @@ impl Analyzer<'_> {
                 if !self.pattern(pattern, subject, &mut plan, caller, outer)? {
                     continue 'clauses;
                 }
+            }
+            if !self.refine_guard(&clause.guards, &mut plan)? {
+                continue;
             }
             let scope = plan.scope(outer);
             let guards = self.collection_items(&clause.guards, caller, &scope)?;
@@ -329,6 +333,55 @@ impl Analyzer<'_> {
             ty,
             steps: vec![MatchStep::Variant(id)],
         }))
+    }
+
+    fn refine_guard(&self, guards: &[Expr], plan: &mut PatternPlan) -> Result<bool, Diagnostic> {
+        let [guard] = guards else {
+            return Ok(true);
+        };
+        let Node::Call {
+            module: Some(module),
+            name,
+            args,
+        } = &guard.node
+        else {
+            return Ok(true);
+        };
+        if !matches!(module.as_str(), "erlang" | "Kernel") {
+            return Ok(true);
+        }
+        let Some(predicate) = TypePredicate::from_call(name) else {
+            return Ok(true);
+        };
+        let [
+            Expr {
+                node: Node::Variable { version },
+                ..
+            },
+        ] = args.as_slice()
+        else {
+            return Ok(true);
+        };
+        let Some((subject, span)) = plan.bindings.get(version).cloned() else {
+            return Ok(true);
+        };
+        let compatible = |ty| predicate.result_for(ty, &self.shapes) != Some(false);
+        let count = self
+            .shapes
+            .alternatives(&subject.ty)
+            .iter()
+            .copied()
+            .filter(|ty| compatible(*ty))
+            .count();
+        if count == 0 {
+            return Ok(false);
+        }
+        if count == 1
+            && let Some(narrowed) = self.narrow_subject(&subject, plan, &guard.span, compatible)?
+        {
+            plan.bindings.insert(*version, (narrowed, span));
+        }
+        Ok(true)
     }
 
     fn pin(

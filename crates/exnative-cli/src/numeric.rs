@@ -211,6 +211,7 @@ impl Proof<'_> {
             | ExprKind::BitLengthCheck { .. }
             | ExprKind::BitLiteralCheck { .. }
             | ExprKind::FloatUnary(_, _)
+            | ExprKind::TypePredicate(_, _)
             | ExprKind::FloatBinary(_, _, _)
             | ExprKind::IntegerRadix {
                 operation: RadixOp::Format,

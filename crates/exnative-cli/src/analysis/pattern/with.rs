@@ -65,7 +65,9 @@ impl Analyzer<'_> {
         let mut plan = PatternPlan::default();
         let mut clauses = Vec::new();
         let mut exhaustive = false;
-        if self.pattern(pattern, &subject, &mut plan, context.caller, scope)? {
+        if self.pattern(pattern, &subject, &mut plan, context.caller, scope)?
+            && self.refine_guard(guards, &mut plan)?
+        {
             let scope = plan.scope(scope);
             let guards = self.collection_items(guards, context.caller, &scope)?;
             exhaustive = plan.checks.is_empty() && guards.is_empty();

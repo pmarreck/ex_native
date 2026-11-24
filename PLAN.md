@@ -5,7 +5,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## M3
 
-- [ ] Extend ordered matching across finite shapes, guard refinements, and source errors.
+- [ ] Extend structural matching and guard narrowing across multiple compatible shapes and complete source errors.
 - [ ] Extend M3 control flow to conditionals, binding expressions, pipelines, and closures.
 
 ## M4
