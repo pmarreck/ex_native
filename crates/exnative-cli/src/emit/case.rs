@@ -133,6 +133,47 @@ pub(super) fn emit<'a>(
                         let value = match_subject(value, line, mappings, representation);
                         write!(rust, "let Some((_list_items{id}, _list_tail{id})) = ({value}).match_prefix::<{len}>({exact})").unwrap();
                     }
+                    MatchCheck::ListFields {
+                        value,
+                        members,
+                        element,
+                        tail,
+                        id,
+                        len,
+                        exact,
+                    } => {
+                        let Type::Shape(shape) = value.ty else {
+                            unreachable!("list projection requires a union");
+                        };
+                        let value = match_subject(value, line, mappings, representation);
+                        write!(
+                            rust,
+                            "let Some((_list_fields{id}, _list_tail{id})) = {{ match &({value}) {{ "
+                        )
+                        .unwrap();
+                        for (member, list_type, source) in members {
+                            let rest = coerce("_rest", *list_type, *tail, representation.shapes);
+                            let fields = match element {
+                                Some(target) => {
+                                    let source = source.expect("nonempty prefix has elements");
+                                    let owned = if needs_clone(source, representation) {
+                                        "_items[index].clone()"
+                                    } else {
+                                        "*_items[index]"
+                                    };
+                                    let item =
+                                        coerce(owned, source, *target, representation.shapes);
+                                    let target = type_name(*target, representation);
+                                    format!(
+                                        "std::array::from_fn::<{target}, {len}, _>(|index| {item})"
+                                    )
+                                }
+                                None => "[] as [(); 0]".to_owned(),
+                            };
+                            write!(rust, "Shape{shape}::V{member}(list) => list.match_prefix::<{len}>({exact}).map(|(_items, _rest)| ({fields}, {rest})), ").unwrap();
+                        }
+                        rust.push_str("_ => None, } }");
+                    }
                     MatchCheck::MapField {
                         value,
                         key,

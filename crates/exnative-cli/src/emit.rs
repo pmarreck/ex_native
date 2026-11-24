@@ -526,6 +526,17 @@ fn emit_shapes(rust: &mut String, representation: Representation<'_>) {
                     }
                     rust.push_str("} } }\n\n");
                 }
+                if representation.shapes.is_list_domain(Type::Shape(id)) {
+                    writeln!(
+                        rust,
+                        "impl Shape{id} {{ fn len(&self) -> usize {{ match self {{"
+                    )
+                    .unwrap();
+                    for index in 0..types.len() {
+                        writeln!(rust, "    Self::V{index}(value) => value.len(),").unwrap();
+                    }
+                    rust.push_str("} } }\n\n");
+                }
                 if representation.chardata && representation.shapes.is_chardata(Type::Shape(id)) {
                     writeln!(rust, "impl AppendUtf8 for Shape{id} {{ fn append_utf8(&self, bytes: &mut Vec<u8>) -> Result<(), String> {{ match self {{").unwrap();
                     for index in 0..types.len() {
@@ -1512,6 +1523,9 @@ fn match_value(subject: usize, steps: &[MatchStep], representation: Representati
             MatchStep::TupleFields(id) => value = format!("_tuple{id}"),
             MatchStep::ListItem { prefix, index } => {
                 value = format!("(*_list_items{prefix}[{index}])")
+            }
+            MatchStep::ListField { prefix, index } => {
+                value = format!("_list_fields{prefix}[{index}]")
             }
             MatchStep::ListTail { prefix } => value = format!("_list_tail{prefix}"),
             MatchStep::MapValue(id) => value = format!("(*_map_value{id})"),

@@ -25,10 +25,10 @@ defmodule NativeCase do
     end
   end
 
-  def ambiguous_list do
-    subject = if List.first(System.argv(), :empty) === :empty, do: [1], else: ["tag"]
+  def ambiguous_map do
+    subject = if List.first(System.argv(), :empty) === :empty, do: %{value: 1}, else: %{value: "tag"}
     case subject do
-      [value] -> IO.puts(value)
+      %{value: value} -> IO.puts(value)
     end
   end
 

@@ -38,6 +38,15 @@ pub enum MatchCheck {
         len: usize,
         exact: bool,
     },
+    ListFields {
+        value: TypedExpr,
+        members: Vec<(usize, Type, Option<Type>)>,
+        element: Option<Type>,
+        tail: Type,
+        id: usize,
+        len: usize,
+        exact: bool,
+    },
     MapField {
         value: TypedExpr,
         key: TypedExpr,
@@ -62,6 +71,7 @@ impl MatchCheck {
         let (value, key) = match self {
             Self::Predicate(value)
             | Self::ListPrefix { value, .. }
+            | Self::ListFields { value, .. }
             | Self::TupleFields { value, .. }
             | Self::BitDecode { value, .. }
             | Self::Variant { value, .. } => (value, None),
@@ -134,6 +144,10 @@ pub enum MatchStep {
     Field(usize),
     TupleFields(usize),
     ListItem {
+        prefix: usize,
+        index: usize,
+    },
+    ListField {
         prefix: usize,
         index: usize,
     },
@@ -656,37 +670,63 @@ impl Analyzer<'_> {
         caller: &FunctionId,
         outer: &[(u32, Type)],
     ) -> Result<bool, Diagnostic> {
-        let Some(element) = self.shapes.list_element(subject.ty) else {
-            if self
-                .shapes
-                .alternatives(&subject.ty)
-                .iter()
-                .any(|ty| self.shapes.list_element(*ty).is_some())
-            {
-                return Err(self.reject(
-                    "EXN-PATTERN",
-                    "list patterns currently require one list type",
-                    span,
-                ));
-            }
-            return Ok(false);
-        };
-        if element.is_none() && !items.is_empty() {
-            return Ok(false);
-        }
+        let members: Vec<_> = self
+            .shapes
+            .alternatives(&subject.ty)
+            .iter()
+            .copied()
+            .enumerate()
+            .filter_map(|(index, ty)| {
+                let element = self.shapes.list_element(ty)?;
+                (items.is_empty() || element.is_some()).then_some((index, ty, element))
+            })
+            .collect();
+        let project_fields = members.len() > 1;
         let prefix = plan.slot();
-        plan.checks.push(MatchCheck::ListPrefix {
-            value: subject.expression("list-pattern-prefix", span),
-            id: prefix,
-            len: items.len(),
-            exact: tail.is_none(),
-        });
+        let (element, tail_type) = match members.as_slice() {
+            [] => return Ok(false),
+            [(_, ty, element)] => {
+                let narrowed = self
+                    .narrow_subject(subject, plan, span, |candidate| candidate == *ty)?
+                    .expect("one matching list representation");
+                plan.checks.push(MatchCheck::ListPrefix {
+                    value: narrowed.expression("list-pattern-prefix", span),
+                    id: prefix,
+                    len: items.len(),
+                    exact: tail.is_none(),
+                });
+                (*element, *ty)
+            }
+            _ => {
+                let element = (!items.is_empty()).then(|| {
+                    self.shapes
+                        .union(members.iter().filter_map(|(_, _, ty)| *ty))
+                });
+                let tail_type = self.shapes.union(members.iter().map(|(_, ty, _)| *ty));
+                plan.checks.push(MatchCheck::ListFields {
+                    value: subject.expression("list-pattern-prefix", span),
+                    members,
+                    element,
+                    tail: tail_type,
+                    id: prefix,
+                    len: items.len(),
+                    exact: tail.is_none(),
+                });
+                self.record_capability("list-pattern-union", "list prefix projection");
+                (element, tail_type)
+            }
+        };
         if let Some(ty) = element {
             for (index, item) in items.iter().enumerate() {
+                let step = if project_fields {
+                    MatchStep::ListField { prefix, index }
+                } else {
+                    MatchStep::ListItem { prefix, index }
+                };
                 let field = Subject {
                     index: subject.index,
                     ty,
-                    steps: vec![MatchStep::ListItem { prefix, index }],
+                    steps: vec![step],
                 };
                 if !self.pattern(item, &field, plan, caller, outer)? {
                     return Ok(false);
@@ -696,7 +736,7 @@ impl Analyzer<'_> {
         if let Some(tail) = tail {
             let rest = Subject {
                 index: subject.index,
-                ty: subject.ty,
+                ty: tail_type,
                 steps: vec![MatchStep::ListTail { prefix }],
             };
             return self.pattern(tail, &rest, plan, caller, outer);

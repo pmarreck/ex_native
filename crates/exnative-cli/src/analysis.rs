@@ -1574,13 +1574,15 @@ impl Analyzer<'_> {
             }
             Adapter::ListLength | Adapter::ListFirst | Adapter::ListFirstDefault => {
                 let list = args.next().expect("resolved list arity");
-                let element = self
-                    .shapes
-                    .list_element(list.ty)
-                    .ok_or_else(|| self.reject("EXN-TYPE", "expected a proper list", &list.span))?;
                 if adapter == Adapter::ListLength {
+                    if !self.shapes.is_list_domain(list.ty) {
+                        return Err(self.reject("EXN-TYPE", "expected a proper list", &list.span));
+                    }
                     (Type::Integer, ExprKind::Length(Box::new(list)))
                 } else {
+                    let element = self.shapes.list_element(list.ty).ok_or_else(|| {
+                        self.reject("EXN-TYPE", "expected a proper list", &list.span)
+                    })?;
                     let default = args.next().map(Box::new);
                     let fallback = default.as_ref().map_or(Type::Atom, |value| value.ty);
                     let ty = self.shapes.union(element.into_iter().chain([fallback]));

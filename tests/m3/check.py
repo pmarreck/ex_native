@@ -46,12 +46,12 @@ def check(source, paths, root, env):
         assert "ordered-case" in report["capabilities"]
 
     result = run(
-        "exn", "check", source, "--native", "--entry", "NativeCase.ambiguous_list/0",
+        "exn", "check", source, "--native", "--entry", "NativeCase.ambiguous_map/0",
         "--diagnostics", "json", root=root, env=env, status=1,
     )
     diagnostic = json.loads(result.stderr.splitlines()[-1])
     assert diagnostic["code"] == "EXN-PATTERN", diagnostic
-    assert "require one list type" in diagnostic["message"], diagnostic
+    assert "require one map or struct shape" in diagnostic["message"], diagnostic
     assert diagnostic["span"]["file"] == str(source), diagnostic
 
 
@@ -235,6 +235,26 @@ def check_tuple_unions(source, paths, root, env):
         assert "tuple-pattern-union" in report["capabilities"] and report["dependencies"] == []
 
 
+def check_list_unions(source, paths, root, env):
+    for args, expected in [
+        ((), b"3\n1\n4\n"),
+        (("bytes",), b"tag\n1\nrest\n"),
+        (("argv", "x", "y"), b"argv\n2\nlong remainder\n"),
+        (("argv",), b"argv\n0\nempty remainder\n"),
+        (("empty",), b"empty\n"),
+        (("atom",), b"not a list\n"),
+        (("repeat",), b"repeated pair\n"),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", "NativeListUnions.main()", "--", *args, root=root, env=env)
+        assert oracle.stdout == expected, (args, oracle.stdout)
+        if paths:
+            assert run(paths["list-unions"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
+    if paths:
+        evidence = Path(paths["list-unions"]["evidence"])
+        report = json.loads((evidence / "reachability.json").read_text())
+        assert "list-pattern-union" in report["capabilities"] and report["dependencies"] == []
+
+
 if __name__ == "__main__":
     fixtures = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -252,4 +272,5 @@ if __name__ == "__main__":
         check_aliases(fixtures / "aliases.ex", paths, root, env)
         check_strict_booleans(fixtures / "strict-booleans.ex", paths, root, env)
         check_tuple_unions(fixtures / "tuple-unions.ex", paths, root, env)
+        check_list_unions(fixtures / "list-unions.ex", paths, root, env)
     print("Ordered matches, with, guards, booleans, and bindings passed")
