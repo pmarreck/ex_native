@@ -69,6 +69,10 @@ def check_into(source, paths, root, env):
     assert oracle == expected, oracle
     if paths:
         assert run(paths["into"]["executable"], root=root, env=env) == oracle
+    bits = run("elixir", "-r", source, "-e", "NativeCollectionOptions.bits()", root=root, env=env)
+    assert bits == b"true\ntrue\ntrue\n6\ntrue\ntrue\n", bits
+    if paths:
+        assert run(paths["into-bits"]["executable"], root=root, env=env) == bits
 
 
 def check_filter_bindings(source, paths, root, env):
@@ -93,6 +97,8 @@ def check_graphs(paths):
                 assert {"for-list", "for-uniq"} <= report["capabilities"].keys()
             elif name == "into":
                 assert {"for-list", "for-uniq", "for-into", "for-binary-collection"} <= report["capabilities"].keys()
+            elif name == "into-bits":
+                assert {"for-uniq", "for-into", "bit-writer"} <= report["capabilities"].keys()
             elif name in {"filter-bindings", "filter-mismatch"}:
                 assert {"for-list", "pattern-assignment"} <= report["capabilities"].keys()
             elif name == "dynamic-generators":

@@ -80,10 +80,12 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .adapters
         .contains_key(Adapter::Join.name());
     let bigint = program.uses_bigint();
-    let bit_runtime = program
-        .reachability
-        .capabilities
-        .contains_key("bit-segments");
+    let bit_writer = program.reachability.capabilities.contains_key("bit-writer");
+    let bit_runtime = bit_writer
+        || program
+            .reachability
+            .capabilities
+            .contains_key("bit-segments");
     let parsing = program
         .reachability
         .capabilities
@@ -121,6 +123,8 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         "cond",
         "boolean-short-circuit",
         "pattern-assignment",
+        "for-list",
+        "for-into",
     ]
     .iter()
     .any(|capability| program.reachability.capabilities.contains_key(*capability));
@@ -148,6 +152,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         }
         if bigint {
             rust.push_str(include_str!("runtime/bits_big.rs"));
+            rust.push('\n');
+        }
+        if bit_writer {
+            rust.push_str(include_str!("runtime/bits_write.rs"));
             rust.push('\n');
         }
     }
@@ -956,9 +964,9 @@ fn expression<'a>(
             rust.push_str("{ let _yield = ");
             expression(value, indices, rust, line, mappings, representation);
             if *unique {
-                rust.push_str("; if _for_seen.insert(_yield.clone()) { _for_push(_yield); } ");
+                rust.push_str("; if _for_seen.insert(_yield.clone()) { _for_push(_yield)?; } ");
             } else {
-                rust.push_str("; _for_push(_yield); ");
+                rust.push_str("; _for_push(_yield)?; ");
             }
             rust.push_str("\"nil\" }");
         }
@@ -1417,6 +1425,21 @@ fn little_endian(order: BitOrder) -> &'static str {
         BitOrder::Big => "false",
         BitOrder::Little => "true",
         BitOrder::Native => r#"cfg!(target_endian = "little")"#,
+    }
+}
+
+fn finish_bit_writer(writer: &str, ty: Type, representation: Representation<'_>) -> String {
+    let binary = format!("{writer}.into_binary()");
+    let bitstring = format!("{writer}.into_bitstring()");
+    match ty {
+        Type::Binary => binary,
+        Type::Bitstring => bitstring,
+        Type::Shape(_) => {
+            let binary = coerce(&binary, Type::Binary, ty, representation.shapes);
+            let bitstring = coerce(&bitstring, Type::Bitstring, ty, representation.shapes);
+            format!("if {writer}.bits.is_multiple_of(8) {{ {binary} }} else {{ {bitstring} }}")
+        }
+        _ => unreachable!("bit writer produces a bit sequence"),
     }
 }
 

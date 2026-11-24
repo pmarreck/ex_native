@@ -563,6 +563,7 @@ pub enum ForDomain {
 pub enum ForCollection {
     List,
     Binary,
+    Bits,
     Map {
         key: Type,
         value: Type,

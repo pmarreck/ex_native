@@ -98,16 +98,34 @@ impl Analyzer<'_> {
         if self.shapes.list_element(seed.ty) == Some(None) {
             return Ok((self.shapes.list(element), ForCollection::List));
         }
-        if seed.ty == Type::Binary {
+        if self
+            .shapes
+            .alternatives(&seed.ty)
+            .iter()
+            .all(|ty| ty.is_bit_sequence())
+        {
             return match element {
                 None => Ok((seed.ty, ForCollection::Seed)),
-                Some(Type::Binary) => {
+                Some(Type::Binary) if seed.ty == Type::Binary => {
                     self.record_capability("for-binary-collection", "binary collector");
                     Ok((seed.ty, ForCollection::Binary))
                 }
+                Some(element)
+                    if self
+                        .shapes
+                        .alternatives(&element)
+                        .iter()
+                        .all(|ty| ty.is_bit_sequence()) =>
+                {
+                    self.record_capability("bit-writer", "bitstring collector");
+                    Ok((
+                        self.shapes.union([Type::Binary, Type::Bitstring]),
+                        ForCollection::Bits,
+                    ))
+                }
                 _ => Err(self.reject(
                     "EXN-TYPE-UNRESOLVED",
-                    "binary collector requires a binary result",
+                    "bitstring collector requires a bitstring result",
                     body_span,
                 )),
             };

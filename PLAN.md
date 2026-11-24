@@ -19,4 +19,4 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## M6
 
-- [ ] Extend `for` binary collectors to partial-byte bitstrings.
+- [ ] Resolve custom `Enumerable` and `Collectable` implementations through reachable functions and cleanup, and qualify remaining collector and accumulator types.

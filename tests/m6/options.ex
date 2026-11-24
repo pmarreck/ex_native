@@ -39,6 +39,22 @@ defmodule NativeCollectionOptions do
     IO.puts(list === [9])
   end
 
+  def bits do
+    <<1::1, unaligned::binary-size(1), piece::bitstring>> = <<1::1, 250, 5::3>>
+    mixed = for bit <- [piece, <<2::3>>, unaligned, <<1::1>>, "Z"], into: <<1::1>>, do: bit
+    IO.puts(mixed === <<1::1, 5::3, 2::3, 250, 1::1, "Z">>)
+    IO.puts(is_binary(mixed))
+
+    partial = for bit <- [piece, <<2::2>>, piece], into: <<1::1>>, uniq: true, do: bit
+    IO.puts(partial === <<1::1, 5::3, 2::2>>)
+    IO.puts(bit_size(partial))
+
+    rounded = for bit <- [<<5::3>>, <<20::5>>], into: "", do: bit
+    IO.puts(rounded === <<5::3, 20::5>>)
+    byte_start = for bit <- ["match", <<1::1>>], into: "", do: bit
+    IO.puts(byte_start === <<"match", 1::1>>)
+  end
+
   defp words do
     IO.puts("words")
     ["B", "A", "B", "C"]

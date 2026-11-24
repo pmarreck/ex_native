@@ -1,0 +1,57 @@
+#[derive(Default)]
+struct BitWriter {
+    bytes: Vec<u8>,
+    bits: usize,
+}
+
+impl BitWriter {
+    fn append(&mut self, view: BitView<'_>) -> Result<(), RuntimeError> {
+        let start = self.reserve_bits(view.bits)?;
+        let mut offset = 0;
+        if start.is_multiple_of(8) && view.start.is_multiple_of(8) {
+            let bytes = view.bits / 8;
+            let source = view.start / 8;
+            let destination = start / 8;
+            self.bytes[destination..destination + bytes]
+                .copy_from_slice(&view.bytes[source..source + bytes]);
+            offset = bytes * 8;
+        }
+        for position in (offset..view.bits).step_by(8) {
+            let width = (view.bits - position).min(8);
+            self.put_chunk(start + position, width, view.chunk(position, width) as u8);
+        }
+        Ok(())
+    }
+
+    fn reserve_bits(&mut self, width: usize) -> Result<usize, RuntimeError> {
+        let start = self.bits;
+        let end = start.checked_add(width).ok_or(RuntimeError::SystemLimit)?;
+        let bytes = end.div_ceil(8);
+        self.bytes.try_reserve(bytes - self.bytes.len()).map_err(|_| RuntimeError::SystemLimit)?;
+        self.bytes.resize(bytes, 0);
+        self.bits = end;
+        Ok(start)
+    }
+
+    fn put_chunk(&mut self, position: usize, width: usize, value: u8) {
+        let index = position / 8;
+        let first = 8 - position % 8;
+        if width <= first {
+            self.bytes[index] |= value << (first - width);
+        } else {
+            let spill = width - first;
+            self.bytes[index] |= value >> spill;
+            self.bytes[index + 1] |= value << (8 - spill);
+        }
+    }
+
+    fn into_binary(self) -> Binary {
+        debug_assert!(self.bits.is_multiple_of(8));
+        Binary::Owned(self.bytes.into())
+    }
+
+    fn into_bitstring(self) -> Bitstring {
+        debug_assert!(!self.bits.is_multiple_of(8));
+        Bitstring { backing: Binary::Owned(self.bytes.into()), start: 0, bits: self.bits }
+    }
+}

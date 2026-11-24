@@ -1,4 +1,4 @@
-use super::{Mapping, Representation, coerce, expression, type_name};
+use super::{Mapping, Representation, coerce, expression, finish_bit_writer, type_name};
 use crate::analysis::{ExprKind, ForCollection, FunctionId, Type, TypedExpr};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -32,6 +32,9 @@ pub(super) fn collect<'a>(
         ForCollection::Binary => {
             rust.push_str("let mut _collected = _for_seed.as_bytes().to_vec(); ")
         }
+        ForCollection::Bits => rust.push_str(
+            "let mut _collected = BitWriter::default(); _collected.append(_for_seed.bit_view())?; ",
+        ),
         ForCollection::Map {
             key,
             value,
@@ -59,12 +62,17 @@ pub(super) fn collect<'a>(
     }
     if let Some(element) = element {
         let element = type_name(*element, representation);
-        write!(rust, "let mut _for_push = |item: {element}| {{ ").unwrap();
+        write!(
+            rust,
+            "let mut _for_push = |item: {element}| -> Result<(), RuntimeError> {{ "
+        )
+        .unwrap();
         match collection {
             ForCollection::List => rust.push_str("_collected.push(item); "),
             ForCollection::Binary => {
                 rust.push_str("_collected.extend_from_slice(item.as_bytes()); ")
             }
+            ForCollection::Bits => rust.push_str("_collected.append(item.bit_view())?; "),
             ForCollection::Map {
                 key,
                 value,
@@ -75,18 +83,28 @@ pub(super) fn collect<'a>(
             }
             ForCollection::Seed => unreachable!("a seed-only collector has no yielded elements"),
         }
-        rust.push_str("}; ");
+        rust.push_str("Ok(()) }; ");
         if *unique {
             rust.push_str("let mut _for_seen = std::collections::HashSet::new(); ");
         }
     }
     rust.push_str("let _ = ");
     expression(body, indices, rust, line, mappings, representation);
+    if matches!(collection, ForCollection::Bits) {
+        write!(
+            rust,
+            "; {} }}",
+            finish_bit_writer("_collected", expr.ty, representation)
+        )
+        .unwrap();
+        return;
+    }
     rust.push_str(match collection {
         ForCollection::List => "; List::from_values(_collected.into_iter()) }",
         ForCollection::Binary => "; Binary::Owned(_collected.into()) }",
         ForCollection::Map { .. } => "; std::rc::Rc::new(_collected) }",
         ForCollection::Seed => "; _for_seed }",
+        ForCollection::Bits => unreachable!(),
     });
 }
 
