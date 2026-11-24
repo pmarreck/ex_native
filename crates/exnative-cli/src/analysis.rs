@@ -104,6 +104,7 @@ pub enum Adapter {
     MapGet,
     MapGetDefault,
     MapFetch { key_first: bool },
+    MapPut { map_first: bool },
     MapHasKey,
     MapSize,
     ListLength,
@@ -242,6 +243,8 @@ impl Adapter {
             ("Map", "get", 3) => Some(Self::MapGetDefault),
             ("Map", "fetch", 2) => Some(Self::MapFetch { key_first: false }),
             ("maps", "find", 2) => Some(Self::MapFetch { key_first: true }),
+            ("Map", "put", 3) => Some(Self::MapPut { map_first: true }),
+            ("maps", "put", 3) => Some(Self::MapPut { map_first: false }),
             ("Map", "has_key?", 2) => Some(Self::MapHasKey),
             ("erlang" | "Kernel", "map_size", 1) => Some(Self::MapSize),
             ("erlang" | "Kernel", "length", 1) => Some(Self::ListLength),
@@ -353,6 +356,8 @@ impl Adapter {
             Self::MapGetDefault => "Map.get/3",
             Self::MapFetch { key_first: false } => "Map.fetch/2",
             Self::MapFetch { key_first: true } => "maps.find/2",
+            Self::MapPut { map_first: true } => "Map.put/3",
+            Self::MapPut { map_first: false } => "maps.put/3",
             Self::MapHasKey => "Map.has_key?/2",
             Self::MapSize => "Kernel.map_size/1",
             Self::ListLength => "Kernel.length/1",
@@ -397,6 +402,7 @@ impl Adapter {
             Self::MapGet
             | Self::MapGetDefault
             | Self::MapFetch { .. }
+            | Self::MapPut { .. }
             | Self::MapHasKey
             | Self::MapSize => "typed-map",
             Self::ListLength | Self::ListFirst | Self::ListFirstDefault => "typed-list",
@@ -667,6 +673,23 @@ impl TypedExpr {
             } => {
                 let (first, second) = if *key_first { (key, map) } else { (map, key) };
                 (from_ref(first.as_ref()), from_ref(second.as_ref()), None)
+            }
+            ExprKind::MapPut {
+                map,
+                key,
+                value,
+                map_first,
+            } => {
+                let (first, second, third) = if *map_first {
+                    (map, key, value)
+                } else {
+                    (key, value, map)
+                };
+                (
+                    from_ref(first.as_ref()),
+                    from_ref(second.as_ref()),
+                    Some(third.as_ref()),
+                )
             }
             ExprKind::IntegerRadix { value, radix, .. } => {
                 (from_ref(value.as_ref()), &[], radix.as_deref())
@@ -990,6 +1013,12 @@ pub enum ExprKind {
         key: Box<TypedExpr>,
         hit: Option<Type>,
         key_first: bool,
+    },
+    MapPut {
+        map: Box<TypedExpr>,
+        key: Box<TypedExpr>,
+        value: Box<TypedExpr>,
+        map_first: bool,
     },
     MapHasKey {
         map: Box<TypedExpr>,
@@ -2823,6 +2852,34 @@ impl Analyzer<'_> {
                         key: Box::new(key),
                         hit,
                         key_first,
+                    },
+                )
+            }
+            Adapter::MapPut { map_first } => {
+                let first = args.next().expect("resolved map insert arity");
+                let second = args.next().expect("resolved map insert arity");
+                let third = args.next().expect("resolved map insert arity");
+                let (map, key, value) = if map_first {
+                    (first, second, third)
+                } else {
+                    (third, first, second)
+                };
+                let entries = self.require_map(&map)?;
+                self.require_map_key(key.ty, "map insertion keys", &key.span)?;
+                let (key_type, value_type) = match entries {
+                    Some((old_key, old_value)) => (
+                        self.shapes.union([key.ty, old_key]),
+                        self.shapes.union([value.ty, old_value]),
+                    ),
+                    None => (key.ty, value.ty),
+                };
+                (
+                    self.shapes.map(Some((key_type, value_type))),
+                    ExprKind::MapPut {
+                        map: Box::new(map),
+                        key: Box::new(key),
+                        value: Box::new(value),
+                        map_first,
                     },
                 )
             }

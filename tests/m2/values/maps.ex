@@ -7,6 +7,7 @@ defmodule TypedMaps do
     IO.puts(Map.get(%{marker("duplicate") => 1, marker("duplicate") => 2}, "duplicate"))
     tuple_keys(List.first(System.argv(), "fresh key"))
     fetch_values()
+    insert_values(List.first(System.argv(), "fresh key"))
   end
 
   defp fetch_values do
@@ -25,6 +26,27 @@ defmodule TypedMaps do
   defp observed_map(map) do
     IO.puts("map evaluated")
     map
+  end
+
+  defp insert_values(word) do
+    original = Map.put(%{}, 1, :original)
+    changed = Map.put(observed_map(original), traced("integer key", 1), traced("atom value", :updated))
+    IO.puts(Map.get(original, 1) === :original)
+
+    widened = :maps.put(traced("float key", 1.0), traced("binary value", "floating"), observed_map(changed))
+    key = {:tag, word}
+    keyed = Map.put(widened, key, :tuple)
+    case keyed do
+      %{^key => :tuple, 1 => :updated, 1.0 => "floating"} -> IO.puts("matched updated map")
+      _ -> IO.puts("unexpected")
+    end
+    IO.puts(map_size(widened))
+    IO.puts(map_size(keyed))
+  end
+
+  defp traced(label, value) do
+    IO.puts(label)
+    value
   end
 
   defp tuple_keys(word) do

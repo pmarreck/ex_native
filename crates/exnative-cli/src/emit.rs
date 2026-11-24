@@ -1662,6 +1662,48 @@ fn expression<'a>(
             )
             .unwrap();
         }
+        ExprKind::MapPut {
+            map,
+            key,
+            value,
+            map_first,
+        } => {
+            let operands = if *map_first {
+                [("_map", map), ("_key", key), ("_value", value)]
+            } else {
+                [("_key", key), ("_value", value), ("_map", map)]
+            };
+            rust.push_str("{ ");
+            for (name, operand) in operands {
+                write!(
+                    rust,
+                    "let {name}: {} = ",
+                    type_name(operand.ty, representation)
+                )
+                .unwrap();
+                expression(operand, indices, rust, line, mappings, representation);
+                rust.push_str("; ");
+            }
+            let shapes = representation.shapes;
+            let (key_type, value_type) =
+                map_fields(expr.ty, shapes).expect("map insertion has entries");
+            let inserted_key = coerce("_key", key.ty, key_type, shapes);
+            let inserted_value = coerce("_value", value.ty, value_type, shapes);
+            if map.ty == expr.ty {
+                write!(rust, "let mut _map = _map; std::rc::Rc::make_mut(&mut _map).insert({inserted_key}, {inserted_value}); _map }}").unwrap();
+            } else {
+                rust.push_str(
+                    "let mut _entries = std::collections::HashMap::with_capacity(_map.len() + 1); ",
+                );
+                if let Some((old_key, old_value)) = map_fields(map.ty, shapes) {
+                    let widened_key = coerce("(*_old_key).clone()", old_key, key_type, shapes);
+                    let widened_value =
+                        coerce("(*_old_value).clone()", old_value, value_type, shapes);
+                    write!(rust, "for (_old_key, _old_value) in _map.iter() {{ _entries.insert({widened_key}, {widened_value}); }} ").unwrap();
+                }
+                write!(rust, "_entries.insert({inserted_key}, {inserted_value}); std::rc::Rc::new(_entries) }}").unwrap();
+            }
+        }
         ExprKind::MapGet { map, key, default } => {
             let shapes = representation.shapes;
             rust.push_str("{ let _map = ");

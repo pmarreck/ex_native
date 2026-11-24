@@ -280,6 +280,7 @@ impl Proof<'_> {
             }
             | ExprKind::MapGet { .. }
             | ExprKind::MapFetch { .. }
+            | ExprKind::MapPut { .. }
             | ExprKind::MapHasKey { .. }
             | ExprKind::Length(_)
             | ExprKind::Tuple(_)
