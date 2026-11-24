@@ -13,6 +13,18 @@ def lines(*values):
 
 HUGE = 1 << 128
 CASES = {
+    "bitwise": (
+        "BoundedBitwise",
+        lines(1, 9, 11, -12, -1, (1 << 63) - 1, -(1 << 63), -2, -2, 20, 0, -1, 0),
+        0,
+        False,
+    ),
+    "bitwise-big": (
+        "BigBitwise",
+        lines(1 << 63, HUGE + 3, -HUGE - 1, HUGE, -HUGE + 1, -2, 2, -1, 0, 0, 0, 1, "before limit"),
+        1,
+        True,
+    ),
     "bounded": (
         "BoundedIntegers",
         lines(
@@ -62,16 +74,17 @@ def check(fixtures, paths, scratch):
         assert set(paths) == set(CASES)
     for name, (module, expected, status, bigint) in CASES.items():
         source = fixtures / f"{name}.ex"
+        exception = b"SystemLimitError" if name == "bitwise-big" else b"ArithmeticError"
         oracle = run("elixir", "-r", source, "-e", f"{module}.main()", cwd=scratch, status=status)
         assert oracle.stdout == expected, (name, oracle.stdout, expected)
         if status:
-            assert b"ArithmeticError" in oracle.stderr, oracle.stderr
+            assert exception in oracle.stderr, oracle.stderr
         if paths is None:
             continue
         actual = run(paths[name]["executable"], cwd=scratch, status=status)
         assert actual.stdout == oracle.stdout, (name, actual.stdout, oracle.stdout)
         if status:
-            assert b"ArithmeticError" in actual.stderr and b"panicked" not in actual.stderr, actual.stderr
+            assert exception in actual.stderr and b"panicked" not in actual.stderr, actual.stderr
         else:
             assert not actual.stderr, actual.stderr
         evidence = Path(paths[name]["evidence"])

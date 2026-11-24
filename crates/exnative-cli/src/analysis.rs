@@ -80,6 +80,7 @@ impl Adapter {
             ("erlang" | "Kernel", "+", 1) => Some(Self::IntegerUnary(Unary::Plus)),
             ("erlang" | "Kernel", "-", 1) => Some(Self::IntegerUnary(Unary::Negate)),
             ("erlang" | "Kernel", "abs", 1) => Some(Self::IntegerUnary(Unary::Abs)),
+            ("erlang" | "Bitwise", "bnot", 1) => Some(Self::IntegerUnary(Unary::BitNot)),
             ("erlang" | "Kernel", "+", 2) => Some(Self::IntegerBinary(BinaryOp::Add)),
             ("erlang" | "Kernel", "-", 2) => Some(Self::IntegerBinary(BinaryOp::Subtract)),
             ("erlang" | "Kernel", "*", 2) => Some(Self::IntegerBinary(BinaryOp::Multiply)),
@@ -87,6 +88,17 @@ impl Adapter {
             ("erlang" | "Kernel", "rem", 2) => Some(Self::IntegerBinary(BinaryOp::Remainder)),
             ("Integer", "floor_div", 2) => Some(Self::IntegerBinary(BinaryOp::FloorDivide)),
             ("Integer", "mod", 2) => Some(Self::IntegerBinary(BinaryOp::Modulo)),
+            ("erlang" | "Bitwise", "band" | "&&&", 2) => {
+                Some(Self::IntegerBinary(BinaryOp::BitAnd))
+            }
+            ("erlang" | "Bitwise", "bor" | "|||", 2) => Some(Self::IntegerBinary(BinaryOp::BitOr)),
+            ("erlang" | "Bitwise", "bxor", 2) => Some(Self::IntegerBinary(BinaryOp::BitXor)),
+            ("erlang" | "Bitwise", "bsl" | "<<<", 2) => {
+                Some(Self::IntegerBinary(BinaryOp::ShiftLeft))
+            }
+            ("erlang" | "Bitwise", "bsr" | ">>>", 2) => {
+                Some(Self::IntegerBinary(BinaryOp::ShiftRight))
+            }
             ("Map", "get", 2) => Some(Self::MapGet),
             ("Map", "get", 3) => Some(Self::MapGetDefault),
             ("Map", "has_key?", 2) => Some(Self::MapHasKey),
@@ -109,6 +121,7 @@ impl Adapter {
             Self::IntegerUnary(Unary::Plus) => "Kernel.+/1",
             Self::IntegerUnary(Unary::Negate) => "Kernel.-/1",
             Self::IntegerUnary(Unary::Abs) => "Kernel.abs/1",
+            Self::IntegerUnary(Unary::BitNot) => "Bitwise.bnot/1",
             Self::IntegerBinary(BinaryOp::Add) => "Kernel.+/2",
             Self::IntegerBinary(BinaryOp::Subtract) => "Kernel.-/2",
             Self::IntegerBinary(BinaryOp::Multiply) => "Kernel.*/2",
@@ -116,6 +129,11 @@ impl Adapter {
             Self::IntegerBinary(BinaryOp::Remainder) => "Kernel.rem/2",
             Self::IntegerBinary(BinaryOp::FloorDivide) => "Integer.floor_div/2",
             Self::IntegerBinary(BinaryOp::Modulo) => "Integer.mod/2",
+            Self::IntegerBinary(BinaryOp::BitAnd) => "Bitwise.band/2",
+            Self::IntegerBinary(BinaryOp::BitOr) => "Bitwise.bor/2",
+            Self::IntegerBinary(BinaryOp::BitXor) => "Bitwise.bxor/2",
+            Self::IntegerBinary(BinaryOp::ShiftLeft) => "Bitwise.bsl/2",
+            Self::IntegerBinary(BinaryOp::ShiftRight) => "Bitwise.bsr/2",
             Self::Compare(operation) => operation.name(),
             Self::MapGet => "Map.get/2",
             Self::MapGetDefault => "Map.get/3",

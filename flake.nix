@@ -132,6 +132,8 @@
       '';
       numericFixtures = ./tests/m2/fixtures;
       numericApplications = {
+        bitwise = applicationFor numericFixtures "bitwise" "BoundedBitwise.main/0" null;
+        bitwise-big = applicationFor numericFixtures "bitwise-big" "BigBitwise.main/0" bigintVendor;
         bounded = applicationFor numericFixtures "bounded" "BoundedIntegers.main/0" null;
         comparison = applicationFor numericFixtures "comparison" "ScalarComparisons.main/0" null;
         promotion = applicationFor numericFixtures "promotion" "PromotedIntegers.main/0" bigintVendor;

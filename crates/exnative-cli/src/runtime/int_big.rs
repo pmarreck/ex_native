@@ -1,4 +1,5 @@
 use ibig::IBig;
+use ibig::ops::UnsignedAbs;
 use std::borrow::Cow;
 use std::rc::Rc;
 
@@ -59,6 +60,7 @@ fn integer_unary(operation: Unary, value: Integer) -> Result<Integer, RuntimeErr
         Unary::Negate => -big.as_ref(),
         Unary::Abs if big.as_ref() < &IBig::from(0) => -big.as_ref(),
         Unary::Abs => return Ok(value),
+        Unary::BitNot => !big.as_ref(),
     };
     Ok(Integer::normalize(result))
 }
@@ -77,6 +79,9 @@ fn integer_binary(
     } else if operation.needs_nonzero_rhs() && right.is_zero() {
         return Err(RuntimeError::Arithmetic);
     }
+    if matches!(operation, BinaryOp::ShiftLeft | BinaryOp::ShiftRight) && right.is_zero() {
+        return Ok(left);
+    }
     let left = left.as_big();
     let right = right.as_big();
     let (left, right) = (left.as_ref(), right.as_ref());
@@ -84,6 +89,10 @@ fn integer_binary(
         BinaryOp::Add => left + right,
         BinaryOp::Subtract => left - right,
         BinaryOp::Multiply => left * right,
+        BinaryOp::BitAnd => left & right,
+        BinaryOp::BitOr => left | right,
+        BinaryOp::BitXor => left ^ right,
+        BinaryOp::ShiftLeft | BinaryOp::ShiftRight => return integer_shift(operation, left, right),
         BinaryOp::Divide => left / right,
         BinaryOp::Remainder => left % right,
         BinaryOp::FloorDivide | BinaryOp::Modulo => {
@@ -103,6 +112,31 @@ fn integer_binary(
                 _ => remainder,
             }
         }
+    };
+    Ok(Integer::normalize(result))
+}
+
+fn integer_shift(operation: BinaryOp, value: &IBig, shift: &IBig) -> Result<Integer, RuntimeError> {
+    // OTP 28 on the qualified 64-bit target admits at most 65,535 64-bit
+    // words in a shifted result. Check before allocating a promoted value.
+    const SHIFT_RESULT_BITS: usize = 65_535 * 64;
+    let zero = IBig::from(0);
+    if value == &zero {
+        return Ok(Integer::Small(0));
+    }
+    let count = i128::try_from(shift)
+        .ok()
+        .and_then(|signed| usize::try_from(signed.unsigned_abs()).ok())
+        .unwrap_or(usize::MAX);
+    let result = if operation.shifts_left(shift < &zero) {
+        let magnitude = value.unsigned_abs();
+        if magnitude.bit_len().saturating_add(count) > SHIFT_RESULT_BITS {
+            return Err(RuntimeError::SystemLimit);
+        }
+        let shifted = IBig::from(magnitude << count);
+        if value < &zero { -shifted } else { shifted }
+    } else {
+        value >> count
     };
     Ok(Integer::normalize(result))
 }
