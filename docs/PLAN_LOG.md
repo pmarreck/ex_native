@@ -12,3 +12,5 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [M1] Test and implement the framed frontend exchange and source diagnostics for the hello-world subset (done 2026-11-23 19:28 EST, commit 15ffec2).
 - [x] [M1] Normalize literals and direct calls to IR, lower reachable `IO.puts/1`, and build the inspected application through Nix (done 2026-11-23 19:28 EST, commit 15ffec2).
 - [x] [M1] Qualify the source-driven hello executable against Elixir, unreachable-code controls, and the M0 baseline (done 2026-11-23 19:28 EST, commit 2bb073f).
+- [x] [M2] Derive numeric boundary and error fixtures from the pinned Elixir tests and verify their oracle results (done 2026-11-23 20:03 EST, commit 189d6fd).
+- [x] [M2] Implement checked integer promotion through `ibig` and verify that bounded native arithmetic can omit it (done 2026-11-23 20:03 EST, commit 189d6fd).
