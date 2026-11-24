@@ -8,9 +8,10 @@ enum RuntimeError {
     InvalidChardata,
     NonemptyList,
     InvalidBinaryPart,
+    BinaryCopyCount,
     BinaryPartType,
     BitSizeType,
-    BinaryPartRange(&'static str),
+    ArgumentRange(&'static str),
     BitConstruction(usize, &'static str, String),
     ZeroWidthGenerator,
     UnicodeConversion(String),
@@ -51,9 +52,10 @@ impl RuntimeError {
             | Self::InvalidChardata
             | Self::NonemptyList
             | Self::InvalidBinaryPart
+            | Self::BinaryCopyCount
             | Self::BinaryPartType
             | Self::BitSizeType
-            | Self::BinaryPartRange(_)
+            | Self::ArgumentRange(_)
             | Self::RegexOptions
             | Self::DuplicateRegexNames
             | Self::BitConstruction(..)
@@ -101,11 +103,11 @@ impl std::fmt::Display for RuntimeError {
             Self::InvalidRadix => formatter.write_str(
                 "** (ArgumentError) errors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36",
             ),
-            Self::InvalidChardata | Self::InvalidBinaryPart => formatter.write_str("** (ArgumentError) argument error"),
+            Self::InvalidChardata | Self::InvalidBinaryPart | Self::BinaryCopyCount => formatter.write_str("** (ArgumentError) argument error"),
             Self::NonemptyList => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n"),
             Self::BinaryPartType => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a binary"),
             Self::BitSizeType => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a bitstring"),
-            Self::BinaryPartRange(argument) => write!(formatter,
+            Self::ArgumentRange(argument) => write!(formatter,
                 "** (ArgumentError) errors were found at the given arguments:\n\n  * {argument} argument: out of range\n"
             ),
             Self::BitConstruction(segment, kind, detail) => write!(formatter,

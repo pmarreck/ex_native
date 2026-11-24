@@ -119,6 +119,9 @@ pub enum Adapter {
     ListLength,
     ListFirst,
     ListFirstDefault,
+    ListAppend,
+    ListFlatten,
+    BinaryCopy,
     TupleSize,
     TupleElement,
     BitSize,
@@ -265,6 +268,9 @@ impl Adapter {
             ("erlang" | "Kernel", "length", 1) => Some(Self::ListLength),
             ("List", "first", 1) => Some(Self::ListFirst),
             ("List", "first", 2) => Some(Self::ListFirstDefault),
+            ("erlang" | "Kernel", "++", 2) => Some(Self::ListAppend),
+            ("List", "flatten", 1) => Some(Self::ListFlatten),
+            ("String", "duplicate", 2) | ("binary", "copy", 2) => Some(Self::BinaryCopy),
             ("erlang" | "Kernel", "tuple_size", 1) => Some(Self::TupleSize),
             ("Kernel", "elem", 2) => Some(Self::TupleElement),
             ("erlang" | "Kernel", "bit_size", 1) => Some(Self::BitSize),
@@ -385,6 +391,9 @@ impl Adapter {
             Self::ListLength => "Kernel.length/1",
             Self::ListFirst => "List.first/1",
             Self::ListFirstDefault => "List.first/2",
+            Self::ListAppend => "Kernel.++/2",
+            Self::ListFlatten => "List.flatten/1",
+            Self::BinaryCopy => "binary.copy/2",
             Self::TupleSize => "Kernel.tuple_size/1",
             Self::TupleElement => "Kernel.elem/2",
             Self::BitSize => "Kernel.bit_size/1",
@@ -430,7 +439,12 @@ impl Adapter {
             | Self::MapPut { .. }
             | Self::MapHasKey(_)
             | Self::MapSize => "typed-map",
-            Self::ListLength | Self::ListFirst | Self::ListFirstDefault => "typed-list",
+            Self::ListLength
+            | Self::ListFirst
+            | Self::ListFirstDefault
+            | Self::ListAppend
+            | Self::ListFlatten => "typed-list",
+            Self::BinaryCopy => "binary-copy",
             Self::TupleSize | Self::TupleElement => "typed-tuple",
             Self::BitSize | Self::ByteSize => "bit-segments",
             Self::BinaryPart | Self::BinaryPartPair => "binary-part",
@@ -697,6 +711,9 @@ impl TypedExpr {
             ExprKind::ListFirst { list, default } => {
                 (from_ref(list.as_ref()), &[], default.as_deref())
             }
+            ExprKind::ListAppend(left, right) => (from_ref(left), from_ref(right), None),
+            ExprKind::BinaryCopy(text, count) => (from_ref(text), from_ref(count), None),
+            ExprKind::ListFlatten(list) => (from_ref(list), &[], None),
             ExprKind::MapFetch {
                 map,
                 key,
@@ -1079,6 +1096,9 @@ pub enum ExprKind {
         list: Box<TypedExpr>,
         default: Option<Box<TypedExpr>>,
     },
+    ListAppend(Box<TypedExpr>, Box<TypedExpr>),
+    ListFlatten(Box<TypedExpr>),
+    BinaryCopy(Box<TypedExpr>, Box<TypedExpr>),
     Variable(u32),
     CaseValue {
         subject: usize,
@@ -3032,6 +3052,52 @@ impl Analyzer<'_> {
                 }
                 (Type::Binary, ExprKind::BinaryPart(args))
             }
+            Adapter::BinaryCopy => {
+                let binary = args.next().expect("resolved binary copy arity");
+                let count = args.next().expect("resolved binary copy arity");
+                if binary.ty != Type::Binary {
+                    return Err(self.reject("EXN-TYPE", "expected a binary", &binary.span));
+                }
+                self.require_integer(adapter, &count)?;
+                (
+                    Type::Binary,
+                    ExprKind::BinaryCopy(Box::new(binary), Box::new(count)),
+                )
+            }
+            Adapter::ListAppend => {
+                let left = args.next().expect("resolved list append arity");
+                let right = args.next().expect("resolved list append arity");
+                let mut elements = Vec::new();
+                for list in [&left, &right] {
+                    if !self.shapes.is_list_domain(list.ty) {
+                        return Err(self.reject("EXN-TYPE", "expected a proper list", &list.span));
+                    }
+                    elements.extend(
+                        self.shapes
+                            .alternatives(&list.ty)
+                            .iter()
+                            .filter_map(|ty| self.shapes.list_element(*ty).flatten()),
+                    );
+                }
+                let element = (!elements.is_empty()).then(|| self.shapes.union(elements));
+                (
+                    self.shapes.list(element),
+                    ExprKind::ListAppend(Box::new(left), Box::new(right)),
+                )
+            }
+            Adapter::ListFlatten => {
+                let list = args.next().expect("resolved list flatten arity");
+                if !self.shapes.is_list_domain(list.ty) {
+                    return Err(self.reject("EXN-TYPE", "expected a proper list", &list.span));
+                }
+                let mut elements = BTreeSet::new();
+                flattened_elements(&self.shapes, list.ty, &mut elements);
+                let element = (!elements.is_empty()).then(|| self.shapes.union(elements));
+                (
+                    self.shapes.list(element),
+                    ExprKind::ListFlatten(Box::new(list)),
+                )
+            }
             Adapter::ListLength | Adapter::ListFirst | Adapter::ListFirstDefault => {
                 let list = args.next().expect("resolved list arity");
                 if adapter == Adapter::ListLength {
@@ -3431,6 +3497,18 @@ impl Analyzer<'_> {
         error.path = self.path(operation);
         error.path.push("actors".into());
         error
+    }
+}
+
+fn flattened_elements(shapes: &Shapes, ty: Type, elements: &mut BTreeSet<Type>) {
+    for &member in shapes.alternatives(&ty) {
+        match shapes.list_element(member) {
+            Some(Some(item)) => flattened_elements(shapes, item, elements),
+            Some(None) => {}
+            None => {
+                elements.insert(member);
+            }
+        }
     }
 }
 

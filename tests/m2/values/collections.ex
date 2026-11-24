@@ -1,4 +1,26 @@
 defmodule TypedCollections do
+  defp append_operand(label, value) do
+    IO.puts(label)
+    value
+  end
+
+  defp list_operations do
+    original = System.argv()
+
+    rows =
+      append_operand("append left", [["north", "south"], [], ["west"]]) ++
+        append_operand("append right", ["east"])
+
+    IO.puts(Enum.join(List.flatten(rows), " "))
+    IO.puts(([] ++ original) === original)
+    IO.puts((original ++ []) === original)
+    IO.puts(List.flatten([[], [[], []]]) === [])
+    IO.puts(List.flatten([1, [2, [:three]], {:keep, [4]}]) === [1, 2, :three, {:keep, [4]}])
+
+    branch = if original === [], do: ["empty"], else: original
+    IO.puts(Enum.join(List.flatten([[], [branch ++ ["last"]]]), " "))
+  end
+
   def main do
     IO.puts(tuple_size({}))
     IO.puts(tuple_size({"only"}))
@@ -12,6 +34,7 @@ defmodule TypedCollections do
     IO.puts(length(["first", 9, :other]))
     IO.puts(length([]))
     IO.puts(length(System.argv()))
+    list_operations()
   end
 
   defp mark_default do

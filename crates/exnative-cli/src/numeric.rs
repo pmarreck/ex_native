@@ -289,6 +289,9 @@ impl Proof<'_> {
             | ExprKind::Length(_)
             | ExprKind::Tuple(_)
             | ExprKind::List { .. }
+            | ExprKind::ListAppend(..)
+            | ExprKind::ListFlatten(_)
+            | ExprKind::BinaryCopy(..)
             | ExprKind::Project { .. }
             | ExprKind::Struct(_)
             | ExprKind::ListFirst { .. } => {

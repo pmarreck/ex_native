@@ -87,6 +87,49 @@ def check(source, paths, root, env):
             assert reports[name]["dependencies"] == [], (name, reports[name]["dependencies"])
 
 
+def check_maze(source, paths, root, env):
+    for width, height, expected in [
+        ("1", "1", b"+---+\n|   |\n+---+\n"),
+        ("2", "2", b"+---+---+\n|       |\n+   +---+\n|   |   |\n+---+---+\n"),
+        ("3", "3", b"+---+---+---+\n|       |   |\n+   +---+---+\n|   |   |   |\n+---+   +---+\n|   |   |   |\n+---+---+---+\n"),
+    ]:
+        arguments = [width, height]
+        oracle = run(["elixir", "-r", source, "-e", "Maze.render_fixture()", "--", *arguments], root, env)
+        assert oracle.stdout == expected, (arguments, oracle.stdout)
+        if paths:
+            native = run([paths["maze-render"]["executable"], *arguments], root, env)
+            assert native.stdout == oracle.stdout and native.stderr == b"", native
+
+    for text, count, expected in [
+        ("é+", 5, b"\xc3\xa9+" * 5 + b"\n"),
+        ("x", 0, b"\n"),
+        ("x", 1, b"x\n"),
+        ("", 2**64 - 1, b"\n"),
+        ("x", -1, b"** (ArgumentError) errors were found at the given arguments:"),
+        ("x", 2**64 - 1, b"** (SystemLimitError) a system limit has been reached"),
+        ("", 2**80, b"** (ArgumentError) argument error"),
+    ]:
+        arguments = [text, str(count)]
+        commands = [["elixir", "-r", source, "-e", "Maze.repeat_fixture()", "--", *arguments]]
+        if paths:
+            commands.append([paths["duplicate"]["executable"], *arguments])
+        for command in commands:
+            if expected.startswith(b"** "):
+                result = subprocess.run(command, cwd=root, env=env, capture_output=True, timeout=30)
+                assert result.returncode == 1 and result.stdout == b"", result
+                banners = [line for line in result.stderr.splitlines() if line.startswith(b"** ")]
+                assert banners == [expected], result
+                if count < 0:
+                    assert b"  * 2nd argument: out of range" in result.stderr, result
+            else:
+                assert run(command, root, env).stdout == expected, arguments
+
+    if paths:
+        report = json.loads((Path(paths["maze-render"]["evidence"]) / "reachability.json").read_text())
+        assert "Maze.get/3" in report["functions"], report["functions"]
+        assert {"enum-each", "enum-map", "binary-assembly", "binary-copy"} <= report["capabilities"].keys()
+
+
 if __name__ == "__main__":
     source = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -94,4 +137,5 @@ if __name__ == "__main__":
         root = Path(scratch)
         env = {"PATH": os.environ["PATH"], "HOME": scratch, "LANG": "C.UTF-8", "ERL_FLAGS": "+S 2:2"}
         check(source, paths, root, env)
+        check_maze(source.with_name("maze.ex"), paths, root, env)
     print("Original Elixir snippets matched the native executables" if paths else "Elixir snippet outputs verified")

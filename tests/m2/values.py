@@ -58,7 +58,11 @@ def check_map_updates(source, values, scratch, env):
 def check_collections(source, paths, scratch, env):
     prefix = b"0\n1\npayload\n42\nnone\nmissing\nevaluate default\nfirst\n\n"
     for args, first, length in [(("one", "two"), b"one", 2), ((), b"no arguments", 0)]:
-        expected = prefix + first + f"\n3\n0\n{length}\n".encode()
+        expected = (
+            prefix + first + f"\n3\n0\n{length}\n".encode()
+            + b"append left\nappend right\nnorth south west east\ntrue\ntrue\ntrue\ntrue\n"
+            + (b"one two last\n" if args else b"empty last\n")
+        )
         oracle = run("elixir", "-r", source, "-e", "TypedCollections.main()", "--", *args, cwd=scratch, env=env)
         assert oracle == expected, (args, oracle)
         if paths:

@@ -169,6 +169,8 @@ The [snippet fixtures](../tests/snippets/workloads.ex) retain the original modul
 
 The `repeat` macro uses `Range.new/2` when its bound comes from argv. The native range preserves the inferred direction and emits the pinned Elixir deprecation warning once on descending ranges. The fixture compares stdout exactly and checks the shared warning message. Elixir also prints a stack trace with the warning.
 
+The original [maze renderer](../tests/snippets/maze.ex) runs natively with a supplied wall map. It exercises tuple-key lookup inside nested range traversals, proper-list concatenation with `++`, recursive flattening with `List.flatten/1`, and byte repetition with `String.duplicate/2`. Native output matches Elixir for three board sizes. Seeded generation still requires the legacy random-number adapters.
+
 The `NativeSnippetWorkloads.population_benchmark/0` entry point at `r119-94cd31` sums the original snippet's counts for integers from one through the supplied limit. The native release executable and precompiled Elixir 1.20.5 both printed `7999937` for two million inputs. Hyperfine 1.20.0 measured eleven runs after three warmups on one logical CPU, with one scheduler for Elixir. Build and compilation times are outside these process-runtime measurements.
 
 | Input count | Native median | Elixir median |

@@ -5,7 +5,7 @@ fn binary_part(
     pair: bool,
 ) -> Result<Binary, RuntimeError> {
     if position.is_some_and(|position| position < 0) {
-        return Err(RuntimeError::BinaryPartRange("2nd"));
+        return Err(RuntimeError::ArgumentRange("2nd"));
     }
     let size = input.byte_length();
     let Some(position) = position
@@ -15,7 +15,7 @@ fn binary_part(
         return Err(if pair {
             RuntimeError::InvalidBinaryPart
         } else {
-            RuntimeError::BinaryPartRange("2nd")
+            RuntimeError::ArgumentRange("2nd")
         });
     };
     let range = length.and_then(|length| {
@@ -29,7 +29,7 @@ fn binary_part(
                 .map(|end| position..end)
         }
     });
-    let range = range.ok_or(RuntimeError::BinaryPartRange(if pair {
+    let range = range.ok_or(RuntimeError::ArgumentRange(if pair {
         "2nd"
     } else {
         "3rd"

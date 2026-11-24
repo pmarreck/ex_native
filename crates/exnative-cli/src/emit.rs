@@ -109,6 +109,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .reachability
         .capabilities
         .contains_key("binary-part");
+    let binary_copy = program
+        .reachability
+        .capabilities
+        .contains_key("binary-copy");
     let grapheme_slices = program
         .reachability
         .capabilities
@@ -141,6 +145,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
             || float_text
             || bit_runtime
             || binary_part
+            || binary_copy
             || program
                 .reachability
                 .capabilities
@@ -201,6 +206,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     }
     let runtime_errors = regex
         || binary_part
+        || binary_copy
         || representation.integer_runtime
         || float_runtime
         || parsing
@@ -339,6 +345,14 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         let text = case::value_text("&self.0", ty, representation);
         let status = exit_status("&self.0", ty, representation);
         writeln!(rust, "\nstruct TransferReason({type_text});\nimpl TransferReason {{\n    fn exit_status(&self) -> Option<u8> {{ {status} }}\n}}\nimpl std::fmt::Debug for TransferReason {{\n    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{\n        formatter.write_str(&({text}))\n    }}\n}}\n").unwrap();
+    }
+    if binary_copy {
+        rust.push_str(include_str!("runtime/binary_copy.rs"));
+        rust.push('\n');
+        if bigint {
+            rust.push_str(include_str!("runtime/binary_copy_big.rs"));
+            rust.push('\n');
+        }
     }
     if binary_part {
         rust.push_str(include_str!("runtime/binary_part.rs"));
@@ -782,6 +796,43 @@ fn map_fields(ty: Type, shapes: &Shapes) -> Option<(Type, Type)> {
 
 fn list_element(ty: Type, shapes: &Shapes) -> Option<Type> {
     shapes.list_element(ty).expect("analysis requires a list")
+}
+
+fn collect_list_items(
+    rust: &mut String,
+    value: &str,
+    source: Type,
+    element: Type,
+    flatten: bool,
+    shapes: &Shapes,
+) {
+    if let (Type::Shape(id), Some(Shape::Union(members))) = (source, shapes.get(source)) {
+        write!(rust, "match {value} {{ ").unwrap();
+        for (index, &member) in members.iter().enumerate() {
+            write!(rust, "Shape{id}::V{index}(_member) => {{ ").unwrap();
+            collect_list_items(rust, "_member", member, element, flatten, shapes);
+            rust.push_str("}, ");
+        }
+        rust.push_str("}; ");
+        return;
+    }
+    match shapes.list_element(source) {
+        Some(Some(item)) => {
+            write!(rust, "for _item in ({value}).iter() {{ ").unwrap();
+            if flatten {
+                collect_list_items(rust, "_item", item, element, true, shapes);
+            } else {
+                let item = coerce("(*_item).clone()", item, element, shapes);
+                write!(rust, "_items.push({item}); ").unwrap();
+            }
+            rust.push_str("} ");
+        }
+        Some(None) => {}
+        None => {
+            let item = coerce(&format!("(*({value})).clone()"), source, element, shapes);
+            write!(rust, "_items.push({item}); ").unwrap();
+        }
+    }
 }
 
 fn list_prepend(value: &str, source: Type, target: Type, shapes: &Shapes) -> String {
@@ -1981,6 +2032,47 @@ fn expression<'a>(
             } else {
                 write!(rust, "; {fallback} }}").unwrap();
             }
+        }
+        ExprKind::BinaryCopy(binary, count) => {
+            rust.push_str("{ let _binary = ");
+            expression(binary, indices, rust, line, mappings, representation);
+            rust.push_str("; let _count = ");
+            expression(count, indices, rust, line, mappings, representation);
+            let narrow = if representation.bigint {
+                "binary_copy_big_count"
+            } else {
+                "binary_copy_count"
+            };
+            write!(rust, "; binary_copy(_binary, {narrow}(_count)?)? }}").unwrap();
+        }
+        ExprKind::ListAppend(left, right) => {
+            let shapes = representation.shapes;
+            rust.push_str("{ let _left = ");
+            expression(left, indices, rust, line, mappings, representation);
+            rust.push_str("; let _right = ");
+            expression(right, indices, rust, line, mappings, representation);
+            rust.push_str("; let mut _items = Vec::new(); ");
+            if let Some(element) = list_element(expr.ty, shapes) {
+                collect_list_items(rust, "&_left", left.ty, element, false, shapes);
+                if right.ty != expr.ty {
+                    collect_list_items(rust, "&_right", right.ty, element, false, shapes);
+                }
+            }
+            if right.ty == expr.ty {
+                rust.push_str("_right.prepend(_items.into_iter()) }");
+            } else {
+                rust.push_str("List::from_values(_items.into_iter()) }");
+            }
+        }
+        ExprKind::ListFlatten(list) => {
+            let shapes = representation.shapes;
+            rust.push_str("{ let _list = ");
+            expression(list, indices, rust, line, mappings, representation);
+            rust.push_str("; let mut _items = Vec::new(); ");
+            if let Some(element) = list_element(expr.ty, shapes) {
+                collect_list_items(rust, "&_list", list.ty, element, true, shapes);
+            }
+            rust.push_str("List::from_values(_items.into_iter()) }");
         }
         ExprKind::Variable(binding) => {
             write!(rust, "v{binding}").unwrap();
