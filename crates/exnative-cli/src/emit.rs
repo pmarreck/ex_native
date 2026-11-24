@@ -46,7 +46,9 @@ version = "0.0.0"
 // A separate application package keeps the compiler's Cargo workspace and
 // feature resolution out of the application build.
 const WORKSPACE: &str = "\n[workspace]\n";
-const BIGINT_DEPENDENCY: &str = "\n[dependencies]\nibig = { version = \"=0.3.6\", default-features = false, features = [\"std\"] }\n";
+const BIGINT_DEPENDENCY: &str =
+    "ibig = { version = \"=0.3.6\", default-features = false, features = [\"std\"] }";
+const GRAPHEME_DEPENDENCY: &str = "unicode-segmentation = \"=1.12.0\"";
 
 #[derive(Clone, Copy)]
 struct Representation<'a> {
@@ -90,6 +92,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .adapters
         .contains_key(Adapter::Join.name());
     let bigint = program.uses_bigint();
+    let graphemes = program.uses_graphemes();
     let bit_writer = program.reachability.capabilities.contains_key("bit-writer");
     let bit_runtime = bit_writer
         || program
@@ -228,6 +231,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
             rust.push_str(include_str!("runtime/chardata_big.rs"));
             rust.push('\n');
         }
+    }
+    if graphemes {
+        rust.push_str(include_str!("runtime/graphemes.rs"));
+        rust.push('\n');
     }
     if join {
         rust.push_str(
@@ -455,19 +462,54 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
 
     fs::create_dir(directory.join("src"))?;
     fs::write(directory.join("src/main.rs"), rust)?;
-    let dependencies = if bigint { BIGINT_DEPENDENCY } else { "" };
-    let lock = if bigint {
-        include_str!("runtime/Cargo.bigint.lock")
-    } else {
-        LOCK
-    };
-    fs::write(
-        directory.join("Cargo.toml"),
-        [MANIFEST, WORKSPACE, dependencies].concat(),
-    )?;
+    let (manifest, lock) = runtime_package(bigint, graphemes);
+    fs::write(directory.join("Cargo.toml"), manifest)?;
     fs::write(directory.join("Cargo.lock"), lock)?;
     fs::write(directory.join("source-map.json"), source_map)?;
     fs::write(directory.join("reachability.json"), report)
+}
+
+fn runtime_package(bigint: bool, graphemes: bool) -> (String, String) {
+    let dependencies = [
+        bigint.then_some((
+            "ibig",
+            BIGINT_DEPENDENCY,
+            include_str!("runtime/Cargo.bigint.lock"),
+        )),
+        graphemes.then_some((
+            "unicode-segmentation",
+            GRAPHEME_DEPENDENCY,
+            include_str!("runtime/Cargo.graphemes.lock"),
+        )),
+    ];
+    let mut manifest = [MANIFEST, WORKSPACE].concat();
+    if !bigint && !graphemes {
+        return (manifest, LOCK.into());
+    }
+
+    const PACKAGE: &str = "\n[[package]]\n";
+    let (header, root) = LOCK.split_once(PACKAGE).expect("root package lock");
+    let mut root = format!("{root}dependencies = [\n");
+    manifest.push_str("\n[dependencies]\n");
+    let mut packages = Vec::new();
+    for (name, dependency, lock) in dependencies.into_iter().flatten() {
+        writeln!(manifest, "{dependency}").unwrap();
+        writeln!(root, " {name:?},").unwrap();
+        packages.extend(
+            lock.split(PACKAGE)
+                .skip(1)
+                .filter(|entry| !entry.starts_with("name = \"exnative-application\"\n"))
+                .map(|entry| entry.trim_end().to_owned()),
+        );
+    }
+    root.push(']');
+    packages.push(root);
+    packages.sort_unstable();
+    let lock = format!(
+        "{header}{PACKAGE}{}\n",
+        packages.join(&format!("\n{PACKAGE}"))
+    );
+    (manifest, lock)
 }
 
 fn type_name(ty: Type, representation: Representation<'_>) -> Cow<'static, str> {
@@ -901,6 +943,21 @@ fn expression<'a>(
     });
     match &expr.kind {
         ExprKind::FunctionRef => rust.push_str("()"),
+        ExprKind::GraphemeLength(value) => {
+            rust.push_str("{ let _text = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let bytes = if representation.owned_binary {
+                "_text.as_bytes()"
+            } else {
+                "_text"
+            };
+            let count = format!("grapheme_length({bytes}) as i64");
+            if representation.bigint {
+                write!(rust, "; Integer::Small({count}) }}").unwrap();
+            } else {
+                write!(rust, "; {count} }}").unwrap();
+            }
+        }
         ExprKind::TryValue => rust.push_str("_try_value"),
         ExprKind::Raise(message) => {
             rust.push_str("{ let _message = ");

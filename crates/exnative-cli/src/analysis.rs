@@ -75,6 +75,7 @@ pub enum Adapter {
     Argv,
     Join,
     StringToCharlist,
+    GraphemeLength,
     ListToString,
     BooleanNot,
     ErlangError,
@@ -149,6 +150,7 @@ impl Adapter {
             ("System", "argv", 0) => Some(Self::Argv),
             ("Enum", "join", 2) => Some(Self::Join),
             ("String", "to_charlist", 1) => Some(Self::StringToCharlist),
+            ("String", "length", 1) => Some(Self::GraphemeLength),
             ("List", "to_string", 1) => Some(Self::ListToString),
             ("erlang", "andalso", 2) => Some(Self::ShortBoolean(BooleanOp::And)),
             ("erlang", "orelse", 2) => Some(Self::ShortBoolean(BooleanOp::Or)),
@@ -227,6 +229,7 @@ impl Adapter {
         match self {
             Self::Puts => "IO.puts/1",
             Self::StringToCharlist => "String.to_charlist/1",
+            Self::GraphemeLength => "String.length/1",
             Self::ListToString => "List.to_string/1",
             Self::BooleanNot => "Kernel.not/1",
             Self::ErlangError => "erlang.error/1",
@@ -279,6 +282,7 @@ impl Adapter {
         match self {
             Self::Puts => "stdout",
             Self::StringToCharlist | Self::ListToString => "utf8-chardata",
+            Self::GraphemeLength => "unicode-grapheme",
             Self::Argv => "argv",
             Self::Join => "binary-assembly",
             Self::IntegerUnary(_) | Self::IntegerBinary(_) => "integer-arithmetic",
@@ -307,6 +311,12 @@ pub struct Program {
 impl Program {
     pub fn uses_bigint(&self) -> bool {
         self.reachability.capabilities.contains_key("bigint")
+    }
+
+    pub fn uses_graphemes(&self) -> bool {
+        self.reachability
+            .capabilities
+            .contains_key("unicode-grapheme")
     }
 }
 
@@ -357,6 +367,7 @@ impl TypedExpr {
             | ExprKind::BitSize { value, .. }
             | ExprKind::ForYield { value, .. }
             | ExprKind::StringToCharlist(value)
+            | ExprKind::GraphemeLength(value)
             | ExprKind::ChardataToBinary { value, .. }
             | ExprKind::BooleanNot(value)
             | ExprKind::BadBoolean { value, .. }
@@ -531,6 +542,7 @@ pub enum ExprKind {
     },
     BitBuild(Vec<BitPart>),
     StringToCharlist(Box<TypedExpr>),
+    GraphemeLength(Box<TypedExpr>),
     ChardataToBinary {
         value: Box<TypedExpr>,
         io: bool,
@@ -754,6 +766,12 @@ pub fn analyze(definitions: &[Function], entry: FunctionId) -> Result<Program, D
             .capabilities
             .insert("bigint".to_owned(), path);
         program.reachability.dependencies.push("ibig".to_owned());
+    }
+    if program.uses_graphemes() {
+        program
+            .reachability
+            .dependencies
+            .push("unicode-segmentation".to_owned());
     }
     Ok(program)
 }
@@ -1710,6 +1728,17 @@ impl Analyzer<'_> {
                     self.shapes.list(Some(Type::Integer)),
                     ExprKind::StringToCharlist(Box::new(value)),
                 )
+            }
+            Adapter::GraphemeLength => {
+                let value = args.next().expect("resolved grapheme length arity");
+                if value.ty != Type::Binary {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "String.length/1 requires a binary",
+                        &value.span,
+                    ));
+                }
+                (Type::Integer, ExprKind::GraphemeLength(Box::new(value)))
             }
             Adapter::ListToString => {
                 let argument = args.next().expect("resolved List.to_string arity");

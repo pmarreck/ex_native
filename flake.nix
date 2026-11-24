@@ -42,15 +42,26 @@
       bigintVendor = pkgs.rustPlatform.importCargoLock {
         lockFile = ./crates/exnative-cli/src/runtime/Cargo.bigint.lock;
       };
+      graphemeVendor = pkgs.rustPlatform.importCargoLock {
+        lockFile = ./crates/exnative-cli/src/runtime/Cargo.graphemes.lock;
+      };
+      bigintGraphemeVendor = pkgs.symlinkJoin {
+        name = "exnative-bigint-grapheme-vendor";
+        paths = [ bigintVendor graphemeVendor ];
+      };
       appBuilder = pkgs.writeText "exnative-build.nix" ''
-        { srcDir, release, bigint }:
+        { srcDir, release, bigint, graphemes ? false }:
         (import ${./nix/application.nix} {
           pkgs = import ${nixpkgs} { system = "${system}"; };
           rust = builtins.storePath "${rust}";
         }) {
           src = builtins.path { path = /. + srcDir; name = "exnative-generated"; };
           inherit release;
-          cargoVendor = if bigint then builtins.storePath "${bigintVendor}" else null;
+          cargoVendor =
+            if bigint && graphemes then builtins.storePath "${bigintGraphemeVendor}"
+            else if bigint then builtins.storePath "${bigintVendor}"
+            else if graphemes then builtins.storePath "${graphemeVendor}"
+            else null;
         }
       '';
       compilerSources = pkgs.lib.fileset.toSource {
@@ -236,6 +247,8 @@
         chardata-list = applicationFor bitFixtures "chardata" "NativeChardata.bad_list/0" null;
         chardata-binary = applicationFor bitFixtures "chardata" "NativeChardata.bad_binary/0" null;
         chardata-puts = applicationFor bitFixtures "chardata" "NativeChardata.bad_puts/0" null;
+        graphemes = applicationFor bitFixtures "graphemes" "NativeGraphemes.main/0" graphemeVendor;
+        grapheme-big = applicationFor bitFixtures "graphemes" "NativeGraphemes.big/0" bigintGraphemeVendor;
         slices = applicationFor bitFixtures "slices" "NativeBitSlices.main/0" null;
         slice-large = applicationFor bitFixtures "slices" "NativeBitSlices.edge_sizes/0" bigintVendor;
         slice-expressions = applicationFor bitFixtures "slices" "NativeBitSlices.size_expressions/0" bigintVendor;

@@ -62,6 +62,10 @@ The compiler combines type restrictions from both sides of a guard conjunction a
 
 A named capture can be stored, returned, and passed to a function. The tests cover a local private function, a captured `IO.puts/1` adapter, and a tail call through a capture. Anonymous functions retain the values of their lexical captures, including captures used in pins. Fixtures exercise nested closures, multiple clauses and guards, capture shorthand, and exact and loose equality of captured values. A call can choose among several typed targets at runtime if each accepts the supplied arity. It evaluates the receiver before the arguments and evaluates each argument once. Multiple native argument layouts at a single call target and runtime errors for non-callable values remain open.
 
+## Grapheme segmentation
+
+`String.length/1` counts graphemes using Unicode 16.0 data from `unicode-segmentation` 1.12.0. Elixir 1.20.5 delegates this operation to `:unicode_util.gc/1`, and the pinned OTP 28 oracle reports Unicode 16.0 for that module. Tests compare combining marks, emoji, regional indicators, Indic conjuncts, CRLF, NUL, and malformed UTF-8. Each invalid byte counts as one grapheme. Programs that reach the adapter link the segmentation package, including programs that also require arbitrary-precision integers. [Elixir implementation](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/lib/string.ex#L2144-L2158) and [unicode-segmentation version history](https://github.com/unicode-rs/unicode-segmentation/blob/master/README.md)
+
 ## Outside the version-1 subset
 
 The [specification](ExNative-SPEC.md#24-explicit-non-goals-for-version-1) excludes complete Elixir, Erlang, Mix, and OTP compatibility, BEAM execution, distributed Erlang, remote PIDs, code loading and upgrades, transparent NIFs, ports, ETS, process dictionaries, arbitrary Erlang modules or runtime evaluation, universal terms or package translation, automatic preemption, private heaps, alternate backends, and a stable cross-platform C ABI. Reached exclusions will need explicit diagnostics as the relevant compiler surfaces arrive.

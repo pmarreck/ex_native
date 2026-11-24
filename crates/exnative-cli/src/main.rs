@@ -402,6 +402,15 @@ fn build(
         ])
         .args([
             "--arg",
+            "graphemes",
+            if program.uses_graphemes() {
+                "true"
+            } else {
+                "false"
+            },
+        ])
+        .args([
+            "--arg",
             "release",
             if release { "true" } else { "false" },
             "--out-link",

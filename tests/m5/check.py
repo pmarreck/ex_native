@@ -157,12 +157,31 @@ def check_chardata(source, paths, root, env):
             assert native.stdout == oracle.stdout and native.stderr == message
 
 
+def check_graphemes(source, paths, root, env):
+    unicode_version = run("elixir", "-e", "IO.inspect(:unicode_util.spec_version())", root=root, env=env)
+    assert unicode_version.stdout == b"{16, 0}\n"
+    suffix = b"0\n1\n1\n1\n1\n1\n2\n2\n2\n1\n"
+    for args, prefix in [((), b"1\n3\n"), (("abc",), b"3\n3\n"), (("🇺🇸",), b"1\n8\n")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeGraphemes.main()", "--", *args,
+                     root=root, env=env)
+        assert oracle.stdout == prefix + suffix, (args, oracle.stdout)
+        if paths:
+            assert run(paths["graphemes"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
+    oracle = run("elixir", "-r", source, "-e", "NativeGraphemes.big()", root=root, env=env)
+    assert oracle.stdout == b"9223372036854775810\n"
+    if paths:
+        assert run(paths["grapheme-big"]["executable"], root=root, env=env).stdout == oracle.stdout
+
+
 def check_graphs(paths):
     for name, app in paths.items():
         report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
-        expected_deps = ["ibig"] if name in {"slice-large", "slice-expressions", "wide-integers", "construction", "encoding"} else []
+        expected_deps = ["ibig"] if name in {"slice-large", "slice-expressions", "wide-integers", "construction", "encoding", "grapheme-big"} else []
+        if name in {"graphemes", "grapheme-big"}:
+            expected_deps.append("unicode-segmentation")
         assert report["dependencies"] == expected_deps
-        assert ("bit-segments" in report["capabilities"]) == (name != "invalid-text" and not name.startswith("chardata"))
+        assert ("unicode-grapheme" in report["capabilities"]) == name.startswith("grapheme")
+        assert ("bit-segments" in report["capabilities"]) == (name not in {"invalid-text", "grapheme-big"} and not name.startswith("chardata"))
         assert ("binary-slices" in report["capabilities"]) == (name in {"slices", "slice-large", "slice-expressions", "bit-slices", "construction"})
         assert ("bitstring-slices" in report["capabilities"]) == (name == "bit-slices")
         assert ("decoded-bit-segments" in report["capabilities"]) == (name == "decoded-segments")
@@ -187,6 +206,7 @@ if __name__ == "__main__":
         check_construction(fixtures / "construction.ex", paths, root, env)
         check_encoding(fixtures / "encoding.ex", paths, root, env)
         check_chardata(fixtures / "chardata.ex", paths, root, env)
+        check_graphemes(fixtures / "graphemes.ex", paths, root, env)
     if paths:
         check_graphs(paths)
     print("Bitstring integer fields, binary slices, and byte checks passed")
