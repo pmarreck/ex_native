@@ -423,6 +423,12 @@
         maze-render = applicationFor snippetFixtures "maze" "Maze.render_fixture/0" bigintVendor;
         maze-render-benchmark = applicationFor snippetFixtures "maze" "Maze.benchmark/0" bigintVendor;
         duplicate = applicationFor snippetFixtures "maze" "Maze.repeat_fixture/0" bigintVendor;
+        fizzbuzz = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.fizzbuzz/0" bigintVendor;
+        factorial = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.factorial/0" bigintVendor;
+        id3 = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.id3/0" bigintVendor;
+        ordered = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.ordered/0" null;
+        power_of_two = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.power_of_two/0" bigintVendor;
+        returning = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.returning/0" null;
       };
       snippets = pkgs.runCommand "exnative-snippets-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];

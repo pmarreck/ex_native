@@ -197,6 +197,29 @@ The `NativeSnippetWorkloads.population_benchmark/0` entry point at `r119-94cd31`
 
 The two-million-input run took about 5.1 times as long in native code. The difference between the zero-work and full-run medians is approximately 1,679 ms for native and 83 ms for Elixir.
 
+### Additional snippet survey
+
+Pinned Elixir parsed 52 of 57 tracked Elixir files at `649ffe8` in the snippet repository. Caesar cipher, the comprehension syntax example, tail matching, the scraper, and the XML parser report syntax errors. The survey checked 25 original module entry points in isolation with bounded inputs, since several scripts run benchmarks at the top level.
+
+The [additional fixtures](../tests/snippets/additional.ex) compare the original FizzBuzz, tail-recursive factorial, ID3v1 binary parsing, ordered-list check, power-of-two check, and `returning` macro against Elixir and independent expected outputs. ID3 tests place the tag after audio prefixes of different byte lengths and use the pinned size from sibling commit `e9a7e69`. The parser check calls `parse_binary/1` directly.
+
+| Snippet | First observed blocker |
+| --- | --- |
+| Damerau-Levenshtein | `Enum.min/1` |
+| RLE and distance-one edit combinations | `Enum.reverse/1` |
+| Printable binary | `Enum.find_index/2` |
+| Halton and streaming Fibonacci | `Enum.take/2` and `Enum.fetch/2`, respectively |
+| Collection division | `List.duplicate/2` |
+| Numbers to words with its integer-power dependency | `Enum.filter/2` |
+| Quicksort | Deprecated `Enum.partition/2`, which still runs on pinned Elixir |
+| Non-tail factorial and fixed-point combinator example | Non-tail recursive call |
+| Matrix transpose | Recursive return type inference |
+| Integer power | The `non_neg_integer()` typespec |
+| Functional FizzBuzz currying | `:erlang.fun_info/2` |
+| Sparkline and RPN text cleanup | `String.split/2` and `Regex.replace/3`, respectively |
+| Regex exercise | An improper list |
+| UUID validation | Pinned Elixir rejects pattern syntax in the `defguard` head |
+
 ## Outside the version-1 subset
 
 The [specification](ExNative-SPEC.md#24-explicit-non-goals-for-version-1) excludes complete Elixir, Erlang, Mix, and OTP compatibility, BEAM execution, distributed Erlang, remote PIDs, code loading and upgrades, transparent NIFs, ports, ETS, process dictionaries, arbitrary Erlang modules or runtime evaluation, universal terms or package translation, automatic preemption, private heaps, alternate backends, and a stable cross-platform C ABI. Reached exclusions will need explicit diagnostics as the relevant compiler surfaces arrive.

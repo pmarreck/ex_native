@@ -1,4 +1,5 @@
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -29,8 +30,8 @@ def fibonacci(index):
     return current
 
 
-def compare(source, paths, root, env, entry, arguments, expected, warning=None):
-    oracle = run(["elixir", "-r", source, "-e", f"NativeSnippetWorkloads.{entry}()", "--", *arguments], root, env)
+def compare(source, paths, root, env, entry, arguments, expected, warning=None, module="NativeSnippetWorkloads"):
+    oracle = run(["elixir", "-r", source, "-e", f"{module}.{entry}()", "--", *arguments], root, env)
     assert oracle.stdout == expected, (entry, arguments, oracle.stdout)
     if warning:
         assert oracle.stderr.splitlines().count(warning) == 1, oracle.stderr
@@ -145,6 +146,30 @@ def check_maze(source, paths, root, env):
             assert native.stdout == oracle.stdout and native.stderr == b"", native
 
 
+def check_additional(source, paths, root, env):
+    def compare_entry(entry, arguments, expected):
+        compare(source, paths, root, env, entry, arguments, expected, module="NativeAdditionalSnippets")
+
+    for limit in (1, 20, 40):
+        labels = []
+        for number in range(1, limit + 1):
+            label = ("fizz" if number % 3 == 0 else "") + ("buzz" if number % 5 == 0 else "")
+            labels.append(label or number)
+        compare_entry("fizzbuzz", [str(limit)], lines(labels))
+
+    for number in (0, 1, 21, 35):
+        compare_entry("factorial", [str(number)], lines([math.factorial(number)]))
+
+    fields = lines(["T" * 30, "A" * 30, "L" * 30, "2026", "C" * 30])
+    for audio in ["a", "musique", "音楽" * 30]:
+        compare_entry("id3", [audio], fields)
+
+    compare_entry("ordered", [], b"true\ntrue\nfalse\n")
+    for number, expected in [(1, b"true\n"), (3, b"false\n"), (2**100, b"true\n"), (2**100 + 1, b"false\n")]:
+        compare_entry("power_of_two", [str(number)], expected)
+    compare_entry("returning", [], b"3\n3\n")
+
+
 if __name__ == "__main__":
     source = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -153,4 +178,5 @@ if __name__ == "__main__":
         env = {"PATH": os.environ["PATH"], "HOME": scratch, "LANG": "C.UTF-8", "ERL_FLAGS": "+S 2:2"}
         check(source, paths, root, env)
         check_maze(source.with_name("maze.ex"), paths, root, env)
+        check_additional(source.with_name("additional.ex"), paths, root, env)
     print("Original Elixir snippets matched the native executables" if paths else "Elixir snippet outputs verified")
