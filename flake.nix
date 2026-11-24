@@ -278,6 +278,7 @@
         chardata-puts = applicationFor bitFixtures "chardata" "NativeChardata.bad_puts/0" null;
         calendar = applicationFor bitFixtures "chardata" "NativeChardata.calendar/0" null;
         graphemes = applicationFor bitFixtures "graphemes" "NativeGraphemes.main/0" graphemeVendor;
+        grapheme-clip = applicationFor ./examples "grapheme-clip" "ExNativeGraphemeClip.main/0" bigintGraphemeVendor;
         grapheme-slices = applicationFor bitFixtures "graphemes" "NativeGraphemes.slices/0" graphemeVendor;
         grapheme-big = applicationFor bitFixtures "graphemes" "NativeGraphemes.big/0" bigintGraphemeVendor;
         regex = applicationWith bitFixtures "regex" "NativeRegexFixture.main/0" { pcre2 = regexPcre2.out; };
@@ -316,7 +317,7 @@
       m5FixedSegments = pkgs.runCommand "exnative-m5-fixed-segments-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 pkgs.binutils ];
       } ''
-        python3 -B ${./tests/m5/check.py} ${bitFixtures} ${applicationPaths "m5-fixed-segments" bitApplications} ${./examples/binary-codec.ex}
+        python3 -B ${./tests/m5/check.py} ${bitFixtures} ${applicationPaths "m5-fixed-segments" bitApplications} ${./examples}
         touch "$out"
       '';
       comprehensionFixtures = ./tests/m6;
