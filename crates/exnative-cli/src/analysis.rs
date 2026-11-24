@@ -6,12 +6,12 @@ use crate::diagnostic::{Diagnostic, Span};
 use crate::int_checked::{BinaryOp, Unary};
 use crate::numeric;
 use crate::shapes::{Shape, Shapes};
-use crate::wire::{Expr, Function, Node};
+use crate::wire::{Expr, Function, Implementation, Node};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-pub use pattern::{CaseClause, MatchStep};
+pub use pattern::{CaseClause, MatchFailure, MatchStep};
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FunctionId {
@@ -289,14 +289,17 @@ impl TypedExpr {
             ExprKind::Call(_, items)
             | ExprKind::Block(items)
             | ExprKind::Tuple(items)
+            | ExprKind::Case {
+                subjects: items, ..
+            }
             | ExprKind::List(items) => (items, &[], None),
             ExprKind::Puts(value)
             | ExprKind::IntegerUnary(_, value)
             | ExprKind::FloatUnary(_, value)
             | ExprKind::Length(value)
             | ExprKind::BitLengthCheck { value, .. }
+            | ExprKind::BitLiteralCheck { value, .. }
             | ExprKind::BitSize { value, .. }
-            | ExprKind::Case { subject: value, .. }
             | ExprKind::Project { value, .. } => (from_ref(value.as_ref()), &[], None),
             ExprKind::ListFirst { list, default } => {
                 (from_ref(list.as_ref()), &[], default.as_deref())
@@ -327,7 +330,7 @@ impl TypedExpr {
             | ExprKind::LargeInteger(_)
             | ExprKind::Float(_)
             | ExprKind::Variable(_)
-            | ExprKind::CaseValue(_)
+            | ExprKind::CaseValue { .. }
             | ExprKind::Argv
             | ExprKind::Map(_)
             | ExprKind::Struct(_) => (&[], &[], None),
@@ -354,7 +357,7 @@ impl TypedExpr {
                     .checks
                     .iter()
                     .chain(clause.bindings.iter().map(|(_, value)| value))
-                    .chain(clause.guard.as_ref())
+                    .chain(&clause.guards)
                     .chain([&clause.body])
             }))
     }
@@ -416,19 +419,28 @@ pub enum ExprKind {
         default: Option<Box<TypedExpr>>,
     },
     Variable(u32),
-    CaseValue(Vec<MatchStep>),
+    CaseValue {
+        subject: usize,
+        steps: Vec<MatchStep>,
+    },
     BitLengthCheck {
         value: Box<TypedExpr>,
         width: usize,
+    },
+    BitLiteralCheck {
+        value: Box<TypedExpr>,
+        offset: usize,
+        bytes: Vec<u8>,
     },
     BitSize {
         value: Box<TypedExpr>,
         in_bytes: bool,
     },
     Case {
-        subject: Box<TypedExpr>,
+        subjects: Vec<TypedExpr>,
         clauses: Vec<CaseClause>,
         exhaustive: bool,
+        failure: MatchFailure,
     },
     Block(Vec<TypedExpr>),
     Call(FunctionId, Vec<TypedExpr>),
@@ -566,20 +578,57 @@ impl Analyzer<'_> {
                 &function.span,
             )
         })?;
-        if implementation.params.len() != args.len() {
-            return Err(self.reject(
-                "EXN-INTERNAL",
-                format!("invalid parameter count in {id}"),
-                &function.span,
-            ));
-        }
-        let params: Vec<_> = implementation
-            .params
-            .iter()
-            .copied()
-            .zip(args.iter().copied())
-            .collect();
-        let body = self.expression(&implementation.body, id, &params)?;
+        let (params, body) = match implementation {
+            Implementation::Direct { params, body } => {
+                if params.len() != args.len() {
+                    return Err(self.reject(
+                        "EXN-INTERNAL",
+                        format!("invalid parameter count in {id}"),
+                        &function.span,
+                    ));
+                }
+                let params: Vec<_> = params.iter().copied().zip(args.iter().copied()).collect();
+                let body = self.expression(body, id, &params)?;
+                (params, body)
+            }
+            Implementation::Clauses { clauses } => {
+                let params: Vec<_> = args
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .map(|(index, ty)| {
+                        // The frontend's numbered lexical bindings start at zero.
+                        (u32::MAX - index as u32, ty)
+                    })
+                    .collect();
+                let subjects = params
+                    .iter()
+                    .enumerate()
+                    .map(|(index, &(version, ty))| TypedExpr {
+                        id: format!("{id}.argument.{index}"),
+                        span: function.span.clone(),
+                        ty,
+                        kind: ExprKind::Variable(version),
+                    })
+                    .collect();
+                let (ty, kind) = self.match_clauses(
+                    subjects,
+                    clauses,
+                    id,
+                    &[],
+                    MatchFailure::Function(id.clone()),
+                )?;
+                (
+                    params,
+                    TypedExpr {
+                        id: id.to_string(),
+                        span: function.span.clone(),
+                        ty,
+                        kind,
+                    },
+                )
+            }
+        };
         let ty = body.ty;
         if let Some(contract) = &contract {
             contract

@@ -82,10 +82,10 @@ pub enum SpecType {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Implementation {
-    pub params: Vec<u32>,
-    pub body: Expr,
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Implementation {
+    Direct { params: Vec<u32>, body: Expr },
+    Clauses { clauses: Vec<Clause> },
 }
 
 #[derive(Deserialize)]
@@ -160,8 +160,8 @@ pub enum Node {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Clause {
-    pub pattern: Pattern,
-    pub guard: Option<Expr>,
+    pub patterns: Vec<Pattern>,
+    pub guards: Vec<Expr>,
     pub body: Expr,
 }
 
@@ -193,6 +193,10 @@ pub enum BitSegment {
         little: bool,
         signed: bool,
         pattern: Pattern,
+    },
+    LiteralBinary {
+        span: Span,
+        hex: String,
     },
     Unsupported {
         span: Span,

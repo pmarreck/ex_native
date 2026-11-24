@@ -104,16 +104,15 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .reachability
         .capabilities
         .contains_key("float-arithmetic");
-    let ordered_case = program
-        .reachability
-        .capabilities
-        .contains_key("ordered-case");
+    let pattern_runtime = ["ordered-case", "function-clauses"]
+        .iter()
+        .any(|capability| program.reachability.capabilities.contains_key(*capability));
     let output_types = puts_types(program);
     let runtime_errors = representation.integer_runtime
         || float_runtime
         || parsing
         || formatting
-        || ordered_case
+        || pattern_runtime
         || output_types.contains(&Type::Binary);
     if representation.owned_binary {
         rust.push_str(include_str!("runtime/binary.rs"));
@@ -996,8 +995,8 @@ fn expression<'a>(
                 rust.push_str(".clone()");
             }
         }
-        ExprKind::CaseValue(steps) => {
-            let mut value = "_case_subject".to_owned();
+        ExprKind::CaseValue { subject, steps } => {
+            let mut value = format!("_case_subject{subject}");
             for step in steps {
                 match step {
                     MatchStep::Field(index) => write!(value, ".{index}").unwrap(),
@@ -1027,6 +1026,19 @@ fn expression<'a>(
             write!(
                 rust,
                 ").bit_view().bits == {width} {{ \"true\" }} else {{ \"false\" }}"
+            )
+            .unwrap();
+        }
+        ExprKind::BitLiteralCheck {
+            value,
+            offset,
+            bytes,
+        } => {
+            rust.push_str("if (");
+            expression(value, indices, rust, line, mappings, representation);
+            write!(
+                rust,
+                ").bit_view().matches({offset}, &{bytes:?}) {{ \"true\" }} else {{ \"false\" }}"
             )
             .unwrap();
         }

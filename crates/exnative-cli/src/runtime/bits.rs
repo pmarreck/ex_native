@@ -23,6 +23,17 @@ impl Bitstring {
 }
 
 impl BitView<'_> {
+    fn matches(&self, offset: usize, literal: &[u8]) -> bool {
+        debug_assert!(offset + literal.len() * 8 <= self.bits);
+        if offset.is_multiple_of(8) {
+            let start = offset / 8;
+            return self.bytes[start..start + literal.len()] == *literal;
+        }
+        literal.iter().enumerate().all(|(index, byte)| {
+            self.chunk(offset + index * 8, 8) == u64::from(*byte)
+        })
+    }
+
     fn integer(&self, offset: usize, width: usize, little: bool, signed: bool) -> i64 {
         // The pattern length check precedes all extraction.
         debug_assert!(width <= 64 && offset + width <= self.bits);

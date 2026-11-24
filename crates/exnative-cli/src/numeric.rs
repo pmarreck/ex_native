@@ -160,9 +160,12 @@ impl Proof<'_> {
                 self.call(id, facts)
             }
             ExprKind::Case {
-                subject, clauses, ..
+                subjects, clauses, ..
             } => {
-                let subject = self.expression(subject, bindings)?;
+                let facts = subjects
+                    .iter()
+                    .map(|subject| self.expression(subject, bindings))
+                    .collect::<Result<Vec<_>, _>>()?;
                 for clause in clauses {
                     for check in &clause.checks {
                         self.expression(check, bindings)?;
@@ -170,12 +173,14 @@ impl Proof<'_> {
                     let mut clause_bindings = bindings.clone();
                     for (version, value) in &clause.bindings {
                         let known = match &value.kind {
-                            ExprKind::CaseValue(fields) if fields.is_empty() => subject,
+                            ExprKind::CaseValue { subject, steps } if steps.is_empty() => {
+                                facts[*subject]
+                            }
                             _ => None,
                         };
                         clause_bindings.insert(*version, known);
                     }
-                    if let Some(guard) = &clause.guard {
+                    for guard in &clause.guards {
                         self.expression(guard, &clause_bindings)?;
                     }
                     self.expression(&clause.body, &clause_bindings)?;
@@ -200,6 +205,7 @@ impl Proof<'_> {
             }
             ExprKind::Map(_)
             | ExprKind::BitLengthCheck { .. }
+            | ExprKind::BitLiteralCheck { .. }
             | ExprKind::FloatUnary(_, _)
             | ExprKind::FloatBinary(_, _, _)
             | ExprKind::IntegerRadix {
@@ -224,7 +230,7 @@ impl Proof<'_> {
             | ExprKind::Atom(_)
             | ExprKind::Float(_)
             | ExprKind::Argv
-            | ExprKind::CaseValue(_) => Ok(None),
+            | ExprKind::CaseValue { .. } => Ok(None),
         }
     }
 }

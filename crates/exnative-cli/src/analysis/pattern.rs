@@ -1,4 +1,4 @@
-use super::{Analyzer, ExprKind, FunctionId, Type, TypedExpr};
+use super::{Analyzer, ExprKind, FunctionId, Type, TypedExpr, decode_hex};
 use crate::compare::Comparison;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
@@ -8,8 +8,13 @@ use std::collections::BTreeMap;
 pub struct CaseClause {
     pub checks: Vec<TypedExpr>,
     pub bindings: Vec<(u32, TypedExpr)>,
-    pub guard: Option<TypedExpr>,
+    pub guards: Vec<TypedExpr>,
     pub body: TypedExpr,
+}
+
+pub enum MatchFailure {
+    Case,
+    Function(FunctionId),
 }
 
 #[derive(Clone)]
@@ -25,6 +30,7 @@ pub enum MatchStep {
 
 #[derive(Clone)]
 struct Subject {
+    index: usize,
     ty: Type,
     steps: Vec<MatchStep>,
 }
@@ -35,7 +41,10 @@ impl Subject {
             id: id.to_owned(),
             span: span.clone(),
             ty: self.ty,
-            kind: ExprKind::CaseValue(self.steps.clone()),
+            kind: ExprKind::CaseValue {
+                subject: self.index,
+                steps: self.steps.clone(),
+            },
         }
     }
 }
@@ -43,7 +52,7 @@ impl Subject {
 #[derive(Default)]
 struct PatternPlan {
     checks: Vec<TypedExpr>,
-    bindings: BTreeMap<u32, Subject>,
+    bindings: BTreeMap<u32, (Subject, Span)>,
 }
 
 impl Analyzer<'_> {
@@ -55,17 +64,47 @@ impl Analyzer<'_> {
         outer: &[(u32, Type)],
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let subject = self.expression(subject, caller, outer)?;
-        let root = Subject {
-            ty: subject.ty,
-            steps: Vec::new(),
-        };
+        self.match_clauses(vec![subject], clauses, caller, outer, MatchFailure::Case)
+    }
+
+    pub(super) fn match_clauses(
+        &mut self,
+        subjects: Vec<TypedExpr>,
+        clauses: &[Clause],
+        caller: &FunctionId,
+        outer: &[(u32, Type)],
+        failure: MatchFailure,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let roots: Vec<_> = subjects
+            .iter()
+            .enumerate()
+            .map(|(index, subject)| Subject {
+                index,
+                ty: subject.ty,
+                steps: Vec::new(),
+            })
+            .collect();
         let mut lowered = Vec::new();
         let mut exhaustive = false;
-        self.record_capability("ordered-case", "case");
-        for clause in clauses {
+        match &failure {
+            MatchFailure::Case => self.record_capability("ordered-case", "case"),
+            MatchFailure::Function(id) => {
+                self.record_capability("function-clauses", &id.to_string())
+            }
+        }
+        'clauses: for clause in clauses {
+            if clause.patterns.len() != roots.len() {
+                return Err(self.reject(
+                    "EXN-INTERNAL",
+                    "incorrect number of clause patterns",
+                    &clause.body.span,
+                ));
+            }
             let mut plan = PatternPlan::default();
-            if !self.pattern(&clause.pattern, &root, &mut plan, caller, outer)? {
-                continue;
+            for (pattern, subject) in clause.patterns.iter().zip(&roots) {
+                if !self.pattern(pattern, subject, &mut plan, caller, outer)? {
+                    continue 'clauses;
+                }
             }
             let scope: Vec<_> = outer
                 .iter()
@@ -73,28 +112,24 @@ impl Analyzer<'_> {
                 .chain(
                     plan.bindings
                         .iter()
-                        .map(|(version, subject)| (*version, subject.ty)),
+                        .map(|(version, (subject, _))| (*version, subject.ty)),
                 )
                 .collect();
-            let guard = clause
-                .guard
-                .as_ref()
-                .map(|guard| self.expression(guard, caller, &scope))
-                .transpose()?;
+            let guards = self.collection_items(&clause.guards, caller, &scope)?;
             let body = self.expression(&clause.body, caller, &scope)?;
-            exhaustive = plan.checks.is_empty() && guard.is_none();
+            exhaustive = plan.checks.is_empty() && guards.is_empty();
             let bindings = plan
                 .bindings
                 .into_iter()
-                .map(|(version, subject)| {
+                .map(|(version, (subject, span))| {
                     let id = format!("{}.binding.{version}", body.id);
-                    (version, subject.expression(&id, &clause.pattern.span))
+                    (version, subject.expression(&id, &span))
                 })
                 .collect();
             lowered.push(CaseClause {
                 checks: plan.checks,
                 bindings,
-                guard,
+                guards,
                 body,
             });
             if exhaustive {
@@ -110,9 +145,10 @@ impl Analyzer<'_> {
         Ok((
             ty,
             ExprKind::Case {
-                subject: Box::new(subject),
+                subjects,
                 clauses: lowered,
                 exhaustive,
+                failure,
             },
         ))
     }
@@ -131,11 +167,12 @@ impl Analyzer<'_> {
             PatternNode::Variable {
                 version: Some(version),
             } => {
-                if let Some(previous) = plan.bindings.get(version) {
+                if let Some((previous, _)) = plan.bindings.get(version) {
                     let expected = previous.expression("repeated pattern variable", span);
                     plan.exact(subject, expected, span);
                 } else {
-                    plan.bindings.insert(*version, subject.clone());
+                    plan.bindings
+                        .insert(*version, (subject.clone(), span.clone()));
                 }
             }
             PatternNode::Pin {
@@ -181,7 +218,17 @@ impl Analyzer<'_> {
                 for (index, (item, ty)) in items.iter().zip(fields.clone()).enumerate() {
                     let mut steps = subject.steps.clone();
                     steps.push(MatchStep::Field(index));
-                    if !self.pattern(item, &Subject { ty, steps }, plan, caller, outer)? {
+                    if !self.pattern(
+                        item,
+                        &Subject {
+                            index: subject.index,
+                            ty,
+                            steps,
+                        },
+                        plan,
+                        caller,
+                        outer,
+                    )? {
                         return Ok(false);
                     }
                 }
@@ -244,6 +291,34 @@ impl Analyzer<'_> {
                     signed,
                     pattern,
                 } => (*width, *little, *signed, pattern, span),
+                BitSegment::LiteralBinary { span, hex } => {
+                    let bytes = decode_hex(hex).ok_or_else(|| {
+                        self.reject("EXN-INTERNAL", "invalid binary segment from frontend", span)
+                    })?;
+                    let end = bytes
+                        .len()
+                        .checked_mul(8)
+                        .and_then(|width| offset.checked_add(width))
+                        .ok_or_else(|| {
+                            self.reject(
+                                "EXN-PATTERN",
+                                "bit segment widths exceed the native size range",
+                                span,
+                            )
+                        })?;
+                    plan.checks.push(TypedExpr {
+                        id: "bit-pattern-binary".into(),
+                        span: span.clone(),
+                        ty: Type::Atom,
+                        kind: ExprKind::BitLiteralCheck {
+                            value: Box::new(subject.expression("bit-pattern-subject", span)),
+                            offset,
+                            bytes,
+                        },
+                    });
+                    offset = end;
+                    continue;
+                }
                 BitSegment::Unsupported { span, description } => {
                     return Err(self.reject(
                         "EXN-PATTERN",
@@ -269,6 +344,7 @@ impl Analyzer<'_> {
             if !self.pattern(
                 field,
                 &Subject {
+                    index: subject.index,
                     ty: Type::Integer,
                     steps,
                 },

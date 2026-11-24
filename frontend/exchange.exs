@@ -99,15 +99,27 @@ defmodule ExNative.Frontend.Exchange do
   defp spec_type({:integer, _, value}), do: unsupported(Integer.to_string(value))
   defp spec_type(_type), do: unsupported("typespec expression")
 
-  defp implementation([{_meta, params, [], body}], id, file, origin) do
+  defp implementation([{_meta, params, [], body}] = clauses, id, file, origin) do
     bindings = Enum.map(params, &parameter/1)
 
     if Enum.all?(bindings, &is_integer/1) and length(Enum.uniq(bindings)) == length(bindings) do
-      %{params: bindings, body: expression(body, id, file, origin)}
+      %{kind: "direct", params: bindings, body: expression(body, id, file, origin)}
+    else
+      clause_implementation(clauses, id, file, origin)
     end
   end
 
-  defp implementation(_clauses, _id, _file, _origin), do: nil
+  defp implementation(clauses, id, file, origin),
+    do: clause_implementation(clauses, id, file, origin)
+
+  defp clause_implementation(clauses, id, file, origin) do
+    %{
+      kind: "clauses",
+      clauses: Enum.with_index(clauses, fn {meta, params, guards, body}, index ->
+        clause(params, guards, body, "#{id}.clause.#{index}", file, span(file, meta, origin))
+      end)
+    }
+  end
 
   defp parameter({name, meta, context}) when is_atom(name) and is_atom(context), do: meta[:version]
   defp parameter(_), do: nil
@@ -252,15 +264,20 @@ defmodule ExNative.Frontend.Exchange do
 
   defp case_clause({:->, meta, [[head], body]}, id, file, fallback) do
     origin = span(file, meta, fallback)
-    {pattern, guard} =
-      case head do
-        {:when, _, [pattern, guard]} -> {pattern, expression(guard, id <> ".guard", file, origin)}
-        pattern -> {pattern, nil}
-      end
+    case head do
+      {:when, _, [pattern, guard]} -> clause([pattern], guard_alternatives(guard), body, id, file, origin)
+      pattern -> clause([pattern], [], body, id, file, origin)
+    end
+  end
 
+  defp guard_alternatives({:when, _, [left, right]}),
+    do: guard_alternatives(left) ++ guard_alternatives(right)
+  defp guard_alternatives(guard), do: [guard]
+
+  defp clause(patterns, guards, body, id, file, origin) do
     %{
-      pattern: pattern(pattern, id <> ".pattern", file, origin),
-      guard: guard,
+      patterns: Enum.with_index(patterns, &pattern(&1, "#{id}.pattern.#{&2}", file, origin)),
+      guards: children(guards, id <> ".guard", file, origin),
       body: expression(body, id <> ".body", file, origin)
     }
   end
@@ -305,6 +322,11 @@ defmodule ExNative.Frontend.Exchange do
 
   defp tuple_pattern(items, id, file, origin) do
     %{kind: "tuple", items: Enum.with_index(items, &pattern(&1, "#{id}.#{&2}", file, origin))}
+  end
+
+  defp bit_pattern({:"::", meta, [bytes, {:binary, _, _}]}, _id, file, fallback)
+       when is_binary(bytes) do
+    %{kind: "literal_binary", span: span(file, meta, fallback), hex: Base.encode16(bytes, case: :lower)}
   end
 
   defp bit_pattern({:"::", meta, [value, spec]}, id, file, fallback) do

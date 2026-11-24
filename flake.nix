@@ -172,13 +172,15 @@
       patternFixtures = ./tests/m3;
       patternApplications = {
         case = applicationFor patternFixtures "case" "NativeCase.main/0" null;
+        functions = applicationFor patternFixtures "functions" "NativeFunctionClauses.main/0" null;
+        function-missing = applicationFor patternFixtures "functions" "NativeFunctionClauses.missing/0" null;
         missing = applicationFor patternFixtures "case" "NativeCase.missing/0" null;
         segment = applicationFor patternFixtures "case" "NativeCase.segment/0" null;
       };
       m3Case = pkgs.runCommand "exnative-m3-case-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
       } ''
-        python3 -B ${./tests/m3/check.py} ${patternFixtures}/case.ex ${applicationPaths "m3-case" patternApplications}
+        python3 -B ${./tests/m3/check.py} ${patternFixtures} ${applicationPaths "m3-case" patternApplications}
         touch "$out"
       '';
       bitFixtures = ./tests/m5;

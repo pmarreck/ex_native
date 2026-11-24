@@ -39,7 +39,8 @@ def check(source, paths, root, env):
     assert b"(CaseClauseError)" in native.stderr and b":miss" in native.stderr
     assert run(paths["segment"]["executable"], root=root, env=env).stdout == segment
 
-    for app in paths.values():
+    for name in ("case", "missing", "segment"):
+        app = paths[name]
         report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
         assert report["dependencies"] == []
         assert "ordered-case" in report["capabilities"]
@@ -54,11 +55,38 @@ def check(source, paths, root, env):
     assert diagnostic["span"]["file"] == str(source), diagnostic
 
 
+def check_function_clauses(source, paths, root, env):
+    suffix = b"true\nfalse\nguard accepted\nguard accepted\nguard fallthrough\n66\nshort\n7\nwrong_prefix\n"
+    for args, selection in [
+        ((), b"default"),
+        (("literal",), b"first clause"),
+        (("match",), b"repeated argument"),
+        (("fallback",), b"fallback"),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", "NativeFunctionClauses.main()", "--", *args, root=root, env=env)
+        assert oracle.stdout == selection + b"\n" + suffix, (args, oracle.stdout)
+        if paths:
+            assert run(paths["functions"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
+
+    oracle = run("elixir", "-r", source, "-e", "NativeFunctionClauses.missing()", root=root, env=env, status=1)
+    assert oracle.stdout == b"before\n" and b"(FunctionClauseError)" in oracle.stderr and b"only/1" in oracle.stderr
+    if paths:
+        native = run(paths["function-missing"]["executable"], root=root, env=env, status=1)
+        assert native.stdout == oracle.stdout
+        assert b"(FunctionClauseError)" in native.stderr and b"NativeFunctionClauses.only/1" in native.stderr
+        for name in ("functions", "function-missing"):
+            evidence = Path(paths[name]["evidence"])
+            report = json.loads((evidence / "reachability.json").read_text())
+            assert "function-clauses" in report["capabilities"]
+            assert report["dependencies"] == []
+
+
 if __name__ == "__main__":
-    source = Path(sys.argv[1]).resolve()
+    fixtures = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
     with tempfile.TemporaryDirectory(prefix="exnative-case-") as scratch:
         root = Path(scratch)
         env = {"PATH": os.environ["PATH"], "HOME": str(root), "LANG": "C.UTF-8", "ERL_FLAGS": "+S 2:2"}
-        check(source, paths, root, env)
-    print("Ordered case checks passed")
+        check(fixtures / "case.ex", paths, root, env)
+        check_function_clauses(fixtures / "functions.ex", paths, root, env)
+    print("Ordered cases and function clauses passed")

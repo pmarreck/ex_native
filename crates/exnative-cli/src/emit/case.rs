@@ -1,5 +1,5 @@
 use super::{Mapping, Representation, coerce, expression, type_name};
-use crate::analysis::{ExprKind, FunctionId, Type, TypedExpr};
+use crate::analysis::{ExprKind, FunctionId, MatchFailure, Type, TypedExpr};
 use crate::shapes::Shape;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -13,24 +13,30 @@ pub(super) fn emit<'a>(
     representation: Representation<'_>,
 ) {
     let ExprKind::Case {
-        subject,
+        subjects,
         clauses,
         exhaustive,
+        failure,
     } = &expr.kind
     else {
         unreachable!("case emitter requires an ordered case");
     };
-    write!(
-        rust,
-        "{{ let _case_subject: {} = ",
-        type_name(subject.ty, representation)
-    )
-    .unwrap();
-    expression(subject, indices, rust, line, mappings, representation);
-    rust.push_str("; 'exn_case: { ");
+    rust.push_str("{ ");
+    for (index, subject) in subjects.iter().enumerate() {
+        write!(
+            rust,
+            "let _case_subject{index}: {} = ",
+            type_name(subject.ty, representation)
+        )
+        .unwrap();
+        expression(subject, indices, rust, line, mappings, representation);
+        rust.push_str("; ");
+    }
+    rust.push_str("'exn_case: { ");
     for clause in clauses {
         let has_checks = !clause.checks.is_empty();
-        let needs_scope = !has_checks && clause.guard.is_some();
+        let guarded = !clause.guards.is_empty();
+        let needs_scope = !has_checks && guarded;
         if needs_scope {
             rust.push_str("{ ");
         }
@@ -56,11 +62,18 @@ pub(super) fn emit<'a>(
             expression(value, indices, rust, line, mappings, representation);
             rust.push_str("; ");
         }
-        if let Some(guard) = &clause.guard {
-            rust.push_str("let _guard = (|| -> Result<_, RuntimeError> { Ok(");
-            expression(guard, indices, rust, line, mappings, representation);
-            let test = guard_test(guard.ty, representation);
-            write!(rust, ") }})(); if {test} {{ ").unwrap();
+        if guarded {
+            rust.push_str("if ");
+            for (index, guard) in clause.guards.iter().enumerate() {
+                if index > 0 {
+                    rust.push_str(" || ");
+                }
+                rust.push_str("{ let _guard = (|| -> Result<_, RuntimeError> { Ok(");
+                expression(guard, indices, rust, line, mappings, representation);
+                let test = guard_test(guard.ty, representation);
+                write!(rust, ") }})(); {test} }} ").unwrap();
+            }
+            rust.push_str("{ ");
         }
         write!(
             rust,
@@ -71,7 +84,7 @@ pub(super) fn emit<'a>(
         expression(&clause.body, indices, rust, line, mappings, representation);
         let result = coerce("_body", clause.body.ty, expr.ty, representation.shapes);
         write!(rust, "; break 'exn_case {result}; ").unwrap();
-        if clause.guard.is_some() {
+        if guarded {
             rust.push_str("} ");
         }
         if has_checks || needs_scope {
@@ -79,8 +92,20 @@ pub(super) fn emit<'a>(
         }
     }
     if !exhaustive {
-        let value = value_text("&_case_subject", subject.ty, representation);
-        write!(rust, "return Err(RuntimeError::CaseClause({value})); ").unwrap();
+        match failure {
+            MatchFailure::Case => {
+                let value = value_text("&_case_subject0", subjects[0].ty, representation);
+                write!(rust, "return Err(RuntimeError::CaseClause({value})); ").unwrap();
+            }
+            MatchFailure::Function(id) => {
+                write!(
+                    rust,
+                    "return Err(RuntimeError::FunctionClause({:?})); ",
+                    id.to_string()
+                )
+                .unwrap();
+            }
+        }
     }
     rust.push_str("} }");
 }
