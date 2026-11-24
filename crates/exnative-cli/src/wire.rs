@@ -149,9 +149,10 @@ pub enum Node {
         success: Box<Expr>,
         otherwise: Option<Vec<Clause>>,
     },
-    TryAfter {
+    Try {
         body: Box<Expr>,
-        cleanup: Box<Expr>,
+        success: Option<Vec<Clause>>,
+        cleanup: Option<Box<Expr>>,
     },
     For {
         steps: Vec<ForStep>,

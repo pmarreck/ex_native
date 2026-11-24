@@ -368,6 +368,7 @@ pub(super) fn emit<'a>(
                 MatchFailure::Case => "CaseClause",
                 MatchFailure::Assignment => "Match",
                 MatchFailure::WithElse => "WithClause",
+                MatchFailure::TryElse => "TryClause",
                 MatchFailure::Function(_)
                 | MatchFailure::Comprehension
                 | MatchFailure::BinaryFrame

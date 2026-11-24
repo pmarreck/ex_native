@@ -184,14 +184,23 @@ defmodule ExNative.Frontend.Exchange do
   end
 
   defp node({:try, _, [options]}, id, file, origin) do
-    case Enum.sort(Keyword.keys(options)) do
-      [:after, :do] ->
-        %{kind: "try_after",
-          body: expression(Keyword.fetch!(options, :do), id <> ".do", file, origin),
-          cleanup: expression(Keyword.fetch!(options, :after), id <> ".after", file, origin)}
+    if Keyword.drop(options, [:do, :after, :else]) == [] do
+      success =
+        case Keyword.fetch(options, :else) do
+          {:ok, clauses} -> Enum.with_index(clauses, &case_clause(&1, "#{id}.else.#{&2}", file, origin))
+          :error -> nil
+        end
 
-      _ ->
-        unsupported("try clauses outside the supported after form")
+      cleanup =
+        case Keyword.fetch(options, :after) do
+          {:ok, cleanup} -> expression(cleanup, id <> ".after", file, origin)
+          :error -> nil
+        end
+
+      %{kind: "try", body: expression(Keyword.fetch!(options, :do), id <> ".do", file, origin),
+        success: success, cleanup: cleanup}
+    else
+      unsupported("try with rescue or catch clauses")
     end
   end
 

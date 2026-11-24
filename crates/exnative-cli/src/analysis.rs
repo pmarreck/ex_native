@@ -1079,18 +1079,18 @@ impl Analyzer<'_> {
                 success,
                 otherwise,
             } => self.with_expression(steps, success, otherwise.as_deref(), caller, params)?,
-            Node::TryAfter { body, cleanup } => {
-                let body = self.expression(body, caller, params)?;
-                let cleanup = self.expression(cleanup, caller, params)?;
-                self.record_capability("try-after", "try with cleanup");
-                (
-                    body.ty,
-                    ExprKind::TryAfter {
-                        body: Box::new(body),
-                        cleanup: Box::new(cleanup),
-                    },
-                )
-            }
+            Node::Try {
+                body,
+                success,
+                cleanup,
+            } => self.try_expression(
+                expr,
+                body,
+                success.as_deref(),
+                cleanup.as_deref(),
+                caller,
+                params,
+            )?,
             Node::For { steps, result } => self.comprehension(steps, result, caller, params)?,
             Node::Call { module, name, args } => {
                 return self.call(expr, caller, params, module.as_deref(), name, args);
@@ -1324,6 +1324,40 @@ impl Analyzer<'_> {
             ty,
             kind,
         })
+    }
+
+    fn try_expression(
+        &mut self,
+        expr: &Expr,
+        body: &Expr,
+        success: Option<&[crate::wire::Clause]>,
+        cleanup: Option<&Expr>,
+        caller: &FunctionId,
+        params: &[(u32, Type)],
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let mut body = self.expression(body, caller, params)?;
+        if let Some(success) = success {
+            let (ty, kind) =
+                self.match_clauses(vec![body], success, caller, params, MatchFailure::TryElse)?;
+            body = TypedExpr {
+                id: format!("{}.else", expr.id),
+                span: expr.span.clone(),
+                ty,
+                kind,
+            };
+        }
+        let Some(cleanup) = cleanup else {
+            return Ok((body.ty, body.kind));
+        };
+        let cleanup = self.expression(cleanup, caller, params)?;
+        self.record_capability("try-after", "try with cleanup");
+        Ok((
+            body.ty,
+            ExprKind::TryAfter {
+                body: Box::new(body),
+                cleanup: Box::new(cleanup),
+            },
+        ))
     }
 
     fn invoke(

@@ -142,6 +142,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         "for-into",
         "bit-construction",
         "try-after",
+        "try-else",
     ]
     .iter()
     .any(|capability| program.reachability.capabilities.contains_key(*capability));

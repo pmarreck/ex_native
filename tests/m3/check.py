@@ -194,6 +194,21 @@ def check_cleanup(source, paths, root, env):
             native = run(paths["cleanup"]["executable"], *args, root=root, env=env, status=status)
             assert native.stdout == expected and native.stderr == message
 
+    for args, stdout, message in [
+        ((), b"body\nelse\nouter\ncleanup\nbody\n", b""),
+        (("body-error",), b"body\ncleanup\n",
+         b"** (MatchError) no match of right hand side value:\n\n    :body_failed\n\n"),
+        (("else-error",), b"body\ncleanup\n",
+         b'** (TryClauseError) no try clause matching:\n\n    {:wrong, "body"}\n\n'),
+    ]:
+        status = int(bool(message))
+        oracle = run("elixir", "-r", source, "-e", "NativeCleanup.else_result()", "--", *args,
+                     root=root, env=env, status=status)
+        assert oracle.stdout == stdout and oracle.stderr.startswith(message), (args, oracle.stderr)
+        if paths:
+            native = run(paths["cleanup-else"]["executable"], *args, root=root, env=env, status=status)
+            assert native.stdout == stdout and native.stderr == message
+
 
 def check_conditionals(source, paths, root, env):
     suffix = b"unless branch\nright evaluated\nright\nleft\nfalse\nzero\nhigh\ntruthy number\n"

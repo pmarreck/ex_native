@@ -170,6 +170,7 @@ pub enum MatchFailure {
     Function(FunctionId),
     Assignment,
     WithElse,
+    TryElse,
     Comprehension,
     BinaryFrame,
     Unreachable,
@@ -280,6 +281,7 @@ impl Analyzer<'_> {
             MatchFailure::Assignment | MatchFailure::WithElse => {
                 self.record_capability("with", "with")
             }
+            MatchFailure::TryElse => self.record_capability("try-else", "try else"),
             MatchFailure::Comprehension => self.record_capability("for-list", "for"),
             MatchFailure::BinaryFrame => self.record_capability("for-binary", "binary frame"),
             MatchFailure::Unreachable => {}

@@ -83,10 +83,11 @@ defmodule ExNative.Frontend.Bindings do
     {[], %{expr | node: node}, next}
   end
 
-  defp prepare(%{node: %{kind: "try_after"} = node} = expr, next) do
+  defp prepare(%{node: %{kind: "try"} = node} = expr, next) do
     {body, next} = expression(node.body, next)
-    {cleanup, next} = expression(node.cleanup, next)
-    {[], %{expr | node: %{node | body: body, cleanup: cleanup}}, next}
+    {success, next} = if node.success, do: clauses(node.success, next), else: {nil, next}
+    {cleanup, next} = if node.cleanup, do: expression(node.cleanup, next), else: {nil, next}
+    {[], %{expr | node: %{node | body: body, success: success, cleanup: cleanup}}, next}
   end
 
   defp prepare(%{node: %{kind: "call", args: args} = node} = expr, next) do
