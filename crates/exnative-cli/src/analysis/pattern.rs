@@ -18,6 +18,23 @@ pub struct CaseClause {
     pub body: TypedExpr,
 }
 
+fn alias_layout(pattern: &Pattern, ty: Type, shapes: &Shapes) -> bool {
+    match &pattern.node {
+        PatternNode::Alias { left, right } => {
+            alias_layout(left, ty, shapes) && alias_layout(right, ty, shapes)
+        }
+        PatternNode::Tuple { items } => {
+            matches!(shapes.get(ty), Some(Shape::Tuple(fields)) if fields.len() == items.len())
+        }
+        PatternNode::Fields { .. } => {
+            matches!(shapes.get(ty), Some(Shape::Map(_) | Shape::Struct { .. }))
+        }
+        PatternNode::List { .. } => shapes.list_element(ty).is_some(),
+        PatternNode::Segments { .. } => ty.is_bit_sequence(),
+        _ => true,
+    }
+}
+
 pub enum MatchCheck {
     Predicate(TypedExpr),
     BitExtent {
@@ -361,8 +378,13 @@ impl Analyzer<'_> {
         let span = &pattern.span;
         match &pattern.node {
             PatternNode::Alias { left, right } => {
-                return Ok(self.pattern(left, subject, plan, caller, outer)?
-                    && self.pattern(right, subject, plan, caller, outer)?);
+                let Some(subject) = self.narrow_subject(subject, plan, span, |ty, shapes| {
+                    alias_layout(left, ty, shapes) && alias_layout(right, ty, shapes)
+                }) else {
+                    return Ok(false);
+                };
+                return Ok(self.pattern(left, &subject, plan, caller, outer)?
+                    && self.pattern(right, &subject, plan, caller, outer)?);
             }
             PatternNode::Wildcard => {}
             PatternNode::Variable {

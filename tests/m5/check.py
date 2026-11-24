@@ -320,6 +320,19 @@ def check_regex(source, paths, root, env):
         report = json.loads(evidence.read_text())
         assert "String.Chars.NativeInterpolationLabel.to_string/1" in report["functions"]
 
+    for args, wanted in [
+        ((), b"word\ntrue\n"),
+        (("item",), b"item\nfalse\n"),
+        (("(",), b"missing closing parenthesis\n1\n"),
+        (("é(",), b"missing closing parenthesis\n3\n"),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", "NativeRegexFixture.compile_result()", "--", *args,
+                     root=root, env=env)
+        assert oracle.stdout == b"compile input\n" + wanted, (args, oracle.stdout)
+        if paths:
+            native = run(paths["regex-dynamic-result"]["executable"], *args, root=root, env=env)
+            assert native.stdout == oracle.stdout and native.stderr == b"", (args, native.stderr)
+
     oracle = run("elixir", "-r", source, "-e", "NativeRegexFixture.bytes_only()", root=root, env=env)
     assert oracle.stdout == b"true\n"
     if paths:
@@ -354,7 +367,7 @@ def check_graphs(paths):
         assert ("decoded-bit-segments" in report["capabilities"]) == (name == "decoded-segments")
         assert ("bit-construction" in report["capabilities"]) == (name in {"regex-dynamic", "regex-dynamic-values", "pinned-prefixes"} or name.startswith(("construction", "encoding")))
         assert ("encoded-bit-segments" in report["capabilities"]) == name.startswith("encoding")
-        assert ("utf8-chardata" in report["capabilities"]) == (name.startswith("chardata") or name == "regex-dynamic-values")
+        assert ("utf8-chardata" in report["capabilities"]) == (name.startswith("chardata") or name in {"regex-dynamic-values", "regex-dynamic-result"})
         assert ("variable-integer-segments" in report["capabilities"]) == (name in {"wide-integers", "construction"})
 
 

@@ -1080,6 +1080,7 @@ fn expression<'a>(
             source,
             options,
             terms,
+            result,
         } => {
             rust.push_str("{ let _source = ");
             expression(source, indices, rust, line, mappings, representation);
@@ -1087,9 +1088,39 @@ fn expression<'a>(
             let exported = options
                 .iter()
                 .any(|option| matches!(option, RegexOption::Export));
-            write!(rust, "; let _program = RegexProgram::compile_dynamic(_source.as_bytes(), {flags}, {crlf}, {exported})?; std::rc::Rc::new((").unwrap();
+            write!(rust, "; let _compiled = RegexProgram::compile_dynamic(_source.as_bytes(), {flags}, {crlf}, {exported}); ").unwrap();
+            if result.is_some() {
+                rust.push_str("match _compiled { Ok(_program) => { let _regex = ");
+            } else {
+                rust.push_str("let _program = _compiled?; ");
+            }
+            rust.push_str("std::rc::Rc::new((");
             expression(terms, indices, rust, line, mappings, representation);
-            rust.push_str(", _program, _source)) }");
+            rust.push_str(", _program, _source))");
+            if let Some(result) = result {
+                let success = coerce(
+                    "std::rc::Rc::new((\"ok\", _regex))",
+                    result.success,
+                    expr.ty,
+                    representation.shapes,
+                );
+                let failure = coerce(
+                    "std::rc::Rc::new((\"error\", std::rc::Rc::new((_reason, _position))))",
+                    result.failure,
+                    expr.ty,
+                    representation.shapes,
+                );
+                let (point, position) = if representation.bigint {
+                    (
+                        "Integer::Small(i64::from(point))",
+                        "Integer::Small(_position)",
+                    )
+                } else {
+                    ("i64::from(point)", "_position")
+                };
+                write!(rust, "; {success} }}, Err(RuntimeError::RegexPattern(message, offset)) => {{ let _reason = List::from_values(message.bytes().map(|point| {point})); let _position = i64::try_from(offset).map_err(|_| RuntimeError::SystemLimit)?; let _position = {position}; {failure} }}, Err(error) => return Err(error), }}").unwrap();
+            }
+            rust.push_str(" }");
         }
         ExprKind::Regex {
             left,

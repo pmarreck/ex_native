@@ -145,6 +145,21 @@ defmodule NativeRegexFixture do
     Regex.compile!(List.first(System.argv(), "("))
   end
 
+  def compile_result do
+    {:ok, %Regex{source: "fixed"}} = Regex.compile("fixed")
+    source = observe("compile input", List.first(System.argv(), "word"))
+
+    case Regex.compile(source, "i") do
+      {:ok, %Regex{source: saved, opts: [:caseless]} = regex} ->
+        IO.puts(saved)
+        IO.puts(Regex.match?(regex, "WORD"))
+
+      {:error, {reason, position}} ->
+        IO.puts(List.to_string(reason))
+        IO.puts(position)
+    end
+  end
+
   def dynamic_values do
     value =
       case List.first(System.argv(), "atom") do

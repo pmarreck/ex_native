@@ -77,8 +77,7 @@ pub enum Adapter {
     StringToCharlist,
     Grapheme(GraphemeOp),
     Regex(RegexCall),
-    CompileRegex,
-    CompileRegexOptions,
+    CompileRegex { raising: bool, options: bool },
     BinaryContains,
     StringChars,
     ListToString,
@@ -169,8 +168,12 @@ impl Adapter {
             ("Regex", "run", 3) => Some(Self::Regex(RegexCall::RunOptions)),
             ("Regex", "named_captures", 2) => Some(Self::Regex(RegexCall::Named)),
             ("Regex", "named_captures", 3) => Some(Self::Regex(RegexCall::NamedOptions)),
-            ("Regex", "compile!", 1) => Some(Self::CompileRegex),
-            ("Regex", "compile!", 2) => Some(Self::CompileRegexOptions),
+            ("Regex", name @ ("compile" | "compile!"), arity @ (1 | 2)) => {
+                Some(Self::CompileRegex {
+                    raising: name == "compile!",
+                    options: arity == 2,
+                })
+            }
             ("String", "match?", 2) => Some(Self::Regex(RegexCall::StringFirst)),
             ("String.Chars", "to_string", 1) => Some(Self::StringChars),
             ("Kernel", "=~", 2) => Some(Self::Regex(RegexCall::Operator)),
@@ -267,8 +270,12 @@ impl Adapter {
             Self::Regex(RegexCall::RunOptions) => "Regex.run/3",
             Self::Regex(RegexCall::Named) => "Regex.named_captures/2",
             Self::Regex(RegexCall::NamedOptions) => "Regex.named_captures/3",
-            Self::CompileRegex => "Regex.compile!/1",
-            Self::CompileRegexOptions => "Regex.compile!/2",
+            Self::CompileRegex { raising, options } => match (raising, options) {
+                (false, false) => "Regex.compile/1",
+                (false, true) => "Regex.compile/2",
+                (true, false) => "Regex.compile!/1",
+                (true, true) => "Regex.compile!/2",
+            },
             Self::StringChars => "String.Chars.to_string/1",
             Self::Regex(RegexCall::StringFirst) => "String.match?/2",
             Self::Regex(RegexCall::Operator) | Self::BinaryContains => "Kernel.=~/2",
@@ -330,7 +337,7 @@ impl Adapter {
             Self::StringToCharlist | Self::ListToString => "utf8-chardata",
             Self::Grapheme(_) => "unicode-grapheme",
             Self::Regex(_) => "regex",
-            Self::CompileRegex | Self::CompileRegexOptions => "regex-compile",
+            Self::CompileRegex { .. } => "regex-compile",
             Self::StringChars => "string-interpolation",
             Self::BinaryContains => "binary-search",
             Self::Argv => "argv",
@@ -458,6 +465,11 @@ pub struct RegexRun {
     pub capture: RegexCapture,
     pub indices: bool,
     pub offsets: Vec<TypedExpr>,
+}
+
+pub struct RegexCompileResult {
+    pub success: Type,
+    pub failure: Type,
 }
 
 pub struct Program {
@@ -770,6 +782,7 @@ pub enum ExprKind {
         source: Box<TypedExpr>,
         options: Vec<RegexOption>,
         terms: Box<TypedExpr>,
+        result: Option<RegexCompileResult>,
     },
     Regex {
         left: Box<TypedExpr>,
@@ -2344,12 +2357,12 @@ impl Analyzer<'_> {
                     },
                 )
             }
-            Adapter::CompileRegex | Adapter::CompileRegexOptions => {
+            Adapter::CompileRegex { raising, .. } => {
                 let source = args.next().expect("resolved regex compile arity");
                 if source.ty != Type::Binary {
                     return Err(self.reject(
                         "EXN-TYPE",
-                        "Regex.compile! requires a binary pattern",
+                        format!("{} requires a binary pattern", adapter.name()),
                         &source.span,
                     ));
                 }
@@ -2364,7 +2377,10 @@ impl Analyzer<'_> {
                     options.ok_or_else(|| {
                         self.reject(
                             "EXN-UNSUPPORTED",
-                            "Regex.compile! requires literal supported modifiers in this milestone",
+                            format!(
+                                "{} requires literal supported modifiers in this milestone",
+                                adapter.name()
+                            ),
                             &value.span,
                         )
                     })?
@@ -2372,7 +2388,7 @@ impl Analyzer<'_> {
                     Vec::new()
                 };
                 self.record_capability("regex", adapter.name());
-                self.compiled_regex(source, options, span)
+                self.compiled_regex(source, options, raising, span)
             }
             Adapter::StringChars => {
                 let value = args.next().expect("resolved String.Chars arity");
@@ -2918,6 +2934,7 @@ impl Analyzer<'_> {
         &mut self,
         source: TypedExpr,
         options: Vec<RegexOption>,
+        raising: bool,
         span: &Span,
     ) -> (Type, ExprKind) {
         let atom = |id: String, name: &str| TypedExpr {
@@ -2954,7 +2971,7 @@ impl Analyzer<'_> {
             kind: ExprKind::List { items, tail: None },
         };
         let program = self.shapes.regex_program();
-        let ty = self.shapes.struct_type(
+        let regex = self.shapes.struct_type(
             "Elixir.Regex".into(),
             vec![
                 ("opts".into(), terms.ty),
@@ -2963,12 +2980,25 @@ impl Analyzer<'_> {
             ],
             &["re_pattern".into(), "source".into(), "opts".into()],
         );
+        let (ty, result) = if raising {
+            (regex, None)
+        } else {
+            let success = self.shapes.tuple(vec![Type::Atom, regex]);
+            let charlist = self.shapes.list(Some(Type::Integer));
+            let reason = self.shapes.tuple(vec![charlist, Type::Integer]);
+            let failure = self.shapes.tuple(vec![Type::Atom, reason]);
+            (
+                self.shapes.union([success, failure]),
+                Some(RegexCompileResult { success, failure }),
+            )
+        };
         (
             ty,
             ExprKind::RegexCompile {
                 source: Box::new(source),
                 options,
                 terms: Box::new(terms),
+                result,
             },
         )
     }
