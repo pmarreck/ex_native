@@ -81,6 +81,8 @@ pub enum Adapter {
     ListFirstDefault,
     TupleSize,
     TupleElement,
+    BitSize,
+    ByteSize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -158,6 +160,8 @@ impl Adapter {
             ("List", "first", 2) => Some(Self::ListFirstDefault),
             ("erlang" | "Kernel", "tuple_size", 1) => Some(Self::TupleSize),
             ("Kernel", "elem", 2) => Some(Self::TupleElement),
+            ("erlang" | "Kernel", "bit_size", 1) => Some(Self::BitSize),
+            ("erlang" | "Kernel", "byte_size", 1) => Some(Self::ByteSize),
             ("erlang" | "Kernel", name, 2) => Comparison::from_call(name).map(Self::Compare),
             _ => None,
         }
@@ -218,6 +222,8 @@ impl Adapter {
             Self::ListFirstDefault => "List.first/2",
             Self::TupleSize => "Kernel.tuple_size/1",
             Self::TupleElement => "Kernel.elem/2",
+            Self::BitSize => "Kernel.bit_size/1",
+            Self::ByteSize => "Kernel.byte_size/1",
         }
     }
 
@@ -234,6 +240,7 @@ impl Adapter {
             Self::MapGet | Self::MapGetDefault | Self::MapHasKey | Self::MapSize => "typed-map",
             Self::ListLength | Self::ListFirst | Self::ListFirstDefault => "typed-list",
             Self::TupleSize | Self::TupleElement => "typed-tuple",
+            Self::BitSize | Self::ByteSize => "bit-segments",
         }
     }
 }
@@ -288,6 +295,7 @@ impl TypedExpr {
             | ExprKind::FloatUnary(_, value)
             | ExprKind::Length(value)
             | ExprKind::BitLengthCheck { value, .. }
+            | ExprKind::BitSize { value, .. }
             | ExprKind::Case { subject: value, .. }
             | ExprKind::Project { value, .. } => (from_ref(value.as_ref()), &[], None),
             ExprKind::ListFirst { list, default } => {
@@ -412,6 +420,10 @@ pub enum ExprKind {
     BitLengthCheck {
         value: Box<TypedExpr>,
         width: usize,
+    },
+    BitSize {
+        value: Box<TypedExpr>,
+        in_bytes: bool,
     },
     Case {
         subject: Box<TypedExpr>,
@@ -624,9 +636,6 @@ impl Analyzer<'_> {
                         &expr.span,
                     )
                 })?;
-                if std::str::from_utf8(&data).is_err() {
-                    return Err(unsupported("non-UTF-8 binary"));
-                }
                 (Type::Binary, ExprKind::Binary(data))
             }
             Node::Variable { version } => {
@@ -1065,6 +1074,23 @@ impl Analyzer<'_> {
                 let map = args.next().expect("resolved map_size arity");
                 self.require_map(&map)?;
                 (Type::Integer, ExprKind::Length(Box::new(map)))
+            }
+            Adapter::BitSize | Adapter::ByteSize => {
+                let value = args.next().expect("resolved bitstring adapter arity");
+                if !matches!(value.ty, Type::Binary | Type::Bitstring) {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "expected a binary or bitstring",
+                        &value.span,
+                    ));
+                }
+                (
+                    Type::Integer,
+                    ExprKind::BitSize {
+                        value: Box::new(value),
+                        in_bytes: adapter == Adapter::ByteSize,
+                    },
+                )
             }
             Adapter::ListLength | Adapter::ListFirst | Adapter::ListFirstDefault => {
                 let list = args.next().expect("resolved list arity");

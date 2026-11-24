@@ -5,6 +5,7 @@ enum RuntimeError {
     SystemLimit,
     InvalidIntegerText,
     InvalidRadix,
+    InvalidChardata,
     CaseClause(String),
     IntegerInvariant,
 }
@@ -31,6 +32,7 @@ impl std::fmt::Display for RuntimeError {
             Self::InvalidRadix => formatter.write_str(
                 "** (ArgumentError) errors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36",
             ),
+            Self::InvalidChardata => formatter.write_str("** (ArgumentError) argument error"),
             Self::CaseClause(value) => write!(formatter, "** (CaseClauseError) no case clause matching: {value}"),
             Self::IntegerInvariant => {
                 formatter.write_str("error[EXN-INTERNAL]: invalid integer constant or range proof")

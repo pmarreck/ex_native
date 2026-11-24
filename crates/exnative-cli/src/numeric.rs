@@ -97,6 +97,17 @@ impl Proof<'_> {
             ExprKind::Integer(value) => Ok(Some(*value)),
             ExprKind::LargeInteger(_) => Err(self.reason("integer literal outside i64")),
             ExprKind::Variable(version) => Ok(bindings[version]),
+            ExprKind::BitSize { value, in_bytes } => {
+                self.expression(value, bindings)?;
+                let bits = match &value.kind {
+                    ExprKind::Binary(bytes) => bytes.len().checked_mul(8),
+                    ExprKind::Bitstring { bits, .. } => Some(*bits),
+                    _ => None,
+                };
+                Ok(bits.and_then(|bits| {
+                    i64::try_from(if *in_bytes { bits.div_ceil(8) } else { bits }).ok()
+                }))
+            }
             ExprKind::IntegerUnary(operation, value) => {
                 let value = self.integer(value, bindings)?;
                 operation

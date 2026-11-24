@@ -108,8 +108,13 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .reachability
         .capabilities
         .contains_key("ordered-case");
-    let runtime_errors =
-        representation.integer_runtime || float_runtime || parsing || formatting || ordered_case;
+    let output_types = puts_types(program);
+    let runtime_errors = representation.integer_runtime
+        || float_runtime
+        || parsing
+        || formatting
+        || ordered_case
+        || output_types.contains(&Type::Binary);
     if representation.owned_binary {
         rust.push_str(include_str!("runtime/binary.rs"));
         rust.push('\n');
@@ -210,10 +215,18 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     }
     emit_shapes(&mut rust, representation);
     rust.push_str(&equality.source);
-    for ty in puts_types(program) {
+    if !output_types.is_empty() {
+        let result = if runtime_errors {
+            "Result<&'static str, RuntimeError>"
+        } else {
+            "std::io::Result<&'static str>"
+        };
+        writeln!(rust, "type PutsResult = {result};\n").unwrap();
+    }
+    for ty in output_types {
         if ty == Type::Integer && bigint {
             rust.push_str(
-                r#"fn puts_integer(value: Integer) -> std::io::Result<&'static str> {
+                r#"fn puts_integer(value: Integer) -> PutsResult {
     use std::io::Write;
     writeln!(std::io::stdout().lock(), "{value}")?;
     Ok("ok")
@@ -225,8 +238,11 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         }
         rust.push_str(match ty {
             Type::Binary => {
-                r#"fn puts_binary(value: &[u8]) -> std::io::Result<&'static str> {
+                r#"fn puts_binary(value: &[u8]) -> PutsResult {
     use std::io::Write;
+    if std::str::from_utf8(value).is_err() {
+        return Err(RuntimeError::InvalidChardata);
+    }
     let mut stdout = std::io::stdout().lock();
     stdout.write_all(value)?;
     stdout.write_all(b"\n")?;
@@ -236,7 +252,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
 "#
             }
             Type::Atom => {
-                r#"fn puts_atom(value: &str) -> std::io::Result<&'static str> {
+                r#"fn puts_atom(value: &str) -> PutsResult {
     use std::io::Write;
     let text = if value == "nil" { "" } else { value };
     writeln!(std::io::stdout().lock(), "{text}")?;
@@ -246,7 +262,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
 "#
             }
             Type::Integer => {
-                r#"fn puts_integer(value: i64) -> std::io::Result<&'static str> {
+                r#"fn puts_integer(value: i64) -> PutsResult {
     use std::io::Write;
     writeln!(std::io::stdout().lock(), "{value}")?;
     Ok("ok")
@@ -1013,6 +1029,21 @@ fn expression<'a>(
                 ").bit_view().bits == {width} {{ \"true\" }} else {{ \"false\" }}"
             )
             .unwrap();
+        }
+        ExprKind::BitSize { value, in_bytes } => {
+            if representation.bigint {
+                rust.push_str("Integer::Small(");
+            }
+            rust.push('(');
+            expression(value, indices, rust, line, mappings, representation);
+            rust.push_str(").bit_view().bits");
+            if *in_bytes {
+                rust.push_str(".div_ceil(8)");
+            }
+            rust.push_str(" as i64");
+            if representation.bigint {
+                rust.push(')');
+            }
         }
         ExprKind::Case { .. } => case::emit(expr, indices, rust, line, mappings, representation),
         ExprKind::Block(items) => {

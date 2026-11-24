@@ -183,13 +183,15 @@
       '';
       bitFixtures = ./tests/m5;
       bitApplications = {
+        invalid-text = applicationFor bitFixtures "raw-bytes" "NativeRawBytes.invalid_text/0" null;
+        raw-bytes = applicationFor bitFixtures "raw-bytes" "NativeRawBytes.main/0" null;
         segments = applicationFor bitFixtures "segments" "NativeBitFields.main/0" null;
         widths = applicationFor bitFixtures "segments" "NativeBitFields.widths/0" null;
       };
       m5FixedSegments = pkgs.runCommand "exnative-m5-fixed-segments-check" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.python3 ];
       } ''
-        python3 -B ${./tests/m5/check.py} ${bitFixtures}/segments.ex ${applicationPaths "m5-fixed-segments" bitApplications}
+        python3 -B ${./tests/m5/check.py} ${bitFixtures} ${applicationPaths "m5-fixed-segments" bitApplications}
         touch "$out"
       '';
       hostCheck = pkgs.writeShellApplication {
