@@ -1,5 +1,5 @@
 use super::{Analyzer, ExprKind, FunctionId, MatchFailure, PatternPlan, Subject, Type, TypedExpr};
-use crate::analysis::ForDomain;
+use crate::analysis::{ForCollection, ForDomain};
 use crate::diagnostic::Diagnostic;
 use crate::shapes::Shape;
 use crate::wire::{
@@ -27,8 +27,11 @@ impl Analyzer<'_> {
         scope: &[(u32, Type)],
     ) -> Result<(Type, ExprKind), Diagnostic> {
         match result {
-            ForResult::List { body, unique } => {
-                self.record_capability("for-list", "for");
+            ForResult::Collect { body, into, unique } => {
+                let seed = into
+                    .as_ref()
+                    .map(|seed| self.expression(seed, caller, scope))
+                    .transpose()?;
                 let (element, flow) = self.comprehension_steps(
                     steps,
                     &ForTerminal::Yield {
@@ -41,11 +44,21 @@ impl Analyzer<'_> {
                 if *unique {
                     self.record_capability("for-uniq", "for uniq");
                 }
+                let (ty, collection) = self.for_collection(seed.as_ref(), element, &body.span)?;
+                if matches!(collection, ForCollection::List) {
+                    self.record_capability("for-list", "for");
+                }
+                if seed.is_some() {
+                    self.record_capability("for-into", "for into");
+                }
                 Ok((
-                    self.shapes.list(element),
+                    ty,
                     ExprKind::ForCollect {
                         body: Box::new(flow),
-                        unique: *unique && element.is_some(),
+                        seed: seed.map(Box::new),
+                        element,
+                        collection,
+                        unique: *unique,
                     },
                 ))
             }
@@ -71,6 +84,73 @@ impl Analyzer<'_> {
                 ))
             }
         }
+    }
+
+    fn for_collection(
+        &mut self,
+        seed: Option<&TypedExpr>,
+        element: Option<Type>,
+        body_span: &crate::diagnostic::Span,
+    ) -> Result<(Type, ForCollection), Diagnostic> {
+        let Some(seed) = seed else {
+            return Ok((self.shapes.list(element), ForCollection::List));
+        };
+        if self.shapes.list_element(seed.ty) == Some(None) {
+            return Ok((self.shapes.list(element), ForCollection::List));
+        }
+        if seed.ty == Type::Binary {
+            return match element {
+                None => Ok((seed.ty, ForCollection::Seed)),
+                Some(Type::Binary) => {
+                    self.record_capability("for-binary-collection", "binary collector");
+                    Ok((seed.ty, ForCollection::Binary))
+                }
+                _ => Err(self.reject(
+                    "EXN-TYPE-UNRESOLVED",
+                    "binary collector requires a binary result",
+                    body_span,
+                )),
+            };
+        }
+        if let Some(Shape::Map(seed_entry)) = self.shapes.get(seed.ty) {
+            let Some(element) = element else {
+                return Ok((seed.ty, ForCollection::Seed));
+            };
+            let seed_entry = *seed_entry;
+            if let Some(Shape::Tuple(fields)) = self.shapes.get(element)
+                && let [item_key, item_value] = fields.as_slice()
+                && self.shapes.is_scalar(*item_key)
+            {
+                let item_entry = (*item_key, *item_value);
+                let (key, value) = match seed_entry {
+                    Some((key, value)) => (
+                        self.shapes.union([key, item_entry.0]),
+                        self.shapes.union([value, item_entry.1]),
+                    ),
+                    None => item_entry,
+                };
+                let ty = self.shapes.map(Some((key, value)));
+                return Ok((
+                    ty,
+                    ForCollection::Map {
+                        key,
+                        value,
+                        seed_entry,
+                        item_entry,
+                    },
+                ));
+            }
+            return Err(self.reject(
+                "EXN-TYPE-UNRESOLVED",
+                "map collector requires a key-value pair with a scalar key",
+                body_span,
+            ));
+        }
+        Err(self.reject(
+            "EXN-TYPE-UNRESOLVED",
+            "comprehension collector requires an empty list, binary, or typed map",
+            &seed.span,
+        ))
     }
 
     fn comprehension_steps(

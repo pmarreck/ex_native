@@ -1,4 +1,5 @@
 mod case;
+mod comprehension;
 mod equality;
 
 use crate::analysis::{
@@ -92,7 +93,14 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .capabilities
         .contains_key("integer-formatting");
     let representation = Representation {
-        owned_binary: argv || join || formatting || bit_runtime,
+        owned_binary: argv
+            || join
+            || formatting
+            || bit_runtime
+            || program
+                .reachability
+                .capabilities
+                .contains_key("for-binary-collection"),
         bigint,
         integer_runtime: bigint
             || program
@@ -941,24 +949,16 @@ fn expression<'a>(
             }
             rust.push_str("return Err(RuntimeError::CondClause); }");
         }
-        ExprKind::ForCollect { body, unique } => {
-            rust.push_str("{ let mut _for_values = Vec::new(); ");
-            if *unique {
-                rust.push_str("let mut _for_seen = std::collections::HashSet::new(); ");
-            }
-            rust.push_str("let _ = ");
-            expression(body, indices, rust, line, mappings, representation);
-            rust.push_str("; List::from_values(_for_values.into_iter()) }");
+        ExprKind::ForCollect { .. } => {
+            comprehension::collect(expr, indices, rust, line, mappings, representation)
         }
         ExprKind::ForYield { value, unique } => {
             rust.push_str("{ let _yield = ");
             expression(value, indices, rust, line, mappings, representation);
             if *unique {
-                rust.push_str(
-                    "; if _for_seen.insert(_yield.clone()) { _for_values.push(_yield); } ",
-                );
+                rust.push_str("; if _for_seen.insert(_yield.clone()) { _for_push(_yield); } ");
             } else {
-                rust.push_str("; _for_values.push(_yield); ");
+                rust.push_str("; _for_push(_yield); ");
             }
             rust.push_str("\"nil\" }");
         }

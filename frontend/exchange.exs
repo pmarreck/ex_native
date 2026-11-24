@@ -350,10 +350,12 @@ defmodule ExNative.Frontend.Exchange do
           clauses: Enum.with_index(Keyword.fetch!(options, :do), &case_clause(&1, "#{id}.reduce.#{&2}", file, origin))
         }
 
-      Keyword.get(options, :into, []) == [] and Keyword.drop(options, [:do, :into, :uniq]) == [] ->
+      Keyword.drop(options, [:do, :into, :uniq]) == [] ->
+        into = Keyword.get(options, :into, [])
         %{
-          kind: "list",
+          kind: "collect",
           body: expression(Keyword.fetch!(options, :do), id <> ".body", file, origin),
+          into: if(into == [], do: nil, else: expression(into, id <> ".into", file, origin)),
           unique: Keyword.get(options, :uniq, false)
         }
 

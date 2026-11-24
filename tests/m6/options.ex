@@ -24,6 +24,41 @@ defmodule NativeCollectionOptions do
     IO.puts(duplicates === [3, 3])
   end
 
+  def into do
+    binary = for word <- words(), into: binary_seed(), uniq: true, do: observe(word)
+    IO.puts(binary)
+
+    map = for entry <- [x: 1, x: 3, x: 3, y: 5], into: map_seed(), uniq: true, do: entry
+    IO.puts(map === %{7 => 11, :old => 7, :x => 3, :y => 5})
+    plain = for entry <- [w: 1, w: 2], into: %{}, do: entry
+    IO.puts(plain === %{w: 2})
+
+    empty = for word <- [], into: binary_seed(), do: observe(word)
+    IO.puts(empty === "prefix ")
+    list = for value <- [9], into: list_seed(), do: value
+    IO.puts(list === [9])
+  end
+
+  defp words do
+    IO.puts("words")
+    ["B", "A", "B", "C"]
+  end
+
+  defp binary_seed do
+    IO.puts("binary seed")
+    "prefix "
+  end
+
+  defp map_seed do
+    IO.puts("map seed")
+    %{7 => 11, :old => 7}
+  end
+
+  defp list_seed do
+    IO.puts("list seed")
+    []
+  end
+
   defp observe(value) do
     IO.puts("yielded")
     value

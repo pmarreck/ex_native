@@ -326,10 +326,12 @@ impl TypedExpr {
             | ExprKind::BitLengthCheck { value, .. }
             | ExprKind::BitLiteralCheck { value, .. }
             | ExprKind::BitSize { value, .. }
-            | ExprKind::ForCollect { body: value, .. }
             | ExprKind::ForYield { value, .. }
             | ExprKind::ForUpdate { value, .. }
             | ExprKind::Project { value, .. } => (from_ref(value.as_ref()), &[], None),
+            ExprKind::ForCollect { body, seed, .. } => {
+                (from_ref(body.as_ref()), &[], seed.as_deref())
+            }
             ExprKind::ListFirst { list, default } => {
                 (from_ref(list.as_ref()), &[], default.as_deref())
             }
@@ -448,6 +450,9 @@ pub enum ExprKind {
     Cond(Vec<(TypedExpr, TypedExpr)>),
     ForCollect {
         body: Box<TypedExpr>,
+        seed: Option<Box<TypedExpr>>,
+        element: Option<Type>,
+        collection: ForCollection,
         unique: bool,
     },
     ForYield {
@@ -542,6 +547,18 @@ pub enum ForDomain {
     Bits {
         width: usize,
     },
+}
+
+pub enum ForCollection {
+    List,
+    Binary,
+    Map {
+        key: Type,
+        value: Type,
+        seed_entry: Option<(Type, Type)>,
+        item_entry: (Type, Type),
+    },
+    Seed,
 }
 
 pub fn analyze(definitions: &[Function], entry: FunctionId) -> Result<Program, Diagnostic> {

@@ -56,6 +56,14 @@ def check_unique(source, paths, root, env):
             assert run(paths["unique"]["executable"], *args, root=root, env=env) == oracle
 
 
+def check_into(source, paths, root, env):
+    oracle = run("elixir", "-r", source, "-e", "NativeCollectionOptions.into()", root=root, env=env)
+    expected = b"binary seed\nwords\n" + b"yielded\n" * 4 + b"prefix BAC\nmap seed\ntrue\ntrue\nbinary seed\ntrue\nlist seed\ntrue\n"
+    assert oracle == expected, oracle
+    if paths:
+        assert run(paths["into"]["executable"], root=root, env=env) == oracle
+
+
 def check_filter_bindings(source, paths, root, env):
     oracle = run("elixir", "-r", source, "-e", "NativeFilterBindings.main()", root=root, env=env)
     assert oracle == b"true\ntrue\n"
@@ -76,6 +84,8 @@ def check_graphs(paths):
                 assert "for-reduce" in report["capabilities"]
             elif name == "unique":
                 assert {"for-list", "for-uniq"} <= report["capabilities"].keys()
+            elif name == "into":
+                assert {"for-list", "for-uniq", "for-into", "for-binary-collection"} <= report["capabilities"].keys()
             elif name in {"filter-bindings", "filter-mismatch"}:
                 assert {"for-list", "pattern-assignment"} <= report["capabilities"].keys()
             else:
@@ -93,6 +103,7 @@ if __name__ == "__main__":
         check_binary_generators(fixtures / "binary-generators.ex", paths, root, env)
         check_reductions(fixtures / "reductions.ex", paths, root, env)
         check_unique(fixtures / "options.ex", paths, root, env)
+        check_into(fixtures / "options.ex", paths, root, env)
         check_filter_bindings(fixtures / "filters.ex", paths, root, env)
     check_graphs(paths)
     print("Comprehension generators, reductions, and exact uniqueness passed")

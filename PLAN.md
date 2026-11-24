@@ -19,4 +19,4 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## M6
 
-- [ ] Extend `for` comprehensions to variable-width binary generators and typed map and binary collectors.
+- [ ] Extend `for` comprehensions to variable-width binary generators and partial-byte collection.
