@@ -40,6 +40,25 @@ impl Shapes {
             .all(|ty| ty.comparison_rank().is_some())
     }
 
+    pub fn has_exact_hash(&self, ty: Type) -> bool {
+        match self.get(ty) {
+            Some(Shape::Union(members)) => {
+                self.is_scalar(ty) || members.iter().all(|member| member.is_bit_sequence())
+            }
+            Some(Shape::Tuple(fields)) => {
+                fields.len() <= 12 && fields.iter().all(|field| self.has_exact_hash(*field))
+            }
+            Some(Shape::Struct { fields, .. }) => {
+                fields.len() <= 12 && fields.iter().all(|(_, field)| self.has_exact_hash(*field))
+            }
+            Some(Shape::List(field)) => field.is_none_or(|field| self.has_exact_hash(field)),
+            Some(Shape::Map(_)) => false,
+            None => {
+                ty.comparison_rank().is_some() || matches!(ty, Type::BinaryList | Type::Bitstring)
+            }
+        }
+    }
+
     pub fn overlaps(&self, left: Type, right: Type) -> bool {
         let right = self.alternatives(&right);
         self.alternatives(&left).iter().any(|ty| right.contains(ty))

@@ -221,8 +221,8 @@ impl Proof<'_> {
             ExprKind::Map(_)
             | ExprKind::Cond(_)
             | ExprKind::ShortBoolean(_, _, _)
-            | ExprKind::ForCollect(_)
-            | ExprKind::ForYield(_)
+            | ExprKind::ForCollect { .. }
+            | ExprKind::ForYield { .. }
             | ExprKind::ForReduce { .. }
             | ExprKind::ForUpdate { .. }
             | ExprKind::ForLoop { .. }

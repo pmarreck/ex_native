@@ -326,8 +326,8 @@ impl TypedExpr {
             | ExprKind::BitLengthCheck { value, .. }
             | ExprKind::BitLiteralCheck { value, .. }
             | ExprKind::BitSize { value, .. }
-            | ExprKind::ForCollect(value)
-            | ExprKind::ForYield(value)
+            | ExprKind::ForCollect { body: value, .. }
+            | ExprKind::ForYield { value, .. }
             | ExprKind::ForUpdate { value, .. }
             | ExprKind::Project { value, .. } => (from_ref(value.as_ref()), &[], None),
             ExprKind::ListFirst { list, default } => {
@@ -446,8 +446,14 @@ pub enum ExprKind {
     TypePredicate(TypePredicate, Box<TypedExpr>),
     ShortBoolean(BooleanOp, Box<TypedExpr>, Box<TypedExpr>),
     Cond(Vec<(TypedExpr, TypedExpr)>),
-    ForCollect(Box<TypedExpr>),
-    ForYield(Box<TypedExpr>),
+    ForCollect {
+        body: Box<TypedExpr>,
+        unique: bool,
+    },
+    ForYield {
+        value: Box<TypedExpr>,
+        unique: bool,
+    },
     ForReduce {
         initial: Box<TypedExpr>,
         body: Box<TypedExpr>,

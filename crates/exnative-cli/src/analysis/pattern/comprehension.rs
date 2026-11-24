@@ -7,7 +7,10 @@ use crate::wire::{
 };
 
 enum ForTerminal<'a> {
-    Yield(&'a Expr),
+    Yield {
+        body: &'a Expr,
+        unique: bool,
+    },
     Reduce {
         origin: &'a Expr,
         ty: Type,
@@ -24,13 +27,26 @@ impl Analyzer<'_> {
         scope: &[(u32, Type)],
     ) -> Result<(Type, ExprKind), Diagnostic> {
         match result {
-            ForResult::List { body } => {
+            ForResult::List { body, unique } => {
                 self.record_capability("for-list", "for");
-                let (element, flow) =
-                    self.comprehension_steps(steps, &ForTerminal::Yield(body), caller, scope)?;
+                let (element, flow) = self.comprehension_steps(
+                    steps,
+                    &ForTerminal::Yield {
+                        body,
+                        unique: *unique,
+                    },
+                    caller,
+                    scope,
+                )?;
+                if *unique {
+                    self.record_capability("for-uniq", "for uniq");
+                }
                 Ok((
                     self.shapes.list(element),
-                    ExprKind::ForCollect(Box::new(flow)),
+                    ExprKind::ForCollect {
+                        body: Box::new(flow),
+                        unique: *unique && element.is_some(),
+                    },
                 ))
             }
             ForResult::Reduce { initial, clauses } => {
@@ -66,11 +82,24 @@ impl Analyzer<'_> {
     ) -> Result<(Option<Type>, TypedExpr), Diagnostic> {
         let Some((step, remaining)) = steps.split_first() else {
             return match result {
-                ForTerminal::Yield(result) => {
-                    let value = self.expression(result, caller, scope)?;
+                ForTerminal::Yield { body, unique } => {
+                    let value = self.expression(body, caller, scope)?;
+                    if *unique && !self.shapes.has_exact_hash(value.ty) {
+                        return Err(self.reject(
+                            "EXN-TYPE-UNRESOLVED",
+                            "for uniq requires a result with native exact hashing",
+                            &value.span,
+                        ));
+                    }
                     Ok((
                         Some(value.ty),
-                        flow(result, ExprKind::ForYield(Box::new(value))),
+                        flow(
+                            body,
+                            ExprKind::ForYield {
+                                value: Box::new(value),
+                                unique: *unique,
+                            },
+                        ),
                     ))
                 }
                 ForTerminal::Reduce {

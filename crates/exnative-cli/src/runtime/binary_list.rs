@@ -4,6 +4,20 @@ struct BinaryList {
     start: usize,
 }
 
+impl PartialEq for BinaryList {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for BinaryList {}
+
+impl std::hash::Hash for BinaryList {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(self.as_slice(), state);
+    }
+}
+
 impl BinaryList {
     fn as_slice(&self) -> &[Binary] {
         &self.items[self.start..]

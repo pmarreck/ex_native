@@ -93,6 +93,17 @@ impl PartialEq for Bitstring {
 
 impl Eq for Bitstring {}
 
+impl std::hash::Hash for Bitstring {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(&self.bits, state);
+        let view = self.bit_view();
+        for offset in (0..self.bits).step_by(8) {
+            let width = (self.bits - offset).min(8);
+            std::hash::Hash::hash(&(view.chunk(offset, width) as u8), state);
+        }
+    }
+}
+
 impl BitView<'_> {
     fn bit_view(&self) -> Self {
         *self

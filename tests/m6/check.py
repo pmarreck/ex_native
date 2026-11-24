@@ -47,6 +47,15 @@ def check_reductions(source, paths, root, env):
         assert run(paths["reduce-mismatch"]["executable"], root=root, env=env, error=error) == failed
 
 
+def check_unique(source, paths, root, env):
+    expected = b"yielded\n" * 6 + b"true\n" * 4 + b"1\ntrue\ntrue\n"
+    for args in [(), ("xyz",)]:
+        oracle = run("elixir", "-r", source, "-e", "NativeCollectionOptions.unique()", "--", *args, root=root, env=env)
+        assert oracle == expected, (args, oracle)
+        if paths:
+            assert run(paths["unique"]["executable"], *args, root=root, env=env) == oracle
+
+
 def check_graphs(paths):
     if paths:
         for name, app in paths.items():
@@ -54,6 +63,8 @@ def check_graphs(paths):
             assert report["dependencies"] == (["ibig"] if name in {"wide-ranges", "reductions"} else [])
             if name in {"reductions", "reduce-mismatch"}:
                 assert "for-reduce" in report["capabilities"]
+            elif name == "unique":
+                assert {"for-list", "for-uniq"} <= report["capabilities"].keys()
             else:
                 generator = "for-binary" if name == "binary-generators" else "for-range"
                 assert {"for-list", generator} <= report["capabilities"].keys()
@@ -68,5 +79,6 @@ if __name__ == "__main__":
         check(fixtures / "comprehensions.ex", paths, root, env)
         check_binary_generators(fixtures / "binary-generators.ex", paths, root, env)
         check_reductions(fixtures / "reductions.ex", paths, root, env)
+        check_unique(fixtures / "options.ex", paths, root, env)
     check_graphs(paths)
-    print("List, integer range, binary, and reduction comprehension checks passed")
+    print("Comprehension generators, reductions, and exact uniqueness passed")

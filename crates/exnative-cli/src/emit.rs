@@ -405,7 +405,7 @@ fn emit_shapes(rust: &mut String, representation: Representation<'_>) {
                 .unwrap();
             }
             Shape::Union(types) => {
-                let traits = if types.iter().all(|ty| ty.comparison_rank().is_some()) {
+                let traits = if representation.shapes.has_exact_hash(Type::Shape(id)) {
                     "Clone, PartialEq, Eq, Hash"
                 } else {
                     "Clone"
@@ -941,15 +941,26 @@ fn expression<'a>(
             }
             rust.push_str("return Err(RuntimeError::CondClause); }");
         }
-        ExprKind::ForCollect(body) => {
-            rust.push_str("{ let mut _for_values = Vec::new(); let _ = ");
+        ExprKind::ForCollect { body, unique } => {
+            rust.push_str("{ let mut _for_values = Vec::new(); ");
+            if *unique {
+                rust.push_str("let mut _for_seen = std::collections::HashSet::new(); ");
+            }
+            rust.push_str("let _ = ");
             expression(body, indices, rust, line, mappings, representation);
             rust.push_str("; List::from_values(_for_values.into_iter()) }");
         }
-        ExprKind::ForYield(value) => {
-            rust.push_str("{ _for_values.push(");
+        ExprKind::ForYield { value, unique } => {
+            rust.push_str("{ let _yield = ");
             expression(value, indices, rust, line, mappings, representation);
-            rust.push_str("); \"nil\" }");
+            if *unique {
+                rust.push_str(
+                    "; if _for_seen.insert(_yield.clone()) { _for_values.push(_yield); } ",
+                );
+            } else {
+                rust.push_str("; _for_values.push(_yield); ");
+            }
+            rust.push_str("\"nil\" }");
         }
         ExprKind::ForReduce { initial, body } => {
             write!(
