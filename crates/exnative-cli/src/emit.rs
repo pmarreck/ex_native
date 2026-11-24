@@ -1795,22 +1795,38 @@ fn expression<'a>(
                 rust.push_str("\"error\" }");
             }
         }
-        ExprKind::MapHasKey { map, key } => {
+        ExprKind::MapHasKey {
+            map,
+            key,
+            key_first,
+        } => {
             let shapes = representation.shapes;
-            rust.push_str("{ let _map = ");
-            expression(map, indices, rust, line, mappings, representation);
-            write!(rust, "; let _key: {} = ", type_name(key.ty, representation)).unwrap();
-            expression(key, indices, rust, line, mappings, representation);
+            let operands = if *key_first {
+                [("_key", key), ("_map", map)]
+            } else {
+                [("_map", map), ("_key", key)]
+            };
+            rust.push_str("{ ");
+            for (name, operand) in operands {
+                write!(
+                    rust,
+                    "let {name}: {} = ",
+                    type_name(operand.ty, representation)
+                )
+                .unwrap();
+                expression(operand, indices, rust, line, mappings, representation);
+                rust.push_str("; ");
+            }
             match map_fields(map.ty, shapes) {
                 Some((domain, _)) if shapes.overlaps(domain, key.ty) => {
                     let search = map_lookup("_map", "&_key", key.ty, domain, representation);
                     write!(
                         rust,
-                        "; if ({search}).is_some() {{ \"true\" }} else {{ \"false\" }} }}"
+                        "if ({search}).is_some() {{ \"true\" }} else {{ \"false\" }} }}"
                     )
                     .unwrap();
                 }
-                _ => rust.push_str("; \"false\" }"),
+                _ => rust.push_str("\"false\" }"),
             }
         }
         ExprKind::Length(value) => {

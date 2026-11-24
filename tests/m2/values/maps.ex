@@ -68,6 +68,10 @@ defmodule TypedMaps do
       _ -> IO.puts("unexpected")
     end
     IO.puts(Map.get(keys, <<217, 1::2, 1::1>>, :missing))
+    IO.puts(key_guard(keys, selected))
+    IO.puts(key_guard(keys, <<217, 1::2, 1::1>>))
+    IO.puts(is_map_key(observed_map(keys), traced("elixir key", selected)))
+    IO.puts(:erlang.is_map_key(traced("erlang key", slice), observed_map(keys)))
 
     updated = Map.put(keys, slice, "replaced")
     IO.puts(map_size(updated) === map_size(keys))
@@ -79,6 +83,9 @@ defmodule TypedMaps do
       _ -> IO.puts("unexpected key width")
     end
   end
+
+  defp key_guard(map, key) when is_map_key(map, key), do: :guard_matched
+  defp key_guard(_, _), do: :guard_missed
 
   defp tuple_keys(word) do
     keys = %{{word, {:kind, 1}} => "nested integer", {word, {:kind, 1.0}} => "nested float"}

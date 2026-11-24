@@ -105,7 +105,7 @@ pub enum Adapter {
     MapGetDefault,
     MapFetch { key_first: bool },
     MapPut { map_first: bool },
-    MapHasKey,
+    MapHasKey(MapKeyCall),
     MapSize,
     ListLength,
     ListFirst,
@@ -245,7 +245,9 @@ impl Adapter {
             ("maps", "find", 2) => Some(Self::MapFetch { key_first: true }),
             ("Map", "put", 3) => Some(Self::MapPut { map_first: true }),
             ("maps", "put", 3) => Some(Self::MapPut { map_first: false }),
-            ("Map", "has_key?", 2) => Some(Self::MapHasKey),
+            ("Map", "has_key?", 2) => Some(Self::MapHasKey(MapKeyCall::Map)),
+            ("Kernel", "is_map_key", 2) => Some(Self::MapHasKey(MapKeyCall::Kernel)),
+            ("erlang", "is_map_key", 2) => Some(Self::MapHasKey(MapKeyCall::Erlang)),
             ("erlang" | "Kernel", "map_size", 1) => Some(Self::MapSize),
             ("erlang" | "Kernel", "length", 1) => Some(Self::ListLength),
             ("List", "first", 1) => Some(Self::ListFirst),
@@ -358,7 +360,9 @@ impl Adapter {
             Self::MapFetch { key_first: true } => "maps.find/2",
             Self::MapPut { map_first: true } => "Map.put/3",
             Self::MapPut { map_first: false } => "maps.put/3",
-            Self::MapHasKey => "Map.has_key?/2",
+            Self::MapHasKey(MapKeyCall::Map) => "Map.has_key?/2",
+            Self::MapHasKey(MapKeyCall::Kernel) => "Kernel.is_map_key/2",
+            Self::MapHasKey(MapKeyCall::Erlang) => "erlang.is_map_key/2",
             Self::MapSize => "Kernel.map_size/1",
             Self::ListLength => "Kernel.length/1",
             Self::ListFirst => "List.first/1",
@@ -403,7 +407,7 @@ impl Adapter {
             | Self::MapGetDefault
             | Self::MapFetch { .. }
             | Self::MapPut { .. }
-            | Self::MapHasKey
+            | Self::MapHasKey(_)
             | Self::MapSize => "typed-map",
             Self::ListLength | Self::ListFirst | Self::ListFirstDefault => "typed-list",
             Self::TupleSize | Self::TupleElement => "typed-tuple",
@@ -424,6 +428,13 @@ pub enum TrimOp {
 pub enum ListAccess {
     Head,
     Tail,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MapKeyCall {
+    Map,
+    Kernel,
+    Erlang,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -670,6 +681,11 @@ impl TypedExpr {
                 key,
                 key_first,
                 ..
+            }
+            | ExprKind::MapHasKey {
+                map,
+                key,
+                key_first,
             } => {
                 let (first, second) = if *key_first { (key, map) } else { (map, key) };
                 (from_ref(first.as_ref()), from_ref(second.as_ref()), None)
@@ -712,10 +728,6 @@ impl TypedExpr {
             | ExprKind::ForFilter {
                 condition: left,
                 body: right,
-            }
-            | ExprKind::MapHasKey {
-                map: left,
-                key: right,
             }
             | ExprKind::Join {
                 items: left,
@@ -1023,6 +1035,7 @@ pub enum ExprKind {
     MapHasKey {
         map: Box<TypedExpr>,
         key: Box<TypedExpr>,
+        key_first: bool,
     },
     Length(Box<TypedExpr>),
     Tuple(Vec<TypedExpr>),
@@ -2806,37 +2819,47 @@ impl Analyzer<'_> {
                     ExprKind::ShortBoolean(operation, Box::new(left), Box::new(right)),
                 )
             }
-            Adapter::MapGet | Adapter::MapGetDefault | Adapter::MapHasKey => {
+            Adapter::MapGet | Adapter::MapGetDefault => {
                 let map = args.next().expect("resolved map arity");
                 let key = args.next().expect("resolved map arity");
                 let entries = self.require_map(&map)?;
                 self.require_map_key(key.ty, "map lookup keys", &key.span)?;
-                if adapter == Adapter::MapHasKey {
-                    (
-                        Type::Atom,
-                        ExprKind::MapHasKey {
-                            map: Box::new(map),
-                            key: Box::new(key),
-                        },
-                    )
+                let default = args.next().map(Box::new);
+                let fallback = default.as_ref().map_or(Type::Atom, |value| value.ty);
+                let result = match entries {
+                    Some((domain, value)) if self.shapes.overlaps(domain, key.ty) => {
+                        self.shapes.union([value, fallback])
+                    }
+                    _ => fallback,
+                };
+                (
+                    result,
+                    ExprKind::MapGet {
+                        map: Box::new(map),
+                        key: Box::new(key),
+                        default,
+                    },
+                )
+            }
+            Adapter::MapHasKey(call) => {
+                let first = args.next().expect("resolved key check arity");
+                let second = args.next().expect("resolved key check arity");
+                let key_first = matches!(call, MapKeyCall::Erlang);
+                let (map, key) = if key_first {
+                    (second, first)
                 } else {
-                    let default = args.next().map(Box::new);
-                    let fallback = default.as_ref().map_or(Type::Atom, |value| value.ty);
-                    let result = match entries {
-                        Some((domain, value)) if self.shapes.overlaps(domain, key.ty) => {
-                            self.shapes.union([value, fallback])
-                        }
-                        _ => fallback,
-                    };
-                    (
-                        result,
-                        ExprKind::MapGet {
-                            map: Box::new(map),
-                            key: Box::new(key),
-                            default,
-                        },
-                    )
-                }
+                    (first, second)
+                };
+                self.require_map(&map)?;
+                self.require_map_key(key.ty, "map lookup keys", &key.span)?;
+                (
+                    Type::Atom,
+                    ExprKind::MapHasKey {
+                        map: Box::new(map),
+                        key: Box::new(key),
+                        key_first,
+                    },
+                )
             }
             Adapter::MapFetch { key_first } => {
                 let first = args.next().expect("resolved map fetch arity");
