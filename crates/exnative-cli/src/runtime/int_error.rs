@@ -6,6 +6,7 @@ enum RuntimeError {
     InvalidIntegerText,
     InvalidRadix,
     InvalidChardata,
+    EmptyTrimPattern,
     NonemptyList,
     EmptyEnumeration,
     InvalidBinaryPart,
@@ -51,6 +52,7 @@ impl RuntimeError {
             Self::InvalidIntegerText
             | Self::InvalidRadix
             | Self::InvalidChardata
+            | Self::EmptyTrimPattern
             | Self::NonemptyList
             | Self::InvalidBinaryPart
             | Self::BinaryCopyCount
@@ -106,6 +108,7 @@ impl std::fmt::Display for RuntimeError {
                 "** (ArgumentError) errors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36",
             ),
             Self::InvalidChardata | Self::InvalidBinaryPart | Self::BinaryCopyCount => formatter.write_str("** (ArgumentError) argument error"),
+            Self::EmptyTrimPattern => formatter.write_str("** (ArgumentError) cannot use an empty string as the match to replace"),
             Self::NonemptyList => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n"),
             Self::EmptyEnumeration => formatter.write_str("** (Enum.EmptyError) empty error"),
             Self::BinaryPartType => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a binary"),

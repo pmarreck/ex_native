@@ -78,6 +78,19 @@ defmodule NativeChardata do
     length = byte_size(input)
     <<1::1, unaligned::binary-size(^length), 0::7>> = <<1::1, input::binary, 0::7>>
     IO.puts(String.trim(unaligned) === String.trim(input))
+
+    IO.puts(String.trim_leading("abababa", "aba") === "baba")
+    IO.puts(String.trim_trailing("abababa", "aba") === "abab")
+    IO.puts(String.trim("abababa", "aba") === "b")
+    IO.puts(String.trim("éé", "é") === "")
+    IO.puts(String.trim("", "abc") === "")
+    IO.puts(String.trim_trailing("a", "abc") === "a")
+    IO.puts(String.trim(<<0, 255, 0, 255, 1, 0, 255>>, <<0, 255>>) === <<1>>)
+    IO.puts(String.trim_leading(unaligned, " \u00A0") === <<text::binary, "\u2007\u202F\t">>)
+  end
+
+  def trim_empty_pattern do
+    String.trim_trailing("untouched", "")
   end
 
   defp word_mapper(suffix) do

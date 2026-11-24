@@ -386,13 +386,20 @@ def check_word_sigil(source, paths, root, env):
 
 def check_trim(source, paths, root, env):
     for args, text, edges in [((), "café", b"true\n"), (("界",), "界", b"true\n"), (("",), "", b"false\n")]:
-        expected = (text + "\n").encode() + edges * 2 + b"true\n" * 4
+        expected = (text + "\n").encode() + edges * 2 + b"true\n" * 12
         oracle = run("elixir", "-r", source, "-e", "NativeChardata.trim_edges()", "--", *args,
                      root=root, env=env)
         assert oracle.stdout == expected and oracle.stderr == b"", (args, oracle.stdout, oracle.stderr)
         if paths:
             native = run(paths["trim-edges"]["executable"], *args, root=root, env=env)
             assert native.stdout == oracle.stdout and native.stderr == b"", (args, native.stderr)
+
+    error = b"** (ArgumentError) cannot use an empty string as the match to replace"
+    oracle = run("elixir", "-r", source, "-e", "NativeChardata.trim_empty_pattern()", root=root, env=env, status=1)
+    assert oracle.stdout == b"" and oracle.stderr.splitlines()[0] == error
+    if paths:
+        native = run(paths["trim-empty-pattern"]["executable"], root=root, env=env, status=1)
+        assert native.stdout == b"" and native.stderr.splitlines()[0] == oracle.stderr.splitlines()[0]
 
 
 def check_codec(source, paths, root, env):
@@ -497,7 +504,7 @@ def check_graphs(paths):
         assert ("regex-run-options" in report["capabilities"]) == name.startswith("regex-options")
         assert ("regex-compile" in report["capabilities"]) == name.startswith("regex-dynamic")
         assert ("binary-part" in report["capabilities"]) == (name.startswith("binary-part") or name in {"grapheme-clip", "construction"})
-        assert ("bit-segments" in report["capabilities"]) == (name in {"regex-captures", "regex-dynamic", "regex-dynamic-values", "regex-dynamic-floats"} or (name not in {"invalid-text", "grapheme-big", "grapheme-clip", "calendar", "binary-search", "binary-part-errors"} and not name.startswith(("chardata", "regex")))), name
+        assert ("bit-segments" in report["capabilities"]) == (name in {"regex-captures", "regex-dynamic", "regex-dynamic-values", "regex-dynamic-floats"} or (name not in {"invalid-text", "grapheme-big", "grapheme-clip", "calendar", "binary-search", "binary-part-errors", "trim-empty-pattern"} and not name.startswith(("chardata", "regex")))), name
         assert ("binary-slices" in report["capabilities"]) == (name in {"binary-codec", "slices", "slice-large", "slice-expressions", "pinned-prefixes", "bit-slices", "bit-order", "construction", "grapheme-slices", "regex-captures", "binary-part", "word-sigil", "trim-edges"})
         assert ("bitstring-slices" in report["capabilities"]) == (name in {"binary-codec", "bit-slices", "bit-order", "pinned-prefixes"})
         assert ("decoded-bit-segments" in report["capabilities"]) == (name in {"decoded-segments", "float-text"})
@@ -507,6 +514,7 @@ def check_graphs(paths):
         assert ("variable-integer-segments" in report["capabilities"]) == (name in {"wide-integers", "construction"})
         assert ("split-words" in report["capabilities"]) == name.startswith("word-sigil")
         assert ("trim-whitespace" in report["capabilities"]) == (name == "trim-edges")
+        assert ("trim-pattern" in report["capabilities"]) == name.startswith("trim-")
         assert ("map-list" in report["capabilities"]) == (name == "word-sigil-charlists")
         if name == "binary-codec":
             assert {"tail-loop", "with", "bit-writer"} <= report["capabilities"].keys()

@@ -329,6 +329,7 @@
         word-sigil = applicationFor bitFixtures "chardata" "NativeChardata.word_sigil/0" null;
         word-sigil-charlists = applicationFor bitFixtures "chardata" "NativeChardata.word_sigil_charlists/0" null;
         trim-edges = applicationFor bitFixtures "chardata" "NativeChardata.trim_edges/0" null;
+        trim-empty-pattern = applicationFor bitFixtures "chardata" "NativeChardata.trim_empty_pattern/0" null;
         chardata-list = applicationFor bitFixtures "chardata" "NativeChardata.bad_list/0" null;
         chardata-binary = applicationFor bitFixtures "chardata" "NativeChardata.bad_binary/0" null;
         chardata-puts = applicationFor bitFixtures "chardata" "NativeChardata.bad_puts/0" null;

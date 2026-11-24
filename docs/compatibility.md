@@ -119,6 +119,8 @@ Native `String.split/1` implements the byte-level whitespace split used by inter
 
 Native `String.trim/1`, `trim_leading/1`, and `trim_trailing/1` share the byte matcher and include nonbreaking spaces. The tests compare leading and trailing behavior independently, malformed and incomplete encodings, all-whitespace input, and unaligned views. The result is a binary slice. [Elixir `String.Break` trim functions](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/unicode/unicode.ex#L494-L547)
 
+The two-argument variants strip repeated exact byte patterns from the requested edges. They preserve unmodified binaries and share the source storage for slices. Tests cover overlapping patterns, malformed UTF-8, an unaligned view, and the `ArgumentError` message for an empty pattern.
+
 Interpolated `~w` with the `c` modifier uses native `:lists.map/2` with the captured `String.to_charlist/1` function. The list adapter accepts statically known unary callables and typed proper lists or argv. Tests cover an empty list, a closure with captured binary state, and the order of evaluating the callback, its input list, and each element. Runtime conversion to arbitrary new atoms remains open. [Elixir word sigil expansion](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/lib/kernel.ex#L6552-L6586)
 
 ## Regular expressions
@@ -221,7 +223,7 @@ The [additional fixtures](../tests/snippets/additional.ex) compare the original 
 | Functional FizzBuzz currying | `:erlang.fun_info/2` |
 | Sparkline and RPN text cleanup | `String.split/2` and `Regex.replace/3`, respectively |
 | Regex exercise | An improper list |
-| Tail trimming and XML | `String.trim_trailing/2` and `String.split/3`, respectively |
+| XML | `String.split/3` |
 
 ## M7 reachability and pruning
 

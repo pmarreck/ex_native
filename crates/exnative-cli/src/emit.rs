@@ -103,6 +103,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .reachability
         .capabilities
         .contains_key("trim-whitespace");
+    let trim_pattern = program
+        .reachability
+        .capabilities
+        .contains_key("trim-pattern");
     let regex = program.uses_regex();
     let float_text = program.uses_float_text();
     let binary_part = program
@@ -139,6 +143,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         owned_binary: chardata
             || split_words
             || trim_whitespace
+            || trim_pattern
             || argv
             || join
             || formatting
@@ -209,6 +214,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     let runtime_errors = regex
         || binary_part
         || binary_copy
+        || trim_pattern
         || representation.integer_runtime
         || float_runtime
         || parsing
@@ -230,6 +236,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     }
     if trim_whitespace {
         rust.push_str(include_str!("runtime/trim_whitespace.rs"));
+        rust.push('\n');
+    }
+    if trim_pattern {
+        rust.push_str(include_str!("runtime/trim_pattern.rs"));
         rust.push('\n');
     }
     if bit_runtime {
@@ -1412,6 +1422,15 @@ fn expression<'a>(
             let leading = matches!(operation, TrimOp::Both | TrimOp::Leading);
             let trailing = matches!(operation, TrimOp::Both | TrimOp::Trailing);
             write!(rust, "), {leading}, {trailing})").unwrap();
+        }
+        ExprKind::TrimPattern(operation, text, pattern) => {
+            rust.push_str("trim_pattern(");
+            expression(text, indices, rust, line, mappings, representation);
+            rust.push_str(", &(");
+            expression(pattern, indices, rust, line, mappings, representation);
+            let leading = matches!(operation, TrimOp::Both | TrimOp::Leading);
+            let trailing = matches!(operation, TrimOp::Both | TrimOp::Trailing);
+            write!(rust, "), {leading}, {trailing})?").unwrap();
         }
         ExprKind::ChardataToBinary { value, io } => {
             rust.push_str("chardata_to_binary(&(");

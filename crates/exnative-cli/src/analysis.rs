@@ -85,6 +85,7 @@ pub enum Adapter {
     RangeNew,
     SplitWords,
     TrimWhitespace(TrimOp),
+    TrimPattern(TrimOp),
     Iterate(Iteration),
     EnumReduce,
     ListAccess(ListAccess),
@@ -212,6 +213,9 @@ impl Adapter {
             ("String", "trim", 1) => Some(Self::TrimWhitespace(TrimOp::Both)),
             ("String", "trim_leading", 1) => Some(Self::TrimWhitespace(TrimOp::Leading)),
             ("String", "trim_trailing", 1) => Some(Self::TrimWhitespace(TrimOp::Trailing)),
+            ("String", "trim", 2) => Some(Self::TrimPattern(TrimOp::Both)),
+            ("String", "trim_leading", 2) => Some(Self::TrimPattern(TrimOp::Leading)),
+            ("String", "trim_trailing", 2) => Some(Self::TrimPattern(TrimOp::Trailing)),
             ("lists", "map", 2) => Some(Self::Iterate(Iteration::ListMap)),
             ("Enum", "map", 2) => Some(Self::Iterate(Iteration::EnumMap)),
             ("Enum", "each", 2) => Some(Self::Iterate(Iteration::EnumEach)),
@@ -347,6 +351,11 @@ impl Adapter {
                 TrimOp::Leading => "String.trim_leading/1",
                 TrimOp::Trailing => "String.trim_trailing/1",
             },
+            Self::TrimPattern(operation) => match operation {
+                TrimOp::Both => "String.trim/2",
+                TrimOp::Leading => "String.trim_leading/2",
+                TrimOp::Trailing => "String.trim_trailing/2",
+            },
             Self::Iterate(Iteration::ListMap) => "lists.map/2",
             Self::Iterate(Iteration::EnumMap) => "Enum.map/2",
             Self::Iterate(Iteration::EnumEach) => "Enum.each/2",
@@ -437,6 +446,7 @@ impl Adapter {
             Self::FloatToString { .. } => "float-formatting",
             Self::SplitWords => "split-words",
             Self::TrimWhitespace(_) => "trim-whitespace",
+            Self::TrimPattern(_) => "trim-pattern",
             Self::Iterate(Iteration::ListMap) => "map-list",
             Self::Iterate(Iteration::EnumMap) => "enum-map",
             Self::Iterate(Iteration::EnumEach) => "enum-each",
@@ -742,6 +752,7 @@ impl TypedExpr {
             ExprKind::ListAppend(left, right) | ExprKind::ListDuplicate(left, right) => {
                 (from_ref(left), from_ref(right), None)
             }
+            ExprKind::TrimPattern(_, value, pattern) => (from_ref(value), from_ref(pattern), None),
             ExprKind::BinaryCopy(text, count) => (from_ref(text), from_ref(count), None),
             ExprKind::ListFlatten(list) => (from_ref(list), &[], None),
             ExprKind::MapFetch {
@@ -1011,6 +1022,7 @@ pub enum ExprKind {
     StringToCharlist(Box<TypedExpr>),
     SplitWords(Box<TypedExpr>),
     TrimWhitespace(TrimOp, Box<TypedExpr>),
+    TrimPattern(TrimOp, Box<TypedExpr>, Box<TypedExpr>),
     ListAccess(ListAccess, Box<TypedExpr>),
     StringChars(Box<TypedExpr>),
     Grapheme(GraphemeOp, Box<TypedExpr>),
@@ -2747,6 +2759,23 @@ impl Analyzer<'_> {
                 (
                     Type::Binary,
                     ExprKind::TrimWhitespace(operation, Box::new(value)),
+                )
+            }
+            Adapter::TrimPattern(operation) => {
+                let text = args.next().expect("resolved String trim arity");
+                let pattern = args.next().expect("resolved String trim arity");
+                for argument in [&text, &pattern] {
+                    if argument.ty != Type::Binary {
+                        return Err(self.reject(
+                            "EXN-TYPE",
+                            format!("{} requires binary arguments", adapter.name()),
+                            &argument.span,
+                        ));
+                    }
+                }
+                (
+                    Type::Binary,
+                    ExprKind::TrimPattern(operation, Box::new(text), Box::new(pattern)),
                 )
             }
             Adapter::Iterate(operation) => {
