@@ -36,7 +36,7 @@ def check(source, paths, root, env):
     oracle = run("elixir", "-r", source, "-e", "IO.puts(NativeTailCycles.nontail())", root=root, env=env)
     assert oracle.stdout == b"5\n"
     inferred = run("elixir", "-r", source, "-e", "NativeTailCycles.inferred_conditionals()", root=root, env=env)
-    assert inferred.stdout == b"if\ncond\nwith\n"
+    assert inferred.stdout == b"if\ncond\nwith\nbinary payload\natom_payload\n"
     indirect = run("elixir", "-r", source, "-e", "NativeTailCycles.indirect()", root=root, env=env)
     assert indirect.stdout == b"finished\n"
     if paths:
@@ -56,7 +56,7 @@ def check(source, paths, root, env):
         native = run(paths["tail-inferred"]["executable"], root=root, env=env, bounded_native=True)
         assert native.stdout == inferred.stdout
         inferred_report = json.loads((Path(paths["tail-inferred"]["evidence"]) / "reachability.json").read_text())
-        assert {"tail-loop", "tail-return-inferred"} <= inferred_report["capabilities"].keys()
+        assert {"tail-loop", "tail-return-inferred", "function-specialization"} <= inferred_report["capabilities"].keys()
         native = run(paths["tail-capture"]["executable"], root=root, env=env, bounded_native=True)
         assert native.stdout == indirect.stdout
         captured = Path(paths["tail-capture"]["evidence"])

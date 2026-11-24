@@ -122,9 +122,12 @@ fn lower_cycle(
                 && let ExprKind::Call(target, _) = &expr.kind
                 && members.contains(target)
             {
+                let source = program.reachability.functions[&target.to_string()]
+                    .last()
+                    .expect("source function in reachability path");
                 let mut diagnostic = Diagnostic::error(
                     "EXN-RECURSION",
-                    format!("recursive call to {target} requires a tail position"),
+                    format!("recursive call to {source} requires a tail position"),
                 )
                 .at(&expr.span);
                 diagnostic.path = program.reachability.functions[&id.to_string()].clone();

@@ -60,7 +60,7 @@ The compiler combines type restrictions from both sides of a guard conjunction a
 
 ## Function captures
 
-A named capture can be stored, returned, and passed to a function. The tests cover a local private function, a captured `IO.puts/1` adapter, and a tail call through a capture. Anonymous functions retain the values of their lexical captures, including captures used in pins. Fixtures exercise nested closures, multiple clauses and guards, capture shorthand, and exact and loose equality of captured values. A call can choose among several typed targets at runtime if each accepts the supplied arity. It evaluates the receiver before the arguments and evaluates each argument once. Multiple native argument layouts at a single call target and runtime errors for non-callable values remain open.
+A named capture can be stored, returned, and passed to a function. The tests cover a local private function, a captured `IO.puts/1` adapter, and a tail call through a capture. Anonymous functions retain the values of their lexical captures, including captures used in pins. Fixtures exercise nested closures, multiple clauses and guards, capture shorthand, and exact and loose equality of captured values. A call can choose among several typed targets at runtime if each accepts the supplied arity. It evaluates the receiver before the arguments and evaluates each argument once. A source function can have distinct native bodies for different reachable argument layouts, including separately typed recursive loops. Recursion that changes its active argument layout and runtime errors for non-callable values remain open.
 
 ## Grapheme segmentation
 

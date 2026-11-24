@@ -794,6 +794,8 @@ pub fn analyze(definitions: &[Function], entry: FunctionId) -> Result<Program, D
     let mut analyzer = Analyzer {
         definitions: &functions,
         lowered: BTreeMap::new(),
+        instances: BTreeMap::new(),
+        next_instance: 0,
         active: BTreeMap::new(),
         recursive: BTreeSet::new(),
         stack: Vec::new(),
@@ -861,6 +863,8 @@ struct Callable {
 struct Analyzer<'a> {
     definitions: &'a BTreeMap<FunctionId, &'a Function>,
     lowered: BTreeMap<FunctionId, LoweredFunction>,
+    instances: BTreeMap<FunctionId, BTreeMap<Vec<Type>, FunctionId>>,
+    next_instance: usize,
     active: BTreeMap<FunctionId, ActiveFunction>,
     recursive: BTreeSet<FunctionId>,
     stack: Vec<FunctionId>,
@@ -886,16 +890,39 @@ impl Analyzer<'_> {
         diagnostic
     }
 
-    fn visit(&mut self, id: &FunctionId, args: &[Type], call: &Span) -> Result<Type, Diagnostic> {
-        if let Some(lowered) = self.lowered.get(id) {
-            if lowered.params.iter().map(|(_, ty)| ty).eq(args) {
-                return Ok(lowered.body.ty);
+    fn instance_id(&mut self, id: &FunctionId, args: &[Type]) -> FunctionId {
+        if let Some(instance) = self.instances.get(id).and_then(|layouts| layouts.get(args)) {
+            return instance.clone();
+        }
+        let instance = if self.instances.contains_key(id) {
+            self.record_capability("function-specialization", &id.to_string());
+            loop {
+                let name = format!("{}$native{}", id.name, self.next_instance);
+                self.next_instance += 1;
+                let generated = FunctionId::new(&id.module, &name, id.arity);
+                if !self.definitions.contains_key(&generated) {
+                    break generated;
+                }
             }
-            return Err(self.reject(
-                "EXN-TYPE",
-                format!("{id} is called with more than one native argument signature"),
-                call,
-            ));
+        } else {
+            id.clone()
+        };
+        self.instances
+            .entry(id.clone())
+            .or_default()
+            .insert(args.to_vec(), instance.clone());
+        instance
+    }
+
+    fn visit(
+        &mut self,
+        id: &FunctionId,
+        args: &[Type],
+        call: &Span,
+    ) -> Result<(FunctionId, Type), Diagnostic> {
+        let instance = self.instance_id(id, args);
+        if let Some(lowered) = self.lowered.get(&instance) {
+            return Ok((instance, lowered.body.ty));
         }
         if let Some(active) = self.active.get(id) {
             if active.arguments != args {
@@ -933,11 +960,11 @@ impl Analyzer<'_> {
                         call,
                     )
                 })?;
-            self.recursive.insert(id.clone());
+            self.recursive.insert(instance.clone());
             if declared.is_none() {
                 self.record_capability("tail-return-inferred", "recursive return type");
             }
-            return Ok(result);
+            return Ok((instance, result));
         }
         if self.stack.len() == 128 {
             return Err(self.reject(
@@ -950,7 +977,7 @@ impl Analyzer<'_> {
         let function = definitions[id];
         self.reachability
             .functions
-            .insert(id.to_string(), self.path(&id.to_string()));
+            .insert(instance.to_string(), self.path(&id.to_string()));
         self.stack.push(id.clone());
         let contract = Contract::for_function(&function.specs, id)
             .map_err(|diagnostic| self.with_path(diagnostic))?;
@@ -1044,7 +1071,7 @@ impl Analyzer<'_> {
         self.stack.pop();
         self.active.remove(id);
         self.lowered.insert(
-            id.clone(),
+            instance.clone(),
             LoweredFunction {
                 span: function.span.clone(),
                 params,
@@ -1052,7 +1079,7 @@ impl Analyzer<'_> {
                 tail: FunctionTail::Ordinary,
             },
         );
-        Ok(ty)
+        Ok((instance, ty))
     }
 
     fn seed_return(&mut self, id: &FunctionId, hint: Type) {
@@ -1763,7 +1790,8 @@ impl Analyzer<'_> {
             Some(adapter) => self.lower_adapter(adapter, args, span)?,
             None => {
                 let types: Vec<_> = args.iter().map(|arg| arg.ty).collect();
-                (self.visit(&id, &types, span)?, ExprKind::Call(id, args))
+                let (instance, ty) = self.visit(&id, &types, span)?;
+                (ty, ExprKind::Call(instance, args))
             }
         })
     }

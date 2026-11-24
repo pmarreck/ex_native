@@ -4,6 +4,7 @@ defmodule NativeCaptures do
     IO.puts(callback === &decorate/1)
     IO.puts(callback === &other/1)
     IO.puts(invoke(callback, "passed"))
+    IO.puts(invoke(callback, 7))
     IO.puts(selected().(observed("argument")))
     printer = &IO.puts/1
     printer.("remote")

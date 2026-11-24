@@ -29,6 +29,8 @@ defmodule NativeTailCycles do
     IO.puts(if_loop(200))
     IO.puts(cond_loop(200))
     IO.puts(with_loop(200))
+    IO.puts(repeat_value(200, "binary payload"))
+    IO.puts(repeat_value(200, :atom_payload))
   end
 
   defp if_loop(count) do
@@ -46,6 +48,9 @@ defmodule NativeTailCycles do
   defp with_loop(count) do
     with :ok <- :ok, do: with_loop(count - 1)
   end
+
+  defp repeat_value(0, value), do: value
+  defp repeat_value(count, value), do: repeat_value(count - 1, value)
 
   def indirect do
     count = String.to_integer(List.first(System.argv(), "10000000"))

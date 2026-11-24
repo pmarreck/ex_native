@@ -299,7 +299,7 @@ def check_bindings(source, paths, root, env):
 
 
 def check_captures(source, paths, root, env):
-    prefix = b"true\nfalse\npassed\nreceiver\nargument\nargument\nremote\n"
+    prefix = b"true\nfalse\npassed\n7\nreceiver\nargument\nargument\nremote\n"
     for args, value in [((), b"pinned"), (("plain",), b"plain"), (("wrong",), b"wrong")]:
         oracle = run("elixir", "-r", source, "-e", "NativeCaptures.main()", "--", *args, root=root, env=env)
         selected = b"choose\nselected\nlater\nselected\n" if args == ("wrong",) else b"choose\nselected\nselected\n"
@@ -313,7 +313,7 @@ def check_captures(source, paths, root, env):
         evidence = Path(paths["captures"]["evidence"])
         report = json.loads((evidence / "reachability.json").read_text())
         assert report["dependencies"] == []
-        assert {"function-capture", "closure", "closure-dispatch"} <= report["capabilities"].keys()
+        assert {"function-capture", "closure", "closure-dispatch", "function-specialization"} <= report["capabilities"].keys()
         assert "NativeCaptures.other/1" in report["excluded_functions"]
 
 
