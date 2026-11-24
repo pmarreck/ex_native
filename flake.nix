@@ -204,6 +204,10 @@
         encoding = applicationFor bitFixtures "encoding" "NativeBitEncoding.main/0" bigintVendor;
         encoding-width = applicationFor bitFixtures "encoding" "NativeBitEncoding.invalid_float/0" null;
         encoding-scalar = applicationFor bitFixtures "encoding" "NativeBitEncoding.invalid_scalar/0" null;
+        chardata = applicationFor bitFixtures "chardata" "NativeChardata.main/0" null;
+        chardata-list = applicationFor bitFixtures "chardata" "NativeChardata.bad_list/0" null;
+        chardata-binary = applicationFor bitFixtures "chardata" "NativeChardata.bad_binary/0" null;
+        chardata-puts = applicationFor bitFixtures "chardata" "NativeChardata.bad_puts/0" null;
         slices = applicationFor bitFixtures "slices" "NativeBitSlices.main/0" null;
         slice-large = applicationFor bitFixtures "slices" "NativeBitSlices.edge_sizes/0" bigintVendor;
         slice-expressions = applicationFor bitFixtures "slices" "NativeBitSlices.size_expressions/0" bigintVendor;

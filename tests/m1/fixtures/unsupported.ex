@@ -1,3 +1,3 @@
 defmodule Unsupported do
-  def main, do: IO.puts(~c"not lowered yet")
+  def main, do: [1 | :tail]
 end

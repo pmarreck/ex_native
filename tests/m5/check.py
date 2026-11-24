@@ -138,17 +138,37 @@ def check_encoding(source, paths, root, env):
             assert native.stdout == oracle.stdout and native.stderr == message
 
 
+def check_chardata(source, paths, root, env):
+    body = "code points é\ncafé/€\none\ntwo\none\\ntwo\nraw\\n\ntrue\n"
+    for args, text in [((), "café💡"), (("e\u0301",), "e\u0301")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeChardata.main()", "--", *args, root=root, env=env)
+        assert oracle.stdout == (f"{len(text)}\n{text}\n" + body + "".join(args) + "\ntrue\n").encode()
+        if paths:
+            assert run(paths["chardata"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
+    for entry, name, before, message in [
+        ("bad_list", "chardata-list", b"", b"** (UnicodeConversionError) invalid code point 55296\n"),
+        ("bad_binary", "chardata-binary", b"", b"** (UnicodeConversionError) incomplete encoding starting at <<226, 130>>\n"),
+        ("bad_puts", "chardata-puts", b"before\n", b"** (ArgumentError) argument error\n"),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", f"NativeChardata.{entry}()", root=root, env=env, status=1)
+        assert oracle.stdout == before and oracle.stderr.startswith(message), oracle.stderr
+        if paths:
+            native = run(paths[name]["executable"], root=root, env=env, status=1)
+            assert native.stdout == oracle.stdout and native.stderr == message
+
+
 def check_graphs(paths):
     for name, app in paths.items():
         report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
         expected_deps = ["ibig"] if name in {"slice-large", "slice-expressions", "wide-integers", "construction", "encoding"} else []
         assert report["dependencies"] == expected_deps
-        assert ("bit-segments" in report["capabilities"]) == (name != "invalid-text")
+        assert ("bit-segments" in report["capabilities"]) == (name != "invalid-text" and not name.startswith("chardata"))
         assert ("binary-slices" in report["capabilities"]) == (name in {"slices", "slice-large", "slice-expressions", "bit-slices", "construction"})
         assert ("bitstring-slices" in report["capabilities"]) == (name == "bit-slices")
         assert ("decoded-bit-segments" in report["capabilities"]) == (name == "decoded-segments")
         assert ("bit-construction" in report["capabilities"]) == name.startswith(("construction", "encoding"))
         assert ("encoded-bit-segments" in report["capabilities"]) == name.startswith("encoding")
+        assert ("utf8-chardata" in report["capabilities"]) == name.startswith("chardata")
         assert ("variable-integer-segments" in report["capabilities"]) == (name in {"wide-integers", "construction"})
 
 
@@ -166,6 +186,7 @@ if __name__ == "__main__":
         check_decoded_segments(fixtures / "decoded-segments.ex", paths, root, env)
         check_construction(fixtures / "construction.ex", paths, root, env)
         check_encoding(fixtures / "encoding.ex", paths, root, env)
+        check_chardata(fixtures / "chardata.ex", paths, root, env)
     if paths:
         check_graphs(paths)
     print("Bitstring integer fields, binary slices, and byte checks passed")

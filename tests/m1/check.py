@@ -109,7 +109,7 @@ def tests(fixtures, paths, baseline, scratch):
     assert diagnostic["span"]["line"] == 3 and diagnostic["span"]["column"] > 1, diagnostic
 
     unsupported = compiler("check", fixtures / "unsupported.ex", "Unsupported.main/0", cwd=scratch, status=1)
-    assert b"EXN-UNSUPPORTED" in unsupported.stderr and b"charlist" in unsupported.stderr, unsupported.stderr
+    assert b"EXN-UNSUPPORTED" in unsupported.stderr and b"improper list" in unsupported.stderr, unsupported.stderr
     invalid = scratch / "invalid.ex"
     invalid.write_text("defmodule Broken do\n  def main, do: :ok\n  def uncalled, do: missing()\nend\n")
     failure = compiler("check", invalid, "Broken.main/0", "--diagnostics", "json", cwd=scratch, status=1)

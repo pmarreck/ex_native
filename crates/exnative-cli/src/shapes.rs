@@ -40,6 +40,20 @@ impl Shapes {
             .all(|ty| ty.comparison_rank().is_some())
     }
 
+    pub fn is_list_domain(&self, ty: Type) -> bool {
+        self.alternatives(&ty)
+            .iter()
+            .all(|member| self.list_element(*member).is_some())
+    }
+
+    pub fn is_chardata(&self, ty: Type) -> bool {
+        match self.get(ty) {
+            Some(Shape::Union(types)) => types.iter().all(|ty| self.is_chardata(*ty)),
+            Some(Shape::List(element)) => element.is_none_or(|element| self.is_chardata(element)),
+            _ => matches!(ty, Type::Integer | Type::Binary | Type::BinaryList),
+        }
+    }
+
     pub fn has_exact_hash(&self, ty: Type) -> bool {
         match self.get(ty) {
             Some(Shape::Union(members)) => {

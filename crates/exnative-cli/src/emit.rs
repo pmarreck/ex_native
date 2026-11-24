@@ -50,6 +50,7 @@ const BIGINT_DEPENDENCY: &str = "\n[dependencies]\nibig = { version = \"=0.3.6\"
 #[derive(Clone, Copy)]
 struct Representation<'a> {
     owned_binary: bool,
+    chardata: bool,
     bigint: bool,
     integer_runtime: bool,
     shapes: &'a Shapes,
@@ -95,8 +96,13 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .reachability
         .capabilities
         .contains_key("integer-formatting");
+    let chardata = program
+        .reachability
+        .capabilities
+        .contains_key("utf8-chardata");
     let representation = Representation {
-        owned_binary: argv
+        owned_binary: chardata
+            || argv
             || join
             || formatting
             || bit_runtime
@@ -105,6 +111,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
                 .capabilities
                 .contains_key("for-binary-collection"),
         bigint,
+        chardata,
         integer_runtime: bigint
             || program
                 .reachability
@@ -135,6 +142,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         || parsing
         || formatting
         || pattern_runtime
+        || chardata
         || output_types.contains(&Type::Binary);
     if representation.owned_binary {
         rust.push_str(include_str!("runtime/binary.rs"));
@@ -186,6 +194,28 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
 
 "#,
         );
+        if chardata {
+            rust.push_str(
+                r#"impl AppendUtf8 for BinaryList {
+    fn append_utf8(&self, bytes: &mut Vec<u8>) -> Result<(), String> {
+        for item in self.as_slice() {
+            item.append_utf8(bytes)?;
+        }
+        Ok(())
+    }
+}
+
+"#,
+            );
+        }
+    }
+    if chardata {
+        rust.push_str(include_str!("runtime/chardata.rs"));
+        rust.push('\n');
+        if bigint {
+            rust.push_str(include_str!("runtime/chardata_big.rs"));
+            rust.push('\n');
+        }
     }
     if join {
         rust.push_str(
@@ -452,6 +482,17 @@ fn emit_shapes(rust: &mut String, representation: Representation<'_>) {
                     .unwrap();
                     for index in 0..types.len() {
                         writeln!(rust, "    Self::V{index}(value) => value.bit_view(),").unwrap();
+                    }
+                    rust.push_str("} } }\n\n");
+                }
+                if representation.chardata && representation.shapes.is_chardata(Type::Shape(id)) {
+                    writeln!(rust, "impl AppendUtf8 for Shape{id} {{ fn append_utf8(&self, bytes: &mut Vec<u8>) -> Result<(), String> {{ match self {{").unwrap();
+                    for index in 0..types.len() {
+                        writeln!(
+                            rust,
+                            "    Self::V{index}(value) => value.append_utf8(bytes),"
+                        )
+                        .unwrap();
                     }
                     rust.push_str("} } }\n\n");
                 }
@@ -808,6 +849,20 @@ fn expression<'a>(
         }
         ExprKind::BitBuild(_) => {
             bit_build::build(expr, indices, rust, line, mappings, representation)
+        }
+        ExprKind::StringToCharlist(value) => {
+            rust.push_str("binary_to_charlist(");
+            expression(value, indices, rust, line, mappings, representation);
+            rust.push_str(if representation.bigint {
+                ", |point| Integer::Small(i64::from(point as u32)))?"
+            } else {
+                ", |point| i64::from(point as u32))?"
+            });
+        }
+        ExprKind::ChardataToBinary { value, io } => {
+            rust.push_str("chardata_to_binary(&(");
+            expression(value, indices, rust, line, mappings, representation);
+            write!(rust, "), {io})?").unwrap();
         }
         ExprKind::Atom(atom) => write!(rust, "{atom:?}").unwrap(),
         ExprKind::Integer(value) if representation.bigint => {

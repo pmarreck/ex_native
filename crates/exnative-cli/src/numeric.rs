@@ -230,6 +230,8 @@ impl Proof<'_> {
             | ExprKind::BitLengthCheck { .. }
             | ExprKind::BitLiteralCheck { .. }
             | ExprKind::BitBuild(_)
+            | ExprKind::StringToCharlist(_)
+            | ExprKind::ChardataToBinary { .. }
             | ExprKind::FloatUnary(_, _)
             | ExprKind::TypePredicate(_, _)
             | ExprKind::FloatBinary(_, _, _)

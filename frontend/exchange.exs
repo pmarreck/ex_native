@@ -416,7 +416,7 @@ defmodule ExNative.Frontend.Exchange do
     do: tuple_pattern([left, right], id, file, origin)
 
   defp pattern_node(value, id, file, origin) when is_list(value) do
-    {items, tail} = list_pattern_parts(value, [])
+    {items, tail} = list_parts(value, [])
     tail = if tail == [], do: nil, else: pattern(tail, id <> ".tail", file, origin)
     %{kind: "list", items: Enum.with_index(items, &pattern(&1, "#{id}.#{&2}", file, origin)), tail: tail}
   end
@@ -446,13 +446,6 @@ defmodule ExNative.Frontend.Exchange do
       end)
     }
   end
-
-  defp list_pattern_parts([{:|, _, [head, tail]}], reversed),
-    do: {Enum.reverse([head | reversed]), tail}
-  defp list_pattern_parts([head | tail], reversed),
-    do: list_pattern_parts(tail, [head | reversed])
-  defp list_pattern_parts(tail, reversed),
-    do: {Enum.reverse(reversed), tail}
 
   defp bit_pattern({:"::", meta, [bytes, {:binary, _, _}]}, _id, file, fallback)
        when is_binary(bytes) do
@@ -615,6 +608,7 @@ defmodule ExNative.Frontend.Exchange do
     do: {:error, "bit segment modifier #{name}"}
   defp bit_options(_, _format), do: {:error, "unrecognized bit segment modifier"}
 
+  defp list_parts([{:|, _, [head, tail]}], acc), do: {Enum.reverse([head | acc]), tail}
   defp list_parts([head | tail], acc), do: list_parts(tail, [head | acc])
   defp list_parts(tail, acc), do: {Enum.reverse(acc), tail}
 

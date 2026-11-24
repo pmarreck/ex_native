@@ -72,6 +72,8 @@ pub enum Adapter {
     Puts,
     Argv,
     Join,
+    StringToCharlist,
+    ListToString,
     IntegerUnary(Unary),
     IntegerBinary(BinaryOp),
     FloatUnary(Unary),
@@ -133,6 +135,8 @@ impl Adapter {
             ("IO", "puts", 1) => Some(Self::Puts),
             ("System", "argv", 0) => Some(Self::Argv),
             ("Enum", "join", 2) => Some(Self::Join),
+            ("String", "to_charlist", 1) => Some(Self::StringToCharlist),
+            ("List", "to_string", 1) => Some(Self::ListToString),
             ("erlang", "andalso", 2) => Some(Self::ShortBoolean(BooleanOp::And)),
             ("erlang", "orelse", 2) => Some(Self::ShortBoolean(BooleanOp::Or)),
             ("String", "to_integer", 1) | ("erlang", "binary_to_integer", 1) => {
@@ -207,6 +211,8 @@ impl Adapter {
     pub fn name(self) -> &'static str {
         match self {
             Self::Puts => "IO.puts/1",
+            Self::StringToCharlist => "String.to_charlist/1",
+            Self::ListToString => "List.to_string/1",
             Self::Argv => "System.argv/0",
             Self::Join => "Enum.join/2",
             Self::ParseInteger => "String.to_integer/1",
@@ -255,6 +261,7 @@ impl Adapter {
     pub fn capability(self) -> &'static str {
         match self {
             Self::Puts => "stdout",
+            Self::StringToCharlist | Self::ListToString => "utf8-chardata",
             Self::Argv => "argv",
             Self::Join => "binary-assembly",
             Self::IntegerUnary(_) | Self::IntegerBinary(_) => "integer-arithmetic",
@@ -329,6 +336,8 @@ impl TypedExpr {
             | ExprKind::BitLiteralCheck { value, .. }
             | ExprKind::BitSize { value, .. }
             | ExprKind::ForYield { value, .. }
+            | ExprKind::StringToCharlist(value)
+            | ExprKind::ChardataToBinary { value, .. }
             | ExprKind::ForUpdate { value, .. }
             | ExprKind::Project { value, .. } => (from_ref(value.as_ref()), &[], None),
             ExprKind::ForCollect { body, seed, .. } => {
@@ -450,6 +459,11 @@ pub enum ExprKind {
         bits: usize,
     },
     BitBuild(Vec<BitPart>),
+    StringToCharlist(Box<TypedExpr>),
+    ChardataToBinary {
+        value: Box<TypedExpr>,
+        io: bool,
+    },
     Atom(String),
     Integer(i64),
     LargeInteger(String),
@@ -1120,13 +1134,11 @@ impl Analyzer<'_> {
         let kind = match adapter {
             Adapter::Puts => {
                 let argument = args.next().expect("resolved IO.puts arity");
-                if matches!(self.shapes.get(argument.ty), Some(Shape::List(_))) {
-                    return Err(self.reject(
-                        "EXN-UNSUPPORTED",
-                        "IO.puts/1 has no native charlist or chardata conversion in this milestone",
-                        &argument.span,
-                    ));
-                }
+                let argument = if self.shapes.is_list_domain(argument.ty) {
+                    self.chardata_value(argument, true)?
+                } else {
+                    argument
+                };
                 if !self
                     .shapes
                     .alternatives(&argument.ty)
@@ -1140,6 +1152,25 @@ impl Analyzer<'_> {
                     ));
                 }
                 (Type::Atom, ExprKind::Puts(Box::new(argument)))
+            }
+            Adapter::StringToCharlist => {
+                let value = args.next().expect("resolved String.to_charlist arity");
+                if value.ty != Type::Binary {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "String.to_charlist/1 requires a binary",
+                        &value.span,
+                    ));
+                }
+                (
+                    self.shapes.list(Some(Type::Integer)),
+                    ExprKind::StringToCharlist(Box::new(value)),
+                )
+            }
+            Adapter::ListToString => {
+                let argument = args.next().expect("resolved List.to_string arity");
+                let value = self.chardata_value(argument, false)?;
+                (value.ty, value.kind)
             }
             Adapter::Argv => (Type::BinaryList, ExprKind::Argv),
             Adapter::ParseInteger
@@ -1415,6 +1446,29 @@ impl Analyzer<'_> {
             }
         };
         Ok(kind)
+    }
+
+    fn chardata_value(&mut self, value: TypedExpr, io: bool) -> Result<TypedExpr, Diagnostic> {
+        if !self.shapes.is_list_domain(value.ty) || !self.shapes.is_chardata(value.ty) {
+            return Err(self.reject(
+                "EXN-TYPE",
+                "expected a chardata list containing integers and binaries",
+                &value.span,
+            ));
+        }
+        self.record_capability(
+            "utf8-chardata",
+            if io { "IO.puts/1" } else { "List.to_string/1" },
+        );
+        Ok(TypedExpr {
+            id: format!("{}.chardata", value.id),
+            span: value.span.clone(),
+            ty: Type::Binary,
+            kind: ExprKind::ChardataToBinary {
+                value: Box::new(value),
+                io,
+            },
+        })
     }
 
     fn require_scalar_domain(&self, ty: Type, role: &str, span: &Span) -> Result<(), Diagnostic> {

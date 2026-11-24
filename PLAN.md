@@ -14,8 +14,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## M5
 
-- [ ] Extend runtime bitstring construction to float and UTF segments and qualify their errors.
-- [ ] Qualify Unicode, charlists, and built-in and custom sigils.
+- [ ] Qualify Unicode grapheme operations and remaining built-in sigils including regex.
 
 ## M6
 
