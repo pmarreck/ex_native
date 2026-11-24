@@ -26,10 +26,19 @@ pub struct Function {
     pub public: bool,
     #[serde(default)]
     pub lifted: bool,
+    #[serde(default)]
+    pub enumerable_source: Option<EnumerableSource>,
     pub span: Span,
     #[serde(default)]
     pub specs: Vec<Spec>,
     pub implementation: Option<Implementation>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EnumerableSource {
+    List,
+    Range,
 }
 
 #[derive(Deserialize)]

@@ -104,8 +104,22 @@ def check_custom_collectable(source, paths, root, env):
             assert native == oracle
     empty = run("elixir", "-r", source, "-e", "NativeCustomCollection.empty()", root=root, env=env)
     assert empty == b"seed\ninto\ndone\ninitial\n"
+    enumeration = run("elixir", "-r", source, "-e", "NativeCustomCollection.enumerable()", root=root, env=env)
+    assert enumeration == (b"wrapper\nreduce\nitems\nx\ny\n2\n"
+                           b"seed\ninto\nwrapper\nreduce\nitems\nc\ndone\nc\n"
+                           b"wrapper\nreduce\nitems\n0\nrange\n2\n2\n")
+    post_effect = run("elixir", "-r", source, "-e", "NativeCustomCollection.post_effect()", root=root, env=env)
+    assert post_effect == b"value\nafter reduce\n"
     if paths:
         assert run(paths["custom-empty"]["executable"], root=root, env=env) == empty
+        assert run(paths["custom-enumerable"]["executable"], root=root, env=env) == enumeration
+        rejected = subprocess.run(
+            ["exn", "check", source, "--native", "--entry", "NativeCustomCollection.post_effect/0",
+             "--diagnostics", "json"], cwd=root, env=env, capture_output=True, timeout=30,
+        )
+        assert rejected.returncode == 1, rejected.stderr
+        diagnostic = json.loads(rejected.stderr.splitlines()[-1])
+        assert diagnostic["code"] == "EXN-PROTOCOL" and "tail delegation" in diagnostic["message"]
 
 
 def check_graphs(paths):
@@ -119,9 +133,11 @@ def check_graphs(paths):
                 assert {"for-list", "for-uniq"} <= report["capabilities"].keys()
             elif name == "into":
                 assert {"for-list", "for-uniq", "for-into", "for-binary-collection"} <= report["capabilities"].keys()
-            elif name in {"custom-collectable", "custom-empty"}:
+            elif name in {"custom-collectable", "custom-empty", "custom-enumerable"}:
                 assert {"for-into", "custom-collectable"} <= report["capabilities"].keys()
                 assert "Collectable.NativeCollectBuffer.into/1" in report["functions"]
+                if name == "custom-enumerable":
+                    assert {"custom-enumerable", "for-range"} <= report["capabilities"].keys()
             elif name == "into-bits":
                 assert {"for-uniq", "for-into", "bit-writer"} <= report["capabilities"].keys()
             elif name in {"filter-bindings", "filter-mismatch"}:

@@ -3,7 +3,8 @@ use crate::analysis::{CollectorValue, CustomCollector, ForCollection, ForDomain}
 use crate::diagnostic::Diagnostic;
 use crate::shapes::Shape;
 use crate::wire::{
-    BitSegment, Clause, Expr, ForResult, ForStep, Node, NumericBitSize, Pattern, PatternNode,
+    BitSegment, Clause, EnumerableSource, Expr, ForResult, ForStep, Node, NumericBitSize, Pattern,
+    PatternNode,
 };
 
 enum ForTerminal<'a> {
@@ -388,6 +389,11 @@ impl Analyzer<'_> {
                 value,
             } => {
                 let source = self.expression(value, caller, scope)?;
+                let source = if *binary {
+                    source
+                } else {
+                    self.delegated_enumerable(source)?
+                };
                 let (domain, element) = if *binary {
                     self.bit_generator(&source, pattern, caller, scope)?
                 } else {
@@ -491,6 +497,54 @@ impl Analyzer<'_> {
                 destination: ty,
             },
         ))
+    }
+
+    fn delegated_enumerable(&mut self, source: TypedExpr) -> Result<TypedExpr, Diagnostic> {
+        let Some(Shape::Struct { module, .. }) = self.shapes.get(source.ty) else {
+            return Ok(source);
+        };
+        if module == "Elixir.Range" {
+            return Ok(source);
+        }
+        let module = module.strip_prefix("Elixir.").unwrap_or(module);
+        let protocol = format!("Enumerable.{module}");
+        let original = FunctionId::new(&protocol, "reduce", 3);
+        let delegate = self.definitions.iter().find_map(|(id, function)| {
+            if id.module == protocol {
+                function
+                    .enumerable_source
+                    .map(|domain| (id.clone(), domain))
+            } else {
+                None
+            }
+        });
+        let Some((delegate, domain)) = delegate else {
+            if self.definitions.contains_key(&original) {
+                return Err(self.reject(
+                    "EXN-PROTOCOL",
+                    format!("{original} requires a tail delegation to a native Enumerable implementation"),
+                    &source.span,
+                ));
+            }
+            return Ok(source);
+        };
+        let id = format!("{}.enumerable", source.id);
+        let span = source.span.clone();
+        let (ty, kind) = self.lower_call(delegate, None, vec![source], &span)?;
+        let correct_domain = match domain {
+            EnumerableSource::List => self.shapes.list_element(ty).is_some(),
+            EnumerableSource::Range => matches!(self.shapes.get(ty),
+                Some(Shape::Struct { module, .. }) if module == "Elixir.Range"),
+        };
+        if !correct_domain {
+            return Err(self.reject(
+                "EXN-PROTOCOL",
+                format!("{original} delegates with an incompatible source type"),
+                &span,
+            ));
+        }
+        self.record_capability("custom-enumerable", &original.to_string());
+        Ok(TypedExpr { id, span, ty, kind })
     }
 
     fn generator_domain(

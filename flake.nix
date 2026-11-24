@@ -292,12 +292,13 @@
         into = applicationFor comprehensionFixtures "options" "NativeCollectionOptions.into/0" null;
         custom-collectable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.main/0" null;
         custom-empty = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.empty/0" null;
+        custom-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.enumerable/0" null;
         into-bits = applicationFor comprehensionFixtures "options" "NativeCollectionOptions.bits/0" null;
         filter-bindings = applicationFor comprehensionFixtures "filters" "NativeFilterBindings.main/0" null;
         filter-mismatch = applicationFor comprehensionFixtures "filters" "NativeFilterBindings.mismatch/0" null;
       };
       m6Comprehensions = pkgs.runCommand "exnative-m6-comprehensions-check" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.python3 ];
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
       } ''
         python3 -B ${./tests/m6/check.py} ${comprehensionFixtures} ${applicationPaths "m6-comprehensions" comprehensionApplications}
         touch "$out"

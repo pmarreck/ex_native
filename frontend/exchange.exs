@@ -1,5 +1,5 @@
 defmodule ExNative.Frontend.Exchange do
-  alias ExNative.Frontend.{Bindings, Capture, Closures}
+  alias ExNative.Frontend.{Bindings, Capture, Closures, EnumerableDelegates}
 
   @max_frame 16 * 1024 * 1024
 
@@ -48,6 +48,7 @@ defmodule ExNative.Frontend.Exchange do
         }
       end
     end)
+    |> EnumerableDelegates.add()
     |> Closures.lift()
     |> Enum.map(&%{&1 | implementation: Bindings.normalize(&1.implementation)})
   end
