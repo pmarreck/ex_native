@@ -170,6 +170,8 @@ pub enum Node {
         rescues: Vec<RescueClause>,
         #[serde(default)]
         catches: Vec<Clause>,
+        #[serde(default)]
+        exits: Vec<Clause>,
     },
     Raise {
         message: Box<Expr>,

@@ -208,11 +208,13 @@ defmodule ExNative.Frontend.Exchange do
           unsupported("rescue clause")
 
         Enum.any?(catches, &is_nil/1) ->
-          unsupported("catch clauses for kinds other than :throw")
+          unsupported("catch clauses require :throw or :exit")
 
         true ->
+          catches_by_kind = Enum.group_by(catches, &elem(&1, 0), &elem(&1, 1))
           %{kind: "try", body: expression(Keyword.fetch!(options, :do), id <> ".do", file, origin),
-            success: success, cleanup: cleanup, rescues: rescues, catches: catches}
+            success: success, cleanup: cleanup, rescues: rescues,
+            catches: Map.get(catches_by_kind, :throw, []), exits: Map.get(catches_by_kind, :exit, [])}
       end
     else
       unsupported("try options")
@@ -492,8 +494,9 @@ defmodule ExNative.Frontend.Exchange do
       end
 
     case patterns do
-      [reason] -> clause([reason], guards, body, id, file, origin)
-      [:throw, reason] -> clause([reason], guards, body, id, file, origin)
+      [reason] -> {:throw, clause([reason], guards, body, id, file, origin)}
+      [kind, reason] when kind in [:throw, :exit] ->
+        {kind, clause([reason], guards, body, id, file, origin)}
       _ -> nil
     end
   end

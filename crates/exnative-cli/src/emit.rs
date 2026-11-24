@@ -6,8 +6,8 @@ mod tail;
 
 use crate::analysis::{
     Adapter, BitPosition, BooleanOp, CollectorValue, ExprKind, ForDomain, FunctionId, FunctionTail,
-    GraphemeOp, MatchStep, Program, Projection, RadixOp, RegexCapture, RegexRun, Type, TypedExpr,
-    puts_types,
+    GraphemeOp, MatchStep, Program, Projection, RadixOp, RegexCapture, RegexRun, TransferKind,
+    Type, TypedExpr, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -58,7 +58,7 @@ struct Representation<'a> {
     bigint: bool,
     integer_runtime: bool,
     shapes: &'a Shapes,
-    throw_type: Type,
+    transfer_type: Type,
 }
 
 #[derive(Serialize)]
@@ -154,7 +154,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
                 .capabilities
                 .contains_key("integer-arithmetic"),
         shapes: &program.shapes,
-        throw_type: program.throw_type,
+        transfer_type: program.transfer_type,
     };
     let equality = Equality::collect(program, representation);
     let float_runtime = ["float-arithmetic", "bit-float-construction"]
@@ -176,6 +176,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         "try-catch",
         "raise",
         "throw",
+        "exit",
     ]
     .iter()
     .any(|capability| program.reachability.capabilities.contains_key(*capability));
@@ -289,9 +290,11 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     }
     if runtime_errors {
         rust.push_str(include_str!("runtime/int_error.rs"));
-        let ty = type_name(program.throw_type, representation);
-        let text = case::value_text("&self.0", program.throw_type, representation);
-        writeln!(rust, "\nstruct Thrown({ty});\nimpl std::fmt::Debug for Thrown {{\n    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{\n        formatter.write_str(&({text}))\n    }}\n}}\n").unwrap();
+        let ty = program.transfer_type;
+        let type_text = type_name(ty, representation);
+        let text = case::value_text("&self.0", ty, representation);
+        let status = exit_status("&self.0", ty, representation);
+        writeln!(rust, "\nstruct TransferReason({type_text});\nimpl TransferReason {{\n    fn exit_status(&self) -> Option<u8> {{ {status} }}\n}}\nimpl std::fmt::Debug for TransferReason {{\n    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{\n        formatter.write_str(&({text}))\n    }}\n}}\n").unwrap();
     }
     if binary_part {
         rust.push_str(include_str!("runtime/binary_part.rs"));
@@ -513,7 +516,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     if runtime_errors {
         writeln!(
             rust,
-            "fn main() -> std::process::ExitCode {{\n    match exn_{entry}() {{\n        Ok(_) => std::process::ExitCode::SUCCESS,\n        Err(error) => {{\n            eprintln!(\"{{error}}\");\n            std::process::ExitCode::FAILURE\n        }}\n    }}\n}}"
+            "fn main() -> std::process::ExitCode {{\n    match exn_{entry}() {{\n        Ok(_) => std::process::ExitCode::SUCCESS,\n        Err(error) => error.report(),\n    }}\n}}"
         ).unwrap();
     } else {
         writeln!(
@@ -1022,7 +1025,7 @@ fn expression<'a>(
         }
         ExprKind::TryValue => rust.push_str("_try_value"),
         ExprKind::TryReason => rust.push_str("_try_reason"),
-        ExprKind::Throw(value) => {
+        ExprKind::Transfer(kind, value) => {
             write!(
                 rust,
                 "{{ let _reason: {} = ",
@@ -1033,12 +1036,13 @@ fn expression<'a>(
             let reason = coerce(
                 "_reason",
                 value.ty,
-                representation.throw_type,
+                representation.transfer_type,
                 representation.shapes,
             );
+            let variant = transfer_variant(*kind);
             write!(
                 rust,
-                "; return Err(RuntimeError::Thrown(Thrown({reason}))); }}"
+                "; return Err(RuntimeError::{variant}(TransferReason({reason}))); }}"
             )
             .unwrap();
         }
@@ -1786,12 +1790,13 @@ fn expression<'a>(
                 rust.push_str(" { Ok(_) => unreachable!(\"nonreturning try body\")");
             }
             rust.push_str(", Err(_try_error) => { ");
-            if let Some(handler) = caught {
+            for (kind, handler) in caught {
                 let ExprKind::Case { subjects, .. } = &handler.kind else {
-                    unreachable!("catch handlers match a throw reason");
+                    unreachable!("catch handlers match a transfer reason");
                 };
                 let reason = caught_value(subjects[0].ty, representation);
-                write!(rust, "if let RuntimeError::Thrown(Thrown(_reason)) = &_try_error {{ let _try_reason = {reason}; ").unwrap();
+                let variant = transfer_variant(*kind);
+                write!(rust, "if let RuntimeError::{variant}(TransferReason(_reason)) = &_try_error {{ let _try_reason = {reason}; ").unwrap();
                 emit_rescue_result(
                     handler,
                     expr.ty,
@@ -1833,9 +1838,7 @@ fn expression<'a>(
                 rust.push_str(", ");
             }
             rust.push_str("_ => return Err(_try_error), }");
-            if caught.is_some() {
-                rust.push_str(" }");
-            }
+            rust.push_str(&" }".repeat(caught.len()));
             rust.push_str(" }, } }");
         }
         ExprKind::Block(items) => {
@@ -2048,8 +2051,68 @@ fn emit_protected<'a>(
     rust.push_str(") })()");
 }
 
+fn transfer_variant(kind: TransferKind) -> &'static str {
+    match kind {
+        TransferKind::Throw => "Thrown",
+        TransferKind::Exit => "Exited",
+    }
+}
+
+fn exit_status(value: &str, ty: Type, representation: Representation<'_>) -> String {
+    match (ty, representation.shapes.get(ty)) {
+        (Type::Atom, _) => format!("matches!(*({value}), \"normal\" | \"shutdown\").then_some(0)"),
+        (Type::Shape(id), Some(Shape::Union(members))) => {
+            let mut status = format!("match {value} {{ ");
+            for (index, member) in members.iter().enumerate() {
+                let expression = exit_status("_member", *member, representation);
+                write!(status, "Shape{id}::V{index}(_member) => {expression}, ").unwrap();
+            }
+            status.push('}');
+            status
+        }
+        (_, Some(Shape::Tuple(fields))) if fields.len() == 2 => {
+            let tag = tuple_exit_status(&format!("&({value}).0"), fields[0], representation, true);
+            let status =
+                tuple_exit_status(&format!("&({value}).1"), fields[1], representation, false);
+            format!("if {tag} {{ {status} }} else {{ None }}")
+        }
+        _ => "None".into(),
+    }
+}
+
+fn tuple_exit_status(
+    value: &str,
+    ty: Type,
+    representation: Representation<'_>,
+    tag: bool,
+) -> String {
+    if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, representation.shapes.get(ty)) {
+        let mut status = format!("match {value} {{ ");
+        for (index, member) in members.iter().enumerate() {
+            let expression = tuple_exit_status("_member", *member, representation, tag);
+            write!(status, "Shape{id}::V{index}(_member) => {expression}, ").unwrap();
+        }
+        status.push('}');
+        return status;
+    }
+    if tag {
+        return if ty == Type::Atom {
+            format!("*({value}) == \"shutdown\"")
+        } else {
+            "false".into()
+        };
+    }
+    match (ty, representation.bigint) {
+        (Type::Integer, false) => format!("(*({value}) >= 0).then_some(*({value}) as u8)"),
+        (Type::Integer, true) => format!(
+            "match {value} {{ Integer::Small(number) => (*number >= 0).then_some(*number as u8), Integer::Big(number) => (number.as_ref() >= &IBig::from(0)).then(|| number.as_ref().unsigned_abs().to_le_bytes()[0]), }}"
+        ),
+        _ => "Some(0)".into(),
+    }
+}
+
 fn caught_value(ty: Type, representation: Representation<'_>) -> String {
-    let global = representation.throw_type;
+    let global = representation.transfer_type;
     let owned = |ty| {
         if needs_clone(ty, representation) {
             "_reason.clone()"
@@ -2062,7 +2125,7 @@ fn caught_value(ty: Type, representation: Representation<'_>) -> String {
     }
     let shapes = representation.shapes;
     let (Type::Shape(id), Some(Shape::Union(members))) = (global, shapes.get(global)) else {
-        unreachable!("a catch reason is a subset of the thrown types");
+        unreachable!("a catch reason is a subset of the transfer types");
     };
     let allowed = shapes.alternatives(&ty);
     let mut value = String::from("match _reason { ");

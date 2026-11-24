@@ -297,6 +297,40 @@ def check_cleanup(source, paths, root, env):
             native = run(paths["cleanup-throw-payload"]["executable"], *args, root=root, env=env, status=status)
             assert native.stdout == stdout and native.stderr == message
 
+    for mode, status, stdout, message in [
+        ("exit", 0, b"2\ncleanup\ncaught exit\n", b""),
+        ("throw", 0, b"cleanup\ncaught throw\n", b""),
+        ("raise", 0, b"cleanup\nrescued\n", b""),
+        ("ordinary", 0, b"cleanup\nelse\n", b""),
+        ("miss", 1, b"cleanup\n", b"** (exit) {:unmatched, <<0, 255>>}\n"),
+        ("override", 47, b"cleanup\n", b""),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", "NativeCleanup.caught_exit()", "--", mode,
+                     root=root, env=env, status=status)
+        assert oracle.stdout == stdout, (mode, oracle.stdout)
+        assert oracle.stderr.partition(b"\n")[:2] == message.partition(b"\n")[:2], (mode, oracle.stderr)
+        if paths:
+            native = run(paths["cleanup-exit"]["executable"], mode, root=root, env=env, status=status)
+            assert native.stdout == stdout and native.stderr == message, (mode, native.stderr)
+
+    for reason, status, message in [
+        ("normal", 0, b""),
+        ("shutdown", 0, b""),
+        ("other reason", 0, b""),
+        ("37", 37, b""),
+        ("4294967301", 5, b""),
+        ("9999999999999999999999999995", 251, b""),
+        ("timeout", 1, b"** (exit) time out\n"),
+        ("unexpected", 1, b"** (exit) <<0, 255, 3::size(2)>>\n"),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", "NativeCleanup.terminates()", "--", reason,
+                     root=root, env=env, status=status)
+        assert oracle.stdout == b"", (reason, oracle.stdout)
+        assert oracle.stderr.partition(b"\n")[:2] == message.partition(b"\n")[:2], (reason, oracle.stderr)
+        if paths:
+            native = run(paths["terminate-exit"]["executable"], reason, root=root, env=env, status=status)
+            assert native.stdout == b"" and native.stderr == message, (reason, native.stderr)
+
 
 def check_conditionals(source, paths, root, env):
     suffix = b"unless branch\nright evaluated\nright\nleft\nfalse\nzero\nhigh\ntruthy number\n"

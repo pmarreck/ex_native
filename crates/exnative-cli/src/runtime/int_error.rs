@@ -11,7 +11,8 @@ enum RuntimeError {
     BitConstruction(usize, &'static str, String),
     UnicodeConversion(String),
     Raised(Vec<u8>),
-    Thrown(Thrown),
+    Thrown(TransferReason),
+    Exited(TransferReason),
     RegexCompile(i32, usize),
     RegexPattern(String, usize),
     RegexOptions,
@@ -57,8 +58,18 @@ impl RuntimeError {
             Self::TryClause(_) => "TryClauseError",
             Self::CondClause => "CondClauseError",
             Self::BadBoolean(..) => "BadBooleanError",
-            Self::Io(_) | Self::IntegerInvariant | Self::Thrown(_) => return None,
+            Self::Io(_) | Self::IntegerInvariant | Self::Thrown(_) | Self::Exited(_) => return None,
         })
+    }
+
+    fn report(&self) -> std::process::ExitCode {
+        if let Self::Exited(reason) = self
+            && let Some(status) = reason.exit_status()
+        {
+            return std::process::ExitCode::from(status);
+        }
+        eprintln!("{self}");
+        std::process::ExitCode::FAILURE
     }
 }
 
@@ -91,6 +102,18 @@ impl std::fmt::Display for RuntimeError {
                 Err(_) => write!(formatter, "** (RuntimeError) {}", inspect_binary(bytes)),
             },
             Self::Thrown(reason) => write!(formatter, "** (throw) {reason:?}"),
+            Self::Exited(reason) => {
+                let text = format!("{reason:?}");
+                let reason = match text.as_str() {
+                    ":timeout" => "time out",
+                    ":calling_self" => "process attempted to call itself",
+                    ":killed" => "killed",
+                    ":noconnection" => "no connection",
+                    ":noproc" => "no process: the process is not alive or there's no process currently associated with the given name, possibly because its application isn't started",
+                    _ => &text,
+                };
+                write!(formatter, "** (exit) {reason}")
+            }
             Self::RegexCompile(code, offset) => write!(formatter, "** (Regex.CompileError) PCRE2 error {code} at byte {offset}"),
             Self::RegexPattern(message, offset) => write!(formatter, "** (Regex.CompileError) {message} at position {offset}"),
             Self::RegexOptions => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 3rd argument: invalid options"),

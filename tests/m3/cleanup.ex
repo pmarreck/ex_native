@@ -167,6 +167,49 @@ defmodule NativeCleanup do
     end
   end
 
+  def caught_exit do
+    mode = List.first(System.argv(), "exit")
+
+    result =
+      try do
+        case mode do
+          "exit" -> exit_payload({:retry, <<5::3, 2::2>>})
+          "throw" -> throw_payload("retry")
+          "miss" -> exit_payload({:unmatched, <<0, 255>>})
+          "raise" -> raise "raised"
+          _ -> :ordinary
+        end
+      rescue
+        RuntimeError -> "rescued"
+      catch
+        :exit, {:retry, <<kind::3, _tail::2>>} when kind === 4 -> "wrong guard"
+        "retry" -> "caught throw"
+        :exit, {:retry, <<kind::3, tail::2>>} when kind === 5 ->
+          IO.puts(tail)
+          "caught exit"
+      else
+        :ordinary -> "else"
+      after
+        IO.puts("cleanup")
+        if mode === "override", do: exit_payload({:shutdown, 47})
+      end
+
+    IO.puts(result)
+  end
+
+  def terminates do
+    case List.first(System.argv(), "normal") do
+      "normal" -> exit(:normal)
+      "shutdown" -> exit(:shutdown)
+      "other reason" -> exit({:shutdown, :later})
+      "timeout" -> exit(:timeout)
+      "unexpected" -> exit(<<0, 255, 3::2>>)
+      status -> exit({:shutdown, String.to_integer(status)})
+    end
+  end
+
+  defp exit_payload(reason), do: exit(reason)
+
   defp throw_payload(reason), do: throw(reason)
 
   defp throw_atom(reason) do

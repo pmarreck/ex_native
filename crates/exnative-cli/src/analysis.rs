@@ -84,7 +84,7 @@ pub enum Adapter {
     ListToString,
     BooleanNot,
     ErlangError,
-    Throw,
+    Transfer(TransferKind),
     IntegerUnary(Unary),
     IntegerBinary(BinaryOp),
     FloatUnary(Unary),
@@ -179,7 +179,8 @@ impl Adapter {
             ("erlang", "orelse", 2) => Some(Self::ShortBoolean(BooleanOp::Or)),
             ("erlang", "not", 1) => Some(Self::BooleanNot),
             ("erlang", "error", 1) => Some(Self::ErlangError),
-            ("erlang" | "Kernel", "throw", 1) => Some(Self::Throw),
+            ("erlang" | "Kernel", "throw", 1) => Some(Self::Transfer(TransferKind::Throw)),
+            ("erlang" | "Kernel", "exit", 1) => Some(Self::Transfer(TransferKind::Exit)),
             ("String", "to_integer", 1) | ("erlang", "binary_to_integer", 1) => {
                 Some(Self::ParseInteger)
             }
@@ -274,7 +275,8 @@ impl Adapter {
             Self::ListToString => "List.to_string/1",
             Self::BooleanNot => "Kernel.not/1",
             Self::ErlangError => "erlang.error/1",
-            Self::Throw => "Kernel.throw/1",
+            Self::Transfer(TransferKind::Throw) => "Kernel.throw/1",
+            Self::Transfer(TransferKind::Exit) => "Kernel.exit/1",
             Self::Argv => "System.argv/0",
             Self::Join => "Enum.join/2",
             Self::ParseInteger => "String.to_integer/1",
@@ -340,7 +342,8 @@ impl Adapter {
             Self::Compare(_) => "comparison",
             Self::TypePredicate(_) => "type-predicates",
             Self::ShortBoolean(_) | Self::BooleanNot | Self::ErlangError => "boolean-short-circuit",
-            Self::Throw => "throw",
+            Self::Transfer(TransferKind::Throw) => "throw",
+            Self::Transfer(TransferKind::Exit) => "exit",
             Self::MapGet | Self::MapGetDefault | Self::MapHasKey | Self::MapSize => "typed-map",
             Self::ListLength | Self::ListFirst | Self::ListFirstDefault => "typed-list",
             Self::TupleSize | Self::TupleElement => "typed-tuple",
@@ -463,7 +466,7 @@ pub struct Program {
     pub reachability: Reachability,
     pub shapes: Shapes,
     pub dispatchers: Vec<Dispatcher>,
-    pub throw_type: Type,
+    pub transfer_type: Type,
 }
 
 impl Program {
@@ -535,23 +538,16 @@ impl TypedExpr {
             | ExprKind::BooleanNot(value)
             | ExprKind::BadBoolean { value, .. }
             | ExprKind::Raise(value)
-            | ExprKind::Throw(value)
+            | ExprKind::Transfer(_, value)
             | ExprKind::ForUpdate { value, .. }
             | ExprKind::Project { value, .. } => (from_ref(value.as_ref()), &[], None),
             ExprKind::ForCollect { body, seed, .. } => {
                 (from_ref(body.as_ref()), &[], seed.as_deref())
             }
             ExprKind::ForCustomCollect { body, .. } => (from_ref(body.as_ref()), &[], None),
-            ExprKind::TryHandle {
-                body,
-                success,
-                caught,
-                ..
-            } => (
-                from_ref(body.as_ref()),
-                success.as_deref().map_or(&[], from_ref),
-                caught.as_deref(),
-            ),
+            ExprKind::TryHandle { body, success, .. } => {
+                (from_ref(body.as_ref()), &[], success.as_deref())
+            }
             ExprKind::ForLoop {
                 source,
                 body,
@@ -653,6 +649,10 @@ impl TypedExpr {
             ExprKind::TryHandle { rescues, .. } => rescues.as_slice(),
             _ => &[],
         };
+        let catches = match &self.kind {
+            ExprKind::TryHandle { caught, .. } => caught.as_slice(),
+            _ => &[],
+        };
         let collector = match &self.kind {
             ExprKind::ForCustomCollect { collector, .. } => Some(collector),
             _ => None,
@@ -668,6 +668,7 @@ impl TypedExpr {
             .chain(entries.iter().flat_map(|(key, value)| [key, value]))
             .chain(fields.iter().map(|(_, value)| value))
             .chain(rescues.iter().map(|rescue| &rescue.body))
+            .chain(catches.iter().map(|(_, handler)| handler.as_ref()))
             .chain(collector.into_iter().flat_map(|collector| {
                 [
                     collector.into.as_ref(),
@@ -704,7 +705,7 @@ impl TypedExpr {
             ExprKind::BadBoolean { .. }
             | ExprKind::TailCall { .. }
             | ExprKind::Raise(_)
-            | ExprKind::Throw(_) => true,
+            | ExprKind::Transfer(..) => true,
             ExprKind::Block(items) => items.last().is_some_and(Self::diverges),
             ExprKind::Case { clauses, .. } => clauses.iter().all(|clause| clause.body.diverges()),
             ExprKind::Cond(clauses) => clauses.iter().all(|(_, body)| body.diverges()),
@@ -717,7 +718,7 @@ impl TypedExpr {
             } => {
                 success.as_deref().is_none_or(Self::diverges)
                     && rescues.iter().all(|rescue| rescue.body.diverges())
-                    && caught.as_deref().is_none_or(Self::diverges)
+                    && caught.iter().all(|(_, handler)| handler.diverges())
             }
             _ => false,
         }
@@ -736,6 +737,12 @@ pub struct RescueHandler {
     pub body: TypedExpr,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TransferKind {
+    Throw,
+    Exit,
+}
+
 pub enum ExprKind {
     FunctionRef,
     TryAfter {
@@ -746,12 +753,12 @@ pub enum ExprKind {
         body: Box<TypedExpr>,
         success: Option<Box<TypedExpr>>,
         rescues: Vec<RescueHandler>,
-        caught: Option<Box<TypedExpr>>,
+        caught: Vec<(TransferKind, Box<TypedExpr>)>,
     },
     TryValue,
     TryReason,
     Raise(Box<TypedExpr>),
-    Throw(Box<TypedExpr>),
+    Transfer(TransferKind, Box<TypedExpr>),
     Binary(Vec<u8>),
     RegexProgram {
         source: Vec<u8>,
@@ -1017,18 +1024,18 @@ pub fn analyze(definitions: &[Function], entry: FunctionId) -> Result<Program, D
         .filter(|(id, function)| !function.lifted && !analyzer.lowered.contains_key(*id))
         .map(|(id, _)| id.to_string())
         .collect();
-    let mut thrown = BTreeSet::new();
+    let mut reasons = BTreeSet::new();
     for function in analyzer.lowered.values() {
         function.body.walk(&mut |expr| {
-            if let ExprKind::Throw(reason) = &expr.kind {
-                thrown.insert(reason.ty);
+            if let ExprKind::Transfer(_, reason) = &expr.kind {
+                reasons.insert(reason.ty);
             }
         });
     }
-    let throw_type = if thrown.is_empty() {
+    let transfer_type = if reasons.is_empty() {
         Type::Atom
     } else {
-        analyzer.shapes.union(thrown)
+        analyzer.shapes.union(reasons)
     };
     let mut program = Program {
         entry,
@@ -1036,7 +1043,7 @@ pub fn analyze(definitions: &[Function], entry: FunctionId) -> Result<Program, D
         reachability: analyzer.reachability,
         shapes: analyzer.shapes,
         dispatchers: Vec::new(),
-        throw_type,
+        transfer_type,
     };
     tail::lower(&mut program, &analyzer.recursive)?;
     if let Some(path) = numeric::bigint_reason(&program) {
@@ -1473,12 +1480,13 @@ impl Analyzer<'_> {
                 cleanup,
                 rescues,
                 catches,
+                exits,
             } => self.try_expression(
                 body,
                 success.as_deref(),
                 cleanup.as_deref(),
                 rescues,
-                catches,
+                [(TransferKind::Throw, catches), (TransferKind::Exit, exits)],
                 caller,
                 params,
             )?,
@@ -1783,17 +1791,37 @@ impl Analyzer<'_> {
         success: Option<&[Clause]>,
         cleanup: Option<&Expr>,
         rescues: &[RescueClause],
-        catches: &[Clause],
+        catches: [(TransferKind, &[Clause]); 2],
         caller: &FunctionId,
         params: &[(u32, Type)],
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let body = self.expression(body, caller, params)?;
-        let reason_type = if catches.is_empty() {
-            None
-        } else {
-            self.caught_reason_type(&body)?
-        };
-        let body = if rescues.is_empty() && reason_type.is_none() {
+        let mut caught = Vec::new();
+        for (transfer, clauses) in catches
+            .into_iter()
+            .filter(|(_, clauses)| !clauses.is_empty())
+        {
+            let Some(reason_type) = self.caught_reason_type(&body, transfer)? else {
+                continue;
+            };
+            let id = format!("{}.caught.{}", body.id, caught.len());
+            let span = body.span.clone();
+            let reason = TypedExpr {
+                id: format!("{id}.reason"),
+                span: span.clone(),
+                ty: reason_type,
+                kind: ExprKind::TryReason,
+            };
+            let (ty, kind) = self.match_clauses(
+                vec![reason],
+                clauses,
+                caller,
+                params,
+                MatchFailure::TryCatch,
+            )?;
+            caught.push((transfer, Box::new(TypedExpr { id, span, ty, kind })));
+        }
+        let body = if rescues.is_empty() && caught.is_empty() {
             self.try_success(body, success, caller, params)?
         } else {
             let success = if body.diverges() {
@@ -1841,31 +1869,11 @@ impl Analyzer<'_> {
                     body: self.expression(&rescue.body, caller, &scope)?,
                 });
             }
-            let caught = if let Some(reason_type) = reason_type {
-                let id = format!("{}.caught", body.id);
-                let span = body.span.clone();
-                let reason = TypedExpr {
-                    id: format!("{id}.reason"),
-                    span: span.clone(),
-                    ty: reason_type,
-                    kind: ExprKind::TryReason,
-                };
-                let (ty, kind) = self.match_clauses(
-                    vec![reason],
-                    catches,
-                    caller,
-                    params,
-                    MatchFailure::TryCatch,
-                )?;
-                Some(Box::new(TypedExpr { id, span, ty, kind }))
-            } else {
-                None
-            };
             let values: Vec<_> = success
                 .iter()
                 .map(Box::as_ref)
                 .chain(handlers.iter().map(|handler| &handler.body))
-                .chain(caught.as_deref())
+                .chain(caught.iter().map(|(_, handler)| handler.as_ref()))
                 .filter(|body| !body.diverges())
                 .map(|body| body.ty)
                 .collect();
@@ -1903,14 +1911,18 @@ impl Analyzer<'_> {
         ))
     }
 
-    fn caught_reason_type(&mut self, body: &TypedExpr) -> Result<Option<Type>, Diagnostic> {
+    fn caught_reason_type(
+        &mut self,
+        body: &TypedExpr,
+        transfer: TransferKind,
+    ) -> Result<Option<Type>, Diagnostic> {
         let mut pending = vec![body];
         let mut visited = BTreeSet::new();
         let mut reasons = BTreeSet::new();
         while let Some(body) = pending.pop() {
             let mut unresolved = None;
             body.walk(&mut |expr| match &expr.kind {
-                ExprKind::Throw(reason) => {
+                ExprKind::Transfer(kind, reason) if *kind == transfer => {
                     reasons.insert(reason.ty);
                 }
                 ExprKind::Call(id, _) | ExprKind::TailCall { target: id, .. }
@@ -2419,9 +2431,9 @@ impl Analyzer<'_> {
                     },
                 )
             }
-            Adapter::Throw => {
-                let value = args.next().expect("resolved throw arity");
-                (Type::Atom, ExprKind::Throw(Box::new(value)))
+            Adapter::Transfer(kind) => {
+                let value = args.next().expect("resolved transfer arity");
+                (Type::Atom, ExprKind::Transfer(kind, Box::new(value)))
             }
             Adapter::Argv => (Type::BinaryList, ExprKind::Argv),
             Adapter::ParseInteger

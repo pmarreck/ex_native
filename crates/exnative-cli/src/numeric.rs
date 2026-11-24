@@ -231,7 +231,7 @@ impl Proof<'_> {
                 self.expression(cleanup, bindings)?;
                 Ok(result)
             }
-            ExprKind::Puts(value) | ExprKind::Raise(value) | ExprKind::Throw(value) => {
+            ExprKind::Puts(value) | ExprKind::Raise(value) | ExprKind::Transfer(_, value) => {
                 self.expression(value, bindings)?;
                 Ok(None)
             }
