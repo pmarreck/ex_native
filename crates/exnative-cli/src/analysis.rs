@@ -1271,12 +1271,17 @@ impl Analyzer<'_> {
                         kind: ExprKind::Variable(version),
                     })
                     .collect();
+                let source = if function.enumerable_source.is_some() {
+                    FunctionId::new(&id.module, "reduce", 3)
+                } else {
+                    id.clone()
+                };
                 let (ty, kind) = self.match_clauses(
                     subjects,
                     clauses,
                     id,
                     &params[..captures.len()],
-                    MatchFailure::Function(id.clone()),
+                    MatchFailure::Function(source),
                 )?;
                 (
                     params,

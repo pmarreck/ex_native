@@ -102,7 +102,7 @@ For a statically typed struct, `for ... into:` can call a reachable `Collectable
 
 ## Custom enumerable delegation
 
-A reachable struct `Enumerable.reduce/3` implementation can tail-delegate to `Enumerable.List.reduce/3` or `Enumerable.Range.reduce/3`. The implementation supplies a typed list or range and passes the reduction state and callback through unchanged. Native execution runs the source code leading to the delegation once, then traverses its result. The tests cover source effects, filters, empty input, range traversal, and use with a custom collector. An implementation that performs work after the delegated call receives a protocol diagnostic. Guarded and multi-clause reductions and arbitrary reduction state transitions remain open.
+A reachable struct `Enumerable.reduce/3` implementation can tail-delegate to `Enumerable.List.reduce/3` or `Enumerable.Range.reduce/3`. Multiple clauses and `case` or `cond` branches may select the source when they all delegate to the same built-in reducer and pass the reduction state and callback through unchanged. Native execution runs the selected source effects once before traversal. Tests cover guarded clauses, source effects, filters, empty input, range traversal, use with a custom collector, and the original protocol function name on a failed clause match. An implementation that reads the reduction state or callback before delegation or performs work after the delegated call receives a protocol diagnostic. Arbitrary state transitions and mixed reduction domains remain open.
 
 ## Comprehension generators and reductions
 

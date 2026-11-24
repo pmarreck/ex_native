@@ -60,6 +60,43 @@ defimpl Enumerable, for: NativeEnumerableRange do
   def slice(_value), do: {:error, __MODULE__}
 end
 
+defmodule NativeGuardedSource do
+  defstruct [:mode, :left, :right]
+end
+
+defimpl Enumerable, for: NativeGuardedSource do
+  def reduce(%NativeGuardedSource{mode: mode, left: left}, state, reducer) when mode === "left" do
+    IO.puts("guarded clause")
+    Enumerable.List.reduce(left, state, reducer)
+  end
+
+  def reduce(%NativeGuardedSource{mode: mode, left: left, right: right}, state, reducer)
+      when is_binary(mode) do
+    IO.puts("choose source")
+
+    case mode do
+      "right" ->
+        IO.puts("right branch")
+        Enumerable.List.reduce(right, state, reducer)
+
+      _ ->
+        cond do
+          mode === "again" ->
+            IO.puts("conditional branch")
+            Enumerable.List.reduce(right, state, reducer)
+
+          true ->
+            IO.puts("fallback branch")
+            Enumerable.List.reduce(left, state, reducer)
+        end
+    end
+  end
+
+  def count(_value), do: {:error, __MODULE__}
+  def member?(_value, _item), do: {:error, __MODULE__}
+  def slice(_value), do: {:error, __MODULE__}
+end
+
 defmodule NativePostEffectSource do
   defstruct values: ["value"]
 end
@@ -127,6 +164,17 @@ defmodule NativeCustomCollection do
 
   def post_effect do
     for item <- %NativePostEffectSource{}, do: IO.puts(item)
+  end
+
+  def guarded_enum do
+    input = List.first(System.argv(), "left")
+    mode = if input === "missing", do: nil, else: input
+    source = %NativeGuardedSource{mode: mode, left: ["a", "b"], right: ["c"]}
+    values = for item <- source do
+      IO.puts(item)
+      item
+    end
+    IO.puts(length(values))
   end
 
   defp wrapped(items) do

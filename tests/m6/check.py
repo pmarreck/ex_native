@@ -146,6 +146,24 @@ def check_custom_collectable(source, paths, root, env):
                            b"wrapper\nreduce seed\nreduce\nitems\ns\n")
     post_effect = run("elixir", "-r", source, "-e", "NativeCustomCollection.post_effect()", root=root, env=env)
     assert post_effect == b"value\nafter reduce\n"
+    for mode, expected in [
+        ("left", b"guarded clause\na\nb\n2\n"),
+        ("right", b"choose source\nright branch\nc\n1\n"),
+        ("again", b"choose source\nconditional branch\nc\n1\n"),
+        ("other", b"choose source\nfallback branch\na\nb\n2\n"),
+    ]:
+        guarded = run("elixir", "-r", source, "-e", "NativeCustomCollection.guarded_enum()", "--", mode,
+                      root=root, env=env)
+        assert guarded == expected, (mode, guarded)
+        if paths:
+            assert run(paths["guarded-enumerable"]["executable"], mode, root=root, env=env) == guarded
+    error = b"** (FunctionClauseError) no function clause matching in Enumerable.NativeGuardedSource.reduce/3"
+    unhandled = run("elixir", "-r", source, "-e", "NativeCustomCollection.guarded_enum()", "--", "missing",
+                    root=root, env=env, error=error + b"    \n")
+    assert unhandled == b""
+    if paths:
+        assert run(paths["guarded-enumerable"]["executable"], "missing", root=root, env=env,
+                   error=error + b"\n") == unhandled
     if paths:
         assert run(paths["custom-empty"]["executable"], root=root, env=env) == empty
         assert run(paths["custom-enumerable"]["executable"], root=root, env=env) == enumeration
@@ -175,6 +193,8 @@ def check_graphs(paths):
                 assert "Collectable.NativeCollectBuffer.into/1" in report["functions"]
                 if name == "custom-enumerable":
                     assert {"custom-enumerable", "for-range"} <= report["capabilities"].keys()
+            elif name == "guarded-enumerable":
+                assert {"custom-enumerable", "for-list"} <= report["capabilities"].keys()
             elif name == "into-bits":
                 assert {"for-uniq", "for-into", "bit-writer"} <= report["capabilities"].keys()
             elif name in {"filter-bindings", "filter-mismatch"}:
