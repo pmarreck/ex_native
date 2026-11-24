@@ -13,7 +13,7 @@ The matrix tracks full requirements and gates. The [M0 report](m0.md) records th
 | R05 | implemented | M1 prunes unreachable direct definitions and omits their dependencies. G07 covers the later fixed-point and indirect dispatch cases. |
 | R06 | planned | G04–G05 with the required language corpus and comprehension fixtures |
 | R07 | planned | G06 with actual `become`, a dispatcher, and measured stack/state bounds |
-| R08 | planned | Finite unions, typed dynamic-key maps, tuples, proper lists, and struct literals pass differential checks. Supported `@spec` contracts check reached arguments and returns. Broader contract and representation coverage remain G02 work. |
+| R08 | implemented | Finite unions, typed dynamic-key maps, tuples, proper lists, and struct literals pass differential checks. Reached `@spec` contracts check arguments and returns for the admitted forms. |
 | R09 | implemented | M1 has human and JSON source diagnostics, source mappings, and capability paths. G01 includes the broader expansion provenance cases. |
 | R10 | planned | G00–G11 through the complete `./test` and an Elixir differential oracle |
 | R11 | planned | Deployment independence under G07 and runtime qualification under G08–G10 |
@@ -25,7 +25,7 @@ The matrix tracks full requirements and gates. The [M0 report](m0.md) records th
 | --- | --- | --- |
 | G00 | planned | Locked environment, canonical build, full tests, clean-source rebuild, and version report |
 | G01 | planned | Lexical expansion, hygiene, spans, tagged exchange, and compile-failure fixtures |
-| G02 | planned | Native representations, unions, maps, checked contracts, and unresolved boundary diagnostics |
+| G02 | verified | Differential checks cover the admitted M2 representations, finite unions, and typed dynamic-key maps. Contract and unresolved-dispatch controls verify diagnostic codes and source locations. |
 | G03 | verified | Differential checks cover checked integer and float arithmetic, signed bitwise operations, scalar ordering, structural equality, exact numeric map keys, radix conversions, and error paths. The bounded and arbitrary-precision paths have independent Cargo graph checks. |
 | G04 | planned | Clause priority, nested patterns, pins, list tails, map presence and struct identity, guard failure, `with` failure values and `else`, closures, exception classes, and evaluation order. The M6 corpus also exercises `for` pattern filtering and `into:`, `uniq:`, and `reduce:`. |
 | G05 | planned | Binary and bitstring patterns and construction with widths 0–16, unaligned fields, signedness, endianness, dynamic sizes, short input and trailing bits, plus Unicode, sigils, and regex. A custom macro-defined sigil with a portable expansion already passes the M1 fixture. |

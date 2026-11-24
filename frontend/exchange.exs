@@ -80,6 +80,14 @@ defmodule ExNative.Frontend.Exchange do
   defp spec_type({:type, _, :list, [element]}),
     do: %{kind: "list", element: spec_type(element)}
 
+  defp spec_type({:type, _, :map, :any}), do: %{kind: "any_map"}
+  defp spec_type({:type, _, :map, []}), do: %{kind: "empty_map"}
+
+  defp spec_type({:type, _, :map, [{:type, _, :map_field_assoc, [key, value]}]}),
+    do: %{kind: "map", key: spec_type(key), value: spec_type(value)}
+
+  defp spec_type({:type, _, :map, [_ | _]}), do: unsupported("multiple or required map fields")
+
   defp spec_type({:type, _, :union, members}),
     do: %{kind: "union", members: Enum.map(members, &spec_type/1)}
 
@@ -124,11 +132,12 @@ defmodule ExNative.Frontend.Exchange do
     call(module_name(module), name, args, id, file, origin)
   end
 
-  defp node({{:., _, [receiver, name]}, meta, []}, id, file, origin) when is_atom(name) do
-    if meta[:no_parens] do
+  defp node({{:., _, [receiver, name]}, meta, args}, id, file, origin)
+       when is_atom(name) and is_list(args) do
+    if args == [] and meta[:no_parens] do
       %{kind: "field", receiver: expression(receiver, id <> ".receiver", file, origin), name: Atom.to_string(name)}
     else
-      unsupported("dynamic remote call")
+      %{kind: "dynamic_call", name: Atom.to_string(name), arity: length(args)}
     end
   end
 

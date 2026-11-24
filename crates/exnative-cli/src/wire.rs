@@ -58,13 +58,27 @@ pub enum SpecType {
     Any,
     Atom,
     Binary,
+    AnyMap,
+    EmptyMap,
     Float,
     Integer,
     Number,
-    List { element: Box<SpecType> },
-    Tuple { fields: Vec<SpecType> },
-    Union { members: Vec<SpecType> },
-    Unsupported { description: String },
+    List {
+        element: Box<SpecType>,
+    },
+    Map {
+        key: Box<SpecType>,
+        value: Box<SpecType>,
+    },
+    Tuple {
+        fields: Vec<SpecType>,
+    },
+    Union {
+        members: Vec<SpecType>,
+    },
+    Unsupported {
+        description: String,
+    },
 }
 
 #[derive(Deserialize)]
@@ -111,6 +125,10 @@ pub enum Node {
         module: Option<String>,
         name: String,
         args: Vec<Expr>,
+    },
+    DynamicCall {
+        name: String,
+        arity: usize,
     },
     Tuple {
         items: Vec<Expr>,

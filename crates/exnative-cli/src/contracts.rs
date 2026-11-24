@@ -128,12 +128,18 @@ impl SpecType {
         match self {
             Self::Unsupported { description } => Some(description),
             Self::List { element } => element.unsupported(),
+            Self::Map { key, value } => key.unsupported().or_else(|| value.unsupported()),
             Self::Tuple { fields } | Self::Union { members: fields } => {
                 fields.iter().find_map(Self::unsupported)
             }
-            Self::Any | Self::Atom | Self::Binary | Self::Float | Self::Integer | Self::Number => {
-                None
-            }
+            Self::Any
+            | Self::Atom
+            | Self::Binary
+            | Self::Float
+            | Self::Integer
+            | Self::Number
+            | Self::AnyMap
+            | Self::EmptyMap => None,
         }
     }
 
@@ -148,6 +154,23 @@ impl SpecType {
             Self::Float => actual == Type::Float,
             Self::Integer => actual == Type::Integer,
             Self::Number => matches!(actual, Type::Integer | Type::Float),
+            Self::AnyMap => matches!(
+                shapes.get(actual),
+                Some(Shape::Map(_) | Shape::Struct { .. })
+            ),
+            Self::EmptyMap => matches!(shapes.get(actual), Some(Shape::Map(None))),
+            Self::Map { key, value } => match shapes.get(actual) {
+                Some(Shape::Map(None)) => true,
+                Some(Shape::Map(Some((keys, values)))) => {
+                    key.accepts(*keys, shapes) && value.accepts(*values, shapes)
+                }
+                Some(Shape::Struct { fields, .. }) => {
+                    key.accepts(Type::Atom, shapes)
+                        && value.accepts(Type::Atom, shapes)
+                        && fields.iter().all(|(_, ty)| value.accepts(*ty, shapes))
+                }
+                _ => false,
+            },
             Self::List { element } => shapes
                 .list_element(actual)
                 .is_some_and(|ty| ty.is_none_or(|ty| element.accepts(ty, shapes))),
@@ -178,6 +201,9 @@ impl fmt::Display for SpecType {
             Self::Float => f.write_str("float()"),
             Self::Integer => f.write_str("integer()"),
             Self::Number => f.write_str("number()"),
+            Self::AnyMap => f.write_str("map()"),
+            Self::EmptyMap => f.write_str("%{}"),
+            Self::Map { key, value } => write!(f, "%{{optional({key}) => {value}}}"),
             Self::List { element } => write!(f, "[{element}]"),
             Self::Tuple { fields } => write!(f, "{{{}}}", join_specs(fields, ", ")),
             Self::Union { members } => f.write_str(&join_specs(members, " | ")),

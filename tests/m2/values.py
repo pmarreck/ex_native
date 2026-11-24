@@ -38,16 +38,18 @@ def check_collections(source, paths, scratch, env):
 
 def check_contracts(source, paths, scratch, env):
     oracle = run("elixir", "-r", source, "-e", "ContractValues.main()", cwd=scratch, env=env)
-    assert oracle == b"contract\n", oracle
+    assert oracle == b"contract\n1\n0\n", oracle
     if not paths:
         return
     assert run(paths["executable"], cwd=scratch, env=env) == oracle
     cases = [
-        ("bad_argument", "EXN-TYPE-CONTRACT", 10, 16, "argument 1"),
-        ("bad_result", "EXN-TYPE-CONTRACT", 20, 19, "return value"),
-        ("bad_nested", "EXN-TYPE-CONTRACT", 22, 7, "[number() | atom()]"),
-        ("unsupported", "EXN-TYPESPEC", 13, None, "reference()"),
-        ("overload_entry", "EXN-TYPESPEC", 24, None, "overloaded @spec"),
+        ("bad_argument", "EXN-TYPE-CONTRACT", 12, 18, "argument 1"),
+        ("bad_result", "EXN-TYPE-CONTRACT", 22, 21, "return value"),
+        ("bad_nested", "EXN-TYPE-CONTRACT", 24, 9, "[number() | atom()]"),
+        ("unsupported", "EXN-TYPESPEC", 15, None, "reference()"),
+        ("overload_entry", "EXN-TYPESPEC", 26, None, "overloaded @spec"),
+        ("bad_map", "EXN-TYPE-CONTRACT", 38, 32, "%{optional(binary()) => [integer()]}"),
+        ("unresolved", "EXN-TYPE-UNRESOLVED", 43, None, "read/1"),
     ]
     for entry, code, line, spec_line, detail in cases:
         result = subprocess.run(

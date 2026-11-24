@@ -612,6 +612,13 @@ impl Analyzer<'_> {
             Node::Call { module, name, args } => {
                 return self.call(expr, caller, params, module.as_deref(), name, args);
             }
+            Node::DynamicCall { name, arity } => {
+                return Err(self.reject(
+                    "EXN-TYPE-UNRESOLVED",
+                    format!("call to {name}/{arity} needs a statically resolved module. Use a direct module call"),
+                    &expr.span,
+                ));
+            }
             Node::List { tail: Some(_), .. } => {
                 return Err(unsupported("improper list"));
             }
