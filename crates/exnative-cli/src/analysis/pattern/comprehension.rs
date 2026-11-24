@@ -48,24 +48,14 @@ impl Analyzer<'_> {
             )
         };
         let source_reference = reference(source_index, "source", source.ty);
-        let projected = if enumerable {
-            self.delegated_enumerable(source_reference)?
-        } else {
-            if self.shapes.list_element(source.ty).is_none() {
-                return Err(self.reject(
-                    "EXN-TYPE",
-                    "lists.map/2 requires a proper list",
-                    &source.span,
-                ));
-            }
-            source_reference
-        };
-        let domain_source = if source.ty == projected.ty {
-            source
-        } else {
-            &projected
-        };
-        let (domain, element) = self.generator_domain(domain_source)?;
+        if !enumerable && self.shapes.list_element(source.ty).is_none() {
+            return Err(self.reject(
+                "EXN-TYPE",
+                "lists.map/2 requires a proper list",
+                &source.span,
+            ));
+        }
+        let (projected, domain, element) = self.iteration_source(source, source_reference)?;
         let body = if let Some(element) = element {
             let receiver = reference(callee_index, "function", callee.ty);
             let item = local("item", element, ExprKind::ForItem { bit_frame: false });
@@ -101,21 +91,12 @@ impl Analyzer<'_> {
                 },
             )
         } else {
-            for ty in self.shapes.alternatives(&callee.ty) {
-                let callable = self.callable(*ty, &callee.span)?;
-                if callable.target.arity - callable.captures.len() != 1 {
-                    let function = if enumerable {
-                        "Enum.map/2"
-                    } else {
-                        "lists.map/2"
-                    };
-                    return Err(self.reject(
-                        "EXN-CALL",
-                        format!("{function} requires a function of arity one"),
-                        &callee.span,
-                    ));
-                }
-            }
+            let function = if enumerable {
+                "Enum.map/2"
+            } else {
+                "lists.map/2"
+            };
+            self.iteration_callback(callee, function, 1)?;
             let ty = self.shapes.list(None);
             let empty = local(
                 "empty",
@@ -139,6 +120,128 @@ impl Analyzer<'_> {
             true,
             MatchFailure::Unreachable,
         ))
+    }
+
+    pub(in crate::analysis) fn reduce_elements(
+        &mut self,
+        args: [TypedExpr; 3],
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let [source, initial, callee] = &args;
+        let local = |label: &str, ty, kind| TypedExpr {
+            id: format!("{}.reduce.{label}", source.id),
+            span: span.clone(),
+            ty,
+            kind,
+        };
+        let reference = |subject, label, ty| {
+            local(
+                label,
+                ty,
+                ExprKind::CaseValue {
+                    subject,
+                    steps: Vec::new(),
+                },
+            )
+        };
+        let source_reference = local(
+            "source",
+            source.ty,
+            ExprKind::ForSource {
+                plain_map: self.source_is_plain_map(source),
+            },
+        );
+        let (projected, domain, element) = self.iteration_source(source, source_reference)?;
+        let (ty, body) = if let Some(element) = element {
+            let call_id = format!("{}.reduce.call", source.id);
+            let (ty, value) =
+                self.stable_accumulator(initial.ty, span, "Enum.reduce/3", |analyzer, ty| {
+                    let closure = reference(2, "function", callee.ty);
+                    let item = local("item", element, ExprKind::ForItem { bit_frame: false });
+                    let accumulator = local("accumulator", ty, ExprKind::ForAccumulator);
+                    let (ty, kind) =
+                        analyzer.invoke_values(&call_id, span, closure, vec![item, accumulator])?;
+                    Ok(local("next", ty, kind))
+                })?;
+            if ty != initial.ty {
+                self.record_capability("enum-reduce-layouts", "Enum.reduce accumulator layouts");
+            }
+            let step = local(
+                "step",
+                Type::Atom,
+                ExprKind::ForUpdate {
+                    value: Box::new(value),
+                    destination: ty,
+                },
+            );
+            let body = local(
+                "loop",
+                Type::Atom,
+                ExprKind::ForLoop {
+                    source: Box::new(projected),
+                    body: Box::new(step),
+                    domain,
+                },
+            );
+            (ty, body)
+        } else {
+            self.iteration_callback(callee, "Enum.reduce/3", 2)?;
+            (initial.ty, projected)
+        };
+        let body = local(
+            "result",
+            ty,
+            ExprKind::ForReduce {
+                source: Box::new(reference(0, "input", source.ty)),
+                initial: Box::new(reference(1, "initial", initial.ty)),
+                body: Box::new(body),
+            },
+        );
+        Ok(self.case_expression(
+            Vec::from(args),
+            vec![CaseClause {
+                checks: Vec::new(),
+                bindings: Vec::new(),
+                guards: Vec::new(),
+                body,
+            }],
+            true,
+            MatchFailure::Unreachable,
+        ))
+    }
+
+    fn iteration_source(
+        &mut self,
+        source: &TypedExpr,
+        reference: TypedExpr,
+    ) -> Result<(TypedExpr, ForDomain, Option<Type>), Diagnostic> {
+        let projected = self.delegated_enumerable(reference)?;
+        let domain_source = if source.ty == projected.ty {
+            source
+        } else {
+            &projected
+        };
+        let (domain, element) = self.generator_domain(domain_source)?;
+        Ok((projected, domain, element))
+    }
+
+    fn iteration_callback(
+        &self,
+        callee: &TypedExpr,
+        function: &str,
+        arity: usize,
+    ) -> Result<(), Diagnostic> {
+        for ty in self.shapes.alternatives(&callee.ty) {
+            let callable = self.callable(*ty, &callee.span)?;
+            if callable.target.arity - callable.captures.len() != arity {
+                return Err(self.reject(
+                    "EXN-CALL",
+                    format!("{function} requires a function of arity {arity}"),
+                    &callee.span,
+                ));
+            }
+        }
+        Ok(())
     }
 
     pub(in crate::analysis) fn comprehension(

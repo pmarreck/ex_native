@@ -122,6 +122,8 @@ A reachable struct `Enumerable.reduce/3` implementation can tail-delegate to `En
 
 `Enum.map/2` uses the same native traversal for typed proper lists, argv, integer ranges, plain maps, and supported custom enumerables. The source expression runs before the callback expression, and traversal invokes the callback once per item. Tests cover a closure with effects, empty input, a captured function, and the effects of a custom `Enumerable` implementation.
 
+`Enum.reduce/3` supports the same sources with a known two-argument callback. The source, seed, and callback expressions run in that order before traversal. Tests exercise a callback that matches partial-byte bitstrings and moves its accumulator among atom, tuple, and bitstring layouts, including empty input and a custom enumerable.
+
 ## Comprehension generators and reductions
 
 Binary generators can take their full frame width from a pinned runtime integer. The tests cover unaligned sources, widths in bits and bytes, incomplete final frames, and negative or arbitrary-precision widths. A fixed zero-width generator receives a compile-time diagnostic. A computed zero-width frame raises `ArgumentError` in native execution because traversal cannot advance.

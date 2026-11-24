@@ -252,6 +252,39 @@ defmodule NativeCustomCollection do
     end
   end
 
+  def reducing do
+    result = Enum.reduce(reduction_source(), reduction_seed(), reduction_callback())
+    IO.puts(result === <<5::3, 1::3>>)
+    IO.puts(Enum.reduce([], reduction_seed(), reduction_callback()) === :empty)
+    IO.puts(Enum.reduce(1..3, 0, fn value, _ -> value end))
+    IO.puts(Enum.reduce(%{valid: :ready}, :empty, fn entry, _ -> entry end) === {:valid, :ready})
+
+    source = %NativeGuardedSource{mode: "right", left: [<<2::3>>], right: [<<7::3>>]}
+    IO.puts(Enum.reduce(source, reduction_seed(), reduction_callback()) === {:first, 7})
+    IO.puts(Enum.reduce(System.argv(), "empty", fn value, _ -> value end))
+  end
+
+  defp reduction_source do
+    IO.puts("source")
+    [<<5::3>>, :noise, <<4::3, 0::1>>, <<3::3>>, <<1::3>>]
+  end
+
+  defp reduction_seed do
+    IO.puts("seed")
+    :empty
+  end
+
+  defp reduction_callback do
+    IO.puts("reducer")
+
+    fn
+      <<tag::3>>, :empty -> {:first, tag}
+      <<tag::3>>, {:first, first} -> <<first::3, tag::3>>
+      <<tag::3>>, <<first::3, _::3>> -> <<first::3, tag::3>>
+      _, state -> state
+    end
+  end
+
   defp wrapped(items) do
     IO.puts("wrapper")
     %NativeEnumerableBuffer{values: items}

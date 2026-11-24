@@ -234,6 +234,16 @@ def check_enum_map(source, paths, root, env):
             assert run(paths["enum-map"]["executable"], *args, root=root, env=env) == oracle
 
 
+def check_enum_reduce(source, paths, root, env):
+    prefix = b"source\nseed\nreducer\ntrue\nseed\nreducer\ntrue\n3\ntrue\nseed\nreducer\nchoose source\nright branch\ntrue\n"
+    for args, final in [((), b"empty\n"), (("one", "two"), b"two\n")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeCustomCollection.reducing()", "--", *args,
+                     root=root, env=env)
+        assert oracle == prefix + final, (args, oracle)
+        if paths:
+            assert run(paths["enum-reduce"]["executable"], *args, root=root, env=env) == oracle
+
+
 def check_graphs(paths):
     if paths:
         for name, app in paths.items():
@@ -260,6 +270,8 @@ def check_graphs(paths):
                 assert {"for-into", "try-rescue", "typed-map", "with"} <= report["capabilities"].keys()
             elif name == "enum-map":
                 assert {"enum-map", "custom-enumerable", "for-map", "for-range"} <= report["capabilities"].keys()
+            elif name == "enum-reduce":
+                assert {"enum-reduce", "enum-reduce-layouts", "custom-enumerable", "bit-segments"} <= report["capabilities"].keys()
             elif name == "into-bits":
                 assert {"for-uniq", "for-into", "bit-writer"} <= report["capabilities"].keys()
             elif name in {"filter-bindings", "filter-mismatch"}:
@@ -282,6 +294,7 @@ if __name__ == "__main__":
         env = {"PATH": os.environ["PATH"], "HOME": str(root), "LANG": "C.UTF-8", "ERL_FLAGS": "+S 2:2"}
         check_event_index(event_index, paths, root, env)
         check_enum_map(fixtures / "collectable.ex", paths, root, env)
+        check_enum_reduce(fixtures / "collectable.ex", paths, root, env)
         check(fixtures / "comprehensions.ex", paths, root, env)
         check_map_generators(fixtures / "comprehensions.ex", paths, root, env)
         check_binary_generators(fixtures / "binary-generators.ex", paths, root, env)

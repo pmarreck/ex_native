@@ -77,6 +77,7 @@ pub enum Adapter {
     SplitWords,
     TrimWhitespace(TrimOp),
     MapElements { enumerable: bool },
+    EnumReduce,
     ListAccess(ListAccess),
     StringToCharlist,
     Grapheme(GraphemeOp),
@@ -187,6 +188,7 @@ impl Adapter {
             (module @ ("lists" | "Enum"), "map", 2) => Some(Self::MapElements {
                 enumerable: module == "Enum",
             }),
+            ("Enum", "reduce", 3) => Some(Self::EnumReduce),
             ("erlang" | "Kernel", "hd", 1) => Some(Self::ListAccess(ListAccess::Head)),
             ("erlang" | "Kernel", "tl", 1) => Some(Self::ListAccess(ListAccess::Tail)),
             ("String.Chars", "to_string", 1) => Some(Self::StringChars),
@@ -301,6 +303,7 @@ impl Adapter {
             },
             Self::MapElements { enumerable: false } => "lists.map/2",
             Self::MapElements { enumerable: true } => "Enum.map/2",
+            Self::EnumReduce => "Enum.reduce/3",
             Self::ListAccess(ListAccess::Head) => "Kernel.hd/1",
             Self::ListAccess(ListAccess::Tail) => "Kernel.tl/1",
             Self::Regex(RegexCall::StringFirst) => "String.match?/2",
@@ -371,6 +374,7 @@ impl Adapter {
             Self::TrimWhitespace(_) => "trim-whitespace",
             Self::MapElements { enumerable: false } => "map-list",
             Self::MapElements { enumerable: true } => "enum-map",
+            Self::EnumReduce => "enum-reduce",
             Self::ListAccess(_) => "list-access",
             Self::BinaryContains => "binary-search",
             Self::Argv => "argv",
@@ -2526,6 +2530,12 @@ impl Analyzer<'_> {
                 let first = args.next().expect("resolved map arity");
                 let second = args.next().expect("resolved map arity");
                 return self.map_elements([first, second], enumerable, span);
+            }
+            Adapter::EnumReduce => {
+                let source = args.next().expect("resolved Enum.reduce arity");
+                let initial = args.next().expect("resolved Enum.reduce arity");
+                let callee = args.next().expect("resolved Enum.reduce arity");
+                return self.reduce_elements([source, initial, callee], span);
             }
             Adapter::ListAccess(operation) => {
                 let value = args.next().expect("resolved list access arity");
