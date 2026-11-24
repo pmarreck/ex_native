@@ -120,6 +120,8 @@ The frontend extracts source bytes and options from literal `~r` and `~R` values
 
 Native `Float.to_string/1`, `:erlang.float_to_binary/2` with `[:short]`, and float interpolation link the shortest decimal formatter from the pinned OTP source. The differential corpus decodes unaligned 64-bit fields and compares the exact spelling for positive and negative zero, subnormals, finite extremes, and 2,048 seeded bit patterns. It also checks that NaN and infinity fail the float pattern and that regex interpolation preserves the float text. The hello-world fixture omits the formatter. [OTP shortest float conversion](https://github.com/erlang/otp/blob/OTP-28.5.0.8/erts/emulator/ryu/d2s.c)
 
+`IO.puts/1` writes formatted floats from a stack buffer. The same corpus checks direct output and a runtime choice between integer and float layouts.
+
 `Regex.compile/1` and `/2` accept the same supported options and return `{:ok, regex}` or `{:error, {reason, byte_position}}` for pattern syntax errors. The reason is a charlist. The tests match both forms, check an offset after a non-ASCII character, and use the compiled regex directly through an alias in the success pattern. [Elixir `Regex.compile`](https://elixir.hexdocs.pm/1.20.5/Regex.html#compile/2)
 
 ## Custom collectors

@@ -194,7 +194,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     ]
     .iter()
     .any(|capability| program.reachability.capabilities.contains_key(*capability));
-    let output_types = puts_types(program);
+    let mut output_types = puts_types(program);
+    if output_types.contains(&Type::Float) {
+        output_types.insert(Type::Binary);
+    }
     let runtime_errors = regex
         || binary_part
         || representation.integer_runtime
@@ -471,7 +474,14 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
 
 "#
             }
-            Type::BinaryList | Type::Bitstring | Type::Float | Type::Shape(_) => {
+            Type::Float => {
+                r#"fn puts_float(value: Float) -> PutsResult {
+    with_float_text(f64::from_bits(value.0), puts_binary)
+}
+
+"#
+            }
+            Type::BinaryList | Type::Bitstring | Type::Shape(_) => {
                 unreachable!("unsupported output type rejected during analysis")
             }
         });
@@ -870,7 +880,8 @@ fn puts_function(ty: Type) -> &'static str {
         Type::Binary => "puts_binary",
         Type::Atom => "puts_atom",
         Type::Integer => "puts_integer",
-        Type::BinaryList | Type::Bitstring | Type::Float | Type::Shape(_) => {
+        Type::Float => "puts_float",
+        Type::BinaryList | Type::Bitstring | Type::Shape(_) => {
             unreachable!("unsupported output type rejected during analysis")
         }
     }

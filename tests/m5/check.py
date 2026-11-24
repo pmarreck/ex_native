@@ -448,8 +448,9 @@ def check_float_text(source, paths, root, env):
     corpus = [f"{bits:016x}" for bits in edges + [random_bits.getrandbits(64) for _ in range(2048)]]
     oracle = run("elixir", "-r", source, "-e", "NativeFloatText.main()", "--", *corpus, root=root, env=env)
     assert oracle.stderr == b""
-    assert oracle.stdout.splitlines()[:5] == [b"0.0", b"-0.0", b"1.0", b"invalid", b"invalid"]
-    assert len(oracle.stdout.splitlines()) == len(corpus)
+    lines = oracle.stdout.splitlines()
+    assert lines[:8] == [b"0.0", b"0.0", b"-0.0", b"-0.0", b"1.0", b"1", b"invalid", b"invalid"]
+    assert len(lines) == sum(1 if (int(bits, 16) >> 52) & 0x7FF == 0x7FF else 2 for bits in corpus)
     if paths:
         native = run(paths["float-text"]["executable"], *corpus, root=root, env=env)
         assert native.stdout == oracle.stdout and native.stderr == b""

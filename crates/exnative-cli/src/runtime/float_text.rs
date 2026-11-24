@@ -3,10 +3,14 @@ unsafe extern "C" {
     fn exnative_float_short(value: f64, output: *mut u8, capacity: usize) -> usize;
 }
 
-fn format_float(value: f64) -> Binary {
+fn with_float_text<T>(value: f64, render: impl FnOnce(&[u8]) -> T) -> T {
     let mut bytes = [0u8; 25];
     // The wrapper checks the capacity required by OTP's d2s implementation.
     let length = unsafe { exnative_float_short(value, bytes.as_mut_ptr(), bytes.len()) };
     assert!((1..=bytes.len()).contains(&length));
-    Binary::Owned((&bytes[..length]).into())
+    render(&bytes[..length])
+}
+
+fn format_float(value: f64) -> Binary {
+    with_float_text(value, |bytes| Binary::Owned(bytes.into()))
 }

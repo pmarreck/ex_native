@@ -2354,13 +2354,20 @@ impl Analyzer<'_> {
                     .shapes
                     .alternatives(&argument.ty)
                     .iter()
-                    .all(|ty| matches!(ty, Type::Binary | Type::Atom | Type::Integer))
+                    .all(|ty| matches!(ty, Type::Binary | Type::Atom | Type::Integer | Type::Float))
                 {
                     return Err(self.reject(
                         "EXN-TYPE",
-                        "IO.puts/1 requires a binary, atom, or integer",
+                        "IO.puts/1 requires a binary, chardata list, atom, integer, or float",
                         span,
                     ));
+                }
+                if self
+                    .shapes
+                    .alternatives(&argument.ty)
+                    .contains(&Type::Float)
+                {
+                    self.record_capability("float-formatting", adapter.name());
                 }
                 (Type::Atom, ExprKind::Puts(Box::new(argument)))
             }

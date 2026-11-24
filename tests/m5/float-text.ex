@@ -8,6 +8,7 @@ defmodule NativeFloatText do
           converted = Float.to_string(value)
           if "#{value}" !== converted, do: raise("interpolation changed the float text")
           IO.puts(converted)
+          IO.puts(if hexadecimal === "3ff0000000000000", do: 1, else: value)
 
         _ ->
           IO.puts("invalid")
