@@ -254,6 +254,18 @@ def check_cleanup(source, paths, root, env):
             native = run(paths["raise-error"]["executable"], *args, root=root, env=env, status=status)
             assert native.stdout == stdout and native.stderr == message
 
+    for args, stdout in [
+        ((), "café\ntrue\ncleanup\ncafé\n".encode()),
+        (("dynamic message",), b"dynamic message\ntrue\ncleanup\ndynamic message\n"),
+        (("success",), b"cleanup\nno error\n"),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", "NativeCleanup.rescued_value()", "--", *args,
+                     root=root, env=env)
+        assert oracle.stdout == stdout, (args, oracle.stdout)
+        if paths:
+            native = run(paths["cleanup-rescue-value"]["executable"], *args, root=root, env=env)
+            assert native.stdout == oracle.stdout
+
 
 def check_conditionals(source, paths, root, env):
     suffix = b"unless branch\nright evaluated\nright\nleft\nfalse\nzero\nhigh\ntruthy number\n"

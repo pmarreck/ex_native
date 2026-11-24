@@ -85,6 +85,27 @@ defmodule NativeCleanup do
     end
   end
 
+  def rescued_value do
+    message = List.first(System.argv(), "café")
+
+    result =
+      try do
+        if message === "success", do: :unraised, else: raise(raise_message(message))
+      rescue
+        error in RuntimeError ->
+          %RuntimeError{message: text} = error
+          IO.puts(error === %RuntimeError{message: text})
+          {:recovered, text}
+      after
+        IO.puts("cleanup")
+      end
+
+    case result do
+      :unraised -> IO.puts("no error")
+      {:recovered, text} -> IO.puts(text)
+    end
+  end
+
   defp raise_message(message) do
     IO.puts(message)
     message

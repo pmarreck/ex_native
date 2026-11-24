@@ -127,6 +127,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
             || formatting
             || bit_runtime
             || binary_part
+            || program
+                .reachability
+                .capabilities
+                .contains_key("rescue-runtime-error")
             || grapheme_slices
             || program
                 .reachability
@@ -1720,6 +1724,10 @@ fn expression<'a>(
                     rust.push('_');
                 }
                 rust.push_str(") => ");
+                if let Some((binding, ty)) = rescue.binding {
+                    let ty = type_name(ty, representation);
+                    write!(rust, "{{ let RuntimeError::Raised(bytes) = _try_error else {{ unreachable!(\"RuntimeError has a message\") }}; let v{binding}: {ty} = std::rc::Rc::new((\"true\", Binary::Owned(bytes.into()))); ").unwrap();
+                }
                 emit_rescue_result(
                     &rescue.body,
                     expr.ty,
@@ -1729,6 +1737,9 @@ fn expression<'a>(
                     mappings,
                     representation,
                 );
+                if rescue.binding.is_some() {
+                    rust.push_str(" }");
+                }
                 rust.push_str(", ");
             }
             rust.push_str("_ => return Err(_try_error), }, } }");

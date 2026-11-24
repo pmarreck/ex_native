@@ -241,6 +241,7 @@ pub enum RegexOption {
 #[serde(deny_unknown_fields)]
 pub struct RescueClause {
     pub classes: Option<Vec<String>>,
+    pub version: Option<u32>,
     pub body: Expr,
 }
 

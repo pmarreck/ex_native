@@ -453,17 +453,21 @@ defmodule ExNative.Frontend.Exchange do
   defp rescue_clause({:->, meta, [[head], body]}, id, file, fallback) do
     origin = span(file, meta, fallback)
 
-    case head do
-      {:_, _, _} ->
-        %{classes: nil, body: expression(body, id <> ".body", file, origin)}
+    {variable, classes} =
+      case head do
+        {:in, _, [variable, [_ | _] = classes]} -> {variable, classes}
+        variable -> {variable, nil}
+      end
 
-      {:in, _, [{:_, _, _}, [_ | _] = classes]} ->
-        if Enum.all?(classes, &is_atom/1) do
-          %{classes: Enum.map(classes, &module_name/1), body: expression(body, id <> ".body", file, origin)}
-        end
+    wildcard = match?({:_, _, _}, variable)
+    version = if wildcard, do: nil, else: parameter(variable)
 
-      _ ->
-        nil
+    if (wildcard or is_integer(version)) and (is_nil(classes) or Enum.all?(classes, &is_atom/1)) do
+      %{
+        classes: classes && Enum.map(classes, &module_name/1),
+        version: version,
+        body: expression(body, id <> ".body", file, origin)
+      }
     end
   end
 

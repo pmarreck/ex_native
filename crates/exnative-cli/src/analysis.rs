@@ -614,6 +614,7 @@ pub enum Projection {
 
 pub struct RescueHandler {
     pub classes: Option<Vec<String>>,
+    pub binding: Option<(u32, Type)>,
     pub body: TypedExpr,
 }
 
@@ -1640,9 +1641,36 @@ impl Analyzer<'_> {
             };
             let mut handlers = Vec::new();
             for rescue in rescues {
+                let binding = if let Some(version) = rescue.version {
+                    if !matches!(rescue.classes.as_deref(), Some([class]) if class == "RuntimeError")
+                    {
+                        return Err(self.reject(
+                            "EXN-UNSUPPORTED",
+                            "rescue bindings require the RuntimeError class in this milestone",
+                            &rescue.body.span,
+                        ));
+                    }
+                    let marker = "__exception__".to_owned();
+                    let message = "message".to_owned();
+                    let ty = self.shapes.struct_type(
+                        "Elixir.RuntimeError".into(),
+                        vec![
+                            (marker.clone(), Type::Atom),
+                            (message.clone(), Type::Binary),
+                        ],
+                        &[marker, message],
+                    );
+                    self.record_capability("rescue-runtime-error", "RuntimeError rescue binding");
+                    Some((version, ty))
+                } else {
+                    None
+                };
+                let mut scope = params.to_vec();
+                scope.extend(binding);
                 handlers.push(RescueHandler {
                     classes: rescue.classes.clone(),
-                    body: self.expression(&rescue.body, caller, params)?,
+                    binding,
+                    body: self.expression(&rescue.body, caller, &scope)?,
                 });
             }
             let values: Vec<_> = success
