@@ -237,7 +237,7 @@ impl Proof<'_> {
             }
             ExprKind::Compare(_, left, right)
             | ExprKind::BinaryContains(left, right)
-            | ExprKind::RegexMatch { left, right, .. }
+            | ExprKind::Regex { left, right, .. }
             | ExprKind::Join {
                 items: left,
                 separator: right,

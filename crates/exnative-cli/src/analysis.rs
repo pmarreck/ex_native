@@ -76,7 +76,7 @@ pub enum Adapter {
     Join,
     StringToCharlist,
     Grapheme(GraphemeOp),
-    RegexMatch(RegexCall),
+    Regex(RegexCall),
     BinaryContains,
     ListToString,
     BooleanNot,
@@ -158,9 +158,10 @@ impl Adapter {
             ("String", "last", 1) => Some(Self::Grapheme(GraphemeOp::Last)),
             ("String", "next_grapheme", 1) => Some(Self::Grapheme(GraphemeOp::Next)),
             ("String", "next_grapheme_size", 1) => Some(Self::Grapheme(GraphemeOp::NextSize)),
-            ("Regex", "match?", 2) => Some(Self::RegexMatch(RegexCall::RegexFirst)),
-            ("String", "match?", 2) => Some(Self::RegexMatch(RegexCall::StringFirst)),
-            ("Kernel", "=~", 2) => Some(Self::RegexMatch(RegexCall::Operator)),
+            ("Regex", "match?", 2) => Some(Self::Regex(RegexCall::RegexFirst)),
+            ("Regex", "run", 2) => Some(Self::Regex(RegexCall::Run)),
+            ("String", "match?", 2) => Some(Self::Regex(RegexCall::StringFirst)),
+            ("Kernel", "=~", 2) => Some(Self::Regex(RegexCall::Operator)),
             ("List", "to_string", 1) => Some(Self::ListToString),
             ("erlang", "andalso", 2) => Some(Self::ShortBoolean(BooleanOp::And)),
             ("erlang", "orelse", 2) => Some(Self::ShortBoolean(BooleanOp::Or)),
@@ -221,7 +222,7 @@ impl Adapter {
     }
 
     fn specialize(self, args: &[TypedExpr]) -> Self {
-        if self == Self::RegexMatch(RegexCall::Operator)
+        if self == Self::Regex(RegexCall::Operator)
             && args.iter().all(|argument| argument.ty == Type::Binary)
         {
             return Self::BinaryContains;
@@ -245,9 +246,10 @@ impl Adapter {
             Self::Puts => "IO.puts/1",
             Self::StringToCharlist => "String.to_charlist/1",
             Self::Grapheme(operation) => operation.name(),
-            Self::RegexMatch(RegexCall::RegexFirst) => "Regex.match?/2",
-            Self::RegexMatch(RegexCall::StringFirst) => "String.match?/2",
-            Self::RegexMatch(RegexCall::Operator) | Self::BinaryContains => "Kernel.=~/2",
+            Self::Regex(RegexCall::RegexFirst) => "Regex.match?/2",
+            Self::Regex(RegexCall::Run) => "Regex.run/2",
+            Self::Regex(RegexCall::StringFirst) => "String.match?/2",
+            Self::Regex(RegexCall::Operator) | Self::BinaryContains => "Kernel.=~/2",
             Self::ListToString => "List.to_string/1",
             Self::BooleanNot => "Kernel.not/1",
             Self::ErlangError => "erlang.error/1",
@@ -301,7 +303,7 @@ impl Adapter {
             Self::Puts => "stdout",
             Self::StringToCharlist | Self::ListToString => "utf8-chardata",
             Self::Grapheme(_) => "unicode-grapheme",
-            Self::RegexMatch(_) => "regex",
+            Self::Regex(_) => "regex",
             Self::BinaryContains => "binary-search",
             Self::Argv => "argv",
             Self::Join => "binary-assembly",
@@ -348,6 +350,13 @@ pub enum RegexCall {
     RegexFirst,
     StringFirst,
     Operator,
+    Run,
+}
+
+impl RegexCall {
+    pub fn regex_first(self) -> bool {
+        matches!(self, Self::RegexFirst | Self::Run)
+    }
 }
 
 pub struct Program {
@@ -456,7 +465,7 @@ impl TypedExpr {
             | ExprKind::FloatBinary(_, left, right)
             | ExprKind::Compare(_, left, right)
             | ExprKind::BinaryContains(left, right)
-            | ExprKind::RegexMatch { left, right, .. }
+            | ExprKind::Regex { left, right, .. }
             | ExprKind::ShortBoolean(_, left, right)
             | ExprKind::TryAfter {
                 body: left,
@@ -613,10 +622,10 @@ pub enum ExprKind {
         options: Vec<RegexOption>,
         exported: bool,
     },
-    RegexMatch {
+    Regex {
         left: Box<TypedExpr>,
         right: Box<TypedExpr>,
-        regex_first: bool,
+        call: RegexCall,
     },
     BinaryContains(Box<TypedExpr>, Box<TypedExpr>),
     Bitstring {
@@ -1967,11 +1976,10 @@ impl Analyzer<'_> {
                 }
                 (ty, ExprKind::Grapheme(operation, Box::new(value)))
             }
-            Adapter::RegexMatch(call) => {
-                let first = args.next().expect("resolved regex match arity");
-                let second = args.next().expect("resolved regex match arity");
-                let regex_first = call == RegexCall::RegexFirst;
-                let (regex, subject) = if regex_first {
+            Adapter::Regex(call) => {
+                let first = args.next().expect("resolved regex arity");
+                let second = args.next().expect("resolved regex arity");
+                let (regex, subject) = if call.regex_first() {
                     (first, second)
                 } else {
                     (second, first)
@@ -2005,17 +2013,24 @@ impl Analyzer<'_> {
                         value: Box::new(regex),
                     },
                 };
-                let (left, right) = if regex_first {
+                let (left, right) = if call.regex_first() {
                     (regex, subject)
                 } else {
                     (subject, regex)
                 };
+                let result = if call == RegexCall::Run {
+                    self.record_capability("regex-captures", adapter.name());
+                    let captures = self.shapes.list(Some(Type::Binary));
+                    self.shapes.union([Type::Atom, captures])
+                } else {
+                    Type::Atom
+                };
                 (
-                    Type::Atom,
-                    ExprKind::RegexMatch {
+                    result,
+                    ExprKind::Regex {
                         left: Box::new(left),
                         right: Box::new(right),
-                        regex_first,
+                        call,
                     },
                 )
             }

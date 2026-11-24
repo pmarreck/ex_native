@@ -1,19 +1,3 @@
-impl Binary {
-    fn byte_slice(&self, offset: usize, len: usize) -> Self {
-        let (source, start) = match self {
-            Self::Literal(bytes) => return Self::Literal(&bytes[offset..offset + len]),
-            Self::Owned(_) => (self.clone(), offset * 8),
-            Self::Slice(slice) => (slice.source.clone(), slice.start + offset * 8),
-        };
-        Self::Slice(std::rc::Rc::new(BinarySlice {
-            source,
-            start,
-            len,
-            packed: std::cell::OnceCell::new(),
-        }))
-    }
-}
-
 fn split_graphemes(input: &Binary) -> Vec<Binary> {
     let mut offset = 0;
     graphemes(input.as_bytes())

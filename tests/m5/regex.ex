@@ -19,6 +19,27 @@ defmodule NativeRegexFixture do
     Regex.match?(~r/é/u, <<255>>)
   end
 
+  def captures do
+    input = List.first(System.argv(), "xb!")
+
+    result =
+      case Regex.run(~r/(a)?(b)(c)?/, input) do
+        ["b", "", "b"] -> :missing_optional
+        ["abc", "a", "b", "c"] -> :all_captured
+        nil -> :no_match
+      end
+
+    IO.puts(result)
+    IO.puts(Regex.run(~r/(a)?/, "x") === [""])
+    IO.puts(Regex.run(~r/(a)\x00(b)/, <<?x, ?a, 0, ?b>>) === [<<?a, 0, ?b>>, "a", "b"])
+    <<_::3, unaligned::binary-size(5), _::1>> = <<5::3, "xxéZ", 0::1>>
+    IO.puts(Regex.run(~r/(é)(Z)/u, unaligned) === ["éZ", "é", "Z"])
+  end
+
+  def invalid_capture do
+    Regex.run(~r/é/u, <<255>>)
+  end
+
   def bytes_only do
     IO.puts(<<0, ?x>> =~ <<0>>)
   end

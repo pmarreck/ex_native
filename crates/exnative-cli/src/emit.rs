@@ -6,7 +6,7 @@ mod tail;
 
 use crate::analysis::{
     Adapter, BitPosition, BooleanOp, CollectorValue, ExprKind, ForDomain, FunctionId, FunctionTail,
-    GraphemeOp, MatchStep, Program, Projection, RadixOp, Type, TypedExpr, puts_types,
+    GraphemeOp, MatchStep, Program, Projection, RadixOp, RegexCall, Type, TypedExpr, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -123,6 +123,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
             || formatting
             || bit_runtime
             || grapheme_slices
+            || program
+                .reachability
+                .capabilities
+                .contains_key("regex-captures")
             || program
                 .reachability
                 .capabilities
@@ -1002,26 +1006,32 @@ fn expression<'a>(
             )
             .unwrap();
         }
-        ExprKind::RegexMatch {
-            left,
-            right,
-            regex_first,
-        } => {
+        ExprKind::Regex { left, right, call } => {
             rust.push_str("{ let _left = ");
             expression(left, indices, rust, line, mappings, representation);
             rust.push_str("; let _right = ");
             expression(right, indices, rust, line, mappings, representation);
-            let (program, subject) = if *regex_first {
+            let (program, subject) = if call.regex_first() {
                 ("_left", "_right")
             } else {
                 ("_right", "_left")
             };
-            let subject = if representation.owned_binary {
-                format!("{subject}.as_bytes()")
+            if *call == RegexCall::Run {
+                let shapes = representation.shapes;
+                let list_type = shapes
+                    .alternatives(&expr.ty)
+                    .iter()
+                    .copied()
+                    .find(|&ty| ty != Type::Atom)
+                    .expect("capture result includes a binary list");
+                let none = coerce("\"nil\"", Type::Atom, expr.ty, shapes);
+                let some = coerce("_captures", list_type, expr.ty, shapes);
+                write!(rust, "; match {program}.match_subject({subject}.as_bytes())? {{ None => {none}, Some(found) => {{ let _captures = List::from_values(found.capture_ranges().map(|range| {subject}.byte_slice(range.start, range.len()))); {some} }} }} }}").unwrap();
+            } else if representation.owned_binary {
+                write!(rust, "; {program}.is_match({subject}.as_bytes())? }}").unwrap();
             } else {
-                subject.into()
-            };
-            write!(rust, "; {program}.is_match({subject})? }}").unwrap();
+                write!(rust, "; {program}.is_match({subject})? }}").unwrap();
+            }
         }
         ExprKind::BinaryContains(left, right) => {
             rust.push_str("{ let _haystack = ");

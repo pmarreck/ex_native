@@ -199,12 +199,21 @@ def check_regex(source, paths, root, env):
             native = run(paths["regex"]["executable"], *args, root=root, env=env)
             assert native.stdout == oracle.stdout
 
-    oracle = run("elixir", "-r", source, "-e", "NativeRegexFixture.invalid()", root=root, env=env, status=1)
-    message = b"** (ArgumentError) argument error\n"
-    assert message in oracle.stderr, oracle.stderr
-    if paths:
-        native = run(paths["regex-invalid"]["executable"], root=root, env=env, status=1)
-        assert native.stdout == oracle.stdout and native.stderr == message
+    for args, result in [((), b"missing_optional"), (("xabc!",), b"all_captured"), (("x!",), b"no_match")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeRegexFixture.captures()", "--", *args,
+                     root=root, env=env)
+        assert oracle.stdout == result + b"\ntrue\ntrue\ntrue\n", (args, oracle.stdout)
+        if paths:
+            native = run(paths["regex-captures"]["executable"], *args, root=root, env=env)
+            assert native.stdout == oracle.stdout
+
+    for entry, name in [("invalid", "regex-invalid"), ("invalid_capture", "regex-captures-invalid")]:
+        oracle = run("elixir", "-r", source, "-e", f"NativeRegexFixture.{entry}()", root=root, env=env, status=1)
+        message = b"** (ArgumentError) argument error\n"
+        assert message in oracle.stderr, oracle.stderr
+        if paths:
+            native = run(paths[name]["executable"], root=root, env=env, status=1)
+            assert native.stdout == oracle.stdout and native.stderr == message
 
     oracle = run("elixir", "-r", source, "-e", "NativeRegexFixture.bytes_only()", root=root, env=env)
     assert oracle.stdout == b"true\n"
@@ -230,8 +239,9 @@ def check_graphs(paths):
         assert report["dependencies"] == expected_deps
         assert ("unicode-grapheme" in report["capabilities"]) == name.startswith("grapheme")
         assert ("regex" in report["capabilities"]) == name.startswith("regex")
-        assert ("bit-segments" in report["capabilities"]) == (name not in {"invalid-text", "grapheme-big", "calendar", "binary-search"} and not name.startswith(("chardata", "regex")))
-        assert ("binary-slices" in report["capabilities"]) == (name in {"slices", "slice-large", "slice-expressions", "bit-slices", "construction", "grapheme-slices"})
+        assert ("regex-captures" in report["capabilities"]) == name.startswith("regex-captures")
+        assert ("bit-segments" in report["capabilities"]) == (name == "regex-captures" or (name not in {"invalid-text", "grapheme-big", "calendar", "binary-search"} and not name.startswith(("chardata", "regex"))))
+        assert ("binary-slices" in report["capabilities"]) == (name in {"slices", "slice-large", "slice-expressions", "bit-slices", "construction", "grapheme-slices", "regex-captures"})
         assert ("bitstring-slices" in report["capabilities"]) == (name == "bit-slices")
         assert ("decoded-bit-segments" in report["capabilities"]) == (name == "decoded-segments")
         assert ("bit-construction" in report["capabilities"]) == name.startswith(("construction", "encoding"))

@@ -30,6 +30,7 @@ unsafe extern "C" {
         data: *mut c_void,
         context: *mut c_void,
     ) -> c_int;
+    fn pcre2_get_ovector_pointer_8(data: *mut c_void) -> *const usize;
 }
 
 struct RegexCompileContext(NonNull<c_void>);
@@ -47,6 +48,29 @@ impl Drop for RegexMatchData {
     fn drop(&mut self) {
         // The match call has completed and no capture pointers escape.
         unsafe { pcre2_match_data_free_8(self.0.as_ptr()) };
+    }
+}
+
+pub(super) struct RegexMatch {
+    data: RegexMatchData,
+    count: usize,
+}
+
+impl RegexMatch {
+    pub(super) fn capture_ranges(
+        &self,
+    ) -> impl ExactSizeIterator<Item = std::ops::Range<usize>> + DoubleEndedIterator + '_ {
+        // The match data owns two initialized offsets per reported capture.
+        // The iterator borrows the data until it finishes reading them.
+        let offsets = unsafe {
+            let pointer = pcre2_get_ovector_pointer_8(self.data.0.as_ptr());
+            std::slice::from_raw_parts(pointer, 2 * self.count)
+        };
+        offsets.chunks_exact(2).map(|pair| {
+            const UNSET: usize = usize::MAX;
+            let (start, end) = (pair[0], pair[1]);
+            if start == UNSET { 0..0 } else { start..end }
+        })
     }
 }
 
@@ -116,6 +140,14 @@ impl RegexProgram {
     }
 
     pub(super) fn is_match(&self, subject: &[u8]) -> Result<&'static str, RuntimeError> {
+        Ok(if self.match_subject(subject)?.is_some() {
+            "true"
+        } else {
+            "false"
+        })
+    }
+
+    pub(super) fn match_subject(&self, subject: &[u8]) -> Result<Option<RegexMatch>, RuntimeError> {
         let pattern = self.0.pointer.as_ptr();
         // PCRE2 derives an appropriately sized match allocation from the live pattern.
         let allocated = unsafe { pcre2_match_data_create_from_pattern_8(pattern, null_mut()) };
@@ -137,7 +169,11 @@ impl RegexProgram {
         if (LAST_UTF8_ERROR..=FIRST_UTF8_ERROR).contains(&result) {
             return Err(RuntimeError::InvalidChardata);
         }
-        Ok(if result >= 0 { "true" } else { "false" })
+        // Match data sized from the pattern has space for every capture.
+        Ok((result > 0).then(|| RegexMatch {
+            data,
+            count: result as usize,
+        }))
     }
 
     pub(super) fn same_pattern(&self, other: &Self) -> bool {
