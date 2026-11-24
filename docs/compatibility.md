@@ -13,7 +13,7 @@ The matrix tracks full requirements and gates. The [M0 report](m0.md) records th
 | R05 | implemented | M1 prunes unreachable direct definitions and omits their dependencies. G07 covers the later fixed-point and indirect dispatch cases. |
 | R06 | planned | G04–G05 with the required language corpus and comprehension fixtures |
 | R07 | planned | G06 with actual `become`, a dispatcher, and measured stack/state bounds |
-| R08 | planned | Finite unions, typed dynamic-key maps, tuples, and proper list literals pass differential checks. Checked native boundary contracts remain G02 work. |
+| R08 | planned | Finite unions, typed dynamic-key maps, tuples, and proper list literals pass differential checks. Supported `@spec` contracts check reached arguments and returns. Struct and broader contract coverage remain G02 work. |
 | R09 | implemented | M1 has human and JSON source diagnostics, source mappings, and capability paths. G01 includes the broader expansion provenance cases. |
 | R10 | planned | G00–G11 through the complete `./test` and an Elixir differential oracle |
 | R11 | planned | Deployment independence under G07 and runtime qualification under G08–G10 |

@@ -28,24 +28,68 @@ defmodule ExNative.Frontend.Exchange do
   end
 
   defp definitions(modules, file) do
-    for {module, info} <- Enum.sort(modules),
-        {{name, arity}, visibility, meta, clauses} <- Enum.sort(info.definitions),
-        visibility in [:def, :defp] do
-      origin = span(file, meta, nil)
+    Enum.flat_map(Enum.sort(modules), fn {module, info} ->
+      contracts = specs(info.typespecs, file)
       module = module_name(module)
-      name = Atom.to_string(name)
-      id = "#{module}.#{name}/#{arity}"
 
-      %{
-        module: module,
-        name: name,
-        arity: arity,
-        public: visibility == :def,
-        span: origin,
-        implementation: implementation(clauses, id, file, origin)
-      }
+      for {{name, arity} = key, visibility, meta, clauses} <- Enum.sort(info.definitions),
+          visibility in [:def, :defp] do
+        origin = span(file, meta, nil)
+        id = "#{module}.#{name}/#{arity}"
+
+        %{
+          module: module,
+          name: Atom.to_string(name),
+          arity: arity,
+          public: visibility == :def,
+          span: origin,
+          specs: Map.get(contracts, key, []),
+          implementation: implementation(clauses, id, file, origin)
+        }
+      end
+    end)
+  end
+
+  defp specs(typespecs, file) do
+    for {:attribute, location, :spec, {id, clauses}} <- typespecs, into: %{} do
+      origin = span(file, [line: :erl_anno.line(location)], nil)
+      {id, Enum.map(clauses, &signature(&1, origin))}
     end
   end
+
+  defp signature({:type, _, :fun, [{:type, _, :product, args}, result]}, origin) do
+    %{kind: "signature", span: origin, arguments: Enum.map(args, &spec_type/1), result: spec_type(result)}
+  end
+
+  defp signature(_form, origin) do
+    %{kind: "unsupported", span: origin, description: "bounded or unsupported function signature"}
+  end
+
+  defp spec_type({:type, _, name, []}) when name in [:atom, :binary, :float, :integer, :number],
+    do: %{kind: Atom.to_string(name)}
+
+  defp spec_type({:type, _, name, []}) when name in [:any, :term, :dynamic],
+    do: %{kind: "any"}
+
+  defp spec_type({:remote_type, _, [{:atom, _, String}, {:atom, _, :t}, []]}),
+    do: %{kind: "binary"}
+
+  defp spec_type({:type, _, :tuple, fields}) when is_list(fields),
+    do: %{kind: "tuple", fields: Enum.map(fields, &spec_type/1)}
+
+  defp spec_type({:type, _, :list, [element]}),
+    do: %{kind: "list", element: spec_type(element)}
+
+  defp spec_type({:type, _, :union, members}),
+    do: %{kind: "union", members: Enum.map(members, &spec_type/1)}
+
+  defp spec_type({:type, _, name, _}), do: unsupported("#{name}()")
+  defp spec_type({:user_type, _, name, args}), do: unsupported("#{name}/#{length(args)}")
+  defp spec_type({:remote_type, _, [{:atom, _, module}, {:atom, _, name}, args]}),
+    do: unsupported("#{module_name(module)}.#{name}/#{length(args)}")
+  defp spec_type({:atom, _, value}), do: unsupported(inspect(value))
+  defp spec_type({:integer, _, value}), do: unsupported(Integer.to_string(value))
+  defp spec_type(_type), do: unsupported("typespec expression")
 
   defp implementation([{_meta, params, [], body}], id, file, origin) do
     bindings = Enum.map(params, &parameter/1)

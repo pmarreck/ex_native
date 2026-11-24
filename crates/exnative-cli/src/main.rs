@@ -1,5 +1,6 @@
 mod analysis;
 mod compare;
+mod contracts;
 mod diagnostic;
 mod emit;
 #[path = "runtime/int_checked.rs"]

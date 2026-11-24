@@ -1,0 +1,213 @@
+use crate::analysis::{FunctionId, Type};
+use crate::diagnostic::{Diagnostic, Span};
+use crate::shapes::{Shape, Shapes};
+use crate::wire::{Spec, SpecType};
+use std::fmt;
+
+pub struct Contract<'a> {
+    span: &'a Span,
+    arguments: &'a [SpecType],
+    result: &'a SpecType,
+}
+
+impl<'a> Contract<'a> {
+    pub fn for_function(specs: &'a [Spec], id: &FunctionId) -> Result<Option<Self>, Diagnostic> {
+        let spec = match specs {
+            [] => return Ok(None),
+            [spec] => spec,
+            [first, ..] => {
+                return Err(Diagnostic::error(
+                    "EXN-TYPESPEC",
+                    format!(
+                        "{id} has an overloaded @spec, which native contracts do not yet support"
+                    ),
+                )
+                .at(first.span()));
+            }
+        };
+        let (span, arguments, result) = match spec {
+            Spec::Signature {
+                span,
+                arguments,
+                result,
+            } => (span, arguments, result),
+            Spec::Unsupported { span, description } => {
+                return Err(unsupported(id, span, description));
+            }
+        };
+        if arguments.len() != id.arity {
+            return Err(
+                Diagnostic::error("EXN-INTERNAL", format!("invalid @spec arity for {id}")).at(span),
+            );
+        }
+        if let Some(description) = arguments
+            .iter()
+            .chain([result])
+            .find_map(SpecType::unsupported)
+        {
+            return Err(unsupported(id, span, description));
+        }
+        Ok(Some(Self {
+            span,
+            arguments,
+            result,
+        }))
+    }
+
+    pub fn check_arguments(
+        &self,
+        id: &FunctionId,
+        actual: &[Type],
+        call: &Span,
+        shapes: &Shapes,
+    ) -> Result<(), Diagnostic> {
+        for (position, (expected, actual)) in self.arguments.iter().zip(actual).enumerate() {
+            if !expected.accepts(*actual, shapes) {
+                return Err(self.mismatch(
+                    format!("argument {} of {id}", position + 1),
+                    expected,
+                    *actual,
+                    call,
+                    shapes,
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn check_result(
+        &self,
+        id: &FunctionId,
+        actual: Type,
+        body: &Span,
+        shapes: &Shapes,
+    ) -> Result<(), Diagnostic> {
+        if self.result.accepts(actual, shapes) {
+            Ok(())
+        } else {
+            Err(self.mismatch(
+                format!("return value of {id}"),
+                self.result,
+                actual,
+                body,
+                shapes,
+            ))
+        }
+    }
+
+    fn mismatch(
+        &self,
+        location: String,
+        expected: &SpecType,
+        actual: Type,
+        span: &Span,
+        shapes: &Shapes,
+    ) -> Diagnostic {
+        Diagnostic::error(
+            "EXN-TYPE-CONTRACT",
+            format!(
+                "expected {expected} for the {location}, inferred {}",
+                native_name(actual, shapes)
+            ),
+        )
+        .at(span)
+        .related_at(self.span, "declared @spec")
+    }
+}
+
+fn unsupported(id: &FunctionId, span: &Span, description: &str) -> Diagnostic {
+    Diagnostic::error(
+        "EXN-TYPESPEC",
+        format!("{id} uses an unsupported native typespec form {description}"),
+    )
+    .at(span)
+}
+
+impl SpecType {
+    fn unsupported(&self) -> Option<&str> {
+        match self {
+            Self::Unsupported { description } => Some(description),
+            Self::List { element } => element.unsupported(),
+            Self::Tuple { fields } | Self::Union { members: fields } => {
+                fields.iter().find_map(Self::unsupported)
+            }
+            Self::Any | Self::Atom | Self::Binary | Self::Float | Self::Integer | Self::Number => {
+                None
+            }
+        }
+    }
+
+    fn accepts(&self, actual: Type, shapes: &Shapes) -> bool {
+        if let Some(Shape::Union(members)) = shapes.get(actual) {
+            return members.iter().all(|ty| self.accepts(*ty, shapes));
+        }
+        match self {
+            Self::Any => true,
+            Self::Atom => actual == Type::Atom,
+            Self::Binary => actual == Type::Binary,
+            Self::Float => actual == Type::Float,
+            Self::Integer => actual == Type::Integer,
+            Self::Number => matches!(actual, Type::Integer | Type::Float),
+            Self::List { element } => match (actual, shapes.get(actual)) {
+                (Type::BinaryList, _) => element.accepts(Type::Binary, shapes),
+                (_, Some(Shape::List(ty))) => ty.is_none_or(|ty| element.accepts(ty, shapes)),
+                _ => false,
+            },
+            Self::Tuple { fields } => match shapes.get(actual) {
+                Some(Shape::Tuple(types)) => {
+                    fields.len() == types.len()
+                        && fields
+                            .iter()
+                            .zip(types)
+                            .all(|(field, ty)| field.accepts(*ty, shapes))
+                }
+                _ => false,
+            },
+            Self::Union { members } => members.iter().any(|member| member.accepts(actual, shapes)),
+            Self::Unsupported { .. } => {
+                unreachable!("unsupported contracts rejected before validation")
+            }
+        }
+    }
+}
+
+impl fmt::Display for SpecType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Any => f.write_str("term()"),
+            Self::Atom => f.write_str("atom()"),
+            Self::Binary => f.write_str("binary()"),
+            Self::Float => f.write_str("float()"),
+            Self::Integer => f.write_str("integer()"),
+            Self::Number => f.write_str("number()"),
+            Self::List { element } => write!(f, "[{element}]"),
+            Self::Tuple { fields } => write!(f, "{{{}}}", join_specs(fields, ", ")),
+            Self::Union { members } => f.write_str(&join_specs(members, " | ")),
+            Self::Unsupported { description } => f.write_str(description),
+        }
+    }
+}
+
+fn join_specs(types: &[SpecType], separator: &str) -> String {
+    types
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(separator)
+}
+
+fn native_name(ty: Type, shapes: &Shapes) -> &'static str {
+    match ty {
+        Type::Atom => "atom()",
+        Type::Binary => "binary()",
+        Type::BinaryList => "[binary()]",
+        Type::Float => "float()",
+        Type::Integer => "integer()",
+        Type::Shape(_) => match shapes.get(ty).expect("interned native type") {
+            Shape::List(_) => "a proper list",
+            Shape::Tuple(_) => "a fixed-shape tuple",
+            Shape::Map(_) => "a typed map",
+            Shape::Union(_) => "a finite union",
+        },
+    }
+}

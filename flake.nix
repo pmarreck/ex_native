@@ -150,10 +150,11 @@
       valueFixtures = ./tests/m2/values;
       valueApplications = {
         collections = applicationFor valueFixtures "collections" "TypedCollections.main/0" null;
+        contracts = applicationFor valueFixtures "contracts" "ContractValues.main/0" null;
         maps = applicationFor valueFixtures "maps" "TypedMaps.main/0" null;
       };
       m2Values = pkgs.runCommand "exnative-m2-values-check" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.python3 ];
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
       } ''
         python3 -B ${./tests/m2/values.py} ${valueFixtures} ${applicationPaths "m2-values" valueApplications}
         touch "$out"

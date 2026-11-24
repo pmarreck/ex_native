@@ -18,6 +18,15 @@ pub struct Diagnostic {
     pub message: String,
     pub span: Option<Span>,
     pub path: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related: Vec<Related>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Related {
+    span: Span,
+    message: String,
 }
 
 impl Diagnostic {
@@ -28,11 +37,20 @@ impl Diagnostic {
             message: message.into(),
             span: None,
             path: Vec::new(),
+            related: Vec::new(),
         }
     }
 
     pub fn at(mut self, span: &Span) -> Self {
         self.span = Some(span.clone());
+        self
+    }
+
+    pub fn related_at(mut self, span: &Span, message: impl Into<String>) -> Self {
+        self.related.push(Related {
+            span: span.clone(),
+            message: message.into(),
+        });
         self
     }
 
@@ -46,6 +64,9 @@ impl Diagnostic {
             eprintln!("{}[{}]: {}", self.severity, self.code, self.message);
             if let Some(span) = &self.span {
                 eprintln!("  --> {}:{}:{}", span.file, span.line, span.column);
+            }
+            for Related { span, message } in &self.related {
+                eprintln!("  = {}:{}:{} {message}", span.file, span.line, span.column);
             }
             if !self.path.is_empty() {
                 eprintln!("  = reachable through {}", self.path.join(" -> "));

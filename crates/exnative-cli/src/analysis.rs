@@ -1,4 +1,5 @@
 use crate::compare::Comparison;
+use crate::contracts::Contract;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::int_checked::{BinaryOp, Unary};
 use crate::numeric;
@@ -369,7 +370,10 @@ impl Analyzer<'_> {
     }
 
     fn reject(&self, code: &str, message: impl Into<String>, span: &Span) -> Diagnostic {
-        let mut diagnostic = Diagnostic::error(code, message).at(span);
+        self.with_path(Diagnostic::error(code, message).at(span))
+    }
+
+    fn with_path(&self, mut diagnostic: Diagnostic) -> Diagnostic {
         diagnostic.path = self.stack.iter().map(ToString::to_string).collect();
         diagnostic
     }
@@ -405,6 +409,13 @@ impl Analyzer<'_> {
             .functions
             .insert(id.to_string(), self.path(&id.to_string()));
         self.stack.push(id.clone());
+        let contract = Contract::for_function(&function.specs, id)
+            .map_err(|diagnostic| self.with_path(diagnostic))?;
+        if let Some(contract) = &contract {
+            contract
+                .check_arguments(id, args, call, &self.shapes)
+                .map_err(|diagnostic| self.with_path(diagnostic))?;
+        }
         let implementation = function.implementation.as_ref().ok_or_else(|| {
             self.reject(
                 "EXN-CLAUSES",
@@ -427,6 +438,11 @@ impl Analyzer<'_> {
             .collect();
         let body = self.expression(&implementation.body, id, &params)?;
         let ty = body.ty;
+        if let Some(contract) = &contract {
+            contract
+                .check_result(id, ty, &body.span, &self.shapes)
+                .map_err(|diagnostic| self.with_path(diagnostic))?;
+        }
         self.stack.pop();
         self.lowered.insert(
             id.clone(),

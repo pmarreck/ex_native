@@ -27,8 +27,8 @@ defmodule ExNative.Frontend.Capture do
   # process until it can be normalized into the frontend exchange format.
   defp debug_info!({module, bytecode}) do
     case :beam_lib.chunks(bytecode, [:debug_info]) do
-      {:ok, {^module, [debug_info: {:debug_info_v1, :elixir_erl, {:elixir_v1, info, _specs}}]}} ->
-        {module, info}
+      {:ok, {^module, [debug_info: {:debug_info_v1, :elixir_erl, {:elixir_v1, info, typespecs}}]}} ->
+        {module, Map.put(info, :typespecs, typespecs)}
 
       _other ->
         raise ArgumentError, "missing supported Elixir debug information for #{inspect(module)}"

@@ -36,6 +36,33 @@ def check_collections(source, paths, scratch, env):
             assert run(paths["executable"], *args, cwd=scratch, env=env) == oracle, args
 
 
+def check_contracts(source, paths, scratch, env):
+    oracle = run("elixir", "-r", source, "-e", "ContractValues.main()", cwd=scratch, env=env)
+    assert oracle == b"contract\n", oracle
+    if not paths:
+        return
+    assert run(paths["executable"], cwd=scratch, env=env) == oracle
+    cases = [
+        ("bad_argument", "EXN-TYPE-CONTRACT", 10, 16, "argument 1"),
+        ("bad_result", "EXN-TYPE-CONTRACT", 20, 19, "return value"),
+        ("bad_nested", "EXN-TYPE-CONTRACT", 22, 7, "[number() | atom()]"),
+        ("unsupported", "EXN-TYPESPEC", 13, None, "reference()"),
+        ("overload_entry", "EXN-TYPESPEC", 24, None, "overloaded @spec"),
+    ]
+    for entry, code, line, spec_line, detail in cases:
+        result = subprocess.run(
+            ["exn", "check", source, "--native", "--entry", f"ContractValues.{entry}/0", "--diagnostics", "json"],
+            cwd=scratch, env=env, capture_output=True, timeout=30,
+        )
+        assert result.returncode == 1, (entry, result)
+        error = json.loads(result.stderr.splitlines()[-1])
+        assert error["code"] == code and detail in error["message"], error
+        assert error["span"]["line"] == line and error["span"]["file"] == str(source), error
+        assert error["path"][0] == f"ContractValues.{entry}/0", error
+        if spec_line is not None:
+            assert error["related"][0]["span"]["line"] == spec_line, error
+
+
 def check_graph(paths, capabilities):
     build = Path(paths["evidence"])
     manifest = tomllib.loads((build / "Cargo.toml").read_text())
@@ -50,6 +77,7 @@ def check_graph(paths, capabilities):
 if __name__ == "__main__":
     fixtures = Path(sys.argv[1]).resolve()
     values = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else {}
+    assert {fixture.stem for fixture in fixtures.glob("*.ex")} == {"maps", "collections", "contracts"}
     with tempfile.TemporaryDirectory(prefix="exnative-values-") as work:
         scratch = Path(work)
         home = scratch / "home"
@@ -62,7 +90,9 @@ if __name__ == "__main__":
         }
         check_maps(fixtures / "maps.ex", values.get("maps"), scratch, env)
         check_collections(fixtures / "collections.ex", values.get("collections"), scratch, env)
+        check_contracts(fixtures / "contracts.ex", values.get("contracts"), scratch, env)
     if values:
         check_graph(values["maps"], {"typed-map"})
         check_graph(values["collections"], {"typed-list", "typed-tuple"})
-    print("Typed map, tuple, and list checks passed")
+        check_graph(values["contracts"], {"typed-tuple", "stdout"})
+    print("Typed value and native contract checks passed")

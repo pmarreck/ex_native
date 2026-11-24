@@ -25,7 +25,46 @@ pub struct Function {
     pub arity: usize,
     pub public: bool,
     pub span: Span,
+    #[serde(default)]
+    pub specs: Vec<Spec>,
     pub implementation: Option<Implementation>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Spec {
+    Signature {
+        span: Span,
+        arguments: Vec<SpecType>,
+        result: SpecType,
+    },
+    Unsupported {
+        span: Span,
+        description: String,
+    },
+}
+
+impl Spec {
+    pub fn span(&self) -> &Span {
+        match self {
+            Self::Signature { span, .. } | Self::Unsupported { span, .. } => span,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SpecType {
+    Any,
+    Atom,
+    Binary,
+    Float,
+    Integer,
+    Number,
+    List { element: Box<SpecType> },
+    Tuple { fields: Vec<SpecType> },
+    Union { members: Vec<SpecType> },
+    Unsupported { description: String },
 }
 
 #[derive(Deserialize)]
