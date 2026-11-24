@@ -135,6 +135,15 @@ impl Proof<'_> {
                 self.expression(right, bindings)?;
                 Ok(None)
             }
+            ExprKind::Map(_)
+            | ExprKind::MapGet { .. }
+            | ExprKind::MapHasKey { .. }
+            | ExprKind::MapSize(_) => {
+                for child in expr.children() {
+                    self.expression(child, bindings)?;
+                }
+                Ok(None)
+            }
             ExprKind::Binary(_) | ExprKind::Atom(_) | ExprKind::Float(_) | ExprKind::Argv => {
                 Ok(None)
             }

@@ -29,7 +29,7 @@ CASES = {
             1 << 63, 1 << 63, 1 << 63, 0, (1 << 63) - 2,
             HUGE, 2 * HUGE, -2 * HUGE, -3 * HUGE,
             -(HUGE // 3), -(HUGE % 3), HUGE // -3, -HUGE // -3, HUGE % -3, -HUGE % 3,
-            "true", "false", "true", "true", "true", "true",
+            "true", "false", "true", "true", "true", "true", "large", "demoted",
         ),
         0,
         True,

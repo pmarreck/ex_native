@@ -145,6 +145,14 @@
         python3 -B ${./tests/m2/numeric.py} ${numericFixtures} ${applicationPaths "m2-numeric" numericApplications}
         touch "$out"
       '';
+      valueFixtures = ./tests/m2/values;
+      valueApplications.maps = applicationFor valueFixtures "maps" "TypedMaps.main/0" null;
+      m2Values = pkgs.runCommand "exnative-m2-values-check" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.python3 ];
+      } ''
+        python3 -B ${./tests/m2/values.py} ${valueFixtures}/maps.ex ${applicationPaths "m2-values" valueApplications}
+        touch "$out"
+      '';
       hostCheck = pkgs.writeShellApplication {
         name = "exnative-host-check";
         runtimeInputs = [ pkgs.python3 pkgs.bubblewrap pkgs.binutils elixir beam.erlang ];
@@ -169,6 +177,6 @@
         host-check = hostCheck;
         release-check = releaseCheck;
       };
-      checks.${system} = { inherit m0 m1 m2Numeric; };
+      checks.${system} = { inherit m0 m1 m2Numeric m2Values; };
     };
 }

@@ -5,6 +5,7 @@ mod emit;
 #[path = "runtime/int_checked.rs"]
 mod int_checked;
 mod numeric;
+mod shapes;
 mod wire;
 
 use analysis::FunctionId;

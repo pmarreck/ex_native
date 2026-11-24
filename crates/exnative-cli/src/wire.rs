@@ -76,6 +76,9 @@ pub enum Node {
     Tuple {
         items: Vec<Expr>,
     },
+    Map {
+        entries: Vec<(Expr, Expr)>,
+    },
     List {
         items: Vec<Expr>,
         tail: Option<Box<Expr>>,

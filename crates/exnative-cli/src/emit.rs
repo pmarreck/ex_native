@@ -1,7 +1,9 @@
 use crate::analysis::{Adapter, ExprKind, FunctionId, Program, Type, TypedExpr, puts_types};
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
+use crate::shapes::{Shape, Shapes};
 use serde::Serialize;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
@@ -35,10 +37,11 @@ const WORKSPACE: &str = "\n[workspace]\n";
 const BIGINT_DEPENDENCY: &str = "\n[dependencies]\nibig = { version = \"=0.3.6\", default-features = false, features = [\"std\"] }\n";
 
 #[derive(Clone, Copy)]
-struct Representation {
+struct Representation<'a> {
     owned_binary: bool,
     bigint: bool,
     integer_runtime: bool,
+    shapes: &'a Shapes,
 }
 
 #[derive(Serialize)]
@@ -75,6 +78,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
                 .reachability
                 .capabilities
                 .contains_key("integer-arithmetic"),
+        shapes: &program.shapes,
     };
     if representation.owned_binary {
         rust.push_str(include_str!("runtime/binary.rs"));
@@ -117,6 +121,9 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         rust.push_str("\n}\nuse int_checked::{BinaryOp, CheckedError, Unary};\n");
         if bigint {
             rust.push_str(include_str!("runtime/int_big.rs"));
+            if program.shapes.iter().next().is_some() {
+                rust.push_str(include_str!("runtime/integer_key.rs"));
+            }
         } else {
             rust.push_str(include_str!("runtime/int_small.rs"));
         }
@@ -130,6 +137,14 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
             rust.push('\n');
         }
     }
+    if program
+        .functions
+        .values()
+        .any(|function| has_float(&function.body))
+    {
+        rust.push_str("#[derive(Clone, Copy, PartialEq, Eq, Hash)]\nstruct Float(u64);\n\n");
+    }
+    emit_shapes(&mut rust, representation);
     for ty in puts_types(program) {
         if ty == Type::Integer && bigint {
             rust.push_str(
@@ -174,7 +189,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
 
 "#
             }
-            Type::BinaryList | Type::Float => {
+            Type::BinaryList | Type::Float | Type::Shape(_) => {
                 unreachable!("unsupported output type rejected during analysis")
             }
         });
@@ -244,7 +259,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     fs::write(directory.join("reachability.json"), report)
 }
 
-fn type_name(ty: Type, representation: Representation) -> &'static str {
+fn type_name(ty: Type, representation: Representation<'_>) -> Cow<'static, str> {
     match ty {
         Type::Binary if representation.owned_binary => "Binary",
         Type::Binary => "&'static [u8]",
@@ -252,7 +267,88 @@ fn type_name(ty: Type, representation: Representation) -> &'static str {
         Type::Atom => "&'static str",
         Type::Integer if representation.integer_runtime => "Integer",
         Type::Integer => "i64",
-        Type::Float => "f64",
+        Type::Float => "Float",
+        Type::Shape(id) => return format!("Shape{id}").into(),
+    }
+    .into()
+}
+
+fn has_float(expr: &TypedExpr) -> bool {
+    expr.ty == Type::Float || expr.children().any(has_float)
+}
+
+fn emit_shapes(rust: &mut String, representation: Representation<'_>) {
+    for (id, shape) in representation.shapes.iter() {
+        match shape {
+            Shape::Map(fields) => {
+                let (key, value) = fields.map_or_else(
+                    || (Cow::Borrowed("()"), Cow::Borrowed("()")),
+                    |(key, value)| {
+                        (
+                            type_name(key, representation),
+                            type_name(value, representation),
+                        )
+                    },
+                );
+                writeln!(
+                    rust,
+                    "type Shape{id} = std::rc::Rc<std::collections::HashMap<{key}, {value}>>;\n"
+                )
+                .unwrap();
+            }
+            Shape::Union(types) => {
+                writeln!(
+                    rust,
+                    "#[derive(Clone, PartialEq, Eq, Hash)]\nenum Shape{id} {{"
+                )
+                .unwrap();
+                for (index, ty) in types.iter().enumerate() {
+                    writeln!(rust, "    V{index}({}),", type_name(*ty, representation)).unwrap();
+                }
+                rust.push_str("}\n\n");
+            }
+        }
+    }
+}
+
+fn coerce(value: &str, source: Type, destination: Type, shapes: &Shapes) -> String {
+    if source == destination {
+        return value.into();
+    }
+    if let (Type::Shape(id), Some(Shape::Union(members))) = (source, shapes.get(source)) {
+        let mut arms = String::new();
+        for (index, ty) in members.iter().enumerate() {
+            let selected = coerce("member", *ty, destination, shapes);
+            write!(arms, "Shape{id}::V{index}(member) => {selected}, ").unwrap();
+        }
+        return format!("match {value} {{ {arms} }}");
+    }
+    let (Type::Shape(id), Some(Shape::Union(members))) = (destination, shapes.get(destination))
+    else {
+        unreachable!("analysis selected a destination that cannot hold the source type");
+    };
+    let index = members
+        .iter()
+        .position(|ty| *ty == source)
+        .expect("union contains the source type");
+    format!("Shape{id}::V{index}({value})")
+}
+
+fn map_fields(ty: Type, shapes: &Shapes) -> Option<(Type, Type)> {
+    match shapes.get(ty) {
+        Some(Shape::Map(fields)) => *fields,
+        _ => unreachable!("analysis requires a map"),
+    }
+}
+
+fn puts_function(ty: Type) -> &'static str {
+    match ty {
+        Type::Binary => "puts_binary",
+        Type::Atom => "puts_atom",
+        Type::Integer => "puts_integer",
+        Type::BinaryList | Type::Float | Type::Shape(_) => {
+            unreachable!("unsupported output type rejected during analysis")
+        }
     }
 }
 
@@ -261,32 +357,63 @@ fn has_mixed_numeric_comparison(program: &Program) -> bool {
     for function in program.functions.values() {
         function.body.walk(&mut |expr| {
             if let ExprKind::Compare(operation, left, right) = &expr.kind {
+                let left = program.shapes.alternatives(&left.ty);
+                let right = program.shapes.alternatives(&right.ty);
                 found |= !operation.exact()
-                    && matches!(
-                        (left.ty, right.ty),
-                        (Type::Integer, Type::Float) | (Type::Float, Type::Integer)
-                    );
+                    && ((left.contains(&Type::Integer) && right.contains(&Type::Float))
+                        || (left.contains(&Type::Float) && right.contains(&Type::Integer)));
             }
         });
     }
     found
 }
 
+fn scalar_test(
+    operation: Comparison,
+    left: Type,
+    right: Type,
+    representation: Representation<'_>,
+) -> String {
+    let shapes = representation.shapes;
+    if let (Type::Shape(id), Some(Shape::Union(members))) = (left, shapes.get(left)) {
+        let mut result = String::from("match _left { ");
+        for (index, ty) in members.iter().enumerate() {
+            let test = scalar_test(operation, *ty, right, representation);
+            write!(result, "Shape{id}::V{index}(_left) => {test}, ").unwrap();
+        }
+        result.push('}');
+        return result;
+    }
+    if let (Type::Shape(id), Some(Shape::Union(members))) = (right, shapes.get(right)) {
+        let mut result = String::from("match _right { ");
+        for (index, ty) in members.iter().enumerate() {
+            let test = scalar_test(operation, left, *ty, representation);
+            write!(result, "Shape{id}::V{index}(_right) => {test}, ").unwrap();
+        }
+        result.push('}');
+        return result;
+    }
+    let ordering = scalar_order(operation, left, right, representation);
+    format!("({ordering}).{}()", operation.ordering_test())
+}
+
 fn scalar_order(
     operation: Comparison,
     left: Type,
     right: Type,
-    representation: Representation,
+    representation: Representation<'_>,
 ) -> &'static str {
-    use Type::{Atom, Binary, BinaryList, Float, Integer};
+    use Type::{Atom, Binary, BinaryList, Float, Integer, Shape};
 
     // Both operands have already been evaluated in source order.
     if operation.exact() && left != right {
         return "std::cmp::Ordering::Less";
     }
     match (left, right) {
-        (Float, Float) if operation.exact() => "_left.to_bits().cmp(&_right.to_bits())",
-        (Float, Float) => "_left.partial_cmp(&_right).expect(\"finite floats\")",
+        (Float, Float) if operation.exact() => "_left.0.cmp(&_right.0)",
+        (Float, Float) => {
+            "f64::from_bits(_left.0).partial_cmp(&f64::from_bits(_right.0)).expect(\"finite floats\")"
+        }
         (Integer, Integer) if representation.bigint => {
             "match (&_left, &_right) { (Integer::Small(left), Integer::Small(right)) => left.cmp(right), _ => _left.as_big().cmp(&_right.as_big()) }"
         }
@@ -295,11 +422,15 @@ fn scalar_order(
             "_left.as_bytes().cmp(_right.as_bytes())"
         }
         (Binary, Binary) => "_left.cmp(_right)",
-        (Integer, Float) if representation.bigint => "compare_big_float(&_left, _right)",
-        (Integer, Float) => "compare_small_float(_left, _right)",
-        (Float, Integer) if representation.bigint => "compare_big_float(&_right, _left).reverse()",
-        (Float, Integer) => "compare_small_float(_right, _left).reverse()",
-        (BinaryList, _) | (_, BinaryList) => {
+        (Integer, Float) if representation.bigint => {
+            "compare_big_float(&_left, f64::from_bits(_right.0))"
+        }
+        (Integer, Float) => "compare_small_float(_left, f64::from_bits(_right.0))",
+        (Float, Integer) if representation.bigint => {
+            "compare_big_float(&_right, f64::from_bits(_left.0)).reverse()"
+        }
+        (Float, Integer) => "compare_small_float(_right, f64::from_bits(_left.0)).reverse()",
+        (BinaryList | Shape(_), _) | (_, BinaryList | Shape(_)) => {
             unreachable!("nonscalar comparison rejected during analysis")
         }
         _ if left.comparison_rank() < right.comparison_rank() => "std::cmp::Ordering::Less",
@@ -313,7 +444,7 @@ fn expression<'a>(
     rust: &mut String,
     line: usize,
     mappings: &mut Vec<Mapping<'a>>,
-    representation: Representation,
+    representation: Representation<'_>,
 ) {
     mappings.push(Mapping {
         generated_line: line,
@@ -334,7 +465,7 @@ fn expression<'a>(
             assert!(representation.bigint, "large integer requires bigint");
             write!(rust, "Integer::from_decimal({decimal:?})?").unwrap();
         }
-        ExprKind::Float(bits) => write!(rust, "f64::from_bits({bits}u64)").unwrap(),
+        ExprKind::Float(bits) => write!(rust, "Float({bits}u64)").unwrap(),
         ExprKind::IntegerUnary(operation, value) => {
             write!(rust, "integer_unary(Unary::{operation:?}, ").unwrap();
             expression(value, indices, rust, line, mappings, representation);
@@ -362,18 +493,102 @@ fn expression<'a>(
             )
             .unwrap();
             expression(right, indices, rust, line, mappings, representation);
-            let ordering = scalar_order(*operation, left.ty, right.ty, representation);
-            let test = operation.ordering_test();
+            let test = scalar_test(*operation, left.ty, right.ty, representation);
+            write!(rust, "; if {test} {{ \"true\" }} else {{ \"false\" }} }}").unwrap();
+        }
+        ExprKind::Map(entries) => {
+            let name = type_name(expr.ty, representation);
             write!(
                 rust,
-                "; if ({ordering}).{test}() {{ \"true\" }} else {{ \"false\" }} }}"
+                "{{ let mut _entries = std::collections::HashMap::with_capacity({}); ",
+                entries.len()
             )
             .unwrap();
+            if let Some((key_type, value_type)) = map_fields(expr.ty, representation.shapes) {
+                for (key, value) in entries {
+                    write!(rust, "let _key: {} = ", type_name(key.ty, representation)).unwrap();
+                    expression(key, indices, rust, line, mappings, representation);
+                    write!(
+                        rust,
+                        "; let _value: {} = ",
+                        type_name(value.ty, representation)
+                    )
+                    .unwrap();
+                    expression(value, indices, rust, line, mappings, representation);
+                    let key = coerce("_key", key.ty, key_type, representation.shapes);
+                    let value = coerce("_value", value.ty, value_type, representation.shapes);
+                    write!(rust, "; _entries.insert({key}, {value}); ").unwrap();
+                }
+            }
+            write!(
+                rust,
+                "let _map: {name} = std::rc::Rc::new(_entries); _map }}"
+            )
+            .unwrap();
+        }
+        ExprKind::MapGet { map, key, default } => {
+            let shapes = representation.shapes;
+            rust.push_str("{ let _map = ");
+            expression(map, indices, rust, line, mappings, representation);
+            write!(rust, "; let _key: {} = ", type_name(key.ty, representation)).unwrap();
+            expression(key, indices, rust, line, mappings, representation);
+            let fallback_type = default.as_ref().map_or(Type::Atom, |value| value.ty);
+            write!(
+                rust,
+                "; let _fallback: {} = ",
+                type_name(fallback_type, representation)
+            )
+            .unwrap();
+            if let Some(value) = default {
+                expression(value, indices, rust, line, mappings, representation);
+            } else {
+                rust.push_str("\"nil\"");
+            }
+            let fallback = coerce("_fallback", fallback_type, expr.ty, shapes);
+            match map_fields(map.ty, shapes) {
+                Some((domain, value)) if shapes.alternatives(&domain).contains(&key.ty) => {
+                    let search = coerce("_key", key.ty, domain, shapes);
+                    let found = coerce("(*value).clone()", value, expr.ty, shapes);
+                    write!(rust, "; match _map.get(&({search})) {{ Some(value) => {found}, None => {fallback} }} }}").unwrap();
+                }
+                _ => write!(rust, "; {fallback} }}").unwrap(),
+            }
+        }
+        ExprKind::MapHasKey { map, key } => {
+            let shapes = representation.shapes;
+            rust.push_str("{ let _map = ");
+            expression(map, indices, rust, line, mappings, representation);
+            write!(rust, "; let _key: {} = ", type_name(key.ty, representation)).unwrap();
+            expression(key, indices, rust, line, mappings, representation);
+            match map_fields(map.ty, shapes) {
+                Some((domain, _)) if shapes.alternatives(&domain).contains(&key.ty) => {
+                    let search = coerce("_key", key.ty, domain, shapes);
+                    write!(
+                        rust,
+                        "; if _map.contains_key(&({search})) {{ \"true\" }} else {{ \"false\" }} }}"
+                    )
+                    .unwrap();
+                }
+                _ => rust.push_str("; \"false\" }"),
+            }
+        }
+        ExprKind::MapSize(map) => {
+            if representation.bigint {
+                rust.push_str("Integer::Small((");
+            } else {
+                rust.push('(');
+            }
+            expression(map, indices, rust, line, mappings, representation);
+            rust.push_str(").len() as i64");
+            if representation.bigint {
+                rust.push(')');
+            }
         }
         ExprKind::Variable(binding) => {
             write!(rust, "v{binding}").unwrap();
             if (representation.owned_binary && matches!(expr.ty, Type::Binary | Type::BinaryList))
                 || (representation.bigint && expr.ty == Type::Integer)
+                || matches!(expr.ty, Type::Shape(_))
             {
                 rust.push_str(".clone()");
             }
@@ -401,19 +616,34 @@ fn expression<'a>(
             rust.push_str(")?");
         }
         ExprKind::Puts(value) => {
-            rust.push_str(match value.ty {
-                Type::Binary => "puts_binary(",
-                Type::Atom => "puts_atom(",
-                Type::Integer => "puts_integer(",
-                Type::BinaryList | Type::Float => {
-                    unreachable!("unsupported output type rejected during analysis")
+            if let (Type::Shape(id), Some(Shape::Union(members))) =
+                (value.ty, representation.shapes.get(value.ty))
+            {
+                rust.push_str("(match ");
+                expression(value, indices, rust, line, mappings, representation);
+                rust.push_str(" { ");
+                for (index, ty) in members.iter().enumerate() {
+                    let function = puts_function(*ty);
+                    let suffix = if representation.owned_binary && *ty == Type::Binary {
+                        ".as_bytes()"
+                    } else {
+                        ""
+                    };
+                    write!(
+                        rust,
+                        "Shape{id}::V{index}(member) => {function}(member{suffix}), "
+                    )
+                    .unwrap();
                 }
-            });
-            expression(value, indices, rust, line, mappings, representation);
-            if representation.owned_binary && value.ty == Type::Binary {
-                rust.push_str(".as_bytes()");
+                rust.push_str("})?");
+            } else {
+                write!(rust, "{}(", puts_function(value.ty)).unwrap();
+                expression(value, indices, rust, line, mappings, representation);
+                if representation.owned_binary && value.ty == Type::Binary {
+                    rust.push_str(".as_bytes()");
+                }
+                rust.push_str(")?");
             }
-            rust.push_str(")?");
         }
         ExprKind::Argv => rust.push_str("system_argv()"),
         ExprKind::Join { items, separator } => {

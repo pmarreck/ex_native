@@ -2,6 +2,7 @@ use crate::compare::Comparison;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::int_checked::{BinaryOp, Unary};
 use crate::numeric;
+use crate::shapes::{Shape, Shapes};
 use crate::wire::{Expr, Function, Node};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,6 +38,7 @@ pub enum Type {
     Atom,
     Integer,
     Float,
+    Shape(usize),
 }
 
 impl Type {
@@ -45,7 +47,7 @@ impl Type {
             Self::Integer | Self::Float => Some(0),
             Self::Atom => Some(1),
             Self::Binary => Some(2),
-            Self::BinaryList => None,
+            Self::BinaryList | Self::Shape(_) => None,
         }
     }
 }
@@ -58,6 +60,10 @@ pub enum Adapter {
     IntegerUnary(Unary),
     IntegerBinary(BinaryOp),
     Compare(Comparison),
+    MapGet,
+    MapGetDefault,
+    MapHasKey,
+    MapSize,
 }
 
 impl Adapter {
@@ -76,6 +82,10 @@ impl Adapter {
             ("erlang" | "Kernel", "rem", 2) => Some(Self::IntegerBinary(BinaryOp::Remainder)),
             ("Integer", "floor_div", 2) => Some(Self::IntegerBinary(BinaryOp::FloorDivide)),
             ("Integer", "mod", 2) => Some(Self::IntegerBinary(BinaryOp::Modulo)),
+            ("Map", "get", 2) => Some(Self::MapGet),
+            ("Map", "get", 3) => Some(Self::MapGetDefault),
+            ("Map", "has_key?", 2) => Some(Self::MapHasKey),
+            ("erlang" | "Kernel", "map_size", 1) => Some(Self::MapSize),
             ("erlang" | "Kernel", name, 2) => Comparison::from_call(name).map(Self::Compare),
             _ => None,
         }
@@ -97,6 +107,10 @@ impl Adapter {
             Self::IntegerBinary(BinaryOp::FloorDivide) => "Integer.floor_div/2",
             Self::IntegerBinary(BinaryOp::Modulo) => "Integer.mod/2",
             Self::Compare(operation) => operation.name(),
+            Self::MapGet => "Map.get/2",
+            Self::MapGetDefault => "Map.get/3",
+            Self::MapHasKey => "Map.has_key?/2",
+            Self::MapSize => "Kernel.map_size/1",
         }
     }
 
@@ -107,6 +121,7 @@ impl Adapter {
             Self::Join => "binary-assembly",
             Self::IntegerUnary(_) | Self::IntegerBinary(_) => "integer-arithmetic",
             Self::Compare(_) => "comparison",
+            Self::MapGet | Self::MapGetDefault | Self::MapHasKey | Self::MapSize => "typed-map",
         }
     }
 }
@@ -115,6 +130,7 @@ pub struct Program {
     pub entry: FunctionId,
     pub functions: BTreeMap<FunctionId, LoweredFunction>,
     pub reachability: Reachability,
+    pub shapes: Shapes,
 }
 
 impl Program {
@@ -150,26 +166,43 @@ pub struct TypedExpr {
 impl TypedExpr {
     pub fn children(&self) -> impl Iterator<Item = &Self> {
         use std::slice::from_ref;
-        let (left, right): (&[Self], &[Self]) = match &self.kind {
-            ExprKind::Call(_, items) | ExprKind::Block(items) => (items, &[]),
-            ExprKind::Puts(value) | ExprKind::IntegerUnary(_, value) => {
-                (from_ref(value.as_ref()), &[])
+        let (left, right, default): (&[Self], &[Self], Option<&Self>) = match &self.kind {
+            ExprKind::Call(_, items) | ExprKind::Block(items) => (items, &[], None),
+            ExprKind::Puts(value) | ExprKind::IntegerUnary(_, value) | ExprKind::MapSize(value) => {
+                (from_ref(value.as_ref()), &[], None)
             }
             ExprKind::IntegerBinary(_, left, right)
             | ExprKind::Compare(_, left, right)
+            | ExprKind::MapHasKey {
+                map: left,
+                key: right,
+            }
             | ExprKind::Join {
                 items: left,
                 separator: right,
-            } => (from_ref(left.as_ref()), from_ref(right.as_ref())),
+            } => (from_ref(left.as_ref()), from_ref(right.as_ref()), None),
+            ExprKind::MapGet { map, key, default } => (
+                from_ref(map.as_ref()),
+                from_ref(key.as_ref()),
+                default.as_deref(),
+            ),
             ExprKind::Binary(_)
             | ExprKind::Atom(_)
             | ExprKind::Integer(_)
             | ExprKind::LargeInteger(_)
             | ExprKind::Float(_)
             | ExprKind::Variable(_)
-            | ExprKind::Argv => (&[], &[]),
+            | ExprKind::Argv
+            | ExprKind::Map(_) => (&[], &[], None),
         };
-        left.iter().chain(right)
+        let entries = match &self.kind {
+            ExprKind::Map(entries) => entries.as_slice(),
+            _ => &[],
+        };
+        left.iter()
+            .chain(right)
+            .chain(default)
+            .chain(entries.iter().flat_map(|(key, value)| [key, value]))
     }
 
     pub fn walk(&self, visit: &mut impl FnMut(&Self)) {
@@ -189,6 +222,17 @@ pub enum ExprKind {
     IntegerUnary(Unary, Box<TypedExpr>),
     IntegerBinary(BinaryOp, Box<TypedExpr>, Box<TypedExpr>),
     Compare(Comparison, Box<TypedExpr>, Box<TypedExpr>),
+    Map(Vec<(TypedExpr, TypedExpr)>),
+    MapGet {
+        map: Box<TypedExpr>,
+        key: Box<TypedExpr>,
+        default: Option<Box<TypedExpr>>,
+    },
+    MapHasKey {
+        map: Box<TypedExpr>,
+        key: Box<TypedExpr>,
+    },
+    MapSize(Box<TypedExpr>),
     Variable(u32),
     Block(Vec<TypedExpr>),
     Call(FunctionId, Vec<TypedExpr>),
@@ -216,6 +260,7 @@ pub fn analyze(definitions: &[Function], entry: FunctionId) -> Result<Program, D
         definitions: &functions,
         lowered: BTreeMap::new(),
         stack: Vec::new(),
+        shapes: Shapes::default(),
         reachability: Reachability {
             adapter_registry: 1,
             entry: entry.to_string(),
@@ -242,6 +287,7 @@ pub fn analyze(definitions: &[Function], entry: FunctionId) -> Result<Program, D
         entry,
         functions: analyzer.lowered,
         reachability: analyzer.reachability,
+        shapes: analyzer.shapes,
     };
     if let Some(path) = numeric::bigint_reason(&program) {
         program
@@ -258,6 +304,7 @@ struct Analyzer<'a> {
     lowered: BTreeMap<FunctionId, LoweredFunction>,
     stack: Vec<FunctionId>,
     reachability: Reachability,
+    shapes: Shapes,
 }
 
 impl Analyzer<'_> {
@@ -412,6 +459,29 @@ impl Analyzer<'_> {
             Node::Tuple { items } => {
                 return Err(unsupported(&format!("tuple of arity {}", items.len())));
             }
+            Node::Map { entries } => {
+                let mut typed = Vec::with_capacity(entries.len());
+                for (key, value) in entries {
+                    let key = self.expression(key, caller, params)?;
+                    let value = self.expression(value, caller, params)?;
+                    self.require_scalar_domain(key.ty, "map keys", &key.span)?;
+                    self.require_scalar_domain(value.ty, "map values", &value.span)?;
+                    typed.push((key, value));
+                }
+                let fields = if typed.is_empty() {
+                    None
+                } else {
+                    let keys = self.shapes.union(typed.iter().map(|(key, _)| key.ty));
+                    let values = self.shapes.union(typed.iter().map(|(_, value)| value.ty));
+                    Some((keys, values))
+                };
+                let path = self.path("map literal");
+                self.reachability
+                    .capabilities
+                    .entry("typed-map".into())
+                    .or_insert_with(|| path.into_iter().chain(["typed-map".into()]).collect());
+                (self.shapes.map(fields), ExprKind::Map(typed))
+            }
             Node::Float { bits } => {
                 let bits = u64::from_str_radix(bits, 16).map_err(|_| {
                     self.reject(
@@ -526,7 +596,12 @@ impl Analyzer<'_> {
         let kind = match adapter {
             Adapter::Puts => {
                 let argument = args.next().expect("resolved IO.puts arity");
-                if !matches!(argument.ty, Type::Binary | Type::Atom | Type::Integer) {
+                if !self
+                    .shapes
+                    .alternatives(&argument.ty)
+                    .iter()
+                    .all(|ty| matches!(ty, Type::Binary | Type::Atom | Type::Integer))
+                {
                     return Err(self.reject(
                         "EXN-TYPE",
                         "IO.puts/1 requires a binary, atom, or integer",
@@ -575,20 +650,85 @@ impl Analyzer<'_> {
             Adapter::Compare(operation) => {
                 let left = args.next().expect("resolved comparison arity");
                 let right = args.next().expect("resolved comparison arity");
-                if left.ty.comparison_rank().is_none() || right.ty.comparison_rank().is_none() {
-                    return Err(self.reject(
-                        "EXN-UNSUPPORTED",
-                        "comparison currently requires scalar values",
-                        span,
-                    ));
-                }
+                self.require_scalar_domain(left.ty, "comparison operands", &left.span)?;
+                self.require_scalar_domain(right.ty, "comparison operands", &right.span)?;
                 (
                     Type::Atom,
                     ExprKind::Compare(operation, Box::new(left), Box::new(right)),
                 )
             }
+            Adapter::MapGet | Adapter::MapGetDefault | Adapter::MapHasKey => {
+                let map = args.next().expect("resolved map arity");
+                let key = args.next().expect("resolved map arity");
+                let entries = self.require_map(&map)?;
+                if key.ty.comparison_rank().is_none() {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "map lookup currently requires a scalar key type",
+                        &key.span,
+                    ));
+                }
+                if adapter == Adapter::MapHasKey {
+                    (
+                        Type::Atom,
+                        ExprKind::MapHasKey {
+                            map: Box::new(map),
+                            key: Box::new(key),
+                        },
+                    )
+                } else {
+                    let default = args.next().map(Box::new);
+                    let fallback = default.as_ref().map_or(Type::Atom, |value| value.ty);
+                    self.require_scalar_domain(fallback, "map fallback", span)?;
+                    let result = match entries {
+                        Some((domain, value))
+                            if self.shapes.alternatives(&domain).contains(&key.ty) =>
+                        {
+                            self.shapes.union([value, fallback])
+                        }
+                        _ => fallback,
+                    };
+                    (
+                        result,
+                        ExprKind::MapGet {
+                            map: Box::new(map),
+                            key: Box::new(key),
+                            default,
+                        },
+                    )
+                }
+            }
+            Adapter::MapSize => {
+                let map = args.next().expect("resolved map_size arity");
+                self.require_map(&map)?;
+                (Type::Integer, ExprKind::MapSize(Box::new(map)))
+            }
         };
         Ok(kind)
+    }
+
+    fn require_scalar_domain(&self, ty: Type, role: &str, span: &Span) -> Result<(), Diagnostic> {
+        if self
+            .shapes
+            .alternatives(&ty)
+            .iter()
+            .all(|ty| ty.comparison_rank().is_some())
+        {
+            Ok(())
+        } else {
+            Err(self.reject(
+                "EXN-TYPE",
+                format!("{role} currently require scalar alternatives"),
+                span,
+            ))
+        }
+    }
+
+    fn require_map(&self, value: &TypedExpr) -> Result<Option<(Type, Type)>, Diagnostic> {
+        match self.shapes.get(value.ty) {
+            Some(Shape::Map(entries)) => Ok(*entries),
+            _ => Err(self.reject("EXN-TYPE", "expected a typed map", &value.span)),
+        }
     }
 
     fn require_integer(&self, adapter: Adapter, argument: &TypedExpr) -> Result<(), Diagnostic> {
@@ -640,7 +780,7 @@ pub fn puts_types(program: &Program) -> BTreeSet<Type> {
     for function in program.functions.values() {
         function.body.walk(&mut |expr| {
             if let ExprKind::Puts(value) = &expr.kind {
-                types.insert(value.ty);
+                types.extend(program.shapes.alternatives(&value.ty).iter().copied());
             }
         });
     }

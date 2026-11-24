@@ -102,7 +102,19 @@ defmodule ExNative.Frontend.Exchange do
     %{kind: "tuple", items: children(items, id, file, origin)}
   end
 
-  defp node({:%{}, _, _items}, _id, _file, _origin), do: unsupported("map expression")
+  defp node({:%{}, _, items}, id, file, origin) do
+    if Enum.all?(items, &match?({_, _}, &1)) do
+      entries =
+        Enum.with_index(items, fn {key, value}, index ->
+          [expression(key, "#{id}.#{index}.key", file, origin),
+           expression(value, "#{id}.#{index}.value", file, origin)]
+        end)
+
+      %{kind: "map", entries: entries}
+    else
+      unsupported("map update")
+    end
+  end
 
   defp node({name, _, args}, id, file, origin) when is_atom(name) and is_list(args) do
     if Macro.special_form?(name, length(args)) do

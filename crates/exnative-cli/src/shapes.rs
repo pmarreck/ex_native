@@ -1,0 +1,60 @@
+use crate::analysis::Type;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Shape {
+    Union(Vec<Type>),
+    Map(Option<(Type, Type)>),
+}
+
+#[derive(Default)]
+pub struct Shapes {
+    shapes: Vec<Shape>,
+    ids: BTreeMap<Shape, usize>,
+}
+
+impl Shapes {
+    pub fn get(&self, ty: Type) -> Option<&Shape> {
+        match ty {
+            Type::Shape(id) => Some(&self.shapes[id]),
+            _ => None,
+        }
+    }
+
+    pub fn alternatives<'a>(&'a self, ty: &'a Type) -> &'a [Type] {
+        match self.get(*ty) {
+            Some(Shape::Union(types)) => types,
+            _ => std::slice::from_ref(ty),
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (usize, &Shape)> {
+        self.shapes.iter().enumerate()
+    }
+
+    pub fn union(&mut self, types: impl IntoIterator<Item = Type>) -> Type {
+        let mut members = BTreeSet::new();
+        for ty in types {
+            members.extend(self.alternatives(&ty).iter().copied());
+        }
+        let members: Vec<_> = members.into_iter().collect();
+        match members.as_slice() {
+            [ty] => *ty,
+            [] => unreachable!("union needs at least one member"),
+            _ => self.intern(Shape::Union(members)),
+        }
+    }
+
+    pub fn map(&mut self, fields: Option<(Type, Type)>) -> Type {
+        self.intern(Shape::Map(fields))
+    }
+
+    fn intern(&mut self, shape: Shape) -> Type {
+        let id = *self.ids.entry(shape.clone()).or_insert_with(|| {
+            let id = self.shapes.len();
+            self.shapes.push(shape);
+            id
+        });
+        Type::Shape(id)
+    }
+}
