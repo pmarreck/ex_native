@@ -47,4 +47,25 @@ defmodule Maze do
     [text, count] = System.argv()
     IO.puts(String.duplicate(text, String.to_integer(count)))
   end
+
+  def benchmark do
+    rounds = String.to_integer(List.first(System.argv(), "500"))
+    if rounds > 0, do: render_boards(20), else: 0
+    IO.puts("ready")
+    IO.puts(if rounds > 0, do: render_boards(rounds), else: 0)
+  end
+
+  defp render_boards(count) do
+    Enum.reduce(1..count, 0, fn index, checksum ->
+      width = 20 + rem(index, 3)
+      wall = if rem(index, 2) == 0, do: {1, 2}, else: {2, 3}
+      {x, y} = wall
+      walls = %{{:hor, x, y} => "+   ", {:ver, 2, 1} => "    "}
+      rows = get(width, 20, walls)
+      Enum.reduce(rows, checksum, fn row, total ->
+        <<first, second, _::binary>> = row
+        total + first + second + byte_size(row)
+      end)
+    end)
+  end
 end

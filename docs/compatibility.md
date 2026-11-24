@@ -171,6 +171,15 @@ The `repeat` macro uses `Range.new/2` when its bound comes from argv. The native
 
 The original [maze renderer](../tests/snippets/maze.ex) runs natively with a supplied wall map. It exercises tuple-key lookup inside nested range traversals, proper-list concatenation with `++`, recursive flattening with `List.flatten/1`, and byte repetition with `String.duplicate/2`. Native output matches Elixir for three board sizes. Seeded generation still requires the legacy random-number adapters.
 
+The maze renderer benchmark uses the original `Maze.get/3` to render 500 boards with alternating wall maps, a height of 20, and widths from 20 through 22. The native optimization keeps machine-sized ranges in fixed-width arithmetic even in programs with arbitrary-precision integers and borrows tuple keys for exact map lookups. The range tests exercise the transitions at both signed 64-bit limits.
+
+| CPU affinity | Native startup | Elixir startup | Native render before | Native render after | Elixir render |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 logical CPU | 2.06 ms | 255.85 ms | 141.72 ms | 118.10 ms | 36.58 ms |
+| 12 logical CPUs | 1.60 ms | 244.02 ms | 141.34 ms | 117.70 ms | 36.48 ms |
+
+The startup medians use zero boards and include process launch and exit. The renderer medians start at the ready line after 20 warm-up boards and end at the checksum line. Each series uses nine samples after three discarded runs, with one Elixir scheduler per available logical CPU. The native baseline is `r124-a407fb`. Both native builds use `--release`, and the Elixir modules are precompiled on the pinned runtime.
+
 The `NativeSnippetWorkloads.population_benchmark/0` entry point at `r119-94cd31` sums the original snippet's counts for integers from one through the supplied limit. The native release executable and precompiled Elixir 1.20.5 both printed `7999937` for two million inputs. Hyperfine 1.20.0 measured eleven runs after three warmups on one logical CPU, with one scheduler for Elixir. Build and compilation times are outside these process-runtime measurements.
 
 | Input count | Native median | Elixir median |

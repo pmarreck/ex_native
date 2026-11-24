@@ -27,7 +27,8 @@ def check_maps(source, paths, scratch, env):
             + b"true\n" + bit_key + b"missing\nguard_matched\nguard_missed\n"
             + b"map evaluated\nelixir key\ntrue\nerlang key\nmap evaluated\ntrue\n"
             + b"true\nbits\nreplaced\ntruncated\n"
-            + b"map evaluated\nupdate key\nupdate value\ntrue\nfalse\ntrue\ntrue\naccess default\ntrue\n2\nvisited\ntrue\n"
+            + b"map evaluated\nupdate key\nupdate value\ntrue\nfalse\ntrue\ntrue\naccess default\ntrue\n"
+            + b"map evaluated\nlookup key\nlookup default\ntrue\n2\nvisited\ntrue\n"
         )
         oracle = run("elixir", "-r", source, "-e", "TypedMaps.main()", "--", key, cwd=scratch, env=env)
         assert oracle == expected, (key, oracle)

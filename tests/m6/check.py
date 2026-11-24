@@ -23,7 +23,7 @@ def check(source, paths, root, env):
             assert run(paths["comprehensions"]["executable"], *args, root=root, env=env) == oracle
 
     oracle = run("elixir", "-r", source, "-e", "NativeComprehensions.wide_ranges()", root=root, env=env)
-    assert oracle == b"true\n"
+    assert oracle == b"true\n" * 5
     if paths:
         assert run(paths["wide-ranges"]["executable"], root=root, env=env) == oracle
 

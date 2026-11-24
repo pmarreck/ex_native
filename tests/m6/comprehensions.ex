@@ -25,6 +25,16 @@ defmodule NativeComprehensions do
   def wide_ranges do
     result = for number <- 9_223_372_036_854_775_807..9_223_372_036_854_775_809, do: number
     IO.puts(result === [9_223_372_036_854_775_807, 9_223_372_036_854_775_808, 9_223_372_036_854_775_809])
+
+    minimum = -9_223_372_036_854_775_808
+    maximum = 9_223_372_036_854_775_807
+    IO.puts((for number <- (maximum - 1)..maximum, do: number) === [maximum - 1, maximum])
+    descending = %Range{first: minimum + 1, last: minimum, step: -1}
+    underflow = %Range{first: maximum, last: minimum, step: minimum}
+    wide_step = %Range{first: 0, last: 3, step: maximum + 1}
+    IO.puts((for number <- descending, do: number) === [minimum + 1, minimum])
+    IO.puts((for number <- underflow, do: number) === [maximum, -1])
+    IO.puts((for number <- wide_step, do: number) === [0])
   end
 
   def maps do

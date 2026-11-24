@@ -22,6 +22,7 @@ defmodule TypedMaps do
     IO.puts(visited[{:vis, column, 1}])
     IO.puts(visited[{:vis, column, 0}] === nil)
     IO.puts(Access.get(visited, {:vis, column, 1}, traced("access default", :fallback)))
+    IO.puts(Map.get(observed_map(visited), {:vis, traced("lookup key", column), 1}, traced("lookup default", false)))
     IO.puts(map_size(visited))
 
     changed = %{visited | key => "visited"}

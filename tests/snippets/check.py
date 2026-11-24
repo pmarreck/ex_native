@@ -129,6 +129,21 @@ def check_maze(source, paths, root, env):
         assert "Maze.get/3" in report["functions"], report["functions"]
         assert {"enum-each", "enum-map", "binary-assembly", "binary-copy"} <= report["capabilities"].keys()
 
+    for rounds in (0, 1, 5):
+        checksum = sum(
+            41 * (4 * (20 + index % 3) + 1)
+            + 21 * (ord("+") + ord("-"))
+            + 20 * (ord("|") + ord(" "))
+            - (ord("-") - ord(" ") if index % 2 == 0 else 0)
+            for index in range(1, rounds + 1)
+        )
+        arguments = [str(rounds)]
+        oracle = run(["elixir", "-r", source, "-e", "Maze.benchmark()", "--", *arguments], root, env)
+        assert oracle.stdout == lines(["ready", checksum]), (rounds, oracle.stdout)
+        if paths:
+            native = run([paths["maze-render-benchmark"]["executable"], *arguments], root, env)
+            assert native.stdout == oracle.stdout and native.stderr == b"", native
+
 
 if __name__ == "__main__":
     source = Path(sys.argv[1]).resolve()

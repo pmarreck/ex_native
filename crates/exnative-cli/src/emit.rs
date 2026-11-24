@@ -445,6 +445,10 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     if program.reachability.capabilities.contains_key("for-range") {
         rust.push_str(include_str!("runtime/for_range.rs"));
         rust.push('\n');
+        if bigint {
+            rust.push_str(include_str!("runtime/for_range_big.rs"));
+            rust.push('\n');
+        }
     }
     emit_shapes(&mut rust, representation);
     rust.push_str(&equality.source);
@@ -1164,6 +1168,22 @@ fn format_integer(value: {integer}, base: {integer}) -> Result<Binary, RuntimeEr
     }
 }
 
+fn tuple_values<'a>(
+    items: &'a [TypedExpr],
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    rust.push('(');
+    for item in items {
+        expression(item, indices, rust, line, mappings, representation);
+        rust.push_str(", ");
+    }
+    rust.push(')');
+}
+
 fn expression<'a>(
     expr: &'a TypedExpr,
     indices: &BTreeMap<&FunctionId, usize>,
@@ -1672,7 +1692,7 @@ fn expression<'a>(
                 ForDomain::Arguments => rust.push_str("_source.as_slice().iter().cloned()"),
                 ForDomain::Map => rust.push_str("_source.iter().map(|(key, value)| std::rc::Rc::new((key.clone(), value.clone())))"),
                 ForDomain::Range { first, last, step } if representation.bigint => {
-                    write!(rust, "for_range(_source.{first}.as_big().into_owned(), _source.{last}.as_big().into_owned(), _source.{step}.as_big().into_owned(), IBig::from(0), |current, step| Some(current + step)).map(Integer::normalize)").unwrap();
+                    write!(rust, "integer_range(&_source.{first}, &_source.{last}, &_source.{step})").unwrap();
                 }
                 ForDomain::Range { first, last, step } => {
                     write!(rust, "for_range(_source.{first}, _source.{last}, _source.{step}, 0i64, |current, step| current.checked_add(*step))").unwrap();
@@ -1813,10 +1833,24 @@ fn expression<'a>(
         }
         ExprKind::MapGet { map, key, default } => {
             let shapes = representation.shapes;
+            let fields = map_fields(map.ty, shapes);
             rust.push_str("{ let _map = ");
             expression(map, indices, rust, line, mappings, representation);
-            write!(rust, "; let _key: {} = ", type_name(key.ty, representation)).unwrap();
-            expression(key, indices, rust, line, mappings, representation);
+            if let ExprKind::Tuple(items) = &key.kind
+                && fields.is_some_and(|(domain, _)| domain == key.ty)
+            {
+                // Rc<T> can be looked up with a borrowed T.
+                mappings.push(Mapping {
+                    generated_line: line,
+                    node: &key.id,
+                    source: &key.span,
+                });
+                rust.push_str("; let _key = ");
+                tuple_values(items, indices, rust, line, mappings, representation);
+            } else {
+                write!(rust, "; let _key: {} = ", type_name(key.ty, representation)).unwrap();
+                expression(key, indices, rust, line, mappings, representation);
+            }
             let fallback_type = default.as_ref().map_or(Type::Atom, |value| value.ty);
             write!(
                 rust,
@@ -1830,7 +1864,7 @@ fn expression<'a>(
                 rust.push_str("\"nil\"");
             }
             let fallback = coerce("_fallback", fallback_type, expr.ty, shapes);
-            match map_fields(map.ty, shapes) {
+            match fields {
                 Some((domain, value)) if shapes.overlaps(domain, key.ty) => {
                     let search = map_lookup("_map", "&_key", key.ty, domain, representation);
                     let found = coerce("(*value).clone()", value, expr.ty, shapes);
@@ -1932,12 +1966,9 @@ fn expression<'a>(
             }
         }
         ExprKind::Tuple(items) => {
-            rust.push_str("std::rc::Rc::new((");
-            for item in items {
-                expression(item, indices, rust, line, mappings, representation);
-                rust.push_str(", ");
-            }
-            rust.push_str("))");
+            rust.push_str("std::rc::Rc::new(");
+            tuple_values(items, indices, rust, line, mappings, representation);
+            rust.push(')');
         }
         ExprKind::Struct(values) => {
             let Some(Shape::Struct { fields, .. }) = representation.shapes.get(expr.ty) else {
