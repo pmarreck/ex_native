@@ -1,7 +1,9 @@
 use super::{
     Analyzer, CaseClause, ExprKind, FunctionId, MatchFailure, PatternPlan, Subject, Type, TypedExpr,
 };
-use crate::analysis::{CollectorValue, CustomCollector, ForCollection, ForDomain};
+use crate::analysis::{
+    Adapter, CollectorValue, CustomCollector, ForCollection, ForDomain, Iteration,
+};
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
 use crate::wire::{
@@ -22,17 +24,20 @@ enum ForTerminal<'a> {
 }
 
 impl Analyzer<'_> {
-    pub(in crate::analysis) fn map_elements(
+    pub(in crate::analysis) fn iterate(
         &mut self,
         args: [TypedExpr; 2],
-        enumerable: bool,
+        operation: Iteration,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        let (source_index, callee_index) = if enumerable { (0, 1) } else { (1, 0) };
+        let list_map = operation == Iteration::ListMap;
+        let each = operation == Iteration::EnumEach;
+        let (source_index, callee_index) = if list_map { (1, 0) } else { (0, 1) };
         let source = &args[source_index];
         let callee = &args[callee_index];
+        let function = Adapter::Iterate(operation).name();
         let local = |label: &str, ty, kind| TypedExpr {
-            id: format!("{}.map.{label}", source.id),
+            id: format!("{}.iteration.{label}", source.id),
             span: span.clone(),
             ty,
             kind,
@@ -48,7 +53,7 @@ impl Analyzer<'_> {
             )
         };
         let source_reference = reference(source_index, "source", source.ty);
-        if !enumerable && self.shapes.list_element(source.ty).is_none() {
+        if list_map && self.shapes.list_element(source.ty).is_none() {
             return Err(self.reject(
                 "EXN-TYPE",
                 "lists.map/2 requires a proper list",
@@ -56,57 +61,68 @@ impl Analyzer<'_> {
             ));
         }
         let (projected, domain, element) = self.iteration_source(source, source_reference)?;
+        let ok = || local("ok", Type::Atom, ExprKind::Atom("ok".into()));
         let body = if let Some(element) = element {
             let receiver = reference(callee_index, "function", callee.ty);
             let item = local("item", element, ExprKind::ForItem { bit_frame: false });
-            let call_id = format!("{}.map", source.id);
+            let call_id = format!("{}.iteration.call", source.id);
             let (mapped, call) = self.invoke_values(&call_id, span, receiver, vec![item])?;
             let value = local("value", mapped, call);
-            let yield_value = local(
-                "yield",
-                Type::Atom,
-                ExprKind::ForYield {
-                    value: Box::new(value),
-                    unique: false,
-                },
-            );
+            let step = if each {
+                value
+            } else {
+                local(
+                    "yield",
+                    Type::Atom,
+                    ExprKind::ForYield {
+                        value: Box::new(value),
+                        unique: false,
+                    },
+                )
+            };
             let loop_body = local(
                 "loop",
                 Type::Atom,
                 ExprKind::ForLoop {
                     source: Box::new(projected),
-                    body: Box::new(yield_value),
+                    body: Box::new(step),
                     domain,
                 },
             );
+            if each {
+                local("result", Type::Atom, ExprKind::Block(vec![loop_body, ok()]))
+            } else {
+                local(
+                    "result",
+                    self.shapes.list(Some(mapped)),
+                    ExprKind::ForCollect {
+                        body: Box::new(loop_body),
+                        seed: None,
+                        element: Some(mapped),
+                        collection: ForCollection::List,
+                        unique: false,
+                    },
+                )
+            }
+        } else {
+            self.iteration_callback(callee, function, 1)?;
+            let result = if each {
+                ok()
+            } else {
+                local(
+                    "empty",
+                    self.shapes.list(None),
+                    ExprKind::List {
+                        items: Vec::new(),
+                        tail: None,
+                    },
+                )
+            };
             local(
                 "result",
-                self.shapes.list(Some(mapped)),
-                ExprKind::ForCollect {
-                    body: Box::new(loop_body),
-                    seed: None,
-                    element: Some(mapped),
-                    collection: ForCollection::List,
-                    unique: false,
-                },
+                result.ty,
+                ExprKind::Block(vec![projected, result]),
             )
-        } else {
-            let function = if enumerable {
-                "Enum.map/2"
-            } else {
-                "lists.map/2"
-            };
-            self.iteration_callback(callee, function, 1)?;
-            let ty = self.shapes.list(None);
-            let empty = local(
-                "empty",
-                ty,
-                ExprKind::List {
-                    items: Vec::new(),
-                    tail: None,
-                },
-            );
-            local("result", ty, ExprKind::Block(vec![projected, empty]))
         };
         let clause = CaseClause {
             checks: Vec::new(),

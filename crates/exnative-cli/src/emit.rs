@@ -91,8 +91,8 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .contains_key(Adapter::Argv.name());
     let join = program
         .reachability
-        .adapters
-        .contains_key(Adapter::Join.name());
+        .capabilities
+        .contains_key("binary-assembly");
     let bigint = program.uses_bigint();
     let graphemes = program.uses_graphemes();
     let split_words = program

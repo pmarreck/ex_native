@@ -149,6 +149,8 @@ A reachable struct `Enumerable.reduce/3` implementation can tail-delegate to `En
 
 `Enum.map/2` uses the same native traversal for typed proper lists, argv, integer ranges, plain maps, and supported custom enumerables. The source expression runs before the callback expression, and traversal invokes the callback once per item. Tests cover a closure with effects, empty input, a captured function, and the effects of a custom `Enumerable` implementation.
 
+`Enum.each/2` runs the callback once per item, discards its values without constructing a result list, and returns `:ok`. Differential tests cover callback creation on empty input, a descending range, and argument order. `Enum.join/1` joins typed binary lists with the default empty separator, including lists produced by `Enum.map/2`.
+
 `Enum.reduce/3` supports the same sources with a known two-argument callback. The source, seed, and callback expressions run in that order before traversal. Tests exercise a callback that matches partial-byte bitstrings and moves its accumulator among atom, tuple, and bitstring layouts, including empty input and a custom enumerable.
 
 ## Comprehension generators and reductions

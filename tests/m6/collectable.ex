@@ -244,6 +244,16 @@ defmodule NativeCustomCollection do
     ["a", "b"]
   end
 
+  def each do
+    IO.puts(Enum.each(mapping_source(), mapping_callback()))
+    IO.puts(Enum.each([], mapping_callback()))
+    IO.puts(Enum.each(3..1//-1, &IO.puts/1))
+    IO.puts(Enum.each(System.argv(), &IO.puts/1))
+    chunks = Enum.map(1..3, fn _ -> "+---" end)
+    IO.puts(Enum.join(chunks) <> "+")
+    IO.puts(Enum.join([]) === "")
+  end
+
   defp mapping_callback do
     IO.puts("mapper")
     fn word ->

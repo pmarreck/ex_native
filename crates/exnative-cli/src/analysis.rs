@@ -70,14 +70,21 @@ impl Type {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Iteration {
+    ListMap,
+    EnumMap,
+    EnumEach,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Adapter {
     Puts,
     Argv,
-    Join,
+    Join { separator: bool },
     RangeNew,
     SplitWords,
     TrimWhitespace(TrimOp),
-    MapElements { enumerable: bool },
+    Iterate(Iteration),
     EnumReduce,
     ListAccess(ListAccess),
     StringToCharlist,
@@ -165,7 +172,8 @@ impl Adapter {
         match (id.module.as_str(), id.name.as_str(), id.arity) {
             ("IO", "puts", 1) => Some(Self::Puts),
             ("System", "argv", 0) => Some(Self::Argv),
-            ("Enum", "join", 2) => Some(Self::Join),
+            ("Enum", "join", 1) => Some(Self::Join { separator: false }),
+            ("Enum", "join", 2) => Some(Self::Join { separator: true }),
             ("Range", "new", 2) => Some(Self::RangeNew),
             ("String", "to_charlist", 1) => Some(Self::StringToCharlist),
             ("String", "length", 1) => Some(Self::Grapheme(GraphemeOp::Length)),
@@ -190,9 +198,9 @@ impl Adapter {
             ("String", "trim", 1) => Some(Self::TrimWhitespace(TrimOp::Both)),
             ("String", "trim_leading", 1) => Some(Self::TrimWhitespace(TrimOp::Leading)),
             ("String", "trim_trailing", 1) => Some(Self::TrimWhitespace(TrimOp::Trailing)),
-            (module @ ("lists" | "Enum"), "map", 2) => Some(Self::MapElements {
-                enumerable: module == "Enum",
-            }),
+            ("lists", "map", 2) => Some(Self::Iterate(Iteration::ListMap)),
+            ("Enum", "map", 2) => Some(Self::Iterate(Iteration::EnumMap)),
+            ("Enum", "each", 2) => Some(Self::Iterate(Iteration::EnumEach)),
             ("Enum", "reduce", 3) => Some(Self::EnumReduce),
             ("erlang" | "Kernel", "hd", 1) => Some(Self::ListAccess(ListAccess::Head)),
             ("erlang" | "Kernel", "tl", 1) => Some(Self::ListAccess(ListAccess::Tail)),
@@ -316,8 +324,9 @@ impl Adapter {
                 TrimOp::Leading => "String.trim_leading/1",
                 TrimOp::Trailing => "String.trim_trailing/1",
             },
-            Self::MapElements { enumerable: false } => "lists.map/2",
-            Self::MapElements { enumerable: true } => "Enum.map/2",
+            Self::Iterate(Iteration::ListMap) => "lists.map/2",
+            Self::Iterate(Iteration::EnumMap) => "Enum.map/2",
+            Self::Iterate(Iteration::EnumEach) => "Enum.each/2",
             Self::EnumReduce => "Enum.reduce/3",
             Self::ListAccess(ListAccess::Head) => "Kernel.hd/1",
             Self::ListAccess(ListAccess::Tail) => "Kernel.tl/1",
@@ -329,7 +338,8 @@ impl Adapter {
             Self::Transfer(TransferKind::Throw) => "Kernel.throw/1",
             Self::Transfer(TransferKind::Exit) => "Kernel.exit/1",
             Self::Argv => "System.argv/0",
-            Self::Join => "Enum.join/2",
+            Self::Join { separator: false } => "Enum.join/1",
+            Self::Join { separator: true } => "Enum.join/2",
             Self::RangeNew => "Range.new/2",
             Self::ParseInteger => "String.to_integer/1",
             Self::ParseIntegerRadix => "String.to_integer/2",
@@ -395,13 +405,14 @@ impl Adapter {
             Self::FloatToString { .. } => "float-formatting",
             Self::SplitWords => "split-words",
             Self::TrimWhitespace(_) => "trim-whitespace",
-            Self::MapElements { enumerable: false } => "map-list",
-            Self::MapElements { enumerable: true } => "enum-map",
+            Self::Iterate(Iteration::ListMap) => "map-list",
+            Self::Iterate(Iteration::EnumMap) => "enum-map",
+            Self::Iterate(Iteration::EnumEach) => "enum-each",
             Self::EnumReduce => "enum-reduce",
             Self::ListAccess(_) => "list-access",
             Self::BinaryContains => "binary-search",
             Self::Argv => "argv",
-            Self::Join => "binary-assembly",
+            Self::Join { .. } => "binary-assembly",
             Self::RangeNew => "range-construction",
             Self::IntegerUnary(_) | Self::IntegerBinary(_) => "integer-arithmetic",
             Self::FloatUnary(_) | Self::FloatBinary(_) => "float-arithmetic",
@@ -2642,10 +2653,10 @@ impl Analyzer<'_> {
                     ExprKind::TrimWhitespace(operation, Box::new(value)),
                 )
             }
-            Adapter::MapElements { enumerable } => {
-                let first = args.next().expect("resolved map arity");
-                let second = args.next().expect("resolved map arity");
-                return self.map_elements([first, second], enumerable, span);
+            Adapter::Iterate(operation) => {
+                let first = args.next().expect("resolved iteration arity");
+                let second = args.next().expect("resolved iteration arity");
+                return self.iterate([first, second], operation, span);
             }
             Adapter::EnumReduce => {
                 let source = args.next().expect("resolved Enum.reduce arity");
@@ -2749,9 +2760,14 @@ impl Analyzer<'_> {
                     },
                 )
             }
-            Adapter::Join => {
+            Adapter::Join { .. } => {
                 let items = args.next().expect("resolved Enum.join arity");
-                let separator = args.next().expect("resolved Enum.join arity");
+                let separator = args.next().unwrap_or_else(|| TypedExpr {
+                    id: format!("{}.separator", items.id),
+                    span: span.clone(),
+                    ty: Type::Binary,
+                    kind: ExprKind::Binary(Vec::new()),
+                });
                 let binary_lists = self.shapes.alternatives(&items.ty).iter().all(|ty| {
                     matches!(
                         self.shapes.list_element(*ty),
@@ -2761,7 +2777,10 @@ impl Analyzer<'_> {
                 if !binary_lists || separator.ty != Type::Binary {
                     return Err(self.reject(
                         "EXN-TYPE",
-                        "Enum.join/2 requires a binary list and a binary separator",
+                        format!(
+                            "{} requires a binary list and a binary separator",
+                            adapter.name()
+                        ),
                         span,
                     ));
                 }

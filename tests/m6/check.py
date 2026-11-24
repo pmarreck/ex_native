@@ -244,6 +244,16 @@ def check_enum_reduce(source, paths, root, env):
             assert run(paths["enum-reduce"]["executable"], *args, root=root, env=env) == oracle
 
 
+def check_enum_each(source, paths, root, env):
+    prefix = b"source\nmapper\na\nb\nok\nmapper\nok\n3\n2\n1\nok\n"
+    for args, printed in [((), b""), (("one", "two"), b"one\ntwo\n")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeCustomCollection.each()", "--", *args,
+                     root=root, env=env)
+        assert oracle == prefix + printed + b"ok\n+---+---+---+\ntrue\n", (args, oracle)
+        if paths:
+            assert run(paths["enum-each"]["executable"], *args, root=root, env=env) == oracle
+
+
 def check_graphs(paths):
     if paths:
         for name, app in paths.items():
@@ -270,6 +280,8 @@ def check_graphs(paths):
                 assert {"for-into", "try-rescue", "typed-map", "with"} <= report["capabilities"].keys()
             elif name == "enum-map":
                 assert {"enum-map", "custom-enumerable", "for-map", "for-range"} <= report["capabilities"].keys()
+            elif name == "enum-each":
+                assert {"enum-each", "binary-assembly", "for-range"} <= report["capabilities"].keys()
             elif name == "enum-reduce":
                 assert {"enum-reduce", "enum-reduce-layouts", "custom-enumerable", "bit-segments"} <= report["capabilities"].keys()
             elif name == "into-bits":
@@ -294,6 +306,7 @@ if __name__ == "__main__":
         env = {"PATH": os.environ["PATH"], "HOME": str(root), "LANG": "C.UTF-8", "ERL_FLAGS": "+S 2:2"}
         check_event_index(event_index, paths, root, env)
         check_enum_map(fixtures / "collectable.ex", paths, root, env)
+        check_enum_each(fixtures / "collectable.ex", paths, root, env)
         check_enum_reduce(fixtures / "collectable.ex", paths, root, env)
         check(fixtures / "comprehensions.ex", paths, root, env)
         check_map_generators(fixtures / "comprehensions.ex", paths, root, env)
