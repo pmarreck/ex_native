@@ -226,6 +226,32 @@ defmodule NativeCustomCollection do
     for word <- ["one", "two"], into: %NativeGrowingCollector{}, do: word
   end
 
+  def mapping do
+    words = Enum.map(mapping_source(), mapping_callback())
+    for word <- words, do: IO.puts(word)
+    IO.puts(Enum.map([], mapping_callback()) === [])
+
+    IO.puts(Enum.map(1..3, fn value -> if value === 1, do: "first", else: "later" end) === ["first", "later", "later"])
+    IO.puts(Enum.map(%{valid: :ready}, fn {key, value} -> {value, key} end) === [{:ready, :valid}])
+
+    source = %NativeGuardedSource{mode: "right", left: ["no"], right: ["y"]}
+    IO.puts(Enum.map(source, &byte_size/1) === [1])
+    IO.puts(length(Enum.map(System.argv(), &byte_size/1)))
+  end
+
+  defp mapping_source do
+    IO.puts("source")
+    ["a", "b"]
+  end
+
+  defp mapping_callback do
+    IO.puts("mapper")
+    fn word ->
+      IO.puts(word)
+      <<"prefix:", word::binary>>
+    end
+  end
+
   defp wrapped(items) do
     IO.puts("wrapper")
     %NativeEnumerableBuffer{values: items}

@@ -76,7 +76,7 @@ pub enum Adapter {
     Join,
     SplitWords,
     TrimWhitespace(TrimOp),
-    MapList,
+    MapElements { enumerable: bool },
     ListAccess(ListAccess),
     StringToCharlist,
     Grapheme(GraphemeOp),
@@ -184,7 +184,9 @@ impl Adapter {
             ("String", "trim", 1) => Some(Self::TrimWhitespace(TrimOp::Both)),
             ("String", "trim_leading", 1) => Some(Self::TrimWhitespace(TrimOp::Leading)),
             ("String", "trim_trailing", 1) => Some(Self::TrimWhitespace(TrimOp::Trailing)),
-            ("lists", "map", 2) => Some(Self::MapList),
+            (module @ ("lists" | "Enum"), "map", 2) => Some(Self::MapElements {
+                enumerable: module == "Enum",
+            }),
             ("erlang" | "Kernel", "hd", 1) => Some(Self::ListAccess(ListAccess::Head)),
             ("erlang" | "Kernel", "tl", 1) => Some(Self::ListAccess(ListAccess::Tail)),
             ("String.Chars", "to_string", 1) => Some(Self::StringChars),
@@ -297,7 +299,8 @@ impl Adapter {
                 TrimOp::Leading => "String.trim_leading/1",
                 TrimOp::Trailing => "String.trim_trailing/1",
             },
-            Self::MapList => "lists.map/2",
+            Self::MapElements { enumerable: false } => "lists.map/2",
+            Self::MapElements { enumerable: true } => "Enum.map/2",
             Self::ListAccess(ListAccess::Head) => "Kernel.hd/1",
             Self::ListAccess(ListAccess::Tail) => "Kernel.tl/1",
             Self::Regex(RegexCall::StringFirst) => "String.match?/2",
@@ -366,7 +369,8 @@ impl Adapter {
             Self::StringChars => "string-interpolation",
             Self::SplitWords => "split-words",
             Self::TrimWhitespace(_) => "trim-whitespace",
-            Self::MapList => "map-list",
+            Self::MapElements { enumerable: false } => "map-list",
+            Self::MapElements { enumerable: true } => "enum-map",
             Self::ListAccess(_) => "list-access",
             Self::BinaryContains => "binary-search",
             Self::Argv => "argv",
@@ -2518,10 +2522,10 @@ impl Analyzer<'_> {
                     ExprKind::TrimWhitespace(operation, Box::new(value)),
                 )
             }
-            Adapter::MapList => {
-                let callee = args.next().expect("resolved lists.map arity");
-                let list = args.next().expect("resolved lists.map arity");
-                return self.map_list(callee, list, span);
+            Adapter::MapElements { enumerable } => {
+                let first = args.next().expect("resolved map arity");
+                let second = args.next().expect("resolved map arity");
+                return self.map_elements([first, second], enumerable, span);
             }
             Adapter::ListAccess(operation) => {
                 let value = args.next().expect("resolved list access arity");

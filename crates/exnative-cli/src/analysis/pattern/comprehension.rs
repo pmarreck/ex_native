@@ -22,42 +22,20 @@ enum ForTerminal<'a> {
 }
 
 impl Analyzer<'_> {
-    pub(in crate::analysis) fn map_list(
+    pub(in crate::analysis) fn map_elements(
         &mut self,
-        callee: TypedExpr,
-        list: TypedExpr,
+        args: [TypedExpr; 2],
+        enumerable: bool,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        let element = self.shapes.list_element(list.ty).ok_or_else(|| {
-            self.reject("EXN-TYPE", "lists.map/2 requires a proper list", &list.span)
-        })?;
+        let (source_index, callee_index) = if enumerable { (0, 1) } else { (1, 0) };
+        let source = &args[source_index];
+        let callee = &args[callee_index];
         let local = |label: &str, ty, kind| TypedExpr {
-            id: format!("{}.map.{label}", list.id),
+            id: format!("{}.map.{label}", source.id),
             span: span.clone(),
             ty,
             kind,
-        };
-        let Some(element) = element else {
-            for ty in self.shapes.alternatives(&callee.ty) {
-                let callable = self.callable(*ty, &callee.span)?;
-                if callable.target.arity - callable.captures.len() != 1 {
-                    return Err(self.reject(
-                        "EXN-CALL",
-                        "lists.map/2 requires a function of arity one",
-                        &callee.span,
-                    ));
-                }
-            }
-            let ty = list.ty;
-            let empty = local(
-                "empty",
-                ty,
-                ExprKind::List {
-                    items: Vec::new(),
-                    tail: None,
-                },
-            );
-            return Ok((ty, ExprKind::Block(vec![callee, list, empty])));
         };
         let reference = |subject, label, ty| {
             local(
@@ -69,45 +47,86 @@ impl Analyzer<'_> {
                 },
             )
         };
-        let receiver = reference(0, "function", callee.ty);
-        let item = local("item", element, ExprKind::ForItem { bit_frame: false });
-        let call_id = format!("{}.map", list.id);
-        let (mapped, call) = self.invoke_values(&call_id, span, receiver, vec![item])?;
-        let value = local("value", mapped, call);
-        let yield_value = local(
-            "yield",
-            Type::Atom,
-            ExprKind::ForYield {
-                value: Box::new(value),
-                unique: false,
-            },
-        );
-        let domain = if list.ty == Type::BinaryList {
-            ForDomain::Arguments
+        let source_reference = reference(source_index, "source", source.ty);
+        let projected = if enumerable {
+            self.delegated_enumerable(source_reference)?
         } else {
-            ForDomain::List
+            if self.shapes.list_element(source.ty).is_none() {
+                return Err(self.reject(
+                    "EXN-TYPE",
+                    "lists.map/2 requires a proper list",
+                    &source.span,
+                ));
+            }
+            source_reference
         };
-        let loop_body = local(
-            "loop",
-            Type::Atom,
-            ExprKind::ForLoop {
-                source: Box::new(reference(1, "list", list.ty)),
-                body: Box::new(yield_value),
-                domain,
-            },
-        );
-        let result = self.shapes.list(Some(mapped));
-        let body = local(
-            "result",
-            result,
-            ExprKind::ForCollect {
-                body: Box::new(loop_body),
-                seed: None,
-                element: Some(mapped),
-                collection: ForCollection::List,
-                unique: false,
-            },
-        );
+        let domain_source = if source.ty == projected.ty {
+            source
+        } else {
+            &projected
+        };
+        let (domain, element) = self.generator_domain(domain_source)?;
+        let body = if let Some(element) = element {
+            let receiver = reference(callee_index, "function", callee.ty);
+            let item = local("item", element, ExprKind::ForItem { bit_frame: false });
+            let call_id = format!("{}.map", source.id);
+            let (mapped, call) = self.invoke_values(&call_id, span, receiver, vec![item])?;
+            let value = local("value", mapped, call);
+            let yield_value = local(
+                "yield",
+                Type::Atom,
+                ExprKind::ForYield {
+                    value: Box::new(value),
+                    unique: false,
+                },
+            );
+            let loop_body = local(
+                "loop",
+                Type::Atom,
+                ExprKind::ForLoop {
+                    source: Box::new(projected),
+                    body: Box::new(yield_value),
+                    domain,
+                },
+            );
+            local(
+                "result",
+                self.shapes.list(Some(mapped)),
+                ExprKind::ForCollect {
+                    body: Box::new(loop_body),
+                    seed: None,
+                    element: Some(mapped),
+                    collection: ForCollection::List,
+                    unique: false,
+                },
+            )
+        } else {
+            for ty in self.shapes.alternatives(&callee.ty) {
+                let callable = self.callable(*ty, &callee.span)?;
+                if callable.target.arity - callable.captures.len() != 1 {
+                    let function = if enumerable {
+                        "Enum.map/2"
+                    } else {
+                        "lists.map/2"
+                    };
+                    return Err(self.reject(
+                        "EXN-CALL",
+                        format!("{function} requires a function of arity one"),
+                        &callee.span,
+                    ));
+                }
+            }
+            let ty = self.shapes.list(None);
+            let empty = local(
+                "empty",
+                ty,
+                ExprKind::List {
+                    items: Vec::new(),
+                    tail: None,
+                },
+            );
+            local("result", ty, ExprKind::Block(vec![projected, empty]))
+        };
         let clause = CaseClause {
             checks: Vec::new(),
             bindings: Vec::new(),
@@ -115,7 +134,7 @@ impl Analyzer<'_> {
             body,
         };
         Ok(self.case_expression(
-            vec![callee, list],
+            Vec::from(args),
             vec![clause],
             true,
             MatchFailure::Unreachable,

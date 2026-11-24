@@ -212,6 +212,16 @@ def check_event_index(source, paths, root, env):
             assert run(paths["event-index"]["executable"], *arguments, root=root, env=env) == oracle
 
 
+def check_enum_map(source, paths, root, env):
+    prefix = b"source\nmapper\na\nb\nprefix:a\nprefix:b\nmapper\ntrue\ntrue\ntrue\nchoose source\nright branch\ntrue\n"
+    for args in [(), ("one", "two")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeCustomCollection.mapping()", "--", *args,
+                     root=root, env=env)
+        assert oracle == prefix + f"{len(args)}\n".encode(), (args, oracle)
+        if paths:
+            assert run(paths["enum-map"]["executable"], *args, root=root, env=env) == oracle
+
+
 def check_graphs(paths):
     if paths:
         for name, app in paths.items():
@@ -235,6 +245,8 @@ def check_graphs(paths):
                 assert {"custom-collectable", "custom-collector-layouts", "for-into"} <= report["capabilities"].keys()
             elif name == "event-index":
                 assert {"for-into", "try-rescue", "typed-map", "with"} <= report["capabilities"].keys()
+            elif name == "enum-map":
+                assert {"enum-map", "custom-enumerable", "for-map", "for-range"} <= report["capabilities"].keys()
             elif name == "into-bits":
                 assert {"for-uniq", "for-into", "bit-writer"} <= report["capabilities"].keys()
             elif name in {"filter-bindings", "filter-mismatch"}:
@@ -256,6 +268,7 @@ if __name__ == "__main__":
         root = Path(scratch)
         env = {"PATH": os.environ["PATH"], "HOME": str(root), "LANG": "C.UTF-8", "ERL_FLAGS": "+S 2:2"}
         check_event_index(event_index, paths, root, env)
+        check_enum_map(fixtures / "collectable.ex", paths, root, env)
         check(fixtures / "comprehensions.ex", paths, root, env)
         check_map_generators(fixtures / "comprehensions.ex", paths, root, env)
         check_binary_generators(fixtures / "binary-generators.ex", paths, root, env)
