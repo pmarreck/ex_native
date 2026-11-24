@@ -137,6 +137,13 @@ def check_with(source, paths, root, env):
         if paths:
             assert run(paths["with"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
 
+    for args, expected in [((), b"inner\ninner\nnote\nnote\nstep\nouter\ninner\nnote\nstep\ncopied\ncopied\nnote\nouter\n"),
+                           (("denied",), b"inner\ninner\nouter\nouter\n")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeWith.nested()", "--", *args, root=root, env=env)
+        assert oracle.stdout == expected, (args, oracle.stdout)
+        if paths:
+            assert run(paths["with-nested"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
+
     for entry, name, message in [
         ("unmatched_else", "with-else-error", b"** (WithClauseError) no with clause matching:\n\n    :bad\n\n"),
         ("bad_assignment", "with-match-error", b"** (MatchError) no match of right hand side value:\n\n    :bad\n\n"),
@@ -148,7 +155,7 @@ def check_with(source, paths, root, env):
             assert native.stdout == oracle.stdout
             assert native.stderr == message, native.stderr
     if paths:
-        for name in ("with", "with-else-error", "with-match-error"):
+        for name in ("with", "with-nested", "with-else-error", "with-match-error"):
             report = json.loads((Path(paths[name]["evidence"]) / "reachability.json").read_text())
             assert "with" in report["capabilities"]
             assert report["dependencies"] == []

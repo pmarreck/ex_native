@@ -69,6 +69,20 @@ defmodule ExNative.Frontend.Bindings do
     {[], %{expr | node: %{node | entries: entries}}, next}
   end
 
+  defp prepare(%{node: %{kind: "with"} = node} = expr, next) do
+    {steps, next} = Enum.map_reduce(node.steps, next, &with_step/2)
+    {success, next} = expression(node.success, next)
+
+    {otherwise, next} =
+      case node.otherwise do
+        nil -> {nil, next}
+        alternatives -> clauses(alternatives, next)
+      end
+
+    node = %{node | steps: Enum.concat(steps), success: success, otherwise: otherwise}
+    {[], %{expr | node: node}, next}
+  end
+
   defp prepare(%{node: %{kind: "call", args: args} = node} = expr, next) do
     {prefix, args, next} = operands(args, next)
     {prefix, %{expr | node: %{node | args: args}}, next}
@@ -109,6 +123,24 @@ defmodule ExNative.Frontend.Bindings do
       {%{clause | body: body}, next}
     end)
   end
+
+  defp with_step(%{kind: "effect", value: value}, next) do
+    {prefix, value, next} = prepare(value, next)
+    {Enum.map(prefix ++ [value], &with_effect/1), next}
+  end
+
+  defp with_step(%{kind: "generator", value: value} = step, next) do
+    {value, next} = expression(value, next)
+    {[%{step | value: value}], next}
+  end
+
+  defp with_step(step, next) do
+    {prefix, value, next} = operand(step.value, next)
+    {Enum.map(prefix, &with_effect/1) ++ [%{step | value: value}], next}
+  end
+
+  defp with_effect(%{node: %{kind: "assignment"} = assignment}), do: assignment
+  defp with_effect(expr), do: %{kind: "effect", value: expr}
 
   defp operand(expr, next) do
     case prepare(expr, next) do

@@ -193,6 +193,7 @@
         strict-or = applicationFor patternFixtures "strict-booleans" "NativeStrictBooleans.invalid_or/0" null;
         strict-not = applicationFor patternFixtures "strict-booleans" "NativeStrictBooleans.invalid_not/0" null;
         "with" = applicationFor patternFixtures "with" "NativeWith.main/0" null;
+        with-nested = applicationFor patternFixtures "with" "NativeWith.nested/0" null;
         with-else-error = applicationFor patternFixtures "with" "NativeWith.unmatched_else/0" null;
         with-match-error = applicationFor patternFixtures "with" "NativeWith.bad_assignment/0" null;
       };

@@ -4,6 +4,39 @@ defmodule NativeWith do
     IO.puts(no_else(List.first(System.argv(), "ok")) === :denied)
   end
 
+  def nested do
+    label = "outer"
+
+    result =
+      with {:ok, captured} <-
+             (
+               tagged = {List.first(System.argv(), :ok), label = observed("inner")}
+               IO.puts(label)
+               tagged
+             ),
+           {:ok, detail} <-
+             (
+               tagged = {:ok, note = observed("note")}
+               IO.puts(note)
+               tagged
+             ),
+           IO.puts(step = "step"),
+           {:ok, assigned} = {:ok, copied = "copied"} do
+        IO.puts(label)
+        IO.puts(captured)
+        IO.puts(detail)
+        IO.puts(step)
+        IO.puts(assigned)
+        IO.puts(copied)
+        detail
+      else
+        {_, _} -> label
+      end
+
+    IO.puts(result)
+    IO.puts(label)
+  end
+
   def unmatched_else do
     IO.puts("before")
 
@@ -47,6 +80,11 @@ defmodule NativeWith do
 
   defp wrap(value), do: {:ok, value}
   defp identity(value), do: value
+
+  defp observed(value) do
+    IO.puts(value)
+    value
+  end
 
   defp inspected(value) do
     IO.puts("after assignment")
