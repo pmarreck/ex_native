@@ -31,9 +31,16 @@ def check(source, paths, root, env):
     assert oracle.stdout == b"before\n" and b"(CaseClauseError)" in oracle.stderr and b":miss" in oracle.stderr
     segment = run("elixir", "-r", source, "-e", "NativeCase.segment()", root=root, env=env).stdout
     assert segment == b"65\n"
+    compound = run(
+        "elixir", "-r", source, "-e", "NativeCase.compound_failure()", root=root, env=env, status=1,
+    )
+    message = b'** (CaseClauseError) no case clause matching:\n\n    {:received, ["text", <<0, 255>>, 4096], ~c"ab"}\n\n'
+    assert compound.stdout == b"before\n" and message in compound.stderr, compound.stderr
     if not paths:
         return
 
+    native_compound = run(paths["compound-failure"]["executable"], root=root, env=env, status=1)
+    assert native_compound.stdout == compound.stdout and native_compound.stderr == message
     native = run(paths["missing"]["executable"], root=root, env=env, status=1)
     assert native.stdout == oracle.stdout
     assert b"(CaseClauseError)" in native.stderr and b":miss" in native.stderr
@@ -130,16 +137,16 @@ def check_with(source, paths, root, env):
         if paths:
             assert run(paths["with"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
 
-    for entry, name, error in [
-        ("unmatched_else", "with-else-error", b"(WithClauseError)"),
-        ("bad_assignment", "with-match-error", b"(MatchError)"),
+    for entry, name, message in [
+        ("unmatched_else", "with-else-error", b"** (WithClauseError) no with clause matching:\n\n    :bad\n\n"),
+        ("bad_assignment", "with-match-error", b"** (MatchError) no match of right hand side value:\n\n    :bad\n\n"),
     ]:
         oracle = run("elixir", "-r", source, "-e", f"NativeWith.{entry}()", root=root, env=env, status=1)
-        assert oracle.stdout == b"before\n" and error in oracle.stderr and b":bad" in oracle.stderr
+        assert oracle.stdout == b"before\n" and message in oracle.stderr, oracle.stderr
         if paths:
             native = run(paths[name]["executable"], root=root, env=env, status=1)
             assert native.stdout == oracle.stdout
-            assert error in native.stderr and b":bad" in native.stderr
+            assert native.stderr == message, native.stderr
     if paths:
         for name in ("with", "with-else-error", "with-match-error"):
             report = json.loads((Path(paths[name]["evidence"]) / "reachability.json").read_text())

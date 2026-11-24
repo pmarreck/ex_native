@@ -42,6 +42,10 @@ The `tests/m4/cycles.ex` fixture performs four sequences of ten million transfer
 
 A separate seven-run comparison with two warmups measured 291 ms for the original native executable and 312 ms for precompiled Elixir with one scheduler. Their zero-transfer medians were 1.3 ms and 252 ms. These measurements include process startup and show that sustained native integer-transfer throughput still needs work on this fixture.
 
+## Pattern errors
+
+The differential tests compare the Elixir exception message for an unmatched `with` else clause, a failed assignment, and a `case` failure that contains a nested tuple and lists, a raw binary, and a charlist. Native stack traces and map and struct inspection in error payloads remain open.
+
 ## Outside the version-1 subset
 
 The [specification](ExNative-SPEC.md#24-explicit-non-goals-for-version-1) excludes complete Elixir, Erlang, Mix, and OTP compatibility, BEAM execution, distributed Erlang, remote PIDs, code loading and upgrades, transparent NIFs, ports, ETS, process dictionaries, arbitrary Erlang modules or runtime evaluation, universal terms or package translation, automatic preemption, private heaps, alternate backends, and a stable cross-platform C ABI. Reached exclusions will need explicit diagnostics as the relevant compiler surfaces arrive.

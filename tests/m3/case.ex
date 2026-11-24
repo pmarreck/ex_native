@@ -25,6 +25,14 @@ defmodule NativeCase do
     end
   end
 
+  def compound_failure do
+    IO.puts("before")
+
+    case identity({:received, ["text", <<0, 255>>, 4096], [97, 98]}) do
+      {:wanted, _, _} -> "unexpected"
+    end
+  end
+
   def composite_key do
     key = {List.first(System.argv(), :key), :suffix}
     case %{value: 1} do

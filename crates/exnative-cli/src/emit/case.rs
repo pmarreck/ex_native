@@ -515,7 +515,7 @@ pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'
             } else {
                 format!("*({value})")
             };
-            format!("format!(\"{{:?}}\", String::from_utf8_lossy({bytes}))")
+            format!("inspect_binary({bytes})")
         }
         Type::Shape(id) => match representation.shapes.get(ty).expect("interned case type") {
             Shape::Union(members) => {
@@ -527,11 +527,35 @@ pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'
                 text.push('}');
                 text
             }
-            Shape::Tuple(_) => "\"tuple value\".to_owned()".into(),
-            Shape::List(_) => "\"list value\".to_owned()".into(),
+            Shape::Tuple(fields) => {
+                let fields: Vec<_> = fields
+                    .iter()
+                    .enumerate()
+                    .map(|(index, ty)| {
+                        value_text(&format!("&({value}).{index}"), *ty, representation)
+                    })
+                    .collect();
+                format!("inspect_sequence(\"{{\", \"}}\", [{}])", fields.join(", "))
+            }
+            Shape::List(Some(element)) => list_text(value, *element, representation),
+            Shape::List(None) => "\"[]\".to_owned()".into(),
             Shape::Map(_) => "\"map value\".to_owned()".into(),
             Shape::Struct { module, .. } => format!("{module:?}.to_owned()"),
         },
-        Type::BinaryList => "\"list value\".to_owned()".into(),
+        Type::BinaryList => list_text(value, Type::Binary, representation),
     }
+}
+
+fn list_text(value: &str, element: Type, representation: Representation<'_>) -> String {
+    let item = value_text("_item", element, representation);
+    let list = format!("inspect_sequence(\"[\", \"]\", ({value}).iter().map(|_item| {item}))");
+    if element != Type::Integer {
+        return list;
+    }
+    let ascii = if representation.bigint {
+        "match _item { Integer::Small(value) => u8::try_from(*value).ok(), Integer::Big(_) => None }"
+    } else {
+        "u8::try_from(*_item).ok()"
+    };
+    format!("inspect_charlist(({value}).iter().map(|_item| {ascii})).unwrap_or_else(|| {list})")
 }
