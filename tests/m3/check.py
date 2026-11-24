@@ -191,17 +191,25 @@ def check_conditionals(source, paths, root, env):
 
 def check_bindings(source, paths, root, env):
     oracle = run("elixir", "-r", source, "-e", "NativeBindings.main()", root=root, env=env)
-    assert oracle.stdout == b"evaluated\npayload\nrebound\ntrue\nevaluated\npayload\n"
+    assert oracle.stdout == (
+        b"evaluated\npayload\nrebound\ntrue\nevaluated\npayload\n"
+        b"new\nnew\nold\nnew\nfirst\nsecond\nfirst\nsecond\nsecond\nsecond\nsubject\npinned\nsubject\n"
+    ), oracle.stdout
     if paths:
         assert run(paths["bindings"]["executable"], root=root, env=env).stdout == oracle.stdout
     oracle = run("elixir", "-r", source, "-e", "NativeBindings.missing()", root=root, env=env, status=1)
     message = b"** (MatchError) no match of right hand side value:\n\n    :bad\n\n"
     assert oracle.stdout == b"before\n" and oracle.stderr.startswith(message)
+    nested = run("elixir", "-r", source, "-e", "NativeBindings.nested_failure()", root=root, env=env, status=1)
+    nested_message = b'** (MatchError) no match of right hand side value:\n\n    "mismatch"\n\n'
+    assert nested.stdout == b"first\nmismatch\n" and nested.stderr.startswith(nested_message)
     if paths:
         native = run(paths["binding-error"]["executable"], root=root, env=env, status=1)
         assert native.stdout == oracle.stdout
         assert native.stderr == message
-        for name in ("bindings", "binding-error"):
+        native_nested = run(paths["nested-binding-error"]["executable"], root=root, env=env, status=1)
+        assert native_nested.stdout == nested.stdout and native_nested.stderr == nested_message
+        for name in ("bindings", "binding-error", "nested-binding-error"):
             report = json.loads((Path(paths[name]["evidence"]) / "reachability.json").read_text())
             assert "pattern-assignment" in report["capabilities"]
             assert report["dependencies"] == []

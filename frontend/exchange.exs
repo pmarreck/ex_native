@@ -1,5 +1,5 @@
 defmodule ExNative.Frontend.Exchange do
-  alias ExNative.Frontend.Capture
+  alias ExNative.Frontend.{Bindings, Capture}
 
   @max_frame 16 * 1024 * 1024
 
@@ -44,7 +44,7 @@ defmodule ExNative.Frontend.Exchange do
           public: visibility == :def,
           span: origin,
           specs: Map.get(contracts, key, []),
-          implementation: implementation(clauses, id, file, origin)
+          implementation: clauses |> implementation(id, file, origin) |> Bindings.normalize()
         }
       end
     end)

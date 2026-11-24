@@ -1,0 +1,166 @@
+defmodule ExNative.Frontend.Bindings do
+  def normalize(implementation) do
+    next = last_binding(implementation, -1) + 1
+
+    case implementation do
+      %{kind: "direct", params: params, body: body} ->
+        next = Enum.reduce(params, next, fn version, next -> max(next, version + 1) end)
+        {body, _next} = expression(body, next)
+        %{implementation | body: body}
+
+      %{kind: "clauses", clauses: clauses} ->
+        {clauses, _next} = clauses(clauses, next)
+        %{implementation | clauses: clauses}
+    end
+  end
+
+  defp last_binding(%{version: version} = term, last) when is_integer(version),
+    do: Enum.reduce(Map.values(term), max(version, last), &last_binding/2)
+
+  defp last_binding(term, last) when is_map(term),
+    do: Enum.reduce(Map.values(term), last, &last_binding/2)
+
+  defp last_binding(term, last) when is_list(term), do: Enum.reduce(term, last, &last_binding/2)
+  defp last_binding(_term, last), do: last
+
+  defp expression(expr, next) do
+    {prefix, value, next} = prepare(expr, next)
+
+    ordered =
+      case prefix do
+        [] -> value
+        _ -> %{expr | id: expr.id <> ".ordered", node: %{kind: "block", items: prefix ++ [value]}}
+      end
+
+    {ordered, next}
+  end
+
+  defp prepare(%{node: %{kind: "block", items: [_ | _] = items}}, next) do
+    {last, previous} = List.pop_at(items, -1)
+
+    {prefix, next} =
+      Enum.map_reduce(previous, next, fn item, next ->
+        {prefix, value, next} = prepare(item, next)
+        {prefix ++ [value], next}
+      end)
+
+    {before_last, value, next} = prepare(last, next)
+    {Enum.concat(prefix) ++ before_last, value, next}
+  end
+
+  defp prepare(%{node: %{kind: "assignment", value: rhs} = node} = expr, next) do
+    {prefix, rhs, next} = operand(rhs, next)
+    {prefix, %{expr | node: %{node | value: rhs}}, next}
+  end
+
+  defp prepare(%{node: %{kind: "case", subject: subject, clauses: clauses} = node} = expr, next) do
+    {prefix, subject, next} = operand(subject, next)
+    {clauses, next} = clauses(clauses, next)
+    {prefix, %{expr | node: %{node | subject: subject, clauses: clauses}}, next}
+  end
+
+  defp prepare(%{node: %{kind: "cond", entries: entries} = node} = expr, next) do
+    {entries, next} =
+      Enum.map_reduce(entries, next, fn [condition, body], next ->
+        {body, next} = expression(body, next)
+        {[condition, body], next}
+      end)
+
+    {[], %{expr | node: %{node | entries: entries}}, next}
+  end
+
+  defp prepare(%{node: %{kind: "call", args: args} = node} = expr, next) do
+    {prefix, args, next} = operands(args, next)
+    {prefix, %{expr | node: %{node | args: args}}, next}
+  end
+
+  defp prepare(%{node: %{kind: "tuple", items: items} = node} = expr, next) do
+    {prefix, items, next} = operands(items, next)
+    {prefix, %{expr | node: %{node | items: items}}, next}
+  end
+
+  defp prepare(%{node: %{kind: "list", items: items, tail: nil} = node} = expr, next) do
+    {prefix, items, next} = operands(items, next)
+    {prefix, %{expr | node: %{node | items: items}}, next}
+  end
+
+  defp prepare(%{node: %{kind: "map", entries: entries} = node} = expr, next) do
+    {prefix, items, next} = operands(Enum.concat(entries), next)
+    {prefix, %{expr | node: %{node | entries: Enum.chunk_every(items, 2)}}, next}
+  end
+
+  defp prepare(%{node: %{kind: "struct", fields: fields} = node} = expr, next) do
+    {names, values} = Enum.map(fields, &List.to_tuple/1) |> Enum.unzip()
+    {prefix, values, next} = operands(values, next)
+    fields = Enum.zip_with(names, values, fn name, value -> [name, value] end)
+    {prefix, %{expr | node: %{node | fields: fields}}, next}
+  end
+
+  defp prepare(%{node: %{kind: "field", receiver: receiver} = node} = expr, next) do
+    {prefix, receiver, next} = operand(receiver, next)
+    {prefix, %{expr | node: %{node | receiver: receiver}}, next}
+  end
+
+  defp prepare(expr, next), do: {[], expr, next}
+
+  defp clauses(clauses, next) do
+    Enum.map_reduce(clauses, next, fn clause, next ->
+      {body, next} = expression(clause.body, next)
+      {%{clause | body: body}, next}
+    end)
+  end
+
+  defp operand(expr, next) do
+    case prepare(expr, next) do
+      {prefix, %{node: %{kind: "assignment", value: rhs} = node} = assignment, next} ->
+        {saved, reference} = save(rhs, next)
+        input = %{reference | id: assignment.id <> ".match-input"}
+        matching = %{assignment | node: %{node | value: input}}
+        {prefix ++ [saved, matching], reference, next + 1}
+
+      prepared ->
+        prepared
+    end
+  end
+
+  defp operands(items, next) do
+    {items, next} =
+      Enum.map_reduce(items, next, fn item, next ->
+        {prefix, item, next} = operand(item, next)
+        {{prefix, item}, next}
+      end)
+
+    if Enum.any?(items, fn {prefix, _item} -> prefix != [] end) do
+      # Save earlier effects before evaluating a later operand's assignments.
+      # The expanded variable versions already encode each operand's visibility.
+      {items, next} = Enum.map_reduce(items, next, &save_operand/2)
+      {prefixes, references} = Enum.unzip(items)
+      {Enum.concat(prefixes), references, next}
+    else
+      {[], Enum.map(items, &elem(&1, 1)), next}
+    end
+  end
+
+  defp save_operand({prefix, %{node: %{kind: kind}} = item}, next)
+       when kind in ["atom", "binary", "bitstring", "float", "integer", "variable"],
+       do: {{prefix, item}, next}
+
+  defp save_operand({prefix, item}, next) do
+    {saved, reference} = save(item, next)
+    {{prefix ++ [saved], reference}, next + 1}
+  end
+
+  defp save(value, version) do
+    variable = %{kind: "variable", version: version}
+    pattern = %{span: value.span, node: variable}
+
+    saved = %{
+      value
+      | id: value.id <> ".save",
+        node: %{kind: "assignment", pattern: pattern, value: value}
+    }
+
+    reference = %{value | id: value.id <> ".saved", node: variable}
+    {saved, reference}
+  end
+end

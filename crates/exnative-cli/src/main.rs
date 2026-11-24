@@ -297,6 +297,8 @@ fn capture(source: &Path, json: bool) -> Result<Vec<wire::Function>, Failure> {
         .arg("-r")
         .arg(frontend.join("capture.exs"))
         .arg("-r")
+        .arg(frontend.join("bindings.exs"))
+        .arg("-r")
         .arg(frontend.join("exchange.exs"))
         .arg(frontend.join("main.exs"))
         .arg(source)
