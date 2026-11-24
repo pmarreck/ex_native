@@ -10,7 +10,7 @@ The matrix tracks full requirements and gates. The [M0 report](m0.md) records th
 | R02 | implemented | Checked small arithmetic, overflow promotion, demotion, and separate Cargo graphs pass the M2 integer fixtures. G03 includes further numeric operations. |
 | R03 | planned | G07 and G08, with native and Tokio actor applications |
 | R04 | planned | G08–G10 with deterministic receive, lifecycle, and supervisor fixtures |
-| R05 | implemented | G07 verifies that unused functions and modules leave hello-world code, dependencies, and binary bytes unchanged. Broader fixed-point and runtime dispatch coverage remains open. |
+| R05 | implemented | G07 verifies that unused functions and modules leave emitted code, dependencies, and binary bytes unchanged for hello and for an application with closures and custom enumerable dispatch. Actor reachability and broader fixed-point coverage remain open. |
 | R06 | planned | G04–G05 with the required language corpus and comprehension fixtures |
 | R07 | planned | G06 with actual `become`, a dispatcher, and measured stack/state bounds |
 | R08 | implemented | Finite unions, typed dynamic-key maps, tuples, proper lists, and struct literals pass differential checks. Reached `@spec` contracts check arguments and returns for the admitted forms. |
@@ -151,6 +151,8 @@ A reachable struct `Enumerable.reduce/3` implementation can tail-delegate to `En
 
 `Enum.each/2` runs the callback once per item, discards its values without constructing a result list, and returns `:ok`. Differential tests cover callback creation on empty input, a descending range, and argument order. `Enum.join/1` joins typed binary lists with the default empty separator, including lists produced by `Enum.map/2`.
 
+`Enum.filter/2` uses the same sources and keeps elements whose callback result is truthy. Tests cover `nil` and zero, callback creation on empty input, descending ranges, maps, argv, and custom enumerable delegation. `Enum.reverse/1`, `Enum.take/2`, and `Enum.fetch/2` support typed proper lists and argv. `Enum.min/1` supports scalar elements on those sources, including mixed numeric ties and `Enum.EmptyError` on empty input. List tests cover negative and arbitrary-precision bounds, out-of-range fetches, and `List.duplicate/2` with zero and negative counts.
+
 When `Enum.join/1` immediately consumes `Enum.map/2` with binary results, the generated traversal appends each mapped value to a byte buffer. This preserves source and callback evaluation order, including empty inputs and mapper errors. Ordinary `Enum.map/2` collects into a temporary vector and materializes a linked list whose tails can share storage.
 
 `Enum.reduce/3` supports the same sources with a known two-argument callback. The source, seed, and callback expressions run in that order before traversal. Tests exercise a callback that matches partial-byte bitstrings and moves its accumulator among atom, tuple, and bitstring layouts, including empty input and a custom enumerable.
@@ -199,26 +201,31 @@ The two-million-input run took about 5.1 times as long in native code. The diffe
 
 ### Additional snippet survey
 
-Pinned Elixir parsed 52 of 57 tracked Elixir files at `649ffe8` in the snippet repository. Caesar cipher, the comprehension syntax example, tail matching, the scraper, and the XML parser report syntax errors. The survey checked 25 original module entry points in isolation with bounded inputs, since several scripts run benchmarks at the top level.
+Pinned Elixir 1.20.5 parses all 57 tracked Elixir files after the repairs at `10cad0f` and `732b255` in the snippet repository. The repairs also cover a UUID guard that previously failed during module compilation and replace the old chunk and partition APIs in two benchmarks and examples. Bounded probes extract the original module declarations where a script includes top-level benchmarks, CLI I/O, or ExUnit tests.
 
-The [additional fixtures](../tests/snippets/additional.ex) compare the original FizzBuzz, tail-recursive factorial, ID3v1 binary parsing, ordered-list check, power-of-two check, and `returning` macro against Elixir and independent expected outputs. ID3 tests place the tag after audio prefixes of different byte lengths and use the pinned size from sibling commit `e9a7e69`. The parser check calls `parse_binary/1` directly.
+The [additional fixtures](../tests/snippets/additional.ex) compare the original FizzBuzz, tail-recursive factorial, ID3v1 binary parsing, ordered-list check, power-of-two check, and `returning` macro against Elixir and independent expected outputs. ID3 tests place the tag after audio prefixes of different byte lengths and use the pinned size from sibling commit `e9a7e69`. The parser check calls `parse_binary/1` directly. The restored Caesar rotation and UUID validator also run natively. The Caesar fixture supplies input through argv and calls the binary transformation directly.
 
 | Snippet | First observed blocker |
 | --- | --- |
-| Damerau-Levenshtein | `Enum.min/1` |
-| RLE and distance-one edit combinations | `Enum.reverse/1` |
+| Damerau-Levenshtein | Non-tail recursion after lowering `Enum.min/1` |
+| RLE | Recursive list layout specialization reaches its limit after lowering `Enum.reverse/1` |
+| Distance-one edit combinations | Recursive return type inference after lowering `Enum.reverse/1` |
 | Printable binary | `Enum.find_index/2` |
-| Halton and streaming Fibonacci | `Enum.take/2` and `Enum.fetch/2`, respectively |
-| Collection division | `List.duplicate/2` |
-| Numbers to words with its integer-power dependency | `Enum.filter/2` |
-| Quicksort | Deprecated `Enum.partition/2`, which still runs on pinned Elixir |
+| Halton and streaming Fibonacci | `Stream.resource/3` and `Stream.iterate/2`, respectively, upstream of `Enum.take/2` and `Enum.fetch/2` |
+| Collection division | Tail-cycle result layout inference after lowering `List.duplicate/2` |
+| Quicksort | `Enum.split_with/2` |
+| Numbers to words with its integer-power dependency | `ArgumentError.exception/1` after lowering `Enum.filter/2` |
 | Non-tail factorial and fixed-point combinator example | Non-tail recursive call |
 | Matrix transpose | Recursive return type inference |
 | Integer power | The `non_neg_integer()` typespec |
 | Functional FizzBuzz currying | `:erlang.fun_info/2` |
 | Sparkline and RPN text cleanup | `String.split/2` and `Regex.replace/3`, respectively |
 | Regex exercise | An improper list |
-| UUID validation | Pinned Elixir rejects pattern syntax in the `defguard` head |
+| Tail trimming and XML | `String.trim_trailing/2` and `String.split/3`, respectively |
+
+## M7 reachability and pruning
+
+The [M7 check](../tests/m7/check.py) builds the same filtering entry with and without an extra module that defines a second `Enumerable` implementation, an unused recursive function, and a pipeline that reaches regex, grapheme segmentation, and arbitrary-precision integers. The two builds produce identical emitted Rust, Cargo manifests and lockfiles, and executable bytes. The expanded build still matches Elixir output and reports the original closure and enumerable paths. Selecting the extra pipeline as the entry makes its enumerable path and all three dependencies appear in the reachability report.
 
 ## Outside the version-1 subset
 

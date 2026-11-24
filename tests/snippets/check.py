@@ -168,6 +168,14 @@ def check_additional(source, paths, root, env):
     for number, expected in [(1, b"true\n"), (3, b"false\n"), (2**100, b"true\n"), (2**100 + 1, b"false\n")]:
         compare_entry("power_of_two", [str(number)], expected)
     compare_entry("returning", [], b"3\n3\n")
+    for shift, text, expected in [(27, "abc XYZ! é", "zab XYZ! é"), (-1, "az", "ba"), (2**100, "az", "kj"), (0, "", "")]:
+        compare_entry("caesar", [str(shift), text], lines([expected]))
+    compare_entry("uuid", ["123e4567-e89b-12d3-a456-426652340000",
+                           "123E4567-E89B-12D3-A456-426652340000",
+                           "123e4567e89b12d3a456-426652340000",
+                           "123e4567-e89b-12d3-a456-42665234000x",
+                           "123e4567-e89b-12d3-a456-42665234000é", ""],
+                  b"true\ntrue\nfalse\nfalse\nfalse\nfalse\n")
 
 
 if __name__ == "__main__":

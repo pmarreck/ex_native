@@ -17,6 +17,12 @@ impl<T> List<T> {
         Self { head: None, len: 0 }.prepend(items)
     }
 
+    fn reversed(items: impl Iterator<Item = T>) -> Self {
+        items.fold(Self::from_array([]), |list, item| {
+            list.prepend(std::iter::once(item))
+        })
+    }
+
     fn prepend(mut self, items: impl ExactSizeIterator<Item = T> + DoubleEndedIterator) -> Self {
         self.len += items.len();
         for value in items.rev() {

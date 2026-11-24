@@ -244,6 +244,26 @@ defmodule NativeCustomCollection do
     ["a", "b"]
   end
 
+  def filtering do
+    IO.puts(Enum.filter(mapping_source(), filtering_callback()) === ["b"])
+    IO.puts(Enum.filter([], filtering_callback()) === [])
+    IO.puts(Enum.filter(4..1//-1, fn value -> value === 4 or value === 2 end) === [4, 2])
+    IO.puts(Enum.filter(%{keep: 3}, fn {_, value} -> value end) === [{:keep, 3}])
+
+    source = %NativeGuardedSource{mode: "right", left: ["no"], right: ["a", "b"]}
+    IO.puts(Enum.filter(source, filtering_callback()) === ["b"])
+    IO.puts(Enum.filter(System.argv(), fn value -> value !== "skip" end) |> Enum.join("|"))
+  end
+
+  defp filtering_callback do
+    IO.puts("predicate")
+
+    fn word ->
+      IO.puts(word)
+      if word === "a", do: nil, else: 0
+    end
+  end
+
   def each do
     IO.puts(Enum.each(mapping_source(), mapping_callback()))
     IO.puts(Enum.each([], mapping_callback()))

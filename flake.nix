@@ -221,6 +221,7 @@
         maps = applicationFor valueFixtures "maps" "TypedMaps.main/0" null;
         map-update = applicationFor valueFixtures "maps" "TypedMaps.missing/0" null;
         empty-map-update = applicationFor valueFixtures "maps" "TypedMaps.empty_update/0" null;
+        sequence = applicationFor valueFixtures "sequence" "NativeListSequence.main/0" bigintVendor;
         structs = applicationFor valueFixtures "structs" "NativeStructs.main/0" null;
       };
       m2Values = pkgs.runCommand "exnative-m2-values-check" {
@@ -401,6 +402,7 @@
         enum-map = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.mapping/0" null;
         enum-map-join = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.joining/0" null;
         enum-each = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.each/0" null;
+        enum-filter = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.filtering/0" null;
         enum-reduce = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.reducing/0" null;
         into-bits = applicationFor comprehensionFixtures "options" "NativeCollectionOptions.bits/0" null;
         filter-bindings = applicationFor comprehensionFixtures "filters" "NativeFilterBindings.main/0" null;
@@ -410,6 +412,19 @@
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
       } ''
         python3 -B ${./tests/m6/check.py} ${comprehensionFixtures} ${applicationPaths "m6-comprehensions" comprehensionApplications} ${./examples/event-index.ex}
+        touch "$out"
+      '';
+      pruningFixtures = pkgs.runCommand "exnative-expanded-pruning-fixtures" { } ''
+        mkdir "$out"
+        cat ${comprehensionFixtures}/collectable.ex ${./tests/m7/unreached.ex} > "$out/collectable.ex"
+      '';
+      m7Pruning = pkgs.runCommand "exnative-m7-pruning-check" {
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
+      } ''
+        python3 -B ${./tests/m7/check.py} ${pruningFixtures}/collectable.ex ${applicationPaths "m7-pruning" {
+          original = comprehensionApplications.enum-filter;
+          expanded = applicationFor pruningFixtures "collectable" "NativeCustomCollection.filtering/0" null;
+        }}
         touch "$out"
       '';
       snippetFixtures = ./tests/snippets;
@@ -429,6 +444,8 @@
         ordered = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.ordered/0" null;
         power_of_two = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.power_of_two/0" bigintVendor;
         returning = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.returning/0" null;
+        caesar = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.caesar/0" bigintVendor;
+        uuid = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.uuid/0" null;
       };
       snippets = pkgs.runCommand "exnative-snippets-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
@@ -460,6 +477,6 @@
         host-check = hostCheck;
         release-check = releaseCheck;
       };
-      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions snippets; };
+      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning snippets; };
     };
 }

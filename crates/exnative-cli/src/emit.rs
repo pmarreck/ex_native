@@ -6,8 +6,8 @@ mod tail;
 
 use crate::analysis::{
     Adapter, BitPosition, BooleanOp, CollectorValue, ExprKind, ForDomain, FunctionId, FunctionTail,
-    GraphemeOp, ListAccess, MatchStep, Program, Projection, RadixOp, RegexCapture, RegexRun,
-    RescueMessage, TransferKind, TrimOp, Type, TypedExpr, puts_types,
+    GraphemeOp, ListAccess, ListOperation, MatchStep, Program, Projection, RadixOp, RegexCapture,
+    RegexRun, RescueMessage, TransferKind, TrimOp, Type, TypedExpr, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -198,6 +198,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         "throw",
         "exit",
         "list-access",
+        "list-enumeration",
     ]
     .iter()
     .any(|capability| program.reachability.capabilities.contains_key(*capability));
@@ -994,13 +995,21 @@ fn has_mixed_numeric_comparison(program: &Program) -> bool {
     let mut found = false;
     for function in program.functions.values() {
         function.body.walk(&mut |expr| {
-            if let ExprKind::Compare(operation, left, right) = &expr.kind {
-                let left = program.shapes.alternatives(&left.ty);
-                let right = program.shapes.alternatives(&right.ty);
-                found |= !operation.exact()
-                    && ((left.contains(&Type::Integer) && right.contains(&Type::Float))
-                        || (left.contains(&Type::Float) && right.contains(&Type::Integer)));
-            }
+            let (left, right) = match &expr.kind {
+                ExprKind::Compare(operation, left, right) if !operation.exact() => {
+                    (left.ty, right.ty)
+                }
+                ExprKind::ListSequence {
+                    operation: ListOperation::Min,
+                    element: Some(ty),
+                    ..
+                } => (*ty, *ty),
+                _ => return,
+            };
+            let left = program.shapes.alternatives(&left);
+            let right = program.shapes.alternatives(&right);
+            found |= (left.contains(&Type::Integer) && right.contains(&Type::Float))
+                || (left.contains(&Type::Float) && right.contains(&Type::Integer));
         });
     }
     found
@@ -1724,7 +1733,12 @@ fn expression<'a>(
             expression(body, indices, rust, line, mappings, representation);
             rust.push_str(" } else { \"nil\" } }");
         }
-        ExprKind::ForItem { .. } => rust.push_str("_for_item"),
+        ExprKind::ForItem { preserve, .. } => {
+            rust.push_str("_for_item");
+            if *preserve && needs_clone(expr.ty, representation) {
+                rust.push_str(".clone()");
+            }
+        }
         ExprKind::BitOffset(position) => {
             let position = format!(
                 "i64::try_from({}).map_err(|_| RuntimeError::SystemLimit)?",
@@ -2118,6 +2132,34 @@ fn expression<'a>(
             }
             rust.push_str("List::from_values(_items.into_iter()) }");
         }
+        ExprKind::ListDuplicate(item, count) => {
+            rust.push_str("{ let _item = ");
+            expression(item, indices, rust, line, mappings, representation);
+            rust.push_str("; let _number = ");
+            expression(count, indices, rust, line, mappings, representation);
+            rust.push_str(signed_offset(representation.bigint));
+            rust.push_str("if _negative { return Err(RuntimeError::FunctionClause(\"List.duplicate/2\")); } let _count = _offset.map_err(|_| RuntimeError::SystemLimit)?; List::from_values(std::iter::repeat_n(_item, _count)) }");
+        }
+        ExprKind::ListSequence {
+            operation,
+            list,
+            index,
+            element,
+            hit,
+        } => {
+            rust.push_str("{ let _list = ");
+            expression(list, indices, rust, line, mappings, representation);
+            if let Some(index) = index {
+                rust.push_str("; let _number = ");
+                expression(index, indices, rust, line, mappings, representation);
+                rust.push_str(signed_offset(representation.bigint));
+                rust.push_str("let _offset = _offset.unwrap_or(usize::MAX); ");
+            } else {
+                rust.push_str("; ");
+            }
+            let read = list_sequence(*operation, list.ty, *element, *hit, expr.ty, representation);
+            write!(rust, "{read} }}").unwrap();
+        }
         ExprKind::Variable(binding) => {
             write!(rust, "v{binding}").unwrap();
             if needs_clone(expr.ty, representation) {
@@ -2417,6 +2459,72 @@ fn expression<'a>(
                 ("1i64", "-1i64")
             };
             write!(rust, "; let (_left, _right) = (&_first, &_last); let _step = if ({order}).is_le() {{ {up} }} else {{ warn_descending_range(); {down} }}; std::rc::Rc::new((_first, _last, _step)) }}").unwrap();
+        }
+    }
+}
+
+fn signed_offset(bigint: bool) -> &'static str {
+    if bigint {
+        "; let (_negative, _offset) = match _number { Integer::Small(value) => (value < 0, usize::try_from(value.unsigned_abs()).map_err(|_| ())), Integer::Big(value) => (value.as_ref() < &IBig::from(0), usize::try_from(value.as_ref().unsigned_abs()).map_err(|_| ())), }; "
+    } else {
+        "; let (_negative, _offset) = (_number < 0, usize::try_from(_number.unsigned_abs())); "
+    }
+}
+
+fn list_sequence(
+    operation: ListOperation,
+    source: Type,
+    element: Option<Type>,
+    hit: Option<Type>,
+    result: Type,
+    representation: Representation<'_>,
+) -> String {
+    let shapes = representation.shapes;
+    if let (Type::Shape(id), Some(Shape::Union(members))) = (source, shapes.get(source)) {
+        let mut selected = String::from("match _list { ");
+        for (index, &member) in members.iter().enumerate() {
+            let arm = list_sequence(operation, member, element, hit, result, representation);
+            write!(selected, "Shape{id}::V{index}(_list) => {{ {arm} }}, ").unwrap();
+        }
+        selected.push('}');
+        return selected;
+    }
+
+    let missing = || coerce("\"error\"", Type::Atom, result, shapes);
+    let Some(source_element) = list_element(source, shapes) else {
+        return match operation {
+            ListOperation::Reverse | ListOperation::Take => match element {
+                Some(ty) => format!("List::<{}>::from_array([])", type_name(ty, representation)),
+                None => "List::<()>::from_array([])".into(),
+            },
+            ListOperation::Fetch => missing(),
+            ListOperation::Min => format!(
+                "Err::<{}, _>(RuntimeError::EmptyEnumeration)?",
+                type_name(result, representation)
+            ),
+        };
+    };
+    let element = element.expect("list items have an output layout");
+    let item = coerce("item", source_element, element, shapes);
+    let items = format!("_list.iter().cloned().map(|item| {item})");
+    match operation {
+        ListOperation::Reverse => format!("List::reversed({items})"),
+        ListOperation::Take => format!(
+            "let _skip = if _negative {{ _list.len().saturating_sub(_offset) }} else {{ 0 }}; List::from_values(({items}).skip(_skip).take(_offset).collect::<Vec<_>>().into_iter())"
+        ),
+        ListOperation::Fetch => {
+            let hit = hit.expect("nonempty layout can produce a tuple");
+            let found = coerce("std::rc::Rc::new((\"ok\", item))", hit, result, shapes);
+            let missing = missing();
+            format!(
+                "let _start = if _negative {{ _list.len().checked_sub(_offset) }} else {{ Some(_offset) }}; match _start.and_then(|start| ({items}).nth(start)) {{ Some(item) => {found}, None => {missing} }}"
+            )
+        }
+        ListOperation::Min => {
+            let less = scalar_test(Comparison::Less, element, element, representation);
+            format!(
+                "({items}).reduce(|kept, candidate| {{ let (_left, _right) = (&candidate, &kept); if {less} {{ candidate }} else {{ kept }} }}).ok_or(RuntimeError::EmptyEnumeration)?"
+            )
         }
     }
 }
@@ -2728,7 +2836,13 @@ fn borrow_expression<'a>(
         ExprKind::Variable(binding) => format!("v{binding}"),
         ExprKind::CaseValue { subject, steps } => match_value(*subject, steps, representation),
         _ => {
-            let bit_frame = matches!(expr.kind, ExprKind::ForItem { bit_frame: true });
+            let bit_frame = matches!(
+                expr.kind,
+                ExprKind::ForItem {
+                    bit_frame: true,
+                    ..
+                }
+            );
             if bit_frame {
                 rust.push_str("&(");
             } else {

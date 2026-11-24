@@ -291,6 +291,8 @@ impl Proof<'_> {
             | ExprKind::List { .. }
             | ExprKind::ListAppend(..)
             | ExprKind::ListFlatten(_)
+            | ExprKind::ListDuplicate(..)
+            | ExprKind::ListSequence { .. }
             | ExprKind::BinaryCopy(..)
             | ExprKind::Project { .. }
             | ExprKind::Struct(_)

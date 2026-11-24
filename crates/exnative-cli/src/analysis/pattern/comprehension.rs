@@ -33,6 +33,7 @@ impl Analyzer<'_> {
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let list_map = operation == Iteration::ListMap;
         let each = operation == Iteration::EnumEach;
+        let filter = operation == Iteration::EnumFilter;
         let (source_index, callee_index) = if list_map { (1, 0) } else { (0, 1) };
         let source = &args[source_index];
         let callee = &args[callee_index];
@@ -65,9 +66,19 @@ impl Analyzer<'_> {
         let ok = || local("ok", Type::Atom, ExprKind::Atom("ok".into()));
         let body = if let Some(element) = element {
             let receiver = reference(callee_index, "function", callee.ty);
-            let item = local("item", element, ExprKind::ForItem { bit_frame: false });
+            let item = |label, preserve| {
+                local(
+                    label,
+                    element,
+                    ExprKind::ForItem {
+                        bit_frame: false,
+                        preserve,
+                    },
+                )
+            };
             let call_id = format!("{}.iteration.call", source.id);
-            let (mapped, call) = self.invoke_values(&call_id, span, receiver, vec![item])?;
+            let (mapped, call) =
+                self.invoke_values(&call_id, span, receiver, vec![item("item", filter)])?;
             if let Some(join_span) = join_span
                 && mapped != Type::Binary
             {
@@ -78,17 +89,35 @@ impl Analyzer<'_> {
                 ));
             }
             let value = local("value", mapped, call);
+            let collected = if filter { element } else { mapped };
             let step = if each {
                 value
             } else {
-                local(
+                let (condition, value) = if filter {
+                    (Some(value), item("kept-item", false))
+                } else {
+                    (None, value)
+                };
+                let yield_item = local(
                     "yield",
                     Type::Atom,
                     ExprKind::ForYield {
                         value: Box::new(value),
                         unique: false,
                     },
-                )
+                );
+                if let Some(condition) = condition {
+                    local(
+                        "filter",
+                        Type::Atom,
+                        ExprKind::ForFilter {
+                            condition: Box::new(condition),
+                            body: Box::new(yield_item),
+                        },
+                    )
+                } else {
+                    yield_item
+                }
             };
             let loop_body = local(
                 "loop",
@@ -105,7 +134,7 @@ impl Analyzer<'_> {
                 let (ty, collection) = if join_span.is_some() {
                     (Type::Binary, ForCollection::Binary)
                 } else {
-                    (self.shapes.list(Some(mapped)), ForCollection::List)
+                    (self.shapes.list(Some(collected)), ForCollection::List)
                 };
                 local(
                     "result",
@@ -113,7 +142,7 @@ impl Analyzer<'_> {
                     ExprKind::ForCollect {
                         body: Box::new(loop_body),
                         seed: None,
-                        element: Some(mapped),
+                        element: Some(collected),
                         collection,
                         unique: false,
                     },
@@ -190,7 +219,14 @@ impl Analyzer<'_> {
             let (ty, value) =
                 self.stable_accumulator(initial.ty, span, "Enum.reduce/3", |analyzer, ty| {
                     let closure = reference(2, "function", callee.ty);
-                    let item = local("item", element, ExprKind::ForItem { bit_frame: false });
+                    let item = local(
+                        "item",
+                        element,
+                        ExprKind::ForItem {
+                            bit_frame: false,
+                            preserve: false,
+                        },
+                    );
                     let accumulator = local("accumulator", ty, ExprKind::ForAccumulator);
                     let (ty, kind) =
                         analyzer.invoke_values(&call_id, span, closure, vec![item, accumulator])?;
@@ -725,7 +761,10 @@ impl Analyzer<'_> {
                     id: format!("{}.item", value.id),
                     span: value.span.clone(),
                     ty,
-                    kind: ExprKind::ForItem { bit_frame: *binary },
+                    kind: ExprKind::ForItem {
+                        bit_frame: *binary,
+                        preserve: false,
+                    },
                 };
                 let (_, matched) = self.case_expression(
                     vec![item],
@@ -997,7 +1036,10 @@ impl Analyzer<'_> {
             id: format!("{}.frame-input", source.id),
             span: span.clone(),
             ty: Type::Bitstring,
-            kind: ExprKind::ForItem { bit_frame: true },
+            kind: ExprKind::ForItem {
+                bit_frame: true,
+                preserve: false,
+            },
         };
         let (_, kind) =
             self.case_expression(vec![remaining], clauses, false, MatchFailure::BinaryFrame);

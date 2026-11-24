@@ -7,6 +7,7 @@ enum RuntimeError {
     InvalidRadix,
     InvalidChardata,
     NonemptyList,
+    EmptyEnumeration,
     InvalidBinaryPart,
     BinaryCopyCount,
     BinaryPartType,
@@ -62,6 +63,7 @@ impl RuntimeError {
             | Self::ZeroWidthGenerator
             | Self::InvalidBoolean => "ArgumentError",
             Self::UnicodeConversion(_) => "UnicodeConversionError",
+            Self::EmptyEnumeration => "Enum.EmptyError",
             Self::Raised(_) => "RuntimeError",
             Self::RegexCompile(..) | Self::RegexPattern(..) => "Regex.CompileError",
             Self::CaseClause(_) => "CaseClauseError",
@@ -105,6 +107,7 @@ impl std::fmt::Display for RuntimeError {
             ),
             Self::InvalidChardata | Self::InvalidBinaryPart | Self::BinaryCopyCount => formatter.write_str("** (ArgumentError) argument error"),
             Self::NonemptyList => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n"),
+            Self::EmptyEnumeration => formatter.write_str("** (Enum.EmptyError) empty error"),
             Self::BinaryPartType => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a binary"),
             Self::BitSizeType => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a bitstring"),
             Self::ArgumentRange(argument) => write!(formatter,

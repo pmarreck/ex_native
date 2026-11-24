@@ -105,7 +105,46 @@ defmodule Returning do
   end
 end
 
+# CaesarCipher and UUIDValidate from elixir-snippets at 10cad0f.
+defmodule CaesarCipher do
+  def rotate(text, shift) do
+    shift = rem(shift, 26)
+    for <<byte <- text>>, into: <<>> do
+      if byte >= ?a and byte <= ?z do
+        <<?a + rem(byte - ?a - shift + 26, 26)>>
+      else
+        <<byte>>
+      end
+    end
+  end
+end
+
+defmodule UUIDValidate do
+  @uuid_format "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+
+  def validate(uuid) when is_binary(uuid), do: valid?(uuid, @uuid_format)
+  def validate(_), do: false
+
+  defp valid?("", ""), do: true
+
+  defp valid?(<<digit, uuid::binary>>, <<?x, format::binary>>)
+       when digit in ?0..?9 or digit in ?A..?F or digit in ?a..?f,
+       do: valid?(uuid, format)
+
+  defp valid?(<<"-", uuid::binary>>, <<"-", format::binary>>), do: valid?(uuid, format)
+  defp valid?(_, _), do: false
+end
+
 defmodule NativeAdditionalSnippets do
+  def caesar do
+    [shift, text] = System.argv()
+    IO.puts(CaesarCipher.rotate(text, String.to_integer(shift)))
+  end
+
+  def uuid do
+    for value <- System.argv(), do: IO.puts(UUIDValidate.validate(value))
+  end
+
   def fizzbuzz do
     limit = String.to_integer(List.first(System.argv(), "20"))
     FizzBuzz.run(limit) |> Enum.each(&IO.puts/1)

@@ -71,6 +71,15 @@ def check_collections(source, paths, scratch, env):
             assert run(paths["executable"], *args, cwd=scratch, env=env) == oracle, args
 
 
+def check_sequence(source, paths, scratch, env):
+    prefix = b"true\n" * 9 + b"list\nindex\n" + b"true\n" * 13 + b"element\ncount\ntrue\ntrue\nnegative count\n"
+    for args, selected in [((), b"north"), ((str(2**100),), b"outside list"), ((str(-(2**100)),), b"outside list")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeListSequence.main()", "--", *args, cwd=scratch, env=env)
+        assert oracle == prefix + selected + b"\nempty enumeration\n", (args, oracle)
+        if paths:
+            assert run(paths["executable"], *args, cwd=scratch, env=env) == oracle, args
+
+
 def check_contracts(source, paths, scratch, env):
     oracle = run("elixir", "-r", source, "-e", "ContractValues.main()", cwd=scratch, env=env)
     assert oracle == b"contract\n1\n0\n", oracle
@@ -151,7 +160,7 @@ def check_graph(paths, capabilities):
 if __name__ == "__main__":
     fixtures = Path(sys.argv[1]).resolve()
     values = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else {}
-    assert {fixture.stem for fixture in fixtures.glob("*.ex")} == {"maps", "collections", "contracts", "equality", "structs"}
+    assert {fixture.stem for fixture in fixtures.glob("*.ex")} == {"maps", "collections", "contracts", "equality", "sequence", "structs"}
     with tempfile.TemporaryDirectory(prefix="exnative-values-") as work:
         scratch = Path(work)
         home = scratch / "home"
@@ -165,6 +174,7 @@ if __name__ == "__main__":
         check_maps(fixtures / "maps.ex", values.get("maps"), scratch, env)
         check_map_updates(fixtures / "maps.ex", values, scratch, env)
         check_collections(fixtures / "collections.ex", values.get("collections"), scratch, env)
+        check_sequence(fixtures / "sequence.ex", values.get("sequence"), scratch, env)
         check_contracts(fixtures / "contracts.ex", values.get("contracts"), scratch, env)
         check_equality(fixtures / "equality.ex", values.get("equality"), scratch, env)
         check_structs(fixtures / "structs.ex", values.get("structs"), scratch, env)

@@ -32,7 +32,13 @@ pub(super) fn emit<'a>(
     rust.push_str("{ ");
     for (index, subject) in subjects.iter().enumerate() {
         write!(rust, "let _case_subject{index}").unwrap();
-        if !matches!(subject.kind, ExprKind::ForItem { bit_frame: true }) {
+        if !matches!(
+            subject.kind,
+            ExprKind::ForItem {
+                bit_frame: true,
+                ..
+            }
+        ) {
             write!(rust, ": &{}", type_name(subject.ty, representation)).unwrap();
         }
         rust.push_str(" = ");

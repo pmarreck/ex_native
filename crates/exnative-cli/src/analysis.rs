@@ -74,6 +74,7 @@ pub enum Iteration {
     ListMap,
     EnumMap,
     EnumEach,
+    EnumFilter,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -121,6 +122,8 @@ pub enum Adapter {
     ListFirstDefault,
     ListAppend,
     ListFlatten,
+    ListDuplicate,
+    ListSequence(ListOperation),
     BinaryCopy,
     TupleSize,
     TupleElement,
@@ -128,6 +131,14 @@ pub enum Adapter {
     ByteSize,
     BinaryPart,
     BinaryPartPair,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ListOperation {
+    Reverse,
+    Min,
+    Take,
+    Fetch,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -204,6 +215,7 @@ impl Adapter {
             ("lists", "map", 2) => Some(Self::Iterate(Iteration::ListMap)),
             ("Enum", "map", 2) => Some(Self::Iterate(Iteration::EnumMap)),
             ("Enum", "each", 2) => Some(Self::Iterate(Iteration::EnumEach)),
+            ("Enum", "filter", 2) => Some(Self::Iterate(Iteration::EnumFilter)),
             ("Enum", "reduce", 3) => Some(Self::EnumReduce),
             ("erlang" | "Kernel", "hd", 1) => Some(Self::ListAccess(ListAccess::Head)),
             ("erlang" | "Kernel", "tl", 1) => Some(Self::ListAccess(ListAccess::Tail)),
@@ -270,6 +282,11 @@ impl Adapter {
             ("List", "first", 2) => Some(Self::ListFirstDefault),
             ("erlang" | "Kernel", "++", 2) => Some(Self::ListAppend),
             ("List", "flatten", 1) => Some(Self::ListFlatten),
+            ("List", "duplicate", 2) => Some(Self::ListDuplicate),
+            ("Enum", "reverse", 1) => Some(Self::ListSequence(ListOperation::Reverse)),
+            ("Enum", "min", 1) => Some(Self::ListSequence(ListOperation::Min)),
+            ("Enum", "take", 2) => Some(Self::ListSequence(ListOperation::Take)),
+            ("Enum", "fetch", 2) => Some(Self::ListSequence(ListOperation::Fetch)),
             ("String", "duplicate", 2) | ("binary", "copy", 2) => Some(Self::BinaryCopy),
             ("erlang" | "Kernel", "tuple_size", 1) => Some(Self::TupleSize),
             ("Kernel", "elem", 2) => Some(Self::TupleElement),
@@ -333,6 +350,7 @@ impl Adapter {
             Self::Iterate(Iteration::ListMap) => "lists.map/2",
             Self::Iterate(Iteration::EnumMap) => "Enum.map/2",
             Self::Iterate(Iteration::EnumEach) => "Enum.each/2",
+            Self::Iterate(Iteration::EnumFilter) => "Enum.filter/2",
             Self::EnumReduce => "Enum.reduce/3",
             Self::ListAccess(ListAccess::Head) => "Kernel.hd/1",
             Self::ListAccess(ListAccess::Tail) => "Kernel.tl/1",
@@ -393,6 +411,11 @@ impl Adapter {
             Self::ListFirstDefault => "List.first/2",
             Self::ListAppend => "Kernel.++/2",
             Self::ListFlatten => "List.flatten/1",
+            Self::ListDuplicate => "List.duplicate/2",
+            Self::ListSequence(ListOperation::Reverse) => "Enum.reverse/1",
+            Self::ListSequence(ListOperation::Min) => "Enum.min/1",
+            Self::ListSequence(ListOperation::Take) => "Enum.take/2",
+            Self::ListSequence(ListOperation::Fetch) => "Enum.fetch/2",
             Self::BinaryCopy => "binary.copy/2",
             Self::TupleSize => "Kernel.tuple_size/1",
             Self::TupleElement => "Kernel.elem/2",
@@ -417,6 +440,7 @@ impl Adapter {
             Self::Iterate(Iteration::ListMap) => "map-list",
             Self::Iterate(Iteration::EnumMap) => "enum-map",
             Self::Iterate(Iteration::EnumEach) => "enum-each",
+            Self::Iterate(Iteration::EnumFilter) => "enum-filter",
             Self::EnumReduce => "enum-reduce",
             Self::ListAccess(_) => "list-access",
             Self::BinaryContains => "binary-search",
@@ -444,6 +468,7 @@ impl Adapter {
             | Self::ListFirstDefault
             | Self::ListAppend
             | Self::ListFlatten => "typed-list",
+            Self::ListSequence(_) | Self::ListDuplicate => "list-enumeration",
             Self::BinaryCopy => "binary-copy",
             Self::TupleSize | Self::TupleElement => "typed-tuple",
             Self::BitSize | Self::ByteSize => "bit-segments",
@@ -711,7 +736,12 @@ impl TypedExpr {
             ExprKind::ListFirst { list, default } => {
                 (from_ref(list.as_ref()), &[], default.as_deref())
             }
-            ExprKind::ListAppend(left, right) => (from_ref(left), from_ref(right), None),
+            ExprKind::ListSequence { list, index, .. } => {
+                (from_ref(list.as_ref()), &[], index.as_deref())
+            }
+            ExprKind::ListAppend(left, right) | ExprKind::ListDuplicate(left, right) => {
+                (from_ref(left), from_ref(right), None)
+            }
             ExprKind::BinaryCopy(text, count) => (from_ref(text), from_ref(count), None),
             ExprKind::ListFlatten(list) => (from_ref(list), &[], None),
             ExprKind::MapFetch {
@@ -1056,6 +1086,7 @@ pub enum ExprKind {
     },
     ForItem {
         bit_frame: bool,
+        preserve: bool,
     },
     Map(Vec<(TypedExpr, TypedExpr)>),
     MapGet {
@@ -1098,6 +1129,14 @@ pub enum ExprKind {
     },
     ListAppend(Box<TypedExpr>, Box<TypedExpr>),
     ListFlatten(Box<TypedExpr>),
+    ListDuplicate(Box<TypedExpr>, Box<TypedExpr>),
+    ListSequence {
+        operation: ListOperation,
+        list: Box<TypedExpr>,
+        index: Option<Box<TypedExpr>>,
+        element: Option<Type>,
+        hit: Option<Type>,
+    },
     BinaryCopy(Box<TypedExpr>, Box<TypedExpr>),
     Variable(u32),
     CaseValue {
@@ -3099,6 +3138,60 @@ impl Analyzer<'_> {
                 (
                     Type::Binary,
                     ExprKind::BinaryCopy(Box::new(binary), Box::new(count)),
+                )
+            }
+            Adapter::ListDuplicate => {
+                let item = args.next().expect("resolved list duplicate arity");
+                let count = args.next().expect("resolved list duplicate arity");
+                self.require_integer(adapter, &count)?;
+                (
+                    self.shapes.list(Some(item.ty)),
+                    ExprKind::ListDuplicate(Box::new(item), Box::new(count)),
+                )
+            }
+            Adapter::ListSequence(operation) => {
+                let list = args.next().expect("resolved list enumeration arity");
+                if !self.shapes.is_list_domain(list.ty) {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        format!("{} requires a typed proper list", adapter.name()),
+                        &list.span,
+                    ));
+                }
+                let index = args.next().map(Box::new);
+                if let Some(index) = &index {
+                    self.require_integer(adapter, index)?;
+                }
+                let elements: Vec<_> = self
+                    .shapes
+                    .alternatives(&list.ty)
+                    .iter()
+                    .filter_map(|&ty| self.shapes.list_element(ty).flatten())
+                    .collect();
+                let element = (!elements.is_empty()).then(|| self.shapes.union(elements));
+                let hit = if operation == ListOperation::Fetch {
+                    element.map(|ty| self.shapes.tuple(vec![Type::Atom, ty]))
+                } else {
+                    None
+                };
+                let ty = match operation {
+                    ListOperation::Reverse | ListOperation::Take => self.shapes.list(element),
+                    ListOperation::Fetch => self.shapes.union(hit.into_iter().chain([Type::Atom])),
+                    ListOperation::Min => {
+                        let ty = element.unwrap_or(Type::Atom);
+                        self.require_scalar_domain(ty, "Enum.min/1 list elements", &list.span)?;
+                        ty
+                    }
+                };
+                (
+                    ty,
+                    ExprKind::ListSequence {
+                        operation,
+                        list: Box::new(list),
+                        index,
+                        element,
+                        hit,
+                    },
                 )
             }
             Adapter::ListAppend => {
