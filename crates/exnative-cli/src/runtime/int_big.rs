@@ -65,6 +65,7 @@ fn integer_unary(operation: Unary, value: Integer) -> Result<Integer, RuntimeErr
     Ok(Integer::normalize(result))
 }
 
+#[inline(always)]
 fn integer_binary(
     operation: BinaryOp,
     left: Integer,
@@ -76,7 +77,18 @@ fn integer_binary(
             Err(CheckedError::ZeroDivisor) => return Err(RuntimeError::Arithmetic),
             Err(CheckedError::Overflow) => {}
         }
-    } else if operation.needs_nonzero_rhs() && right.is_zero() {
+    }
+    integer_binary_promoted(operation, left, right)
+}
+
+#[cold]
+#[inline(never)]
+fn integer_binary_promoted(
+    operation: BinaryOp,
+    left: Integer,
+    right: Integer,
+) -> Result<Integer, RuntimeError> {
+    if operation.needs_nonzero_rhs() && right.is_zero() {
         return Err(RuntimeError::Arithmetic);
     }
     if matches!(operation, BinaryOp::ShiftLeft | BinaryOp::ShiftRight) && right.is_zero() {

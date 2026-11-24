@@ -47,6 +47,7 @@ impl BinaryOp {
         )
     }
 
+    #[inline(always)]
     pub(super) fn checked(self, left: i64, right: i64) -> Result<i64, CheckedError> {
         if self.needs_nonzero_rhs() && right == 0 {
             return Err(CheckedError::ZeroDivisor);

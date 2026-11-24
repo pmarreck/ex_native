@@ -36,6 +36,12 @@ The matrix tracks full requirements and gates. The [M0 report](m0.md) records th
 | G10 | planned | Supervisor strategies, restart policies, ordering, intensity, and escalation |
 | G11 | planned | Complete verified matrix, platform qualification, licenses, runnable examples, and review |
 
+## Native tail-transfer timing
+
+The `tests/m4/cycles.ex` fixture performs four sequences of ten million transfers and verifies its four output lines against pinned Elixir. On linux-amd64 with both native executables pinned to the same logical CPU, Hyperfine 1.20.0 measured a median of 284 ms before integer fast-path inlining and 154 ms after it, using nine runs and three warmups. The original Rust was identical at `e8d7caf` and `137b406`.
+
+A separate seven-run comparison with two warmups measured 291 ms for the original native executable and 312 ms for precompiled Elixir with one scheduler. Their zero-transfer medians were 1.3 ms and 252 ms. These measurements include process startup and show that sustained native integer-transfer throughput still needs work on this fixture.
+
 ## Outside the version-1 subset
 
 The [specification](ExNative-SPEC.md#24-explicit-non-goals-for-version-1) excludes complete Elixir, Erlang, Mix, and OTP compatibility, BEAM execution, distributed Erlang, remote PIDs, code loading and upgrades, transparent NIFs, ports, ETS, process dictionaries, arbitrary Erlang modules or runtime evaluation, universal terms or package translation, automatic preemption, private heaps, alternate backends, and a stable cross-platform C ABI. Reached exclusions will need explicit diagnostics as the relevant compiler surfaces arrive.
