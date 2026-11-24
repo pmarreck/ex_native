@@ -1,3 +1,18 @@
+defmodule NativeInterpolationLabel do
+  defstruct [:text]
+end
+
+defimpl String.Chars, for: NativeInterpolationLabel do
+  def to_string(%NativeInterpolationLabel{text: text}) do
+    IO.puts("converting label")
+    ["label_", text] |> List.to_string()
+  end
+end
+
+defmodule NativeInterpolationMissing do
+  defstruct [:text]
+end
+
 defmodule NativeRegexFixture do
   def main do
     input = List.first(System.argv(), "É-É")
@@ -137,6 +152,7 @@ defmodule NativeRegexFixture do
         "nil" -> nil
         "integer" -> -123456789012345678901234567890
         "list" -> [?β, [?_], "word"]
+        "record" -> %NativeInterpolationLabel{text: "foo"}
         text -> text
       end
 
@@ -148,6 +164,10 @@ defmodule NativeRegexFixture do
       nil -> IO.puts(Regex.match?(regex, ""))
       _ -> IO.puts(Regex.match?(regex, "#{value}"))
     end
+  end
+
+  def missing_conversion do
+    "#{%NativeInterpolationMissing{text: "x"}}"
   end
 
   defp observe(name, value) do

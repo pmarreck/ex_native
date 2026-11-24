@@ -298,15 +298,27 @@ def check_regex(source, paths, root, env):
 
     for mode, value in [
         ("atom", "café"), ("nil", ""), ("integer", "-123456789012345678901234567890"),
-        ("list", "β_word"), ("text", "text"),
+        ("list", "β_word"), ("text", "text"), ("record", "label_foo"),
     ]:
         oracle = run("elixir", "-r", source, "-e", "NativeRegexFixture.dynamic_values()", "--", mode,
                      root=root, env=env)
-        expected = f"interpolating\n^{value}$\nvalue={value}\ntrue\n".encode()
+        callback = "converting label\n" if mode == "record" else ""
+        expected = f"interpolating\n{callback}^{value}$\n{callback}value={value}\n{callback}true\n".encode()
         assert oracle.stdout == expected, (mode, oracle.stdout)
         if paths:
             native = run(paths["regex-dynamic-values"]["executable"], mode, root=root, env=env)
             assert native.stdout == expected and native.stderr == b"", (mode, native.stderr)
+
+    missing = run("elixir", "-r", source, "-e", "NativeRegexFixture.missing_conversion()",
+                  root=root, env=env, status=1)
+    assert b"Protocol.UndefinedError" in missing.stderr and b"String.Chars" in missing.stderr
+    if paths:
+        missing = run("exn", "check", source, "--entry", "NativeRegexFixture.missing_conversion/0",
+                      "--native", root=root, env=env, status=1)
+        assert b"error[EXN-PROTOCOL]" in missing.stderr and b"NativeInterpolationMissing" in missing.stderr
+        evidence = Path(paths["regex-dynamic-values"]["evidence"]) / "reachability.json"
+        report = json.loads(evidence.read_text())
+        assert "String.Chars.NativeInterpolationLabel.to_string/1" in report["functions"]
 
     oracle = run("elixir", "-r", source, "-e", "NativeRegexFixture.bytes_only()", root=root, env=env)
     assert oracle.stdout == b"true\n"

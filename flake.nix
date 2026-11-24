@@ -302,7 +302,7 @@
         wide-wildcard = applicationFor bitFixtures "wide-integers" "NativeWideBitIntegers.skip/0" null;
       };
       m5FixedSegments = pkgs.runCommand "exnative-m5-fixed-segments-check" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.python3 pkgs.binutils ];
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 pkgs.binutils ];
       } ''
         python3 -B ${./tests/m5/check.py} ${bitFixtures} ${applicationPaths "m5-fixed-segments" bitApplications}
         touch "$out"

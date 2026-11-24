@@ -2376,28 +2376,7 @@ impl Analyzer<'_> {
             }
             Adapter::StringChars => {
                 let value = args.next().expect("resolved String.Chars arity");
-                if value.ty == Type::Binary {
-                    return Ok((value.ty, value.kind));
-                }
-                for ty in self.shapes.alternatives(&value.ty).to_vec() {
-                    match ty {
-                        Type::Binary | Type::Atom => {}
-                        Type::Integer => {
-                            self.record_capability("integer-formatting", adapter.name())
-                        }
-                        ty if self.shapes.is_list_domain(ty) && self.shapes.is_chardata(ty) => {
-                            self.record_capability("utf8-chardata", adapter.name());
-                        }
-                        _ => {
-                            return Err(self.reject(
-                                "EXN-TYPE",
-                                "native interpolation requires binary, atom, integer, or chardata list layouts",
-                                &value.span,
-                            ));
-                        }
-                    }
-                }
-                (Type::Binary, ExprKind::StringChars(Box::new(value)))
+                return self.string_chars(value);
             }
             Adapter::BinaryContains => (
                 Type::Atom,
@@ -2760,6 +2739,97 @@ impl Analyzer<'_> {
             }
         };
         Ok(kind)
+    }
+
+    fn string_chars(&mut self, value: TypedExpr) -> Result<(Type, ExprKind), Diagnostic> {
+        match self.shapes.get(value.ty) {
+            Some(Shape::Struct { module, .. }) => {
+                let module = module.strip_prefix("Elixir.").unwrap_or(module);
+                let implementation =
+                    FunctionId::new(&format!("String.Chars.{module}"), "to_string", 1);
+                let span = value.span.clone();
+                if !self.definitions.contains_key(&implementation) {
+                    return Err(self.reject(
+                        "EXN-PROTOCOL",
+                        format!("no native String.Chars implementation for {module}"),
+                        &span,
+                    ));
+                }
+                let adapter = self.resolve_call(&implementation, true, &span)?;
+                let (ty, kind) = self.lower_call(implementation, adapter, vec![value], &span)?;
+                if ty != Type::Binary {
+                    return Err(self.reject(
+                        "EXN-PROTOCOL",
+                        "String.Chars.to_string/1 must return a binary for native interpolation",
+                        &span,
+                    ));
+                }
+                return Ok((ty, kind));
+            }
+            Some(Shape::Union(members))
+                if members
+                    .iter()
+                    .any(|ty| matches!(self.shapes.get(*ty), Some(Shape::Struct { .. }))) =>
+            {
+                return self.string_chars_variants(value, members.clone());
+            }
+            _ => {}
+        }
+        if value.ty == Type::Binary {
+            return Ok((value.ty, value.kind));
+        }
+        let adapter = Adapter::StringChars.name();
+        for ty in self.shapes.alternatives(&value.ty).to_vec() {
+            match ty {
+                Type::Binary | Type::Atom => {}
+                Type::Integer => self.record_capability("integer-formatting", adapter),
+                ty if self.shapes.is_list_domain(ty) && self.shapes.is_chardata(ty) => {
+                    self.record_capability("utf8-chardata", adapter);
+                }
+                _ => {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "native interpolation requires binary, atom, integer, or chardata list layouts",
+                        &value.span,
+                    ));
+                }
+            }
+        }
+        Ok((Type::Binary, ExprKind::StringChars(Box::new(value))))
+    }
+
+    fn string_chars_variants(
+        &mut self,
+        value: TypedExpr,
+        members: Vec<Type>,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let mut clauses = Vec::with_capacity(members.len());
+        for (member, ty) in members.into_iter().enumerate() {
+            let projected = |ty, steps, suffix| TypedExpr {
+                id: format!("{}.string_chars.{member}.{suffix}", value.id),
+                span: value.span.clone(),
+                ty,
+                kind: ExprKind::CaseValue { subject: 0, steps },
+            };
+            let (ty, kind) =
+                self.string_chars(projected(ty, vec![MatchStep::Variant(member)], "value"))?;
+            clauses.push(CaseClause {
+                checks: vec![MatchCheck::Variant {
+                    value: projected(value.ty, Vec::new(), "subject"),
+                    member,
+                    id: member,
+                }],
+                bindings: Vec::new(),
+                guards: Vec::new(),
+                body: TypedExpr {
+                    id: format!("{}.string_chars.{member}.result", value.id),
+                    span: value.span.clone(),
+                    ty,
+                    kind,
+                },
+            });
+        }
+        Ok(self.case_expression(vec![value], clauses, false, MatchFailure::Unreachable))
     }
 
     fn chardata_value(&mut self, value: TypedExpr, io: bool) -> Result<TypedExpr, Diagnostic> {
