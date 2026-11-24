@@ -167,8 +167,12 @@ impl Proof<'_> {
                     .map(|subject| self.expression(subject, bindings))
                     .collect::<Result<Vec<_>, _>>()?;
                 for clause in clauses {
-                    for check in &clause.checks {
-                        self.expression(check.value(), bindings)?;
+                    for check in clause
+                        .checks
+                        .iter()
+                        .flat_map(crate::analysis::MatchCheck::expressions)
+                    {
+                        self.expression(check, bindings)?;
                     }
                     let mut clause_bindings = bindings.clone();
                     for (version, value) in &clause.bindings {

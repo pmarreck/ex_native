@@ -1,4 +1,4 @@
-use super::{Mapping, Representation, coerce, expression, match_value, type_name};
+use super::{Mapping, Representation, coerce, expression, map_lookup, match_value, type_name};
 use crate::analysis::{ExprKind, FunctionId, MatchCheck, MatchFailure, Type, TypedExpr};
 use crate::shapes::Shape;
 use std::collections::BTreeMap;
@@ -58,16 +58,31 @@ pub(super) fn emit<'a>(
                         len,
                         exact,
                     } => {
-                        let ExprKind::CaseValue { subject, steps } = &value.kind else {
-                            unreachable!("list pattern requires a match subject");
-                        };
-                        mappings.push(Mapping {
-                            generated_line: line,
-                            node: &value.id,
-                            source: &value.span,
-                        });
-                        let value = match_value(*subject, steps, representation);
+                        let value = match_subject(value, line, mappings, representation);
                         write!(rust, "let Some((_list_items{id}, _list_tail{id})) = ({value}).match_prefix::<{len}>({exact})").unwrap();
+                    }
+                    MatchCheck::MapField {
+                        value,
+                        key,
+                        domain,
+                        id,
+                    } => {
+                        let value = match_subject(value, line, mappings, representation);
+                        write!(
+                            rust,
+                            "let Some(_map_value{id}) = {{ let _key: {} = ",
+                            type_name(key.ty, representation)
+                        )
+                        .unwrap();
+                        expression(key, indices, rust, line, mappings, representation);
+                        let lookup = map_lookup(
+                            &format!("({value})"),
+                            "&_key",
+                            key.ty,
+                            *domain,
+                            representation,
+                        );
+                        write!(rust, "; {lookup} }}").unwrap();
                     }
                 }
             }
@@ -129,6 +144,23 @@ pub(super) fn emit<'a>(
         }
     }
     rust.push_str("} }");
+}
+
+fn match_subject<'a>(
+    value: &'a TypedExpr,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) -> String {
+    let ExprKind::CaseValue { subject, steps } = &value.kind else {
+        unreachable!("pattern requires a match subject");
+    };
+    mappings.push(Mapping {
+        generated_line: line,
+        node: &value.id,
+        source: &value.span,
+    });
+    match_value(*subject, steps, representation)
 }
 
 fn guard_test(ty: Type, representation: Representation<'_>) -> String {

@@ -5,7 +5,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## M3
 
-- [ ] Extend ordered matching to map and struct patterns, guard refinements, and source errors.
+- [ ] Extend ordered matching across finite shapes, guard refinements, and source errors.
 - [ ] Lower control flow including `with` and verify scope, failure values, and unmatched `else`.
 
 ## M4

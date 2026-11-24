@@ -356,7 +356,7 @@ impl TypedExpr {
                 clause
                     .checks
                     .iter()
-                    .map(MatchCheck::value)
+                    .flat_map(MatchCheck::expressions)
                     .chain(clause.bindings.iter().map(|(_, value)| value))
                     .chain(&clause.guards)
                     .chain([&clause.body])

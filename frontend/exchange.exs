@@ -307,6 +307,12 @@ defmodule ExNative.Frontend.Exchange do
   defp pattern_node({:{}, _, items}, id, file, origin),
     do: tuple_pattern(items, id, file, origin)
 
+  defp pattern_node({:%{}, _, fields}, id, file, origin),
+    do: field_pattern(fields, id, file, origin)
+
+  defp pattern_node({:%, _, [module, {:%{}, _, fields}]}, id, file, origin) when is_atom(module),
+    do: field_pattern([{:__struct__, module} | fields], id, file, origin)
+
   defp pattern_node({left, right}, id, file, origin),
     do: tuple_pattern([left, right], id, file, origin)
 
@@ -328,6 +334,18 @@ defmodule ExNative.Frontend.Exchange do
 
   defp tuple_pattern(items, id, file, origin) do
     %{kind: "tuple", items: Enum.with_index(items, &pattern(&1, "#{id}.#{&2}", file, origin))}
+  end
+
+  defp field_pattern(fields, id, file, origin) do
+    %{
+      kind: "fields",
+      entries: Enum.with_index(fields, fn {key, value}, index ->
+        [
+          pattern(key, "#{id}.#{index}.key", file, origin),
+          pattern(value, "#{id}.#{index}.value", file, origin)
+        ]
+      end)
+    }
   end
 
   defp list_pattern_parts([{:|, _, [head, tail]}], reversed),

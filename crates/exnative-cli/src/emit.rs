@@ -1113,6 +1113,8 @@ fn match_value(subject: usize, steps: &[MatchStep], representation: Representati
                 value = format!("(*_list_items{prefix}[{index}])")
             }
             MatchStep::ListTail { prefix } => value = format!("_list_tail{prefix}"),
+            MatchStep::MapValue(id) => value = format!("(*_map_value{id})"),
+            MatchStep::StructModule(module) => value = format!("{module:?}"),
             MatchStep::Bits {
                 offset,
                 width,

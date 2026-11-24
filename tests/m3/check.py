@@ -98,6 +98,19 @@ def check_list_patterns(source, paths, root, env):
         assert report["dependencies"] == []
 
 
+def check_map_patterns(source, paths, root, env):
+    prefix = b"present nil\npresent\nabsent\n"
+    suffix = b"record\nsame_tag\nwrong_module\nmap\nfloat\nnested\n"
+    for args, lookup in [((), b"42\n"), (("other",), b"missing\n")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeMapPatterns.main()", "--", *args, root=root, env=env)
+        assert oracle.stdout == prefix + lookup + suffix, (args, oracle.stdout)
+        if paths:
+            assert run(paths["maps"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
+    if paths:
+        report = json.loads((Path(paths["maps"]["evidence"]) / "reachability.json").read_text())
+        assert report["dependencies"] == []
+
+
 if __name__ == "__main__":
     fixtures = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -107,4 +120,5 @@ if __name__ == "__main__":
         check(fixtures / "case.ex", paths, root, env)
         check_function_clauses(fixtures / "functions.ex", paths, root, env)
         check_list_patterns(fixtures / "lists.ex", paths, root, env)
-    print("Ordered cases, function clauses, and list patterns passed")
+        check_map_patterns(fixtures / "maps.ex", paths, root, env)
+    print("Ordered cases, function clauses, and collection patterns passed")

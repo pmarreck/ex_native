@@ -2,7 +2,7 @@ use super::{Analyzer, ExprKind, FunctionId, Type, TypedExpr, decode_hex};
 use crate::compare::Comparison;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
-use crate::wire::{BitSegment, Clause, Expr, Pattern, PatternNode};
+use crate::wire::{BitSegment, Clause, Expr, Node, Pattern, PatternNode};
 use std::collections::BTreeMap;
 
 pub struct CaseClause {
@@ -20,13 +20,21 @@ pub enum MatchCheck {
         len: usize,
         exact: bool,
     },
+    MapField {
+        value: TypedExpr,
+        key: TypedExpr,
+        domain: Type,
+        id: usize,
+    },
 }
 
 impl MatchCheck {
-    pub fn value(&self) -> &TypedExpr {
-        match self {
-            Self::Predicate(value) | Self::ListPrefix { value, .. } => value,
-        }
+    pub fn expressions(&self) -> impl Iterator<Item = &TypedExpr> {
+        let (value, key) = match self {
+            Self::Predicate(value) | Self::ListPrefix { value, .. } => (value, None),
+            Self::MapField { value, key, .. } => (value, Some(key)),
+        };
+        std::iter::once(value).chain(key)
     }
 }
 
@@ -45,6 +53,8 @@ pub enum MatchStep {
     ListTail {
         prefix: usize,
     },
+    MapValue(usize),
+    StructModule(String),
     Bits {
         offset: usize,
         width: usize,
@@ -78,7 +88,7 @@ impl Subject {
 struct PatternPlan {
     checks: Vec<MatchCheck>,
     bindings: BTreeMap<u32, (Subject, Span)>,
-    next_prefix: usize,
+    next_slot: usize,
 }
 
 impl Analyzer<'_> {
@@ -204,18 +214,7 @@ impl Analyzer<'_> {
             PatternNode::Pin {
                 version: Some(version),
             } => {
-                let ty = outer
-                    .iter()
-                    .find_map(|(key, ty)| (key == version).then_some(*ty))
-                    .ok_or_else(|| {
-                        self.reject("EXN-PATTERN", "pin requires a visible binding", span)
-                    })?;
-                let expected = TypedExpr {
-                    id: "pinned pattern variable".into(),
-                    span: span.clone(),
-                    ty,
-                    kind: ExprKind::Variable(*version),
-                };
+                let expected = self.pin(*version, outer, span)?;
                 plan.exact(subject, expected, span);
             }
             PatternNode::Literal { value } => {
@@ -280,6 +279,9 @@ impl Analyzer<'_> {
                     span,
                 ));
             }
+            PatternNode::Fields { entries } => {
+                return self.field_pattern(entries, span, subject, plan, caller, outer);
+            }
             PatternNode::Unsupported { description } => {
                 return Err(self.reject(
                     "EXN-PATTERN",
@@ -289,6 +291,123 @@ impl Analyzer<'_> {
             }
         }
         Ok(true)
+    }
+
+    fn pin(
+        &self,
+        version: u32,
+        outer: &[(u32, Type)],
+        span: &Span,
+    ) -> Result<TypedExpr, Diagnostic> {
+        let ty = outer
+            .iter()
+            .find_map(|(key, ty)| (*key == version).then_some(*ty))
+            .ok_or_else(|| self.reject("EXN-PATTERN", "pin requires a visible binding", span))?;
+        Ok(TypedExpr {
+            id: format!("pin.{version}"),
+            span: span.clone(),
+            ty,
+            kind: ExprKind::Variable(version),
+        })
+    }
+
+    fn field_pattern(
+        &mut self,
+        entries: &[(Pattern, Pattern)],
+        span: &Span,
+        subject: &Subject,
+        plan: &mut PatternPlan,
+        caller: &FunctionId,
+        outer: &[(u32, Type)],
+    ) -> Result<bool, Diagnostic> {
+        match self.shapes.get(subject.ty).cloned() {
+            Some(Shape::Map(Some((domain, value_type)))) => {
+                for (key, expected) in entries {
+                    let key = match &key.node {
+                        PatternNode::Pin {
+                            version: Some(version),
+                        } => self.pin(*version, outer, &key.span)?,
+                        PatternNode::Literal { value } => self.expression(value, caller, outer)?,
+                        _ => {
+                            return Err(self.reject(
+                                "EXN-PATTERN",
+                                "map pattern key requires a scalar literal or pin",
+                                &key.span,
+                            ));
+                        }
+                    };
+                    self.require_scalar_domain(key.ty, "map pattern keys", &key.span)?;
+                    if !self.shapes.overlaps(domain, key.ty) {
+                        return Ok(false);
+                    }
+                    let id = plan.slot();
+                    plan.checks.push(MatchCheck::MapField {
+                        value: subject.expression("map-pattern-subject", span),
+                        key,
+                        domain,
+                        id,
+                    });
+                    let field = Subject {
+                        index: subject.index,
+                        ty: value_type,
+                        steps: vec![MatchStep::MapValue(id)],
+                    };
+                    if !self.pattern(expected, &field, plan, caller, outer)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            Some(Shape::Map(None)) => Ok(entries.is_empty()),
+            Some(Shape::Struct { module, fields }) => {
+                for (key, expected) in entries {
+                    let PatternNode::Literal {
+                        value:
+                            Expr {
+                                node: Node::Atom { value: key },
+                                ..
+                            },
+                    } = &key.node
+                    else {
+                        return Err(self.reject(
+                            "EXN-PATTERN",
+                            "struct field patterns currently need literal atom keys",
+                            &key.span,
+                        ));
+                    };
+                    let mut field = subject.clone();
+                    if key == "__struct__" {
+                        field.ty = Type::Atom;
+                        field.steps.push(MatchStep::StructModule(module.clone()));
+                    } else {
+                        let Ok(index) = fields.binary_search_by(|(field, _)| field.cmp(key)) else {
+                            return Ok(false);
+                        };
+                        field.ty = fields[index].1;
+                        field.steps.push(MatchStep::Field(index));
+                    }
+                    if !self.pattern(expected, &field, plan, caller, outer)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            _ => {
+                if self.shapes.alternatives(&subject.ty).iter().any(|ty| {
+                    matches!(
+                        self.shapes.get(*ty),
+                        Some(Shape::Map(_) | Shape::Struct { .. })
+                    )
+                }) {
+                    return Err(self.reject(
+                        "EXN-PATTERN",
+                        "map patterns currently require one map or struct shape",
+                        span,
+                    ));
+                }
+                Ok(false)
+            }
+        }
     }
 
     fn list_pattern(
@@ -319,8 +438,7 @@ impl Analyzer<'_> {
         if element.is_none() && !items.is_empty() {
             return Ok(false);
         }
-        let prefix = plan.next_prefix;
-        plan.next_prefix += 1;
+        let prefix = plan.slot();
         plan.checks.push(MatchCheck::ListPrefix {
             value: subject.expression("list-pattern-prefix", span),
             id: prefix,
@@ -476,6 +594,12 @@ impl Analyzer<'_> {
 }
 
 impl PatternPlan {
+    fn slot(&mut self) -> usize {
+        let slot = self.next_slot;
+        self.next_slot += 1;
+        slot
+    }
+
     fn exact(&mut self, subject: &Subject, expected: TypedExpr, span: &Span) {
         let id = expected.id.clone();
         self.checks.push(MatchCheck::Predicate(TypedExpr {

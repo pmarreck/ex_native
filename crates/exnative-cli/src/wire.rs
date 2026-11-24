@@ -188,6 +188,9 @@ pub enum PatternNode {
     Tuple {
         items: Vec<Pattern>,
     },
+    Fields {
+        entries: Vec<(Pattern, Pattern)>,
+    },
     List {
         items: Vec<Pattern>,
         tail: Option<Box<Pattern>>,
