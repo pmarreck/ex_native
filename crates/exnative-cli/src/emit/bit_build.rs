@@ -1,5 +1,6 @@
 use super::{Mapping, Representation, case, expression, finish_bit_writer, little_endian};
-use crate::analysis::{BitPartKind, BitWidth, ExprKind, FunctionId, TypedExpr};
+use crate::analysis::{BitPartKind, BitWidth, ExprKind, FunctionId, Type, TypedExpr};
+use crate::wire::BitEncoding;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -17,16 +18,13 @@ pub(super) fn build<'a>(
     rust.push_str("{ let mut _writer = BitWriter::default(); ");
     for (index, part) in parts.iter().enumerate() {
         let segment = index + 1;
-        let name = match part.kind {
-            BitPartKind::Integer(_) => "integer",
-            BitPartKind::Slice => "binary",
-        };
+        let name = part.kind.name();
         rust.push_str("let _bit_value = ");
         expression(&part.value, indices, rust, line, mappings, representation);
         rust.push_str("; ");
-        match &part.width {
-            BitWidth::Constant(width) => write!(rust, "let _width = {width}usize; ").unwrap(),
-            BitWidth::Sized { value, unit, .. } => {
+        match part.kind.width() {
+            Some(BitWidth::Constant(width)) => write!(rust, "let _width = {width}usize; ").unwrap(),
+            Some(BitWidth::Sized { value, unit, .. }) => {
                 rust.push_str("let _size = ");
                 expression(value, indices, rust, line, mappings, representation);
                 let invalid = if representation.bigint {
@@ -37,22 +35,38 @@ pub(super) fn build<'a>(
                 let convert = case::integer_size(value.ty, representation);
                 write!(rust, "; if {invalid} {{ return Err(RuntimeError::BitConstruction({segment}, {name:?}, format!(\"expected a non-negative integer as size but got: {{_size}}\"))); }} let _width = Some(_size).and_then({convert}).and_then(|length| length.checked_mul({unit})).ok_or(RuntimeError::SystemLimit)?; ").unwrap();
             }
-            BitWidth::Remaining(_) => {}
+            Some(BitWidth::Remaining(_)) | None => {}
         }
-        match part.kind {
-            BitPartKind::Integer(order) => {
+        match &part.kind {
+            BitPartKind::Integer(_, order) => {
                 let method = if representation.bigint {
                     "integer"
                 } else {
                     "small_integer"
                 };
-                let little = little_endian(order);
+                let little = little_endian(*order);
                 write!(rust, "_writer.{method}(_bit_value, _width, {little})?; ").unwrap();
             }
-            BitPartKind::Slice => {
+            BitPartKind::Float(_, order) => {
+                let little = little_endian(*order);
+                let value = float_input("&_bit_value", part.value.ty, segment, representation);
+                write!(rust, "if !matches!(_width, 16 | 32 | 64) {{ return Err(RuntimeError::BitConstruction({segment}, {name:?}, format!(\"expected one of the supported sizes 16, 32, or 64 but got: {{_width}}\"))); }} _writer.float({value}, _width, {little})?; ").unwrap();
+            }
+            BitPartKind::Unicode(encoding, order) => {
+                let convert = case::integer_size(part.value.ty, representation);
+                write!(rust, "let _character = Some(_bit_value.clone()).and_then({convert}).and_then(|point| u32::try_from(point).ok()).and_then(char::from_u32).ok_or_else(|| RuntimeError::BitConstruction({segment}, {name:?}, format!(\"expected a non-negative integer encodable as {name} but got: {{_bit_value}}\")))?; ").unwrap();
+                let args = match encoding {
+                    BitEncoding::Utf8 => "_character".into(),
+                    BitEncoding::Utf16 | BitEncoding::Utf32 => {
+                        format!("_character, {}", little_endian(*order))
+                    }
+                };
+                write!(rust, "_writer.{name}({args})?; ").unwrap();
+            }
+            BitPartKind::Slice(width) => {
                 rust.push_str("let _view = _bit_value.bit_view(); ");
                 let value = case::value_text("&_bit_value", part.value.ty, representation);
-                match part.width {
+                match width {
                     BitWidth::Remaining(1) => rust.push_str("let _width = _view.bits; "),
                     BitWidth::Remaining(unit) => {
                         write!(rust, "let _width = _view.remainder_end(0, {unit}).ok_or_else(|| RuntimeError::BitConstruction({segment}, {name:?}, format!(\"the size of the value {{}} is not a multiple of the unit for the segment\", {value})))?; ").unwrap();
@@ -71,4 +85,35 @@ pub(super) fn build<'a>(
         finish_bit_writer("_writer", expr.ty, representation)
     )
     .unwrap();
+}
+
+fn float_input(
+    value: &str,
+    ty: Type,
+    segment: usize,
+    representation: Representation<'_>,
+) -> String {
+    match ty {
+        Type::Float => format!("f64::from_bits(({value}).0)"),
+        Type::Integer if representation.bigint => format!(
+            "integer_float({value}).map_err(|_| RuntimeError::BitConstruction({segment}, \"float\", format!(\"the value {{}} is outside the range expressible as a float\", {value})))?"
+        ),
+        Type::Integer => format!("*({value}) as f64"),
+        Type::Shape(id) => {
+            let mut branches = format!("match {value} {{ ");
+            for (index, member) in representation
+                .shapes
+                .alternatives(&ty)
+                .iter()
+                .copied()
+                .enumerate()
+            {
+                let part = float_input("member", member, segment, representation);
+                write!(branches, "Shape{id}::V{index}(member) => {part}, ").unwrap();
+            }
+            branches.push('}');
+            branches
+        }
+        _ => unreachable!("float construction requires a number"),
+    }
 }

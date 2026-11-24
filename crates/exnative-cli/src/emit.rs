@@ -113,10 +113,9 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         shapes: &program.shapes,
     };
     let equality = Equality::collect(program, representation);
-    let float_runtime = program
-        .reachability
-        .capabilities
-        .contains_key("float-arithmetic");
+    let float_runtime = ["float-arithmetic", "bit-float-construction"]
+        .iter()
+        .any(|capability| program.reachability.capabilities.contains_key(*capability));
     let pattern_runtime = [
         "ordered-case",
         "function-clauses",
@@ -159,6 +158,14 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         if bit_writer {
             rust.push_str(include_str!("runtime/bits_write.rs"));
             rust.push('\n');
+            if program
+                .reachability
+                .capabilities
+                .contains_key("encoded-bit-segments")
+            {
+                rust.push_str(include_str!("runtime/bits_encode.rs"));
+                rust.push('\n');
+            }
             if bigint {
                 rust.push_str(include_str!("runtime/bits_write_big.rs"));
                 rust.push('\n');

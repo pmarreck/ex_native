@@ -323,6 +323,16 @@ pub enum BuildSegment {
         size: NumericBitSize,
         order: BitOrder,
     },
+    Float {
+        value: Expr,
+        size: NumericBitSize,
+        order: BitOrder,
+    },
+    Unicode {
+        value: Expr,
+        encoding: BitEncoding,
+        order: BitOrder,
+    },
     Slice {
         value: Expr,
         size: Option<Expr>,

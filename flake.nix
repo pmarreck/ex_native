@@ -201,6 +201,9 @@
         construction-negative = applicationFor bitFixtures "construction" "NativeBitConstruction.negative/0" null;
         construction-short = applicationFor bitFixtures "construction" "NativeBitConstruction.short/0" null;
         construction-unit = applicationFor bitFixtures "construction" "NativeBitConstruction.invalid_unit/0" null;
+        encoding = applicationFor bitFixtures "encoding" "NativeBitEncoding.main/0" bigintVendor;
+        encoding-width = applicationFor bitFixtures "encoding" "NativeBitEncoding.invalid_float/0" null;
+        encoding-scalar = applicationFor bitFixtures "encoding" "NativeBitEncoding.invalid_scalar/0" null;
         slices = applicationFor bitFixtures "slices" "NativeBitSlices.main/0" null;
         slice-large = applicationFor bitFixtures "slices" "NativeBitSlices.edge_sizes/0" bigintVendor;
         slice-expressions = applicationFor bitFixtures "slices" "NativeBitSlices.size_expressions/0" bigintVendor;

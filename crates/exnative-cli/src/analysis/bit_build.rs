@@ -1,16 +1,37 @@
 use super::{Analyzer, BitWidth, ExprKind, FunctionId, Type, TypedExpr};
 use crate::diagnostic::Diagnostic;
-use crate::wire::{BitOrder, BuildSegment, Expr, NumericBitSize};
+use crate::wire::{BitEncoding, BitOrder, BuildSegment, Expr, NumericBitSize};
 
 pub struct BitPart {
     pub value: TypedExpr,
-    pub width: BitWidth,
     pub kind: BitPartKind,
 }
 
 pub enum BitPartKind {
-    Integer(BitOrder),
-    Slice,
+    Integer(BitWidth, BitOrder),
+    Float(BitWidth, BitOrder),
+    Slice(BitWidth),
+    Unicode(BitEncoding, BitOrder),
+}
+
+impl BitPartKind {
+    pub fn width(&self) -> Option<&BitWidth> {
+        match self {
+            Self::Integer(width, _) | Self::Float(width, _) | Self::Slice(width) => Some(width),
+            Self::Unicode(..) => None,
+        }
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Integer(..) => "integer",
+            Self::Float(..) => "float",
+            Self::Slice(..) => "binary",
+            Self::Unicode(BitEncoding::Utf8, _) => "utf8",
+            Self::Unicode(BitEncoding::Utf16, _) => "utf16",
+            Self::Unicode(BitEncoding::Utf32, _) => "utf32",
+        }
+    }
 }
 
 impl Analyzer<'_> {
@@ -23,11 +44,10 @@ impl Analyzer<'_> {
         let mut remainder = Some(0usize);
         let mut parts = Vec::with_capacity(segments.len());
         for segment in segments {
-            let (value, width, kind) = match segment {
+            let (value, kind) = match segment {
                 BuildSegment::Literal { value } => (
                     self.expression(value, caller, scope)?,
-                    BitWidth::Remaining(1),
-                    BitPartKind::Slice,
+                    BitPartKind::Slice(BitWidth::Remaining(1)),
                 ),
                 BuildSegment::Integer { value, size, order } => {
                     let value = self.expression(value, caller, scope)?;
@@ -38,13 +58,43 @@ impl Analyzer<'_> {
                             &value.span,
                         ));
                     }
-                    let width = match size {
-                        NumericBitSize::Fixed { width } => BitWidth::Constant(*width),
-                        NumericBitSize::Variable { value, unit } => {
-                            self.build_width(value, *unit, caller, scope)?
-                        }
-                    };
-                    (value, width, BitPartKind::Integer(*order))
+                    let width = self.build_numeric_width(size, caller, scope)?;
+                    (value, BitPartKind::Integer(width, *order))
+                }
+                BuildSegment::Float { value, size, order } => {
+                    let value = self.expression(value, caller, scope)?;
+                    if !self
+                        .shapes
+                        .alternatives(&value.ty)
+                        .iter()
+                        .all(|ty| matches!(ty, Type::Integer | Type::Float))
+                    {
+                        return Err(self.reject(
+                            "EXN-TYPE-UNRESOLVED",
+                            "float bit construction requires a number",
+                            &value.span,
+                        ));
+                    }
+                    let width = self.build_numeric_width(size, caller, scope)?;
+                    self.record_capability("bit-float-construction", "float bit construction");
+                    self.record_capability("encoded-bit-segments", "float bit construction");
+                    (value, BitPartKind::Float(width, *order))
+                }
+                BuildSegment::Unicode {
+                    value,
+                    encoding,
+                    order,
+                } => {
+                    let value = self.expression(value, caller, scope)?;
+                    if value.ty != Type::Integer {
+                        return Err(self.reject(
+                            "EXN-TYPE-UNRESOLVED",
+                            "Unicode bit construction requires an integer value",
+                            &value.span,
+                        ));
+                    }
+                    self.record_capability("encoded-bit-segments", "Unicode bit construction");
+                    (value, BitPartKind::Unicode(*encoding, *order))
                 }
                 BuildSegment::Slice { value, size, unit } => {
                     let value = self.expression(value, caller, scope)?;
@@ -64,7 +114,7 @@ impl Analyzer<'_> {
                         Some(size) => self.build_width(size, *unit, caller, scope)?,
                         None => BitWidth::Remaining(*unit),
                     };
-                    (value, width, BitPartKind::Slice)
+                    (value, BitPartKind::Slice(width))
                 }
                 BuildSegment::Unsupported { span, description } => {
                     return Err(self.reject(
@@ -74,19 +124,29 @@ impl Analyzer<'_> {
                     ));
                 }
             };
-            let alignment = match &width {
-                BitWidth::Constant(width) => Some(width % 8),
-                BitWidth::Sized { unit, .. } => (unit % 8 == 0).then_some(0),
-                BitWidth::Remaining(unit) if unit % 8 == 0 || value.ty == Type::Binary => Some(0),
-                BitWidth::Remaining(_) => match &value.kind {
+            let alignment = match &kind {
+                BitPartKind::Float(..) | BitPartKind::Unicode(..) => Some(0),
+                BitPartKind::Integer(BitWidth::Constant(width), _)
+                | BitPartKind::Slice(BitWidth::Constant(width)) => Some(width % 8),
+                BitPartKind::Integer(BitWidth::Sized { unit, .. }, _)
+                | BitPartKind::Slice(BitWidth::Sized { unit, .. }) => (unit % 8 == 0).then_some(0),
+                BitPartKind::Slice(BitWidth::Remaining(unit))
+                    if unit % 8 == 0 || value.ty == Type::Binary =>
+                {
+                    Some(0)
+                }
+                BitPartKind::Slice(BitWidth::Remaining(_)) => match &value.kind {
                     ExprKind::Bitstring { bits, .. } => Some(bits % 8),
                     _ => None,
                 },
+                BitPartKind::Integer(BitWidth::Remaining(_), _) => {
+                    unreachable!("integer construction has a width")
+                }
             };
             remainder = remainder
                 .zip(alignment)
                 .map(|(left, right)| (left + right) % 8);
-            parts.push(BitPart { value, width, kind });
+            parts.push(BitPart { value, kind });
         }
         self.record_capability("bit-writer", "bitstring construction");
         self.record_capability("bit-segments", "bitstring construction");
@@ -97,6 +157,20 @@ impl Analyzer<'_> {
             None => self.shapes.union([Type::Binary, Type::Bitstring]),
         };
         Ok((ty, ExprKind::BitBuild(parts)))
+    }
+
+    fn build_numeric_width(
+        &mut self,
+        size: &NumericBitSize,
+        caller: &FunctionId,
+        scope: &[(u32, Type)],
+    ) -> Result<BitWidth, Diagnostic> {
+        match size {
+            NumericBitSize::Fixed { width } => Ok(BitWidth::Constant(*width)),
+            NumericBitSize::Variable { value, unit } => {
+                self.build_width(value, *unit, caller, scope)
+            }
+        }
     }
 
     fn build_width(

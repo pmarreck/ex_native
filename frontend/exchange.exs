@@ -533,9 +533,9 @@ defmodule ExNative.Frontend.Exchange do
     origin = span(file, meta, fallback)
 
     case bit_format(spec) do
-      {:ok, %{type: :integer, order: order} = format} ->
+      {:ok, %{type: type, order: order} = format} when type in [:integer, :float] ->
         %{
-          kind: "integer",
+          kind: Atom.to_string(type),
           value: expression(value, id <> ".value", file, origin),
           size: numeric_segment_size(format, id, file, origin),
           order: Atom.to_string(order)
@@ -549,8 +549,13 @@ defmodule ExNative.Frontend.Exchange do
           unit: format.unit || if(type == :binary, do: 8, else: 1)
         }
 
-      {:ok, %{type: type}} ->
-        %{kind: "unsupported", span: origin, description: "runtime #{type} construction"}
+      {:ok, %{type: type, order: order}} when type in [:utf8, :utf16, :utf32] ->
+        %{
+          kind: "unicode",
+          value: expression(value, id <> ".value", file, origin),
+          encoding: Atom.to_string(type),
+          order: Atom.to_string(order)
+        }
 
       {:error, description} ->
         %{kind: "unsupported", span: origin, description: description}

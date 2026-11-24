@@ -415,7 +415,8 @@ impl TypedExpr {
             .chain(entries.iter().flat_map(|(key, value)| [key, value]))
             .chain(fields.iter().map(|(_, value)| value))
             .chain(segments.iter().flat_map(|segment| {
-                std::iter::once(&segment.value).chain(segment.width.expression())
+                std::iter::once(&segment.value)
+                    .chain(segment.kind.width().and_then(BitWidth::expression))
             }))
             .chain(clauses.iter().flat_map(|clause| {
                 clause
