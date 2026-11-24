@@ -443,23 +443,23 @@ defmodule ExNative.Frontend.Exchange do
   defp bit_size_expression(value, id, file, origin), do: expression(value, id, file, origin)
 
   defp integer_bit_pattern(format, value, id, file, origin) do
-    case integer_bit_width(format) do
-      {:ok, width} when width <= 64 ->
-        %{
-          kind: "integer",
-          span: origin,
-          width: width,
-          little: format.order == :little,
-          signed: format.signed,
-          pattern: pattern(value, id, file, origin)
-        }
-
-      {:ok, _} ->
-        %{kind: "unsupported", span: origin, description: "integer bit segment wider than 64 bits"}
-
-      {:error, description} ->
-        %{kind: "unsupported", span: origin, description: description}
+    size = case integer_bit_width(format) do
+      {:ok, width} -> %{kind: "fixed", width: width}
+      :dynamic -> %{
+        kind: "variable",
+        value: bit_size_expression(format.size, id <> ".size", file, origin),
+        unit: format.unit || 1
+      }
     end
+
+    %{
+      kind: "integer",
+      span: origin,
+      size: size,
+      order: Atom.to_string(format.order),
+      signed: format.signed,
+      pattern: pattern(value, id, file, origin)
+    }
   end
 
   defp literal_bit_part({:"::", _, [bytes, {:binary, _, _}]}) when is_binary(bytes),
@@ -471,6 +471,7 @@ defmodule ExNative.Frontend.Exchange do
       case order do
         :big -> <<value::big-size(width)>>
         :little -> <<value::little-size(width)>>
+        :native -> nil
       end
     else
       _ -> nil
@@ -489,7 +490,7 @@ defmodule ExNative.Frontend.Exchange do
     if is_integer(size) and size >= 0 do
       {:ok, size * (format.unit || 1)}
     else
-      {:error, "dynamic bit segment size"}
+      :dynamic
     end
   end
 
@@ -503,7 +504,7 @@ defmodule ExNative.Frontend.Exchange do
     do: {:ok, %{format | size: size}}
   defp bit_options({:unit, _, [unit]}, format) when is_integer(unit) and unit > 0,
     do: {:ok, %{format | unit: unit}}
-  defp bit_options({order, _, _}, format) when order in [:big, :little],
+  defp bit_options({order, _, _}, format) when order in [:big, :little, :native],
     do: {:ok, %{format | order: order}}
   defp bit_options({sign, _, _}, format) when sign in [:signed, :unsigned],
     do: {:ok, %{format | signed: sign == :signed}}

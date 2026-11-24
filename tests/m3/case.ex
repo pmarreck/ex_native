@@ -25,11 +25,11 @@ defmodule NativeCase do
     end
   end
 
-  def variable_segment, do: read_segment("A", 8)
+  def expression_segment, do: read_segment("A", 7)
 
   defp read_segment(payload, size) do
     case payload do
-      <<byte::size(size)>> -> IO.puts(byte)
+      <<byte::size(size + 1)>> -> IO.puts(byte)
     end
   end
 

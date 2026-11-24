@@ -54,13 +54,29 @@ def check_slices(source, paths, root, env):
         assert run(paths["slice-large"]["executable"], root=root, env=env).stdout == oracle.stdout
 
 
+def check_wide_integers(source, paths, root, env):
+    prefix = b"true\n" * 4 + b"18364758544493064720\n15762207071530121241413\n-15762207071530121241413\n"
+    prefix += b"0\n-1\nmismatch\nmismatch\n"
+    native_endian = str(int.from_bytes(b"AB", sys.byteorder)).encode() + b"\n"
+    for args, decoded in [((), b"not two bytes\n"), (("AB",), native_endian)]:
+        oracle = run("elixir", "-r", source, "-e", "NativeWideBitIntegers.main()", "--", *args, root=root, env=env)
+        assert oracle.stdout == prefix + decoded, (args, oracle.stdout)
+        if paths:
+            assert run(paths["wide-integers"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
+    oracle = run("elixir", "-r", source, "-e", "NativeWideBitIntegers.skip()", root=root, env=env)
+    assert oracle.stdout == b"wide match\n"
+    if paths:
+        assert run(paths["wide-wildcard"]["executable"], root=root, env=env).stdout == oracle.stdout
+
+
 def check_graphs(paths):
     for name, app in paths.items():
         report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
-        expected_deps = ["ibig"] if name == "slice-large" else []
+        expected_deps = ["ibig"] if name in {"slice-large", "wide-integers"} else []
         assert report["dependencies"] == expected_deps
         assert ("bit-segments" in report["capabilities"]) == (name != "invalid-text")
         assert ("binary-slices" in report["capabilities"]) == (name in {"slices", "slice-large"})
+        assert ("variable-integer-segments" in report["capabilities"]) == (name == "wide-integers")
 
 
 if __name__ == "__main__":
@@ -72,6 +88,7 @@ if __name__ == "__main__":
         check(fixtures / "segments.ex", paths, root, env)
         check_raw_bytes(fixtures / "raw-bytes.ex", paths, root, env)
         check_slices(fixtures / "slices.ex", paths, root, env)
+        check_wide_integers(fixtures / "wide-integers.ex", paths, root, env)
     if paths:
         check_graphs(paths)
     print("Bitstring integer fields, binary slices, and byte checks passed")

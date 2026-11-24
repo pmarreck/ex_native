@@ -201,6 +201,8 @@
         raw-bytes = applicationFor bitFixtures "raw-bytes" "NativeRawBytes.main/0" null;
         segments = applicationFor bitFixtures "segments" "NativeBitFields.main/0" null;
         widths = applicationFor bitFixtures "segments" "NativeBitFields.widths/0" null;
+        wide-integers = applicationFor bitFixtures "wide-integers" "NativeWideBitIntegers.main/0" bigintVendor;
+        wide-wildcard = applicationFor bitFixtures "wide-integers" "NativeWideBitIntegers.skip/0" null;
       };
       m5FixedSegments = pkgs.runCommand "exnative-m5-fixed-segments-check" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.python3 ];

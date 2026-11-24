@@ -3,7 +3,7 @@ use crate::compare::Comparison;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
 use crate::type_predicate::TypePredicate;
-use crate::wire::{BitSegment, Clause, Expr, Node, Pattern, PatternNode};
+use crate::wire::{BitOrder, BitSegment, Clause, Expr, IntegerBitSize, Node, Pattern, PatternNode};
 use std::collections::BTreeMap;
 
 mod with;
@@ -99,8 +99,9 @@ pub enum MatchStep {
     Bits {
         start: BitPosition,
         end: BitPosition,
-        little: bool,
+        order: BitOrder,
         signed: bool,
+        wide: bool,
     },
     BinarySlice {
         start: BitPosition,
@@ -606,9 +607,16 @@ impl Analyzer<'_> {
         else {
             return Ok(false);
         };
-        let check_each = segments
-            .iter()
-            .any(|segment| matches!(segment, BitSegment::Binary { .. }));
+        let check_each = segments.iter().any(|segment| {
+            matches!(
+                segment,
+                BitSegment::Binary { .. }
+                    | BitSegment::Integer {
+                        size: IntegerBitSize::Variable { .. },
+                        ..
+                    }
+            )
+        });
         let check_index = plan.checks.len();
         let mut offset = BitPosition::Constant(0);
         for segment in segments {
@@ -616,34 +624,36 @@ impl Analyzer<'_> {
             let (field, ty, step) = match segment {
                 BitSegment::Integer {
                     span,
-                    width,
-                    little,
+                    size,
+                    order,
                     signed,
                     pattern,
                 } => {
-                    if *width > 64 || (*width == 64 && !signed) {
-                        return Err(self.reject(
-                            "EXN-PATTERN",
-                            "fixed integer segments admit at most 63 unsigned bits or 64 signed bits",
-                            span,
-                        ));
-                    }
-                    offset = self.bit_extent(
-                        &subject,
-                        plan,
-                        span,
-                        start,
-                        BitWidth::Constant(*width),
-                        check_each,
-                    )?;
+                    let width = match size {
+                        IntegerBitSize::Fixed { width } => BitWidth::Constant(*width),
+                        IntegerBitSize::Variable { value, unit } => {
+                            let Some(width) = self.bit_width(value, *unit, plan, caller, outer)?
+                            else {
+                                return Ok(false);
+                            };
+                            self.record_capability(
+                                "variable-integer-segments",
+                                "variable-width integer match",
+                            );
+                            width
+                        }
+                    };
+                    let wide = !matches!(width, BitWidth::Constant(bits) if bits < 64 || (bits == 64 && *signed));
+                    offset = self.bit_extent(&subject, plan, span, start, width, check_each)?;
                     (
                         pattern,
                         Type::Integer,
                         MatchStep::Bits {
                             start,
                             end: offset,
-                            little: *little,
+                            order: *order,
                             signed: *signed,
+                            wide,
                         },
                     )
                 }
@@ -753,32 +763,33 @@ impl Analyzer<'_> {
         caller: &FunctionId,
         outer: &[(u32, Type)],
     ) -> Result<Option<BitWidth>, Diagnostic> {
-        let value =
-            match &size.node {
-                Node::Integer { decimal } => {
-                    return Ok(decimal
-                        .parse::<usize>()
-                        .ok()
-                        .and_then(|size| size.checked_mul(unit))
-                        .map(BitWidth::Constant));
-                }
-                Node::Variable { version } => match plan.bindings.get(version) {
-                    Some((subject, _)) => subject.expression(&size.id, &size.span),
-                    None => self.expression(size, caller, outer)?,
-                },
-                _ => return Err(self.reject(
+        let value = match &size.node {
+            Node::Integer { decimal } => {
+                return Ok(decimal
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|size| size.checked_mul(unit))
+                    .map(BitWidth::Constant));
+            }
+            Node::Variable { version } => match plan.bindings.get(version) {
+                Some((subject, _)) => subject.expression(&size.id, &size.span),
+                None => self.expression(size, caller, outer)?,
+            },
+            _ => {
+                return Err(self.reject(
                     "EXN-PATTERN",
-                    "native binary segment sizes currently require an integer literal or variable",
+                    "native segment sizes currently require an integer literal or variable",
                     &size.span,
-                )),
-            };
+                ));
+            }
+        };
         if value.ty == Type::Integer {
             return Ok(Some(BitWidth::Sized(Box::new(value), unit)));
         }
         if self.shapes.alternatives(&value.ty).contains(&Type::Integer) {
             return Err(self.reject(
                 "EXN-PATTERN",
-                "native binary segment sizes currently require one integer type",
+                "native segment sizes currently require one integer type",
                 &size.span,
             ));
         }

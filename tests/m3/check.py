@@ -46,12 +46,12 @@ def check(source, paths, root, env):
         assert "ordered-case" in report["capabilities"]
 
     result = run(
-        "exn", "check", source, "--native", "--entry", "NativeCase.variable_segment/0",
+        "exn", "check", source, "--native", "--entry", "NativeCase.expression_segment/0",
         "--diagnostics", "json", root=root, env=env, status=1,
     )
     diagnostic = json.loads(result.stderr.splitlines()[-1])
     assert diagnostic["code"] == "EXN-PATTERN", diagnostic
-    assert "dynamic bit segment size" in diagnostic["message"], diagnostic
+    assert "native segment sizes currently require an integer literal or variable" in diagnostic["message"], diagnostic
     assert diagnostic["span"]["file"] == str(source), diagnostic
 
 

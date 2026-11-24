@@ -1,4 +1,4 @@
-use crate::analysis::{Adapter, ExprKind, FunctionId, Program, RadixOp, TypedExpr};
+use crate::analysis::{Adapter, ExprKind, FunctionId, MatchStep, Program, RadixOp, TypedExpr};
 use crate::int_checked::CheckedError;
 use crate::int_digits::{ParseSmallError, integer_radix, parse_small};
 use std::collections::BTreeMap;
@@ -20,7 +20,7 @@ pub fn bigint_reason(program: &Program) -> Option<Vec<String>> {
         && !program
             .functions
             .values()
-            .any(|function| has_large_literal(&function.body))
+            .any(|function| has_wide_value(&function.body))
     {
         return None;
     }
@@ -33,8 +33,14 @@ pub fn bigint_reason(program: &Program) -> Option<Vec<String>> {
     proof.call(&program.entry, Vec::new()).err()
 }
 
-fn has_large_literal(expr: &TypedExpr) -> bool {
-    matches!(&expr.kind, ExprKind::LargeInteger(_)) || expr.children().any(has_large_literal)
+fn wide_bit_field(kind: &ExprKind) -> bool {
+    matches!(kind, ExprKind::CaseValue { steps, .. } if steps.iter().any(|step| matches!(step, MatchStep::Bits { wide: true, .. })))
+}
+
+fn has_wide_value(expr: &TypedExpr) -> bool {
+    matches!(&expr.kind, ExprKind::LargeInteger(_))
+        || wide_bit_field(&expr.kind)
+        || expr.children().any(has_wide_value)
 }
 
 // Only integers need a value fact here. None denotes a non-integer.
@@ -176,6 +182,7 @@ impl Proof<'_> {
                     }
                     let mut clause_bindings = bindings.clone();
                     for (version, value) in &clause.bindings {
+                        self.expression(value, bindings)?;
                         let known = match &value.kind {
                             ExprKind::CaseValue { subject, steps } if steps.is_empty() => {
                                 facts[*subject]
@@ -236,8 +243,13 @@ impl Proof<'_> {
             | ExprKind::Bitstring { .. }
             | ExprKind::Atom(_)
             | ExprKind::Float(_)
-            | ExprKind::Argv
-            | ExprKind::CaseValue { .. } => Ok(None),
+            | ExprKind::Argv => Ok(None),
+            ExprKind::CaseValue { .. } => {
+                if wide_bit_field(&expr.kind) {
+                    return Err(self.reason("bit segment may exceed i64"));
+                }
+                Ok(None)
+            }
         }
     }
 }

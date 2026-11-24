@@ -9,6 +9,7 @@ use crate::compare::Comparison;
 use crate::diagnostic::Span;
 use crate::shapes::{Shape, Shapes};
 use crate::type_predicate::TypePredicate;
+use crate::wire::BitOrder;
 use equality::{Equality, map_lookup, needs_structural};
 use serde::Serialize;
 use std::borrow::Cow;
@@ -129,6 +130,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     if bit_runtime {
         rust.push_str(include_str!("runtime/bits.rs"));
         rust.push('\n');
+        if bigint {
+            rust.push_str(include_str!("runtime/bits_big.rs"));
+            rust.push('\n');
+        }
     }
     if argv {
         rust.push_str(include_str!("runtime/binary_list.rs"));
@@ -1222,14 +1227,21 @@ fn match_value(subject: usize, steps: &[MatchStep], representation: Representati
             MatchStep::Bits {
                 start,
                 end,
-                little,
+                order,
                 signed,
+                wide,
             } => {
                 let width = bit_width(*start, *end);
                 let start = bit_position(*start);
+                let little = match order {
+                    BitOrder::Big => "false",
+                    BitOrder::Little => "true",
+                    BitOrder::Native => r#"cfg!(target_endian = "little")"#,
+                };
+                let decode = if *wide { "wide_integer" } else { "integer" };
                 value =
-                    format!("({value}).bit_view().integer({start}, {width}, {little}, {signed})");
-                if representation.bigint {
+                    format!("({value}).bit_view().{decode}({start}, {width}, {little}, {signed})");
+                if representation.bigint && !wide {
                     value = format!("Integer::Small({value})");
                 }
             }

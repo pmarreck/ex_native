@@ -237,8 +237,8 @@ pub enum PatternNode {
 pub enum BitSegment {
     Integer {
         span: Span,
-        width: usize,
-        little: bool,
+        size: IntegerBitSize,
+        order: BitOrder,
         signed: bool,
         pattern: Pattern,
     },
@@ -256,6 +256,21 @@ pub enum BitSegment {
         span: Span,
         description: String,
     },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum IntegerBitSize {
+    Fixed { width: usize },
+    Variable { value: Expr, unit: usize },
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BitOrder {
+    Big,
+    Little,
+    Native,
 }
 
 pub fn decode(mut frame: impl Read) -> io::Result<Packet> {
