@@ -182,6 +182,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         "for-list",
         "for-into",
         "bit-construction",
+        "bit-size-type-check",
         "try-after",
         "try-else",
         "try-rescue",
@@ -1955,9 +1956,30 @@ fn expression<'a>(
             if representation.bigint {
                 rust.push_str("Integer::Small(");
             }
-            rust.push('(');
-            expression(value, indices, rust, line, mappings, representation);
-            rust.push_str(").bit_view().bits");
+            if let (Type::Shape(id), Some(Shape::Union(members))) =
+                (value.ty, representation.shapes.get(value.ty))
+                && members.iter().any(|ty| !ty.is_bit_sequence())
+            {
+                rust.push_str("(match ");
+                expression(value, indices, rust, line, mappings, representation);
+                rust.push_str(" { ");
+                for (index, _) in members
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, ty)| ty.is_bit_sequence())
+                {
+                    write!(
+                        rust,
+                        "Shape{id}::V{index}(_value) => _value.bit_view().bits, "
+                    )
+                    .unwrap();
+                }
+                rust.push_str("_ => return Err(RuntimeError::BitSizeType), })");
+            } else {
+                rust.push('(');
+                expression(value, indices, rust, line, mappings, representation);
+                rust.push_str(").bit_view().bits");
+            }
             if *in_bytes {
                 rust.push_str(".div_ceil(8)");
             }

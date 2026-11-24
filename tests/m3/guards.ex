@@ -32,6 +32,8 @@ defmodule NativeTypeGuards do
     IO.puts(bit_guards(sample))
     IO.puts(conjunction(input))
     IO.puts(guarded_prefix(sample))
+    IO.puts(guarded_size(sample))
+    IO.puts(match_width(sample))
   end
 
   def binary_part_arguments do
@@ -52,6 +54,34 @@ defmodule NativeTypeGuards do
 
   defp guarded_prefix(value) when begins_with_a(value) or value === :other, do: :accepted
   defp guarded_prefix(_), do: :rejected
+
+  def size_arguments do
+    args = System.argv()
+    source = case args do
+      [_, "bits"] -> <<5::3>>
+      [_, "binary"] -> "AB"
+      _ -> :missing
+    end
+
+    if List.first(args, "bits") === "bits" do
+      IO.puts(bit_size(trace("source", source)))
+    else
+      IO.puts(byte_size(trace("source", source)))
+    end
+  end
+
+  defp guarded_size(value)
+       when (is_bitstring(value) and bit_size(value) > 5 and byte_size(value) > 0) or value === :other,
+       do: :valid_size
+
+  defp guarded_size(_), do: :invalid_size
+
+  defp match_width(key) do
+    case <<5::5, 0::3>> do
+      <<part::bitstring-size(bit_size(^key)), _::bitstring>> -> bit_size(part)
+      _ -> :unavailable
+    end
+  end
 
   defp trace(label, value) do
     IO.puts(label)

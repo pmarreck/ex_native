@@ -202,11 +202,11 @@ def check_with(source, paths, root, env):
 def check_type_guards(source, paths, root, env):
     suffix = b"boolean\natom\nevaluated\ntrue\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\n"
     for args, output, narrowed in [
-        ((), b"29\n", b"5\n2\n3\n5\n1B\n2\nrejected\n"),
-        (("bytes",), b"5\n", b"16\n65\n1\n16\nother\naccepted\n"),
-        (("unaligned",), b"9\n", b"16\n65\nother\n16\nother\naccepted\n"),
-        (("empty",), b"5\n", b"0\nother\nother\n0\nother\nrejected\n"),
-        (("other",), b"5\n", b"other\nother\nother\nother\nother\naccepted\n"),
+        ((), b"29\n", b"5\n2\n3\n5\n1B\n2\nrejected\ninvalid_size\n5\n"),
+        (("bytes",), b"5\n", b"16\n65\n1\n16\nother\naccepted\nvalid_size\nunavailable\n"),
+        (("unaligned",), b"9\n", b"16\n65\nother\n16\nother\naccepted\nvalid_size\nunavailable\n"),
+        (("empty",), b"5\n", b"0\nother\nother\n0\nother\nrejected\ninvalid_size\n0\n"),
+        (("other",), b"5\n", b"other\nother\nother\nother\nother\naccepted\nvalid_size\nunavailable\n"),
     ]:
         oracle = run("elixir", "-r", source, "-e", "NativeTypeGuards.main()", "--", *args, root=root, env=env)
         assert oracle.stdout == output + suffix + narrowed, (args, oracle.stdout)
@@ -228,6 +228,18 @@ def check_type_guards(source, paths, root, env):
         if paths:
             native = run(paths["binary-guard-arguments"]["executable"], *args, root=root, env=env, status=status)
             assert native.stdout == oracle.stdout and native.stderr == error, (args, native.stdout, native.stderr)
+
+    banner = b"** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a bitstring\n"
+    for args, output in [((), None), (("bytes",), None), (("bits", "bits"), b"3\n"),
+                         (("bytes", "bits"), b"1\n"), (("bytes", "binary"), b"2\n")]:
+        status = int(output is None)
+        error = banner if status else b""
+        oracle = run("elixir", "-r", source, "-e", "NativeTypeGuards.size_arguments()", "--", *args,
+                     root=root, env=env, status=status)
+        assert oracle.stdout == b"source\n" + (output or b"") and oracle.stderr.startswith(error), (args, oracle)
+        if paths:
+            native = run(paths["bit-size-arguments"]["executable"], *args, root=root, env=env, status=status)
+            assert native.stdout == oracle.stdout and native.stderr == error, (args, native)
 
 
 def check_cleanup(source, paths, root, env):

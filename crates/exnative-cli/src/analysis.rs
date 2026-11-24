@@ -2890,17 +2890,16 @@ impl Analyzer<'_> {
             }
             Adapter::BitSize | Adapter::ByteSize => {
                 let value = args.next().expect("resolved bitstring adapter arity");
-                if !self
-                    .shapes
-                    .alternatives(&value.ty)
-                    .iter()
-                    .all(|ty| ty.is_bit_sequence())
-                {
+                let alternatives = self.shapes.alternatives(&value.ty);
+                if !alternatives.iter().any(|ty| ty.is_bit_sequence()) {
                     return Err(self.reject(
                         "EXN-TYPE",
                         "expected a binary or bitstring",
                         &value.span,
                     ));
+                }
+                if alternatives.iter().any(|ty| !ty.is_bit_sequence()) {
+                    self.record_capability("bit-size-type-check", adapter.name());
                 }
                 (
                     Type::Integer,
