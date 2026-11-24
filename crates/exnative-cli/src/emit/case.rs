@@ -622,6 +622,31 @@ fn map_key_order(left: Type, right: Type, representation: Representation<'_>) ->
             return order;
         }
     }
+    match (
+        representation.shapes.get(left),
+        representation.shapes.get(right),
+    ) {
+        (Some(Shape::Tuple(left)), Some(Shape::Tuple(right))) => {
+            let arity = left.len().cmp(&right.len());
+            let mut order = format!("std::cmp::Ordering::{arity:?}");
+            if arity.is_eq() {
+                for (index, (&left, &right)) in left.iter().zip(right).enumerate() {
+                    let field = map_key_order(left, right, representation);
+                    write!(order, ".then_with(|| {{ let _left = &_left.{index}; let _right = &_right.{index}; {field} }})").unwrap();
+                }
+            }
+            return order;
+        }
+        (Some(Shape::Tuple(_)), _) if right == Type::Binary => {
+            return "std::cmp::Ordering::Less".into();
+        }
+        (_, Some(Shape::Tuple(_))) if left == Type::Binary => {
+            return "std::cmp::Ordering::Greater".into();
+        }
+        (Some(Shape::Tuple(_)), _) => return "std::cmp::Ordering::Greater".into(),
+        (_, Some(Shape::Tuple(_))) => return "std::cmp::Ordering::Less".into(),
+        _ => {}
+    }
     match (left, right) {
         (Type::Float, Type::Float) => {
             "f64::from_bits(_left.0).total_cmp(&f64::from_bits(_right.0))".into()

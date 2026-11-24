@@ -1623,7 +1623,7 @@ impl Analyzer<'_> {
                 for (key, value) in entries {
                     let key = self.expression(key, caller, params)?;
                     let value = self.expression(value, caller, params)?;
-                    self.require_scalar_domain(key.ty, "map keys", &key.span)?;
+                    self.require_map_key(key.ty, "map keys", &key.span)?;
                     typed.push((key, value));
                 }
                 let fields = if typed.is_empty() {
@@ -2584,7 +2584,7 @@ impl Analyzer<'_> {
                 let map = args.next().expect("resolved map arity");
                 let key = args.next().expect("resolved map arity");
                 let entries = self.require_map(&map)?;
-                self.require_scalar_domain(key.ty, "map lookup keys", &key.span)?;
+                self.require_map_key(key.ty, "map lookup keys", &key.span)?;
                 if adapter == Adapter::MapHasKey {
                     (
                         Type::Atom,
@@ -2881,6 +2881,17 @@ impl Analyzer<'_> {
                 span,
             ))
         }
+    }
+
+    fn require_map_key(&self, ty: Type, role: &str, span: &Span) -> Result<(), Diagnostic> {
+        if self.shapes.is_map_key(ty) {
+            return Ok(());
+        }
+        Err(self.reject(
+            "EXN-TYPE",
+            format!("{role} require scalar values or fixed-layout tuples of scalars"),
+            span,
+        ))
     }
 
     fn regex_run_options(&self, options: TypedExpr) -> Result<RegexRun, Diagnostic> {

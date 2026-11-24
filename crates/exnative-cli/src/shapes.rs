@@ -50,6 +50,23 @@ impl Shapes {
             .all(|ty| ty.comparison_rank().is_some())
     }
 
+    pub fn is_map_key(&self, ty: Type) -> bool {
+        // A tuple with union fields can encode the same key in multiple outer
+        // alternatives. Keep each admitted alternative's key layout unique.
+        self.alternatives(&ty)
+            .iter()
+            .all(|ty| self.is_fixed_key(*ty))
+    }
+
+    fn is_fixed_key(&self, ty: Type) -> bool {
+        match self.get(ty) {
+            Some(Shape::Tuple(fields)) => {
+                fields.len() <= 12 && fields.iter().all(|ty| self.is_fixed_key(*ty))
+            }
+            _ => ty.comparison_rank().is_some(),
+        }
+    }
+
     pub fn is_list_domain(&self, ty: Type) -> bool {
         self.alternatives(&ty)
             .iter()
@@ -67,7 +84,7 @@ impl Shapes {
     pub fn has_exact_hash(&self, ty: Type) -> bool {
         match self.get(ty) {
             Some(Shape::Union(members)) => {
-                self.is_scalar(ty) || members.iter().all(|member| member.is_bit_sequence())
+                self.is_map_key(ty) || members.iter().all(|member| member.is_bit_sequence())
             }
             Some(Shape::Tuple(fields)) => {
                 fields.len() <= 12 && fields.iter().all(|field| self.has_exact_hash(*field))

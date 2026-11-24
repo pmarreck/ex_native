@@ -17,8 +17,10 @@ def check_maps(source, paths, scratch, env):
     prefix = b"4\ninteger\nfloat\npositive_zero\nnegative_zero\nfalse\ndifferent\n"
     suffix = b"empty\nfalse\nduplicate\nduplicate\n2\n"
     for key, value, present_nil, size in [("fresh key", "", "true", "2"), ("fixed", "present", "false", "1")]:
+        selected = b"nested float\n" if key == "fixed" else b"nested integer\n"
         expected = (
             prefix + f"{key}\nvalue\ndefault\n{value}\n{present_nil}\ntrue\ntrue\n42\nfalse\n{size}\n".encode() + suffix
+            + selected + b"false\nno match\n" + selected + b"true\n"
         )
         oracle = run("elixir", "-r", source, "-e", "TypedMaps.main()", "--", key, cwd=scratch, env=env)
         assert oracle == expected, (key, oracle)

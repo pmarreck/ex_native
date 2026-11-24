@@ -5,6 +5,23 @@ defmodule TypedMaps do
     IO.puts(Map.get(%{}, :missing, "empty"))
     IO.puts(Map.has_key?(%{}, :missing))
     IO.puts(Map.get(%{marker("duplicate") => 1, marker("duplicate") => 2}, "duplicate"))
+    tuple_keys(List.first(System.argv(), "fresh key"))
+  end
+
+  defp tuple_keys(word) do
+    keys = %{{word, {:kind, 1}} => "nested integer", {word, {:kind, 1.0}} => "nested float"}
+    selected = if word === "fixed", do: {word, {:kind, 1.0}}, else: {word, {:kind, 1}}
+    IO.puts(Map.get(keys, selected))
+    IO.puts(Map.has_key?(keys, {word, {:kind, 2.0}}))
+    IO.puts(Map.get(keys, {word, :other}, "no match"))
+
+    case keys do
+      %{{^word, {:kind, 1.0}} => "nested float", ^selected => found} -> IO.puts(found)
+      _ -> IO.puts("unexpected")
+    end
+
+    rebuilt = for {key, value} <- keys, into: %{}, do: {key, value}
+    IO.puts(rebuilt === keys)
   end
 
   defp numeric(map) do

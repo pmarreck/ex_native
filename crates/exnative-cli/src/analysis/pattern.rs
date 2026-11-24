@@ -691,15 +691,29 @@ impl Analyzer<'_> {
                 version: Some(version),
             } => self.pin(*version, outer, &key.span)?,
             PatternNode::Literal { value } => self.expression(value, caller, outer)?,
+            PatternNode::Tuple { items } => {
+                let items = items
+                    .iter()
+                    .map(|item| self.map_pattern_key(item, caller, outer))
+                    .collect::<Result<Vec<_>, _>>()?;
+                TypedExpr {
+                    id: "map-pattern-tuple-key".into(),
+                    span: key.span.clone(),
+                    ty: self
+                        .shapes
+                        .tuple(items.iter().map(|item| item.ty).collect()),
+                    kind: ExprKind::Tuple(items),
+                }
+            }
             _ => {
                 return Err(self.reject(
                     "EXN-PATTERN",
-                    "map pattern key requires a scalar literal or pin",
+                    "map pattern key requires a literal, tuple, or pin",
                     &key.span,
                 ));
             }
         };
-        self.require_scalar_domain(key.ty, "map pattern keys", &key.span)?;
+        self.require_map_key(key.ty, "map pattern keys", &key.span)?;
         Ok(key)
     }
 

@@ -43,6 +43,7 @@ defmodule NativeCase do
     value =
       case List.first(System.argv(), "struct") do
         "keys" -> %{1.0 => :one, -20 => :neg, -12.5 => :other, 10 => :ten, "key" => :end}
+        "tuples" -> %{{:a, 1.0} => :f, {:a, 1} => :i, {:b} => :s, "z" => :b}
         "empty" -> %{}
         _ -> %{a: %NativeDetail{}, "bad key": 10}
       end

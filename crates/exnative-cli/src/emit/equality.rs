@@ -1,4 +1,4 @@
-use super::{Representation, coerce, scalar_order, type_name};
+use super::{Representation, coerce, needs_clone, scalar_order, type_name};
 use crate::analysis::{ExprKind, Program, Type};
 use crate::compare::Comparison;
 use crate::shapes::Shape;
@@ -293,10 +293,10 @@ pub(super) fn map_lookup(
         lookup.push('}');
         return lookup;
     }
-    let key = match source {
-        Type::Binary if representation.owned_binary => format!("({key}).clone()"),
-        Type::Integer if representation.bigint => format!("({key}).clone()"),
-        _ => format!("*({key})"),
+    let key = if needs_clone(source, representation) {
+        format!("({key}).clone()")
+    } else {
+        format!("*({key})")
     };
     let key = coerce(&key, source, domain, shapes);
     format!("{map}.get(&({key}))")

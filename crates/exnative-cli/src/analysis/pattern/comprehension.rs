@@ -280,7 +280,7 @@ impl Analyzer<'_> {
             let seed_entry = *seed_entry;
             if let Some(Shape::Tuple(fields)) = self.shapes.get(element)
                 && let [item_key, item_value] = fields.as_slice()
-                && self.shapes.is_scalar(*item_key)
+                && self.shapes.is_map_key(*item_key)
             {
                 let item_entry = (*item_key, *item_value);
                 let (key, value) = match seed_entry {
@@ -303,7 +303,7 @@ impl Analyzer<'_> {
             }
             return Err(self.reject(
                 "EXN-TYPE-UNRESOLVED",
-                "map collector requires a key-value pair with a scalar key",
+                "map collector requires a key-value pair with a scalar or fixed-layout tuple key",
                 body_span,
             ));
         }

@@ -92,6 +92,7 @@ def check_map_errors(source, paths, root, env):
     for args, value in [
         ((), b'%{a: %NativeDetail{z: 1, a: 2}, "bad key": 10}'),
         (("keys",), b'%{-20 => :neg, 10 => :ten, -12.5 => :other, 1.0 => :one, "key" => :end}'),
+        (("tuples",), b'%{{:b} => :s, {:a, 1} => :i, {:a, 1.0} => :f, "z" => :b}'),
         (("empty",), b"%{}"),
     ]:
         message = b"** (CaseClauseError) no case clause matching:\n\n    " + value + b"\n\n"
