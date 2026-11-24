@@ -90,7 +90,9 @@ For a statically typed struct, `for ... into:` can call a reachable `Collectable
 
 A reachable struct `Enumerable.reduce/3` implementation can tail-delegate to `Enumerable.List.reduce/3` or `Enumerable.Range.reduce/3`. The implementation supplies a typed list or range and passes the reduction state and callback through unchanged. Native execution runs the source code leading to the delegation once, then traverses its result. The tests cover source effects, filters, empty input, range traversal, and use with a custom collector. An implementation that performs work after the delegated call receives a protocol diagnostic. Guarded and multi-clause reductions and arbitrary reduction state transitions remain open.
 
-## Comprehension reductions
+## Comprehension generators and reductions
+
+A map can supply `{key, value}` pairs when the compiler can rule out an atom `:__struct__` tag. The tests cover filtering into another map, reduction, empty input, `1` and `1.0` as separate keys, and a non-atom value under `:__struct__`. Map iteration order is unspecified. The tests compare map contents and order-independent reduction results. [Elixir maps](https://elixir.hexdocs.pm/1.20.5/Map.html)
 
 `for ... reduce:` evaluates its outer generator expression before the initial accumulator. A custom enumerable starts its reduction after both are available. The differential tests cover these effects for list, binary, and delegated generators. An accumulator can change among a finite set of inferred layouts. The fixtures transition from an atom to a binary to a tuple and preserve the original atom for empty input. Repeatedly nesting the previous accumulator can exceed the compiler's inference limit and produces a located `EXN-LIMIT` diagnostic. [Elixir comprehension lowering](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/src/elixir_erl_for.erl#L217-L274)
 

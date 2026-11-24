@@ -552,7 +552,7 @@ impl TypedExpr {
             | ExprKind::CaseValue { .. }
             | ExprKind::Argv
             | ExprKind::ForItem { .. }
-            | ExprKind::ForSource
+            | ExprKind::ForSource { .. }
             | ExprKind::ForAccumulator
             | ExprKind::CollectorValue(_)
             | ExprKind::BitOffset(_)
@@ -757,7 +757,9 @@ pub enum ExprKind {
         destination: Type,
     },
     ForAccumulator,
-    ForSource,
+    ForSource {
+        plain_map: bool,
+    },
     ForLoop {
         source: Box<TypedExpr>,
         domain: ForDomain,
@@ -853,6 +855,7 @@ pub struct Dispatcher {
 pub enum ForDomain {
     List,
     Arguments,
+    Map,
     Range {
         first: usize,
         last: usize,

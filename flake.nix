@@ -298,6 +298,7 @@
         binary-generators = applicationFor comprehensionFixtures "binary-generators" "NativeBinaryGenerators.main/0" null;
         dynamic-generators = applicationFor comprehensionFixtures "dynamic-generators" "NativeDynamicGenerators.main/0" null;
         wide-ranges = applicationFor comprehensionFixtures "comprehensions" "NativeComprehensions.wide_ranges/0" bigintVendor;
+        map-generators = applicationFor comprehensionFixtures "comprehensions" "NativeComprehensions.maps/0" bigintVendor;
         reductions = applicationFor comprehensionFixtures "reductions" "NativeReductions.main/0" bigintVendor;
         reduce-mismatch = applicationFor comprehensionFixtures "reductions" "NativeReductions.mismatch/0" null;
         reduce-layouts = applicationFor comprehensionFixtures "reductions" "NativeReductions.layouts/0" null;

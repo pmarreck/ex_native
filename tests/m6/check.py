@@ -36,6 +36,23 @@ def check_binary_generators(source, paths, root, env):
             assert run(paths["binary-generators"]["executable"], *args, root=root, env=env) == oracle
 
 
+def check_map_generators(source, paths, root, env):
+    oracle = run("elixir", "-r", source, "-e", "NativeComprehensions.maps()", root=root, env=env)
+    assert oracle == b"map input\ntrue\n30\ntrue\ntrue\ntrue\n", oracle
+    rejected = run("elixir", "-r", source, "-e", "NativeComprehensions.tagged_map()", root=root,
+                   env=env, error=b"** (Protocol.UndefinedError) protocol Enumerable not implemented for :missing_enumerable")
+    assert rejected == b""
+    if paths:
+        assert run(paths["map-generators"]["executable"], root=root, env=env) == oracle
+        rejected = subprocess.run(
+            ["exn", "check", source, "--native", "--entry", "NativeComprehensions.tagged_map/0",
+             "--diagnostics", "json"], cwd=root, env=env, capture_output=True, timeout=30,
+        )
+        assert rejected.returncode == 1, rejected.stderr
+        diagnostic = json.loads(rejected.stderr.splitlines()[-1])
+        assert diagnostic["code"] == "EXN-PROTOCOL" and "__struct__" in diagnostic["message"]
+
+
 def check_dynamic_generators(source, paths, root, env):
     oracle = run("elixir", "-r", source, "-e", "NativeDynamicGenerators.main()", root=root, env=env)
     assert oracle == b"true\n" * 5, oracle
@@ -145,7 +162,7 @@ def check_graphs(paths):
     if paths:
         for name, app in paths.items():
             report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
-            assert report["dependencies"] == (["ibig"] if name in {"wide-ranges", "reductions"} else [])
+            assert report["dependencies"] == (["ibig"] if name in {"wide-ranges", "reductions", "map-generators"} else [])
             if name in {"reductions", "reduce-mismatch", "reduce-layouts"}:
                 assert "for-reduce" in report["capabilities"]
                 assert ("for-reduce-layouts" in report["capabilities"]) == (name == "reduce-layouts")
@@ -164,6 +181,8 @@ def check_graphs(paths):
                 assert {"for-list", "pattern-assignment"} <= report["capabilities"].keys()
             elif name == "dynamic-generators":
                 assert {"for-list", "for-binary", "for-variable-binary"} <= report["capabilities"].keys()
+            elif name == "map-generators":
+                assert {"for-map", "for-reduce", "for-into"} <= report["capabilities"].keys()
             else:
                 generator = "for-binary" if name == "binary-generators" else "for-range"
                 assert {"for-list", generator} <= report["capabilities"].keys()
@@ -176,6 +195,7 @@ if __name__ == "__main__":
         root = Path(scratch)
         env = {"PATH": os.environ["PATH"], "HOME": str(root), "LANG": "C.UTF-8", "ERL_FLAGS": "+S 2:2"}
         check(fixtures / "comprehensions.ex", paths, root, env)
+        check_map_generators(fixtures / "comprehensions.ex", paths, root, env)
         check_binary_generators(fixtures / "binary-generators.ex", paths, root, env)
         check_dynamic_generators(fixtures / "dynamic-generators.ex", paths, root, env)
         check_reductions(fixtures / "reductions.ex", paths, root, env)

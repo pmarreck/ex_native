@@ -89,7 +89,9 @@ impl Analyzer<'_> {
                     id: format!("{}.source", source.id),
                     span: source.span.clone(),
                     ty: source.ty,
-                    kind: ExprKind::ForSource,
+                    kind: ExprKind::ForSource {
+                        plain_map: self.source_is_plain_map(&source),
+                    },
                 };
                 let seed = self.expression(initial, caller, scope)?;
                 let (accumulator, body) = self.comprehension_steps(
@@ -596,6 +598,19 @@ impl Analyzer<'_> {
             };
             return Ok((domain, element));
         }
+        if let Some(Shape::Map(entries)) = self.shapes.get(source.ty) {
+            if !self.source_is_plain_map(source) {
+                return Err(self.reject(
+                    "EXN-PROTOCOL",
+                    "map generator may carry an atom :__struct__ tag that changes Enumerable dispatch",
+                    &source.span,
+                ));
+            }
+            let entries = *entries;
+            self.record_capability("for-map", "map generator");
+            let item = entries.map(|(key, value)| self.shapes.tuple(vec![key, value]));
+            return Ok((ForDomain::Map, item));
+        }
         if let Some(Shape::Struct { module, fields, .. }) = self.shapes.get(source.ty)
             && module == "Elixir.Range"
             && let [Some(first), Some(last), Some(step)] = ["first", "last", "step"].map(|field| {
@@ -609,9 +624,28 @@ impl Analyzer<'_> {
         }
         Err(self.reject(
             "EXN-TYPE",
-            "comprehension requires a proper list or an integer range",
+            "comprehension requires a proper list, typed map, or integer range",
             &source.span,
         ))
+    }
+
+    fn source_is_plain_map(&self, source: &TypedExpr) -> bool {
+        let Some(Shape::Map(entries)) = self.shapes.get(source.ty) else {
+            return false;
+        };
+        let has_atom = |ty| self.shapes.alternatives(&ty).contains(&Type::Atom);
+        if entries.is_none_or(|(key, value)| !has_atom(key) || !has_atom(value)) {
+            return true;
+        }
+        match &source.kind {
+            ExprKind::ForSource { plain_map } => *plain_map,
+            ExprKind::Map(entries) => entries.iter().all(|(key, value)| {
+                !has_atom(key.ty)
+                    || !has_atom(value.ty)
+                    || matches!(&key.kind, ExprKind::Atom(name) if name != "__struct__")
+            }),
+            _ => false,
+        }
     }
 
     fn bit_generator(

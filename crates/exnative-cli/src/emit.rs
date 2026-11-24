@@ -1396,7 +1396,7 @@ fn expression<'a>(
             expression(body, indices, rust, line, mappings, representation);
             rust.push_str("; _for_accumulator }");
         }
-        ExprKind::ForSource => rust.push_str("_for_source"),
+        ExprKind::ForSource { .. } => rust.push_str("_for_source"),
         ExprKind::ForUpdate { value, destination } => {
             write!(
                 rust,
@@ -1428,6 +1428,7 @@ fn expression<'a>(
             match domain {
                 ForDomain::List => rust.push_str("_source.iter().cloned()"),
                 ForDomain::Arguments => rust.push_str("_source.as_slice().iter().cloned()"),
+                ForDomain::Map => rust.push_str("_source.iter().map(|(key, value)| std::rc::Rc::new((key.clone(), value.clone())))"),
                 ForDomain::Range { first, last, step } if representation.bigint => {
                     write!(rust, "for_range(_source.{first}.as_big().into_owned(), _source.{last}.as_big().into_owned(), _source.{step}.as_big().into_owned(), IBig::from(0), |current, step| Some(current + step)).map(Integer::normalize)").unwrap();
                 }

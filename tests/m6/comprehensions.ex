@@ -27,6 +27,38 @@ defmodule NativeComprehensions do
     IO.puts(result === [9_223_372_036_854_775_807, 9_223_372_036_854_775_808, 9_223_372_036_854_775_809])
   end
 
+  def maps do
+    entries = map_entries()
+
+    filtered = for {key, value} when value > 0 <- entries, into: %{}, do: {key, value}
+    IO.puts(filtered === %{1 => 10, 1.0 => 20})
+
+    total = for {_key, value} <- entries, reduce: 0 do
+      accumulator -> accumulator + value
+    end
+    IO.puts(total)
+
+    found = for {:status, :ready} <- %{status: :ready}, reduce: false do
+      _accumulator -> true
+    end
+    IO.puts(found)
+
+    empty = for _ <- %{}, do: IO.puts("unreachable")
+    IO.puts(empty === [])
+
+    loose_tag = for item <- %{__struct__: "data"}, into: %{}, do: item
+    IO.puts(loose_tag === %{__struct__: "data"})
+  end
+
+  def tagged_map do
+    for item <- %{__struct__: :missing_enumerable, value: :entry}, do: IO.puts(item)
+  end
+
+  defp map_entries do
+    IO.puts("map input")
+    %{1 => 10, 1.0 => 20, :skip => 0}
+  end
+
   defp keep(value) do
     IO.puts(value)
     if value === 2, do: nil, else: :keep
