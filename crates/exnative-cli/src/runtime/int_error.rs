@@ -9,6 +9,7 @@ enum RuntimeError {
     BitConstruction(usize, &'static str, String),
     UnicodeConversion(String),
     Raised(Vec<u8>),
+    RegexCompile(i32, usize),
     CaseClause(String),
     FunctionClause(&'static str),
     Match(String),
@@ -38,6 +39,7 @@ impl RuntimeError {
             | Self::InvalidBoolean => "ArgumentError",
             Self::UnicodeConversion(_) => "UnicodeConversionError",
             Self::Raised(_) => "RuntimeError",
+            Self::RegexCompile(..) => "Regex.CompileError",
             Self::CaseClause(_) => "CaseClauseError",
             Self::FunctionClause(_) => "FunctionClauseError",
             Self::Match(_) => "MatchError",
@@ -75,6 +77,7 @@ impl std::fmt::Display for RuntimeError {
                 Ok(message) => write!(formatter, "** (RuntimeError) {message}"),
                 Err(_) => write!(formatter, "** (RuntimeError) {}", inspect_binary(bytes)),
             },
+            Self::RegexCompile(code, offset) => write!(formatter, "** (Regex.CompileError) PCRE2 error {code} at byte {offset}"),
             Self::CaseClause(value) => write!(formatter, "** (CaseClauseError) no case clause matching:\n\n    {value}\n"),
             Self::FunctionClause(function) => write!(
                 formatter,

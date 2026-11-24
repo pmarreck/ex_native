@@ -139,6 +139,9 @@ impl Equality {
             (Some(Shape::Function { .. }), Some(Shape::Function { .. })) => {
                 (left == right).to_string()
             }
+            (Some(Shape::RegexProgram), Some(Shape::RegexProgram)) => {
+                "_left.same_pattern(_right)".into()
+            }
             (
                 Some(Shape::Closure {
                     id: left_id,

@@ -236,6 +236,8 @@ impl Proof<'_> {
                 Ok(None)
             }
             ExprKind::Compare(_, left, right)
+            | ExprKind::BinaryContains(left, right)
+            | ExprKind::RegexMatch { left, right, .. }
             | ExprKind::Join {
                 items: left,
                 separator: right,
@@ -283,6 +285,7 @@ impl Proof<'_> {
                 Ok(None)
             }
             ExprKind::Binary(_)
+            | ExprKind::RegexProgram { .. }
             | ExprKind::FunctionRef
             | ExprKind::TryValue
             | ExprKind::Bitstring { .. }

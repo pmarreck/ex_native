@@ -12,7 +12,7 @@ use crate::compare::Comparison;
 use crate::diagnostic::Span;
 use crate::shapes::{Shape, Shapes};
 use crate::type_predicate::TypePredicate;
-use crate::wire::BitOrder;
+use crate::wire::{BitOrder, RegexOption};
 use equality::{Equality, map_lookup, needs_structural};
 use serde::Serialize;
 use std::borrow::Cow;
@@ -93,6 +93,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .contains_key(Adapter::Join.name());
     let bigint = program.uses_bigint();
     let graphemes = program.uses_graphemes();
+    let regex = program.uses_regex();
     let grapheme_slices = program
         .reachability
         .capabilities
@@ -157,7 +158,8 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     .iter()
     .any(|capability| program.reachability.capabilities.contains_key(*capability));
     let output_types = puts_types(program);
-    let runtime_errors = representation.integer_runtime
+    let runtime_errors = regex
+        || representation.integer_runtime
         || float_runtime
         || parsing
         || formatting
@@ -264,6 +266,11 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     }
     if runtime_errors {
         rust.push_str(include_str!("runtime/int_error.rs"));
+    }
+    if regex {
+        rust.push_str("\nmod regex_runtime {\nuse super::RuntimeError;\n");
+        rust.push_str(include_str!("runtime/regex.rs"));
+        rust.push_str("\n}\nuse regex_runtime::RegexProgram;\n");
     }
     if representation.integer_runtime {
         rust.push_str("\nmod int_checked {\n");
@@ -614,6 +621,7 @@ fn emit_shapes(rust: &mut String, representation: Representation<'_>) {
             Shape::Closure { captures, .. } => {
                 emit_product(rust, representation, id, captures.iter().copied());
             }
+            Shape::RegexProgram => writeln!(rust, "type Shape{id} = RegexProgram;\n").unwrap(),
             Shape::List(element) => {
                 let element =
                     element.map_or(Cow::Borrowed("()"), |ty| type_name(ty, representation));
@@ -982,6 +990,51 @@ fn expression<'a>(
             write!(rust, "Binary::Literal(&{bytes:?})").unwrap()
         }
         ExprKind::Binary(bytes) => write!(rust, "&{bytes:?}").unwrap(),
+        ExprKind::RegexProgram {
+            source,
+            options,
+            exported,
+        } => {
+            let (flags, any_crlf) = regex_options(options);
+            write!(
+                rust,
+                "RegexProgram::compile(&{source:?}, {flags}, {any_crlf}, {exported})?"
+            )
+            .unwrap();
+        }
+        ExprKind::RegexMatch {
+            left,
+            right,
+            regex_first,
+        } => {
+            rust.push_str("{ let _left = ");
+            expression(left, indices, rust, line, mappings, representation);
+            rust.push_str("; let _right = ");
+            expression(right, indices, rust, line, mappings, representation);
+            let (program, subject) = if *regex_first {
+                ("_left", "_right")
+            } else {
+                ("_right", "_left")
+            };
+            let subject = if representation.owned_binary {
+                format!("{subject}.as_bytes()")
+            } else {
+                subject.into()
+            };
+            write!(rust, "; {program}.is_match({subject})? }}").unwrap();
+        }
+        ExprKind::BinaryContains(left, right) => {
+            rust.push_str("{ let _haystack = ");
+            expression(left, indices, rust, line, mappings, representation);
+            rust.push_str("; let _needle = ");
+            expression(right, indices, rust, line, mappings, representation);
+            if representation.owned_binary {
+                rust.push_str(
+                    "; let _haystack = _haystack.as_bytes(); let _needle = _needle.as_bytes()",
+                );
+            }
+            rust.push_str("; if _needle.is_empty() || _haystack.windows(_needle.len()).any(|part| part == _needle) { \"true\" } else { \"false\" } }");
+        }
         ExprKind::Bitstring { bytes, bits } => {
             write!(rust, "Bitstring::literal(&{bytes:?}, {bits})").unwrap();
         }
@@ -1651,6 +1704,29 @@ fn expression<'a>(
             rust.push(')');
         }
     }
+}
+
+fn regex_options(options: &[RegexOption]) -> (u32, bool) {
+    let mut flags = 0;
+    let mut any_crlf = false;
+    for option in options {
+        // Compile mask from the pinned PCRE2 10.47 public header.
+        flags |= match option {
+            RegexOption::Caseless => 0x0000_0008,
+            RegexOption::Dotall => 0x0000_0020,
+            RegexOption::Extended => 0x0000_0080,
+            RegexOption::Firstline => 0x0000_0100,
+            RegexOption::Multiline => 0x0000_0400,
+            RegexOption::Ucp => 0x0002_0000,
+            RegexOption::Ungreedy => 0x0004_0000,
+            RegexOption::Unicode => 0x0008_0000,
+            RegexOption::NewlineAnyCrlf => {
+                any_crlf = true;
+                0
+            }
+        };
+    }
+    (flags, any_crlf)
 }
 
 fn grapheme_outcome(

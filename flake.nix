@@ -49,14 +49,23 @@
         name = "exnative-bigint-grapheme-vendor";
         paths = [ bigintVendor graphemeVendor ];
       };
+      regexPcre2 = pkgs.pkgsMusl.pcre2.overrideAttrs (_: {
+        version = "10.47";
+        src = pkgs.fetchurl {
+          url = "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.47/pcre2-10.47.tar.bz2";
+          hash = "sha256-R/6MmUYSUNQviebo/a66naBXhV0G63/AjZygP9CNe8c=";
+        };
+        configureFlags = [ "--enable-static" "--disable-shared" "--disable-jit" ];
+      });
       appBuilder = pkgs.writeText "exnative-build.nix" ''
-        { srcDir, release, bigint, graphemes ? false }:
+        { srcDir, release, bigint, graphemes ? false, regex ? false }:
         (import ${./nix/application.nix} {
           pkgs = import ${nixpkgs} { system = "${system}"; };
           rust = builtins.storePath "${rust}";
         }) {
           src = builtins.path { path = /. + srcDir; name = "exnative-generated"; };
           inherit release;
+          pcre2 = if regex then builtins.storePath "${regexPcre2.out}" else null;
           cargoVendor =
             if bigint && graphemes then builtins.storePath "${bigintGraphemeVendor}"
             else if bigint then builtins.storePath "${bigintVendor}"
@@ -112,8 +121,9 @@
       # Build compiler-produced application sources via the same function that
       # the public build command invokes. Nix builds this graph without nesting.
       applicationFor = fixtureRoot: fixture: entry: cargoVendor:
-        builder {
-          inherit cargoVendor;
+        applicationWith fixtureRoot fixture entry { inherit cargoVendor; };
+      applicationWith = fixtureRoot: fixture: entry: dependencies:
+        builder (dependencies // {
           src = pkgs.runCommand "exnative-generated-${fixture}" {
             nativeBuildInputs = [ compiler ];
             ERL_FLAGS = "+S 2:2";
@@ -121,7 +131,7 @@
           } ''
             exnative emit-rust ${fixtureRoot}/${fixture}.ex --entry '${entry}' --target native --out-dir "$out"
           '';
-        };
+        });
       application = fixture: entry: applicationFor fixtures fixture entry null;
       applications = {
         hello = application "hello" "Hello.main/0";
@@ -251,6 +261,9 @@
         graphemes = applicationFor bitFixtures "graphemes" "NativeGraphemes.main/0" graphemeVendor;
         grapheme-slices = applicationFor bitFixtures "graphemes" "NativeGraphemes.slices/0" graphemeVendor;
         grapheme-big = applicationFor bitFixtures "graphemes" "NativeGraphemes.big/0" bigintGraphemeVendor;
+        regex = applicationWith bitFixtures "regex" "NativeRegexFixture.main/0" { pcre2 = regexPcre2.out; };
+        regex-invalid = applicationWith bitFixtures "regex" "NativeRegexFixture.invalid/0" { pcre2 = regexPcre2.out; };
+        binary-search = applicationFor bitFixtures "regex" "NativeRegexFixture.bytes_only/0" null;
         slices = applicationFor bitFixtures "slices" "NativeBitSlices.main/0" null;
         slice-large = applicationFor bitFixtures "slices" "NativeBitSlices.edge_sizes/0" bigintVendor;
         slice-expressions = applicationFor bitFixtures "slices" "NativeBitSlices.size_expressions/0" bigintVendor;
@@ -262,7 +275,7 @@
         wide-wildcard = applicationFor bitFixtures "wide-integers" "NativeWideBitIntegers.skip/0" null;
       };
       m5FixedSegments = pkgs.runCommand "exnative-m5-fixed-segments-check" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.python3 ];
+        nativeBuildInputs = [ elixir beam.erlang pkgs.python3 pkgs.binutils ];
       } ''
         python3 -B ${./tests/m5/check.py} ${bitFixtures} ${applicationPaths "m5-fixed-segments" bitApplications}
         touch "$out"

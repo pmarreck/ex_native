@@ -340,19 +340,36 @@ defmodule ExNative.Frontend.Exchange do
     end
   end
 
-  defp node({:%{}, _, items}, id, file, origin) do
-    if Enum.all?(items, &match?({_, _}, &1)) do
-      entries =
-        Enum.with_index(items, fn {key, value}, index ->
-          [expression(key, "#{id}.#{index}.key", file, origin),
-           expression(value, "#{id}.#{index}.value", file, origin)]
-        end)
+  defp node({:%{}, _, [__struct__: Regex, re_pattern: pattern, source: source, opts: opts]} = value,
+         id, file, origin) when is_binary(source) and is_list(opts) do
+    case regex_encoding(pattern, source) do
+      nil ->
+        {:%{}, _, items} = value
+        map_node(items, id, file, origin)
 
-      %{kind: "map", entries: entries}
-    else
-      unsupported("map update")
+      encoding ->
+        options = Enum.map(opts, &regex_option/1)
+
+        if Enum.any?(options, &is_nil/1) do
+          unsupported("regex literal option")
+        else
+          program = %{id: id <> ".re_pattern", span: origin,
+            node: %{kind: "regex_program", source: Base.encode16(source, case: :lower),
+              options: Enum.reject(options, &(&1 == "export")), exported: encoding == :exported}}
+
+          fields = [
+            ["re_pattern", program],
+            ["source", expression(source, id <> ".source", file, origin)],
+            ["opts", expression(opts, id <> ".opts", file, origin)]
+          ]
+
+          %{kind: "struct", module: Atom.to_string(Regex), fields: fields,
+            declared: ["re_pattern", "source", "opts"]}
+        end
     end
   end
+
+  defp node({:%{}, _, items}, id, file, origin), do: map_node(items, id, file, origin)
 
   defp node({name, _, args}, id, file, origin) when is_atom(name) and is_list(args) do
     if Macro.special_form?(name, length(args)) do
@@ -395,6 +412,36 @@ defmodule ExNative.Frontend.Exchange do
   end
 
   defp node(_value, _id, _file, _origin), do: unsupported("unsupported expanded expression")
+
+  defp map_node(items, id, file, origin) do
+    if Enum.all?(items, &match?({_, _}, &1)) do
+      entries =
+        Enum.with_index(items, fn {key, value}, index ->
+          [expression(key, "#{id}.#{index}.key", file, origin),
+           expression(value, "#{id}.#{index}.value", file, origin)]
+        end)
+
+      %{kind: "map", entries: entries}
+    else
+      unsupported("map update")
+    end
+  end
+
+  defp regex_encoding({:{}, _, [:re_exported_pattern, version, source, _, data]}, source)
+       when is_binary(version) and is_binary(data), do: :exported
+
+  defp regex_encoding({{:., _, [:re, :import]}, _, [pattern]}, source) do
+    if regex_encoding(pattern, source) == :exported, do: :imported
+  end
+
+  defp regex_encoding(_pattern, _source), do: nil
+
+  defp regex_option({:newline, :anycrlf}), do: "newline_any_crlf"
+  defp regex_option(option)
+       when option in [:export, :unicode, :ucp, :caseless, :dotall, :extended, :firstline,
+                       :ungreedy, :multiline],
+       do: Atom.to_string(option)
+  defp regex_option(_option), do: nil
 
   defp case_clause({:->, meta, [[head], body]}, id, file, fallback) do
     origin = span(file, meta, fallback)

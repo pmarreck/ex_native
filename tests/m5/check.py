@@ -188,15 +188,49 @@ def check_graphemes(source, paths, root, env):
             assert run(paths["grapheme-slices"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
 
 
+def check_regex(source, paths, root, env):
+    version = run("elixir", "-e", "IO.puts(:re.version())", root=root, env=env)
+    assert version.stdout == b"10.47 2025-10-21\n"
+    for args, decision in [((), b"true"), (("word-word",), b"true"), (("word-other",), b"false")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeRegexFixture.main()", "--", *args,
+                     root=root, env=env)
+        assert oracle.stdout == decision + b"\n" + b"true\n" * 7 + b"false\ntrue\n", oracle.stdout
+        if paths:
+            native = run(paths["regex"]["executable"], *args, root=root, env=env)
+            assert native.stdout == oracle.stdout
+
+    oracle = run("elixir", "-r", source, "-e", "NativeRegexFixture.invalid()", root=root, env=env, status=1)
+    message = b"** (ArgumentError) argument error\n"
+    assert message in oracle.stderr, oracle.stderr
+    if paths:
+        native = run(paths["regex-invalid"]["executable"], root=root, env=env, status=1)
+        assert native.stdout == oracle.stdout and native.stderr == message
+
+    oracle = run("elixir", "-r", source, "-e", "NativeRegexFixture.bytes_only()", root=root, env=env)
+    assert oracle.stdout == b"true\n"
+    if paths:
+        assert run(paths["binary-search"]["executable"], root=root, env=env).stdout == oracle.stdout
+        plain = Path(paths["binary-search"]["evidence"]) / "main.rs"
+        assert "pcre2_compile_8" not in plain.read_text()
+        regex = Path(paths["regex"]["evidence"]) / "main.rs"
+        regex_source = regex.read_text()
+        assert "pcre2_compile_8" in regex_source and "re_exported_pattern" not in regex_source
+        dynamic = run("readelf", "-d", paths["regex"]["executable"], root=root, env=env)
+        assert b"NEEDED" not in dynamic.stdout
+
+
 def check_graphs(paths):
     for name, app in paths.items():
         report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
         expected_deps = ["ibig"] if name in {"slice-large", "slice-expressions", "wide-integers", "construction", "encoding", "grapheme-big"} else []
         if name.startswith("grapheme"):
             expected_deps.append("unicode-segmentation")
+        if name.startswith("regex"):
+            expected_deps.append("pcre2")
         assert report["dependencies"] == expected_deps
         assert ("unicode-grapheme" in report["capabilities"]) == name.startswith("grapheme")
-        assert ("bit-segments" in report["capabilities"]) == (name not in {"invalid-text", "grapheme-big", "calendar"} and not name.startswith("chardata"))
+        assert ("regex" in report["capabilities"]) == name.startswith("regex")
+        assert ("bit-segments" in report["capabilities"]) == (name not in {"invalid-text", "grapheme-big", "calendar", "binary-search"} and not name.startswith(("chardata", "regex")))
         assert ("binary-slices" in report["capabilities"]) == (name in {"slices", "slice-large", "slice-expressions", "bit-slices", "construction", "grapheme-slices"})
         assert ("bitstring-slices" in report["capabilities"]) == (name == "bit-slices")
         assert ("decoded-bit-segments" in report["capabilities"]) == (name == "decoded-segments")
@@ -222,6 +256,7 @@ if __name__ == "__main__":
         check_encoding(fixtures / "encoding.ex", paths, root, env)
         check_chardata(fixtures / "chardata.ex", paths, root, env)
         check_graphemes(fixtures / "graphemes.ex", paths, root, env)
+        check_regex(fixtures / "regex.ex", paths, root, env)
     if paths:
         check_graphs(paths)
     print("Bitstring integer fields, binary slices, and byte checks passed")

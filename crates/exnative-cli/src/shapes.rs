@@ -15,6 +15,7 @@ pub enum Shape {
         id: FunctionId,
         captures: Vec<Type>,
     },
+    RegexProgram,
     Struct {
         module: String,
         fields: Vec<(String, Type)>,
@@ -77,6 +78,7 @@ impl Shapes {
             Some(Shape::List(field)) => field.is_none_or(|field| self.has_exact_hash(field)),
             Some(Shape::Map(_)) => false,
             Some(Shape::Closure { .. }) => false,
+            Some(Shape::RegexProgram) => false,
             Some(Shape::Function { .. }) => true,
             None => {
                 ty.comparison_rank().is_some() || matches!(ty, Type::BinaryList | Type::Bitstring)
@@ -152,6 +154,10 @@ impl Shapes {
 
     pub fn closure(&mut self, id: FunctionId, captures: Vec<Type>) -> Type {
         self.intern(Shape::Closure { id, captures })
+    }
+
+    pub fn regex_program(&mut self) -> Type {
+        self.intern(Shape::RegexProgram)
     }
 
     fn intern(&mut self, shape: Shape) -> Type {

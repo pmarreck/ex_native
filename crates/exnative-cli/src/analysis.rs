@@ -9,7 +9,7 @@ use crate::int_checked::{BinaryOp, Unary};
 use crate::numeric;
 use crate::shapes::{Shape, Shapes};
 use crate::type_predicate::TypePredicate;
-use crate::wire::{Clause, Expr, Function, Implementation, Node, RescueClause};
+use crate::wire::{Clause, Expr, Function, Implementation, Node, RegexOption, RescueClause};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -76,6 +76,8 @@ pub enum Adapter {
     Join,
     StringToCharlist,
     Grapheme(GraphemeOp),
+    RegexMatch(RegexCall),
+    BinaryContains,
     ListToString,
     BooleanNot,
     ErlangError,
@@ -156,6 +158,9 @@ impl Adapter {
             ("String", "last", 1) => Some(Self::Grapheme(GraphemeOp::Last)),
             ("String", "next_grapheme", 1) => Some(Self::Grapheme(GraphemeOp::Next)),
             ("String", "next_grapheme_size", 1) => Some(Self::Grapheme(GraphemeOp::NextSize)),
+            ("Regex", "match?", 2) => Some(Self::RegexMatch(RegexCall::RegexFirst)),
+            ("String", "match?", 2) => Some(Self::RegexMatch(RegexCall::StringFirst)),
+            ("Kernel", "=~", 2) => Some(Self::RegexMatch(RegexCall::Operator)),
             ("List", "to_string", 1) => Some(Self::ListToString),
             ("erlang", "andalso", 2) => Some(Self::ShortBoolean(BooleanOp::And)),
             ("erlang", "orelse", 2) => Some(Self::ShortBoolean(BooleanOp::Or)),
@@ -216,6 +221,11 @@ impl Adapter {
     }
 
     fn specialize(self, args: &[TypedExpr]) -> Self {
+        if self == Self::RegexMatch(RegexCall::Operator)
+            && args.iter().all(|argument| argument.ty == Type::Binary)
+        {
+            return Self::BinaryContains;
+        }
         if !args.iter().any(|arg| arg.ty == Type::Float) {
             return self;
         }
@@ -235,6 +245,9 @@ impl Adapter {
             Self::Puts => "IO.puts/1",
             Self::StringToCharlist => "String.to_charlist/1",
             Self::Grapheme(operation) => operation.name(),
+            Self::RegexMatch(RegexCall::RegexFirst) => "Regex.match?/2",
+            Self::RegexMatch(RegexCall::StringFirst) => "String.match?/2",
+            Self::RegexMatch(RegexCall::Operator) | Self::BinaryContains => "Kernel.=~/2",
             Self::ListToString => "List.to_string/1",
             Self::BooleanNot => "Kernel.not/1",
             Self::ErlangError => "erlang.error/1",
@@ -288,6 +301,8 @@ impl Adapter {
             Self::Puts => "stdout",
             Self::StringToCharlist | Self::ListToString => "utf8-chardata",
             Self::Grapheme(_) => "unicode-grapheme",
+            Self::RegexMatch(_) => "regex",
+            Self::BinaryContains => "binary-search",
             Self::Argv => "argv",
             Self::Join => "binary-assembly",
             Self::IntegerUnary(_) | Self::IntegerBinary(_) => "integer-arithmetic",
@@ -328,6 +343,13 @@ impl GraphemeOp {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RegexCall {
+    RegexFirst,
+    StringFirst,
+    Operator,
+}
+
 pub struct Program {
     pub entry: FunctionId,
     pub functions: BTreeMap<FunctionId, LoweredFunction>,
@@ -345,6 +367,10 @@ impl Program {
         self.reachability
             .capabilities
             .contains_key("unicode-grapheme")
+    }
+
+    pub fn uses_regex(&self) -> bool {
+        self.reachability.capabilities.contains_key("regex")
     }
 }
 
@@ -428,6 +454,8 @@ impl TypedExpr {
             ExprKind::IntegerBinary(_, left, right)
             | ExprKind::FloatBinary(_, left, right)
             | ExprKind::Compare(_, left, right)
+            | ExprKind::BinaryContains(left, right)
+            | ExprKind::RegexMatch { left, right, .. }
             | ExprKind::ShortBoolean(_, left, right)
             | ExprKind::TryAfter {
                 body: left,
@@ -455,6 +483,7 @@ impl TypedExpr {
                 default.as_deref(),
             ),
             ExprKind::Binary(_)
+            | ExprKind::RegexProgram { .. }
             | ExprKind::Bitstring { .. }
             | ExprKind::BitBuild(_)
             | ExprKind::Atom(_)
@@ -564,6 +593,17 @@ pub enum ExprKind {
     TryValue,
     Raise(Box<TypedExpr>),
     Binary(Vec<u8>),
+    RegexProgram {
+        source: Vec<u8>,
+        options: Vec<RegexOption>,
+        exported: bool,
+    },
+    RegexMatch {
+        left: Box<TypedExpr>,
+        right: Box<TypedExpr>,
+        regex_first: bool,
+    },
+    BinaryContains(Box<TypedExpr>, Box<TypedExpr>),
     Bitstring {
         bytes: Vec<u8>,
         bits: usize,
@@ -800,6 +840,9 @@ pub fn analyze(definitions: &[Function], entry: FunctionId) -> Result<Program, D
             .reachability
             .dependencies
             .push("unicode-segmentation".to_owned());
+    }
+    if program.uses_regex() {
+        program.reachability.dependencies.push("pcre2".to_owned());
     }
     Ok(program)
 }
@@ -1098,6 +1141,24 @@ impl Analyzer<'_> {
                     )
                 })?;
                 (Type::Binary, ExprKind::Binary(data))
+            }
+            Node::RegexProgram {
+                source,
+                options,
+                exported,
+            } => {
+                let source = decode_hex(source).ok_or_else(|| {
+                    self.reject("EXN-INTERNAL", "invalid regex source encoding", &expr.span)
+                })?;
+                self.record_capability("regex", "portable regex literal");
+                (
+                    self.shapes.regex_program(),
+                    ExprKind::RegexProgram {
+                        source,
+                        options: options.clone(),
+                        exported: *exported,
+                    },
+                )
             }
             Node::Variable { version } => {
                 let ty = params
@@ -1787,6 +1848,65 @@ impl Analyzer<'_> {
                 }
                 (ty, ExprKind::Grapheme(operation, Box::new(value)))
             }
+            Adapter::RegexMatch(call) => {
+                let first = args.next().expect("resolved regex match arity");
+                let second = args.next().expect("resolved regex match arity");
+                let regex_first = call == RegexCall::RegexFirst;
+                let (regex, subject) = if regex_first {
+                    (first, second)
+                } else {
+                    (second, first)
+                };
+                if subject.ty != Type::Binary {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "regex matching requires a binary subject",
+                        &subject.span,
+                    ));
+                }
+                let program_type = self.shapes.regex_program();
+                let compiled_regex = self.shapes.alternatives(&regex.ty).iter().all(|&ty| {
+                    matches!(self.shapes.get(ty), Some(Shape::Struct { module, fields, .. })
+                        if module == "Elixir.Regex" && fields.iter().any(|(name, ty)|
+                            name == "re_pattern" && *ty == program_type))
+                });
+                if !compiled_regex {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "regex matching requires a compiled Regex value",
+                        &regex.span,
+                    ));
+                }
+                let regex = TypedExpr {
+                    id: format!("{}.program", regex.id),
+                    span: regex.span.clone(),
+                    ty: program_type,
+                    kind: ExprKind::Project {
+                        projection: Projection::StructField("re_pattern".into()),
+                        value: Box::new(regex),
+                    },
+                };
+                let (left, right) = if regex_first {
+                    (regex, subject)
+                } else {
+                    (subject, regex)
+                };
+                (
+                    Type::Atom,
+                    ExprKind::RegexMatch {
+                        left: Box::new(left),
+                        right: Box::new(right),
+                        regex_first,
+                    },
+                )
+            }
+            Adapter::BinaryContains => (
+                Type::Atom,
+                ExprKind::BinaryContains(
+                    Box::new(args.next().expect("resolved binary match arity")),
+                    Box::new(args.next().expect("resolved binary match arity")),
+                ),
+            ),
             Adapter::ListToString => {
                 let argument = args.next().expect("resolved List.to_string arity");
                 let value = self.chardata_value(argument, false)?;

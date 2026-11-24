@@ -120,6 +120,11 @@ pub enum Node {
     Binary {
         hex: String,
     },
+    RegexProgram {
+        source: String,
+        options: Vec<RegexOption>,
+        exported: bool,
+    },
     Bitstring {
         bit_length: usize,
         hex: String,
@@ -207,6 +212,20 @@ pub enum Node {
     Unsupported {
         description: String,
     },
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RegexOption {
+    Caseless,
+    Dotall,
+    Extended,
+    Firstline,
+    Multiline,
+    NewlineAnyCrlf,
+    Ucp,
+    Ungreedy,
+    Unicode,
 }
 
 #[derive(Deserialize)]

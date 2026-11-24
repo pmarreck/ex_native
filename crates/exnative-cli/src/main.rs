@@ -411,6 +411,15 @@ fn build(
         ])
         .args([
             "--arg",
+            "regex",
+            if program.uses_regex() {
+                "true"
+            } else {
+                "false"
+            },
+        ])
+        .args([
+            "--arg",
             "release",
             if release { "true" } else { "false" },
             "--out-link",
