@@ -164,6 +164,8 @@ impl Adapter {
             ("Regex", "match?", 2) => Some(Self::Regex(RegexCall::RegexFirst)),
             ("Regex", "run", 2) => Some(Self::Regex(RegexCall::Run)),
             ("Regex", "run", 3) => Some(Self::Regex(RegexCall::RunOptions)),
+            ("Regex", "named_captures", 2) => Some(Self::Regex(RegexCall::Named)),
+            ("Regex", "named_captures", 3) => Some(Self::Regex(RegexCall::NamedOptions)),
             ("String", "match?", 2) => Some(Self::Regex(RegexCall::StringFirst)),
             ("Kernel", "=~", 2) => Some(Self::Regex(RegexCall::Operator)),
             ("List", "to_string", 1) => Some(Self::ListToString),
@@ -256,6 +258,8 @@ impl Adapter {
             Self::Regex(RegexCall::RegexFirst) => "Regex.match?/2",
             Self::Regex(RegexCall::Run) => "Regex.run/2",
             Self::Regex(RegexCall::RunOptions) => "Regex.run/3",
+            Self::Regex(RegexCall::Named) => "Regex.named_captures/2",
+            Self::Regex(RegexCall::NamedOptions) => "Regex.named_captures/3",
             Self::Regex(RegexCall::StringFirst) => "String.match?/2",
             Self::Regex(RegexCall::Operator) | Self::BinaryContains => "Kernel.=~/2",
             Self::ListToString => "List.to_string/1",
@@ -365,11 +369,16 @@ pub enum RegexCall {
     Operator,
     Run,
     RunOptions,
+    Named,
+    NamedOptions,
 }
 
 impl RegexCall {
     pub fn regex_first(self) -> bool {
-        matches!(self, Self::RegexFirst | Self::Run | Self::RunOptions)
+        matches!(
+            self,
+            Self::RegexFirst | Self::Run | Self::RunOptions | Self::Named | Self::NamedOptions
+        )
     }
 }
 
@@ -382,6 +391,7 @@ pub enum RegexCapture {
     None,
     AllNames,
     Names(Vec<Vec<u8>>),
+    NamedMap,
 }
 
 impl RegexCapture {
@@ -2221,16 +2231,19 @@ impl Analyzer<'_> {
                 } else {
                     (subject, regex)
                 };
-                let run = match call {
-                    RegexCall::Run => Some(RegexRun::default()),
-                    RegexCall::RunOptions => {
+                let mut run = match call {
+                    RegexCall::Run | RegexCall::Named => Some(RegexRun::default()),
+                    RegexCall::RunOptions | RegexCall::NamedOptions => {
                         self.record_capability("regex-run-options", adapter.name());
-                        let options = args.next().expect("resolved Regex.run options arity");
+                        let options = args.next().expect("resolved regex options arity");
                         Some(self.regex_run_options(options)?)
                     }
                     _ => None,
                 };
-                let result = if let Some(run) = &run {
+                let result = if let Some(run) = &mut run {
+                    if matches!(call, RegexCall::Named | RegexCall::NamedOptions) {
+                        run.capture = RegexCapture::NamedMap;
+                    }
                     self.record_capability("regex-captures", adapter.name());
                     let element = if matches!(run.capture, RegexCapture::None) {
                         None
@@ -2239,7 +2252,14 @@ impl Analyzer<'_> {
                     } else {
                         Some(Type::Binary)
                     };
-                    let captures = self.shapes.list(element);
+                    let captures = if matches!(run.capture, RegexCapture::NamedMap) {
+                        self.shapes.map(Some((
+                            Type::Binary,
+                            element.expect("map capture value type"),
+                        )))
+                    } else {
+                        self.shapes.list(element)
+                    };
                     self.shapes.union([Type::Atom, captures])
                 } else {
                     Type::Atom
@@ -2656,7 +2676,7 @@ impl Analyzer<'_> {
         let unsupported = |span: &Span| {
             self.reject(
                 "EXN-UNSUPPORTED",
-                "Regex.run/3 requires literal :capture and :return options and integer offsets",
+                "regex capture calls require literal :capture and :return options and integer offsets",
                 span,
             )
         };

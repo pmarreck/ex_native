@@ -1101,15 +1101,15 @@ fn expression<'a>(
                     "0"
                 };
                 let shapes = representation.shapes;
-                let list_type = shapes
+                let captures_type = shapes
                     .alternatives(&expr.ty)
                     .iter()
                     .copied()
                     .find(|&ty| ty != Type::Atom)
-                    .expect("capture result includes a binary list");
+                    .expect("capture result includes a collection");
                 let none = coerce("\"nil\"", Type::Atom, expr.ty, shapes);
-                let some = coerce("_captures", list_type, expr.ty, shapes);
-                let captures = regex_capture_list(run, program, subject, representation.bigint);
+                let some = coerce("_captures", captures_type, expr.ty, shapes);
+                let captures = regex_capture_result(run, program, subject, representation.bigint);
                 write!(rust, "; match {program}.match_subject({subject}.as_bytes(), {offset})? {{ None => {none}, Some(_found) => {{ let _captures = {captures}; {some} }} }} }}").unwrap();
             } else if representation.owned_binary {
                 write!(rust, "; {program}.is_match({subject}.as_bytes())? }}").unwrap();
@@ -1898,7 +1898,20 @@ fn expression<'a>(
     }
 }
 
-fn regex_capture_list(run: &RegexRun, program: &str, subject: &str, bigint: bool) -> String {
+fn regex_capture_result(run: &RegexRun, program: &str, subject: &str, bigint: bool) -> String {
+    let item = if run.indices {
+        let offsets = "let (start, length) = capture.map_or((-1i64, 0i64), |range| (range.start as i64, range.len() as i64));";
+        let pair = if bigint {
+            "Integer::Small(start), Integer::Small(length)"
+        } else {
+            "start, length"
+        };
+        format!("{{ {offsets} std::rc::Rc::new(({pair})) }}")
+    } else {
+        format!(
+            "capture.map_or(Binary::Literal(&[]), |range| {subject}.byte_slice(range.start, range.len()))"
+        )
+    };
     let ranges = match &run.capture {
         RegexCapture::All => "_found.capture_ranges()".into(),
         RegexCapture::First => "_found.capture_ranges().take(1)".into(),
@@ -1912,19 +1925,11 @@ fn regex_capture_list(run: &RegexRun, program: &str, subject: &str, bigint: bool
                 names.join(", ")
             )
         }
-    };
-    let item = if run.indices {
-        let offsets = "let (start, length) = capture.map_or((-1i64, 0i64), |range| (range.start as i64, range.len() as i64));";
-        let pair = if bigint {
-            "Integer::Small(start), Integer::Small(length)"
-        } else {
-            "start, length"
-        };
-        format!("{{ {offsets} std::rc::Rc::new(({pair})) }}")
-    } else {
-        format!(
-            "capture.map_or(Binary::Literal(&[]), |range| {subject}.byte_slice(range.start, range.len()))"
-        )
+        RegexCapture::NamedMap => {
+            return format!(
+                "std::rc::Rc::new({program}.named_entries(&_found)?.map(|(name, capture)| (Binary::Owned(name.into()), {item})).collect())"
+            );
+        }
     };
     format!("List::from_values({ranges}.map(|capture| {item}))")
 }

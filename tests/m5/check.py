@@ -264,6 +264,11 @@ def check_regex(source, paths, root, env):
         assert duplicate.stdout == b""
         assert duplicate.stderr == b"** (ArgumentError) native named capture selection requires distinct group names\n"
 
+    named_maps = run("elixir", "-r", source, "-e", "NativeRegexFixture.named_maps()", root=root, env=env)
+    assert named_maps.stdout == b"true\n" * 5, named_maps.stdout
+    if paths:
+        assert run(paths["regex-options-named-maps"]["executable"], root=root, env=env).stdout == named_maps.stdout
+
     oracle = run("elixir", "-r", source, "-e", "NativeRegexFixture.bytes_only()", root=root, env=env)
     assert oracle.stdout == b"true\n"
     if paths:

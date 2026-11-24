@@ -90,6 +90,22 @@ defmodule NativeRegexFixture do
     Regex.run(~r/(?J)(?<same>a)|(?<same>b)/, "a", capture: :all_names)
   end
 
+  def named_maps do
+    regex = ~r/(?<word>[a-z]+)(?:-(?<suffix>[a-z]+))?/
+
+    IO.puts(Regex.named_captures(regex, "token") === %{"suffix" => "", "word" => "token"})
+    IO.puts(Regex.named_captures(regex, "a!!one-two", return: :index, offset: 3) === %{
+      "suffix" => {7, 3},
+      "word" => {3, 3}
+    })
+    IO.puts(Regex.named_captures(regex, "token", return: :index) === %{
+      "suffix" => {-1, 0},
+      "word" => {0, 5}
+    })
+    IO.puts(Regex.named_captures(~r/x/, "x") === %{})
+    IO.puts(Regex.named_captures(regex, "!!") === nil)
+  end
+
   defp observe(name, value) do
     IO.puts(name)
     value

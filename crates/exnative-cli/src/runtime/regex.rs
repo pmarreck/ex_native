@@ -227,6 +227,16 @@ impl RegexProgram {
         })
     }
 
+    pub(super) fn named_entries<'a>(
+        &'a self,
+        found: &'a RegexMatch,
+    ) -> Result<impl Iterator<Item = (&'a [u8], Option<Range<usize>>)> + 'a, RuntimeError> {
+        Ok(self
+            .capture_names()?
+            .into_iter()
+            .map(move |(name, index)| (name, found.capture_ranges().nth(index).flatten())))
+    }
+
     fn capture_names(&self) -> Result<BTreeMap<&[u8], usize>, RuntimeError> {
         const NAME_COUNT: u32 = 17;
         const NAME_ENTRY_SIZE: u32 = 18;
