@@ -90,6 +90,7 @@
             --set EXN_ELIXIR ${elixir}/bin/elixir \
             --set EXN_APP_BUILDER ${appBuilder} \
             --prefix PATH : ${beam.erlang}/bin
+          ln -s exnative "$out/bin/exn"
         '';
       };
       fixtures = ./tests/m1/fixtures;
@@ -124,7 +125,7 @@
       '';
       hostCheck = pkgs.writeShellApplication {
         name = "exnative-host-check";
-        runtimeInputs = [ pkgs.python3 pkgs.bubblewrap pkgs.binutils ];
+        runtimeInputs = [ pkgs.python3 pkgs.bubblewrap pkgs.binutils elixir beam.erlang ];
         text = ''
           exec python3 -B ${./tests/m1/host.py} ${compiler}/bin/exnative ${fixtures}/hello.ex
         '';

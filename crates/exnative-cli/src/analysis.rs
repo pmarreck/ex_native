@@ -30,6 +30,7 @@ impl fmt::Display for FunctionId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Type {
     Binary,
+    BinaryList,
     Atom,
     Integer,
 }
@@ -37,12 +38,16 @@ pub enum Type {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Adapter {
     Puts,
+    Argv,
+    Join,
 }
 
 impl Adapter {
     fn from_call(id: &FunctionId) -> Option<Self> {
         match (id.module.as_str(), id.name.as_str(), id.arity) {
             ("IO", "puts", 1) => Some(Self::Puts),
+            ("System", "argv", 0) => Some(Self::Argv),
+            ("Enum", "join", 2) => Some(Self::Join),
             _ => None,
         }
     }
@@ -50,12 +55,16 @@ impl Adapter {
     pub fn name(self) -> &'static str {
         match self {
             Self::Puts => "IO.puts/1",
+            Self::Argv => "System.argv/0",
+            Self::Join => "Enum.join/2",
         }
     }
 
     pub fn capability(self) -> &'static str {
         match self {
             Self::Puts => "stdout",
+            Self::Argv => "argv",
+            Self::Join => "binary-assembly",
         }
     }
 }
@@ -97,7 +106,12 @@ pub enum ExprKind {
     Variable(u32),
     Block(Vec<TypedExpr>),
     Call(FunctionId, Vec<TypedExpr>),
-    Adapt(Adapter, Box<TypedExpr>),
+    Puts(Box<TypedExpr>),
+    Argv,
+    Join {
+        items: Box<TypedExpr>,
+        separator: Box<TypedExpr>,
+    },
 }
 
 pub fn analyze(definitions: &[Function], entry: FunctionId) -> Result<Program, Diagnostic> {
@@ -348,30 +362,12 @@ impl Analyzer<'_> {
                 )
             });
         }
-        let mut args = args
+        let args = args
             .iter()
             .map(|arg| self.expression(arg, caller, params))
             .collect::<Result<Vec<_>, _>>()?;
         let (ty, kind) = match adapter {
-            Some(adapter @ Adapter::Puts) => {
-                let path = self.path(adapter.name());
-                self.reachability
-                    .adapters
-                    .entry(adapter.name().to_owned())
-                    .or_insert_with(|| path.clone());
-                self.reachability
-                    .capabilities
-                    .entry(adapter.capability().to_owned())
-                    .or_insert_with(|| {
-                        path.into_iter()
-                            .chain([adapter.capability().to_owned()])
-                            .collect()
-                    });
-                (
-                    Type::Atom,
-                    ExprKind::Adapt(adapter, Box::new(args.remove(0))),
-                )
-            }
+            Some(adapter) => self.lower_adapter(adapter, args, &expr.span)?,
             None => {
                 let types: Vec<_> = args.iter().map(|arg| arg.ty).collect();
                 (
@@ -386,6 +382,61 @@ impl Analyzer<'_> {
             ty,
             kind,
         })
+    }
+
+    fn lower_adapter(
+        &mut self,
+        adapter: Adapter,
+        args: Vec<TypedExpr>,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let path = self.path(adapter.name());
+        self.reachability
+            .adapters
+            .entry(adapter.name().to_owned())
+            .or_insert_with(|| path.clone());
+        self.reachability
+            .capabilities
+            .entry(adapter.capability().to_owned())
+            .or_insert_with(|| {
+                path.into_iter()
+                    .chain([adapter.capability().to_owned()])
+                    .collect()
+            });
+        let mut args = args.into_iter();
+        let kind = match adapter {
+            Adapter::Puts => {
+                let argument = args.next().expect("resolved IO.puts arity");
+                if argument.ty == Type::BinaryList {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "IO.puts/1 requires a binary, atom, or integer",
+                        span,
+                    ));
+                }
+                (Type::Atom, ExprKind::Puts(Box::new(argument)))
+            }
+            Adapter::Argv => (Type::BinaryList, ExprKind::Argv),
+            Adapter::Join => {
+                let items = args.next().expect("resolved Enum.join arity");
+                let separator = args.next().expect("resolved Enum.join arity");
+                if items.ty != Type::BinaryList || separator.ty != Type::Binary {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "Enum.join/2 requires a binary list and a binary separator",
+                        span,
+                    ));
+                }
+                (
+                    Type::Binary,
+                    ExprKind::Join {
+                        items: Box::new(items),
+                        separator: Box::new(separator),
+                    },
+                )
+            }
+        };
+        Ok(kind)
     }
 
     fn actor_error(&self, operation: &str, span: &Span) -> Diagnostic {
@@ -424,7 +475,7 @@ fn decode_hex(encoded: &str) -> Option<Vec<u8>> {
 pub fn puts_types(program: &Program) -> BTreeSet<Type> {
     fn gather(expr: &TypedExpr, types: &mut BTreeSet<Type>) {
         match &expr.kind {
-            ExprKind::Adapt(Adapter::Puts, value) => {
+            ExprKind::Puts(value) => {
                 types.insert(value.ty);
                 gather(value, types);
             }
@@ -433,7 +484,12 @@ pub fn puts_types(program: &Program) -> BTreeSet<Type> {
                     gather(child, types);
                 }
             }
-            ExprKind::Binary(_)
+            ExprKind::Join { items, separator } => {
+                gather(items, types);
+                gather(separator, types);
+            }
+            ExprKind::Argv
+            | ExprKind::Binary(_)
             | ExprKind::Atom(_)
             | ExprKind::Integer(_)
             | ExprKind::Variable(_) => {}

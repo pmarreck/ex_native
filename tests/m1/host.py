@@ -27,6 +27,33 @@ def check(compiler, fixture, scratch):
         env[name] = str(directory)
     source = scratch / "hello.ex"
     shutil.copyfile(fixture, source)
+    args_source = scratch / "arguments.ex"
+    args_source.write_text(
+        'defmodule Arguments do\n  def main, do: IO.puts(Enum.join(System.argv(), "|"))\nend\n'
+    )
+    app_arguments = ("--actor", "--target", "actor", "a b", "", "café", "--", "--release")
+    before_run = set(scratch.iterdir())
+    for argv, expected in (
+        (app_arguments, "--actor|--target|actor|a b||café|--|--release\n".encode()),
+        ((), b"\n"),
+    ):
+        oracle = run("elixir", "-r", args_source, "-e", "Arguments.main()", "--", *argv, cwd=scratch, env=env)
+        ran = run(
+            compiler.with_name("exn"), "run", "arguments.ex", "--entry", "Arguments.main/0",
+            "--native", "--release", "--", *argv, cwd=scratch, env=env,
+        )
+        assert oracle.stdout == expected and ran.stdout == oracle.stdout, (oracle.stdout, ran.stdout)
+    assert set(scratch.iterdir()) == before_run, "run left an output in the working directory"
+    actor = run(
+        compiler.with_name("exn"), "run", "hello.ex", "--entry", "Hello.main/0", "--actor",
+        "--diagnostics", "json", cwd=scratch, env=env, status=2,
+    )
+    assert json.loads(actor.stderr)["code"] == "EXN-TARGET-UNAVAILABLE", actor.stderr
+    duplicate_target = run(
+        compiler.with_name("exn"), "check", "hello.ex", "--entry", "Hello.main/0", "--native",
+        "--actor", "--diagnostics", "json", cwd=scratch, env=env, status=2,
+    )
+    assert json.loads(duplicate_target.stderr)["code"] == "EXN-INVOCATION", duplicate_target.stderr
     arguments = ("build", "hello.ex", "--entry", "Hello.main/0", "--target", "native")
     release = run(compiler, *arguments, "--release", "--out", "hello release", cwd=scratch, env=env)
     assert not release.stdout, release.stdout

@@ -6,21 +6,25 @@ mod wire;
 use analysis::FunctionId;
 use diagnostic::Diagnostic;
 use std::env;
+use std::ffi::OsString;
 use std::fs;
 use std::io;
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 const HELP: &str = "ExNative compiles a static subset of Elixir through Rust.
 
 Usage:
-  exnative check SOURCE --entry Module.function/0 --target native
-  exnative build SOURCE --entry Module.function/0 --target native [--release] [--out FILE]
-  exnative emit-rust SOURCE --entry Module.function/0 --target native --out-dir DIRECTORY
-  exnative explain-reachability SOURCE --entry Module.function/0 --target native
-  exnative version [--verbose]
+  exn check SOURCE --entry Module.function/0 --target native
+  exn build SOURCE --entry Module.function/0 --target native [--release] [--out FILE]
+  exn run SOURCE --entry Module.function/0 --target native [--release] [-- ARGS...]
+  exn emit-rust SOURCE --entry Module.function/0 --target native --out-dir DIRECTORY
+  exn explain-reachability SOURCE --entry Module.function/0 --target native
+  exn version [--verbose]
 
 Options:
+  --native, --actor         Short forms of --target native and --target actor
   --diagnostics human|json   Diagnostic format (default human)
   --release, --debug        Application build profile (default debug)
   --help, --about           Usage and build identity";
@@ -28,7 +32,11 @@ Options:
 type Failure = (u8, Diagnostic);
 
 fn main() -> ExitCode {
-    let args: Vec<_> = env::args_os().skip(1).collect();
+    let mut args: Vec<_> = env::args_os().skip(1).collect();
+    let application = args
+        .iter()
+        .position(|argument| argument == "--")
+        .map(|separator| args.split_off(separator));
     let json = args
         .windows(2)
         .any(|pair| pair[0] == "--diagnostics" && pair[1] == "json");
@@ -37,11 +45,11 @@ fn main() -> ExitCode {
         .map(|arg| arg.into_string())
         .collect::<Result<Vec<_>, _>>();
     let outcome = match args {
-        Ok(args) => run(&args, json),
+        Ok(args) => run(&args, application.as_deref(), json),
         Err(_) => Err(invocation("expected UTF-8 command arguments")),
     };
     match outcome {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(status) => status,
         Err((status, diagnostic)) => {
             diagnostic.print(json);
             status.into()
@@ -53,6 +61,7 @@ fn main() -> ExitCode {
 enum Action {
     Check,
     Build,
+    Run,
     Emit,
     Explain,
 }
@@ -65,7 +74,10 @@ struct Options {
     release: bool,
 }
 
-fn run(args: &[String], json: bool) -> Result<(), Failure> {
+fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<ExitCode, Failure> {
+    if application.is_some() && args.first().is_none_or(|command| command != "run") {
+        return Err(invocation("arguments after -- require the run command"));
+    }
     match args
         .iter()
         .map(String::as_str)
@@ -74,7 +86,7 @@ fn run(args: &[String], json: bool) -> Result<(), Failure> {
     {
         ["--help"] | ["-h"] => {
             println!("{HELP}");
-            return Ok(());
+            return Ok(ExitCode::SUCCESS);
         }
         ["--about"] => {
             println!(
@@ -82,7 +94,7 @@ fn run(args: &[String], json: bool) -> Result<(), Failure> {
                 env!("CARGO_PKG_VERSION"),
                 revision()
             );
-            return Ok(());
+            return Ok(ExitCode::SUCCESS);
         }
         ["version"] | ["version", "--verbose"] => {
             println!("exnative {} ({})", env!("CARGO_PKG_VERSION"), revision());
@@ -91,7 +103,7 @@ fn run(args: &[String], json: bool) -> Result<(), Failure> {
                     "Elixir 1.20.5 / OTP 28.5.0.8\nFrontend protocol 1\nAdapter registry 1\nRust nightly-2026-11-15 / x86_64-unknown-linux-musl"
                 );
             }
-            return Ok(());
+            return Ok(ExitCode::SUCCESS);
         }
         _ => {}
     }
@@ -101,11 +113,10 @@ fn run(args: &[String], json: bool) -> Result<(), Failure> {
     let program = analysis::analyze(&definitions, options.entry)
         .map_err(|error| (if error.code == "EXN-INTERNAL" { 70 } else { 1 }, error))?;
     match options.action {
-        Action::Check => Ok(()),
+        Action::Check => {}
         Action::Explain => {
             let report = serde_json::to_string_pretty(&program.reachability).map_err(internal)?;
             println!("{report}");
-            Ok(())
         }
         Action::Emit => {
             let path = options
@@ -115,7 +126,7 @@ fn run(args: &[String], json: bool) -> Result<(), Failure> {
                 build_error(format!("cannot create {}: {error}", path.display()))
             })?;
             emit::package(&program, &path)
-                .map_err(|error| build_error(format!("cannot emit {}: {error}", path.display())))
+                .map_err(|error| build_error(format!("cannot emit {}: {error}", path.display())))?;
         }
         Action::Build => {
             let path = match options.output {
@@ -127,9 +138,26 @@ fn run(args: &[String], json: bool) -> Result<(), Failure> {
                         .ok_or_else(|| invocation("cannot derive executable name from source"))?,
                 ),
             };
-            build(&program, &path, options.release, json)
+            build(&program, &path, options.release, json)?;
+        }
+        Action::Run => {
+            let scratch = tempfile::tempdir().map_err(internal)?;
+            let executable = scratch.path().join("application");
+            build(&program, &executable, options.release, json)?;
+            let arguments = application.map_or(&[][..], |arguments| &arguments[1..]);
+            let status = Command::new(&executable)
+                .args(arguments)
+                .status()
+                .map_err(|error| {
+                    build_error(format!("cannot start generated application: {error}"))
+                })?;
+            let code = status
+                .code()
+                .unwrap_or_else(|| 128 + status.signal().unwrap_or(0));
+            return Ok(ExitCode::from(code as u8));
         }
     }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn revision() -> &'static str {
@@ -143,6 +171,7 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
     let action = match command.as_str() {
         "check" => Action::Check,
         "build" => Action::Build,
+        "run" => Action::Run,
         "emit-rust" => Action::Emit,
         "explain-reachability" => Action::Explain,
         _ => return Err(invocation(format!("unknown command {command}"))),
@@ -164,6 +193,8 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
         match argument {
             "--entry" if entry.is_none() => entry = Some(read_value()?),
             "--target" if target.is_none() => target = Some(read_value()?),
+            "--native" if target.is_none() => target = Some("native"),
+            "--actor" if target.is_none() => target = Some("actor"),
             "--diagnostics" if diagnostics.is_none() => {
                 let format = read_value()?;
                 if !matches!(format, "human" | "json") {
@@ -177,7 +208,9 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
             "--out-dir" if action == Action::Emit && output.is_none() => {
                 output = Some(read_value()?.into())
             }
-            "--release" | "--debug" if action == Action::Build && release.is_none() => {
+            "--release" | "--debug"
+                if matches!(action, Action::Build | Action::Run) && release.is_none() =>
+            {
                 release = Some(argument == "--release")
             }
             value if !value.starts_with('-') && source.is_none() => {
@@ -201,7 +234,7 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
                 ),
             ));
         }
-        _ => return Err(invocation("expected --target native")),
+        _ => return Err(invocation("choose --native or --actor (or use --target)")),
     }
     let entry =
         parse_entry(entry.ok_or_else(|| invocation("expected --entry Module.function/0"))?)?;
