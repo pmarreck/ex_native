@@ -205,6 +205,7 @@
         cleanup-else = applicationFor patternFixtures "cleanup" "NativeCleanup.else_result/0" null;
         cleanup-rescue = applicationFor patternFixtures "cleanup" "NativeCleanup.rescued/0" null;
         cleanup-rescue-value = applicationFor patternFixtures "cleanup" "NativeCleanup.rescued_value/0" null;
+        cleanup-throw = applicationFor patternFixtures "cleanup" "NativeCleanup.caught_throw/0" null;
         raise-error = applicationFor patternFixtures "cleanup" "NativeCleanup.explicit_raise/0" null;
         conditionals = applicationFor patternFixtures "conditionals" "NativeConditionals.main/0" null;
         cond-error = applicationFor patternFixtures "conditionals" "NativeConditionals.missing/0" null;

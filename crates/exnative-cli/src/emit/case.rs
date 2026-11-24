@@ -361,6 +361,8 @@ pub(super) fn emit<'a>(
         });
     } else if !exhaustive && matches!(failure, MatchFailure::Unreachable) {
         rust.push_str("unreachable!(\"all native variants handled\"); ");
+    } else if !exhaustive && matches!(failure, MatchFailure::TryCatch) {
+        rust.push_str("return Err(_try_error); ");
     } else if !exhaustive {
         let error = if let MatchFailure::Function(id) = failure {
             format!("FunctionClause({:?})", id.to_string())
@@ -373,6 +375,7 @@ pub(super) fn emit<'a>(
                 MatchFailure::Function(_)
                 | MatchFailure::Comprehension
                 | MatchFailure::BinaryFrame
+                | MatchFailure::TryCatch
                 | MatchFailure::Unreachable => unreachable!(),
             };
             let value = value_text("_case_subject0", subjects[0].ty, representation);

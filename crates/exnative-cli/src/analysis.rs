@@ -81,6 +81,7 @@ pub enum Adapter {
     ListToString,
     BooleanNot,
     ErlangError,
+    Throw,
     IntegerUnary(Unary),
     IntegerBinary(BinaryOp),
     FloatUnary(Unary),
@@ -169,6 +170,7 @@ impl Adapter {
             ("erlang", "orelse", 2) => Some(Self::ShortBoolean(BooleanOp::Or)),
             ("erlang", "not", 1) => Some(Self::BooleanNot),
             ("erlang", "error", 1) => Some(Self::ErlangError),
+            ("erlang" | "Kernel", "throw", 1) => Some(Self::Throw),
             ("String", "to_integer", 1) | ("erlang", "binary_to_integer", 1) => {
                 Some(Self::ParseInteger)
             }
@@ -257,6 +259,7 @@ impl Adapter {
             Self::ListToString => "List.to_string/1",
             Self::BooleanNot => "Kernel.not/1",
             Self::ErlangError => "erlang.error/1",
+            Self::Throw => "Kernel.throw/1",
             Self::Argv => "System.argv/0",
             Self::Join => "Enum.join/2",
             Self::ParseInteger => "String.to_integer/1",
@@ -320,6 +323,7 @@ impl Adapter {
             Self::Compare(_) => "comparison",
             Self::TypePredicate(_) => "type-predicates",
             Self::ShortBoolean(_) | Self::BooleanNot | Self::ErlangError => "boolean-short-circuit",
+            Self::Throw => "throw",
             Self::MapGet | Self::MapGetDefault | Self::MapHasKey | Self::MapSize => "typed-map",
             Self::ListLength | Self::ListFirst | Self::ListFirstDefault => "typed-list",
             Self::TupleSize | Self::TupleElement => "typed-tuple",
@@ -443,15 +447,23 @@ impl TypedExpr {
             | ExprKind::BooleanNot(value)
             | ExprKind::BadBoolean { value, .. }
             | ExprKind::Raise(value)
+            | ExprKind::Throw(value)
             | ExprKind::ForUpdate { value, .. }
             | ExprKind::Project { value, .. } => (from_ref(value.as_ref()), &[], None),
             ExprKind::ForCollect { body, seed, .. } => {
                 (from_ref(body.as_ref()), &[], seed.as_deref())
             }
             ExprKind::ForCustomCollect { body, .. } => (from_ref(body.as_ref()), &[], None),
-            ExprKind::TryRescue { body, success, .. } => {
-                (from_ref(body.as_ref()), &[], success.as_deref())
-            }
+            ExprKind::TryHandle {
+                body,
+                success,
+                caught,
+                ..
+            } => (
+                from_ref(body.as_ref()),
+                success.as_deref().map_or(&[], from_ref),
+                caught.as_deref(),
+            ),
             ExprKind::ForLoop {
                 source,
                 body,
@@ -516,6 +528,7 @@ impl TypedExpr {
             | ExprKind::Variable(_)
             | ExprKind::FunctionRef
             | ExprKind::TryValue
+            | ExprKind::TryReason
             | ExprKind::CaseValue { .. }
             | ExprKind::Argv
             | ExprKind::ForItem { .. }
@@ -544,7 +557,7 @@ impl TypedExpr {
             _ => &[],
         };
         let rescues = match &self.kind {
-            ExprKind::TryRescue { rescues, .. } => rescues.as_slice(),
+            ExprKind::TryHandle { rescues, .. } => rescues.as_slice(),
             _ => &[],
         };
         let collector = match &self.kind {
@@ -590,16 +603,23 @@ impl TypedExpr {
 
     pub fn diverges(&self) -> bool {
         match &self.kind {
-            ExprKind::BadBoolean { .. } | ExprKind::TailCall { .. } | ExprKind::Raise(_) => true,
+            ExprKind::BadBoolean { .. }
+            | ExprKind::TailCall { .. }
+            | ExprKind::Raise(_)
+            | ExprKind::Throw(_) => true,
             ExprKind::Block(items) => items.last().is_some_and(Self::diverges),
             ExprKind::Case { clauses, .. } => clauses.iter().all(|clause| clause.body.diverges()),
             ExprKind::Cond(clauses) => clauses.iter().all(|(_, body)| body.diverges()),
             ExprKind::TryAfter { body, cleanup } => body.diverges() || cleanup.diverges(),
-            ExprKind::TryRescue {
-                success, rescues, ..
+            ExprKind::TryHandle {
+                success,
+                rescues,
+                caught,
+                ..
             } => {
                 success.as_deref().is_none_or(Self::diverges)
                     && rescues.iter().all(|rescue| rescue.body.diverges())
+                    && caught.as_deref().is_none_or(Self::diverges)
             }
             _ => false,
         }
@@ -624,13 +644,16 @@ pub enum ExprKind {
         body: Box<TypedExpr>,
         cleanup: Box<TypedExpr>,
     },
-    TryRescue {
+    TryHandle {
         body: Box<TypedExpr>,
         success: Option<Box<TypedExpr>>,
         rescues: Vec<RescueHandler>,
+        caught: Option<Box<TypedExpr>>,
     },
     TryValue,
+    TryReason,
     Raise(Box<TypedExpr>),
+    Throw(Box<TypedExpr>),
     Binary(Vec<u8>),
     RegexProgram {
         source: Vec<u8>,
@@ -1312,11 +1335,13 @@ impl Analyzer<'_> {
                 success,
                 cleanup,
                 rescues,
+                catches,
             } => self.try_expression(
                 body,
                 success.as_deref(),
                 cleanup.as_deref(),
                 rescues,
+                catches,
                 caller,
                 params,
             )?,
@@ -1621,11 +1646,12 @@ impl Analyzer<'_> {
         success: Option<&[Clause]>,
         cleanup: Option<&Expr>,
         rescues: &[RescueClause],
+        catches: &[Clause],
         caller: &FunctionId,
         params: &[(u32, Type)],
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let body = self.expression(body, caller, params)?;
-        let body = if rescues.is_empty() {
+        let body = if rescues.is_empty() && catches.is_empty() {
             self.try_success(body, success, caller, params)?
         } else {
             let success = if body.diverges() {
@@ -1673,10 +1699,31 @@ impl Analyzer<'_> {
                     body: self.expression(&rescue.body, caller, &scope)?,
                 });
             }
+            let caught = if catches.is_empty() {
+                None
+            } else {
+                let id = format!("{}.caught", body.id);
+                let span = body.span.clone();
+                let reason = TypedExpr {
+                    id: format!("{id}.reason"),
+                    span: span.clone(),
+                    ty: Type::Atom,
+                    kind: ExprKind::TryReason,
+                };
+                let (ty, kind) = self.match_clauses(
+                    vec![reason],
+                    catches,
+                    caller,
+                    params,
+                    MatchFailure::TryCatch,
+                )?;
+                Some(Box::new(TypedExpr { id, span, ty, kind }))
+            };
             let values: Vec<_> = success
                 .iter()
                 .map(Box::as_ref)
                 .chain(handlers.iter().map(|handler| &handler.body))
+                .chain(caught.as_deref())
                 .filter(|body| !body.diverges())
                 .map(|body| body.ty)
                 .collect();
@@ -1685,15 +1732,18 @@ impl Analyzer<'_> {
             } else {
                 self.shapes.union(values)
             };
-            self.record_capability("try-rescue", "try with rescue");
+            if !rescues.is_empty() {
+                self.record_capability("try-rescue", "try with rescue");
+            }
             TypedExpr {
                 id: format!("{}.rescued", body.id),
                 span: body.span.clone(),
                 ty,
-                kind: ExprKind::TryRescue {
+                kind: ExprKind::TryHandle {
                     body: Box::new(body),
                     success,
                     rescues: handlers,
+                    caught,
                 },
             }
         };
@@ -2126,6 +2176,17 @@ impl Analyzer<'_> {
                         value: Box::new(value),
                     },
                 )
+            }
+            Adapter::Throw => {
+                let value = args.next().expect("resolved throw arity");
+                if value.ty != Type::Atom {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "native throw requires an atom reason in this milestone",
+                        &value.span,
+                    ));
+                }
+                (Type::Atom, ExprKind::Throw(Box::new(value)))
             }
             Adapter::Argv => (Type::BinaryList, ExprKind::Argv),
             Adapter::ParseInteger

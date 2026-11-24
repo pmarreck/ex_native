@@ -231,7 +231,7 @@ impl Proof<'_> {
                 self.expression(cleanup, bindings)?;
                 Ok(result)
             }
-            ExprKind::Puts(value) | ExprKind::Raise(value) => {
+            ExprKind::Puts(value) | ExprKind::Raise(value) | ExprKind::Throw(value) => {
                 self.expression(value, bindings)?;
                 Ok(None)
             }
@@ -249,7 +249,7 @@ impl Proof<'_> {
             ExprKind::Map(_)
             | ExprKind::Cond(_)
             | ExprKind::ShortBoolean(_, _, _)
-            | ExprKind::TryRescue { .. }
+            | ExprKind::TryHandle { .. }
             | ExprKind::BooleanNot(_)
             | ExprKind::BadBoolean { .. }
             | ExprKind::ForCollect { .. }
@@ -290,6 +290,7 @@ impl Proof<'_> {
             | ExprKind::RegexProgram { .. }
             | ExprKind::FunctionRef
             | ExprKind::TryValue
+            | ExprKind::TryReason
             | ExprKind::Bitstring { .. }
             | ExprKind::Atom(_)
             | ExprKind::Float(_)

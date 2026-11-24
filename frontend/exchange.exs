@@ -185,7 +185,7 @@ defmodule ExNative.Frontend.Exchange do
   end
 
   defp node({:try, _, [options]}, id, file, origin) do
-    if Keyword.drop(options, [:do, :after, :else, :rescue]) == [] do
+    if Keyword.drop(options, [:do, :after, :else, :rescue, :catch]) == [] do
       success =
         case Keyword.fetch(options, :else) do
           {:ok, clauses} -> Enum.with_index(clauses, &case_clause(&1, "#{id}.else.#{&2}", file, origin))
@@ -200,15 +200,22 @@ defmodule ExNative.Frontend.Exchange do
 
       rescues = Enum.with_index(Keyword.get(options, :rescue, []),
         &rescue_clause(&1, "#{id}.rescue.#{&2}", file, origin))
+      catches = Enum.with_index(Keyword.get(options, :catch, []),
+        &catch_clause(&1, "#{id}.catch.#{&2}", file, origin))
 
-      if Enum.any?(rescues, &is_nil/1) do
-        unsupported("rescue with an exception binding")
-      else
-        %{kind: "try", body: expression(Keyword.fetch!(options, :do), id <> ".do", file, origin),
-          success: success, cleanup: cleanup, rescues: rescues}
+      cond do
+        Enum.any?(rescues, &is_nil/1) ->
+          unsupported("rescue clause")
+
+        Enum.any?(catches, &is_nil/1) ->
+          unsupported("catch clauses for kinds other than :throw")
+
+        true ->
+          %{kind: "try", body: expression(Keyword.fetch!(options, :do), id <> ".do", file, origin),
+            success: success, cleanup: cleanup, rescues: rescues, catches: catches}
       end
     else
-      unsupported("try with catch clauses")
+      unsupported("try options")
     end
   end
 
@@ -468,6 +475,26 @@ defmodule ExNative.Frontend.Exchange do
         version: version,
         body: expression(body, id <> ".body", file, origin)
       }
+    end
+  end
+
+  defp catch_clause({:->, meta, [heads, body]}, id, file, fallback) do
+    origin = span(file, meta, fallback)
+
+    {patterns, guards} =
+      case heads do
+        [{:when, _, parts}] ->
+          {guard, patterns} = List.pop_at(parts, -1)
+          {patterns, guard_alternatives(guard)}
+
+        patterns ->
+          {patterns, []}
+      end
+
+    case patterns do
+      [reason] -> clause([reason], guards, body, id, file, origin)
+      [:throw, reason] -> clause([reason], guards, body, id, file, origin)
+      _ -> nil
     end
   end
 

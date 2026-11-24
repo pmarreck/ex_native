@@ -168,6 +168,8 @@ pub enum Node {
         success: Option<Vec<Clause>>,
         cleanup: Option<Box<Expr>>,
         rescues: Vec<RescueClause>,
+        #[serde(default)]
+        catches: Vec<Clause>,
     },
     Raise {
         message: Box<Expr>,

@@ -166,7 +166,9 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         "try-after",
         "try-else",
         "try-rescue",
+        "try-catch",
         "raise",
+        "throw",
     ]
     .iter()
     .any(|capability| program.reachability.capabilities.contains_key(*capability));
@@ -1009,6 +1011,12 @@ fn expression<'a>(
             write!(rust, "; {outcome} }}").unwrap();
         }
         ExprKind::TryValue => rust.push_str("_try_value"),
+        ExprKind::TryReason => rust.push_str("_try_reason"),
+        ExprKind::Throw(value) => {
+            rust.push_str("{ return Err(RuntimeError::Thrown(");
+            expression(value, indices, rust, line, mappings, representation);
+            rust.push_str(")); }");
+        }
         ExprKind::Raise(message) => {
             rust.push_str("{ let _message = ");
             expression(message, indices, rust, line, mappings, representation);
@@ -1692,10 +1700,11 @@ fn expression<'a>(
             expression(cleanup, indices, rust, line, mappings, representation);
             rust.push_str("; _attempt? }");
         }
-        ExprKind::TryRescue {
+        ExprKind::TryHandle {
             body,
             success,
             rescues,
+            caught,
         } => {
             rust.push_str("{ match ");
             emit_protected(body, indices, rust, line, mappings, representation);
@@ -1713,7 +1722,21 @@ fn expression<'a>(
             } else {
                 rust.push_str(" { Ok(_) => unreachable!(\"nonreturning try body\")");
             }
-            rust.push_str(", Err(_try_error) => match _try_error.class() { ");
+            rust.push_str(", Err(_try_error) => { ");
+            if let Some(handler) = caught {
+                rust.push_str("if let RuntimeError::Thrown(_try_reason) = _try_error ");
+                emit_rescue_result(
+                    handler,
+                    expr.ty,
+                    indices,
+                    rust,
+                    line,
+                    mappings,
+                    representation,
+                );
+                rust.push_str(" else { ");
+            }
+            rust.push_str("match _try_error.class() { ");
             for rescue in rescues {
                 rust.push_str("Some(");
                 if let Some(classes) = &rescue.classes {
@@ -1742,7 +1765,11 @@ fn expression<'a>(
                 }
                 rust.push_str(", ");
             }
-            rust.push_str("_ => return Err(_try_error), }, } }");
+            rust.push_str("_ => return Err(_try_error), }");
+            if caught.is_some() {
+                rust.push_str(" }");
+            }
+            rust.push_str(" }, } }");
         }
         ExprKind::Block(items) => {
             rust.push_str("{ ");

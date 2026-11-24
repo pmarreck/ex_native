@@ -106,6 +106,47 @@ defmodule NativeCleanup do
     end
   end
 
+  def caught_throw do
+    mode = List.first(System.argv(), "skip")
+
+    result =
+      try do
+        case mode do
+          "normal" -> :ordinary
+          "raise" -> raise "raised"
+          "miss" -> throw_atom(:miss)
+          "retry" -> throw_atom(:retry)
+          _ -> throw_atom(:skip)
+        end
+      rescue
+        _ ->
+          IO.puts("rescue")
+          :rescued
+      catch
+        :throw, reason when reason === :skip ->
+          IO.puts("catch skip")
+          :skipped
+
+        :retry ->
+          IO.puts("catch retry")
+          :retrying
+      else
+        :ordinary ->
+          IO.puts("else")
+          :returned
+      after
+        IO.puts("cleanup")
+        if mode === "cleanup", do: throw_atom(:cleanup)
+      end
+
+    IO.puts(result)
+  end
+
+  defp throw_atom(reason) do
+    IO.puts(reason)
+    throw(reason)
+  end
+
   defp raise_message(message) do
     IO.puts(message)
     message
