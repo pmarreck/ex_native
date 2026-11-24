@@ -59,6 +59,14 @@ def check_slices(source, paths, root, env):
         if paths:
             assert run(paths["slice-expressions"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
 
+    for args in [(), ("",), ("needle with more bytes",)]:
+        oracle = run("elixir", "-r", source, "-e", "NativeBitSlices.pinned_prefixes()", "--", *args,
+                     root=root, env=env)
+        assert oracle.stdout == b"rest\nrest\nmiss\nmiss\n2\nmiss\n0\nmiss\n", oracle.stdout
+        if paths:
+            native = run(paths["pinned-prefixes"]["executable"], *args, root=root, env=env)
+            assert native.stdout == oracle.stdout and native.stderr == b"", (args, native.stderr)
+
 
 def check_binary_part(source, paths, root, env):
     oracle = run("elixir", "-r", source, "-e", "NativeBitSlices.parts()", root=root, env=env)
@@ -329,10 +337,10 @@ def check_graphs(paths):
         assert ("regex-compile" in report["capabilities"]) == name.startswith("regex-dynamic")
         assert ("binary-part" in report["capabilities"]) == name.startswith("binary-part")
         assert ("bit-segments" in report["capabilities"]) == (name in {"regex-captures", "regex-dynamic", "regex-dynamic-values"} or (name not in {"invalid-text", "grapheme-big", "calendar", "binary-search", "binary-part-errors"} and not name.startswith(("chardata", "regex"))))
-        assert ("binary-slices" in report["capabilities"]) == (name in {"slices", "slice-large", "slice-expressions", "bit-slices", "construction", "grapheme-slices", "regex-captures", "binary-part"})
-        assert ("bitstring-slices" in report["capabilities"]) == (name == "bit-slices")
+        assert ("binary-slices" in report["capabilities"]) == (name in {"slices", "slice-large", "slice-expressions", "pinned-prefixes", "bit-slices", "construction", "grapheme-slices", "regex-captures", "binary-part"})
+        assert ("bitstring-slices" in report["capabilities"]) == (name in {"bit-slices", "pinned-prefixes"})
         assert ("decoded-bit-segments" in report["capabilities"]) == (name == "decoded-segments")
-        assert ("bit-construction" in report["capabilities"]) == (name in {"regex-dynamic", "regex-dynamic-values"} or name.startswith(("construction", "encoding")))
+        assert ("bit-construction" in report["capabilities"]) == (name in {"regex-dynamic", "regex-dynamic-values", "pinned-prefixes"} or name.startswith(("construction", "encoding")))
         assert ("encoded-bit-segments" in report["capabilities"]) == name.startswith("encoding")
         assert ("utf8-chardata" in report["capabilities"]) == (name.startswith("chardata") or name == "regex-dynamic-values")
         assert ("variable-integer-segments" in report["capabilities"]) == (name in {"wide-integers", "construction"})

@@ -289,6 +289,7 @@
         };
         binary-search = applicationFor bitFixtures "regex" "NativeRegexFixture.bytes_only/0" null;
         slices = applicationFor bitFixtures "slices" "NativeBitSlices.main/0" null;
+        pinned-prefixes = applicationFor bitFixtures "slices" "NativeBitSlices.pinned_prefixes/0" null;
         slice-large = applicationFor bitFixtures "slices" "NativeBitSlices.edge_sizes/0" bigintVendor;
         slice-expressions = applicationFor bitFixtures "slices" "NativeBitSlices.size_expressions/0" bigintVendor;
         binary-part = applicationFor bitFixtures "slices" "NativeBitSlices.parts/0" null;

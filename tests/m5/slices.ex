@@ -39,6 +39,23 @@ defmodule NativeBitSlices do
     read_pinned(@sized, List.first(System.argv(), 2))
   end
 
+  def pinned_prefixes do
+    prefix = List.first(System.argv(), "é")
+    text = <<prefix::binary, "rest">>
+    <<1::1, payload::binary-size(byte_size(^text)), 0::7>> = <<1::1, text::binary, 0::7>>
+
+    IO.puts(binary_prefix(payload, prefix))
+    IO.puts(concat_prefix(payload, prefix))
+    IO.puts(binary_prefix(payload, "wrong"))
+    IO.puts(concat_prefix(payload, "wrong"))
+
+    <<key::bitstring-size(3), _::bitstring>> = <<5::3, 0::1>>
+    IO.puts(bits_prefix(<<5::3, 3::2>>, key))
+    IO.puts(bits_prefix(<<4::3, 3::2>>, key))
+    IO.puts(bits_prefix(<<5::3>>, key))
+    IO.puts(bits_prefix(<<5::3, 3::2>>, payload))
+  end
+
   def parts do
     <<1::1, word::binary-size(3), 0::7>> = @unaligned
     IO.puts(binary_part(observed("input", word), observed("start", 1), observed("length", 2)))
@@ -74,6 +91,27 @@ defmodule NativeBitSlices do
   end
 
   defp bounds(position, length), do: {position, length}
+
+  defp binary_prefix(payload, prefix) do
+    case payload do
+      <<^prefix::binary, tail::binary>> -> tail
+      _ -> "miss"
+    end
+  end
+
+  defp concat_prefix(payload, prefix) do
+    case payload do
+      ^prefix <> tail -> tail
+      _ -> "miss"
+    end
+  end
+
+  defp bits_prefix(payload, prefix) do
+    case payload do
+      <<^prefix::bitstring, tail::bitstring>> -> bit_size(tail)
+      _ -> :miss
+    end
+  end
 
   defp guarded_part(word, position, length) when binary_part(word, position, length) === "BC",
     do: :matched
