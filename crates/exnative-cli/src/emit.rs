@@ -1167,6 +1167,12 @@ fn expression<'a>(
                 ", |point| i64::from(point as u32))?"
             });
         }
+        ExprKind::StringChars(value) => {
+            rust.push_str("{ let _item = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let formatted = string_chars("_item", value.ty, representation);
+            write!(rust, "; {formatted} }}").unwrap();
+        }
         ExprKind::ChardataToBinary { value, io } => {
             rust.push_str("chardata_to_binary(&(");
             expression(value, indices, rust, line, mappings, representation);
@@ -2055,6 +2061,41 @@ fn transfer_variant(kind: TransferKind) -> &'static str {
     match kind {
         TransferKind::Throw => "Thrown",
         TransferKind::Exit => "Exited",
+    }
+}
+
+fn string_chars(value: &str, ty: Type, representation: Representation<'_>) -> String {
+    match (ty, representation.shapes.get(ty)) {
+        (Type::Binary, _) => value.into(),
+        (Type::Atom, _) => {
+            let bytes = format!("if {value} == \"nil\" {{ &[] }} else {{ {value}.as_bytes() }}");
+            if representation.owned_binary {
+                format!("Binary::Literal({bytes})")
+            } else {
+                bytes
+            }
+        }
+        (Type::Integer, _) => {
+            let radix = if representation.bigint {
+                "Integer::Small(10)"
+            } else {
+                "10i64"
+            };
+            format!("format_integer({value}, {radix})?")
+        }
+        (Type::Shape(id), Some(Shape::Union(members))) => {
+            let mut arms = format!("match {value} {{ ");
+            for (index, member) in members.iter().enumerate() {
+                let formatted = string_chars("_item", *member, representation);
+                write!(arms, "Shape{id}::V{index}(_item) => {formatted}, ").unwrap();
+            }
+            arms.push('}');
+            arms
+        }
+        (Type::BinaryList, _) | (_, Some(Shape::List(_))) => {
+            format!("chardata_to_binary(&{value}, false)?")
+        }
+        _ => unreachable!("validated String.Chars layout"),
     }
 }
 

@@ -130,6 +130,26 @@ defmodule NativeRegexFixture do
     Regex.compile!(List.first(System.argv(), "("))
   end
 
+  def dynamic_values do
+    value =
+      case List.first(System.argv(), "atom") do
+        "atom" -> :café
+        "nil" -> nil
+        "integer" -> -123456789012345678901234567890
+        "list" -> [?β, [?_], "word"]
+        text -> text
+      end
+
+    %Regex{source: source} = regex = ~r/^#{observe("interpolating", value)}$/
+    IO.puts(source)
+    IO.puts("value=#{value}")
+
+    case value do
+      nil -> IO.puts(Regex.match?(regex, ""))
+      _ -> IO.puts(Regex.match?(regex, "#{value}"))
+    end
+  end
+
   defp observe(name, value) do
     IO.puts(name)
     value

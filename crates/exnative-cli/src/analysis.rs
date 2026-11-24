@@ -533,6 +533,7 @@ impl TypedExpr {
             | ExprKind::BitSize { value, .. }
             | ExprKind::ForYield { value, .. }
             | ExprKind::StringToCharlist(value)
+            | ExprKind::StringChars(value)
             | ExprKind::Grapheme(_, value)
             | ExprKind::ChardataToBinary { value, .. }
             | ExprKind::BooleanNot(value)
@@ -783,6 +784,7 @@ pub enum ExprKind {
     },
     BitBuild(Vec<BitPart>),
     StringToCharlist(Box<TypedExpr>),
+    StringChars(Box<TypedExpr>),
     Grapheme(GraphemeOp, Box<TypedExpr>),
     ChardataToBinary {
         value: Box<TypedExpr>,
@@ -2374,14 +2376,28 @@ impl Analyzer<'_> {
             }
             Adapter::StringChars => {
                 let value = args.next().expect("resolved String.Chars arity");
-                if value.ty != Type::Binary {
-                    return Err(self.reject(
-                        "EXN-TYPE",
-                        "native interpolation requires a binary value",
-                        &value.span,
-                    ));
+                if value.ty == Type::Binary {
+                    return Ok((value.ty, value.kind));
                 }
-                (value.ty, value.kind)
+                for ty in self.shapes.alternatives(&value.ty).to_vec() {
+                    match ty {
+                        Type::Binary | Type::Atom => {}
+                        Type::Integer => {
+                            self.record_capability("integer-formatting", adapter.name())
+                        }
+                        ty if self.shapes.is_list_domain(ty) && self.shapes.is_chardata(ty) => {
+                            self.record_capability("utf8-chardata", adapter.name());
+                        }
+                        _ => {
+                            return Err(self.reject(
+                                "EXN-TYPE",
+                                "native interpolation requires binary, atom, integer, or chardata list layouts",
+                                &value.span,
+                            ));
+                        }
+                    }
+                }
+                (Type::Binary, ExprKind::StringChars(Box::new(value)))
             }
             Adapter::BinaryContains => (
                 Type::Atom,
