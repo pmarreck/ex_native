@@ -90,6 +90,8 @@ The [grapheme clipping example](../examples/grapheme-clip.ex) walks the requeste
 
 Native `String.split/1` implements the byte-level whitespace split used by interpolated `~w` string lists. Tests exercise all 22 breakable whitespace codepoints, the three nonbreaking spaces, malformed bytes, empty output, and unaligned binary views. The split shares the input bytes and omits the grapheme package. [Elixir `String.Break`](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/unicode/unicode.ex#L467-L553)
 
+Native `String.trim/1`, `trim_leading/1`, and `trim_trailing/1` share the byte matcher and include nonbreaking spaces. The tests compare leading and trailing behavior independently, malformed and incomplete encodings, all-whitespace input, and unaligned views. The result is a binary slice. [Elixir `String.Break` trim functions](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/unicode/unicode.ex#L494-L547)
+
 Interpolated `~w` with the `c` modifier uses native `:lists.map/2` with the captured `String.to_charlist/1` function. The list adapter accepts statically known unary callables and typed proper lists or argv. Tests cover an empty list, a closure with captured binary state, and the order of evaluating the callback, its input list, and each element. Runtime conversion to arbitrary new atoms remains open. [Elixir word sigil expansion](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/lib/kernel.ex#L6552-L6586)
 
 ## Regular expressions

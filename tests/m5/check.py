@@ -372,6 +372,17 @@ def check_word_sigil(source, paths, root, env):
             assert native.stdout == oracle.stdout and native.stderr == b"", (args, native.stderr)
 
 
+def check_trim(source, paths, root, env):
+    for args, text, edges in [((), "café", b"true\n"), (("界",), "界", b"true\n"), (("",), "", b"false\n")]:
+        expected = (text + "\n").encode() + edges * 2 + b"true\n" * 4
+        oracle = run("elixir", "-r", source, "-e", "NativeChardata.trim_edges()", "--", *args,
+                     root=root, env=env)
+        assert oracle.stdout == expected and oracle.stderr == b"", (args, oracle.stdout, oracle.stderr)
+        if paths:
+            native = run(paths["trim-edges"]["executable"], *args, root=root, env=env)
+            assert native.stdout == oracle.stdout and native.stderr == b"", (args, native.stderr)
+
+
 def check_codec(source, paths, root, env):
     limit = "x" * 65_535
     cases = [
@@ -434,14 +445,15 @@ def check_graphs(paths):
         assert ("regex-compile" in report["capabilities"]) == name.startswith("regex-dynamic")
         assert ("binary-part" in report["capabilities"]) == (name.startswith("binary-part") or name == "grapheme-clip")
         assert ("bit-segments" in report["capabilities"]) == (name in {"regex-captures", "regex-dynamic", "regex-dynamic-values"} or (name not in {"invalid-text", "grapheme-big", "grapheme-clip", "calendar", "binary-search", "binary-part-errors"} and not name.startswith(("chardata", "regex"))))
-        assert ("binary-slices" in report["capabilities"]) == (name in {"binary-codec", "slices", "slice-large", "slice-expressions", "pinned-prefixes", "bit-slices", "construction", "grapheme-slices", "regex-captures", "binary-part", "word-sigil"})
+        assert ("binary-slices" in report["capabilities"]) == (name in {"binary-codec", "slices", "slice-large", "slice-expressions", "pinned-prefixes", "bit-slices", "construction", "grapheme-slices", "regex-captures", "binary-part", "word-sigil", "trim-edges"})
         assert ("bitstring-slices" in report["capabilities"]) == (name in {"binary-codec", "bit-slices", "pinned-prefixes"})
         assert ("decoded-bit-segments" in report["capabilities"]) == (name == "decoded-segments")
-        assert ("bit-construction" in report["capabilities"]) == (name in {"binary-codec", "regex-dynamic", "regex-dynamic-values", "pinned-prefixes", "word-sigil", "word-sigil-charlists"} or name.startswith(("construction", "encoding")))
+        assert ("bit-construction" in report["capabilities"]) == (name in {"binary-codec", "regex-dynamic", "regex-dynamic-values", "pinned-prefixes", "word-sigil", "word-sigil-charlists", "trim-edges"} or name.startswith(("construction", "encoding")))
         assert ("encoded-bit-segments" in report["capabilities"]) == name.startswith("encoding")
         assert ("utf8-chardata" in report["capabilities"]) == (name.startswith("chardata") or name in {"regex-dynamic-values", "regex-dynamic-result", "word-sigil-charlists"})
         assert ("variable-integer-segments" in report["capabilities"]) == (name in {"wide-integers", "construction"})
         assert ("split-words" in report["capabilities"]) == name.startswith("word-sigil")
+        assert ("trim-whitespace" in report["capabilities"]) == (name == "trim-edges")
         assert ("map-list" in report["capabilities"]) == (name == "word-sigil-charlists")
         if name == "binary-codec":
             assert {"tail-loop", "with", "bit-writer"} <= report["capabilities"].keys()
@@ -469,6 +481,7 @@ if __name__ == "__main__":
         check_encoding(fixtures / "encoding.ex", paths, root, env)
         check_chardata(fixtures / "chardata.ex", paths, root, env)
         check_word_sigil(fixtures / "chardata.ex", paths, root, env)
+        check_trim(fixtures / "chardata.ex", paths, root, env)
         check_graphemes(fixtures / "graphemes.ex", paths, root, env)
         check_regex(fixtures / "regex.ex", paths, root, env)
     if paths:

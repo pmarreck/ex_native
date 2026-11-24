@@ -7,7 +7,7 @@ mod tail;
 use crate::analysis::{
     Adapter, BitPosition, BooleanOp, CollectorValue, ExprKind, ForDomain, FunctionId, FunctionTail,
     GraphemeOp, MatchStep, Program, Projection, RadixOp, RegexCapture, RegexRun, RescueMessage,
-    TransferKind, Type, TypedExpr, puts_types,
+    TransferKind, TrimOp, Type, TypedExpr, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -99,6 +99,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .reachability
         .capabilities
         .contains_key("split-words");
+    let trim_whitespace = program
+        .reachability
+        .capabilities
+        .contains_key("trim-whitespace");
     let regex = program.uses_regex();
     let binary_part = program
         .reachability
@@ -129,6 +133,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     let representation = Representation {
         owned_binary: chardata
             || split_words
+            || trim_whitespace
             || argv
             || join
             || formatting
@@ -199,8 +204,16 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         rust.push_str(include_str!("runtime/binary.rs"));
         rust.push('\n');
     }
+    if split_words || trim_whitespace {
+        rust.push_str(include_str!("runtime/whitespace.rs"));
+        rust.push('\n');
+    }
     if split_words {
         rust.push_str(include_str!("runtime/split_words.rs"));
+        rust.push('\n');
+    }
+    if trim_whitespace {
+        rust.push_str(include_str!("runtime/trim_whitespace.rs"));
         rust.push('\n');
     }
     if bit_runtime {
@@ -1217,6 +1230,13 @@ fn expression<'a>(
             rust.push_str("split_words(&(");
             expression(value, indices, rust, line, mappings, representation);
             rust.push_str("))");
+        }
+        ExprKind::TrimWhitespace(operation, value) => {
+            rust.push_str("trim_whitespace(&(");
+            expression(value, indices, rust, line, mappings, representation);
+            let leading = matches!(operation, TrimOp::Both | TrimOp::Leading);
+            let trailing = matches!(operation, TrimOp::Both | TrimOp::Trailing);
+            write!(rust, "), {leading}, {trailing})").unwrap();
         }
         ExprKind::ChardataToBinary { value, io } => {
             rust.push_str("chardata_to_binary(&(");

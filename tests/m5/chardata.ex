@@ -65,6 +65,21 @@ defmodule NativeChardata do
     IO.puts(length(:lists.map(&byte_size/1, System.argv())))
   end
 
+  def trim_edges do
+    text = List.first(System.argv(), "café")
+    input = <<" \u00A0", text::binary, "\u2007\u202F\t">>
+    IO.puts(String.trim(input))
+    IO.puts(String.trim_leading(input) === <<text::binary, "\u2007\u202F\t">>)
+    IO.puts(String.trim_trailing(input) === <<" \u00A0", text::binary>>)
+    IO.puts(String.trim(<<0xC2, 0xA0, 255, 0xE3, 0x80, 0x80>>) === <<255>>)
+    IO.puts(String.trim(<<32, 0xE2, 0x80, 32>>) === <<0xE2, 0x80>>)
+    IO.puts(String.trim("\u00A0\u202F\u2007") === "")
+
+    length = byte_size(input)
+    <<1::1, unaligned::binary-size(^length), 0::7>> = <<1::1, input::binary, 0::7>>
+    IO.puts(String.trim(unaligned) === String.trim(input))
+  end
+
   defp word_mapper(suffix) do
     IO.puts("mapper")
     fn word ->

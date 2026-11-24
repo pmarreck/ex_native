@@ -75,6 +75,7 @@ pub enum Adapter {
     Argv,
     Join,
     SplitWords,
+    TrimWhitespace(TrimOp),
     MapList,
     StringToCharlist,
     Grapheme(GraphemeOp),
@@ -178,6 +179,9 @@ impl Adapter {
             }
             ("String", "match?", 2) => Some(Self::Regex(RegexCall::StringFirst)),
             ("String", "split", 1) => Some(Self::SplitWords),
+            ("String", "trim", 1) => Some(Self::TrimWhitespace(TrimOp::Both)),
+            ("String", "trim_leading", 1) => Some(Self::TrimWhitespace(TrimOp::Leading)),
+            ("String", "trim_trailing", 1) => Some(Self::TrimWhitespace(TrimOp::Trailing)),
             ("lists", "map", 2) => Some(Self::MapList),
             ("String.Chars", "to_string", 1) => Some(Self::StringChars),
             ("Kernel", "=~", 2) => Some(Self::Regex(RegexCall::Operator)),
@@ -282,6 +286,11 @@ impl Adapter {
             },
             Self::StringChars => "String.Chars.to_string/1",
             Self::SplitWords => "String.split/1",
+            Self::TrimWhitespace(operation) => match operation {
+                TrimOp::Both => "String.trim/1",
+                TrimOp::Leading => "String.trim_leading/1",
+                TrimOp::Trailing => "String.trim_trailing/1",
+            },
             Self::MapList => "lists.map/2",
             Self::Regex(RegexCall::StringFirst) => "String.match?/2",
             Self::Regex(RegexCall::Operator) | Self::BinaryContains => "Kernel.=~/2",
@@ -346,6 +355,7 @@ impl Adapter {
             Self::CompileRegex { .. } => "regex-compile",
             Self::StringChars => "string-interpolation",
             Self::SplitWords => "split-words",
+            Self::TrimWhitespace(_) => "trim-whitespace",
             Self::MapList => "map-list",
             Self::BinaryContains => "binary-search",
             Self::Argv => "argv",
@@ -366,6 +376,13 @@ impl Adapter {
             Self::BinaryPart | Self::BinaryPartPair => "binary-part",
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TrimOp {
+    Both,
+    Leading,
+    Trailing,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -569,6 +586,7 @@ impl TypedExpr {
             | ExprKind::ForYield { value, .. }
             | ExprKind::StringToCharlist(value)
             | ExprKind::SplitWords(value)
+            | ExprKind::TrimWhitespace(_, value)
             | ExprKind::StringChars(value)
             | ExprKind::Grapheme(_, value)
             | ExprKind::ChardataToBinary { value, .. }
@@ -833,6 +851,7 @@ pub enum ExprKind {
     BitBuild(Vec<BitPart>),
     StringToCharlist(Box<TypedExpr>),
     SplitWords(Box<TypedExpr>),
+    TrimWhitespace(TrimOp, Box<TypedExpr>),
     StringChars(Box<TypedExpr>),
     Grapheme(GraphemeOp, Box<TypedExpr>),
     ChardataToBinary {
@@ -2477,6 +2496,20 @@ impl Analyzer<'_> {
                 let argument = args.next().expect("resolved List.to_string arity");
                 let value = self.chardata_value(argument, false)?;
                 (value.ty, value.kind)
+            }
+            Adapter::TrimWhitespace(operation) => {
+                let value = args.next().expect("resolved String trim arity");
+                if value.ty != Type::Binary {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        format!("{} requires a binary", adapter.name()),
+                        &value.span,
+                    ));
+                }
+                (
+                    Type::Binary,
+                    ExprKind::TrimWhitespace(operation, Box::new(value)),
+                )
             }
             Adapter::MapList => {
                 let callee = args.next().expect("resolved lists.map arity");
