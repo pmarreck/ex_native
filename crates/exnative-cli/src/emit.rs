@@ -2,8 +2,8 @@ mod case;
 mod equality;
 
 use crate::analysis::{
-    Adapter, BitPosition, BooleanOp, ExprKind, FunctionId, MatchStep, Program, Projection, RadixOp,
-    Type, TypedExpr, puts_types,
+    Adapter, BitPosition, BooleanOp, ExprKind, ForDomain, FunctionId, MatchStep, Program,
+    Projection, RadixOp, Type, TypedExpr, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -233,6 +233,10 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         .any(|(_, shape)| matches!(shape, Shape::List(_)))
     {
         rust.push_str(include_str!("runtime/list.rs"));
+        rust.push('\n');
+    }
+    if program.reachability.capabilities.contains_key("for-range") {
+        rust.push_str(include_str!("runtime/for_range.rs"));
         rust.push('\n');
     }
     emit_shapes(&mut rust, representation);
@@ -937,6 +941,50 @@ fn expression<'a>(
             }
             rust.push_str("return Err(RuntimeError::CondClause); }");
         }
+        ExprKind::ForCollect(body) => {
+            rust.push_str("{ let mut _for_values = Vec::new(); let _ = ");
+            expression(body, indices, rust, line, mappings, representation);
+            rust.push_str("; List::from_values(_for_values.into_iter()) }");
+        }
+        ExprKind::ForYield(value) => {
+            rust.push_str("{ _for_values.push(");
+            expression(value, indices, rust, line, mappings, representation);
+            rust.push_str("); \"nil\" }");
+        }
+        ExprKind::ForLoop {
+            source,
+            domain,
+            body,
+        } => {
+            rust.push_str("{ let _source = ");
+            expression(source, indices, rust, line, mappings, representation);
+            rust.push_str("; 'exn_for: for _for_item in ");
+            match domain {
+                ForDomain::List => rust.push_str("_source.iter().cloned()"),
+                ForDomain::Arguments => rust.push_str("_source.as_slice().iter().cloned()"),
+                ForDomain::Range { first, last, step } if representation.bigint => {
+                    write!(rust, "for_range(_source.{first}.as_big().into_owned(), _source.{last}.as_big().into_owned(), _source.{step}.as_big().into_owned(), IBig::from(0), |current, step| Some(current + step)).map(Integer::normalize)").unwrap();
+                }
+                ForDomain::Range { first, last, step } => {
+                    write!(rust, "for_range(_source.{first}, _source.{last}, _source.{step}, 0i64, |current, step| current.checked_add(*step))").unwrap();
+                }
+                ForDomain::Bits { width } => {
+                    write!(rust, "{{ let _view = _source.bit_view(); (0..(_view.bits / {width})).map(move |index| _view.frame(index * {width}, {width})) }}").unwrap();
+                }
+            }
+            rust.push_str(" { let _ = ");
+            expression(body, indices, rust, line, mappings, representation);
+            rust.push_str("; } \"nil\" }");
+        }
+        ExprKind::ForFilter { condition, body } => {
+            rust.push_str("{ let _condition = ");
+            expression(condition, indices, rust, line, mappings, representation);
+            let test = truth_test(condition.ty, representation.shapes);
+            write!(rust, "; if {test} {{ ").unwrap();
+            expression(body, indices, rust, line, mappings, representation);
+            rust.push_str(" } else { \"nil\" } }");
+        }
+        ExprKind::ForItem { .. } => rust.push_str("_for_item"),
         ExprKind::Map(entries) => {
             let name = type_name(expr.ty, representation);
             write!(

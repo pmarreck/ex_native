@@ -10,11 +10,16 @@ struct ListNode<T> {
 
 impl<T> List<T> {
     fn from_array<const N: usize>(items: [T; N]) -> Self {
+        Self::from_values(items.into_iter())
+    }
+
+    fn from_values(items: impl ExactSizeIterator<Item = T> + DoubleEndedIterator) -> Self {
+        let len = items.len();
         let mut head = None;
-        for value in items.into_iter().rev() {
+        for value in items.rev() {
             head = Some(std::rc::Rc::new(ListNode { value, next: head }));
         }
-        Self { head, len: N }
+        Self { head, len }
     }
 
     fn first(&self) -> Option<&T> {

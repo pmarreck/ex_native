@@ -8,6 +8,7 @@ use crate::wire::{
 };
 use std::collections::BTreeMap;
 
+mod comprehension;
 mod with;
 
 pub struct CaseClause {
@@ -117,6 +118,7 @@ pub enum MatchFailure {
     Function(FunctionId),
     Assignment,
     WithElse,
+    Comprehension,
 }
 
 #[derive(Clone)]
@@ -217,6 +219,7 @@ impl Analyzer<'_> {
             MatchFailure::Assignment | MatchFailure::WithElse => {
                 self.record_capability("with", "with")
             }
+            MatchFailure::Comprehension => self.record_capability("for-list", "for"),
         }
         'clauses: for clause in clauses {
             if clause.patterns.len() != roots.len() {

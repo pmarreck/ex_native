@@ -19,4 +19,4 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## M6
 
-- [ ] Lower `for` comprehensions with list, range, and binary generators, pattern filtering, guards, and collection options.
+- [ ] Extend `for` comprehensions to variable-width binary generators, filter bindings, and collection options.

@@ -1,0 +1,55 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+def run(*args, root, env):
+    result = subprocess.run(args, cwd=root, env=env, capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stderr.decode(errors="replace")
+    return result.stdout
+
+
+def check(source, paths, root, env):
+    for args, selected in [((), b"0\nempty\n"), (("skip", "yes"), b"1\nyes\n"),
+                           (("same", "same", "other", "last"), b"2\nother\n")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeComprehensions.main()", "--", *args, root=root, env=env)
+        assert oracle == b"2\n5\n5\ntrue\n" + selected + b"true\n" * 4, (args, oracle)
+        if paths:
+            assert run(paths["comprehensions"]["executable"], *args, root=root, env=env) == oracle
+
+    oracle = run("elixir", "-r", source, "-e", "NativeComprehensions.wide_ranges()", root=root, env=env)
+    assert oracle == b"true\n"
+    if paths:
+        assert run(paths["wide-ranges"]["executable"], root=root, env=env) == oracle
+
+
+def check_binary_generators(source, paths, root, env):
+    for args, matched in [((), b"true\n"), (("B0z",), b"false\n"), (("",), b"false\n")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeBinaryGenerators.main()", "--", *args, root=root, env=env)
+        assert oracle == matched + b"true\n" * 3, (args, oracle)
+        if paths:
+            assert run(paths["binary-generators"]["executable"], *args, root=root, env=env) == oracle
+
+
+def check_graphs(paths):
+    if paths:
+        for name, app in paths.items():
+            report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
+            assert report["dependencies"] == (["ibig"] if name == "wide-ranges" else [])
+            generator = "for-binary" if name == "binary-generators" else "for-range"
+            assert {"for-list", generator} <= report["capabilities"].keys()
+
+
+if __name__ == "__main__":
+    fixtures = Path(sys.argv[1]).resolve()
+    paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
+    with tempfile.TemporaryDirectory(prefix="exnative-comprehensions-") as scratch:
+        root = Path(scratch)
+        env = {"PATH": os.environ["PATH"], "HOME": str(root), "LANG": "C.UTF-8", "ERL_FLAGS": "+S 2:2"}
+        check(fixtures / "comprehensions.ex", paths, root, env)
+        check_binary_generators(fixtures / "binary-generators.ex", paths, root, env)
+    check_graphs(paths)
+    print("List, integer range, and binary comprehension checks passed")

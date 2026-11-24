@@ -29,12 +29,11 @@ pub(super) fn emit<'a>(
     };
     rust.push_str("{ ");
     for (index, subject) in subjects.iter().enumerate() {
-        write!(
-            rust,
-            "let _case_subject{index}: {} = ",
-            type_name(subject.ty, representation)
-        )
-        .unwrap();
+        write!(rust, "let _case_subject{index}").unwrap();
+        if !matches!(subject.kind, ExprKind::ForItem { bit_frame: true }) {
+            write!(rust, ": {}", type_name(subject.ty, representation)).unwrap();
+        }
+        rust.push_str(" = ");
         expression(subject, indices, rust, line, mappings, representation);
         rust.push_str("; ");
     }
@@ -209,7 +208,9 @@ pub(super) fn emit<'a>(
             rust.push_str("} ");
         }
     }
-    if !exhaustive {
+    if !exhaustive && matches!(failure, MatchFailure::Comprehension) {
+        rust.push_str("continue 'exn_for; ");
+    } else if !exhaustive {
         let error = if let MatchFailure::Function(id) = failure {
             format!("FunctionClause({:?})", id.to_string())
         } else {
@@ -217,7 +218,7 @@ pub(super) fn emit<'a>(
                 MatchFailure::Case => "CaseClause",
                 MatchFailure::Assignment => "Match",
                 MatchFailure::WithElse => "WithClause",
-                MatchFailure::Function(_) => unreachable!(),
+                MatchFailure::Function(_) | MatchFailure::Comprehension => unreachable!(),
             };
             let value = value_text("&_case_subject0", subjects[0].ty, representation);
             format!("{variant}({value})")

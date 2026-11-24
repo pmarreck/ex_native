@@ -5,6 +5,7 @@ struct Bitstring {
     bits: usize,
 }
 
+#[derive(Clone, Copy)]
 struct BitView<'a> {
     backing: &'a Binary,
     bytes: &'a [u8],
@@ -93,6 +94,15 @@ impl PartialEq for Bitstring {
 impl Eq for Bitstring {}
 
 impl BitView<'_> {
+    fn bit_view(&self) -> Self {
+        *self
+    }
+
+    fn frame(&self, offset: usize, width: usize) -> Self {
+        debug_assert!(offset + width <= self.bits);
+        Self { start: self.start + offset, bits: width, ..*self }
+    }
+
     fn binary_slice(&self, offset: usize, width: usize) -> Binary {
         debug_assert!(offset + width <= self.bits);
         Binary::bit_slice(self.backing.clone(), self.start + offset, width)

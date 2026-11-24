@@ -213,6 +213,18 @@
         python3 -B ${./tests/m5/check.py} ${bitFixtures} ${applicationPaths "m5-fixed-segments" bitApplications}
         touch "$out"
       '';
+      comprehensionFixtures = ./tests/m6;
+      comprehensionApplications = {
+        comprehensions = applicationFor comprehensionFixtures "comprehensions" "NativeComprehensions.main/0" null;
+        binary-generators = applicationFor comprehensionFixtures "binary-generators" "NativeBinaryGenerators.main/0" null;
+        wide-ranges = applicationFor comprehensionFixtures "comprehensions" "NativeComprehensions.wide_ranges/0" bigintVendor;
+      };
+      m6Comprehensions = pkgs.runCommand "exnative-m6-comprehensions-check" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.python3 ];
+      } ''
+        python3 -B ${./tests/m6/check.py} ${comprehensionFixtures} ${applicationPaths "m6-comprehensions" comprehensionApplications}
+        touch "$out"
+      '';
       hostCheck = pkgs.writeShellApplication {
         name = "exnative-host-check";
         runtimeInputs = [ pkgs.python3 pkgs.bubblewrap pkgs.binutils elixir beam.erlang ];
@@ -237,6 +249,6 @@
         host-check = hostCheck;
         release-check = releaseCheck;
       };
-      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m5FixedSegments; };
+      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m5FixedSegments m6Comprehensions; };
     };
 }

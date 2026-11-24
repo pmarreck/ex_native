@@ -137,6 +137,10 @@ pub enum Node {
         success: Box<Expr>,
         otherwise: Option<Vec<Clause>>,
     },
+    For {
+        steps: Vec<ForStep>,
+        body: Box<Expr>,
+    },
     Call {
         module: Option<String>,
         name: String,
@@ -190,6 +194,20 @@ pub enum WithStep {
         value: Expr,
     },
     Effect {
+        value: Expr,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ForStep {
+    Generator {
+        binary: bool,
+        pattern: Pattern,
+        guards: Vec<Expr>,
+        value: Expr,
+    },
+    Filter {
         value: Expr,
     },
 }

@@ -1,0 +1,234 @@
+use super::{Analyzer, ExprKind, FunctionId, MatchFailure, PatternPlan, Subject, Type, TypedExpr};
+use crate::analysis::ForDomain;
+use crate::diagnostic::Diagnostic;
+use crate::shapes::Shape;
+use crate::wire::{BitSegment, Expr, ForStep, Node, NumericBitSize, Pattern, PatternNode};
+
+impl Analyzer<'_> {
+    pub(in crate::analysis) fn comprehension(
+        &mut self,
+        steps: &[ForStep],
+        body: &Expr,
+        caller: &FunctionId,
+        scope: &[(u32, Type)],
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        self.record_capability("for-list", "for");
+        let (element, flow) = self.comprehension_steps(steps, body, caller, scope)?;
+        Ok((
+            self.shapes.list(element),
+            ExprKind::ForCollect(Box::new(flow)),
+        ))
+    }
+
+    fn comprehension_steps(
+        &mut self,
+        steps: &[ForStep],
+        result: &Expr,
+        caller: &FunctionId,
+        scope: &[(u32, Type)],
+    ) -> Result<(Option<Type>, TypedExpr), Diagnostic> {
+        let Some((step, remaining)) = steps.split_first() else {
+            let value = self.expression(result, caller, scope)?;
+            return Ok((
+                Some(value.ty),
+                flow(result, ExprKind::ForYield(Box::new(value))),
+            ));
+        };
+        match step {
+            ForStep::Filter { value } => {
+                let condition = Box::new(self.expression(value, caller, scope)?);
+                let (element, body) = self.comprehension_steps(remaining, result, caller, scope)?;
+                let filtered = flow(
+                    value,
+                    ExprKind::ForFilter {
+                        condition,
+                        body: Box::new(body),
+                    },
+                );
+                Ok((element, filtered))
+            }
+            ForStep::Generator {
+                binary,
+                pattern,
+                guards,
+                value,
+            } => {
+                let source = self.expression(value, caller, scope)?;
+                let (domain, element) = if *binary {
+                    self.bit_generator(&source, pattern)?
+                } else {
+                    self.generator_domain(&source)?
+                };
+                let Some(ty) = element else {
+                    return Ok((None, discard(source)));
+                };
+                let subject = Subject {
+                    index: 0,
+                    ty,
+                    steps: Vec::new(),
+                };
+                let mut plan = PatternPlan::default();
+                if !self.pattern(pattern, &subject, &mut plan, caller, scope)?
+                    || !self.refine_guard(guards, &mut plan)?
+                {
+                    return Ok((None, discard(source)));
+                }
+                let scope = plan.scope(scope);
+                let guards = self.collection_items(guards, caller, &scope)?;
+                let exhaustive = plan.checks.is_empty() && guards.is_empty();
+                let (element, body) =
+                    self.comprehension_steps(remaining, result, caller, &scope)?;
+                let item = TypedExpr {
+                    id: format!("{}.item", value.id),
+                    span: value.span.clone(),
+                    ty,
+                    kind: ExprKind::ForItem { bit_frame: *binary },
+                };
+                let (_, matched) = self.case_expression(
+                    vec![item],
+                    vec![plan.clause(guards, body)],
+                    exhaustive,
+                    MatchFailure::Comprehension,
+                );
+                let body = Box::new(flow(value, matched));
+                Ok((
+                    element,
+                    flow(
+                        value,
+                        ExprKind::ForLoop {
+                            source: Box::new(source),
+                            domain,
+                            body,
+                        },
+                    ),
+                ))
+            }
+        }
+    }
+
+    fn generator_domain(
+        &mut self,
+        source: &TypedExpr,
+    ) -> Result<(ForDomain, Option<Type>), Diagnostic> {
+        if let Some(element) = self.shapes.list_element(source.ty) {
+            let domain = if source.ty == Type::BinaryList {
+                ForDomain::Arguments
+            } else {
+                ForDomain::List
+            };
+            return Ok((domain, element));
+        }
+        if let Some(Shape::Struct { module, fields }) = self.shapes.get(source.ty)
+            && module == "Elixir.Range"
+            && let [Some(first), Some(last), Some(step)] = ["first", "last", "step"].map(|field| {
+                fields
+                    .iter()
+                    .position(|(name, ty)| name == field && *ty == Type::Integer)
+            })
+        {
+            self.record_capability("for-range", "range generator");
+            return Ok((ForDomain::Range { first, last, step }, Some(Type::Integer)));
+        }
+        Err(self.reject(
+            "EXN-TYPE",
+            "comprehension requires a proper list or an integer range",
+            &source.span,
+        ))
+    }
+
+    fn bit_generator(
+        &mut self,
+        source: &TypedExpr,
+        pattern: &Pattern,
+    ) -> Result<(ForDomain, Option<Type>), Diagnostic> {
+        if !self
+            .shapes
+            .alternatives(&source.ty)
+            .iter()
+            .all(|ty| ty.is_bit_sequence())
+        {
+            return Err(self.reject(
+                "EXN-TYPE",
+                "binary generator requires a bitstring",
+                &source.span,
+            ));
+        }
+        let PatternNode::Segments { segments } = &pattern.node else {
+            return Err(self.reject(
+                "EXN-INTERNAL",
+                "binary generator is missing its segments",
+                &pattern.span,
+            ));
+        };
+        let width = segments
+            .iter()
+            .try_fold(0usize, |total, segment| {
+                let width = match segment {
+                    BitSegment::Integer {
+                        size: NumericBitSize::Fixed { width },
+                        ..
+                    }
+                    | BitSegment::Float {
+                        size: NumericBitSize::Fixed { width },
+                        ..
+                    } => Some(*width),
+                    BitSegment::LiteralBinary { hex, .. } => (hex.len() / 2).checked_mul(8),
+                    BitSegment::Slice {
+                        size:
+                            Some(Expr {
+                                node: Node::Integer { decimal },
+                                ..
+                            }),
+                        unit,
+                        ..
+                    } => decimal
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|size| size.checked_mul(*unit)),
+                    _ => None,
+                }?;
+                total.checked_add(width)
+            })
+            .filter(|width| *width != 0)
+            .ok_or_else(|| {
+                self.reject(
+                    "EXN-PATTERN",
+                    "native binary generators currently require a fixed positive frame width",
+                    &pattern.span,
+                )
+            })?;
+        let element = if width % 8 == 0 {
+            Type::Binary
+        } else {
+            Type::Bitstring
+        };
+        self.record_capability("for-binary", "binary generator");
+        Ok((ForDomain::Bits { width }, Some(element)))
+    }
+}
+
+fn flow(origin: &Expr, kind: ExprKind) -> TypedExpr {
+    TypedExpr {
+        id: origin.id.clone(),
+        span: origin.span.clone(),
+        ty: Type::Atom,
+        kind,
+    }
+}
+
+fn discard(value: TypedExpr) -> TypedExpr {
+    let id = value.id.clone();
+    let span = value.span.clone();
+    let nil = TypedExpr {
+        id: id.clone(),
+        span: span.clone(),
+        ty: Type::Atom,
+        kind: ExprKind::Atom("nil".into()),
+    };
+    TypedExpr {
+        id,
+        span,
+        ty: Type::Atom,
+        kind: ExprKind::Block(vec![value, nil]),
+    }
+}

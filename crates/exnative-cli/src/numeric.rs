@@ -221,6 +221,10 @@ impl Proof<'_> {
             ExprKind::Map(_)
             | ExprKind::Cond(_)
             | ExprKind::ShortBoolean(_, _, _)
+            | ExprKind::ForCollect(_)
+            | ExprKind::ForYield(_)
+            | ExprKind::ForLoop { .. }
+            | ExprKind::ForFilter { .. }
             | ExprKind::BitLengthCheck { .. }
             | ExprKind::BitLiteralCheck { .. }
             | ExprKind::FloatUnary(_, _)
@@ -247,6 +251,7 @@ impl Proof<'_> {
             | ExprKind::Bitstring { .. }
             | ExprKind::Atom(_)
             | ExprKind::Float(_)
+            | ExprKind::ForItem { .. }
             | ExprKind::Argv => Ok(None),
             ExprKind::CaseValue { .. } => {
                 if wide_bit_field(&expr.kind) {

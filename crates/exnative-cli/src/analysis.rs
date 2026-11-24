@@ -326,6 +326,8 @@ impl TypedExpr {
             | ExprKind::BitLengthCheck { value, .. }
             | ExprKind::BitLiteralCheck { value, .. }
             | ExprKind::BitSize { value, .. }
+            | ExprKind::ForCollect(value)
+            | ExprKind::ForYield(value)
             | ExprKind::Project { value, .. } => (from_ref(value.as_ref()), &[], None),
             ExprKind::ListFirst { list, default } => {
                 (from_ref(list.as_ref()), &[], default.as_deref())
@@ -337,6 +339,15 @@ impl TypedExpr {
             | ExprKind::FloatBinary(_, left, right)
             | ExprKind::Compare(_, left, right)
             | ExprKind::ShortBoolean(_, left, right)
+            | ExprKind::ForLoop {
+                source: left,
+                body: right,
+                ..
+            }
+            | ExprKind::ForFilter {
+                condition: left,
+                body: right,
+            }
             | ExprKind::MapHasKey {
                 map: left,
                 key: right,
@@ -359,6 +370,7 @@ impl TypedExpr {
             | ExprKind::Variable(_)
             | ExprKind::CaseValue { .. }
             | ExprKind::Argv
+            | ExprKind::ForItem { .. }
             | ExprKind::Map(_)
             | ExprKind::Cond(_)
             | ExprKind::Struct(_) => (&[], &[], None),
@@ -428,6 +440,20 @@ pub enum ExprKind {
     TypePredicate(TypePredicate, Box<TypedExpr>),
     ShortBoolean(BooleanOp, Box<TypedExpr>, Box<TypedExpr>),
     Cond(Vec<(TypedExpr, TypedExpr)>),
+    ForCollect(Box<TypedExpr>),
+    ForYield(Box<TypedExpr>),
+    ForLoop {
+        source: Box<TypedExpr>,
+        domain: ForDomain,
+        body: Box<TypedExpr>,
+    },
+    ForFilter {
+        condition: Box<TypedExpr>,
+        body: Box<TypedExpr>,
+    },
+    ForItem {
+        bit_frame: bool,
+    },
     Map(Vec<(TypedExpr, TypedExpr)>),
     MapGet {
         map: Box<TypedExpr>,
@@ -481,6 +507,19 @@ pub enum ExprKind {
     Join {
         items: Box<TypedExpr>,
         separator: Box<TypedExpr>,
+    },
+}
+
+pub enum ForDomain {
+    List,
+    Arguments,
+    Range {
+        first: usize,
+        last: usize,
+        step: usize,
+    },
+    Bits {
+        width: usize,
     },
 }
 
@@ -765,6 +804,7 @@ impl Analyzer<'_> {
                 success,
                 otherwise,
             } => self.with_expression(steps, success, otherwise.as_deref(), caller, params)?,
+            Node::For { steps, body } => self.comprehension(steps, body, caller, params)?,
             Node::Call { module, name, args } => {
                 return self.call(expr, caller, params, module.as_deref(), name, args);
             }

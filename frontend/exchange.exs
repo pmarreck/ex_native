@@ -181,6 +181,20 @@ defmodule ExNative.Frontend.Exchange do
     }
   end
 
+  defp node({:for, _, args}, id, file, origin) do
+    {options, steps} = List.pop_at(args, -1)
+
+    if Keyword.get(options, :into, []) == [] and Keyword.drop(options, [:do, :into]) == [] do
+      %{
+        kind: "for",
+        steps: Enum.with_index(steps, &for_step(&1, "#{id}.step.#{&2}", file, origin)),
+        body: expression(Keyword.fetch!(options, :do), id <> ".body", file, origin)
+      }
+    else
+      unsupported("comprehension collection options")
+    end
+  end
+
   defp node({{:., _, [module, name]}, _, args}, id, file, origin)
        when is_atom(module) and is_atom(name) and is_list(args) do
     call(module_name(module), name, args, id, file, origin)
@@ -319,6 +333,13 @@ defmodule ExNative.Frontend.Exchange do
 
   defp with_step(value, id, file, origin),
     do: %{kind: "effect", value: expression(value, id <> ".effect", file, origin)}
+
+  defp for_step({:<<>>, _, [{:<-, _, _} = value]}, id, file, origin),
+    do: Map.put(with_step(value, id, file, origin), :binary, true)
+  defp for_step({:<-, _, _} = value, id, file, origin),
+    do: Map.put(with_step(value, id, file, origin), :binary, false)
+  defp for_step(value, id, file, origin),
+    do: %{kind: "filter", value: expression(value, id <> ".filter", file, origin)}
 
   defp guarded_pattern({:when, _, [pattern, guard]}), do: {pattern, guard_alternatives(guard)}
   defp guarded_pattern(pattern), do: {pattern, []}
