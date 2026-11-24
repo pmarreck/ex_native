@@ -282,6 +282,21 @@ def check_cleanup(source, paths, root, env):
             native = run(paths["cleanup-throw"]["executable"], *args, root=root, env=env, status=status)
             assert native.stdout == stdout and native.stderr == message
 
+    for args, stdout, message in [
+        ((), b"2\natom\n", b""),
+        (("tuple",), b"3\natom\n", b""),
+        (("binary",), b"128\natom\n", b""),
+        (("café",), "café\natom\n".encode(), b""),
+        (("miss",), b"", b"** (throw) {:other, <<0, 255>>}\n"),
+    ]:
+        status = int(bool(message))
+        oracle = run("elixir", "-r", source, "-e", "NativeCleanup.caught_payload()", "--", *args,
+                     root=root, env=env, status=status)
+        assert oracle.stdout == stdout and message in oracle.stderr, (args, oracle.stderr)
+        if paths:
+            native = run(paths["cleanup-throw-payload"]["executable"], *args, root=root, env=env, status=status)
+            assert native.stdout == stdout and native.stderr == message
+
 
 def check_conditionals(source, paths, root, env):
     suffix = b"unless branch\nright evaluated\nright\nleft\nfalse\nzero\nhigh\ntruthy number\n"

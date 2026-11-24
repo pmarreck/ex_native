@@ -57,6 +57,7 @@ struct Representation<'a> {
     bigint: bool,
     integer_runtime: bool,
     shapes: &'a Shapes,
+    throw_type: Type,
 }
 
 #[derive(Serialize)]
@@ -148,6 +149,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
                 .capabilities
                 .contains_key("integer-arithmetic"),
         shapes: &program.shapes,
+        throw_type: program.throw_type,
     };
     let equality = Equality::collect(program, representation);
     let float_runtime = ["float-arithmetic", "bit-float-construction"]
@@ -282,6 +284,9 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     }
     if runtime_errors {
         rust.push_str(include_str!("runtime/int_error.rs"));
+        let ty = type_name(program.throw_type, representation);
+        let text = case::value_text("&self.0", program.throw_type, representation);
+        writeln!(rust, "\nstruct Thrown({ty});\nimpl std::fmt::Debug for Thrown {{\n    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{\n        formatter.write_str(&({text}))\n    }}\n}}\n").unwrap();
     }
     if binary_part {
         rust.push_str(include_str!("runtime/binary_part.rs"));
@@ -1013,9 +1018,24 @@ fn expression<'a>(
         ExprKind::TryValue => rust.push_str("_try_value"),
         ExprKind::TryReason => rust.push_str("_try_reason"),
         ExprKind::Throw(value) => {
-            rust.push_str("{ return Err(RuntimeError::Thrown(");
+            write!(
+                rust,
+                "{{ let _reason: {} = ",
+                type_name(value.ty, representation)
+            )
+            .unwrap();
             expression(value, indices, rust, line, mappings, representation);
-            rust.push_str(")); }");
+            let reason = coerce(
+                "_reason",
+                value.ty,
+                representation.throw_type,
+                representation.shapes,
+            );
+            write!(
+                rust,
+                "; return Err(RuntimeError::Thrown(Thrown({reason}))); }}"
+            )
+            .unwrap();
         }
         ExprKind::Raise(message) => {
             rust.push_str("{ let _message = ");
@@ -1724,7 +1744,11 @@ fn expression<'a>(
             }
             rust.push_str(", Err(_try_error) => { ");
             if let Some(handler) = caught {
-                rust.push_str("if let RuntimeError::Thrown(_try_reason) = _try_error ");
+                let ExprKind::Case { subjects, .. } = &handler.kind else {
+                    unreachable!("catch handlers match a throw reason");
+                };
+                let reason = caught_value(subjects[0].ty, representation);
+                write!(rust, "if let RuntimeError::Thrown(Thrown(_reason)) = &_try_error {{ let _try_reason = {reason}; ").unwrap();
                 emit_rescue_result(
                     handler,
                     expr.ty,
@@ -1734,7 +1758,7 @@ fn expression<'a>(
                     mappings,
                     representation,
                 );
-                rust.push_str(" else { ");
+                rust.push_str(" } else { ");
             }
             rust.push_str("match _try_error.class() { ");
             for rescue in rescues {
@@ -1942,6 +1966,34 @@ fn emit_protected<'a>(
     .unwrap();
     expression(body, indices, rust, line, mappings, representation);
     rust.push_str(") })()");
+}
+
+fn caught_value(ty: Type, representation: Representation<'_>) -> String {
+    let global = representation.throw_type;
+    let owned = |ty| {
+        if needs_clone(ty, representation) {
+            "_reason.clone()"
+        } else {
+            "*_reason"
+        }
+    };
+    if ty == global {
+        return owned(ty).into();
+    }
+    let shapes = representation.shapes;
+    let (Type::Shape(id), Some(Shape::Union(members))) = (global, shapes.get(global)) else {
+        unreachable!("a catch reason is a subset of the thrown types");
+    };
+    let allowed = shapes.alternatives(&ty);
+    let mut value = String::from("match _reason { ");
+    for (index, &member) in members.iter().enumerate() {
+        if allowed.contains(&member) {
+            let result = coerce(owned(member), member, ty, shapes);
+            write!(value, "Shape{id}::V{index}(_reason) => {result}, ").unwrap();
+        }
+    }
+    value.push_str("_ => return Err(_try_error), }");
+    value
 }
 
 fn emit_rescue_result<'a>(

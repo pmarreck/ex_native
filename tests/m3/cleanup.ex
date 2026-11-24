@@ -142,6 +142,33 @@ defmodule NativeCleanup do
     IO.puts(result)
   end
 
+  def caught_payload do
+    mode = List.first(System.argv(), "partial")
+
+    try do
+      case mode do
+        "partial" -> throw_payload(<<5::3, 2::2>>)
+        "tuple" -> throw_payload({:tag, <<1, 2>>})
+        "binary" -> throw_payload(<<0, 255, 128>>)
+        "miss" -> throw_payload({:other, <<0, 255>>})
+        text -> throw_payload(text)
+      end
+    catch
+      <<kind::3, tail::bitstring-size(2)>> when kind === 5 -> IO.puts(bit_size(tail))
+      {:tag, <<first, second>>} -> IO.puts(first + second)
+      <<0, 255, last>> -> IO.puts(last)
+      text when is_binary(text) -> IO.puts(text)
+    end
+
+    try do
+      throw(:after_payload)
+    catch
+      :after_payload -> IO.puts("atom")
+    end
+  end
+
+  defp throw_payload(reason), do: throw(reason)
+
   defp throw_atom(reason) do
     IO.puts(reason)
     throw(reason)

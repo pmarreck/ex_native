@@ -376,6 +376,7 @@ pub struct Program {
     pub reachability: Reachability,
     pub shapes: Shapes,
     pub dispatchers: Vec<Dispatcher>,
+    pub throw_type: Type,
 }
 
 impl Program {
@@ -910,12 +911,26 @@ pub fn analyze(definitions: &[Function], entry: FunctionId) -> Result<Program, D
         .filter(|(id, function)| !function.lifted && !analyzer.lowered.contains_key(*id))
         .map(|(id, _)| id.to_string())
         .collect();
+    let mut thrown = BTreeSet::new();
+    for function in analyzer.lowered.values() {
+        function.body.walk(&mut |expr| {
+            if let ExprKind::Throw(reason) = &expr.kind {
+                thrown.insert(reason.ty);
+            }
+        });
+    }
+    let throw_type = if thrown.is_empty() {
+        Type::Atom
+    } else {
+        analyzer.shapes.union(thrown)
+    };
     let mut program = Program {
         entry,
         functions: analyzer.lowered,
         reachability: analyzer.reachability,
         shapes: analyzer.shapes,
         dispatchers: Vec::new(),
+        throw_type,
     };
     tail::lower(&mut program, &analyzer.recursive)?;
     if let Some(path) = numeric::bigint_reason(&program) {
@@ -1651,7 +1666,12 @@ impl Analyzer<'_> {
         params: &[(u32, Type)],
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let body = self.expression(body, caller, params)?;
-        let body = if rescues.is_empty() && catches.is_empty() {
+        let reason_type = if catches.is_empty() {
+            None
+        } else {
+            self.caught_reason_type(&body)?
+        };
+        let body = if rescues.is_empty() && reason_type.is_none() {
             self.try_success(body, success, caller, params)?
         } else {
             let success = if body.diverges() {
@@ -1699,15 +1719,13 @@ impl Analyzer<'_> {
                     body: self.expression(&rescue.body, caller, &scope)?,
                 });
             }
-            let caught = if catches.is_empty() {
-                None
-            } else {
+            let caught = if let Some(reason_type) = reason_type {
                 let id = format!("{}.caught", body.id);
                 let span = body.span.clone();
                 let reason = TypedExpr {
                     id: format!("{id}.reason"),
                     span: span.clone(),
-                    ty: Type::Atom,
+                    ty: reason_type,
                     kind: ExprKind::TryReason,
                 };
                 let (ty, kind) = self.match_clauses(
@@ -1718,6 +1736,8 @@ impl Analyzer<'_> {
                     MatchFailure::TryCatch,
                 )?;
                 Some(Box::new(TypedExpr { id, span, ty, kind }))
+            } else {
+                None
             };
             let values: Vec<_> = success
                 .iter()
@@ -1759,6 +1779,38 @@ impl Analyzer<'_> {
                 cleanup: Box::new(cleanup),
             },
         ))
+    }
+
+    fn caught_reason_type(&mut self, body: &TypedExpr) -> Result<Option<Type>, Diagnostic> {
+        let mut pending = vec![body];
+        let mut visited = BTreeSet::new();
+        let mut reasons = BTreeSet::new();
+        while let Some(body) = pending.pop() {
+            let mut unresolved = None;
+            body.walk(&mut |expr| match &expr.kind {
+                ExprKind::Throw(reason) => {
+                    reasons.insert(reason.ty);
+                }
+                ExprKind::Call(id, _) | ExprKind::TailCall { target: id, .. }
+                    if visited.insert(id.clone()) =>
+                {
+                    if let Some(function) = self.lowered.get(id) {
+                        pending.push(&function.body);
+                    } else {
+                        unresolved = Some(expr.span.clone());
+                    }
+                }
+                _ => {}
+            });
+            if let Some(span) = unresolved {
+                return Err(self.reject(
+                    "EXN-TYPE-UNRESOLVED",
+                    "cannot infer catch payloads from a recursive call under its handler",
+                    &span,
+                ));
+            }
+        }
+        Ok((!reasons.is_empty()).then(|| self.shapes.union(reasons)))
     }
 
     fn try_success(
@@ -2179,13 +2231,6 @@ impl Analyzer<'_> {
             }
             Adapter::Throw => {
                 let value = args.next().expect("resolved throw arity");
-                if value.ty != Type::Atom {
-                    return Err(self.reject(
-                        "EXN-TYPE",
-                        "native throw requires an atom reason in this milestone",
-                        &value.span,
-                    ));
-                }
                 (Type::Atom, ExprKind::Throw(Box::new(value)))
             }
             Adapter::Argv => (Type::BinaryList, ExprKind::Argv),

@@ -11,7 +11,7 @@ enum RuntimeError {
     BitConstruction(usize, &'static str, String),
     UnicodeConversion(String),
     Raised(Vec<u8>),
-    Thrown(&'static str),
+    Thrown(Thrown),
     RegexCompile(i32, usize),
     CaseClause(String),
     FunctionClause(&'static str),
@@ -85,7 +85,7 @@ impl std::fmt::Display for RuntimeError {
                 Ok(message) => write!(formatter, "** (RuntimeError) {message}"),
                 Err(_) => write!(formatter, "** (RuntimeError) {}", inspect_binary(bytes)),
             },
-            Self::Thrown(atom) => write!(formatter, "** (throw) {}", inspect_atom(atom)),
+            Self::Thrown(reason) => write!(formatter, "** (throw) {reason:?}"),
             Self::RegexCompile(code, offset) => write!(formatter, "** (Regex.CompileError) PCRE2 error {code} at byte {offset}"),
             Self::CaseClause(value) => write!(formatter, "** (CaseClauseError) no case clause matching:\n\n    {value}\n"),
             Self::FunctionClause(function) => write!(
