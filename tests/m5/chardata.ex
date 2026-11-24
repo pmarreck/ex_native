@@ -53,6 +53,31 @@ defmodule NativeChardata do
     IO.puts(String.split(unaligned) === String.split(input))
   end
 
+  def word_sigil_charlists do
+    input = List.first(System.argv(), "50 é")
+    words = ~w[head #{input} tail]c
+    IO.puts(length(words))
+    for chars <- words, do: IO.puts(List.to_string(chars))
+    IO.puts(:lists.map(&String.to_charlist/1, []) === [])
+
+    mapped = :lists.map(word_mapper(input), mapper_items())
+    for word <- mapped, do: IO.puts(word)
+    IO.puts(length(:lists.map(&byte_size/1, System.argv())))
+  end
+
+  defp word_mapper(suffix) do
+    IO.puts("mapper")
+    fn word ->
+      IO.puts(word)
+      <<word::binary, suffix::binary>>
+    end
+  end
+
+  defp mapper_items do
+    IO.puts("items")
+    ["a", "b"]
+  end
+
   def bad_binary do
     String.to_charlist(<<65, 0xE2, 0x82>>)
   end

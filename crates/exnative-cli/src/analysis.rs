@@ -75,6 +75,7 @@ pub enum Adapter {
     Argv,
     Join,
     SplitWords,
+    MapList,
     StringToCharlist,
     Grapheme(GraphemeOp),
     Regex(RegexCall),
@@ -177,6 +178,7 @@ impl Adapter {
             }
             ("String", "match?", 2) => Some(Self::Regex(RegexCall::StringFirst)),
             ("String", "split", 1) => Some(Self::SplitWords),
+            ("lists", "map", 2) => Some(Self::MapList),
             ("String.Chars", "to_string", 1) => Some(Self::StringChars),
             ("Kernel", "=~", 2) => Some(Self::Regex(RegexCall::Operator)),
             ("List", "to_string", 1) => Some(Self::ListToString),
@@ -280,6 +282,7 @@ impl Adapter {
             },
             Self::StringChars => "String.Chars.to_string/1",
             Self::SplitWords => "String.split/1",
+            Self::MapList => "lists.map/2",
             Self::Regex(RegexCall::StringFirst) => "String.match?/2",
             Self::Regex(RegexCall::Operator) | Self::BinaryContains => "Kernel.=~/2",
             Self::ListToString => "List.to_string/1",
@@ -343,6 +346,7 @@ impl Adapter {
             Self::CompileRegex { .. } => "regex-compile",
             Self::StringChars => "string-interpolation",
             Self::SplitWords => "split-words",
+            Self::MapList => "map-list",
             Self::BinaryContains => "binary-search",
             Self::Argv => "argv",
             Self::Join => "binary-assembly",
@@ -2039,21 +2043,22 @@ impl Analyzer<'_> {
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let callee = self.expression(callee, caller, params)?;
         let args = self.collection_items(args, caller, params)?;
-        self.invoke_values(expr, callee, args)
+        self.invoke_values(&expr.id, &expr.span, callee, args)
     }
 
     fn invoke_values(
         &mut self,
-        expr: &Expr,
+        id: &str,
+        span: &Span,
         callee: TypedExpr,
         args: Vec<TypedExpr>,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         if let Some(Shape::Union(members)) = self.shapes.get(callee.ty).cloned() {
-            return self.invoke_variants(expr, callee, args, members);
+            return self.invoke_variants(id, span, callee, args, members);
         }
         let callable = self.callable(callee.ty, &callee.span)?;
         let has_captures = !callable.captures.is_empty();
-        let call = self.call_captured(expr, callable, args, None)?;
+        let call = self.call_captured(id, span, callable, args, None)?;
         let ty = call.ty;
         let kind = if !has_captures {
             ExprKind::Block(vec![callee, call])
@@ -2075,7 +2080,8 @@ impl Analyzer<'_> {
 
     fn invoke_variants(
         &mut self,
-        expr: &Expr,
+        id: &str,
+        span: &Span,
         callee: TypedExpr,
         args: Vec<TypedExpr>,
         members: Vec<Type>,
@@ -2087,7 +2093,7 @@ impl Analyzer<'_> {
                 .iter()
                 .enumerate()
                 .map(|(index, argument)| TypedExpr {
-                    id: format!("{}.argument.{member}.{index}", expr.id),
+                    id: format!("{id}.argument.{member}.{index}"),
                     span: argument.span.clone(),
                     ty: argument.ty,
                     kind: match argument.kind {
@@ -2099,9 +2105,9 @@ impl Analyzer<'_> {
                     },
                 })
                 .collect();
-            let body = self.call_captured(expr, callable, arguments, Some(member))?;
+            let body = self.call_captured(id, span, callable, arguments, Some(member))?;
             let receiver = TypedExpr {
-                id: format!("{}.receiver.{member}", expr.id),
+                id: format!("{id}.receiver.{member}"),
                 span: callee.span.clone(),
                 ty: callee.ty,
                 kind: ExprKind::CaseValue {
@@ -2150,7 +2156,8 @@ impl Analyzer<'_> {
 
     fn call_captured(
         &mut self,
-        expr: &Expr,
+        id: &str,
+        span: &Span,
         callable: Callable,
         args: Vec<TypedExpr>,
         variant: Option<usize>,
@@ -2163,10 +2170,10 @@ impl Analyzer<'_> {
                     "function expects {arity} arguments, received {}",
                     args.len()
                 ),
-                &expr.span,
+                span,
             ));
         }
-        let adapter = self.resolve_call(&callable.target, callable.remote, &expr.span)?;
+        let adapter = self.resolve_call(&callable.target, callable.remote, span)?;
         let mut inputs: Vec<_> = callable
             .captures
             .into_iter()
@@ -2178,18 +2185,18 @@ impl Analyzer<'_> {
                     .chain([MatchStep::Field(index)])
                     .collect();
                 TypedExpr {
-                    id: format!("{}.environment.{variant:?}.{index}", expr.id),
-                    span: expr.span.clone(),
+                    id: format!("{id}.environment.{variant:?}.{index}"),
+                    span: span.clone(),
                     ty,
                     kind: ExprKind::CaseValue { subject: 0, steps },
                 }
             })
             .collect();
         inputs.extend(args);
-        let (ty, kind) = self.lower_call(callable.target, adapter, inputs, &expr.span)?;
+        let (ty, kind) = self.lower_call(callable.target, adapter, inputs, span)?;
         Ok(TypedExpr {
-            id: format!("{}.call.{variant:?}", expr.id),
-            span: expr.span.clone(),
+            id: format!("{id}.call.{variant:?}"),
+            span: span.clone(),
             ty,
             kind,
         })
@@ -2469,6 +2476,11 @@ impl Analyzer<'_> {
                 let argument = args.next().expect("resolved List.to_string arity");
                 let value = self.chardata_value(argument, false)?;
                 (value.ty, value.kind)
+            }
+            Adapter::MapList => {
+                let callee = args.next().expect("resolved lists.map arity");
+                let list = args.next().expect("resolved lists.map arity");
+                return self.map_list(callee, list, span);
             }
             Adapter::BooleanNot => (
                 Type::Atom,

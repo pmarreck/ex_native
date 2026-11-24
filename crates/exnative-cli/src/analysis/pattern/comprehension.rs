@@ -1,6 +1,8 @@
-use super::{Analyzer, ExprKind, FunctionId, MatchFailure, PatternPlan, Subject, Type, TypedExpr};
+use super::{
+    Analyzer, CaseClause, ExprKind, FunctionId, MatchFailure, PatternPlan, Subject, Type, TypedExpr,
+};
 use crate::analysis::{CollectorValue, CustomCollector, ForCollection, ForDomain};
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
 use crate::wire::{
     BitSegment, Clause, EnumerableSource, Expr, ForResult, ForStep, Node, NumericBitSize, Pattern,
@@ -20,6 +22,106 @@ enum ForTerminal<'a> {
 }
 
 impl Analyzer<'_> {
+    pub(in crate::analysis) fn map_list(
+        &mut self,
+        callee: TypedExpr,
+        list: TypedExpr,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let element = self.shapes.list_element(list.ty).ok_or_else(|| {
+            self.reject("EXN-TYPE", "lists.map/2 requires a proper list", &list.span)
+        })?;
+        let local = |label: &str, ty, kind| TypedExpr {
+            id: format!("{}.map.{label}", list.id),
+            span: span.clone(),
+            ty,
+            kind,
+        };
+        let Some(element) = element else {
+            for ty in self.shapes.alternatives(&callee.ty) {
+                let callable = self.callable(*ty, &callee.span)?;
+                if callable.target.arity - callable.captures.len() != 1 {
+                    return Err(self.reject(
+                        "EXN-CALL",
+                        "lists.map/2 requires a function of arity one",
+                        &callee.span,
+                    ));
+                }
+            }
+            let ty = list.ty;
+            let empty = local(
+                "empty",
+                ty,
+                ExprKind::List {
+                    items: Vec::new(),
+                    tail: None,
+                },
+            );
+            return Ok((ty, ExprKind::Block(vec![callee, list, empty])));
+        };
+        let reference = |subject, label, ty| {
+            local(
+                label,
+                ty,
+                ExprKind::CaseValue {
+                    subject,
+                    steps: Vec::new(),
+                },
+            )
+        };
+        let receiver = reference(0, "function", callee.ty);
+        let item = local("item", element, ExprKind::ForItem { bit_frame: false });
+        let call_id = format!("{}.map", list.id);
+        let (mapped, call) = self.invoke_values(&call_id, span, receiver, vec![item])?;
+        let value = local("value", mapped, call);
+        let yield_value = local(
+            "yield",
+            Type::Atom,
+            ExprKind::ForYield {
+                value: Box::new(value),
+                unique: false,
+            },
+        );
+        let domain = if list.ty == Type::BinaryList {
+            ForDomain::Arguments
+        } else {
+            ForDomain::List
+        };
+        let loop_body = local(
+            "loop",
+            Type::Atom,
+            ExprKind::ForLoop {
+                source: Box::new(reference(1, "list", list.ty)),
+                body: Box::new(yield_value),
+                domain,
+            },
+        );
+        let result = self.shapes.list(Some(mapped));
+        let body = local(
+            "result",
+            result,
+            ExprKind::ForCollect {
+                body: Box::new(loop_body),
+                seed: None,
+                element: Some(mapped),
+                collection: ForCollection::List,
+                unique: false,
+            },
+        );
+        let clause = CaseClause {
+            checks: Vec::new(),
+            bindings: Vec::new(),
+            guards: Vec::new(),
+            body,
+        };
+        Ok(self.case_expression(
+            vec![callee, list],
+            vec![clause],
+            true,
+            MatchFailure::Unreachable,
+        ))
+    }
+
     pub(in crate::analysis) fn comprehension(
         &mut self,
         steps: &[ForStep],
@@ -173,7 +275,8 @@ impl Analyzer<'_> {
                 ExprKind::CollectorValue(CollectorValue::Callback),
             );
             let state = local("state", accumulator, state);
-            let (ty, kind) = analyzer.invoke_values(origin, callee, vec![state, command])?;
+            let (ty, kind) =
+                analyzer.invoke_values(&origin.id, &origin.span, callee, vec![state, command])?;
             Ok::<_, Diagnostic>(Box::new(local(label, ty, kind)))
         };
         let atom = |value: &str| local(value, Type::Atom, ExprKind::Atom(value.to_owned()));
