@@ -14,6 +14,7 @@ enum RuntimeError {
     WithClause(String),
     CondClause,
     InvalidBoolean,
+    BadBoolean(&'static str, String),
     IntegerInvariant,
 }
 
@@ -52,7 +53,8 @@ impl std::fmt::Display for RuntimeError {
             Self::Match(value) => write!(formatter, "** (MatchError) no match of right hand side value:\n\n    {value}\n"),
             Self::WithClause(value) => write!(formatter, "** (WithClauseError) no with clause matching: {value}"),
             Self::CondClause => formatter.write_str("** (CondClauseError) no cond clause evaluated to a truthy value"),
-            Self::InvalidBoolean => formatter.write_str("** (ArgumentError) expected a boolean left operand"),
+            Self::InvalidBoolean => formatter.write_str("** (ArgumentError) argument error"),
+            Self::BadBoolean(operation, value) => write!(formatter, "** (BadBooleanError) expected a boolean on left-side of {operation:?}, got:\n\n    {value}\n"),
             Self::IntegerInvariant => {
                 formatter.write_str("error[EXN-INTERNAL]: invalid integer constant or range proof")
             }

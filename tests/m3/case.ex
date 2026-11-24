@@ -25,9 +25,10 @@ defmodule NativeCase do
     end
   end
 
-  def aliased_pattern do
-    case identity({"A"}) do
-      pair = {value} -> IO.puts(value === elem(pair, 0))
+  def ambiguous_tuple do
+    subject = if List.first(System.argv(), :empty) === :empty, do: {:tag, 1}, else: {"tag", 1}
+    case subject do
+      {_, value} -> IO.puts(value)
     end
   end
 

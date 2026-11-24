@@ -192,15 +192,20 @@ pub(super) fn emit<'a>(
             }
             rust.push_str("{ ");
         }
-        write!(
-            rust,
-            "let _body: {} = ",
-            type_name(clause.body.ty, representation)
-        )
-        .unwrap();
-        expression(&clause.body, indices, rust, line, mappings, representation);
-        let result = coerce("_body", clause.body.ty, expr.ty, representation.shapes);
-        write!(rust, "; break 'exn_case {result}; ").unwrap();
+        if clause.body.diverges() {
+            expression(&clause.body, indices, rust, line, mappings, representation);
+            rust.push_str("; ");
+        } else {
+            write!(
+                rust,
+                "let _body: {} = ",
+                type_name(clause.body.ty, representation)
+            )
+            .unwrap();
+            expression(&clause.body, indices, rust, line, mappings, representation);
+            let result = coerce("_body", clause.body.ty, expr.ty, representation.shapes);
+            write!(rust, "; break 'exn_case {result}; ").unwrap();
+        }
         if guarded {
             rust.push_str("} ");
         }

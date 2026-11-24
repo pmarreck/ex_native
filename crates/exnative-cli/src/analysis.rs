@@ -75,6 +75,8 @@ pub enum Adapter {
     Join,
     StringToCharlist,
     ListToString,
+    BooleanNot,
+    ErlangError,
     IntegerUnary(Unary),
     IntegerBinary(BinaryOp),
     FloatUnary(Unary),
@@ -119,6 +121,15 @@ pub enum BooleanOp {
     Or,
 }
 
+impl BooleanOp {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::And => "and",
+            Self::Or => "or",
+        }
+    }
+}
+
 impl FloatOp {
     pub fn symbol(self) -> char {
         match self {
@@ -140,6 +151,8 @@ impl Adapter {
             ("List", "to_string", 1) => Some(Self::ListToString),
             ("erlang", "andalso", 2) => Some(Self::ShortBoolean(BooleanOp::And)),
             ("erlang", "orelse", 2) => Some(Self::ShortBoolean(BooleanOp::Or)),
+            ("erlang", "not", 1) => Some(Self::BooleanNot),
+            ("erlang", "error", 1) => Some(Self::ErlangError),
             ("String", "to_integer", 1) | ("erlang", "binary_to_integer", 1) => {
                 Some(Self::ParseInteger)
             }
@@ -214,6 +227,8 @@ impl Adapter {
             Self::Puts => "IO.puts/1",
             Self::StringToCharlist => "String.to_charlist/1",
             Self::ListToString => "List.to_string/1",
+            Self::BooleanNot => "Kernel.not/1",
+            Self::ErlangError => "erlang.error/1",
             Self::Argv => "System.argv/0",
             Self::Join => "Enum.join/2",
             Self::ParseInteger => "String.to_integer/1",
@@ -271,7 +286,7 @@ impl Adapter {
             Self::FormatInteger | Self::FormatIntegerRadix => "integer-formatting",
             Self::Compare(_) => "comparison",
             Self::TypePredicate(_) => "type-predicates",
-            Self::ShortBoolean(_) => "boolean-short-circuit",
+            Self::ShortBoolean(_) | Self::BooleanNot | Self::ErlangError => "boolean-short-circuit",
             Self::MapGet | Self::MapGetDefault | Self::MapHasKey | Self::MapSize => "typed-map",
             Self::ListLength | Self::ListFirst | Self::ListFirstDefault => "typed-list",
             Self::TupleSize | Self::TupleElement => "typed-tuple",
@@ -342,6 +357,8 @@ impl TypedExpr {
             | ExprKind::ForYield { value, .. }
             | ExprKind::StringToCharlist(value)
             | ExprKind::ChardataToBinary { value, .. }
+            | ExprKind::BooleanNot(value)
+            | ExprKind::BadBoolean { value, .. }
             | ExprKind::ForUpdate { value, .. }
             | ExprKind::Project { value, .. } => (from_ref(value.as_ref()), &[], None),
             ExprKind::ForCollect { body, seed, .. } => {
@@ -448,6 +465,16 @@ impl TypedExpr {
             child.walk(visit);
         }
     }
+
+    pub fn diverges(&self) -> bool {
+        match &self.kind {
+            ExprKind::BadBoolean { .. } | ExprKind::TailCall { .. } => true,
+            ExprKind::Block(items) => items.last().is_some_and(Self::diverges),
+            ExprKind::Case { clauses, .. } => clauses.iter().all(|clause| clause.body.diverges()),
+            ExprKind::Cond(clauses) => clauses.iter().all(|(_, body)| body.diverges()),
+            _ => false,
+        }
+    }
 }
 
 pub enum Projection {
@@ -489,6 +516,11 @@ pub enum ExprKind {
     Compare(Comparison, Box<TypedExpr>, Box<TypedExpr>),
     TypePredicate(TypePredicate, Box<TypedExpr>),
     ShortBoolean(BooleanOp, Box<TypedExpr>, Box<TypedExpr>),
+    BooleanNot(Box<TypedExpr>),
+    BadBoolean {
+        operation: BooleanOp,
+        value: Box<TypedExpr>,
+    },
     Cond(Vec<(TypedExpr, TypedExpr)>),
     ForCollect {
         body: Box<TypedExpr>,
@@ -1001,7 +1033,16 @@ impl Analyzer<'_> {
                 if clauses.is_empty() {
                     return Err(self.reject("EXN-INTERNAL", "missing cond clauses", &expr.span));
                 }
-                let ty = self.shapes.union(clauses.iter().map(|(_, body)| body.ty));
+                let returns: Vec<_> = clauses
+                    .iter()
+                    .filter(|(_, body)| !body.diverges())
+                    .map(|(_, body)| body.ty)
+                    .collect();
+                let ty = if returns.is_empty() {
+                    Type::Atom
+                } else {
+                    self.shapes.union(returns)
+                };
                 self.record_capability("cond", "cond");
                 (ty, ExprKind::Cond(clauses))
             }
@@ -1301,6 +1342,42 @@ impl Analyzer<'_> {
                 let argument = args.next().expect("resolved List.to_string arity");
                 let value = self.chardata_value(argument, false)?;
                 (value.ty, value.kind)
+            }
+            Adapter::BooleanNot => (
+                Type::Atom,
+                ExprKind::BooleanNot(Box::new(args.next().expect("resolved not arity"))),
+            ),
+            Adapter::ErlangError => {
+                let reason = args.next().expect("resolved error arity");
+                let unsupported = || {
+                    self.reject(
+                        "EXN-UNSUPPORTED",
+                        "this erlang.error reason has no native lowering",
+                        span,
+                    )
+                };
+                let ExprKind::Tuple(fields) = reason.kind else {
+                    return Err(unsupported());
+                };
+                let Ok([tag, operation, value]): Result<[TypedExpr; 3], _> = fields.try_into()
+                else {
+                    return Err(unsupported());
+                };
+                if !matches!(tag.kind, ExprKind::Atom(tag) if tag == "badbool") {
+                    return Err(unsupported());
+                }
+                let operation = match operation.kind {
+                    ExprKind::Atom(name) if name == "and" => BooleanOp::And,
+                    ExprKind::Atom(name) if name == "or" => BooleanOp::Or,
+                    _ => return Err(unsupported()),
+                };
+                (
+                    Type::Atom,
+                    ExprKind::BadBoolean {
+                        operation,
+                        value: Box::new(value),
+                    },
+                )
             }
             Adapter::Argv => (Type::BinaryList, ExprKind::Argv),
             Adapter::ParseInteger

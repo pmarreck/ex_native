@@ -46,12 +46,12 @@ def check(source, paths, root, env):
         assert "ordered-case" in report["capabilities"]
 
     result = run(
-        "exn", "check", source, "--native", "--entry", "NativeCase.aliased_pattern/0",
+        "exn", "check", source, "--native", "--entry", "NativeCase.ambiguous_tuple/0",
         "--diagnostics", "json", root=root, env=env, status=1,
     )
     diagnostic = json.loads(result.stderr.splitlines()[-1])
     assert diagnostic["code"] == "EXN-PATTERN", diagnostic
-    assert "expanded pattern" in diagnostic["message"], diagnostic
+    assert "matches multiple native shapes" in diagnostic["message"], diagnostic
     assert diagnostic["span"]["file"] == str(source), diagnostic
 
 
@@ -189,6 +189,37 @@ def check_bindings(source, paths, root, env):
             assert report["dependencies"] == []
 
 
+def check_aliases(source, paths, root, env):
+    prefix = b"true\n3\nfalse\ntrue\n"
+    for args, matched in [((), b"true\n65\nB\n"), (("",), b"empty\n"), (("Z",), b"true\n90\n\n")]:
+        oracle = run("elixir", "-r", source, "-e", "NativePatternAliases.main()", "--", *args, root=root, env=env)
+        assert oracle.stdout == prefix + matched, (args, oracle.stdout)
+        if paths:
+            assert run(paths["aliases"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
+
+
+def check_strict_booleans(source, paths, root, env):
+    for args, expected in [((), b"right evaluated\nright\ntrue\nfalse\n"),
+                           (("no",), b"false\nright evaluated\nright\ntrue\n")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeStrictBooleans.main()", "--", *args, root=root, env=env)
+        assert oracle.stdout == expected, oracle.stdout
+        if paths:
+            assert run(paths["strict"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
+    prefix = b"** (BadBooleanError) expected a boolean on left-side of "
+    for op, args, message in [
+        ("and", (), prefix + b'"and", got:\n\n    nil\n\n'),
+        ("and", ("word",), prefix + b'"and", got:\n\n    "word"\n\n'),
+        ("or", (), prefix + b'"or", got:\n\n    "word"\n\n'),
+        ("not", (), b"** (ArgumentError) argument error\n"),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", f"NativeStrictBooleans.invalid_{op}()", "--", *args,
+                     root=root, env=env, status=1)
+        assert oracle.stdout == b"before\n" and oracle.stderr.startswith(message), oracle.stderr
+        if paths:
+            native = run(paths[f"strict-{op}"]["executable"], *args, root=root, env=env, status=1)
+            assert native.stdout == oracle.stdout and native.stderr == message
+
+
 if __name__ == "__main__":
     fixtures = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -203,4 +234,6 @@ if __name__ == "__main__":
         check_type_guards(fixtures / "guards.ex", paths, root, env)
         check_conditionals(fixtures / "conditionals.ex", paths, root, env)
         check_bindings(fixtures / "bindings.ex", paths, root, env)
-    print("Ordered matches, with, guards, conditionals, and bindings passed")
+        check_aliases(fixtures / "aliases.ex", paths, root, env)
+        check_strict_booleans(fixtures / "strict-booleans.ex", paths, root, env)
+    print("Ordered matches, with, guards, booleans, and bindings passed")

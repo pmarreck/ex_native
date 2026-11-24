@@ -1046,6 +1046,33 @@ fn expression<'a>(
             )
             .unwrap();
         }
+        ExprKind::BooleanNot(value) => {
+            rust.push_str("{ let _operand = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let atom = match value.ty {
+                Type::Atom => Some("_operand".into()),
+                Type::Shape(id) => representation.shapes.alternatives(&value.ty).iter().position(|ty| *ty == Type::Atom).map(|member| {
+                    format!("match _operand {{ Shape{id}::V{member}(atom) => atom, _ => return Err(RuntimeError::InvalidBoolean) }}")
+                }),
+                _ => None,
+            };
+            if let Some(atom) = atom {
+                write!(rust, "; match {atom} {{ \"true\" => \"false\", \"false\" => \"true\", _ => return Err(RuntimeError::InvalidBoolean) }} }}").unwrap();
+            } else {
+                rust.push_str("; return Err(RuntimeError::InvalidBoolean); }");
+            }
+        }
+        ExprKind::BadBoolean { operation, value } => {
+            rust.push_str("{ let _bad_value = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let inspected = case::value_text("&_bad_value", value.ty, representation);
+            write!(
+                rust,
+                "; return Err(RuntimeError::BadBoolean({:?}, {inspected})); }}",
+                operation.name()
+            )
+            .unwrap();
+        }
         ExprKind::Cond(clauses) => {
             rust.push_str("'exn_cond: { ");
             for (condition, body) in clauses {
@@ -1057,15 +1084,16 @@ fn expression<'a>(
                 .unwrap();
                 expression(condition, indices, rust, line, mappings, representation);
                 let test = truth_test(condition.ty, representation.shapes);
-                write!(
-                    rust,
-                    "; if {test} {{ let _body: {} = ",
-                    type_name(body.ty, representation)
-                )
-                .unwrap();
-                expression(body, indices, rust, line, mappings, representation);
-                let result = coerce("_body", body.ty, expr.ty, representation.shapes);
-                write!(rust, "; break 'exn_cond {result}; }} ").unwrap();
+                write!(rust, "; if {test} {{ ").unwrap();
+                if body.diverges() {
+                    expression(body, indices, rust, line, mappings, representation);
+                    rust.push_str("; } ");
+                } else {
+                    write!(rust, "let _body: {} = ", type_name(body.ty, representation)).unwrap();
+                    expression(body, indices, rust, line, mappings, representation);
+                    let result = coerce("_body", body.ty, expr.ty, representation.shapes);
+                    write!(rust, "; break 'exn_cond {result}; }} ").unwrap();
+                }
             }
             rust.push_str("return Err(RuntimeError::CondClause); }");
         }

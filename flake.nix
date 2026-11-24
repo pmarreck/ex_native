@@ -171,6 +171,7 @@
       '';
       patternFixtures = ./tests/m3;
       patternApplications = {
+        aliases = applicationFor patternFixtures "aliases" "NativePatternAliases.main/0" null;
         bindings = applicationFor patternFixtures "bindings" "NativeBindings.main/0" null;
         binding-error = applicationFor patternFixtures "bindings" "NativeBindings.missing/0" null;
         case = applicationFor patternFixtures "case" "NativeCase.main/0" null;
@@ -183,6 +184,10 @@
         maps = applicationFor patternFixtures "maps" "NativeMapPatterns.main/0" null;
         missing = applicationFor patternFixtures "case" "NativeCase.missing/0" null;
         segment = applicationFor patternFixtures "case" "NativeCase.segment/0" null;
+        strict = applicationFor patternFixtures "strict-booleans" "NativeStrictBooleans.main/0" null;
+        strict-and = applicationFor patternFixtures "strict-booleans" "NativeStrictBooleans.invalid_and/0" null;
+        strict-or = applicationFor patternFixtures "strict-booleans" "NativeStrictBooleans.invalid_or/0" null;
+        strict-not = applicationFor patternFixtures "strict-booleans" "NativeStrictBooleans.invalid_not/0" null;
         "with" = applicationFor patternFixtures "with" "NativeWith.main/0" null;
         with-else-error = applicationFor patternFixtures "with" "NativeWith.unmatched_else/0" null;
         with-match-error = applicationFor patternFixtures "with" "NativeWith.bad_assignment/0" null;

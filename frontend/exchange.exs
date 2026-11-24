@@ -391,6 +391,10 @@ defmodule ExNative.Frontend.Exchange do
     %{span: origin, node: pattern_node(value, id, file, origin)}
   end
 
+  defp pattern_node({:=, _, [left, right]}, id, file, origin) do
+    %{kind: "alias", left: pattern(left, id <> ".left", file, origin), right: pattern(right, id <> ".right", file, origin)}
+  end
+
   defp pattern_node({:^, _, [variable]}, _id, _file, _origin) do
     %{kind: "pin", version: parameter(variable)}
   end

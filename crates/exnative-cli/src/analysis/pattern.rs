@@ -243,7 +243,9 @@ impl Analyzer<'_> {
             let scope = plan.scope(outer);
             let guards = self.collection_items(&clause.guards, caller, &scope)?;
             let body = self.expression(&clause.body, caller, &scope)?;
-            if let MatchFailure::Function(id) = &failure {
+            if let MatchFailure::Function(id) = &failure
+                && !body.diverges()
+            {
                 self.seed_return(id, body.ty);
             }
             exhaustive = plan.checks.is_empty() && guards.is_empty();
@@ -262,11 +264,15 @@ impl Analyzer<'_> {
         exhaustive: bool,
         failure: MatchFailure,
     ) -> (Type, ExprKind) {
-        let ty = if lowered.is_empty() {
+        let returns: Vec<_> = lowered
+            .iter()
+            .filter(|clause| !clause.body.diverges())
+            .map(|clause| clause.body.ty)
+            .collect();
+        let ty = if returns.is_empty() {
             Type::Atom
         } else {
-            self.shapes
-                .union(lowered.iter().map(|clause| clause.body.ty))
+            self.shapes.union(returns)
         };
         (
             ty,
@@ -289,6 +295,10 @@ impl Analyzer<'_> {
     ) -> Result<bool, Diagnostic> {
         let span = &pattern.span;
         match &pattern.node {
+            PatternNode::Alias { left, right } => {
+                return Ok(self.pattern(left, subject, plan, caller, outer)?
+                    && self.pattern(right, subject, plan, caller, outer)?);
+            }
             PatternNode::Wildcard => {}
             PatternNode::Variable {
                 version: Some(version),
