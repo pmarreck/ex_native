@@ -6,3 +6,9 @@ defmodule Hello do
     IO.puts(340282366920938463463374607431768211456)
   end
 end
+
+defmodule UnreachedText do
+  def graphemes, do: String.graphemes("é👩‍🔬")
+  def regex, do: Regex.match?(~r/^\p{L}+$/u, "café")
+  def words, do: String.split("one two")
+end

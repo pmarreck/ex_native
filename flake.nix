@@ -149,7 +149,7 @@
         ERL_FLAGS = "+S 2:2";
         LANG = "C.UTF-8";
       } ''
-        python3 -B ${./tests/m1/check.py} ${fixtures} ${applicationPaths "m1" applications} ${m0} "$out"
+        python3 -B ${./tests/m1/check.py} ${fixtures} ${applicationPaths "m1" applications} ${m0} ${./frontend} "$out"
       '';
       numericFixtures = ./tests/m2/fixtures;
       numericApplications = {

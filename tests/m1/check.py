@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -33,7 +34,41 @@ def compiler(command, fixture, entry, *flags, cwd, status=0):
     )
 
 
-def tests(fixtures, paths, baseline, scratch):
+def check_exchange(frontend, scratch):
+    source = scratch / "wire.ex"
+    source.write_text(
+        'defmodule NativeWireFixture do\n  IO.puts("capture output")\n'
+        '  def main, do: {:tag, 9007199254740993, -0.0, <<0, 255>>}\nend\n'
+    )
+    scripts = ("capture", "bindings", "closures", "enumerable_delegates", "exchange")
+    loads = [option for name in scripts for option in ("-r", frontend / f"{name}.exs")]
+    packets = []
+    for label in ("first", "second"):
+        frame = scratch / f"{label}.frame"
+        result = run("elixir", *loads, frontend / "main.exs", source, frame, cwd=scratch)
+        assert result.stdout == b"capture output\n" and result.stderr == b"", result
+        data = frame.read_bytes()
+        magic, version, length = struct.unpack(">4sHI", data[:10])
+        assert (magic, version, length) == (b"EXNF", 1, len(data) - 10)
+        packets.append(data)
+    assert packets[0] == packets[1], "the same source produced different exchange bytes"
+    packet = json.loads(packets[0][10:])
+    assert packet["status"] == "ok" and packet["diagnostics"] == [], packet
+    definition, = packet["functions"]
+    assert (definition["module"], definition["name"], definition["arity"]) == ("NativeWireFixture", "main", 0)
+    body = definition["implementation"]["body"]
+    assert body["span"]["file"] == str(source) and body["span"]["line"] == 3, body
+    assert body["node"]["kind"] == "tuple", body
+    assert [item["node"] for item in body["node"]["items"]] == [
+        {"kind": "atom", "value": "tag"},
+        {"kind": "integer", "decimal": "9007199254740993"},
+        {"kind": "float", "bits": "8000000000000000"},
+        {"kind": "binary", "hex": "00ff"},
+    ], body
+
+
+def tests(fixtures, paths, baseline, frontend, scratch):
+    check_exchange(frontend, scratch)
     evidence = {}
     assert set(paths) == set(APPLICATIONS)
     assert {source.stem for source in fixtures.glob("*.ex")} == set(paths) | {
@@ -90,10 +125,13 @@ def tests(fixtures, paths, baseline, scratch):
     hello_rust = (Path(paths["hello"]["evidence"]) / "main.rs").read_bytes()
     pruned_rust = (Path(paths["pruned"]["evidence"]) / "main.rs").read_bytes()
     assert hello_rust == pruned_rust
-    for word in (b"spawn", b"tokio", b"ibig", b"unreachable", b"puts_integer", b"puts_atom"):
+    for word in (b"spawn", b"tokio", b"ibig", b"unreachable", b"puts_integer", b"puts_atom",
+                 b"pcre2_compile_8", b"unicode_segmentation", b"split_words"):
         assert word not in hello_rust, word
     pruned_report = json.loads((Path(paths["pruned"]["evidence"]) / "reachability.json").read_text())
-    assert pruned_report["excluded_functions"] == ["Hello.unreachable/0"], pruned_report
+    assert pruned_report["excluded_functions"] == [
+        "Hello.unreachable/0", "UnreachedText.graphemes/0", "UnreachedText.regex/0", "UnreachedText.words/0",
+    ], pruned_report
     baseline_bytes = (baseline / "bin/handwritten-hello").stat().st_size
     budget = max(32_768, baseline_bytes // 4)
     overhead = hello.stat().st_size - baseline_bytes
@@ -178,14 +216,14 @@ def tests(fixtures, paths, baseline, scratch):
 
 
 def main():
-    fixtures, path_file, m0, out = map(Path, sys.argv[1:])
+    fixtures, path_file, m0, frontend, out = map(Path, sys.argv[1:])
     with tempfile.TemporaryDirectory(prefix="exnative-m1-") as work:
         scratch = Path(work)
         for key in ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR"):
             directory = scratch / key
             directory.mkdir(mode=0o700)
             os.environ[key] = str(directory)
-        evidence = tests(fixtures, json.loads(path_file.read_text()), m0, scratch)
+        evidence = tests(fixtures, json.loads(path_file.read_text()), m0, frontend, scratch)
     out.mkdir()
     (out / "report.json").write_text(json.dumps(evidence, indent=2) + "\n")
     print("ExNative M1 compiler and differential fixtures passed")
