@@ -139,6 +139,14 @@ defmodule ExNative.Frontend.Exchange do
     %{kind: "block", items: children(items, id, file, origin)}
   end
 
+  defp node({:=, _, [left, right]}, id, file, origin) do
+    %{
+      kind: "assignment",
+      pattern: pattern(left, id <> ".pattern", file, origin),
+      value: expression(right, id <> ".value", file, origin)
+    }
+  end
+
   defp node({:case, _, [subject, [do: clauses]]}, id, file, origin) do
     %{
       kind: "case",
@@ -305,9 +313,8 @@ defmodule ExNative.Frontend.Exchange do
     }
   end
 
-  defp with_step({:=, meta, [left, right]}, id, file, fallback) do
-    origin = span(file, meta, fallback)
-    %{kind: "assignment", pattern: pattern(left, id <> ".pattern", file, origin), value: expression(right, id <> ".value", file, origin)}
+  defp with_step({:=, meta, _} = value, id, file, fallback) do
+    node(value, id, file, span(file, meta, fallback))
   end
 
   defp with_step(value, id, file, origin),

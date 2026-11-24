@@ -171,6 +171,8 @@
       '';
       patternFixtures = ./tests/m3;
       patternApplications = {
+        bindings = applicationFor patternFixtures "bindings" "NativeBindings.main/0" null;
+        binding-error = applicationFor patternFixtures "bindings" "NativeBindings.missing/0" null;
         case = applicationFor patternFixtures "case" "NativeCase.main/0" null;
         conditionals = applicationFor patternFixtures "conditionals" "NativeConditionals.main/0" null;
         cond-error = applicationFor patternFixtures "conditionals" "NativeConditionals.missing/0" null;

@@ -121,6 +121,10 @@ pub enum Node {
     Block {
         items: Vec<Expr>,
     },
+    Assignment {
+        pattern: Box<Pattern>,
+        value: Box<Expr>,
+    },
     Case {
         subject: Box<Expr>,
         clauses: Vec<Clause>,

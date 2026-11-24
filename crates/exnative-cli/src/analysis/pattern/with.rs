@@ -1,9 +1,18 @@
 use super::{Analyzer, ExprKind, FunctionId, MatchFailure, PatternPlan, Subject, Type, TypedExpr};
 use crate::diagnostic::Diagnostic;
-use crate::wire::{Clause, Expr, WithStep};
+use crate::wire::{Clause, Expr, Node, Pattern, WithStep};
 
-struct With<'a> {
-    success: &'a Expr,
+enum Step<'a> {
+    Match {
+        pattern: &'a Pattern,
+        guards: Option<&'a [Expr]>,
+        value: &'a Expr,
+    },
+    Effect(&'a Expr),
+}
+
+struct Sequence<'a> {
+    success: Option<&'a Expr>,
     otherwise: Option<&'a [Clause]>,
     caller: &'a FunctionId,
     outer: &'a [(u32, Type)],
@@ -19,35 +28,94 @@ impl Analyzer<'_> {
         outer: &[(u32, Type)],
     ) -> Result<(Type, ExprKind), Diagnostic> {
         self.record_capability("with", "with");
-        let context = With {
-            success,
+        let context = Sequence {
+            success: Some(success),
             otherwise,
             caller,
             outer,
         };
-        let body = self.with_steps(steps, &context, outer)?;
+        let steps: Vec<_> = steps
+            .iter()
+            .map(|step| match step {
+                WithStep::Generator {
+                    pattern,
+                    guards,
+                    value,
+                } => Step::Match {
+                    pattern,
+                    guards: Some(guards),
+                    value,
+                },
+                WithStep::Assignment { pattern, value } => Step::Match {
+                    pattern,
+                    guards: None,
+                    value,
+                },
+                WithStep::Effect { value } => Step::Effect(value),
+            })
+            .collect();
+        let body = self.match_sequence(&steps, &context, outer)?;
         Ok((body.ty, body.kind))
     }
 
-    fn with_steps(
+    pub(in crate::analysis) fn binding_block(
         &mut self,
-        steps: &[WithStep],
-        context: &With<'_>,
+        items: &[Expr],
+        caller: &FunctionId,
+        outer: &[(u32, Type)],
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        self.record_capability("pattern-assignment", "=");
+        let context = Sequence {
+            success: None,
+            otherwise: None,
+            caller,
+            outer,
+        };
+        let steps: Vec<_> = items
+            .iter()
+            .map(|item| match &item.node {
+                Node::Assignment { pattern, value } => Step::Match {
+                    pattern,
+                    guards: None,
+                    value,
+                },
+                _ => Step::Effect(item),
+            })
+            .collect();
+        let body = self.match_sequence(&steps, &context, outer)?;
+        Ok((body.ty, body.kind))
+    }
+
+    fn match_sequence(
+        &mut self,
+        steps: &[Step<'_>],
+        context: &Sequence<'_>,
         scope: &[(u32, Type)],
     ) -> Result<TypedExpr, Diagnostic> {
         let Some((step, remaining)) = steps.split_first() else {
-            return self.expression(context.success, context.caller, scope);
+            let success = context
+                .success
+                .expect("a match sequence has a final expression");
+            return self.expression(success, context.caller, scope);
         };
+        let final_step = context.success.is_none() && remaining.is_empty();
         let (pattern, guards, rhs, generator) = match step {
-            WithStep::Generator {
+            Step::Match {
                 pattern,
                 guards,
                 value,
-            } => (pattern, guards.as_slice(), value, true),
-            WithStep::Assignment { pattern, value } => (pattern, &[][..], value, false),
-            WithStep::Effect { value } => {
+            } => (
+                *pattern,
+                guards.unwrap_or_default(),
+                *value,
+                guards.is_some(),
+            ),
+            Step::Effect(value) => {
                 let effect = self.expression(value, context.caller, scope)?;
-                let next = self.with_steps(remaining, context, scope)?;
+                if final_step {
+                    return Ok(effect);
+                }
+                let next = self.match_sequence(remaining, context, scope)?;
                 return Ok(TypedExpr {
                     id: value.id.clone(),
                     span: value.span.clone(),
@@ -71,7 +139,11 @@ impl Analyzer<'_> {
             let scope = plan.scope(scope);
             let guards = self.collection_items(guards, context.caller, &scope)?;
             exhaustive = plan.checks.is_empty() && guards.is_empty();
-            let next = self.with_steps(remaining, context, &scope)?;
+            let next = if final_step {
+                subject.expression(&format!("{}.matched", rhs.id), &rhs.span)
+            } else {
+                self.match_sequence(remaining, context, &scope)?
+            };
             clauses.push(plan.clause(guards, next));
         }
         if generator && !exhaustive {

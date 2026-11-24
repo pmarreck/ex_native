@@ -43,7 +43,7 @@ impl std::fmt::Display for RuntimeError {
                 formatter,
                 "** (FunctionClauseError) no function clause matching in {function}"
             ),
-            Self::Match(value) => write!(formatter, "** (MatchError) no match of right hand side value: {value}"),
+            Self::Match(value) => write!(formatter, "** (MatchError) no match of right hand side value:\n\n    {value}\n"),
             Self::WithClause(value) => write!(formatter, "** (WithClauseError) no with clause matching: {value}"),
             Self::CondClause => formatter.write_str("** (CondClauseError) no cond clause evaluated to a truthy value"),
             Self::InvalidBoolean => formatter.write_str("** (ArgumentError) expected a boolean left operand"),

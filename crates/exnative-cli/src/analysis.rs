@@ -720,6 +720,16 @@ impl Analyzer<'_> {
                     .ok_or_else(|| unsupported("local binding"))?;
                 (ty, ExprKind::Variable(*version))
             }
+            Node::Block { items }
+                if items
+                    .iter()
+                    .any(|item| matches!(item.node, Node::Assignment { .. })) =>
+            {
+                self.binding_block(items, caller, params)?
+            }
+            Node::Assignment { .. } => {
+                self.binding_block(std::slice::from_ref(expr), caller, params)?
+            }
             Node::Block { items } => {
                 let items = items
                     .iter()

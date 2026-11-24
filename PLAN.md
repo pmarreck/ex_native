@@ -6,7 +6,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 ## M3
 
 - [ ] Extend structural matching and guard narrowing across multiple compatible shapes and complete source errors.
-- [ ] Extend M3 control flow to strict boolean operators, binding expressions, pipelines, and closures.
+- [ ] Extend M3 control flow to strict boolean operators, nested binding expressions, and closures.
 
 ## M4
 

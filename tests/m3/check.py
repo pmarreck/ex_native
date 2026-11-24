@@ -171,6 +171,24 @@ def check_conditionals(source, paths, root, env):
             assert report["dependencies"] == []
 
 
+def check_bindings(source, paths, root, env):
+    oracle = run("elixir", "-r", source, "-e", "NativeBindings.main()", root=root, env=env)
+    assert oracle.stdout == b"evaluated\npayload\nrebound\ntrue\nevaluated\npayload\n"
+    if paths:
+        assert run(paths["bindings"]["executable"], root=root, env=env).stdout == oracle.stdout
+    oracle = run("elixir", "-r", source, "-e", "NativeBindings.missing()", root=root, env=env, status=1)
+    message = b"** (MatchError) no match of right hand side value:\n\n    :bad\n\n"
+    assert oracle.stdout == b"before\n" and oracle.stderr.startswith(message)
+    if paths:
+        native = run(paths["binding-error"]["executable"], root=root, env=env, status=1)
+        assert native.stdout == oracle.stdout
+        assert native.stderr == message
+        for name in ("bindings", "binding-error"):
+            report = json.loads((Path(paths[name]["evidence"]) / "reachability.json").read_text())
+            assert "pattern-assignment" in report["capabilities"]
+            assert report["dependencies"] == []
+
+
 if __name__ == "__main__":
     fixtures = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -184,4 +202,5 @@ if __name__ == "__main__":
         check_with(fixtures / "with.ex", paths, root, env)
         check_type_guards(fixtures / "guards.ex", paths, root, env)
         check_conditionals(fixtures / "conditionals.ex", paths, root, env)
-    print("Ordered matches, with, guards, and conditionals passed")
+        check_bindings(fixtures / "bindings.ex", paths, root, env)
+    print("Ordered matches, with, guards, conditionals, and bindings passed")

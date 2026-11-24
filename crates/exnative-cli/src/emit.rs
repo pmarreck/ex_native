@@ -111,6 +111,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         "with",
         "cond",
         "boolean-short-circuit",
+        "pattern-assignment",
     ]
     .iter()
     .any(|capability| program.reachability.capabilities.contains_key(*capability));
