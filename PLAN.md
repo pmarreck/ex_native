@@ -6,7 +6,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 ## M3
 
 - [ ] Extend ordered matching across finite shapes, guard refinements, and source errors.
-- [ ] Lower control flow including `with` and verify scope, failure values, and unmatched `else`.
+- [ ] Extend M3 control flow to conditionals, binding expressions, pipelines, and closures.
 
 ## M4
 

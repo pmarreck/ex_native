@@ -104,7 +104,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .reachability
         .capabilities
         .contains_key("float-arithmetic");
-    let pattern_runtime = ["ordered-case", "function-clauses"]
+    let pattern_runtime = ["ordered-case", "function-clauses", "with"]
         .iter()
         .any(|capability| program.reachability.capabilities.contains_key(*capability));
     let output_types = puts_types(program);
@@ -1115,6 +1115,7 @@ fn match_value(subject: usize, steps: &[MatchStep], representation: Representati
             MatchStep::ListTail { prefix } => value = format!("_list_tail{prefix}"),
             MatchStep::MapValue(id) => value = format!("(*_map_value{id})"),
             MatchStep::StructModule(module) => value = format!("{module:?}"),
+            MatchStep::Variant(id) => value = format!("(*_variant{id})"),
             MatchStep::Bits {
                 offset,
                 width,

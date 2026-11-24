@@ -704,6 +704,11 @@ impl Analyzer<'_> {
                 (ty, ExprKind::Block(items))
             }
             Node::Case { subject, clauses } => self.case(subject, clauses, caller, params)?,
+            Node::With {
+                steps,
+                success,
+                otherwise,
+            } => self.with_expression(steps, success, otherwise.as_deref(), caller, params)?,
             Node::Call { module, name, args } => {
                 return self.call(expr, caller, params, module.as_deref(), name, args);
             }

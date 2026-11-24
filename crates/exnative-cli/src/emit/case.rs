@@ -84,6 +84,17 @@ pub(super) fn emit<'a>(
                         );
                         write!(rust, "; {lookup} }}").unwrap();
                     }
+                    MatchCheck::Variant { value, member, id } => {
+                        let Type::Shape(shape) = value.ty else {
+                            unreachable!("variant match requires a union");
+                        };
+                        let value = match_subject(value, line, mappings, representation);
+                        write!(
+                            rust,
+                            "let Shape{shape}::V{member}(_variant{id}) = &({value})"
+                        )
+                        .unwrap();
+                    }
                 }
             }
             rust.push_str(" { ");
@@ -128,20 +139,19 @@ pub(super) fn emit<'a>(
         }
     }
     if !exhaustive {
-        match failure {
-            MatchFailure::Case => {
-                let value = value_text("&_case_subject0", subjects[0].ty, representation);
-                write!(rust, "return Err(RuntimeError::CaseClause({value})); ").unwrap();
-            }
-            MatchFailure::Function(id) => {
-                write!(
-                    rust,
-                    "return Err(RuntimeError::FunctionClause({:?})); ",
-                    id.to_string()
-                )
-                .unwrap();
-            }
-        }
+        let error = if let MatchFailure::Function(id) = failure {
+            format!("FunctionClause({:?})", id.to_string())
+        } else {
+            let variant = match failure {
+                MatchFailure::Case => "CaseClause",
+                MatchFailure::Assignment => "Match",
+                MatchFailure::WithElse => "WithClause",
+                MatchFailure::Function(_) => unreachable!(),
+            };
+            let value = value_text("&_case_subject0", subjects[0].ty, representation);
+            format!("{variant}({value})")
+        };
+        write!(rust, "return Err(RuntimeError::{error}); ").unwrap();
     }
     rust.push_str("} }");
 }

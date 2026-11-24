@@ -125,6 +125,11 @@ pub enum Node {
         subject: Box<Expr>,
         clauses: Vec<Clause>,
     },
+    With {
+        steps: Vec<WithStep>,
+        success: Box<Expr>,
+        otherwise: Option<Vec<Clause>>,
+    },
     Call {
         module: Option<String>,
         name: String,
@@ -163,6 +168,23 @@ pub struct Clause {
     pub patterns: Vec<Pattern>,
     pub guards: Vec<Expr>,
     pub body: Expr,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum WithStep {
+    Generator {
+        pattern: Pattern,
+        guards: Vec<Expr>,
+        value: Expr,
+    },
+    Assignment {
+        pattern: Pattern,
+        value: Expr,
+    },
+    Effect {
+        value: Expr,
+    },
 }
 
 #[derive(Deserialize)]

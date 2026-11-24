@@ -5,6 +5,8 @@ use crate::shapes::Shape;
 use crate::wire::{BitSegment, Clause, Expr, Node, Pattern, PatternNode};
 use std::collections::BTreeMap;
 
+mod with;
+
 pub struct CaseClause {
     pub checks: Vec<MatchCheck>,
     pub bindings: Vec<(u32, TypedExpr)>,
@@ -26,12 +28,19 @@ pub enum MatchCheck {
         domain: Type,
         id: usize,
     },
+    Variant {
+        value: TypedExpr,
+        member: usize,
+        id: usize,
+    },
 }
 
 impl MatchCheck {
     pub fn expressions(&self) -> impl Iterator<Item = &TypedExpr> {
         let (value, key) = match self {
-            Self::Predicate(value) | Self::ListPrefix { value, .. } => (value, None),
+            Self::Predicate(value)
+            | Self::ListPrefix { value, .. }
+            | Self::Variant { value, .. } => (value, None),
             Self::MapField { value, key, .. } => (value, Some(key)),
         };
         std::iter::once(value).chain(key)
@@ -41,6 +50,8 @@ impl MatchCheck {
 pub enum MatchFailure {
     Case,
     Function(FunctionId),
+    Assignment,
+    WithElse,
 }
 
 #[derive(Clone)]
@@ -55,6 +66,7 @@ pub enum MatchStep {
     },
     MapValue(usize),
     StructModule(String),
+    Variant(usize),
     Bits {
         offset: usize,
         width: usize,
@@ -127,6 +139,9 @@ impl Analyzer<'_> {
             MatchFailure::Function(id) => {
                 self.record_capability("function-clauses", &id.to_string())
             }
+            MatchFailure::Assignment | MatchFailure::WithElse => {
+                self.record_capability("with", "with")
+            }
         }
         'clauses: for clause in clauses {
             if clause.patterns.len() != roots.len() {
@@ -142,43 +157,32 @@ impl Analyzer<'_> {
                     continue 'clauses;
                 }
             }
-            let scope: Vec<_> = outer
-                .iter()
-                .copied()
-                .chain(
-                    plan.bindings
-                        .iter()
-                        .map(|(version, (subject, _))| (*version, subject.ty)),
-                )
-                .collect();
+            let scope = plan.scope(outer);
             let guards = self.collection_items(&clause.guards, caller, &scope)?;
             let body = self.expression(&clause.body, caller, &scope)?;
             exhaustive = plan.checks.is_empty() && guards.is_empty();
-            let bindings = plan
-                .bindings
-                .into_iter()
-                .map(|(version, (subject, span))| {
-                    let id = format!("{}.binding.{version}", body.id);
-                    (version, subject.expression(&id, &span))
-                })
-                .collect();
-            lowered.push(CaseClause {
-                checks: plan.checks,
-                bindings,
-                guards,
-                body,
-            });
+            lowered.push(plan.clause(guards, body));
             if exhaustive {
                 break;
             }
         }
+        Ok(self.case_expression(subjects, lowered, exhaustive, failure))
+    }
+
+    fn case_expression(
+        &mut self,
+        subjects: Vec<TypedExpr>,
+        lowered: Vec<CaseClause>,
+        exhaustive: bool,
+        failure: MatchFailure,
+    ) -> (Type, ExprKind) {
         let ty = if lowered.is_empty() {
             Type::Atom
         } else {
             self.shapes
                 .union(lowered.iter().map(|clause| clause.body.ty))
         };
-        Ok((
+        (
             ty,
             ExprKind::Case {
                 subjects,
@@ -186,7 +190,7 @@ impl Analyzer<'_> {
                 exhaustive,
                 failure,
             },
-        ))
+        )
     }
 
     fn pattern(
@@ -225,21 +229,14 @@ impl Analyzer<'_> {
                 plan.exact(subject, literal, span);
             }
             PatternNode::Tuple { items } => {
-                let Some(Shape::Tuple(fields)) = self.shapes.get(subject.ty) else {
-                    if self.shapes.alternatives(&subject.ty).iter().any(|ty| {
-                        matches!(self.shapes.get(*ty), Some(Shape::Tuple(fields)) if fields.len() == items.len())
-                    }) {
-                        return Err(self.reject(
-                            "EXN-PATTERN",
-                            "tuple patterns currently require a single tuple shape",
-                            span,
-                        ));
-                    }
+                let Some(subject) = self.narrow_subject(subject, plan, span, |ty| {
+                    matches!(self.shapes.get(ty), Some(Shape::Tuple(fields)) if fields.len() == items.len())
+                })? else {
                     return Ok(false);
                 };
-                if fields.len() != items.len() {
-                    return Ok(false);
-                }
+                let Some(Shape::Tuple(fields)) = self.shapes.get(subject.ty) else {
+                    unreachable!("narrowed to a tuple");
+                };
                 for (index, (item, ty)) in items.iter().zip(fields.clone()).enumerate() {
                     let mut steps = subject.steps.clone();
                     steps.push(MatchStep::Field(index));
@@ -291,6 +288,47 @@ impl Analyzer<'_> {
             }
         }
         Ok(true)
+    }
+
+    fn narrow_subject(
+        &self,
+        subject: &Subject,
+        plan: &mut PatternPlan,
+        span: &Span,
+        accepts: impl Fn(Type) -> bool,
+    ) -> Result<Option<Subject>, Diagnostic> {
+        if accepts(subject.ty) {
+            return Ok(Some(subject.clone()));
+        }
+        let Some(Shape::Union(members)) = self.shapes.get(subject.ty) else {
+            return Ok(None);
+        };
+        let mut eligible = members
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(_, ty)| accepts(*ty));
+        let Some((member, ty)) = eligible.next() else {
+            return Ok(None);
+        };
+        if eligible.next().is_some() {
+            return Err(self.reject(
+                "EXN-PATTERN",
+                "this structural pattern matches multiple native shapes",
+                span,
+            ));
+        }
+        let id = plan.slot();
+        plan.checks.push(MatchCheck::Variant {
+            value: subject.expression("pattern-variant", span),
+            member,
+            id,
+        });
+        Ok(Some(Subject {
+            index: subject.index,
+            ty,
+            steps: vec![MatchStep::Variant(id)],
+        }))
     }
 
     fn pin(
@@ -594,6 +632,35 @@ impl Analyzer<'_> {
 }
 
 impl PatternPlan {
+    fn scope(&self, outer: &[(u32, Type)]) -> Vec<(u32, Type)> {
+        outer
+            .iter()
+            .copied()
+            .chain(
+                self.bindings
+                    .iter()
+                    .map(|(version, (subject, _))| (*version, subject.ty)),
+            )
+            .collect()
+    }
+
+    fn clause(self, guards: Vec<TypedExpr>, body: TypedExpr) -> CaseClause {
+        let bindings = self
+            .bindings
+            .into_iter()
+            .map(|(version, (subject, span))| {
+                let id = format!("{}.binding.{version}", body.id);
+                (version, subject.expression(&id, &span))
+            })
+            .collect();
+        CaseClause {
+            checks: self.checks,
+            bindings,
+            guards,
+            body,
+        }
+    }
+
     fn slot(&mut self) -> usize {
         let slot = self.next_slot;
         self.next_slot += 1;

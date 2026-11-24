@@ -111,6 +111,35 @@ def check_map_patterns(source, paths, root, env):
         assert report["dependencies"] == []
 
 
+def check_with(source, paths, root, env):
+    cases = [
+        ((), b"after read\nafter assignment\n7\nfalse\n"),
+        (("low",), b"after read\nafter assignment\nguard failed\nfalse\n"),
+        (("other",), b"denied\ntrue\n"),
+    ]
+    for args, expected in cases:
+        oracle = run("elixir", "-r", source, "-e", "NativeWith.main()", "--", *args, root=root, env=env)
+        assert oracle.stdout == expected, (args, oracle.stdout)
+        if paths:
+            assert run(paths["with"]["executable"], *args, root=root, env=env).stdout == oracle.stdout
+
+    for entry, name, error in [
+        ("unmatched_else", "with-else-error", b"(WithClauseError)"),
+        ("bad_assignment", "with-match-error", b"(MatchError)"),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", f"NativeWith.{entry}()", root=root, env=env, status=1)
+        assert oracle.stdout == b"before\n" and error in oracle.stderr and b":bad" in oracle.stderr
+        if paths:
+            native = run(paths[name]["executable"], root=root, env=env, status=1)
+            assert native.stdout == oracle.stdout
+            assert error in native.stderr and b":bad" in native.stderr
+    if paths:
+        for name in ("with", "with-else-error", "with-match-error"):
+            report = json.loads((Path(paths[name]["evidence"]) / "reachability.json").read_text())
+            assert "with" in report["capabilities"]
+            assert report["dependencies"] == []
+
+
 if __name__ == "__main__":
     fixtures = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -121,4 +150,5 @@ if __name__ == "__main__":
         check_function_clauses(fixtures / "functions.ex", paths, root, env)
         check_list_patterns(fixtures / "lists.ex", paths, root, env)
         check_map_patterns(fixtures / "maps.ex", paths, root, env)
-    print("Ordered cases, function clauses, and collection patterns passed")
+        check_with(fixtures / "with.ex", paths, root, env)
+    print("Ordered cases, function clauses, collection patterns, and with passed")

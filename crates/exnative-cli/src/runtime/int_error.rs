@@ -8,6 +8,8 @@ enum RuntimeError {
     InvalidChardata,
     CaseClause(String),
     FunctionClause(&'static str),
+    Match(String),
+    WithClause(String),
     IntegerInvariant,
 }
 
@@ -39,6 +41,8 @@ impl std::fmt::Display for RuntimeError {
                 formatter,
                 "** (FunctionClauseError) no function clause matching in {function}"
             ),
+            Self::Match(value) => write!(formatter, "** (MatchError) no match of right hand side value: {value}"),
+            Self::WithClause(value) => write!(formatter, "** (WithClauseError) no with clause matching: {value}"),
             Self::IntegerInvariant => {
                 formatter.write_str("error[EXN-INTERNAL]: invalid integer constant or range proof")
             }

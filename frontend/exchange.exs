@@ -147,6 +147,21 @@ defmodule ExNative.Frontend.Exchange do
     }
   end
 
+  defp node({:with, _, args}, id, file, origin) do
+    {options, steps} = List.pop_at(args, -1)
+    otherwise = case Keyword.fetch(options, :else) do
+      {:ok, clauses} -> Enum.with_index(clauses, &case_clause(&1, "#{id}.else.#{&2}", file, origin))
+      :error -> nil
+    end
+
+    %{
+      kind: "with",
+      steps: Enum.with_index(steps, &with_step(&1, "#{id}.step.#{&2}", file, origin)),
+      success: expression(Keyword.fetch!(options, :do), id <> ".do", file, origin),
+      otherwise: otherwise
+    }
+  end
+
   defp node({{:., _, [module, name]}, _, args}, id, file, origin)
        when is_atom(module) and is_atom(name) and is_list(args) do
     call(module_name(module), name, args, id, file, origin)
@@ -264,11 +279,31 @@ defmodule ExNative.Frontend.Exchange do
 
   defp case_clause({:->, meta, [[head], body]}, id, file, fallback) do
     origin = span(file, meta, fallback)
-    case head do
-      {:when, _, [pattern, guard]} -> clause([pattern], guard_alternatives(guard), body, id, file, origin)
-      pattern -> clause([pattern], [], body, id, file, origin)
-    end
+    {pattern, guards} = guarded_pattern(head)
+    clause([pattern], guards, body, id, file, origin)
   end
+
+  defp with_step({:<-, meta, [head, value]}, id, file, fallback) do
+    origin = span(file, meta, fallback)
+    {pattern, guards} = guarded_pattern(head)
+    %{
+      kind: "generator",
+      pattern: pattern(pattern, id <> ".pattern", file, origin),
+      guards: children(guards, id <> ".guard", file, origin),
+      value: expression(value, id <> ".value", file, origin)
+    }
+  end
+
+  defp with_step({:=, meta, [left, right]}, id, file, fallback) do
+    origin = span(file, meta, fallback)
+    %{kind: "assignment", pattern: pattern(left, id <> ".pattern", file, origin), value: expression(right, id <> ".value", file, origin)}
+  end
+
+  defp with_step(value, id, file, origin),
+    do: %{kind: "effect", value: expression(value, id <> ".effect", file, origin)}
+
+  defp guarded_pattern({:when, _, [pattern, guard]}), do: {pattern, guard_alternatives(guard)}
+  defp guarded_pattern(pattern), do: {pattern, []}
 
   defp guard_alternatives({:when, _, [left, right]}),
     do: guard_alternatives(left) ++ guard_alternatives(right)

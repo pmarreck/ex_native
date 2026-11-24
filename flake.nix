@@ -178,6 +178,9 @@
         maps = applicationFor patternFixtures "maps" "NativeMapPatterns.main/0" null;
         missing = applicationFor patternFixtures "case" "NativeCase.missing/0" null;
         segment = applicationFor patternFixtures "case" "NativeCase.segment/0" null;
+        "with" = applicationFor patternFixtures "with" "NativeWith.main/0" null;
+        with-else-error = applicationFor patternFixtures "with" "NativeWith.unmatched_else/0" null;
+        with-match-error = applicationFor patternFixtures "with" "NativeWith.bad_assignment/0" null;
       };
       m3Case = pkgs.runCommand "exnative-m3-case-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
