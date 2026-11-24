@@ -116,9 +116,22 @@ def tests(fixtures, paths, baseline, scratch):
     diagnostics = [json.loads(line) for line in failure.stderr.splitlines()]
     assert any(
         entry["code"] == "EXN-SOURCE" and entry["severity"] == "error"
-        and entry["span"]["line"] == 3 and "missing/0" in entry["message"]
+        and entry["span"]["line"] == 3 and entry["span"]["column"] == 21
+        and entry["span"]["end_line"] == 3 and entry["span"]["end_column"] == 28
+        and "missing/0" in entry["message"]
         for entry in diagnostics
     ), diagnostics
+    deprecation = scratch / "deprecated-sigil.ex"
+    deprecation.write_text(
+        "defmodule DeprecatedSigil do\n  def main, do: :ok\n"
+        "  def regex, do: ~R/item/\nend\n"
+    )
+    warning = compiler("check", deprecation, "DeprecatedSigil.main/0", "--diagnostics", "json", cwd=scratch)
+    assert any(
+        entry["severity"] == "warning" and "~R/.../ is deprecated" in entry["message"]
+        and entry["span"]["file"] == str(deprecation) and entry["span"]["line"] == 3
+        for entry in map(json.loads, warning.stderr.splitlines())
+    ), warning.stderr
     duplicate_default = fixtures / "duplicate-default.ex"
     reference = run("elixir", "-r", duplicate_default, "-e", ":ok", cwd=scratch, status=1)
     assert b"defines defaults multiple times" in reference.stderr, reference.stderr

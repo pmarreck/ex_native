@@ -826,21 +826,52 @@ defmodule ExNative.Frontend.Exchange do
   end
 
   defp diagnostic(diagnostic, file) do
+    file = diagnostic.file || file
+
     {line, column} =
       case diagnostic.position do
-        {line, column} -> {line, column}
-        line when is_integer(line) -> {line, 1}
-        _ -> {1, 1}
+        {line, column} when is_integer(line) and line > 0 -> {line, diagnostic_column(column)}
+        line when is_integer(line) and line > 0 -> {line, 1}
+        _ -> diagnostic_stack_position(diagnostic.stacktrace, file)
+      end
+
+    closing =
+      case diagnostic.span do
+        {end_line, end_column}
+        when is_integer(end_line) and is_integer(end_column) and end_column > 0 and
+               {end_line, end_column} >= {line, column} ->
+          [line: end_line, column: end_column]
+
+        _ -> nil
       end
 
     %{
       code: "EXN-SOURCE",
       severity: Atom.to_string(diagnostic.severity),
       message: diagnostic.message,
-      span: span(file, [line: line, column: column], nil),
+      span: span(file, [line: line, column: column, closing: closing], nil),
       path: []
     }
   end
+
+  defp diagnostic_stack_position(stacktrace, file) do
+    source = Path.expand(file)
+
+    Enum.find_value(stacktrace || [], {1, 1}, fn
+      {_, _, _, location} ->
+        line = location[:line]
+        frame_file = location[:file]
+
+        if is_integer(line) and line > 0 and frame_file != nil and Path.expand(frame_file) == source do
+          {line, diagnostic_column(location[:column])}
+        end
+
+      _ -> nil
+    end)
+  end
+
+  defp diagnostic_column(column) when is_integer(column) and column > 0, do: column
+  defp diagnostic_column(_), do: 1
 
   defp add_error(diagnostics, error, file) do
     if Enum.any?(diagnostics, &(&1.severity == "error")) do
