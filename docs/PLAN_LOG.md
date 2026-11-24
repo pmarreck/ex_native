@@ -9,3 +9,6 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [M0] Verify Elixir capture of lexical expansion, generated definitions, hygiene, and source metadata (done 2026-11-23 13:00 EST, commit 392abcf).
 - [x] [M0] Build isolated generated application packages and verify dependency exclusions against positive controls and a handwritten size baseline (done 2026-11-23 13:00 EST, commit 392abcf).
 - [x] [M0] Record M0 results and architecture decisions for frontend capture, errors, actor root lifecycle, and regex (done 2026-11-23 13:00 EST, commit 392abcf).
+- [x] [M1] Test and implement the framed frontend exchange and source diagnostics for the hello-world subset (done 2026-11-23 19:28 EST, commit 15ffec2).
+- [x] [M1] Normalize literals and direct calls to IR, lower reachable `IO.puts/1`, and build the inspected application through Nix (done 2026-11-23 19:28 EST, commit 15ffec2).
+- [x] [M1] Qualify the source-driven hello executable against Elixir, unreachable-code controls, and the M0 baseline (done 2026-11-23 19:28 EST, commit 2bb073f).
