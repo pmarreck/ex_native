@@ -948,6 +948,10 @@ fn scalar_test(
         result.push('}');
         return result;
     }
+    if operation.equality() && left == Type::Bitstring && right == Type::Bitstring {
+        let operator = if operation.negated() { "!=" } else { "==" };
+        return format!("_left {operator} _right");
+    }
     let ordering = scalar_order(operation, left, right, representation);
     format!("({ordering}).{}()", operation.ordering_test())
 }
@@ -977,6 +981,7 @@ fn scalar_order(
             "_left.as_bytes().cmp(_right.as_bytes())"
         }
         (Binary, Binary) => "_left.cmp(_right)",
+        (Binary | Bitstring, Binary | Bitstring) => "_left.bit_view().compare(_right.bit_view())",
         (Integer, Float) if representation.bigint => {
             "compare_big_float(_left, f64::from_bits(_right.0))"
         }
@@ -985,7 +990,7 @@ fn scalar_order(
             "compare_big_float(_right, f64::from_bits(_left.0)).reverse()"
         }
         (Float, Integer) => "compare_small_float(*_right, f64::from_bits(_left.0)).reverse()",
-        (BinaryList | Bitstring | Shape(_), _) | (_, BinaryList | Bitstring | Shape(_)) => {
+        (BinaryList | Shape(_), _) | (_, BinaryList | Shape(_)) => {
             unreachable!("nonscalar comparison rejected during analysis")
         }
         _ if left.comparison_rank() < right.comparison_rank() => "std::cmp::Ordering::Less",

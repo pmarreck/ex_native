@@ -64,6 +64,8 @@ A pattern alias keeps the layouts that can satisfy its structural pattern. Tests
 
 The pinned-prefix fixture adapts cases from Elixir's binary tests. An inferred-size pinned substring and a pinned `<>` pattern both match a prefix supplied at runtime, including the empty prefix and views that start one bit into their backing storage. Pinned non-byte-aligned bitstrings match their exact bit width and leave the tail intact. Tests exercise an empty tail, a differing prefix of the same length, and a prefix longer than the subject. [Elixir binary tests](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/test/elixir/kernel/binary_test.exs#L262-L294)
 
+Ordered comparisons read binary and bitstring contents from left to right. When one is a prefix of the other, the shorter value sorts first. The differential fixture checks 144 pairs against Elixir and an independent bit-by-bit reference. It covers aligned and unaligned views, partial bytes, and use in ordered guards.
+
 The [binary codec example](../examples/binary-codec.ex) encodes a version, flags, payload length, and checksum. The payload begins one bit into a byte. Tests compare a fixed byte vector, arbitrary payload bytes, corrupted and truncated frames, and the 65,535-byte payload limit. Run `exn run examples/binary-codec.ex --entry ExNativeBinaryCodec.main/0 --native -- roundtrip café` to try the round trip.
 
 ## Cleanup

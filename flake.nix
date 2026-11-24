@@ -298,6 +298,7 @@
       bitApplications = {
         binary-codec = applicationFor ./examples "binary-codec" "ExNativeBinaryCodec.main/0" bigintVendor;
         bit-slices = applicationFor bitFixtures "bit-slices" "NativeBitstringSlices.main/0" null;
+        bit-order = applicationFor bitFixtures "bit-slices" "NativeBitstringSlices.ordering/0" null;
         decoded-segments = applicationFor bitFixtures "decoded-segments" "NativeDecodedSegments.main/0" null;
         float-text = applicationWith bitFixtures "float-text" "NativeFloatText.main/0" {
           ryu = floatShort;

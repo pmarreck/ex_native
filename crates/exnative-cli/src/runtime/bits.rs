@@ -109,6 +109,29 @@ impl BitView<'_> {
         *self
     }
 
+    fn compare(&self, other: BitView<'_>) -> std::cmp::Ordering {
+        let common = self.bits.min(other.bits);
+        let mut offset = 0;
+        if self.start.is_multiple_of(8) && other.start.is_multiple_of(8) {
+            let bytes = common / 8;
+            let left = self.start / 8;
+            let right = other.start / 8;
+            let order = self.bytes[left..left + bytes].cmp(&other.bytes[right..right + bytes]);
+            if !order.is_eq() {
+                return order;
+            }
+            offset = bytes * 8;
+        }
+        for position in (offset..common).step_by(8) {
+            let width = (common - position).min(8);
+            let order = self.chunk(position, width).cmp(&other.chunk(position, width));
+            if !order.is_eq() {
+                return order;
+            }
+        }
+        self.bits.cmp(&other.bits)
+    }
+
     fn frame(&self, offset: usize, width: usize) -> Self {
         debug_assert!(offset + width <= self.bits);
         Self { start: self.start + offset, bits: width, ..*self }

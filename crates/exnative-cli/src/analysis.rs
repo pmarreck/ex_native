@@ -63,8 +63,8 @@ impl Type {
         match self {
             Self::Integer | Self::Float => Some(0),
             Self::Atom => Some(1),
-            Self::Binary => Some(2),
-            Self::BinaryList | Self::Bitstring | Self::Shape(_) => None,
+            Self::Binary | Self::Bitstring => Some(2),
+            Self::BinaryList | Self::Shape(_) => None,
         }
     }
 }

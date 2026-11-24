@@ -63,7 +63,7 @@ impl Shapes {
             Some(Shape::Tuple(fields)) => {
                 fields.len() <= 12 && fields.iter().all(|ty| self.is_fixed_key(*ty))
             }
-            _ => ty.comparison_rank().is_some() || ty == Type::Bitstring,
+            _ => ty.comparison_rank().is_some(),
         }
     }
 
@@ -97,9 +97,7 @@ impl Shapes {
             Some(Shape::Closure { .. }) => false,
             Some(Shape::RegexProgram) => false,
             Some(Shape::Function { .. }) => true,
-            None => {
-                ty.comparison_rank().is_some() || matches!(ty, Type::BinaryList | Type::Bitstring)
-            }
+            None => ty.comparison_rank().is_some() || ty == Type::BinaryList,
         }
     }
 

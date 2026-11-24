@@ -119,6 +119,17 @@ def check_bitstring_slices(source, paths, root, env):
     if paths:
         assert run(paths["bit-slices"]["executable"], root=root, env=env).stdout == oracle.stdout
 
+    terms = ["", "0", "1", "1111110", "1111111", "00000000", "10000000", "1101100101",
+             "1101100101", "1101100101000000", "1101100101000000", "1101100110"]
+    expected_order = b"".join(
+        b"less\n" if left < right else b"greater\n" if left > right else b"equal\n"
+        for left in terms for right in terms
+    ) + b"true\ntrue\n"
+    order = run("elixir", "-r", source, "-e", "NativeBitstringSlices.ordering()", root=root, env=env)
+    assert order.stdout == expected_order, order.stdout
+    if paths:
+        assert run(paths["bit-order"]["executable"], root=root, env=env).stdout == order.stdout
+
 
 def check_decoded_segments(source, paths, root, env):
     oracle = run("elixir", "-r", source, "-e", "NativeDecodedSegments.main()", root=root, env=env)
@@ -471,8 +482,8 @@ def check_graphs(paths):
         assert ("regex-compile" in report["capabilities"]) == name.startswith("regex-dynamic")
         assert ("binary-part" in report["capabilities"]) == (name.startswith("binary-part") or name == "grapheme-clip")
         assert ("bit-segments" in report["capabilities"]) == (name in {"regex-captures", "regex-dynamic", "regex-dynamic-values", "regex-dynamic-floats"} or (name not in {"invalid-text", "grapheme-big", "grapheme-clip", "calendar", "binary-search", "binary-part-errors"} and not name.startswith(("chardata", "regex")))), name
-        assert ("binary-slices" in report["capabilities"]) == (name in {"binary-codec", "slices", "slice-large", "slice-expressions", "pinned-prefixes", "bit-slices", "construction", "grapheme-slices", "regex-captures", "binary-part", "word-sigil", "trim-edges"})
-        assert ("bitstring-slices" in report["capabilities"]) == (name in {"binary-codec", "bit-slices", "pinned-prefixes"})
+        assert ("binary-slices" in report["capabilities"]) == (name in {"binary-codec", "slices", "slice-large", "slice-expressions", "pinned-prefixes", "bit-slices", "bit-order", "construction", "grapheme-slices", "regex-captures", "binary-part", "word-sigil", "trim-edges"})
+        assert ("bitstring-slices" in report["capabilities"]) == (name in {"binary-codec", "bit-slices", "bit-order", "pinned-prefixes"})
         assert ("decoded-bit-segments" in report["capabilities"]) == (name in {"decoded-segments", "float-text"})
         assert ("bit-construction" in report["capabilities"]) == (name in {"binary-codec", "regex-dynamic", "regex-dynamic-values", "regex-dynamic-floats", "pinned-prefixes", "word-sigil", "word-sigil-charlists", "trim-edges", "float-text"} or name.startswith(("construction", "encoding"))), name
         assert ("encoded-bit-segments" in report["capabilities"]) == name.startswith("encoding")

@@ -14,6 +14,21 @@ defmodule NativeBitstringSlices do
     IO.puts(slice !== <<5::4>>)
   end
 
+  def ordering do
+    <<_::1, shifted::bitstring-size(10), _::1>> = <<1::1, 217, 1::2, 1::1>>
+    <<_::3, shifted_binary::binary-size(2), _::1>> = <<7::3, 217, 64, 1::1>>
+
+    terms = [<<>>, <<0::1>>, <<1::1>>, <<126::7>>, <<127::7>>, <<0>>, <<128>>,
+             <<217, 1::2>>, shifted, <<217, 64>>, shifted_binary, <<217, 2::2>>]
+    for left <- terms, right <- terms, do: IO.puts(order(left, right))
+    IO.puts(order(-1, <<>>) === "less")
+    IO.puts(order(:above, shifted) === "less")
+  end
+
+  defp order(left, right) when left < right, do: "less"
+  defp order(left, right) when left > right, do: "greater"
+  defp order(_, _), do: "equal"
+
   defp describe(payload) do
     case payload do
       <<len::4, first::bitstring-size(len), tail::bitstring>> ->
