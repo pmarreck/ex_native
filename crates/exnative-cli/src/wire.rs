@@ -237,9 +237,21 @@ pub enum PatternNode {
 pub enum BitSegment {
     Integer {
         span: Span,
-        size: IntegerBitSize,
+        size: NumericBitSize,
         order: BitOrder,
         signed: bool,
+        pattern: Pattern,
+    },
+    Float {
+        span: Span,
+        size: NumericBitSize,
+        order: BitOrder,
+        pattern: Pattern,
+    },
+    Unicode {
+        span: Span,
+        encoding: BitEncoding,
+        order: BitOrder,
         pattern: Pattern,
     },
     LiteralBinary {
@@ -260,9 +272,17 @@ pub enum BitSegment {
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum IntegerBitSize {
+pub enum NumericBitSize {
     Fixed { width: usize },
     Variable { value: Expr, unit: usize },
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BitEncoding {
+    Utf8,
+    Utf16,
+    Utf32,
 }
 
 #[derive(Clone, Copy, Deserialize)]

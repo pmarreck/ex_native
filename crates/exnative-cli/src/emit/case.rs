@@ -1,8 +1,12 @@
 use super::{
-    Mapping, Representation, bit_position, coerce, expression, map_lookup, match_value, type_name,
+    Mapping, Representation, bit_position, bit_width, coerce, expression, little_endian,
+    map_lookup, match_value, type_name,
 };
-use crate::analysis::{BitWidth, ExprKind, FunctionId, MatchCheck, MatchFailure, Type, TypedExpr};
+use crate::analysis::{
+    BitDecoder, BitWidth, ExprKind, FunctionId, MatchCheck, MatchFailure, Type, TypedExpr,
+};
 use crate::shapes::Shape;
+use crate::wire::BitEncoding;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -90,6 +94,34 @@ pub(super) fn emit<'a>(
                                 expression(size, indices, rust, line, mappings, representation);
                                 let size = integer_size(size.ty, representation);
                                 write!(rust, ") }})().ok(); _size.and_then({size}).and_then(|size| size.checked_mul({unit})).and_then(|width| ({value}).bit_view().checked_end({start}, width)) }}").unwrap();
+                            }
+                        }
+                    }
+                    MatchCheck::BitDecode {
+                        value,
+                        start,
+                        decoder,
+                        id,
+                    } => {
+                        let value = match_subject(value, line, mappings, representation);
+                        let position = bit_position(*start);
+                        match decoder {
+                            BitDecoder::Float { end, order } => {
+                                let width = bit_width(*start, *end);
+                                let little = little_endian(*order);
+                                write!(rust, "let Some(_decoded{id}) = ({value}).bit_view().float({position}, {width}, {little})").unwrap();
+                            }
+                            BitDecoder::Unicode { encoding, order } => {
+                                let decode = match encoding {
+                                    BitEncoding::Utf8 => format!("utf8({position})"),
+                                    BitEncoding::Utf16 => {
+                                        format!("utf16({position}, {})", little_endian(*order))
+                                    }
+                                    BitEncoding::Utf32 => {
+                                        format!("utf32({position}, {})", little_endian(*order))
+                                    }
+                                };
+                                write!(rust, "let Some((_decoded{id}, _bit_end{id})) = ({value}).bit_view().{decode}").unwrap();
                             }
                         }
                     }

@@ -46,12 +46,12 @@ def check(source, paths, root, env):
         assert "ordered-case" in report["capabilities"]
 
     result = run(
-        "exn", "check", source, "--native", "--entry", "NativeCase.float_segment/0",
+        "exn", "check", source, "--native", "--entry", "NativeCase.aliased_pattern/0",
         "--diagnostics", "json", root=root, env=env, status=1,
     )
     diagnostic = json.loads(result.stderr.splitlines()[-1])
     assert diagnostic["code"] == "EXN-PATTERN", diagnostic
-    assert "bit segment modifier float" in diagnostic["message"], diagnostic
+    assert "expanded pattern" in diagnostic["message"], diagnostic
     assert diagnostic["span"]["file"] == str(source), diagnostic
 
 

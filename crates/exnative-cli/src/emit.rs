@@ -130,6 +130,14 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     if bit_runtime {
         rust.push_str(include_str!("runtime/bits.rs"));
         rust.push('\n');
+        if program
+            .reachability
+            .capabilities
+            .contains_key("decoded-bit-segments")
+        {
+            rust.push_str(include_str!("runtime/bits_decode.rs"));
+            rust.push('\n');
+        }
         if bigint {
             rust.push_str(include_str!("runtime/bits_big.rs"));
             rust.push('\n');
@@ -1244,11 +1252,7 @@ fn match_value(subject: usize, steps: &[MatchStep], representation: Representati
             } => {
                 let width = bit_width(*start, *end);
                 let start = bit_position(*start);
-                let little = match order {
-                    BitOrder::Big => "false",
-                    BitOrder::Little => "true",
-                    BitOrder::Native => r#"cfg!(target_endian = "little")"#,
-                };
+                let little = little_endian(*order);
                 let decode = if *wide { "wide_integer" } else { "integer" };
                 value =
                     format!("({value}).bit_view().{decode}({start}, {width}, {little}, {signed})");
@@ -1284,9 +1288,27 @@ fn match_value(subject: usize, steps: &[MatchStep], representation: Representati
                     _ => unreachable!("segment view has a bit sequence type"),
                 };
             }
+            MatchStep::Decoded { id, ty } => {
+                value = match ty {
+                    Type::Integer if representation.bigint => {
+                        format!("Integer::Small(_decoded{id})")
+                    }
+                    Type::Integer => format!("_decoded{id}"),
+                    Type::Float => format!("Float(_decoded{id})"),
+                    _ => unreachable!("bit decoder result has a scalar type"),
+                };
+            }
         }
     }
     value
+}
+
+fn little_endian(order: BitOrder) -> &'static str {
+    match order {
+        BitOrder::Big => "false",
+        BitOrder::Little => "true",
+        BitOrder::Native => r#"cfg!(target_endian = "little")"#,
+    }
 }
 
 fn bit_position(position: BitPosition) -> String {

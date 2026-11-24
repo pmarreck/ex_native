@@ -88,6 +88,18 @@ def check_bitstring_slices(source, paths, root, env):
         assert run(paths["bit-slices"]["executable"], root=root, env=env).stdout == oracle.stdout
 
 
+def check_decoded_segments(source, paths, root, env):
+    oracle = run("elixir", "-r", source, "-e", "NativeDecodedSegments.main()", root=root, env=env)
+    expected = (
+        b"233\n119070\n128161\n0\n" + b"bad utf8\n" * 3
+        + b"65536\nbad utf16\nbad utf16\n1114111\nbad utf32\nbad utf32\n"
+        + b"true\n" * 5 + b"bad float\n" * 4
+    )
+    assert oracle.stdout == expected, oracle.stdout
+    if paths:
+        assert run(paths["decoded-segments"]["executable"], root=root, env=env).stdout == oracle.stdout
+
+
 def check_graphs(paths):
     for name, app in paths.items():
         report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
@@ -96,6 +108,7 @@ def check_graphs(paths):
         assert ("bit-segments" in report["capabilities"]) == (name != "invalid-text")
         assert ("binary-slices" in report["capabilities"]) == (name in {"slices", "slice-large", "slice-expressions", "bit-slices"})
         assert ("bitstring-slices" in report["capabilities"]) == (name == "bit-slices")
+        assert ("decoded-bit-segments" in report["capabilities"]) == (name == "decoded-segments")
         assert ("variable-integer-segments" in report["capabilities"]) == (name == "wide-integers")
 
 
@@ -110,6 +123,7 @@ if __name__ == "__main__":
         check_slices(fixtures / "slices.ex", paths, root, env)
         check_wide_integers(fixtures / "wide-integers.ex", paths, root, env)
         check_bitstring_slices(fixtures / "bit-slices.ex", paths, root, env)
+        check_decoded_segments(fixtures / "decoded-segments.ex", paths, root, env)
     if paths:
         check_graphs(paths)
     print("Bitstring integer fields, binary slices, and byte checks passed")

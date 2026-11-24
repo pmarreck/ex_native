@@ -12,7 +12,9 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-pub use pattern::{BitPosition, BitWidth, CaseClause, MatchCheck, MatchFailure, MatchStep};
+pub use pattern::{
+    BitDecoder, BitPosition, BitWidth, CaseClause, MatchCheck, MatchFailure, MatchStep,
+};
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FunctionId {

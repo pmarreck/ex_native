@@ -25,9 +25,9 @@ defmodule NativeCase do
     end
   end
 
-  def float_segment do
-    case identity(<<0x3FF0000000000000::64>>) do
-      <<value::float>> -> IO.puts(value)
+  def aliased_pattern do
+    case identity({"A"}) do
+      pair = {value} -> IO.puts(value === elem(pair, 0))
     end
   end
 

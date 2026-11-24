@@ -3,7 +3,9 @@ use crate::compare::Comparison;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
 use crate::type_predicate::TypePredicate;
-use crate::wire::{BitOrder, BitSegment, Clause, Expr, IntegerBitSize, Node, Pattern, PatternNode};
+use crate::wire::{
+    BitEncoding, BitOrder, BitSegment, Clause, Expr, Node, NumericBitSize, Pattern, PatternNode,
+};
 use std::collections::BTreeMap;
 
 mod with;
@@ -21,6 +23,12 @@ pub enum MatchCheck {
         value: TypedExpr,
         start: BitPosition,
         width: BitWidth,
+        id: usize,
+    },
+    BitDecode {
+        value: TypedExpr,
+        start: BitPosition,
+        decoder: BitDecoder,
         id: usize,
     },
     ListPrefix {
@@ -47,6 +55,7 @@ impl MatchCheck {
         let (value, key) = match self {
             Self::Predicate(value)
             | Self::ListPrefix { value, .. }
+            | Self::BitDecode { value, .. }
             | Self::Variant { value, .. } => (value, None),
             Self::MapField { value, key, .. } => (value, Some(key)),
             Self::BitExtent { value, width, .. } => (value, width.expression()),
@@ -71,6 +80,17 @@ impl MatchCheck {
 pub enum BitPosition {
     Constant(usize),
     SegmentEnd(usize),
+}
+
+pub enum BitDecoder {
+    Float {
+        end: BitPosition,
+        order: BitOrder,
+    },
+    Unicode {
+        encoding: BitEncoding,
+        order: BitOrder,
+    },
 }
 
 pub enum BitWidth {
@@ -122,6 +142,10 @@ pub enum MatchStep {
     Slice {
         start: BitPosition,
         end: BitPosition,
+        ty: Type,
+    },
+    Decoded {
+        id: usize,
         ty: Type,
     },
 }
@@ -636,8 +660,10 @@ impl Analyzer<'_> {
             matches!(
                 segment,
                 BitSegment::Slice { .. }
+                    | BitSegment::Float { .. }
+                    | BitSegment::Unicode { .. }
                     | BitSegment::Integer {
-                        size: IntegerBitSize::Variable { .. },
+                        size: NumericBitSize::Variable { .. },
                         ..
                     }
             )
@@ -654,20 +680,15 @@ impl Analyzer<'_> {
                     signed,
                     pattern,
                 } => {
-                    let width = match size {
-                        IntegerBitSize::Fixed { width } => BitWidth::Constant(*width),
-                        IntegerBitSize::Variable { value, unit } => {
-                            let Some(width) = self.bit_width(value, *unit, plan, caller, outer)?
-                            else {
-                                return Ok(false);
-                            };
-                            self.record_capability(
-                                "variable-integer-segments",
-                                "variable-width integer match",
-                            );
-                            width
-                        }
+                    let Some(width) = self.numeric_bit_width(size, plan, caller, outer)? else {
+                        return Ok(false);
                     };
+                    if matches!(size, NumericBitSize::Variable { .. }) {
+                        self.record_capability(
+                            "variable-integer-segments",
+                            "variable-width integer match",
+                        );
+                    }
                     let wide = !matches!(width, BitWidth::Constant(bits) if bits < 64 || (bits == 64 && *signed));
                     offset = self.bit_extent(&subject, plan, span, start, width, check_each)?;
                     (
@@ -679,6 +700,63 @@ impl Analyzer<'_> {
                             order: *order,
                             signed: *signed,
                             wide,
+                        },
+                    )
+                }
+                BitSegment::Float {
+                    span,
+                    size,
+                    order,
+                    pattern,
+                } => {
+                    let Some(width) = self.numeric_bit_width(size, plan, caller, outer)? else {
+                        return Ok(false);
+                    };
+                    offset = self.bit_extent(&subject, plan, span, start, width, true)?;
+                    let id = plan.slot();
+                    plan.checks.push(MatchCheck::BitDecode {
+                        value: subject.expression("bit-pattern-subject", span),
+                        start,
+                        decoder: BitDecoder::Float {
+                            end: offset,
+                            order: *order,
+                        },
+                        id,
+                    });
+                    self.record_capability("decoded-bit-segments", "float bit field");
+                    (
+                        pattern,
+                        Type::Float,
+                        MatchStep::Decoded {
+                            id,
+                            ty: Type::Float,
+                        },
+                    )
+                }
+                BitSegment::Unicode {
+                    span,
+                    encoding,
+                    order,
+                    pattern,
+                } => {
+                    let id = plan.slot();
+                    plan.checks.push(MatchCheck::BitDecode {
+                        value: subject.expression("bit-pattern-subject", span),
+                        start,
+                        decoder: BitDecoder::Unicode {
+                            encoding: *encoding,
+                            order: *order,
+                        },
+                        id,
+                    });
+                    offset = BitPosition::SegmentEnd(id);
+                    self.record_capability("decoded-bit-segments", "Unicode bit field");
+                    (
+                        pattern,
+                        Type::Integer,
+                        MatchStep::Decoded {
+                            id,
+                            ty: Type::Integer,
                         },
                     )
                 }
@@ -837,6 +915,21 @@ impl Analyzer<'_> {
             unit,
             bindings: bindings.into_iter().collect(),
         }))
+    }
+
+    fn numeric_bit_width(
+        &mut self,
+        size: &NumericBitSize,
+        plan: &PatternPlan,
+        caller: &FunctionId,
+        outer: &[(u32, Type)],
+    ) -> Result<Option<BitWidth>, Diagnostic> {
+        match size {
+            NumericBitSize::Fixed { width } => Ok(Some(BitWidth::Constant(*width))),
+            NumericBitSize::Variable { value, unit } => {
+                self.bit_width(value, *unit, plan, caller, outer)
+            }
+        }
     }
 
     fn bit_extent(

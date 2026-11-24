@@ -14,7 +14,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## M5
 
-- [ ] Extend binary and bitstring construction and matching to dynamic lengths, binary tails, and other segment types.
+- [ ] Lower runtime bitstring construction with checked sizes, truncation, and float and UTF segments.
 - [ ] Qualify Unicode, charlists, and built-in and custom sigils.
 
 ## M6

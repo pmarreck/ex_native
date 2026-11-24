@@ -426,8 +426,17 @@ defmodule ExNative.Frontend.Exchange do
           pattern: pattern(value, id, file, origin)
         }
 
-      {:ok, %{type: :integer} = format} ->
-        integer_bit_pattern(format, value, id, file, origin)
+      {:ok, %{type: type} = format} when type in [:integer, :float] ->
+        numeric_bit_pattern(format, value, id, file, origin)
+
+      {:ok, %{type: encoding, order: order}} when encoding in [:utf8, :utf16, :utf32] ->
+        %{
+          kind: "unicode",
+          span: origin,
+          encoding: Atom.to_string(encoding),
+          order: Atom.to_string(order),
+          pattern: pattern(value, id, file, origin)
+        }
 
       {:error, description} ->
         %{kind: "unsupported", span: origin, description: description}
@@ -447,8 +456,8 @@ defmodule ExNative.Frontend.Exchange do
     expression(value, id, file, origin)
   end
 
-  defp integer_bit_pattern(format, value, id, file, origin) do
-    size = case integer_bit_width(format) do
+  defp numeric_bit_pattern(format, value, id, file, origin) do
+    size = case numeric_bit_width(format) do
       {:ok, width} -> %{kind: "fixed", width: width}
       :dynamic -> %{
         kind: "variable",
@@ -457,14 +466,14 @@ defmodule ExNative.Frontend.Exchange do
       }
     end
 
-    %{
-      kind: "integer",
+    entry = %{
+      kind: Atom.to_string(format.type),
       span: origin,
       size: size,
       order: Atom.to_string(format.order),
-      signed: format.signed,
       pattern: pattern(value, id, file, origin)
     }
+    if format.type == :integer, do: Map.put(entry, :signed, format.signed), else: entry
   end
 
   defp literal_bit_part({:"::", _, [bytes, {:binary, _, _}]}) when is_binary(bytes),
@@ -472,7 +481,7 @@ defmodule ExNative.Frontend.Exchange do
 
   defp literal_bit_part({:"::", _, [value, spec]}) when is_integer(value) do
     with {:ok, %{type: :integer, order: order} = format} <- bit_format(spec),
-         {:ok, width} when width <= 64 <- integer_bit_width(format) do
+         {:ok, width} when width <= 64 <- numeric_bit_width(format) do
       case order do
         :big -> <<value::big-size(width)>>
         :little -> <<value::little-size(width)>>
@@ -489,8 +498,8 @@ defmodule ExNative.Frontend.Exchange do
     bit_options(spec, %{type: :integer, size: nil, unit: nil, order: :big, signed: false})
   end
 
-  defp integer_bit_width(format) do
-    size = format.size || 8
+  defp numeric_bit_width(format) do
+    size = format.size || if(format.type == :float, do: 64, else: 8)
 
     if is_integer(size) and size >= 0 do
       {:ok, size * (format.unit || 1)}
@@ -503,7 +512,7 @@ defmodule ExNative.Frontend.Exchange do
     with {:ok, format} <- bit_options(left, format), do: bit_options(right, format)
   end
 
-  defp bit_options({type, _, _}, format) when type in [:integer, :binary, :bitstring],
+  defp bit_options({type, _, _}, format) when type in [:integer, :float, :binary, :bitstring, :utf8, :utf16, :utf32],
     do: {:ok, %{format | type: type}}
   defp bit_options({:size, _, [size]}, format),
     do: {:ok, %{format | size: size}}
