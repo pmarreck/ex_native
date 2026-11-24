@@ -63,6 +63,33 @@ defmodule NativeCleanup do
     IO.puts(result)
   end
 
+  def explicit_raise do
+    case List.first(System.argv(), "café") do
+      "caught" ->
+        value =
+          try do
+            raise "literal"
+          rescue
+            RuntimeError -> "recovered"
+          after
+            IO.puts("cleanup")
+          end
+
+        IO.puts(byte_size(value))
+
+      "dynamic" ->
+        raise(raise_message("evaluated"))
+
+      message ->
+        raise(RuntimeError, message: message)
+    end
+  end
+
+  defp raise_message(message) do
+    IO.puts(message)
+    message
+  end
+
   defp protected("case"), do: only_ok(List.first(System.argv(), "ok"))
   defp protected("match"), do: "ok" = List.first(System.argv(), "ok")
   defp protected("cond"), do: only_truthy(List.first(System.argv(), "ok"))

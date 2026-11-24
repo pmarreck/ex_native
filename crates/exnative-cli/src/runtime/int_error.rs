@@ -8,6 +8,7 @@ enum RuntimeError {
     InvalidChardata,
     BitConstruction(usize, &'static str, String),
     UnicodeConversion(String),
+    Raised(Vec<u8>),
     CaseClause(String),
     FunctionClause(&'static str),
     Match(String),
@@ -36,6 +37,7 @@ impl RuntimeError {
             | Self::BitConstruction(..)
             | Self::InvalidBoolean => "ArgumentError",
             Self::UnicodeConversion(_) => "UnicodeConversionError",
+            Self::Raised(_) => "RuntimeError",
             Self::CaseClause(_) => "CaseClauseError",
             Self::FunctionClause(_) => "FunctionClauseError",
             Self::Match(_) => "MatchError",
@@ -69,6 +71,10 @@ impl std::fmt::Display for RuntimeError {
                 "** (ArgumentError) construction of binary failed: segment {segment} of type '{kind}': {detail}"
             ),
             Self::UnicodeConversion(message) => write!(formatter, "** (UnicodeConversionError) {message}"),
+            Self::Raised(bytes) => match std::str::from_utf8(bytes) {
+                Ok(message) => write!(formatter, "** (RuntimeError) {message}"),
+                Err(_) => write!(formatter, "** (RuntimeError) {}", inspect_binary(bytes)),
+            },
             Self::CaseClause(value) => write!(formatter, "** (CaseClauseError) no case clause matching:\n\n    {value}\n"),
             Self::FunctionClause(function) => write!(
                 formatter,

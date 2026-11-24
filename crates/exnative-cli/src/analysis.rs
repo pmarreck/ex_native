@@ -360,10 +360,14 @@ impl TypedExpr {
             | ExprKind::ChardataToBinary { value, .. }
             | ExprKind::BooleanNot(value)
             | ExprKind::BadBoolean { value, .. }
+            | ExprKind::Raise(value)
             | ExprKind::ForUpdate { value, .. }
             | ExprKind::Project { value, .. } => (from_ref(value.as_ref()), &[], None),
             ExprKind::ForCollect { body, seed, .. } => {
                 (from_ref(body.as_ref()), &[], seed.as_deref())
+            }
+            ExprKind::TryRescue { body, success, .. } => {
+                (from_ref(body.as_ref()), &[], success.as_deref())
             }
             ExprKind::ForLoop {
                 source,
@@ -389,11 +393,6 @@ impl TypedExpr {
             | ExprKind::TryAfter {
                 body: left,
                 cleanup: right,
-            }
-            | ExprKind::TryRescue {
-                body: left,
-                success: right,
-                ..
             }
             | ExprKind::ForFilter {
                 condition: left,
@@ -485,10 +484,17 @@ impl TypedExpr {
 
     pub fn diverges(&self) -> bool {
         match &self.kind {
-            ExprKind::BadBoolean { .. } | ExprKind::TailCall { .. } => true,
+            ExprKind::BadBoolean { .. } | ExprKind::TailCall { .. } | ExprKind::Raise(_) => true,
             ExprKind::Block(items) => items.last().is_some_and(Self::diverges),
             ExprKind::Case { clauses, .. } => clauses.iter().all(|clause| clause.body.diverges()),
             ExprKind::Cond(clauses) => clauses.iter().all(|(_, body)| body.diverges()),
+            ExprKind::TryAfter { body, cleanup } => body.diverges() || cleanup.diverges(),
+            ExprKind::TryRescue {
+                success, rescues, ..
+            } => {
+                success.as_deref().is_none_or(Self::diverges)
+                    && rescues.iter().all(|rescue| rescue.body.diverges())
+            }
             _ => false,
         }
     }
@@ -513,10 +519,11 @@ pub enum ExprKind {
     },
     TryRescue {
         body: Box<TypedExpr>,
-        success: Box<TypedExpr>,
+        success: Option<Box<TypedExpr>>,
         rescues: Vec<RescueHandler>,
     },
     TryValue,
+    Raise(Box<TypedExpr>),
     Binary(Vec<u8>),
     Bitstring {
         bytes: Vec<u8>,
@@ -1114,6 +1121,18 @@ impl Analyzer<'_> {
                 caller,
                 params,
             )?,
+            Node::Raise { message } => {
+                let message = self.expression(message, caller, params)?;
+                if message.ty != Type::Binary {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "native raise requires a binary RuntimeError message",
+                        &message.span,
+                    ));
+                }
+                self.record_capability("raise", "raise RuntimeError");
+                (Type::Atom, ExprKind::Raise(Box::new(message)))
+            }
             Node::For { steps, result } => self.comprehension(steps, result, caller, params)?,
             Node::Call { module, name, args } => {
                 return self.call(expr, caller, params, module.as_deref(), name, args);
@@ -1362,13 +1381,17 @@ impl Analyzer<'_> {
         let body = if rescues.is_empty() {
             self.try_success(body, success, caller, params)?
         } else {
-            let value = TypedExpr {
-                id: format!("{}.returned", body.id),
-                span: body.span.clone(),
-                ty: body.ty,
-                kind: ExprKind::TryValue,
+            let success = if body.diverges() {
+                None
+            } else {
+                let value = TypedExpr {
+                    id: format!("{}.returned", body.id),
+                    span: body.span.clone(),
+                    ty: body.ty,
+                    kind: ExprKind::TryValue,
+                };
+                Some(Box::new(self.try_success(value, success, caller, params)?))
             };
-            let success = self.try_success(value, success, caller, params)?;
             let mut handlers = Vec::new();
             for rescue in rescues {
                 handlers.push(RescueHandler {
@@ -1376,9 +1399,18 @@ impl Analyzer<'_> {
                     body: self.expression(&rescue.body, caller, params)?,
                 });
             }
-            let ty = self.shapes.union(
-                std::iter::once(success.ty).chain(handlers.iter().map(|handler| handler.body.ty)),
-            );
+            let values: Vec<_> = success
+                .iter()
+                .map(Box::as_ref)
+                .chain(handlers.iter().map(|handler| &handler.body))
+                .filter(|body| !body.diverges())
+                .map(|body| body.ty)
+                .collect();
+            let ty = if values.is_empty() {
+                Type::Atom
+            } else {
+                self.shapes.union(values)
+            };
             self.record_capability("try-rescue", "try with rescue");
             TypedExpr {
                 id: format!("{}.rescued", body.id),
@@ -1386,7 +1418,7 @@ impl Analyzer<'_> {
                 ty,
                 kind: ExprKind::TryRescue {
                     body: Box::new(body),
-                    success: Box::new(success),
+                    success,
                     rescues: handlers,
                 },
             }
@@ -1412,7 +1444,7 @@ impl Analyzer<'_> {
         caller: &FunctionId,
         params: &[(u32, Type)],
     ) -> Result<TypedExpr, Diagnostic> {
-        let Some(clauses) = clauses else {
+        let Some(clauses) = clauses.filter(|_| !value.diverges()) else {
             return Ok(value);
         };
         let id = format!("{}.else", value.id);

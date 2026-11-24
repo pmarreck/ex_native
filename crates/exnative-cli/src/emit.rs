@@ -144,6 +144,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         "try-after",
         "try-else",
         "try-rescue",
+        "raise",
     ]
     .iter()
     .any(|capability| program.reachability.capabilities.contains_key(*capability));
@@ -901,6 +902,20 @@ fn expression<'a>(
     match &expr.kind {
         ExprKind::FunctionRef => rust.push_str("()"),
         ExprKind::TryValue => rust.push_str("_try_value"),
+        ExprKind::Raise(message) => {
+            rust.push_str("{ let _message = ");
+            expression(message, indices, rust, line, mappings, representation);
+            let bytes = if representation.owned_binary {
+                "_message.as_bytes()"
+            } else {
+                "_message"
+            };
+            write!(
+                rust,
+                "; return Err(RuntimeError::Raised({bytes}.to_vec())); }}"
+            )
+            .unwrap();
+        }
         ExprKind::Binary(bytes) if representation.owned_binary => {
             write!(rust, "Binary::Literal(&{bytes:?})").unwrap()
         }
@@ -1459,16 +1474,20 @@ fn expression<'a>(
         } => {
             rust.push_str("{ match ");
             emit_protected(body, indices, rust, line, mappings, representation);
-            rust.push_str(" { Ok(_try_value) => ");
-            emit_rescue_result(
-                success,
-                expr.ty,
-                indices,
-                rust,
-                line,
-                mappings,
-                representation,
-            );
+            if let Some(success) = success {
+                rust.push_str(" { Ok(_try_value) => ");
+                emit_rescue_result(
+                    success,
+                    expr.ty,
+                    indices,
+                    rust,
+                    line,
+                    mappings,
+                    representation,
+                );
+            } else {
+                rust.push_str(" { Ok(_) => unreachable!(\"nonreturning try body\")");
+            }
             rust.push_str(", Err(_try_error) => match _try_error.class() { ");
             for rescue in rescues {
                 rust.push_str("Some(");
@@ -1599,6 +1618,10 @@ fn emit_rescue_result<'a>(
     mappings: &mut Vec<Mapping<'a>>,
     representation: Representation<'_>,
 ) {
+    if body.diverges() {
+        expression(body, indices, rust, line, mappings, representation);
+        return;
+    }
     write!(
         rust,
         "{{ let _handled: {} = ",

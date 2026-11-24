@@ -258,6 +258,20 @@ defmodule ExNative.Frontend.Exchange do
       args: children(args, id, file, origin)}
   end
 
+  defp node({{:., _, [:erlang, :error]}, _, [{{:., _, [module, name]}, _, [message]} | rest]},
+         id, file, origin)
+       when {module, name} in [{RuntimeError, :exception}, {Kernel.Utils, :raise}]
+       and length(rest) in [0, 2] do
+    message =
+      case {module, message} do
+        {RuntimeError, [message: text]} -> text
+        {RuntimeError, []} -> "runtime error"
+        _ -> message
+      end
+
+    %{kind: "raise", message: expression(message, id <> ".message", file, origin)}
+  end
+
   defp node({{:., _, [module, name]}, _, args}, id, file, origin)
        when is_atom(module) and is_atom(name) and is_list(args) do
     call(module_name(module), name, args, id, file, origin)

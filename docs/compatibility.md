@@ -48,7 +48,7 @@ The differential tests compare the Elixir exception message for an unmatched `wi
 
 ## Cleanup
 
-Native `try/after` runs cleanup after a successful body and after a runtime error. A try `else` clause matches only a successful body result and sees the enclosing scope. Ordered `rescue` clauses can match an exception class, a list of classes, or any supported source exception. They handle errors from the protected body. The tests cover output order, an unmatched `else` that raises `TryClauseError` outside the rescue clauses, and a cleanup error that takes precedence over the body outcome. Exception bindings, explicit raises, and catch clauses remain open.
+Native `try/after` runs cleanup after a successful body and after a runtime error. A try `else` clause matches only a successful body result and sees the enclosing scope. Ordered `rescue` clauses can match an exception class, a list of classes, or any supported source exception. They handle errors from the protected body. The tests cover output order, an unmatched `else` that raises `TryClauseError` outside the rescue clauses, and a cleanup error that takes precedence over the body outcome. Explicit `RuntimeError` raises preserve literal and dynamic UTF-8 messages and can be rescued. Native diagnostics display invalid UTF-8 messages as byte segments. Exception bindings, other explicit exception classes, and catch clauses remain open.
 
 ## Nested assignments
 

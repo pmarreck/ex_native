@@ -128,6 +128,11 @@ defmodule ExNative.Frontend.Bindings do
     {prefix, %{expr | node: %{node | receiver: receiver}}, next}
   end
 
+  defp prepare(%{node: %{kind: "raise", message: message} = node} = expr, next) do
+    {prefix, message, next} = operand(message, next)
+    {prefix, %{expr | node: %{node | message: message}}, next}
+  end
+
   defp prepare(expr, next), do: {[], expr, next}
 
   defp clauses(clauses, next) do

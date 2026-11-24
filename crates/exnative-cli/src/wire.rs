@@ -155,6 +155,9 @@ pub enum Node {
         cleanup: Option<Box<Expr>>,
         rescues: Vec<RescueClause>,
     },
+    Raise {
+        message: Box<Expr>,
+    },
     For {
         steps: Vec<ForStep>,
         result: Box<ForResult>,
