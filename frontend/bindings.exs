@@ -125,6 +125,11 @@ defmodule ExNative.Frontend.Bindings do
     {prefix, %{expr | node: %{node | entries: Enum.chunk_every(items, 2)}}, next}
   end
 
+  defp prepare(%{node: %{kind: "map_update", map: map, key: key, value: value} = node} = expr, next) do
+    {prefix, [map, key, value], next} = operands([map, key, value], next)
+    {prefix, %{expr | node: %{node | map: map, key: key, value: value}}, next}
+  end
+
   defp prepare(%{node: %{kind: "struct", fields: fields} = node} = expr, next) do
     {names, values} = Enum.map(fields, &List.to_tuple/1) |> Enum.unzip()
     {prefix, values, next} = operands(values, next)

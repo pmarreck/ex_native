@@ -27,11 +27,32 @@ def check_maps(source, paths, scratch, env):
             + b"true\n" + bit_key + b"missing\nguard_matched\nguard_missed\n"
             + b"map evaluated\nelixir key\ntrue\nerlang key\nmap evaluated\ntrue\n"
             + b"true\nbits\nreplaced\ntruncated\n"
+            + b"map evaluated\nupdate key\nupdate value\ntrue\nfalse\ntrue\ntrue\naccess default\ntrue\n2\nvisited\ntrue\n"
         )
         oracle = run("elixir", "-r", source, "-e", "TypedMaps.main()", "--", key, cwd=scratch, env=env)
         assert oracle == expected, (key, oracle)
         if paths:
             assert run(paths["executable"], key, cwd=scratch, env=env) == oracle, key
+
+
+def check_map_updates(source, values, scratch, env):
+    prefix = b"map evaluated\nupdate key\nupdate value\n"
+    for fixture, entry, args, missing in [
+        ("map-update", "missing", ("present",), None),
+        ("map-update", "missing", (), b"1.0"),
+        ("empty-map-update", "empty_update", (), b"{:vis, 1, 2}"),
+    ]:
+        commands = [["elixir", "-r", source, "-e", f"TypedMaps.{entry}()", "--", *args]]
+        if fixture in values:
+            commands.append([values[fixture]["executable"], *args])
+        for command in commands:
+            result = subprocess.run(command, cwd=scratch, env=env, capture_output=True, timeout=30)
+            if missing is None:
+                assert result.returncode == 0 and result.stdout == prefix + b"changed\n", result
+            else:
+                assert result.returncode == 1 and result.stdout == prefix, result
+                banners = [line for line in result.stderr.splitlines() if line.startswith(b"** ")]
+                assert banners == [b"** (KeyError) key " + missing + b" not found"], result
 
 
 def check_collections(source, paths, scratch, env):
@@ -136,6 +157,7 @@ if __name__ == "__main__":
             "LANG": "C.UTF-8",
         }
         check_maps(fixtures / "maps.ex", values.get("maps"), scratch, env)
+        check_map_updates(fixtures / "maps.ex", values, scratch, env)
         check_collections(fixtures / "collections.ex", values.get("collections"), scratch, env)
         check_contracts(fixtures / "contracts.ex", values.get("contracts"), scratch, env)
         check_equality(fixtures / "equality.ex", values.get("equality"), scratch, env)

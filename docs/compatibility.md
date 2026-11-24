@@ -73,6 +73,8 @@ Partial-byte bitstrings can be keys, including fields of fixed-layout tuple keys
 
 `Map.fetch/2` and `:maps.find/2` preserve the distinction between `{:ok, nil}` and `:error`. The tests match the successful result in `with` and verify the argument evaluation order for each API.
 
+Single-key updates with `%{map | key => value}` evaluate the map, key, and value in source order, preserve the original map, and raise `KeyError` when the exact key is missing. Typed maps also support bracket lookup and `Access.get/2,3`. Differential tests cover the maze's tuple keys, eager evaluation of a lookup default, and a missing float key with an integer of the same value present.
+
 A pattern alias keeps the layouts that can satisfy its structural pattern. Tests select between two struct types by their module tags and by required field names, then read a field from the alias in each clause.
 
 The pinned-prefix fixture adapts cases from Elixir's binary tests. An inferred-size pinned substring and a pinned `<>` pattern both match a prefix supplied at runtime, including the empty prefix and views that start one bit into their backing storage. Pinned non-byte-aligned bitstrings match their exact bit width and leave the tail intact. Tests exercise an empty tail, a differing prefix of the same length, and a prefix longer than the subject. [Elixir binary tests](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/test/elixir/kernel/binary_test.exs#L262-L294)

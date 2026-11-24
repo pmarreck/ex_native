@@ -179,6 +179,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         "cond",
         "boolean-short-circuit",
         "pattern-assignment",
+        "map-update",
         "for-list",
         "for-into",
         "bit-construction",
@@ -1698,6 +1699,7 @@ fn expression<'a>(
             key,
             value,
             map_first,
+            require_present,
         } => {
             let operands = if *map_first {
                 [("_map", map), ("_key", key), ("_value", value)]
@@ -1720,6 +1722,29 @@ fn expression<'a>(
                 map_fields(expr.ty, shapes).expect("map insertion has entries");
             let inserted_key = coerce("_key", key.ty, key_type, shapes);
             let inserted_value = coerce("_value", value.ty, value_type, shapes);
+            if *require_present {
+                let inspected = case::value_text("&_key", key.ty, representation);
+                if map.ty == expr.ty && key.ty == key_type {
+                    write!(
+                        rust,
+                        "let mut _map = _map; let _entry = std::rc::Rc::make_mut(&mut _map).get_mut(&_key).ok_or_else(|| RuntimeError::Key({inspected}))?; *_entry = {inserted_value}; _map }}"
+                    )
+                    .unwrap();
+                    return;
+                }
+                let absent = match map_fields(map.ty, shapes) {
+                    Some((domain, _)) if shapes.overlaps(domain, key.ty) => {
+                        let found = map_lookup("_map", "&_key", key.ty, domain, representation);
+                        format!("({found}).is_none()")
+                    }
+                    _ => "true".into(),
+                };
+                write!(
+                    rust,
+                    "if {absent} {{ Err(RuntimeError::Key({inspected}))?; }} "
+                )
+                .unwrap();
+            }
             if map.ty == expr.ty {
                 write!(rust, "let mut _map = _map; std::rc::Rc::make_mut(&mut _map).insert({inserted_key}, {inserted_value}); _map }}").unwrap();
             } else {

@@ -23,6 +23,7 @@ enum RuntimeError {
     DuplicateRegexNames,
     CaseClause(String),
     FunctionClause(&'static str),
+    Key(String),
     Match(String),
     WithClause(String),
     TryClause(String),
@@ -63,6 +64,7 @@ impl RuntimeError {
             Self::RegexCompile(..) | Self::RegexPattern(..) => "Regex.CompileError",
             Self::CaseClause(_) => "CaseClauseError",
             Self::FunctionClause(_) => "FunctionClauseError",
+            Self::Key(_) => "KeyError",
             Self::Match(_) => "MatchError",
             Self::WithClause(_) => "WithClauseError",
             Self::TryClause(_) => "TryClauseError",
@@ -139,6 +141,7 @@ impl std::fmt::Display for RuntimeError {
                 formatter,
                 "** (FunctionClauseError) no function clause matching in {function}"
             ),
+            Self::Key(key) => write!(formatter, "** (KeyError) key {key} not found"),
             Self::Match(value) => write!(formatter, "** (MatchError) no match of right hand side value:\n\n    {value}\n"),
             Self::WithClause(value) => write!(formatter, "** (WithClauseError) no with clause matching:\n\n    {value}\n"),
             Self::TryClause(value) => write!(formatter, "** (TryClauseError) no try clause matching:\n\n    {value}\n"),

@@ -219,6 +219,8 @@
         contracts = applicationFor valueFixtures "contracts" "ContractValues.main/0" null;
         equality = applicationFor valueFixtures "equality" "StructuralEquality.main/0" null;
         maps = applicationFor valueFixtures "maps" "TypedMaps.main/0" null;
+        map-update = applicationFor valueFixtures "maps" "TypedMaps.missing/0" null;
+        empty-map-update = applicationFor valueFixtures "maps" "TypedMaps.empty_update/0" null;
         structs = applicationFor valueFixtures "structs" "NativeStructs.main/0" null;
       };
       m2Values = pkgs.runCommand "exnative-m2-values-check" {

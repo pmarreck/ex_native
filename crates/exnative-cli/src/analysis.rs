@@ -104,6 +104,7 @@ pub enum Adapter {
     ShortBoolean(BooleanOp),
     MapGet,
     MapGetDefault,
+    AccessGet { default: bool },
     MapFetch { key_first: bool },
     MapPut { map_first: bool },
     MapHasKey(MapKeyCall),
@@ -243,6 +244,8 @@ impl Adapter {
             }
             ("Map", "get", 2) => Some(Self::MapGet),
             ("Map", "get", 3) => Some(Self::MapGetDefault),
+            ("Access", "get", 2) => Some(Self::AccessGet { default: false }),
+            ("Access", "get", 3) => Some(Self::AccessGet { default: true }),
             ("Map", "fetch", 2) => Some(Self::MapFetch { key_first: false }),
             ("maps", "find", 2) => Some(Self::MapFetch { key_first: true }),
             ("Map", "put", 3) => Some(Self::MapPut { map_first: true }),
@@ -359,6 +362,8 @@ impl Adapter {
             Self::ShortBoolean(BooleanOp::Or) => "erlang.orelse/2",
             Self::MapGet => "Map.get/2",
             Self::MapGetDefault => "Map.get/3",
+            Self::AccessGet { default: false } => "Access.get/2",
+            Self::AccessGet { default: true } => "Access.get/3",
             Self::MapFetch { key_first: false } => "Map.fetch/2",
             Self::MapFetch { key_first: true } => "maps.find/2",
             Self::MapPut { map_first: true } => "Map.put/3",
@@ -409,6 +414,7 @@ impl Adapter {
             Self::Transfer(TransferKind::Exit) => "exit",
             Self::MapGet
             | Self::MapGetDefault
+            | Self::AccessGet { .. }
             | Self::MapFetch { .. }
             | Self::MapPut { .. }
             | Self::MapHasKey(_)
@@ -699,6 +705,7 @@ impl TypedExpr {
                 key,
                 value,
                 map_first,
+                ..
             } => {
                 let (first, second, third) = if *map_first {
                     (map, key, value)
@@ -1039,6 +1046,7 @@ pub enum ExprKind {
         key: Box<TypedExpr>,
         value: Box<TypedExpr>,
         map_first: bool,
+        require_present: bool,
     },
     MapHasKey {
         map: Box<TypedExpr>,
@@ -1780,6 +1788,15 @@ impl Analyzer<'_> {
                 };
                 self.record_capability("typed-map", "map literal");
                 (self.shapes.map(fields), ExprKind::Map(typed))
+            }
+            Node::MapUpdate { map, key, value } => {
+                let map = self.expression(map, caller, params)?;
+                let key = self.expression(key, caller, params)?;
+                let value = self.expression(value, caller, params)?;
+                let update = self.map_insert(map, key, value, true, true)?;
+                self.record_capability("typed-map", "map update");
+                self.record_capability("map-update", "map update");
+                update
             }
             Node::Struct {
                 module,
@@ -2856,7 +2873,7 @@ impl Analyzer<'_> {
                     ExprKind::ShortBoolean(operation, Box::new(left), Box::new(right)),
                 )
             }
-            Adapter::MapGet | Adapter::MapGetDefault => {
+            Adapter::MapGet | Adapter::MapGetDefault | Adapter::AccessGet { .. } => {
                 let map = args.next().expect("resolved map arity");
                 let key = args.next().expect("resolved map arity");
                 let entries = self.require_map(&map)?;
@@ -2931,24 +2948,7 @@ impl Analyzer<'_> {
                 } else {
                     (third, first, second)
                 };
-                let entries = self.require_map(&map)?;
-                self.require_map_key(key.ty, "map insertion keys", &key.span)?;
-                let (key_type, value_type) = match entries {
-                    Some((old_key, old_value)) => (
-                        self.shapes.union([key.ty, old_key]),
-                        self.shapes.union([value.ty, old_value]),
-                    ),
-                    None => (key.ty, value.ty),
-                };
-                (
-                    self.shapes.map(Some((key_type, value_type))),
-                    ExprKind::MapPut {
-                        map: Box::new(map),
-                        key: Box::new(key),
-                        value: Box::new(value),
-                        map_first,
-                    },
-                )
+                self.map_insert(map, key, value, map_first, false)?
             }
             Adapter::MapSize => {
                 let map = args.next().expect("resolved map_size arity");
@@ -3354,6 +3354,35 @@ impl Analyzer<'_> {
                 result,
             },
         )
+    }
+
+    fn map_insert(
+        &mut self,
+        map: TypedExpr,
+        key: TypedExpr,
+        value: TypedExpr,
+        map_first: bool,
+        require_present: bool,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let entries = self.require_map(&map)?;
+        self.require_map_key(key.ty, "map insertion keys", &key.span)?;
+        let fields = match entries {
+            Some((old_key, old_value)) => (
+                self.shapes.union([key.ty, old_key]),
+                self.shapes.union([value.ty, old_value]),
+            ),
+            None => (key.ty, value.ty),
+        };
+        Ok((
+            self.shapes.map(Some(fields)),
+            ExprKind::MapPut {
+                map: Box::new(map),
+                key: Box::new(key),
+                value: Box::new(value),
+                map_first,
+                require_present,
+            },
+        ))
     }
 
     fn require_map(&self, value: &TypedExpr) -> Result<Option<(Type, Type)>, Diagnostic> {

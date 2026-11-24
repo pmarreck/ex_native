@@ -379,6 +379,13 @@ defmodule ExNative.Frontend.Exchange do
     end
   end
 
+  defp node({:%{}, _, [{:|, _, [map, [{key, value}]]}]}, id, file, origin) do
+    %{kind: "map_update",
+      map: expression(map, "#{id}.map", file, origin),
+      key: expression(key, "#{id}.key", file, origin),
+      value: expression(value, "#{id}.value", file, origin)}
+  end
+
   defp node({:%{}, _, items}, id, file, origin), do: map_node(items, id, file, origin)
 
   defp node({name, _, args}, id, file, origin) when is_atom(name) and is_list(args) do

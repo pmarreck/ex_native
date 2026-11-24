@@ -15,3 +15,4 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 ## M6
 
 - [ ] Resolve custom `Enumerable` and `Collectable` implementations through reachable functions and cleanup, and qualify remaining collector and accumulator types.
+- [ ] Compile the original map-based maze and verify seeded output, topology, startup, and traversal time.

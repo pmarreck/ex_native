@@ -209,6 +209,11 @@ pub enum Node {
     Map {
         entries: Vec<(Expr, Expr)>,
     },
+    MapUpdate {
+        map: Box<Expr>,
+        key: Box<Expr>,
+        value: Box<Expr>,
+    },
     Struct {
         module: String,
         fields: Vec<(String, Expr)>,

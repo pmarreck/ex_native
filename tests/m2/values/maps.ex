@@ -9,6 +9,36 @@ defmodule TypedMaps do
     fetch_values()
     insert_values(List.first(System.argv(), "fresh key"))
     bitstring_keys(List.first(System.argv(), "fresh key"))
+    visit_cell(List.first(System.argv(), "fresh key"))
+  end
+
+  defp visit_cell(column) do
+    key = {:vis, column, 2}
+    original = %{key => true, {:vis, column, 1} => true}
+    visited = %{observed_map(original) | traced("update key", key) => traced("update value", false)}
+
+    IO.puts(original[key])
+    IO.puts(visited[key])
+    IO.puts(visited[{:vis, column, 1}])
+    IO.puts(visited[{:vis, column, 0}] === nil)
+    IO.puts(Access.get(visited, {:vis, column, 1}, traced("access default", :fallback)))
+    IO.puts(map_size(visited))
+
+    changed = %{visited | key => "visited"}
+    IO.puts(changed[key])
+    IO.puts(changed[{:vis, column, 1}])
+  end
+
+  def missing do
+    key = if System.argv() === [], do: 1.0, else: 1
+    table = observed_map(%{1 => :original})
+    updated = %{table | traced("update key", key) => traced("update value", :changed)}
+    IO.puts(updated[1])
+  end
+
+  def empty_update do
+    table = observed_map(%{})
+    %{table | traced("update key", {:vis, 1, 2}) => traced("update value", false)}
   end
 
   defp fetch_values do
