@@ -5,6 +5,8 @@ mod diagnostic;
 mod emit;
 #[path = "runtime/int_checked.rs"]
 mod int_checked;
+#[path = "runtime/int_digits.rs"]
+mod int_digits;
 #[cfg(test)]
 #[path = "runtime/list.rs"]
 mod list;

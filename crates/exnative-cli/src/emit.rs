@@ -1,7 +1,7 @@
 mod equality;
 
 use crate::analysis::{
-    Adapter, ExprKind, FunctionId, Program, Projection, Type, TypedExpr, puts_types,
+    Adapter, ExprKind, FunctionId, Program, Projection, RadixOp, Type, TypedExpr, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -75,8 +75,16 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .adapters
         .contains_key(Adapter::Join.name());
     let bigint = program.uses_bigint();
+    let parsing = program
+        .reachability
+        .capabilities
+        .contains_key("integer-parsing");
+    let formatting = program
+        .reachability
+        .capabilities
+        .contains_key("integer-formatting");
     let representation = Representation {
-        owned_binary: argv || join,
+        owned_binary: argv || join || formatting,
         bigint,
         integer_runtime: bigint
             || program
@@ -90,7 +98,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .reachability
         .capabilities
         .contains_key("float-arithmetic");
-    let runtime_errors = representation.integer_runtime || float_runtime;
+    let runtime_errors = representation.integer_runtime || float_runtime || parsing || formatting;
     if representation.owned_binary {
         rust.push_str(include_str!("runtime/binary.rs"));
         rust.push('\n');
@@ -158,6 +166,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         if bigint {
             rust.push_str(include_str!("runtime/float_big.rs"));
         }
+    }
+    if parsing || formatting {
+        emit_radix(&mut rust, representation, parsing, formatting);
     }
     if equality.mixed_numeric || has_mixed_numeric_comparison(program) {
         rust.push_str(include_str!("runtime/compare_float.rs"));
@@ -565,6 +576,85 @@ fn float_operand(variable: &str, ty: Type, bigint: bool) -> String {
     }
 }
 
+fn emit_radix(rust: &mut String, representation: Representation<'_>, parse: bool, format: bool) {
+    let integer = type_name(Type::Integer, representation);
+    let unpack_radix = if representation.bigint {
+        "match value { Integer::Small(value) => Some(value), Integer::Big(_) => None }"
+    } else {
+        "Some(value)"
+    };
+    rust.push_str("\nmod int_digits {\n");
+    rust.push_str(include_str!("runtime/int_digits.rs"));
+    write!(
+        rust,
+        r#"
+}}
+fn required_radix(value: {integer}) -> Result<u32, RuntimeError> {{
+    let small = {unpack_radix};
+    small.and_then(int_digits::integer_radix).ok_or(RuntimeError::InvalidRadix)
+}}
+
+"#
+    )
+    .unwrap();
+    if parse {
+        let (small, overflow) = if representation.bigint {
+            (
+                "Integer::Small(value)",
+                r#"{
+            let text = std::str::from_utf8(text).expect("validated integer text");
+            IBig::from_str_radix(text.strip_prefix('+').unwrap_or(text), radix)
+                .map(Integer::normalize)
+                .map_err(|_| RuntimeError::IntegerInvariant)
+        }"#,
+            )
+        } else {
+            ("value", "Err(RuntimeError::IntegerInvariant)")
+        };
+        write!(
+            rust,
+            r#"
+fn parse_integer(text: &[u8], base: {integer}) -> Result<{integer}, RuntimeError> {{
+    let radix = required_radix(base)?;
+    match int_digits::parse_small(text, radix) {{
+        Ok(value) => Ok({small}),
+        Err(int_digits::ParseSmallError::InvalidText) => Err(RuntimeError::InvalidIntegerText),
+        Err(int_digits::ParseSmallError::Overflow) => {overflow},
+    }}
+}}
+
+"#
+        )
+        .unwrap();
+    }
+    if format {
+        rust.push_str(include_str!("runtime/int_format.rs"));
+        let render = if representation.bigint {
+            r#"match value {
+        Integer::Small(value) => format_small_integer(value, radix),
+        Integer::Big(value) => {
+            let mut text = value.in_radix(radix).to_string();
+            text.make_ascii_uppercase();
+            Binary::Owned(text.into_bytes().into())
+        }
+    }"#
+        } else {
+            "format_small_integer(value, radix)"
+        };
+        write!(
+            rust,
+            r#"
+fn format_integer(value: {integer}, base: {integer}) -> Result<Binary, RuntimeError> {{
+    let radix = required_radix(base)?;
+    Ok({render})
+}}
+
+"#
+        )
+        .unwrap();
+    }
+}
+
 fn expression<'a>(
     expr: &'a TypedExpr,
     indices: &BTreeMap<&FunctionId, usize>,
@@ -633,6 +723,33 @@ fn expression<'a>(
                 "; Float(checked_float(({left}) {operator} ({right}))?.to_bits()) }}"
             )
             .unwrap();
+        }
+        ExprKind::IntegerRadix {
+            operation,
+            value,
+            radix,
+        } => {
+            let borrow = *operation == RadixOp::Parse && representation.owned_binary;
+            match operation {
+                RadixOp::Parse => rust.push_str("parse_integer("),
+                RadixOp::Format => rust.push_str("format_integer("),
+            }
+            if borrow {
+                rust.push('(');
+            }
+            expression(value, indices, rust, line, mappings, representation);
+            if borrow {
+                rust.push_str(").as_bytes()");
+            }
+            rust.push_str(", ");
+            if let Some(radix) = radix {
+                expression(radix, indices, rust, line, mappings, representation);
+            } else if representation.bigint {
+                rust.push_str("Integer::Small(10)");
+            } else {
+                rust.push_str("10i64");
+            }
+            rust.push_str(")?");
         }
         ExprKind::Compare(operation, left, right) => {
             write!(

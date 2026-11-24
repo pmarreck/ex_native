@@ -141,6 +141,10 @@
         float-overflow = applicationFor numericFixtures "float-overflow" "FloatOverflow.main/0" null;
         float-zero = applicationFor numericFixtures "float-zero" "FloatZeroDivisor.main/0" null;
         promotion = applicationFor numericFixtures "promotion" "PromotedIntegers.main/0" bigintVendor;
+        radix = applicationFor numericFixtures "radix" "RadixConversions.main/0" null;
+        radix-base = applicationFor numericFixtures "radix-base" "RadixInvalidBase.main/0" null;
+        radix-big = applicationFor numericFixtures "radix-big" "RadixBigConversions.main/0" bigintVendor;
+        radix-invalid = applicationFor numericFixtures "radix-invalid" "RadixInvalidText.main/0" bigintVendor;
         zero = applicationFor numericFixtures "zero" "ZeroDivisor.main/0" null;
         zero-big = applicationFor numericFixtures "zero-big" "BigZeroDivisor.main/0" bigintVendor;
       };

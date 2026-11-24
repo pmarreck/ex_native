@@ -1,5 +1,6 @@
-use crate::analysis::{Adapter, ExprKind, FunctionId, Program, TypedExpr};
+use crate::analysis::{Adapter, ExprKind, FunctionId, Program, RadixOp, TypedExpr};
 use crate::int_checked::CheckedError;
+use crate::int_digits::{ParseSmallError, integer_radix, parse_small};
 use std::collections::BTreeMap;
 
 // Direct-call analysis already rejects cycles. Memoize exact i64 facts by
@@ -12,6 +13,10 @@ pub fn bigint_reason(program: &Program) -> Option<Vec<String>> {
         .reachability
         .capabilities
         .contains_key("integer-arithmetic")
+        && !program
+            .reachability
+            .capabilities
+            .contains_key("integer-parsing")
         && !program
             .functions
             .values()
@@ -112,6 +117,30 @@ impl Proof<'_> {
                     }
                 }
             }
+            ExprKind::IntegerRadix {
+                operation: RadixOp::Parse,
+                value,
+                radix,
+            } => {
+                self.expression(value, bindings)?;
+                let radix = match radix {
+                    Some(radix) => self.integer(radix, bindings)?,
+                    None => 10,
+                };
+                let Some(radix) = integer_radix(radix) else {
+                    return Ok(Some(0));
+                };
+                let ExprKind::Binary(bytes) = &value.kind else {
+                    return Err(self.reason("runtime input to String.to_integer"));
+                };
+                match parse_small(bytes, radix) {
+                    Ok(value) => Ok(Some(value)),
+                    Err(ParseSmallError::InvalidText) => Ok(Some(0)),
+                    Err(ParseSmallError::Overflow) => {
+                        Err(self.reason("parsed integer may exceed i64"))
+                    }
+                }
+            }
             ExprKind::Call(id, args) => {
                 let facts = args
                     .iter()
@@ -138,6 +167,10 @@ impl Proof<'_> {
             ExprKind::Map(_)
             | ExprKind::FloatUnary(_, _)
             | ExprKind::FloatBinary(_, _, _)
+            | ExprKind::IntegerRadix {
+                operation: RadixOp::Format,
+                ..
+            }
             | ExprKind::MapGet { .. }
             | ExprKind::MapHasKey { .. }
             | ExprKind::Length(_)

@@ -62,6 +62,10 @@ pub enum Adapter {
     IntegerBinary(BinaryOp),
     FloatUnary(Unary),
     FloatBinary(FloatOp),
+    ParseInteger,
+    ParseIntegerRadix,
+    FormatInteger,
+    FormatIntegerRadix,
     Compare(Comparison),
     MapGet,
     MapGetDefault,
@@ -82,6 +86,12 @@ pub enum FloatOp {
     Divide,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RadixOp {
+    Parse,
+    Format,
+}
+
 impl FloatOp {
     pub fn symbol(self) -> char {
         match self {
@@ -99,6 +109,18 @@ impl Adapter {
             ("IO", "puts", 1) => Some(Self::Puts),
             ("System", "argv", 0) => Some(Self::Argv),
             ("Enum", "join", 2) => Some(Self::Join),
+            ("String", "to_integer", 1) | ("erlang", "binary_to_integer", 1) => {
+                Some(Self::ParseInteger)
+            }
+            ("String", "to_integer", 2) | ("erlang", "binary_to_integer", 2) => {
+                Some(Self::ParseIntegerRadix)
+            }
+            ("Integer", "to_string", 1) | ("erlang", "integer_to_binary", 1) => {
+                Some(Self::FormatInteger)
+            }
+            ("Integer", "to_string", 2) | ("erlang", "integer_to_binary", 2) => {
+                Some(Self::FormatIntegerRadix)
+            }
             ("erlang" | "Kernel", "+", 1) => Some(Self::IntegerUnary(Unary::Plus)),
             ("erlang" | "Kernel", "-", 1) => Some(Self::IntegerUnary(Unary::Negate)),
             ("erlang" | "Kernel", "abs", 1) => Some(Self::IntegerUnary(Unary::Abs)),
@@ -156,6 +178,10 @@ impl Adapter {
             Self::Puts => "IO.puts/1",
             Self::Argv => "System.argv/0",
             Self::Join => "Enum.join/2",
+            Self::ParseInteger => "String.to_integer/1",
+            Self::ParseIntegerRadix => "String.to_integer/2",
+            Self::FormatInteger => "Integer.to_string/1",
+            Self::FormatIntegerRadix => "Integer.to_string/2",
             Self::IntegerUnary(Unary::Plus) => "Kernel.+/1",
             Self::IntegerUnary(Unary::Negate) => "Kernel.-/1",
             Self::IntegerUnary(Unary::Abs) => "Kernel.abs/1",
@@ -197,6 +223,8 @@ impl Adapter {
             Self::Join => "binary-assembly",
             Self::IntegerUnary(_) | Self::IntegerBinary(_) => "integer-arithmetic",
             Self::FloatUnary(_) | Self::FloatBinary(_) => "float-arithmetic",
+            Self::ParseInteger | Self::ParseIntegerRadix => "integer-parsing",
+            Self::FormatInteger | Self::FormatIntegerRadix => "integer-formatting",
             Self::Compare(_) => "comparison",
             Self::MapGet | Self::MapGetDefault | Self::MapHasKey | Self::MapSize => "typed-map",
             Self::ListLength | Self::ListFirst | Self::ListFirstDefault => "typed-list",
@@ -257,6 +285,9 @@ impl TypedExpr {
             | ExprKind::Project { value, .. } => (from_ref(value.as_ref()), &[], None),
             ExprKind::ListFirst { list, default } => {
                 (from_ref(list.as_ref()), &[], default.as_deref())
+            }
+            ExprKind::IntegerRadix { value, radix, .. } => {
+                (from_ref(value.as_ref()), &[], radix.as_deref())
             }
             ExprKind::IntegerBinary(_, left, right)
             | ExprKind::FloatBinary(_, left, right)
@@ -323,6 +354,11 @@ pub enum ExprKind {
     IntegerBinary(BinaryOp, Box<TypedExpr>, Box<TypedExpr>),
     FloatUnary(Unary, Box<TypedExpr>),
     FloatBinary(FloatOp, Box<TypedExpr>, Box<TypedExpr>),
+    IntegerRadix {
+        operation: RadixOp,
+        value: Box<TypedExpr>,
+        radix: Option<Box<TypedExpr>>,
+    },
     Compare(Comparison, Box<TypedExpr>, Box<TypedExpr>),
     Map(Vec<(TypedExpr, TypedExpr)>),
     MapGet {
@@ -820,6 +856,40 @@ impl Analyzer<'_> {
                 (Type::Atom, ExprKind::Puts(Box::new(argument)))
             }
             Adapter::Argv => (Type::BinaryList, ExprKind::Argv),
+            Adapter::ParseInteger
+            | Adapter::ParseIntegerRadix
+            | Adapter::FormatInteger
+            | Adapter::FormatIntegerRadix => {
+                let value = args.next().expect("resolved radix conversion arity");
+                let (operation, result) = match adapter {
+                    Adapter::ParseInteger | Adapter::ParseIntegerRadix => {
+                        if value.ty != Type::Binary {
+                            return Err(self.reject(
+                                "EXN-TYPE",
+                                format!("{} requires a binary", adapter.name()),
+                                &value.span,
+                            ));
+                        }
+                        (RadixOp::Parse, Type::Integer)
+                    }
+                    _ => {
+                        self.require_integer(adapter, &value)?;
+                        (RadixOp::Format, Type::Binary)
+                    }
+                };
+                let radix = args.next().map(Box::new);
+                if let Some(radix) = &radix {
+                    self.require_integer(adapter, radix)?;
+                }
+                (
+                    result,
+                    ExprKind::IntegerRadix {
+                        operation,
+                        value: Box::new(value),
+                        radix,
+                    },
+                )
+            }
             Adapter::Join => {
                 let items = args.next().expect("resolved Enum.join arity");
                 let separator = args.next().expect("resolved Enum.join arity");

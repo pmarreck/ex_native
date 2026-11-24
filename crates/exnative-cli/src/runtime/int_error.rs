@@ -3,6 +3,8 @@ enum RuntimeError {
     Io(std::io::Error),
     Arithmetic,
     SystemLimit,
+    InvalidIntegerText,
+    InvalidRadix,
     IntegerInvariant,
 }
 
@@ -22,6 +24,12 @@ impl std::fmt::Display for RuntimeError {
             Self::SystemLimit => {
                 formatter.write_str("** (SystemLimitError) a system limit has been reached")
             }
+            Self::InvalidIntegerText => formatter.write_str(
+                "** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a textual representation of an integer",
+            ),
+            Self::InvalidRadix => formatter.write_str(
+                "** (ArgumentError) errors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36",
+            ),
             Self::IntegerInvariant => {
                 formatter.write_str("error[EXN-INTERNAL]: invalid integer constant or range proof")
             }

@@ -60,6 +60,20 @@ CASES = {
     "float-big": ("FloatBigArithmetic", lines(*(["true"] * 5), "right"), 1, True),
     "float-overflow": ("FloatOverflow", b"before\n", 1, False),
     "float-zero": ("FloatZeroDivisor", b"before\n", 1, False),
+    "radix": (
+        "RadixConversions",
+        lines("FF", "-Z", "-" + format(1 << 63, "b"), 42, 0, 42, 171, 0, -(1 << 63)),
+        0,
+        False,
+    ),
+    "radix-big": (
+        "RadixBigConversions",
+        lines("-80000000000000000000000000000000", HUGE, HUGE),
+        0,
+        True,
+    ),
+    "radix-invalid": ("RadixInvalidText", b"before\n", 1, True),
+    "radix-base": ("RadixInvalidBase", b"before\n", 1, False),
     "zero": ("ZeroDivisor", b"before\n", 1, False),
     "zero-big": ("BigZeroDivisor", b"before\n", 1, True),
 }
@@ -78,7 +92,11 @@ def check(fixtures, paths, scratch):
         assert set(paths) == set(CASES)
     for name, (module, expected, status, bigint) in CASES.items():
         source = fixtures / f"{name}.ex"
-        exception = b"SystemLimitError" if name == "bitwise-big" else b"ArithmeticError"
+        exception = {
+            "bitwise-big": b"SystemLimitError",
+            "radix-base": b"ArgumentError",
+            "radix-invalid": b"ArgumentError",
+        }.get(name, b"ArithmeticError")
         oracle = run("elixir", "-r", source, "-e", f"{module}.main()", cwd=scratch, status=status)
         assert oracle.stdout == expected, (name, oracle.stdout, expected)
         if status:
@@ -112,6 +130,7 @@ def check(fixtures, paths, scratch):
         assert ("bigint" in report["capabilities"]) == bigint
         if name.startswith("float"):
             assert "float-arithmetic" in report["capabilities"]
+    check_radix_arguments(fixtures, paths, scratch)
     if paths is not None:
         invalid = scratch / "wrong-type.ex"
         invalid.write_text(
@@ -125,6 +144,22 @@ def check(fixtures, paths, scratch):
         last = json.loads(rejected.stderr.splitlines()[-1])
         assert last["code"] == "EXN-TYPE" and "requires an integer" in last["message"], last
         assert last["span"]["line"] == 3, last
+
+
+def check_radix_arguments(fixtures, paths, scratch):
+    source = fixtures / "radix-invalid.ex"
+    for text in ("1_000", "0x10", "+", " 1", "1\n", "１７", "10000000000000000000000000000000000G"):
+        oracle = run("elixir", "-r", source, "-e", "RadixInvalidText.main()", "--", text, cwd=scratch, status=1)
+        assert oracle.stdout == b"before\n" and b"not a textual representation of an integer" in oracle.stderr
+        if paths:
+            native = run(paths["radix-invalid"]["executable"], text, cwd=scratch, status=1)
+            assert native.stdout == oracle.stdout
+            assert b"ArgumentError" in native.stderr and b"not a textual representation of an integer" in native.stderr
+    source = fixtures / "radix-big.ex"
+    oracle = run("elixir", "-r", source, "-e", "RadixBigConversions.main()", "--", "+aB", cwd=scratch, status=0)
+    assert oracle.stdout == lines("AB", HUGE, HUGE), oracle.stdout
+    if paths:
+        assert run(paths["radix-big"]["executable"], "+aB", cwd=scratch, status=0).stdout == oracle.stdout
 
 
 if __name__ == "__main__":
