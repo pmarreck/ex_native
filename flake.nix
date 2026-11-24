@@ -246,6 +246,7 @@
         functions = applicationFor patternFixtures "functions" "NativeFunctionClauses.main/0" null;
         function-missing = applicationFor patternFixtures "functions" "NativeFunctionClauses.missing/0" null;
         guards = applicationFor patternFixtures "guards" "NativeTypeGuards.main/0" null;
+        binary-guard-arguments = applicationFor patternFixtures "guards" "NativeTypeGuards.binary_part_arguments/0" null;
         lists = applicationFor patternFixtures "lists" "NativeListPatterns.main/0" null;
         list-access = applicationFor patternFixtures "lists" "NativeListPatterns.access/0" null;
         list-access-error = applicationFor patternFixtures "lists" "NativeListPatterns.access_error/0" null;

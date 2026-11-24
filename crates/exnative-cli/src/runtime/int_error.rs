@@ -8,6 +8,7 @@ enum RuntimeError {
     InvalidChardata,
     NonemptyList,
     InvalidBinaryPart,
+    BinaryPartType,
     BinaryPartRange(&'static str),
     BitConstruction(usize, &'static str, String),
     ZeroWidthGenerator,
@@ -48,6 +49,7 @@ impl RuntimeError {
             | Self::InvalidChardata
             | Self::NonemptyList
             | Self::InvalidBinaryPart
+            | Self::BinaryPartType
             | Self::BinaryPartRange(_)
             | Self::RegexOptions
             | Self::DuplicateRegexNames
@@ -97,6 +99,7 @@ impl std::fmt::Display for RuntimeError {
             ),
             Self::InvalidChardata | Self::InvalidBinaryPart => formatter.write_str("** (ArgumentError) argument error"),
             Self::NonemptyList => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n"),
+            Self::BinaryPartType => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a binary"),
             Self::BinaryPartRange(argument) => write!(formatter,
                 "** (ArgumentError) errors were found at the given arguments:\n\n  * {argument} argument: out of range\n"
             ),

@@ -1968,6 +1968,16 @@ fn expression<'a>(
                 expression(arg, indices, rust, line, mappings, representation);
                 rust.push_str("; ");
             }
+            let subject = args[0].ty;
+            if let (Type::Shape(id), Some(Shape::Union(members))) =
+                (subject, representation.shapes.get(subject))
+            {
+                let binary = members
+                    .iter()
+                    .position(|member| *member == Type::Binary)
+                    .expect("validated binary_part subject");
+                write!(rust, "let Shape{id}::V{binary}(_part_0) = _part_0 else {{ return Err(RuntimeError::BinaryPartType); }}; ").unwrap();
+            }
             let pair = args.len() == 2;
             let (start, len) = if pair {
                 ("_part_1.0", "_part_1.1")

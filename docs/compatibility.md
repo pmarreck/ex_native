@@ -82,7 +82,7 @@ Native `hd/1` and `tl/1` read typed nonempty lists and argv. The tests select be
 
 The compiler combines type restrictions from both sides of a guard conjunction and keeps the alternatives from a guard disjunction or repeated `when` clauses. The fixtures cover two independently narrowed tuple fields and guard sequences that accept either bytes or partial-byte bitstrings.
 
-`Kernel.binary_part/3` and `:erlang.binary_part/2` support statically typed binary inputs and integer bounds. A negative length selects bytes preceding the position. The result shares the underlying storage, including for an unaligned binary. Out-of-range bounds fail a guard or raise `ArgumentError` in an ordinary expression. The differential tests cover argument evaluation order, nested bit-pattern matching on the result, and the pinned OTP diagnostic text for wide and out-of-range bounds. [OTP binary-part error formatting](https://github.com/erlang/otp/blob/OTP-28.5/lib/kernel/src/erl_erts_errors.erl#L209-L234)
+`Kernel.binary_part/3` and `:erlang.binary_part/2` support integer bounds and inputs that can be proved or selected from a finite union to be binaries. A negative length selects bytes preceding the position. The result shares the underlying storage, including for an unaligned binary. A nonbinary input or out-of-range bounds fail a guard or raise `ArgumentError` in an ordinary expression. The tests cover argument evaluation order, nested bit-pattern matching, pinned OTP error text, and a `defguardp` used in a disjunction that accepts an unaligned binary prefix or an atom. [OTP binary-part error formatting](https://github.com/erlang/otp/blob/OTP-28.5.0.8/lib/kernel/src/erl_erts_errors.erl#L209-L234)
 
 ## Function captures
 

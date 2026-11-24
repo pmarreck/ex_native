@@ -1,4 +1,7 @@
 defmodule NativeTypeGuards do
+  defguardp begins_with_a(value)
+            when is_binary(value) and binary_part(value, 0, 1) === "A"
+
   def main do
     IO.puts(select(List.first(System.argv(), 41)))
     IO.puts(classify(true))
@@ -16,6 +19,10 @@ defmodule NativeTypeGuards do
       case input do
         :none -> <<5::3, 3::2>>
         "bytes" -> "AB"
+        "unaligned" ->
+          <<_::1, payload::binary>> = <<1::1, "AB">>
+          payload
+        "empty" -> ""
         _ -> :other
       end
 
@@ -24,6 +31,31 @@ defmodule NativeTypeGuards do
     IO.puts(list_size(List.first(System.argv(), :none), System.argv()))
     IO.puts(bit_guards(sample))
     IO.puts(conjunction(input))
+    IO.puts(guarded_prefix(sample))
+  end
+
+  def binary_part_arguments do
+    {variant, source} = case System.argv() do
+      ["pair", text] -> {:pair, text}
+      ["pair"] -> {:pair, :not_binary}
+      [text] -> {:triple, text}
+      _ -> {:triple, :not_binary}
+    end
+
+    value = if variant === :pair do
+      :erlang.binary_part(trace("source", source), {trace("start", 0), trace("length", 1)})
+    else
+      binary_part(trace("source", source), trace("start", 0), trace("length", 1))
+    end
+    IO.puts(value)
+  end
+
+  defp guarded_prefix(value) when begins_with_a(value) or value === :other, do: :accepted
+  defp guarded_prefix(_), do: :rejected
+
+  defp trace(label, value) do
+    IO.puts(label)
+    value
   end
 
   defp select(value) when is_integer(value), do: Integer.to_string(value, 16)

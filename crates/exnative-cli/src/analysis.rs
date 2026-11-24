@@ -2913,7 +2913,11 @@ impl Analyzer<'_> {
             Adapter::BinaryPart | Adapter::BinaryPartPair => {
                 let args: Vec<_> = args.collect();
                 let subject = &args[0];
-                if subject.ty != Type::Binary {
+                if !self
+                    .shapes
+                    .alternatives(&subject.ty)
+                    .contains(&Type::Binary)
+                {
                     return Err(self.reject("EXN-TYPE", "expected a binary", &subject.span));
                 }
                 match &args[1..] {

@@ -202,9 +202,11 @@ def check_with(source, paths, root, env):
 def check_type_guards(source, paths, root, env):
     suffix = b"boolean\natom\nevaluated\ntrue\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\n"
     for args, output, narrowed in [
-        ((), b"29\n", b"5\n2\n3\n5\n1B\n2\n"),
-        (("bytes",), b"5\n", b"16\n65\n1\n16\nother\n"),
-        (("other",), b"5\n", b"other\nother\nother\nother\nother\n"),
+        ((), b"29\n", b"5\n2\n3\n5\n1B\n2\nrejected\n"),
+        (("bytes",), b"5\n", b"16\n65\n1\n16\nother\naccepted\n"),
+        (("unaligned",), b"9\n", b"16\n65\nother\n16\nother\naccepted\n"),
+        (("empty",), b"5\n", b"0\nother\nother\n0\nother\nrejected\n"),
+        (("other",), b"5\n", b"other\nother\nother\nother\nother\naccepted\n"),
     ]:
         oracle = run("elixir", "-r", source, "-e", "NativeTypeGuards.main()", "--", *args, root=root, env=env)
         assert oracle.stdout == output + suffix + narrowed, (args, oracle.stdout)
@@ -214,6 +216,18 @@ def check_type_guards(source, paths, root, env):
         report = json.loads((Path(paths["guards"]["evidence"]) / "reachability.json").read_text())
         assert "type-predicates" in report["capabilities"]
         assert report["dependencies"] == []
+
+    banner = b"** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a binary\n"
+    for args, stdout, error in [((), b"", banner), (("pair",), b"", banner),
+                                (("AB",), b"A\n", b""), (("pair", "AB"), b"A\n", b"")]:
+        status = int(bool(error))
+        oracle = run("elixir", "-r", source, "-e", "NativeTypeGuards.binary_part_arguments()", "--", *args,
+                     root=root, env=env, status=status)
+        assert oracle.stdout == b"source\nstart\nlength\n" + stdout, (args, oracle.stdout)
+        assert oracle.stderr.startswith(error), (args, oracle.stderr)
+        if paths:
+            native = run(paths["binary-guard-arguments"]["executable"], *args, root=root, env=env, status=status)
+            assert native.stdout == oracle.stdout and native.stderr == error, (args, native.stdout, native.stderr)
 
 
 def check_cleanup(source, paths, root, env):
