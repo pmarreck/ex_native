@@ -1,3 +1,4 @@
+use crate::compare::Comparison;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::int_checked::{BinaryOp, Unary};
 use crate::numeric;
@@ -35,6 +36,18 @@ pub enum Type {
     BinaryList,
     Atom,
     Integer,
+    Float,
+}
+
+impl Type {
+    pub fn comparison_rank(self) -> Option<u8> {
+        match self {
+            Self::Integer | Self::Float => Some(0),
+            Self::Atom => Some(1),
+            Self::Binary => Some(2),
+            Self::BinaryList => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -44,6 +57,7 @@ pub enum Adapter {
     Join,
     IntegerUnary(Unary),
     IntegerBinary(BinaryOp),
+    Compare(Comparison),
 }
 
 impl Adapter {
@@ -62,6 +76,7 @@ impl Adapter {
             ("erlang" | "Kernel", "rem", 2) => Some(Self::IntegerBinary(BinaryOp::Remainder)),
             ("Integer", "floor_div", 2) => Some(Self::IntegerBinary(BinaryOp::FloorDivide)),
             ("Integer", "mod", 2) => Some(Self::IntegerBinary(BinaryOp::Modulo)),
+            ("erlang" | "Kernel", name, 2) => Comparison::from_call(name).map(Self::Compare),
             _ => None,
         }
     }
@@ -81,6 +96,7 @@ impl Adapter {
             Self::IntegerBinary(BinaryOp::Remainder) => "Kernel.rem/2",
             Self::IntegerBinary(BinaryOp::FloorDivide) => "Integer.floor_div/2",
             Self::IntegerBinary(BinaryOp::Modulo) => "Integer.mod/2",
+            Self::Compare(operation) => operation.name(),
         }
     }
 
@@ -90,6 +106,7 @@ impl Adapter {
             Self::Argv => "argv",
             Self::Join => "binary-assembly",
             Self::IntegerUnary(_) | Self::IntegerBinary(_) => "integer-arithmetic",
+            Self::Compare(_) => "comparison",
         }
     }
 }
@@ -130,13 +147,48 @@ pub struct TypedExpr {
     pub kind: ExprKind,
 }
 
+impl TypedExpr {
+    pub fn children(&self) -> impl Iterator<Item = &Self> {
+        use std::slice::from_ref;
+        let (left, right): (&[Self], &[Self]) = match &self.kind {
+            ExprKind::Call(_, items) | ExprKind::Block(items) => (items, &[]),
+            ExprKind::Puts(value) | ExprKind::IntegerUnary(_, value) => {
+                (from_ref(value.as_ref()), &[])
+            }
+            ExprKind::IntegerBinary(_, left, right)
+            | ExprKind::Compare(_, left, right)
+            | ExprKind::Join {
+                items: left,
+                separator: right,
+            } => (from_ref(left.as_ref()), from_ref(right.as_ref())),
+            ExprKind::Binary(_)
+            | ExprKind::Atom(_)
+            | ExprKind::Integer(_)
+            | ExprKind::LargeInteger(_)
+            | ExprKind::Float(_)
+            | ExprKind::Variable(_)
+            | ExprKind::Argv => (&[], &[]),
+        };
+        left.iter().chain(right)
+    }
+
+    pub fn walk(&self, visit: &mut impl FnMut(&Self)) {
+        visit(self);
+        for child in self.children() {
+            child.walk(visit);
+        }
+    }
+}
+
 pub enum ExprKind {
     Binary(Vec<u8>),
     Atom(String),
     Integer(i64),
     LargeInteger(String),
+    Float(u64),
     IntegerUnary(Unary, Box<TypedExpr>),
     IntegerBinary(BinaryOp, Box<TypedExpr>, Box<TypedExpr>),
+    Compare(Comparison, Box<TypedExpr>, Box<TypedExpr>),
     Variable(u32),
     Block(Vec<TypedExpr>),
     Call(FunctionId, Vec<TypedExpr>),
@@ -360,7 +412,23 @@ impl Analyzer<'_> {
             Node::Tuple { items } => {
                 return Err(unsupported(&format!("tuple of arity {}", items.len())));
             }
-            Node::Float { bits } => return Err(unsupported(&format!("float literal (0x{bits})"))),
+            Node::Float { bits } => {
+                let bits = u64::from_str_radix(bits, 16).map_err(|_| {
+                    self.reject(
+                        "EXN-INTERNAL",
+                        "invalid float encoding from the frontend",
+                        &expr.span,
+                    )
+                })?;
+                if !f64::from_bits(bits).is_finite() {
+                    return Err(self.reject(
+                        "EXN-INTERNAL",
+                        "nonfinite float from the frontend",
+                        &expr.span,
+                    ));
+                }
+                (Type::Float, ExprKind::Float(bits))
+            }
             Node::Bitstring { bit_length, hex } => {
                 return Err(unsupported(&format!(
                     "{bit_length}-bit bitstring ({} storage bytes)",
@@ -458,7 +526,7 @@ impl Analyzer<'_> {
         let kind = match adapter {
             Adapter::Puts => {
                 let argument = args.next().expect("resolved IO.puts arity");
-                if argument.ty == Type::BinaryList {
+                if !matches!(argument.ty, Type::Binary | Type::Atom | Type::Integer) {
                     return Err(self.reject(
                         "EXN-TYPE",
                         "IO.puts/1 requires a binary, atom, or integer",
@@ -502,6 +570,21 @@ impl Analyzer<'_> {
                 (
                     Type::Integer,
                     ExprKind::IntegerBinary(operation, Box::new(left), Box::new(right)),
+                )
+            }
+            Adapter::Compare(operation) => {
+                let left = args.next().expect("resolved comparison arity");
+                let right = args.next().expect("resolved comparison arity");
+                if left.ty.comparison_rank().is_none() || right.ty.comparison_rank().is_none() {
+                    return Err(self.reject(
+                        "EXN-UNSUPPORTED",
+                        "comparison currently requires scalar values",
+                        span,
+                    ));
+                }
+                (
+                    Type::Atom,
+                    ExprKind::Compare(operation, Box::new(left), Box::new(right)),
                 )
             }
         };
@@ -553,37 +636,13 @@ fn decode_hex(encoded: &str) -> Option<Vec<u8>> {
 }
 
 pub fn puts_types(program: &Program) -> BTreeSet<Type> {
-    fn gather(expr: &TypedExpr, types: &mut BTreeSet<Type>) {
-        match &expr.kind {
-            ExprKind::Puts(value) => {
-                types.insert(value.ty);
-                gather(value, types);
-            }
-            ExprKind::IntegerUnary(_, value) => gather(value, types),
-            ExprKind::IntegerBinary(_, left, right) => {
-                gather(left, types);
-                gather(right, types);
-            }
-            ExprKind::Call(_, children) | ExprKind::Block(children) => {
-                for child in children {
-                    gather(child, types);
-                }
-            }
-            ExprKind::Join { items, separator } => {
-                gather(items, types);
-                gather(separator, types);
-            }
-            ExprKind::Argv
-            | ExprKind::Binary(_)
-            | ExprKind::Atom(_)
-            | ExprKind::Integer(_)
-            | ExprKind::LargeInteger(_)
-            | ExprKind::Variable(_) => {}
-        }
-    }
     let mut types = BTreeSet::new();
     for function in program.functions.values() {
-        gather(&function.body, &mut types);
+        function.body.walk(&mut |expr| {
+            if let ExprKind::Puts(value) = &expr.kind {
+                types.insert(value.ty);
+            }
+        });
     }
     types
 }

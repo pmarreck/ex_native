@@ -15,6 +15,7 @@ APPLICATIONS = {
     "puts": ("PutCases.main/0", "café\nready\n-47\n\nend\n\nleft\0right\n\ninner\nok\n".encode()),
     "calls": ("Calls.main/0", b"from a cross-module call\n"),
     "defaults": ("Defaults.main/0", b"from a default argument\nfrom an explicit argument\n"),
+    "sigil": ("NativeSigil.main/0", "CAFÉ\n".encode()),
 }
 
 

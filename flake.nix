@@ -118,6 +118,7 @@
         puts = application "puts" "PutCases.main/0";
         calls = application "calls" "Calls.main/0";
         defaults = application "defaults" "Defaults.main/0";
+        sigil = application "sigil" "NativeSigil.main/0";
       };
       applicationPaths = name: apps: pkgs.writeText "exnative-${name}-applications.json" (builtins.toJSON (builtins.mapAttrs
         (_: app: { executable = "${app}"; evidence = "${app.evidence}"; })
@@ -132,6 +133,7 @@
       numericFixtures = ./tests/m2/fixtures;
       numericApplications = {
         bounded = applicationFor numericFixtures "bounded" "BoundedIntegers.main/0" null;
+        comparison = applicationFor numericFixtures "comparison" "ScalarComparisons.main/0" null;
         promotion = applicationFor numericFixtures "promotion" "PromotedIntegers.main/0" bigintVendor;
         zero = applicationFor numericFixtures "zero" "ZeroDivisor.main/0" null;
         zero-big = applicationFor numericFixtures "zero-big" "BigZeroDivisor.main/0" bigintVendor;

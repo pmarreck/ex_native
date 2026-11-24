@@ -1,4 +1,5 @@
 use crate::analysis::{Adapter, ExprKind, FunctionId, Program, Type, TypedExpr, puts_types};
+use crate::compare::Comparison;
 use crate::diagnostic::Span;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -121,6 +122,14 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         }
         rust.push('\n');
     }
+    if has_mixed_numeric_comparison(program) {
+        rust.push_str(include_str!("runtime/compare_float.rs"));
+        rust.push('\n');
+        if bigint {
+            rust.push_str(include_str!("runtime/compare_big_float.rs"));
+            rust.push('\n');
+        }
+    }
     for ty in puts_types(program) {
         if ty == Type::Integer && bigint {
             rust.push_str(
@@ -165,7 +174,9 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
 
 "#
             }
-            Type::BinaryList => unreachable!("list argument rejected during analysis"),
+            Type::BinaryList | Type::Float => {
+                unreachable!("unsupported output type rejected during analysis")
+            }
         });
     }
     for (id, function) in &program.functions {
@@ -241,6 +252,58 @@ fn type_name(ty: Type, representation: Representation) -> &'static str {
         Type::Atom => "&'static str",
         Type::Integer if representation.integer_runtime => "Integer",
         Type::Integer => "i64",
+        Type::Float => "f64",
+    }
+}
+
+fn has_mixed_numeric_comparison(program: &Program) -> bool {
+    let mut found = false;
+    for function in program.functions.values() {
+        function.body.walk(&mut |expr| {
+            if let ExprKind::Compare(operation, left, right) = &expr.kind {
+                found |= !operation.exact()
+                    && matches!(
+                        (left.ty, right.ty),
+                        (Type::Integer, Type::Float) | (Type::Float, Type::Integer)
+                    );
+            }
+        });
+    }
+    found
+}
+
+fn scalar_order(
+    operation: Comparison,
+    left: Type,
+    right: Type,
+    representation: Representation,
+) -> &'static str {
+    use Type::{Atom, Binary, BinaryList, Float, Integer};
+
+    // Both operands have already been evaluated in source order.
+    if operation.exact() && left != right {
+        return "std::cmp::Ordering::Less";
+    }
+    match (left, right) {
+        (Float, Float) if operation.exact() => "_left.to_bits().cmp(&_right.to_bits())",
+        (Float, Float) => "_left.partial_cmp(&_right).expect(\"finite floats\")",
+        (Integer, Integer) if representation.bigint => {
+            "match (&_left, &_right) { (Integer::Small(left), Integer::Small(right)) => left.cmp(right), _ => _left.as_big().cmp(&_right.as_big()) }"
+        }
+        (Atom, Atom) | (Integer, Integer) => "_left.cmp(&_right)",
+        (Binary, Binary) if representation.owned_binary => {
+            "_left.as_bytes().cmp(_right.as_bytes())"
+        }
+        (Binary, Binary) => "_left.cmp(_right)",
+        (Integer, Float) if representation.bigint => "compare_big_float(&_left, _right)",
+        (Integer, Float) => "compare_small_float(_left, _right)",
+        (Float, Integer) if representation.bigint => "compare_big_float(&_right, _left).reverse()",
+        (Float, Integer) => "compare_small_float(_right, _left).reverse()",
+        (BinaryList, _) | (_, BinaryList) => {
+            unreachable!("nonscalar comparison rejected during analysis")
+        }
+        _ if left.comparison_rank() < right.comparison_rank() => "std::cmp::Ordering::Less",
+        _ => "std::cmp::Ordering::Greater",
     }
 }
 
@@ -271,6 +334,7 @@ fn expression<'a>(
             assert!(representation.bigint, "large integer requires bigint");
             write!(rust, "Integer::from_decimal({decimal:?})?").unwrap();
         }
+        ExprKind::Float(bits) => write!(rust, "f64::from_bits({bits}u64)").unwrap(),
         ExprKind::IntegerUnary(operation, value) => {
             write!(rust, "integer_unary(Unary::{operation:?}, ").unwrap();
             expression(value, indices, rust, line, mappings, representation);
@@ -282,6 +346,29 @@ fn expression<'a>(
             rust.push_str(", ");
             expression(right, indices, rust, line, mappings, representation);
             rust.push_str(")?");
+        }
+        ExprKind::Compare(operation, left, right) => {
+            write!(
+                rust,
+                "{{ let _left: {} = ",
+                type_name(left.ty, representation)
+            )
+            .unwrap();
+            expression(left, indices, rust, line, mappings, representation);
+            write!(
+                rust,
+                "; let _right: {} = ",
+                type_name(right.ty, representation)
+            )
+            .unwrap();
+            expression(right, indices, rust, line, mappings, representation);
+            let ordering = scalar_order(*operation, left.ty, right.ty, representation);
+            let test = operation.ordering_test();
+            write!(
+                rust,
+                "; if ({ordering}).{test}() {{ \"true\" }} else {{ \"false\" }} }}"
+            )
+            .unwrap();
         }
         ExprKind::Variable(binding) => {
             write!(rust, "v{binding}").unwrap();
@@ -318,7 +405,9 @@ fn expression<'a>(
                 Type::Binary => "puts_binary(",
                 Type::Atom => "puts_atom(",
                 Type::Integer => "puts_integer(",
-                Type::BinaryList => unreachable!("list argument rejected during analysis"),
+                Type::BinaryList | Type::Float => {
+                    unreachable!("unsupported output type rejected during analysis")
+                }
             });
             expression(value, indices, rust, line, mappings, representation);
             if representation.owned_binary && value.ty == Type::Binary {

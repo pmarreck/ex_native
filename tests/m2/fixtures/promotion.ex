@@ -20,6 +20,12 @@ defmodule PromotedIntegers do
     IO.puts(Integer.floor_div(-@huge, -3))
     IO.puts(Integer.mod(@huge, -3))
     IO.puts(Integer.mod(-@huge, 3))
+    IO.puts(@huge == 3.402823669209385e38)
+    IO.puts(@huge === 3.402823669209385e38)
+    IO.puts(add(@huge, 1) > 3.402823669209385e38)
+    IO.puts(-3.402823669209385e38 > subtract(-@huge, 1))
+    IO.puts(1.7976931348623157e308 > @huge)
+    IO.puts(add(@huge, @huge) === multiply(@huge, 2))
   end
 
   defp add(a, b), do: a + b

@@ -29,19 +29,7 @@ pub fn bigint_reason(program: &Program) -> Option<Vec<String>> {
 }
 
 fn has_large_literal(expr: &TypedExpr) -> bool {
-    match &expr.kind {
-        ExprKind::LargeInteger(_) => true,
-        ExprKind::Call(_, items) | ExprKind::Block(items) => items.iter().any(has_large_literal),
-        ExprKind::Puts(value) | ExprKind::IntegerUnary(_, value) => has_large_literal(value),
-        ExprKind::Join { items, separator } | ExprKind::IntegerBinary(_, items, separator) => {
-            has_large_literal(items) || has_large_literal(separator)
-        }
-        ExprKind::Integer(_)
-        | ExprKind::Binary(_)
-        | ExprKind::Atom(_)
-        | ExprKind::Variable(_)
-        | ExprKind::Argv => false,
-    }
+    matches!(&expr.kind, ExprKind::LargeInteger(_)) || expr.children().any(has_large_literal)
 }
 
 // Only integers need a value fact here. None denotes a non-integer.
@@ -138,12 +126,18 @@ impl Proof<'_> {
                 self.expression(value, bindings)?;
                 Ok(None)
             }
-            ExprKind::Join { items, separator } => {
-                self.expression(items, bindings)?;
-                self.expression(separator, bindings)?;
+            ExprKind::Compare(_, left, right)
+            | ExprKind::Join {
+                items: left,
+                separator: right,
+            } => {
+                self.expression(left, bindings)?;
+                self.expression(right, bindings)?;
                 Ok(None)
             }
-            ExprKind::Binary(_) | ExprKind::Atom(_) | ExprKind::Argv => Ok(None),
+            ExprKind::Binary(_) | ExprKind::Atom(_) | ExprKind::Float(_) | ExprKind::Argv => {
+                Ok(None)
+            }
         }
     }
 }
