@@ -36,4 +36,48 @@ defmodule NativeCleanup do
 
     IO.puts(result)
   end
+
+  def rescued do
+    mode = List.first(System.argv(), "ok")
+
+    result =
+      try do
+        IO.puts("try")
+        protected(mode)
+      rescue
+        CaseClauseError ->
+          IO.puts("case rescue")
+          "case handled"
+        _ in [MatchError, WithClauseError] ->
+          IO.puts("match rescue")
+          "match handled"
+        _ ->
+          IO.puts("other rescue")
+          "other handled"
+      else
+        :ready -> IO.puts("else"); "success"
+      after
+        IO.puts("cleanup")
+      end
+
+    IO.puts(result)
+  end
+
+  defp protected("case"), do: only_ok(List.first(System.argv(), "ok"))
+  defp protected("match"), do: "ok" = List.first(System.argv(), "ok")
+  defp protected("cond"), do: only_truthy(List.first(System.argv(), "ok"))
+  defp protected("else-error"), do: :unexpected
+  defp protected(_), do: :ready
+
+  defp only_ok(input) do
+    case input do
+      "ok" -> :ready
+    end
+  end
+
+  defp only_truthy(input) do
+    cond do
+      input === "ok" -> :ready
+    end
+  end
 end

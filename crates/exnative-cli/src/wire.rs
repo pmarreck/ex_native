@@ -153,6 +153,7 @@ pub enum Node {
         body: Box<Expr>,
         success: Option<Vec<Clause>>,
         cleanup: Option<Box<Expr>>,
+        rescues: Vec<RescueClause>,
     },
     For {
         steps: Vec<ForStep>,
@@ -202,6 +203,13 @@ pub enum Node {
     Unsupported {
         description: String,
     },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RescueClause {
+    pub classes: Option<Vec<String>>,
+    pub body: Expr,
 }
 
 #[derive(Deserialize)]

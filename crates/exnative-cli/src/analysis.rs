@@ -9,7 +9,7 @@ use crate::int_checked::{BinaryOp, Unary};
 use crate::numeric;
 use crate::shapes::{Shape, Shapes};
 use crate::type_predicate::TypePredicate;
-use crate::wire::{Expr, Function, Implementation, Node};
+use crate::wire::{Clause, Expr, Function, Implementation, Node, RescueClause};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -390,6 +390,11 @@ impl TypedExpr {
                 body: left,
                 cleanup: right,
             }
+            | ExprKind::TryRescue {
+                body: left,
+                success: right,
+                ..
+            }
             | ExprKind::ForFilter {
                 condition: left,
                 body: right,
@@ -420,6 +425,7 @@ impl TypedExpr {
             | ExprKind::Float(_)
             | ExprKind::Variable(_)
             | ExprKind::FunctionRef
+            | ExprKind::TryValue
             | ExprKind::CaseValue { .. }
             | ExprKind::Argv
             | ExprKind::ForItem { .. }
@@ -445,11 +451,16 @@ impl TypedExpr {
             ExprKind::Case { clauses, .. } => clauses.as_slice(),
             _ => &[],
         };
+        let rescues = match &self.kind {
+            ExprKind::TryRescue { rescues, .. } => rescues.as_slice(),
+            _ => &[],
+        };
         left.iter()
             .chain(right)
             .chain(default)
             .chain(entries.iter().flat_map(|(key, value)| [key, value]))
             .chain(fields.iter().map(|(_, value)| value))
+            .chain(rescues.iter().map(|rescue| &rescue.body))
             .chain(segments.iter().flat_map(|segment| {
                 std::iter::once(&segment.value)
                     .chain(segment.kind.width().and_then(BitWidth::expression))
@@ -489,12 +500,23 @@ pub enum Projection {
     StructField(String),
 }
 
+pub struct RescueHandler {
+    pub classes: Option<Vec<String>>,
+    pub body: TypedExpr,
+}
+
 pub enum ExprKind {
     FunctionRef,
     TryAfter {
         body: Box<TypedExpr>,
         cleanup: Box<TypedExpr>,
     },
+    TryRescue {
+        body: Box<TypedExpr>,
+        success: Box<TypedExpr>,
+        rescues: Vec<RescueHandler>,
+    },
+    TryValue,
     Binary(Vec<u8>),
     Bitstring {
         bytes: Vec<u8>,
@@ -1083,11 +1105,12 @@ impl Analyzer<'_> {
                 body,
                 success,
                 cleanup,
+                rescues,
             } => self.try_expression(
-                expr,
                 body,
                 success.as_deref(),
                 cleanup.as_deref(),
+                rescues,
                 caller,
                 params,
             )?,
@@ -1328,24 +1351,46 @@ impl Analyzer<'_> {
 
     fn try_expression(
         &mut self,
-        expr: &Expr,
         body: &Expr,
-        success: Option<&[crate::wire::Clause]>,
+        success: Option<&[Clause]>,
         cleanup: Option<&Expr>,
+        rescues: &[RescueClause],
         caller: &FunctionId,
         params: &[(u32, Type)],
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        let mut body = self.expression(body, caller, params)?;
-        if let Some(success) = success {
-            let (ty, kind) =
-                self.match_clauses(vec![body], success, caller, params, MatchFailure::TryElse)?;
-            body = TypedExpr {
-                id: format!("{}.else", expr.id),
-                span: expr.span.clone(),
-                ty,
-                kind,
+        let body = self.expression(body, caller, params)?;
+        let body = if rescues.is_empty() {
+            self.try_success(body, success, caller, params)?
+        } else {
+            let value = TypedExpr {
+                id: format!("{}.returned", body.id),
+                span: body.span.clone(),
+                ty: body.ty,
+                kind: ExprKind::TryValue,
             };
-        }
+            let success = self.try_success(value, success, caller, params)?;
+            let mut handlers = Vec::new();
+            for rescue in rescues {
+                handlers.push(RescueHandler {
+                    classes: rescue.classes.clone(),
+                    body: self.expression(&rescue.body, caller, params)?,
+                });
+            }
+            let ty = self.shapes.union(
+                std::iter::once(success.ty).chain(handlers.iter().map(|handler| handler.body.ty)),
+            );
+            self.record_capability("try-rescue", "try with rescue");
+            TypedExpr {
+                id: format!("{}.rescued", body.id),
+                span: body.span.clone(),
+                ty,
+                kind: ExprKind::TryRescue {
+                    body: Box::new(body),
+                    success: Box::new(success),
+                    rescues: handlers,
+                },
+            }
+        };
         let Some(cleanup) = cleanup else {
             return Ok((body.ty, body.kind));
         };
@@ -1358,6 +1403,23 @@ impl Analyzer<'_> {
                 cleanup: Box::new(cleanup),
             },
         ))
+    }
+
+    fn try_success(
+        &mut self,
+        value: TypedExpr,
+        clauses: Option<&[Clause]>,
+        caller: &FunctionId,
+        params: &[(u32, Type)],
+    ) -> Result<TypedExpr, Diagnostic> {
+        let Some(clauses) = clauses else {
+            return Ok(value);
+        };
+        let id = format!("{}.else", value.id);
+        let span = value.span.clone();
+        let (ty, kind) =
+            self.match_clauses(vec![value], clauses, caller, params, MatchFailure::TryElse)?;
+        Ok(TypedExpr { id, span, ty, kind })
     }
 
     fn invoke(

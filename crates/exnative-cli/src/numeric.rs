@@ -247,6 +247,7 @@ impl Proof<'_> {
             ExprKind::Map(_)
             | ExprKind::Cond(_)
             | ExprKind::ShortBoolean(_, _, _)
+            | ExprKind::TryRescue { .. }
             | ExprKind::BooleanNot(_)
             | ExprKind::BadBoolean { .. }
             | ExprKind::ForCollect { .. }
@@ -282,6 +283,7 @@ impl Proof<'_> {
             }
             ExprKind::Binary(_)
             | ExprKind::FunctionRef
+            | ExprKind::TryValue
             | ExprKind::Bitstring { .. }
             | ExprKind::Atom(_)
             | ExprKind::Float(_)

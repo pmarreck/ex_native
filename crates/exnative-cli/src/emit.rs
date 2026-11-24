@@ -143,6 +143,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         "bit-construction",
         "try-after",
         "try-else",
+        "try-rescue",
     ]
     .iter()
     .any(|capability| program.reachability.capabilities.contains_key(*capability));
@@ -899,6 +900,7 @@ fn expression<'a>(
     });
     match &expr.kind {
         ExprKind::FunctionRef => rust.push_str("()"),
+        ExprKind::TryValue => rust.push_str("_try_value"),
         ExprKind::Binary(bytes) if representation.owned_binary => {
             write!(rust, "Binary::Literal(&{bytes:?})").unwrap()
         }
@@ -1444,16 +1446,52 @@ fn expression<'a>(
         }
         ExprKind::Case { .. } => case::emit(expr, indices, rust, line, mappings, representation),
         ExprKind::TryAfter { body, cleanup } => {
-            write!(
-                rust,
-                "{{ let _attempt = (|| -> Result<{}, RuntimeError> {{ Ok(",
-                type_name(body.ty, representation)
-            )
-            .unwrap();
-            expression(body, indices, rust, line, mappings, representation);
-            rust.push_str(") })(); let _ = ");
+            rust.push_str("{ let _attempt = ");
+            emit_protected(body, indices, rust, line, mappings, representation);
+            rust.push_str("; let _ = ");
             expression(cleanup, indices, rust, line, mappings, representation);
             rust.push_str("; _attempt? }");
+        }
+        ExprKind::TryRescue {
+            body,
+            success,
+            rescues,
+        } => {
+            rust.push_str("{ match ");
+            emit_protected(body, indices, rust, line, mappings, representation);
+            rust.push_str(" { Ok(_try_value) => ");
+            emit_rescue_result(
+                success,
+                expr.ty,
+                indices,
+                rust,
+                line,
+                mappings,
+                representation,
+            );
+            rust.push_str(", Err(_try_error) => match _try_error.class() { ");
+            for rescue in rescues {
+                rust.push_str("Some(");
+                if let Some(classes) = &rescue.classes {
+                    let classes: Vec<_> =
+                        classes.iter().map(|class| format!("{class:?}")).collect();
+                    rust.push_str(&classes.join(" | "));
+                } else {
+                    rust.push('_');
+                }
+                rust.push_str(") => ");
+                emit_rescue_result(
+                    &rescue.body,
+                    expr.ty,
+                    indices,
+                    rust,
+                    line,
+                    mappings,
+                    representation,
+                );
+                rust.push_str(", ");
+            }
+            rust.push_str("_ => return Err(_try_error), }, } }");
         }
         ExprKind::Block(items) => {
             rust.push_str("{ ");
@@ -1532,6 +1570,44 @@ fn expression<'a>(
             rust.push(')');
         }
     }
+}
+
+fn emit_protected<'a>(
+    body: &'a TypedExpr,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    write!(
+        rust,
+        "(|| -> Result<{}, RuntimeError> {{ Ok(",
+        type_name(body.ty, representation)
+    )
+    .unwrap();
+    expression(body, indices, rust, line, mappings, representation);
+    rust.push_str(") })()");
+}
+
+fn emit_rescue_result<'a>(
+    body: &'a TypedExpr,
+    target: Type,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    write!(
+        rust,
+        "{{ let _handled: {} = ",
+        type_name(body.ty, representation)
+    )
+    .unwrap();
+    expression(body, indices, rust, line, mappings, representation);
+    let result = coerce("_handled", body.ty, target, representation.shapes);
+    write!(rust, "; {result} }}").unwrap();
 }
 
 fn match_value(subject: usize, steps: &[MatchStep], representation: Representation<'_>) -> String {

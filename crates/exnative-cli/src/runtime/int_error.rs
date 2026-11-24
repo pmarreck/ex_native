@@ -25,6 +25,29 @@ impl From<std::io::Error> for RuntimeError {
     }
 }
 
+impl RuntimeError {
+    fn class(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::Arithmetic => "ArithmeticError",
+            Self::SystemLimit => "SystemLimitError",
+            Self::InvalidIntegerText
+            | Self::InvalidRadix
+            | Self::InvalidChardata
+            | Self::BitConstruction(..)
+            | Self::InvalidBoolean => "ArgumentError",
+            Self::UnicodeConversion(_) => "UnicodeConversionError",
+            Self::CaseClause(_) => "CaseClauseError",
+            Self::FunctionClause(_) => "FunctionClauseError",
+            Self::Match(_) => "MatchError",
+            Self::WithClause(_) => "WithClauseError",
+            Self::TryClause(_) => "TryClauseError",
+            Self::CondClause => "CondClauseError",
+            Self::BadBoolean(..) => "BadBooleanError",
+            Self::Io(_) | Self::IntegerInvariant => return None,
+        })
+    }
+}
+
 impl std::fmt::Display for RuntimeError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

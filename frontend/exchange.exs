@@ -184,7 +184,7 @@ defmodule ExNative.Frontend.Exchange do
   end
 
   defp node({:try, _, [options]}, id, file, origin) do
-    if Keyword.drop(options, [:do, :after, :else]) == [] do
+    if Keyword.drop(options, [:do, :after, :else, :rescue]) == [] do
       success =
         case Keyword.fetch(options, :else) do
           {:ok, clauses} -> Enum.with_index(clauses, &case_clause(&1, "#{id}.else.#{&2}", file, origin))
@@ -197,10 +197,17 @@ defmodule ExNative.Frontend.Exchange do
           :error -> nil
         end
 
-      %{kind: "try", body: expression(Keyword.fetch!(options, :do), id <> ".do", file, origin),
-        success: success, cleanup: cleanup}
+      rescues = Enum.with_index(Keyword.get(options, :rescue, []),
+        &rescue_clause(&1, "#{id}.rescue.#{&2}", file, origin))
+
+      if Enum.any?(rescues, &is_nil/1) do
+        unsupported("rescue with an exception binding")
+      else
+        %{kind: "try", body: expression(Keyword.fetch!(options, :do), id <> ".do", file, origin),
+          success: success, cleanup: cleanup, rescues: rescues}
+      end
     else
-      unsupported("try with rescue or catch clauses")
+      unsupported("try with catch clauses")
     end
   end
 
@@ -372,6 +379,23 @@ defmodule ExNative.Frontend.Exchange do
     origin = span(file, meta, fallback)
     {pattern, guards} = guarded_pattern(head)
     clause([pattern], guards, body, id, file, origin)
+  end
+
+  defp rescue_clause({:->, meta, [[head], body]}, id, file, fallback) do
+    origin = span(file, meta, fallback)
+
+    case head do
+      {:_, _, _} ->
+        %{classes: nil, body: expression(body, id <> ".body", file, origin)}
+
+      {:in, _, [{:_, _, _}, [_ | _] = classes]} ->
+        if Enum.all?(classes, &is_atom/1) do
+          %{classes: Enum.map(classes, &module_name/1), body: expression(body, id <> ".body", file, origin)}
+        end
+
+      _ ->
+        nil
+    end
   end
 
   defp with_step({:<-, meta, [head, value]}, id, file, fallback) do
