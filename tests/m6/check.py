@@ -36,6 +36,13 @@ def check_binary_generators(source, paths, root, env):
             assert run(paths["binary-generators"]["executable"], *args, root=root, env=env) == oracle
 
 
+def check_dynamic_generators(source, paths, root, env):
+    oracle = run("elixir", "-r", source, "-e", "NativeDynamicGenerators.main()", root=root, env=env)
+    assert oracle == b"true\n" * 5, oracle
+    if paths:
+        assert run(paths["dynamic-generators"]["executable"], root=root, env=env) == oracle
+
+
 def check_reductions(source, paths, root, env):
     oracle = run("elixir", "-r", source, "-e", "NativeReductions.main()", root=root, env=env)
     assert oracle == b"initialize\n1\n3\nlater clause\n9\ninitialize\n1\n"
@@ -88,6 +95,8 @@ def check_graphs(paths):
                 assert {"for-list", "for-uniq", "for-into", "for-binary-collection"} <= report["capabilities"].keys()
             elif name in {"filter-bindings", "filter-mismatch"}:
                 assert {"for-list", "pattern-assignment"} <= report["capabilities"].keys()
+            elif name == "dynamic-generators":
+                assert {"for-list", "for-binary", "for-variable-binary"} <= report["capabilities"].keys()
             else:
                 generator = "for-binary" if name == "binary-generators" else "for-range"
                 assert {"for-list", generator} <= report["capabilities"].keys()
@@ -101,6 +110,7 @@ if __name__ == "__main__":
         env = {"PATH": os.environ["PATH"], "HOME": str(root), "LANG": "C.UTF-8", "ERL_FLAGS": "+S 2:2"}
         check(fixtures / "comprehensions.ex", paths, root, env)
         check_binary_generators(fixtures / "binary-generators.ex", paths, root, env)
+        check_dynamic_generators(fixtures / "dynamic-generators.ex", paths, root, env)
         check_reductions(fixtures / "reductions.ex", paths, root, env)
         check_unique(fixtures / "options.ex", paths, root, env)
         check_into(fixtures / "options.ex", paths, root, env)

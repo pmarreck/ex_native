@@ -255,6 +255,7 @@ impl Proof<'_> {
             | ExprKind::Float(_)
             | ExprKind::ForItem { .. }
             | ExprKind::ForAccumulator
+            | ExprKind::BitOffset(_)
             | ExprKind::Argv => Ok(None),
             ExprKind::CaseValue { .. } => {
                 if wide_bit_field(&expr.kind) {

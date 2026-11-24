@@ -210,6 +210,12 @@ pub(super) fn emit<'a>(
     }
     if !exhaustive && matches!(failure, MatchFailure::Comprehension) {
         rust.push_str("continue 'exn_for; ");
+    } else if !exhaustive && matches!(failure, MatchFailure::BinaryFrame) {
+        rust.push_str(if representation.bigint {
+            "break 'exn_case Integer::Small(0); "
+        } else {
+            "break 'exn_case 0i64; "
+        });
     } else if !exhaustive {
         let error = if let MatchFailure::Function(id) = failure {
             format!("FunctionClause({:?})", id.to_string())
@@ -218,7 +224,9 @@ pub(super) fn emit<'a>(
                 MatchFailure::Case => "CaseClause",
                 MatchFailure::Assignment => "Match",
                 MatchFailure::WithElse => "WithClause",
-                MatchFailure::Function(_) | MatchFailure::Comprehension => unreachable!(),
+                MatchFailure::Function(_)
+                | MatchFailure::Comprehension
+                | MatchFailure::BinaryFrame => unreachable!(),
             };
             let value = value_text("&_case_subject0", subjects[0].ty, representation);
             format!("{variant}({value})")

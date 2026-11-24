@@ -998,7 +998,10 @@ fn expression<'a>(
         } => {
             rust.push_str("{ let _source = ");
             expression(source, indices, rust, line, mappings, representation);
-            rust.push_str("; 'exn_for: for _for_item in ");
+            let variable = matches!(domain, ForDomain::VariableBits { .. });
+            if !variable {
+                rust.push_str("; 'exn_for: for _for_item in ");
+            }
             match domain {
                 ForDomain::List => rust.push_str("_source.iter().cloned()"),
                 ForDomain::Arguments => rust.push_str("_source.as_slice().iter().cloned()"),
@@ -1011,8 +1014,18 @@ fn expression<'a>(
                 ForDomain::Bits { width } => {
                     write!(rust, "{{ let _view = _source.bit_view(); (0..(_view.bits / {width})).map(move |index| _view.frame(index * {width}, {width})) }}").unwrap();
                 }
+                ForDomain::VariableBits { measure } => {
+                    rust.push_str("; let mut _remaining = _source.bit_view(); 'exn_for: loop { let _for_item = _remaining; let _width = ");
+                    expression(measure, indices, rust, line, mappings, representation);
+                    if representation.bigint {
+                        rust.push_str("; let Integer::Small(_width) = _width else { unreachable!(\"frame width fits a native integer\") }; ");
+                    } else {
+                        rust.push_str("; ");
+                    }
+                    rust.push_str("let _width = _width as usize; if _width == 0 { break 'exn_for; } let _for_item = _remaining.frame(0, _width); _remaining = _remaining.frame(_width, _remaining.bits - _width); ");
+                }
             }
-            rust.push_str(" { let _ = ");
+            rust.push_str(if variable { "let _ = " } else { " { let _ = " });
             expression(body, indices, rust, line, mappings, representation);
             rust.push_str("; } \"nil\" }");
         }
@@ -1025,6 +1038,14 @@ fn expression<'a>(
             rust.push_str(" } else { \"nil\" } }");
         }
         ExprKind::ForItem { .. } => rust.push_str("_for_item"),
+        ExprKind::BitOffset(position) => {
+            let position = bit_position(*position);
+            if representation.bigint {
+                write!(rust, "Integer::Small({position} as i64)").unwrap();
+            } else {
+                write!(rust, "{position} as i64").unwrap();
+            }
+        }
         ExprKind::Map(entries) => {
             let name = type_name(expr.ty, representation);
             write!(

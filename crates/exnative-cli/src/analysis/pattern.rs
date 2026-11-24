@@ -119,6 +119,7 @@ pub enum MatchFailure {
     Assignment,
     WithElse,
     Comprehension,
+    BinaryFrame,
 }
 
 #[derive(Clone)]
@@ -220,6 +221,7 @@ impl Analyzer<'_> {
                 self.record_capability("with", "with")
             }
             MatchFailure::Comprehension => self.record_capability("for-list", "for"),
+            MatchFailure::BinaryFrame => self.record_capability("for-binary", "binary frame"),
         }
         'clauses: for clause in clauses {
             if clause.patterns.len() != roots.len() {
@@ -645,6 +647,20 @@ impl Analyzer<'_> {
         caller: &FunctionId,
         outer: &[(u32, Type)],
     ) -> Result<bool, Diagnostic> {
+        self.bit_segments(segments, span, subject, plan, caller, outer, false)
+            .map(|end| end.is_some())
+    }
+
+    fn bit_segments(
+        &mut self,
+        segments: &[BitSegment],
+        span: &Span,
+        subject: &Subject,
+        plan: &mut PatternPlan,
+        caller: &FunctionId,
+        outer: &[(u32, Type)],
+        measure: bool,
+    ) -> Result<Option<BitPosition>, Diagnostic> {
         let subject = if self
             .shapes
             .alternatives(&subject.ty)
@@ -655,22 +671,23 @@ impl Analyzer<'_> {
         } else {
             let Some(subject) = self.narrow_subject(subject, plan, span, Type::is_bit_sequence)?
             else {
-                return Ok(false);
+                return Ok(None);
             };
             subject
         };
-        let check_each = segments.iter().any(|segment| {
-            matches!(
-                segment,
-                BitSegment::Slice { .. }
-                    | BitSegment::Float { .. }
-                    | BitSegment::Unicode { .. }
-                    | BitSegment::Integer {
-                        size: NumericBitSize::Variable { .. },
-                        ..
-                    }
-            )
-        });
+        let check_each = measure
+            || segments.iter().any(|segment| {
+                matches!(
+                    segment,
+                    BitSegment::Slice { .. }
+                        | BitSegment::Float { .. }
+                        | BitSegment::Unicode { .. }
+                        | BitSegment::Integer {
+                            size: NumericBitSize::Variable { .. },
+                            ..
+                        }
+                )
+            });
         let check_index = plan.checks.len();
         let mut offset = BitPosition::Constant(0);
         for segment in segments {
@@ -684,7 +701,7 @@ impl Analyzer<'_> {
                     pattern,
                 } => {
                     let Some(width) = self.numeric_bit_width(size, plan, caller, outer)? else {
-                        return Ok(false);
+                        return Ok(None);
                     };
                     if matches!(size, NumericBitSize::Variable { .. }) {
                         self.record_capability(
@@ -713,9 +730,12 @@ impl Analyzer<'_> {
                     pattern,
                 } => {
                     let Some(width) = self.numeric_bit_width(size, plan, caller, outer)? else {
-                        return Ok(false);
+                        return Ok(None);
                     };
                     offset = self.bit_extent(&subject, plan, span, start, width, true)?;
+                    if measure {
+                        continue;
+                    }
                     let id = plan.slot();
                     plan.checks.push(MatchCheck::BitDecode {
                         value: subject.expression("bit-pattern-subject", span),
@@ -775,16 +795,18 @@ impl Analyzer<'_> {
                         BitWidth::Constant(bytes.len() * 8),
                         check_each,
                     )?;
-                    plan.checks.push(MatchCheck::Predicate(TypedExpr {
-                        id: "bit-pattern-binary".into(),
-                        span: span.clone(),
-                        ty: Type::Atom,
-                        kind: ExprKind::BitLiteralCheck {
-                            value: Box::new(subject.expression("bit-pattern-subject", span)),
-                            offset: start,
-                            bytes,
-                        },
-                    }));
+                    if !measure {
+                        plan.checks.push(MatchCheck::Predicate(TypedExpr {
+                            id: "bit-pattern-binary".into(),
+                            span: span.clone(),
+                            ty: Type::Atom,
+                            kind: ExprKind::BitLiteralCheck {
+                                value: Box::new(subject.expression("bit-pattern-subject", span)),
+                                offset: start,
+                                bytes,
+                            },
+                        }));
+                    }
                     continue;
                 }
                 BitSegment::Slice {
@@ -802,7 +824,7 @@ impl Analyzer<'_> {
                     }
                     let width = if let Some(size) = size {
                         let Some(width) = self.bit_width(size, *unit, plan, caller, outer)? else {
-                            return Ok(false);
+                            return Ok(None);
                         };
                         width
                     } else {
@@ -843,21 +865,28 @@ impl Analyzer<'_> {
             };
             let mut steps = subject.steps.clone();
             steps.push(step);
-            if !self.pattern(
-                field,
-                &Subject {
-                    index: subject.index,
-                    ty,
-                    steps,
-                },
-                plan,
-                caller,
-                outer,
-            )? {
-                return Ok(false);
+            let field_subject = Subject {
+                index: subject.index,
+                ty,
+                steps,
+            };
+            if measure {
+                if let PatternNode::Variable {
+                    version: Some(version),
+                } = &field.node
+                {
+                    plan.bindings
+                        .entry(*version)
+                        .or_insert_with(|| (field_subject, field.span.clone()));
+                }
+            } else if !self.pattern(field, &field_subject, plan, caller, outer)? {
+                return Ok(None);
             }
         }
         self.record_capability("bit-segments", "binary or bitstring pattern");
+        if measure {
+            return Ok(Some(offset));
+        }
         let length_index = if check_each {
             plan.checks.len()
         } else {
@@ -875,7 +904,7 @@ impl Analyzer<'_> {
                 },
             }),
         );
-        Ok(true)
+        Ok(Some(offset))
     }
 
     fn bit_width(

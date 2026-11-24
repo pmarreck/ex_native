@@ -332,6 +332,17 @@ impl TypedExpr {
             ExprKind::ForCollect { body, seed, .. } => {
                 (from_ref(body.as_ref()), &[], seed.as_deref())
             }
+            ExprKind::ForLoop {
+                source,
+                body,
+                domain,
+            } => {
+                let frame = match domain {
+                    ForDomain::VariableBits { measure } => Some(measure.as_ref()),
+                    _ => None,
+                };
+                (from_ref(source.as_ref()), from_ref(body.as_ref()), frame)
+            }
             ExprKind::ListFirst { list, default } => {
                 (from_ref(list.as_ref()), &[], default.as_deref())
             }
@@ -342,11 +353,6 @@ impl TypedExpr {
             | ExprKind::FloatBinary(_, left, right)
             | ExprKind::Compare(_, left, right)
             | ExprKind::ShortBoolean(_, left, right)
-            | ExprKind::ForLoop {
-                source: left,
-                body: right,
-                ..
-            }
             | ExprKind::ForFilter {
                 condition: left,
                 body: right,
@@ -379,6 +385,7 @@ impl TypedExpr {
             | ExprKind::Argv
             | ExprKind::ForItem { .. }
             | ExprKind::ForAccumulator
+            | ExprKind::BitOffset(_)
             | ExprKind::Map(_)
             | ExprKind::Cond(_)
             | ExprKind::Struct(_) => (&[], &[], None),
@@ -520,6 +527,7 @@ pub enum ExprKind {
         value: Box<TypedExpr>,
         in_bytes: bool,
     },
+    BitOffset(BitPosition),
     Case {
         subjects: Vec<TypedExpr>,
         clauses: Vec<CaseClause>,
@@ -546,6 +554,9 @@ pub enum ForDomain {
     },
     Bits {
         width: usize,
+    },
+    VariableBits {
+        measure: Box<TypedExpr>,
     },
 }
 

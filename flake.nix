@@ -217,6 +217,7 @@
       comprehensionApplications = {
         comprehensions = applicationFor comprehensionFixtures "comprehensions" "NativeComprehensions.main/0" null;
         binary-generators = applicationFor comprehensionFixtures "binary-generators" "NativeBinaryGenerators.main/0" null;
+        dynamic-generators = applicationFor comprehensionFixtures "dynamic-generators" "NativeDynamicGenerators.main/0" null;
         wide-ranges = applicationFor comprehensionFixtures "comprehensions" "NativeComprehensions.wide_ranges/0" bigintVendor;
         reductions = applicationFor comprehensionFixtures "reductions" "NativeReductions.main/0" bigintVendor;
         reduce-mismatch = applicationFor comprehensionFixtures "reductions" "NativeReductions.mismatch/0" null;

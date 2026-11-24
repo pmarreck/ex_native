@@ -252,7 +252,7 @@ impl Analyzer<'_> {
             } => {
                 let source = self.expression(value, caller, scope)?;
                 let (domain, element) = if *binary {
-                    self.bit_generator(&source, pattern)?
+                    self.bit_generator(&source, pattern, caller, scope)?
                 } else {
                     self.generator_domain(&source)?
                 };
@@ -390,6 +390,8 @@ impl Analyzer<'_> {
         &mut self,
         source: &TypedExpr,
         pattern: &Pattern,
+        caller: &FunctionId,
+        scope: &[(u32, Type)],
     ) -> Result<(ForDomain, Option<Type>), Diagnostic> {
         if !self
             .shapes
@@ -410,50 +412,91 @@ impl Analyzer<'_> {
                 &pattern.span,
             ));
         };
-        let width = segments
-            .iter()
-            .try_fold(0usize, |total, segment| {
-                let width = match segment {
-                    BitSegment::Integer {
-                        size: NumericBitSize::Fixed { width },
-                        ..
-                    }
-                    | BitSegment::Float {
-                        size: NumericBitSize::Fixed { width },
-                        ..
-                    } => Some(*width),
-                    BitSegment::LiteralBinary { hex, .. } => (hex.len() / 2).checked_mul(8),
-                    BitSegment::Slice {
-                        size:
-                            Some(Expr {
-                                node: Node::Integer { decimal },
-                                ..
-                            }),
-                        unit,
-                        ..
-                    } => decimal
-                        .parse::<usize>()
-                        .ok()
-                        .and_then(|size| size.checked_mul(*unit)),
-                    _ => None,
-                }?;
-                total.checked_add(width)
-            })
-            .filter(|width| *width != 0)
-            .ok_or_else(|| {
-                self.reject(
-                    "EXN-PATTERN",
-                    "native binary generators currently require a fixed positive frame width",
-                    &pattern.span,
-                )
-            })?;
-        let element = if width % 8 == 0 {
-            Type::Binary
-        } else {
-            Type::Bitstring
-        };
         self.record_capability("for-binary", "binary generator");
-        Ok((ForDomain::Bits { width }, Some(element)))
+        if let Some(width) = segments.iter().try_fold(0usize, |total, segment| {
+            total.checked_add(fixed_width(segment)?)
+        }) && width > 0
+        {
+            let element = if width % 8 == 0 {
+                Type::Binary
+            } else {
+                Type::Bitstring
+            };
+            return Ok((ForDomain::Bits { width }, Some(element)));
+        }
+        if !segments.iter().any(|bit| {
+            fixed_width(bit).is_some_and(|width| width > 0)
+                || matches!(bit, BitSegment::Unicode { .. })
+        }) {
+            return Err(self.reject(
+                "EXN-PATTERN",
+                "binary generator needs a segment that consumes input",
+                &pattern.span,
+            ));
+        }
+        let span = &pattern.span;
+        let subject = Subject {
+            index: 0,
+            ty: Type::Bitstring,
+            steps: Vec::new(),
+        };
+        let mut plan = PatternPlan::default();
+        let mut clauses = Vec::new();
+        if let Some(end) =
+            self.bit_segments(segments, span, &subject, &mut plan, caller, scope, true)?
+        {
+            plan.bindings.clear();
+            let body = TypedExpr {
+                id: format!("{}.frame-width", source.id),
+                span: span.clone(),
+                ty: Type::Integer,
+                kind: ExprKind::BitOffset(end),
+            };
+            clauses.push(plan.clause(Vec::new(), body));
+        }
+        let remaining = TypedExpr {
+            id: format!("{}.frame-input", source.id),
+            span: span.clone(),
+            ty: Type::Bitstring,
+            kind: ExprKind::ForItem { bit_frame: true },
+        };
+        let (_, kind) =
+            self.case_expression(vec![remaining], clauses, false, MatchFailure::BinaryFrame);
+        let measure = Box::new(TypedExpr {
+            id: format!("{}.measure", source.id),
+            span: span.clone(),
+            ty: Type::Integer,
+            kind,
+        });
+        self.record_capability("for-variable-binary", "variable-width binary generator");
+        Ok((ForDomain::VariableBits { measure }, Some(Type::Bitstring)))
+    }
+}
+
+fn fixed_width(segment: &BitSegment) -> Option<usize> {
+    match segment {
+        BitSegment::Integer {
+            size: NumericBitSize::Fixed { width },
+            ..
+        }
+        | BitSegment::Float {
+            size: NumericBitSize::Fixed { width },
+            ..
+        } => Some(*width),
+        BitSegment::LiteralBinary { hex, .. } => (hex.len() / 2).checked_mul(8),
+        BitSegment::Slice {
+            size:
+                Some(Expr {
+                    node: Node::Integer { decimal },
+                    ..
+                }),
+            unit,
+            ..
+        } => decimal
+            .parse::<usize>()
+            .ok()
+            .and_then(|size| size.checked_mul(*unit)),
+        _ => None,
     }
 }
 
