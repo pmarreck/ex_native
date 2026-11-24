@@ -417,12 +417,12 @@ defmodule ExNative.Frontend.Exchange do
     origin = span(file, meta, fallback)
 
     case bit_format(spec) do
-      {:ok, %{type: :binary, size: size} = format} ->
+      {:ok, %{type: type, size: size} = format} when type in [:binary, :bitstring] ->
         %{
-          kind: "binary",
+          kind: "slice",
           span: origin,
           size: bit_size_expression(size, id <> ".size", file, origin),
-          unit: format.unit || 8,
+          unit: format.unit || if(type == :binary, do: 8, else: 1),
           pattern: pattern(value, id, file, origin)
         }
 
@@ -498,7 +498,7 @@ defmodule ExNative.Frontend.Exchange do
     with {:ok, format} <- bit_options(left, format), do: bit_options(right, format)
   end
 
-  defp bit_options({type, _, _}, format) when type in [:integer, :binary],
+  defp bit_options({type, _, _}, format) when type in [:integer, :binary, :bitstring],
     do: {:ok, %{format | type: type}}
   defp bit_options({:size, _, [size]}, format),
     do: {:ok, %{format | size: size}}

@@ -49,6 +49,10 @@ pub enum Type {
 }
 
 impl Type {
+    pub fn is_bit_sequence(self) -> bool {
+        matches!(self, Self::Binary | Self::Bitstring)
+    }
+
     pub fn comparison_rank(self) -> Option<u8> {
         match self {
             Self::Integer | Self::Float => Some(0),
@@ -1205,7 +1209,12 @@ impl Analyzer<'_> {
             }
             Adapter::BitSize | Adapter::ByteSize => {
                 let value = args.next().expect("resolved bitstring adapter arity");
-                if !matches!(value.ty, Type::Binary | Type::Bitstring) {
+                if !self
+                    .shapes
+                    .alternatives(&value.ty)
+                    .iter()
+                    .all(|ty| ty.is_bit_sequence())
+                {
                     return Err(self.reject(
                         "EXN-TYPE",
                         "expected a binary or bitstring",

@@ -1,10 +1,12 @@
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone)]
 struct Bitstring {
-    bytes: &'static [u8],
+    backing: Binary,
+    start: usize,
     bits: usize,
 }
 
 struct BitView<'a> {
+    backing: &'a Binary,
     bytes: &'a [u8],
     start: usize,
     bits: usize,
@@ -14,21 +16,15 @@ impl Binary {
     fn bit_view(&self) -> BitView<'_> {
         match self {
             Self::Slice(slice) => BitView {
+                backing: &slice.source,
                 bytes: slice.source.as_bytes(),
                 start: slice.start,
                 bits: slice.len * 8,
             },
             _ => {
                 let bytes = self.as_bytes();
-                BitView { bytes, start: 0, bits: bytes.len() * 8 }
+                BitView { backing: self, bytes, start: 0, bits: bytes.len() * 8 }
             }
-        }
-    }
-
-    fn slice_bits(&self, offset: usize, width: usize) -> Self {
-        match self {
-            Self::Slice(slice) => Self::bit_slice(slice.source.clone(), slice.start + offset, width),
-            _ => Self::bit_slice(self.clone(), offset, width),
         }
     }
 
@@ -54,16 +50,60 @@ impl Binary {
 }
 
 impl Bitstring {
-    fn bit_view(&self) -> BitView<'_> {
-        BitView { bytes: self.bytes, start: 0, bits: self.bits }
+    fn literal(bytes: &'static [u8], bits: usize) -> Self {
+        Self { backing: Binary::Literal(bytes), start: 0, bits }
     }
 
-    fn slice_bits(&self, offset: usize, width: usize) -> Binary {
-        Binary::bit_slice(Binary::Literal(self.bytes), offset, width)
+    fn bit_view(&self) -> BitView<'_> {
+        BitView {
+            backing: &self.backing,
+            bytes: self.backing.as_bytes(),
+            start: self.start,
+            bits: self.bits,
+        }
     }
 }
 
+impl PartialEq for Bitstring {
+    fn eq(&self, other: &Self) -> bool {
+        if self.bits != other.bits {
+            return false;
+        }
+        let left = self.bit_view();
+        let right = other.bit_view();
+        let mut offset = 0;
+        if self.start.is_multiple_of(8) && other.start.is_multiple_of(8) {
+            let whole_bytes = self.bits / 8;
+            let left_start = self.start / 8;
+            let right_start = other.start / 8;
+            if left.bytes[left_start..left_start + whole_bytes]
+                != right.bytes[right_start..right_start + whole_bytes]
+            {
+                return false;
+            }
+            offset = whole_bytes * 8;
+        }
+        (offset..self.bits).step_by(8).all(|position| {
+            let width = (self.bits - position).min(8);
+            left.chunk(position, width) == right.chunk(position, width)
+        })
+    }
+}
+
+impl Eq for Bitstring {}
+
 impl BitView<'_> {
+    fn binary_slice(&self, offset: usize, width: usize) -> Binary {
+        debug_assert!(offset + width <= self.bits);
+        Binary::bit_slice(self.backing.clone(), self.start + offset, width)
+    }
+
+    fn bitstring_slice(&self, offset: usize, width: usize) -> Bitstring {
+        debug_assert!(offset + width <= self.bits);
+        debug_assert!(!width.is_multiple_of(8));
+        Bitstring { backing: self.backing.clone(), start: self.start + offset, bits: width }
+    }
+
     fn checked_end(&self, offset: usize, width: usize) -> Option<usize> {
         offset.checked_add(width).filter(|end| *end <= self.bits)
     }

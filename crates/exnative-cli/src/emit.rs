@@ -403,6 +403,17 @@ fn emit_shapes(rust: &mut String, representation: Representation<'_>) {
                     writeln!(rust, "    V{index}({}),", type_name(*ty, representation)).unwrap();
                 }
                 rust.push_str("}\n\n");
+                if types.iter().all(|ty| ty.is_bit_sequence()) {
+                    writeln!(
+                        rust,
+                        "impl Shape{id} {{ fn bit_view(&self) -> BitView<'_> {{ match self {{"
+                    )
+                    .unwrap();
+                    for index in 0..types.len() {
+                        writeln!(rust, "    Self::V{index}(value) => value.bit_view(),").unwrap();
+                    }
+                    rust.push_str("} } }\n\n");
+                }
             }
             Shape::Tuple(fields) => {
                 emit_product(rust, representation, id, fields.iter().copied());
@@ -752,7 +763,7 @@ fn expression<'a>(
         }
         ExprKind::Binary(bytes) => write!(rust, "&{bytes:?}").unwrap(),
         ExprKind::Bitstring { bytes, bits } => {
-            write!(rust, "Bitstring {{ bytes: &{bytes:?}, bits: {bits} }}").unwrap();
+            write!(rust, "Bitstring::literal(&{bytes:?}, {bits})").unwrap();
         }
         ExprKind::Atom(atom) => write!(rust, "{atom:?}").unwrap(),
         ExprKind::Integer(value) if representation.bigint => {
@@ -1245,10 +1256,33 @@ fn match_value(subject: usize, steps: &[MatchStep], representation: Representati
                     value = format!("Integer::Small({value})");
                 }
             }
-            MatchStep::BinarySlice { start, end } => {
+            MatchStep::Slice { start, end, ty } => {
                 let width = bit_width(*start, *end);
                 let start = bit_position(*start);
-                value = format!("({value}).slice_bits({start}, {width})");
+                value = match ty {
+                    Type::Binary => format!("({value}).bit_view().binary_slice({start}, {width})"),
+                    Type::Bitstring => {
+                        format!("({value}).bit_view().bitstring_slice({start}, {width})")
+                    }
+                    Type::Shape(_) => {
+                        let binary = coerce(
+                            &format!("_view.binary_slice({start}, _width)"),
+                            Type::Binary,
+                            *ty,
+                            representation.shapes,
+                        );
+                        let bitstring = coerce(
+                            &format!("_view.bitstring_slice({start}, _width)"),
+                            Type::Bitstring,
+                            *ty,
+                            representation.shapes,
+                        );
+                        format!(
+                            "{{ let _source = &({value}); let _view = _source.bit_view(); let _width: usize = {width}; if _width.is_multiple_of(8) {{ {binary} }} else {{ {bitstring} }} }}"
+                        )
+                    }
+                    _ => unreachable!("segment view has a bit sequence type"),
+                };
             }
         }
     }
@@ -1272,5 +1306,5 @@ fn bit_width(start: BitPosition, end: BitPosition) -> String {
 fn needs_clone(ty: Type, representation: Representation<'_>) -> bool {
     (representation.owned_binary && matches!(ty, Type::Binary | Type::BinaryList))
         || (representation.bigint && ty == Type::Integer)
-        || matches!(ty, Type::Shape(_))
+        || matches!(ty, Type::Bitstring | Type::Shape(_))
 }

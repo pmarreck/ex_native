@@ -103,9 +103,10 @@ pub enum MatchStep {
         signed: bool,
         wide: bool,
     },
-    BinarySlice {
+    Slice {
         start: BitPosition,
         end: BitPosition,
+        ty: Type,
     },
 }
 
@@ -601,16 +602,24 @@ impl Analyzer<'_> {
         caller: &FunctionId,
         outer: &[(u32, Type)],
     ) -> Result<bool, Diagnostic> {
-        let Some(subject) = self.narrow_subject(subject, plan, span, |ty| {
-            matches!(ty, Type::Binary | Type::Bitstring)
-        })?
-        else {
-            return Ok(false);
+        let subject = if self
+            .shapes
+            .alternatives(&subject.ty)
+            .iter()
+            .all(|ty| ty.is_bit_sequence())
+        {
+            subject.clone()
+        } else {
+            let Some(subject) = self.narrow_subject(subject, plan, span, Type::is_bit_sequence)?
+            else {
+                return Ok(false);
+            };
+            subject
         };
         let check_each = segments.iter().any(|segment| {
             matches!(
                 segment,
-                BitSegment::Binary { .. }
+                BitSegment::Slice { .. }
                     | BitSegment::Integer {
                         size: IntegerBitSize::Variable { .. },
                         ..
@@ -681,16 +690,16 @@ impl Analyzer<'_> {
                     }));
                     continue;
                 }
-                BitSegment::Binary {
+                BitSegment::Slice {
                     span,
                     size,
                     unit,
                     pattern,
                 } => {
-                    if *unit == 0 || unit % 8 != 0 {
+                    if *unit == 0 {
                         return Err(self.reject(
-                            "EXN-PATTERN",
-                            "binary segments currently require a unit divisible by eight",
+                            "EXN-INTERNAL",
+                            "bit segment unit must be positive",
                             span,
                         ));
                     }
@@ -702,12 +711,29 @@ impl Analyzer<'_> {
                     } else {
                         BitWidth::Remaining(*unit)
                     };
+                    let ty = match width {
+                        BitWidth::Constant(bits) if bits % 8 == 0 => Type::Binary,
+                        BitWidth::Constant(_) => Type::Bitstring,
+                        _ if unit % 8 == 0 => Type::Binary,
+                        _ => self.shapes.union([Type::Binary, Type::Bitstring]),
+                    };
                     offset = self.bit_extent(&subject, plan, span, start, width, true)?;
-                    self.record_capability("binary-slices", "sized binary segments and tails");
+                    if ty == Type::Binary {
+                        self.record_capability("binary-slices", "sized binary segments and tails");
+                    } else {
+                        self.record_capability(
+                            "bitstring-slices",
+                            "sized bitstring segments and tails",
+                        );
+                    }
                     (
                         pattern,
-                        Type::Binary,
-                        MatchStep::BinarySlice { start, end: offset },
+                        ty,
+                        MatchStep::Slice {
+                            start,
+                            end: offset,
+                            ty,
+                        },
                     )
                 }
                 BitSegment::Unsupported { span, description } => {

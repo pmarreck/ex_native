@@ -246,7 +246,7 @@ pub enum BitSegment {
         span: Span,
         hex: String,
     },
-    Binary {
+    Slice {
         span: Span,
         size: Option<Expr>,
         unit: usize,
