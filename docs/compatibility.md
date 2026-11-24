@@ -88,6 +88,8 @@ The native grapheme operations use Unicode 16.0 data from `unicode-segmentation`
 
 The [grapheme clipping example](../examples/grapheme-clip.ex) walks the requested prefix with `String.next_grapheme_size/1` and returns a binary slice. The differential tests cover combining marks, emoji sequences and flags, a CRLF cluster, malformed bytes, and limits from negative values to arbitrary-precision integers. Run `exn run examples/grapheme-clip.ex --entry ExNativeGraphemeClip.main/0 --native -- 2 'é👩‍🔬Z'` to clip the sample text to two graphemes.
 
+Native `String.split/1` implements the byte-level whitespace split used by interpolated `~w` string lists. Tests exercise all 22 breakable whitespace codepoints, the three nonbreaking spaces, malformed bytes, empty output, and unaligned binary views. The split shares the input bytes and omits the grapheme package. [Elixir `String.Break`](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/unicode/unicode.ex#L467-L553)
+
 ## Regular expressions
 
 The frontend extracts source bytes and options from literal `~r` and `~R` values. A native program compiles those bytes using a static PCRE2 10.47 library, the version reported by the pinned OTP oracle. Tests cover `Regex.match?/2`, `String.match?/2`, and `=~`, with backreferences, lookahead, Unicode properties, caseless matching, the CRLF newline option, NUL bytes, and invalid UTF-8. The tests also check that binary substring matching omits PCRE2 and that the regex executable has no shared library dependencies. [Elixir modifier translation](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/lib/regex.ex#L975-L999) and [PCRE2 API](https://www.pcre.org/current/doc/html/pcre2api.html)

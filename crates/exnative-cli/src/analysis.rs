@@ -74,6 +74,7 @@ pub enum Adapter {
     Puts,
     Argv,
     Join,
+    SplitWords,
     StringToCharlist,
     Grapheme(GraphemeOp),
     Regex(RegexCall),
@@ -175,6 +176,7 @@ impl Adapter {
                 })
             }
             ("String", "match?", 2) => Some(Self::Regex(RegexCall::StringFirst)),
+            ("String", "split", 1) => Some(Self::SplitWords),
             ("String.Chars", "to_string", 1) => Some(Self::StringChars),
             ("Kernel", "=~", 2) => Some(Self::Regex(RegexCall::Operator)),
             ("List", "to_string", 1) => Some(Self::ListToString),
@@ -277,6 +279,7 @@ impl Adapter {
                 (true, true) => "Regex.compile!/2",
             },
             Self::StringChars => "String.Chars.to_string/1",
+            Self::SplitWords => "String.split/1",
             Self::Regex(RegexCall::StringFirst) => "String.match?/2",
             Self::Regex(RegexCall::Operator) | Self::BinaryContains => "Kernel.=~/2",
             Self::ListToString => "List.to_string/1",
@@ -339,6 +342,7 @@ impl Adapter {
             Self::Regex(_) => "regex",
             Self::CompileRegex { .. } => "regex-compile",
             Self::StringChars => "string-interpolation",
+            Self::SplitWords => "split-words",
             Self::BinaryContains => "binary-search",
             Self::Argv => "argv",
             Self::Join => "binary-assembly",
@@ -560,6 +564,7 @@ impl TypedExpr {
             | ExprKind::BitSize { value, .. }
             | ExprKind::ForYield { value, .. }
             | ExprKind::StringToCharlist(value)
+            | ExprKind::SplitWords(value)
             | ExprKind::StringChars(value)
             | ExprKind::Grapheme(_, value)
             | ExprKind::ChardataToBinary { value, .. }
@@ -823,6 +828,7 @@ pub enum ExprKind {
     },
     BitBuild(Vec<BitPart>),
     StringToCharlist(Box<TypedExpr>),
+    SplitWords(Box<TypedExpr>),
     StringChars(Box<TypedExpr>),
     Grapheme(GraphemeOp, Box<TypedExpr>),
     ChardataToBinary {
@@ -2437,6 +2443,20 @@ impl Analyzer<'_> {
             Adapter::StringChars => {
                 let value = args.next().expect("resolved String.Chars arity");
                 return self.string_chars(value);
+            }
+            Adapter::SplitWords => {
+                let value = args.next().expect("resolved String.split arity");
+                if value.ty != Type::Binary {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "String.split/1 requires a binary",
+                        &value.span,
+                    ));
+                }
+                (
+                    self.shapes.list(Some(Type::Binary)),
+                    ExprKind::SplitWords(Box::new(value)),
+                )
             }
             Adapter::BinaryContains => (
                 Type::Atom,

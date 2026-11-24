@@ -95,6 +95,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .contains_key(Adapter::Join.name());
     let bigint = program.uses_bigint();
     let graphemes = program.uses_graphemes();
+    let split_words = program
+        .reachability
+        .capabilities
+        .contains_key("split-words");
     let regex = program.uses_regex();
     let binary_part = program
         .reachability
@@ -124,6 +128,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .contains_key("utf8-chardata");
     let representation = Representation {
         owned_binary: chardata
+            || split_words
             || argv
             || join
             || formatting
@@ -192,6 +197,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         || output_types.contains(&Type::Binary);
     if representation.owned_binary {
         rust.push_str(include_str!("runtime/binary.rs"));
+        rust.push('\n');
+    }
+    if split_words {
+        rust.push_str(include_str!("runtime/split_words.rs"));
         rust.push('\n');
     }
     if bit_runtime {
@@ -1203,6 +1212,11 @@ fn expression<'a>(
             expression(value, indices, rust, line, mappings, representation);
             let formatted = string_chars("_item", value.ty, representation);
             write!(rust, "; {formatted} }}").unwrap();
+        }
+        ExprKind::SplitWords(value) => {
+            rust.push_str("split_words(&(");
+            expression(value, indices, rust, line, mappings, representation);
+            rust.push_str("))");
         }
         ExprKind::ChardataToBinary { value, io } => {
             rust.push_str("chardata_to_binary(&(");

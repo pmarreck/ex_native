@@ -273,6 +273,7 @@
         encoding-width = applicationFor bitFixtures "encoding" "NativeBitEncoding.invalid_float/0" null;
         encoding-scalar = applicationFor bitFixtures "encoding" "NativeBitEncoding.invalid_scalar/0" null;
         chardata = applicationFor bitFixtures "chardata" "NativeChardata.main/0" null;
+        word-sigil = applicationFor bitFixtures "chardata" "NativeChardata.word_sigil/0" null;
         chardata-list = applicationFor bitFixtures "chardata" "NativeChardata.bad_list/0" null;
         chardata-binary = applicationFor bitFixtures "chardata" "NativeChardata.bad_binary/0" null;
         chardata-puts = applicationFor bitFixtures "chardata" "NativeChardata.bad_puts/0" null;

@@ -265,6 +265,7 @@ impl Proof<'_> {
             | ExprKind::BitBuild(_)
             | ExprKind::BinaryPart(_)
             | ExprKind::StringToCharlist(_)
+            | ExprKind::SplitWords(_)
             | ExprKind::StringChars(_)
             | ExprKind::Grapheme(..)
             | ExprKind::ChardataToBinary { .. }

@@ -36,6 +36,23 @@ defmodule NativeChardata do
     List.to_string([?A, 0xD800])
   end
 
+  def word_sigil do
+    input = List.first(System.argv(), "café\u2003tea")
+    words = ~w[head #{input} tail]s
+    IO.puts(length(words))
+    for word <- words, do: IO.puts(word)
+
+    raw = <<255, 0xE2, 0x80, 0x83, 0, 0xC2, 0x85, 1>>
+    IO.puts(String.split(raw) === [<<255>>, <<0>>, <<1>>])
+    stuck = "a\u00A0b\u2007c\u202Fd"
+    IO.puts(String.split(stuck) === [stuck])
+    IO.puts(String.split("\t\u1680\u3000") === [])
+
+    length = byte_size(input)
+    <<_::1, unaligned::binary-size(^length), 0::7>> = <<1::1, input::binary, 0::7>>
+    IO.puts(String.split(unaligned) === String.split(input))
+  end
+
   def bad_binary do
     String.to_charlist(<<65, 0xE2, 0x82>>)
   end
