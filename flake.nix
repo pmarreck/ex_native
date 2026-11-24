@@ -136,6 +136,10 @@
         bitwise-big = applicationFor numericFixtures "bitwise-big" "BigBitwise.main/0" bigintVendor;
         bounded = applicationFor numericFixtures "bounded" "BoundedIntegers.main/0" null;
         comparison = applicationFor numericFixtures "comparison" "ScalarComparisons.main/0" null;
+        float = applicationFor numericFixtures "float" "FloatArithmetic.main/0" null;
+        float-big = applicationFor numericFixtures "float-big" "FloatBigArithmetic.main/0" bigintVendor;
+        float-overflow = applicationFor numericFixtures "float-overflow" "FloatOverflow.main/0" null;
+        float-zero = applicationFor numericFixtures "float-zero" "FloatZeroDivisor.main/0" null;
         promotion = applicationFor numericFixtures "promotion" "PromotedIntegers.main/0" bigintVendor;
         zero = applicationFor numericFixtures "zero" "ZeroDivisor.main/0" null;
         zero-big = applicationFor numericFixtures "zero-big" "BigZeroDivisor.main/0" bigintVendor;

@@ -136,6 +136,8 @@ impl Proof<'_> {
                 Ok(None)
             }
             ExprKind::Map(_)
+            | ExprKind::FloatUnary(_, _)
+            | ExprKind::FloatBinary(_, _, _)
             | ExprKind::MapGet { .. }
             | ExprKind::MapHasKey { .. }
             | ExprKind::Length(_)

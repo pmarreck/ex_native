@@ -26,7 +26,7 @@ The matrix tracks full requirements and gates. The [M0 report](m0.md) records th
 | G00 | planned | Locked environment, canonical build, full tests, clean-source rebuild, and version report |
 | G01 | planned | Lexical expansion, hygiene, spans, tagged exchange, and compile-failure fixtures |
 | G02 | planned | Native representations, unions, maps, checked contracts, and unresolved boundary diagnostics |
-| G03 | planned | Bounded and arbitrary-precision integers, signed bitwise operations, scalar ordering, scalar and structural equality, and exact numeric map keys pass differential checks. Float arithmetic and radix conversions remain open. |
+| G03 | planned | Checked integer and float arithmetic, signed bitwise operations, scalar ordering, scalar and structural equality, and exact numeric map keys pass differential checks. Radix conversions remain open. |
 | G04 | planned | Clause priority, nested patterns, pins, list tails, map presence and struct identity, guard failure, `with` failure values and `else`, closures, exception classes, and evaluation order. The M6 corpus also exercises `for` pattern filtering and `into:`, `uniq:`, and `reduce:`. |
 | G05 | planned | Binary and bitstring patterns and construction with widths 0–16, unaligned fields, signedness, endianness, dynamic sizes, short input and trailing bits, plus Unicode, sigils, and regex. A custom macro-defined sigil with a portable expansion already passes the M1 fixture. |
 | G06 | planned | Code inspection, bounded stack, ten million transfers, and retained-state measurements |

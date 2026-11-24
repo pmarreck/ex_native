@@ -56,6 +56,10 @@ CASES = {
         0,
         False,
     ),
+    "float": ("FloatArithmetic", lines(*(["true"] * 13)), 0, False),
+    "float-big": ("FloatBigArithmetic", lines(*(["true"] * 5), "right"), 1, True),
+    "float-overflow": ("FloatOverflow", b"before\n", 1, False),
+    "float-zero": ("FloatZeroDivisor", b"before\n", 1, False),
     "zero": ("ZeroDivisor", b"before\n", 1, False),
     "zero-big": ("BigZeroDivisor", b"before\n", 1, True),
 }
@@ -106,6 +110,8 @@ def check(fixtures, paths, scratch):
         report = json.loads((evidence / "reachability.json").read_text())
         assert report["dependencies"] == (["ibig"] if bigint else [])
         assert ("bigint" in report["capabilities"]) == bigint
+        if name.startswith("float"):
+            assert "float-arithmetic" in report["capabilities"]
     if paths is not None:
         invalid = scratch / "wrong-type.ex"
         invalid.write_text(

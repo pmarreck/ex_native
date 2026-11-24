@@ -60,6 +60,8 @@ pub enum Adapter {
     Join,
     IntegerUnary(Unary),
     IntegerBinary(BinaryOp),
+    FloatUnary(Unary),
+    FloatBinary(FloatOp),
     Compare(Comparison),
     MapGet,
     MapGetDefault,
@@ -70,6 +72,25 @@ pub enum Adapter {
     ListFirstDefault,
     TupleSize,
     TupleElement,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum FloatOp {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+}
+
+impl FloatOp {
+    pub fn symbol(self) -> char {
+        match self {
+            Self::Add => '+',
+            Self::Subtract => '-',
+            Self::Multiply => '*',
+            Self::Divide => '/',
+        }
+    }
 }
 
 impl Adapter {
@@ -85,6 +106,7 @@ impl Adapter {
             ("erlang" | "Kernel", "+", 2) => Some(Self::IntegerBinary(BinaryOp::Add)),
             ("erlang" | "Kernel", "-", 2) => Some(Self::IntegerBinary(BinaryOp::Subtract)),
             ("erlang" | "Kernel", "*", 2) => Some(Self::IntegerBinary(BinaryOp::Multiply)),
+            ("erlang" | "Kernel", "/", 2) => Some(Self::FloatBinary(FloatOp::Divide)),
             ("erlang" | "Kernel", "div", 2) => Some(Self::IntegerBinary(BinaryOp::Divide)),
             ("erlang" | "Kernel", "rem", 2) => Some(Self::IntegerBinary(BinaryOp::Remainder)),
             ("Integer", "floor_div", 2) => Some(Self::IntegerBinary(BinaryOp::FloorDivide)),
@@ -114,6 +136,21 @@ impl Adapter {
         }
     }
 
+    fn specialize(self, args: &[TypedExpr]) -> Self {
+        if !args.iter().any(|arg| arg.ty == Type::Float) {
+            return self;
+        }
+        match self {
+            Self::IntegerUnary(op @ (Unary::Plus | Unary::Negate | Unary::Abs)) => {
+                Self::FloatUnary(op)
+            }
+            Self::IntegerBinary(BinaryOp::Add) => Self::FloatBinary(FloatOp::Add),
+            Self::IntegerBinary(BinaryOp::Subtract) => Self::FloatBinary(FloatOp::Subtract),
+            Self::IntegerBinary(BinaryOp::Multiply) => Self::FloatBinary(FloatOp::Multiply),
+            _ => self,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Puts => "IO.puts/1",
@@ -135,6 +172,11 @@ impl Adapter {
             Self::IntegerBinary(BinaryOp::BitXor) => "Bitwise.bxor/2",
             Self::IntegerBinary(BinaryOp::ShiftLeft) => "Bitwise.bsl/2",
             Self::IntegerBinary(BinaryOp::ShiftRight) => "Bitwise.bsr/2",
+            Self::FloatUnary(op) => Self::IntegerUnary(op).name(),
+            Self::FloatBinary(FloatOp::Add) => "Kernel.+/2",
+            Self::FloatBinary(FloatOp::Subtract) => "Kernel.-/2",
+            Self::FloatBinary(FloatOp::Multiply) => "Kernel.*/2",
+            Self::FloatBinary(FloatOp::Divide) => "Kernel.//2",
             Self::Compare(operation) => operation.name(),
             Self::MapGet => "Map.get/2",
             Self::MapGetDefault => "Map.get/3",
@@ -154,6 +196,7 @@ impl Adapter {
             Self::Argv => "argv",
             Self::Join => "binary-assembly",
             Self::IntegerUnary(_) | Self::IntegerBinary(_) => "integer-arithmetic",
+            Self::FloatUnary(_) | Self::FloatBinary(_) => "float-arithmetic",
             Self::Compare(_) => "comparison",
             Self::MapGet | Self::MapGetDefault | Self::MapHasKey | Self::MapSize => "typed-map",
             Self::ListLength | Self::ListFirst | Self::ListFirstDefault => "typed-list",
@@ -209,12 +252,14 @@ impl TypedExpr {
             | ExprKind::List(items) => (items, &[], None),
             ExprKind::Puts(value)
             | ExprKind::IntegerUnary(_, value)
+            | ExprKind::FloatUnary(_, value)
             | ExprKind::Length(value)
             | ExprKind::Project { value, .. } => (from_ref(value.as_ref()), &[], None),
             ExprKind::ListFirst { list, default } => {
                 (from_ref(list.as_ref()), &[], default.as_deref())
             }
             ExprKind::IntegerBinary(_, left, right)
+            | ExprKind::FloatBinary(_, left, right)
             | ExprKind::Compare(_, left, right)
             | ExprKind::MapHasKey {
                 map: left,
@@ -276,6 +321,8 @@ pub enum ExprKind {
     Float(u64),
     IntegerUnary(Unary, Box<TypedExpr>),
     IntegerBinary(BinaryOp, Box<TypedExpr>, Box<TypedExpr>),
+    FloatUnary(Unary, Box<TypedExpr>),
+    FloatBinary(FloatOp, Box<TypedExpr>, Box<TypedExpr>),
     Compare(Comparison, Box<TypedExpr>, Box<TypedExpr>),
     Map(Vec<(TypedExpr, TypedExpr)>),
     MapGet {
@@ -740,6 +787,7 @@ impl Analyzer<'_> {
         args: Vec<TypedExpr>,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
+        let adapter = adapter.specialize(&args);
         let path = self.path(adapter.name());
         self.reachability
             .adapters
@@ -806,6 +854,30 @@ impl Analyzer<'_> {
                 (
                     Type::Integer,
                     ExprKind::IntegerBinary(operation, Box::new(left), Box::new(right)),
+                )
+            }
+            Adapter::FloatUnary(operation) => {
+                let argument = args.next().expect("resolved float unary arity");
+                (
+                    Type::Float,
+                    ExprKind::FloatUnary(operation, Box::new(argument)),
+                )
+            }
+            Adapter::FloatBinary(operation) => {
+                let left = args.next().expect("resolved float binary arity");
+                let right = args.next().expect("resolved float binary arity");
+                for argument in [&left, &right] {
+                    if !matches!(argument.ty, Type::Integer | Type::Float) {
+                        return Err(self.reject(
+                            "EXN-TYPE",
+                            format!("{} requires a number for this argument", adapter.name()),
+                            &argument.span,
+                        ));
+                    }
+                }
+                (
+                    Type::Float,
+                    ExprKind::FloatBinary(operation, Box::new(left), Box::new(right)),
                 )
             }
             Adapter::Compare(operation) => {

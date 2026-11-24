@@ -86,6 +86,11 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         shapes: &program.shapes,
     };
     let equality = Equality::collect(program, representation);
+    let float_runtime = program
+        .reachability
+        .capabilities
+        .contains_key("float-arithmetic");
+    let runtime_errors = representation.integer_runtime || float_runtime;
     if representation.owned_binary {
         rust.push_str(include_str!("runtime/binary.rs"));
         rust.push('\n');
@@ -120,8 +125,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
 "#,
         );
     }
-    if representation.integer_runtime {
+    if runtime_errors {
         rust.push_str(include_str!("runtime/int_error.rs"));
+    }
+    if representation.integer_runtime {
         rust.push_str("\nmod int_checked {\n");
         rust.push_str(include_str!("runtime/int_checked.rs"));
         rust.push_str("\n}\nuse int_checked::{BinaryOp, CheckedError, Unary};\n");
@@ -134,6 +141,23 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
             rust.push_str(include_str!("runtime/int_small.rs"));
         }
         rust.push('\n');
+    }
+    if float_runtime {
+        rust.push_str(
+            r#"
+fn checked_float(value: f64) -> Result<f64, RuntimeError> {
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err(RuntimeError::Arithmetic)
+    }
+}
+
+"#,
+        );
+        if bigint {
+            rust.push_str(include_str!("runtime/float_big.rs"));
+        }
     }
     if equality.mixed_numeric || has_mixed_numeric_comparison(program) {
         rust.push_str(include_str!("runtime/compare_float.rs"));
@@ -219,7 +243,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
             .join(", ");
         let index = indices[id];
         let body_type = type_name(function.body.ty, representation);
-        let result = if representation.integer_runtime {
+        let result = if runtime_errors {
             format!("Result<{body_type}, RuntimeError>")
         } else {
             format!("std::io::Result<{body_type}>")
@@ -242,7 +266,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         });
     }
     let entry = indices[&program.entry];
-    if representation.integer_runtime {
+    if runtime_errors {
         writeln!(
             rust,
             "fn main() -> std::process::ExitCode {{\n    match exn_{entry}() {{\n        Ok(_) => std::process::ExitCode::SUCCESS,\n        Err(error) => {{\n            eprintln!(\"{{error}}\");\n            std::process::ExitCode::FAILURE\n        }}\n    }}\n}}"
@@ -532,6 +556,15 @@ fn scalar_order(
     }
 }
 
+fn float_operand(variable: &str, ty: Type, bigint: bool) -> String {
+    match ty {
+        Type::Float => format!("f64::from_bits({variable}.0)"),
+        Type::Integer if bigint => format!("integer_float(&{variable})?"),
+        Type::Integer => format!("{variable} as f64"),
+        _ => unreachable!("float arithmetic requires numeric operands"),
+    }
+}
+
 fn expression<'a>(
     expr: &'a TypedExpr,
     indices: &BTreeMap<&FunctionId, usize>,
@@ -571,6 +604,35 @@ fn expression<'a>(
             rust.push_str(", ");
             expression(right, indices, rust, line, mappings, representation);
             rust.push_str(")?");
+        }
+        ExprKind::FloatUnary(operation, value) => {
+            let (prefix, suffix) = match operation {
+                crate::int_checked::Unary::Plus => {
+                    ("Float((f64::from_bits((", ").0) + 0.0).to_bits())")
+                }
+                crate::int_checked::Unary::Negate => ("Float((", ").0 ^ (1u64 << 63))"),
+                crate::int_checked::Unary::Abs => ("Float((", ").0 & !(1u64 << 63))"),
+                crate::int_checked::Unary::BitNot => {
+                    unreachable!("bitwise NOT requires an integer")
+                }
+            };
+            rust.push_str(prefix);
+            expression(value, indices, rust, line, mappings, representation);
+            rust.push_str(suffix);
+        }
+        ExprKind::FloatBinary(operation, left, right) => {
+            rust.push_str("{ let _left = ");
+            expression(left, indices, rust, line, mappings, representation);
+            rust.push_str("; let _right = ");
+            expression(right, indices, rust, line, mappings, representation);
+            let left = float_operand("_left", left.ty, representation.bigint);
+            let right = float_operand("_right", right.ty, representation.bigint);
+            let operator = operation.symbol();
+            write!(
+                rust,
+                "; Float(checked_float(({left}) {operator} ({right}))?.to_bits()) }}"
+            )
+            .unwrap();
         }
         ExprKind::Compare(operation, left, right) => {
             write!(
