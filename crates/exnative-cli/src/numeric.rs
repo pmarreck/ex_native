@@ -276,6 +276,7 @@ impl Proof<'_> {
                 Ok(None)
             }
             ExprKind::Binary(_)
+            | ExprKind::FunctionRef
             | ExprKind::Bitstring { .. }
             | ExprKind::Atom(_)
             | ExprKind::Float(_)

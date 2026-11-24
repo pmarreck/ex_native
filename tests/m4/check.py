@@ -37,6 +37,8 @@ def check(source, paths, root, env):
     assert oracle.stdout == b"5\n"
     inferred = run("elixir", "-r", source, "-e", "NativeTailCycles.inferred_conditionals()", root=root, env=env)
     assert inferred.stdout == b"if\ncond\nwith\n"
+    indirect = run("elixir", "-r", source, "-e", "NativeTailCycles.indirect()", root=root, env=env)
+    assert indirect.stdout == b"finished\n"
     if paths:
         rejected = run("exn", "check", source, "--native", "--entry", "NativeTailCycles.nontail/0",
                        "--diagnostics", "json", root=root, env=env, status=1)
@@ -55,6 +57,12 @@ def check(source, paths, root, env):
         assert native.stdout == inferred.stdout
         inferred_report = json.loads((Path(paths["tail-inferred"]["evidence"]) / "reachability.json").read_text())
         assert {"tail-loop", "tail-return-inferred"} <= inferred_report["capabilities"].keys()
+        native = run(paths["tail-capture"]["executable"], root=root, env=env, bounded_native=True)
+        assert native.stdout == indirect.stdout
+        captured = Path(paths["tail-capture"]["evidence"])
+        capture_report = json.loads((captured / "reachability.json").read_text())
+        assert {"function-capture", "tail-loop"} <= capture_report["capabilities"].keys()
+        assert "continue 'exn_self" in (captured / "main.rs").read_text()
 
 
 if __name__ == "__main__":

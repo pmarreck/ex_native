@@ -20,7 +20,7 @@ pub use pattern::{
     MatchStep, StructFieldAccess,
 };
 
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FunctionId {
     pub module: String,
     pub name: String,
@@ -415,6 +415,7 @@ impl TypedExpr {
             | ExprKind::LargeInteger(_)
             | ExprKind::Float(_)
             | ExprKind::Variable(_)
+            | ExprKind::FunctionRef
             | ExprKind::CaseValue { .. }
             | ExprKind::Argv
             | ExprKind::ForItem { .. }
@@ -485,6 +486,7 @@ pub enum Projection {
 }
 
 pub enum ExprKind {
+    FunctionRef,
     Binary(Vec<u8>),
     Bitstring {
         bytes: Vec<u8>,
@@ -1056,6 +1058,47 @@ impl Analyzer<'_> {
             Node::Call { module, name, args } => {
                 return self.call(expr, caller, params, module.as_deref(), name, args);
             }
+            Node::FunctionRef {
+                module,
+                name,
+                arity,
+            } => {
+                let target =
+                    FunctionId::new(module.as_deref().unwrap_or(&caller.module), name, *arity);
+                self.record_capability("function-capture", &target.to_string());
+                (
+                    self.shapes.function(target, module.is_some()),
+                    ExprKind::FunctionRef,
+                )
+            }
+            Node::Invoke { callee, args } => {
+                let callee = self.expression(callee, caller, params)?;
+                let Some(Shape::Function { id, remote }) = self.shapes.get(callee.ty).cloned()
+                else {
+                    return Err(self.reject(
+                        "EXN-CALL",
+                        "invocation requires one statically resolved function capture",
+                        &callee.span,
+                    ));
+                };
+                if args.len() != id.arity {
+                    return Err(self.reject(
+                        "EXN-CALL",
+                        format!("capture {id} cannot take {} arguments", args.len()),
+                        &expr.span,
+                    ));
+                }
+                let adapter = self.resolve_call(&id, remote, &expr.span)?;
+                let args = self.collection_items(args, caller, params)?;
+                let (ty, kind) = self.lower_call(id, adapter, args, &expr.span)?;
+                let call = TypedExpr {
+                    id: format!("{}.call", expr.id),
+                    span: expr.span.clone(),
+                    ty,
+                    kind,
+                };
+                (ty, ExprKind::Block(vec![callee, call]))
+            }
             Node::DynamicCall { name, arity } => {
                 return Err(self.reject(
                     "EXN-TYPE-UNRESOLVED",
@@ -1249,43 +1292,60 @@ impl Analyzer<'_> {
         args: &[Expr],
     ) -> Result<TypedExpr, Diagnostic> {
         let id = FunctionId::new(module.unwrap_or(&caller.module), name, args.len());
-        let definition = self.definitions.get(&id);
-        let adapter = if definition.is_none() {
-            Adapter::from_call(&id)
-        } else {
-            None
-        };
-        if let Some(function) = definition {
-            if module.is_some() && !function.public {
-                return Err(self.reject("EXN-CALL", format!("{id} is private"), &expr.span));
-            }
-        } else if adapter.is_none() {
-            return Err(if is_actor_operation(&id) {
-                self.actor_error(&id.to_string(), &expr.span)
-            } else {
-                self.reject(
-                    "EXN-CALL",
-                    format!("no native definition or adapter for {id}"),
-                    &expr.span,
-                )
-            });
-        }
+        let adapter = self.resolve_call(&id, module.is_some(), &expr.span)?;
         let args = self.collection_items(args, caller, params)?;
-        let (ty, kind) = match adapter {
-            Some(adapter) => self.lower_adapter(adapter, args, &expr.span)?,
-            None => {
-                let types: Vec<_> = args.iter().map(|arg| arg.ty).collect();
-                (
-                    self.visit(&id, &types, &expr.span)?,
-                    ExprKind::Call(id, args),
-                )
-            }
-        };
+        let (ty, kind) = self.lower_call(id, adapter, args, &expr.span)?;
         Ok(TypedExpr {
             id: expr.id.clone(),
             span: expr.span.clone(),
             ty,
             kind,
+        })
+    }
+
+    fn resolve_call(
+        &self,
+        id: &FunctionId,
+        remote: bool,
+        span: &Span,
+    ) -> Result<Option<Adapter>, Diagnostic> {
+        let definition = self.definitions.get(id);
+        let adapter = if definition.is_none() {
+            Adapter::from_call(id)
+        } else {
+            None
+        };
+        if let Some(function) = definition {
+            if remote && !function.public {
+                return Err(self.reject("EXN-CALL", format!("{id} is private"), span));
+            }
+        } else if adapter.is_none() {
+            return Err(if is_actor_operation(id) {
+                self.actor_error(&id.to_string(), span)
+            } else {
+                self.reject(
+                    "EXN-CALL",
+                    format!("no native definition or adapter for {id}"),
+                    span,
+                )
+            });
+        }
+        Ok(adapter)
+    }
+
+    fn lower_call(
+        &mut self,
+        id: FunctionId,
+        adapter: Option<Adapter>,
+        args: Vec<TypedExpr>,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        Ok(match adapter {
+            Some(adapter) => self.lower_adapter(adapter, args, span)?,
+            None => {
+                let types: Vec<_> = args.iter().map(|arg| arg.ty).collect();
+                (self.visit(&id, &types, span)?, ExprKind::Call(id, args))
+            }
         })
     }
 

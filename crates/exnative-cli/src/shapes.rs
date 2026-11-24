@@ -1,4 +1,4 @@
-use crate::analysis::Type;
+use crate::analysis::{FunctionId, Type};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -7,6 +7,10 @@ pub enum Shape {
     Tuple(Vec<Type>),
     List(Option<Type>),
     Map(Option<(Type, Type)>),
+    Function {
+        id: FunctionId,
+        remote: bool,
+    },
     Struct {
         module: String,
         fields: Vec<(String, Type)>,
@@ -67,6 +71,7 @@ impl Shapes {
             }
             Some(Shape::List(field)) => field.is_none_or(|field| self.has_exact_hash(field)),
             Some(Shape::Map(_)) => false,
+            Some(Shape::Function { .. }) => true,
             None => {
                 ty.comparison_rank().is_some() || matches!(ty, Type::BinaryList | Type::Bitstring)
             }
@@ -117,6 +122,10 @@ impl Shapes {
 
     pub fn struct_type(&mut self, module: String, fields: Vec<(String, Type)>) -> Type {
         self.intern(Shape::Struct { module, fields })
+    }
+
+    pub fn function(&mut self, id: FunctionId, remote: bool) -> Type {
+        self.intern(Shape::Function { id, remote })
     }
 
     fn intern(&mut self, shape: Shape) -> Type {

@@ -88,6 +88,11 @@ defmodule ExNative.Frontend.Bindings do
     {prefix, %{expr | node: %{node | args: args}}, next}
   end
 
+  defp prepare(%{node: %{kind: "invoke", callee: callee, args: args} = node} = expr, next) do
+    {prefix, [callee | args], next} = operands([callee | args], next)
+    {prefix, %{expr | node: %{node | callee: callee, args: args}}, next}
+  end
+
   defp prepare(%{node: %{kind: "tuple", items: items} = node} = expr, next) do
     {prefix, items, next} = operands(items, next)
     {prefix, %{expr | node: %{node | items: items}}, next}

@@ -222,6 +222,18 @@ def check_bindings(source, paths, root, env):
             assert report["dependencies"] == []
 
 
+def check_captures(source, paths, root, env):
+    oracle = run("elixir", "-r", source, "-e", "NativeCaptures.main()", root=root, env=env)
+    assert oracle.stdout == b"true\nfalse\npassed\nreceiver\nargument\nargument\nremote\n"
+    if paths:
+        native = run(paths["captures"]["executable"], root=root, env=env)
+        assert native.stdout == oracle.stdout
+        evidence = Path(paths["captures"]["evidence"])
+        report = json.loads((evidence / "reachability.json").read_text())
+        assert report["dependencies"] == [] and "function-capture" in report["capabilities"]
+        assert "NativeCaptures.other/1" in report["excluded_functions"]
+
+
 def check_aliases(source, paths, root, env):
     prefix = b"true\n3\nfalse\ntrue\n"
     for args, matched in [((), b"true\n65\nB\n"), (("",), b"empty\n"), (("Z",), b"true\n90\n\n")]:
@@ -302,6 +314,7 @@ if __name__ == "__main__":
         check_type_guards(fixtures / "guards.ex", paths, root, env)
         check_conditionals(fixtures / "conditionals.ex", paths, root, env)
         check_bindings(fixtures / "bindings.ex", paths, root, env)
+        check_captures(fixtures / "captures.ex", paths, root, env)
         check_aliases(fixtures / "aliases.ex", paths, root, env)
         check_strict_booleans(fixtures / "strict-booleans.ex", paths, root, env)
         check_tuple_unions(fixtures / "tuple-unions.ex", paths, root, env)

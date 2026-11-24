@@ -195,6 +195,21 @@ defmodule ExNative.Frontend.Exchange do
     end
   end
 
+  defp node({:&, _, [{:/, _, [{name, _, context}, arity]}]}, _id, _file, _origin)
+       when is_atom(name) and is_atom(context) and is_integer(arity) do
+    %{kind: "function_ref", module: nil, name: Atom.to_string(name), arity: arity}
+  end
+
+  defp node({:&, _, [{:/, _, [{{:., _, [module, name]}, _, []}, arity]}]}, _id, _file, _origin)
+       when is_atom(module) and is_atom(name) and is_integer(arity) do
+    %{kind: "function_ref", module: module_name(module), name: Atom.to_string(name), arity: arity}
+  end
+
+  defp node({{:., _, [callee]}, _, args}, id, file, origin) when is_list(args) do
+    %{kind: "invoke", callee: expression(callee, id <> ".callee", file, origin),
+      args: children(args, id, file, origin)}
+  end
+
   defp node({{:., _, [module, name]}, _, args}, id, file, origin)
        when is_atom(module) and is_atom(name) and is_list(args) do
     call(module_name(module), name, args, id, file, origin)

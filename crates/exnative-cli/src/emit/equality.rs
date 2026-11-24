@@ -134,6 +134,9 @@ impl Equality {
                     representation,
                 )
             }
+            (Some(Shape::Function { .. }), Some(Shape::Function { .. })) => {
+                (left == right).to_string()
+            }
             (Some(Shape::Map(left)), Some(Shape::Map(right))) => {
                 let (Some((left_key, left_value)), Some((right_key, right_value))) = (left, right)
                 else {

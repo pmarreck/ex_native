@@ -177,6 +177,7 @@
         binding-error = applicationFor patternFixtures "bindings" "NativeBindings.missing/0" null;
         nested-binding-error = applicationFor patternFixtures "bindings" "NativeBindings.nested_failure/0" null;
         case = applicationFor patternFixtures "case" "NativeCase.main/0" null;
+        captures = applicationFor patternFixtures "captures" "NativeCaptures.main/0" null;
         compound-failure = applicationFor patternFixtures "case" "NativeCase.compound_failure/0" null;
         conditionals = applicationFor patternFixtures "conditionals" "NativeConditionals.main/0" null;
         cond-error = applicationFor patternFixtures "conditionals" "NativeConditionals.missing/0" null;
@@ -207,6 +208,7 @@
       tailApplications = {
         tail-cycles = applicationFor tailFixtures "cycles" "NativeTailCycles.main/0" bigintVendor;
         tail-inferred = applicationFor tailFixtures "cycles" "NativeTailCycles.inferred_conditionals/0" bigintVendor;
+        tail-capture = applicationFor tailFixtures "cycles" "NativeTailCycles.indirect/0" bigintVendor;
       };
       m4Tail = pkgs.runCommand "exnative-m4-tail-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];

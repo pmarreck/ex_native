@@ -555,6 +555,7 @@ fn emit_shapes(rust: &mut String, representation: Representation<'_>) {
             Shape::Struct { fields, .. } => {
                 emit_product(rust, representation, id, fields.iter().map(|(_, ty)| *ty));
             }
+            Shape::Function { .. } => writeln!(rust, "type Shape{id} = ();\n").unwrap(),
             Shape::List(element) => {
                 let element =
                     element.map_or(Cow::Borrowed("()"), |ty| type_name(ty, representation));
@@ -892,6 +893,7 @@ fn expression<'a>(
         source: &expr.span,
     });
     match &expr.kind {
+        ExprKind::FunctionRef => rust.push_str("()"),
         ExprKind::Binary(bytes) if representation.owned_binary => {
             write!(rust, "Binary::Literal(&{bytes:?})").unwrap()
         }

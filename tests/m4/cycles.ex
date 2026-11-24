@@ -47,6 +47,14 @@ defmodule NativeTailCycles do
     with :ok <- :ok, do: with_loop(count - 1)
   end
 
+  def indirect do
+    count = String.to_integer(List.first(System.argv(), "10000000"))
+    IO.puts(callback_loop(count, &callback_loop/2))
+  end
+
+  defp callback_loop(0, _callback), do: :finished
+  defp callback_loop(count, callback), do: callback.(count - 1, callback)
+
   def nontail, do: retained(5)
 
   @spec retained(integer()) :: integer()

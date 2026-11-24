@@ -541,6 +541,7 @@ pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'
             Shape::List(None) => "\"[]\".to_owned()".into(),
             Shape::Map(_) => "\"map value\".to_owned()".into(),
             Shape::Struct { module, .. } => format!("{module:?}.to_owned()"),
+            Shape::Function { id, .. } => format!("{:?}.to_owned()", format!("&{id}")),
         },
         Type::BinaryList => list_text(value, Type::Binary, representation),
     }

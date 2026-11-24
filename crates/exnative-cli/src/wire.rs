@@ -149,6 +149,15 @@ pub enum Node {
         name: String,
         args: Vec<Expr>,
     },
+    FunctionRef {
+        module: Option<String>,
+        name: String,
+        arity: usize,
+    },
+    Invoke {
+        callee: Box<Expr>,
+        args: Vec<Expr>,
+    },
     DynamicCall {
         name: String,
         arity: usize,
