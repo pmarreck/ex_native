@@ -46,6 +46,8 @@ Borrowing match subjects and comparison operands reduced the median from 147 ms 
 
 Two closures selected at runtime pass ten million transfers through a typed dispatcher with owned binary captures. The compiler infers the return layout through the forwarding closures. A separate loop constructs and replaces a binary larger than 64 bytes on each of two million transfers. Both fixtures match the Elixir output under the 256 KiB stack and 32 MiB address-space bounds for native executions.
 
+One source function alternates between an atom and a tuple for ten million and ten million plus one transfers. The typed dispatcher keeps both compiled argument layouts and returns the final state. The fixture matches Elixir under the same resource bounds. A non-tail call across the same layouts produces a located recursion diagnostic.
+
 ## Pattern errors
 
 The differential tests compare the Elixir exception message for an unmatched `with` else clause, a failed assignment, and a `case` failure that contains nested tuples, lists, binaries, charlists, maps, and structs. Diagnostics render struct fields in declaration order and use a deterministic order for map keys. Native stack traces, custom inspection, and the full range of Elixir's diagnostic formatting remain open.
@@ -70,7 +72,7 @@ The compiler combines type restrictions from both sides of a guard conjunction a
 
 ## Function captures
 
-A named capture can be stored, returned, and passed to a function. The tests cover a local private function, a captured `IO.puts/1` adapter, and a tail call through a capture. Anonymous functions retain the values of their lexical captures, including captures used in pins. Fixtures exercise nested closures, multiple clauses and guards, capture shorthand, and exact and loose equality of captured values. A call can choose among several typed targets at runtime if each accepts the supplied arity. It evaluates the receiver before the arguments and evaluates each argument once. A source function can have distinct native bodies for different reachable argument layouts, including separately typed recursive loops. Recursion that changes its active argument layout and runtime errors for non-callable values remain open.
+A named capture can be stored, returned, and passed to a function. The tests cover a local private function, a captured `IO.puts/1` adapter, and a tail call through a capture. Anonymous functions retain the values of their lexical captures, including captures used in pins. Fixtures exercise nested closures, multiple clauses and guards, capture shorthand, and exact and loose equality of captured values. A call can choose among several typed targets at runtime if each accepts the supplied arity. It evaluates the receiver before the arguments and evaluates each argument once. A source function can have distinct native bodies for different reachable argument layouts, including separately typed recursive loops. Runtime errors for non-callable values remain open.
 
 ## Grapheme segmentation
 

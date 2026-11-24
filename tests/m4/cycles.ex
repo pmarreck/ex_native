@@ -86,6 +86,22 @@ defmodule NativeTailCycles do
   defp replace_buffer(0, <<header::64, @buffer>>), do: header
   defp replace_buffer(count, _previous), do: replace_buffer(count - 1, <<count::64, @buffer>>)
 
+  def changing_layout do
+    count = String.to_integer(List.first(System.argv(), "10000000"))
+    IO.puts(alternating_layout(count, :start))
+  end
+
+  defp alternating_layout(0, :start), do: "atom state"
+  defp alternating_layout(0, {:payload, text}), do: text
+  defp alternating_layout(count, :start), do: alternating_layout(count - 1, {:payload, "tuple state"})
+  defp alternating_layout(count, {:payload, _text}), do: alternating_layout(count - 1, :start)
+
+  def changing_nontail, do: retained_layout(2, :start)
+
+  defp retained_layout(0, _state), do: 0
+  defp retained_layout(count, :start), do: retained_layout(count - 1, {:payload, 1}) + 1
+  defp retained_layout(count, {:payload, _number}), do: retained_layout(count - 1, :start) + 1
+
   defp callback_loop(0, _callback), do: :finished
   defp callback_loop(count, callback), do: callback.(count - 1, callback)
 

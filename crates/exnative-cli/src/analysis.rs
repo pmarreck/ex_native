@@ -1058,9 +1058,9 @@ pub fn analyze(definitions: &[Function], entry: FunctionId) -> Result<Program, D
     Ok(program)
 }
 
-struct ActiveFunction {
-    arguments: Vec<Type>,
-    results: Vec<Type>,
+struct CallFrame {
+    source: FunctionId,
+    instance: FunctionId,
 }
 
 struct Callable {
@@ -1074,9 +1074,9 @@ struct Analyzer<'a> {
     lowered: BTreeMap<FunctionId, LoweredFunction>,
     instances: BTreeMap<FunctionId, BTreeMap<Vec<Type>, FunctionId>>,
     next_instance: usize,
-    active: BTreeMap<FunctionId, ActiveFunction>,
+    active: BTreeMap<FunctionId, Vec<Type>>,
     recursive: BTreeSet<FunctionId>,
-    stack: Vec<FunctionId>,
+    stack: Vec<CallFrame>,
     reachability: Reachability,
     shapes: Shapes,
 }
@@ -1085,7 +1085,7 @@ impl Analyzer<'_> {
     fn path(&self, end: &str) -> Vec<String> {
         self.stack
             .iter()
-            .map(ToString::to_string)
+            .map(|frame| frame.source.to_string())
             .chain([end.to_owned()])
             .collect()
     }
@@ -1095,7 +1095,11 @@ impl Analyzer<'_> {
     }
 
     fn with_path(&self, mut diagnostic: Diagnostic) -> Diagnostic {
-        diagnostic.path = self.stack.iter().map(ToString::to_string).collect();
+        diagnostic.path = self
+            .stack
+            .iter()
+            .map(|frame| frame.source.to_string())
+            .collect();
         diagnostic
     }
 
@@ -1133,15 +1137,8 @@ impl Analyzer<'_> {
         if let Some(lowered) = self.lowered.get(&instance) {
             return Ok((instance, lowered.body.ty));
         }
-        if let Some(active) = self.active.get(id) {
-            if active.arguments != args {
-                return Err(self.reject(
-                    "EXN-TYPE",
-                    format!("recursive call to {id} requires the same native argument types"),
-                    call,
-                ));
-            }
-            let mut inferred = active.results.clone();
+        if let Some(active) = self.active.get(&instance) {
+            let mut inferred = active.clone();
             let declared = Contract::for_function(&self.definitions[id].specs, id)
                 .map_err(|diagnostic| self.with_path(diagnostic))?
                 .and_then(|contract| contract.recursive_result(&mut self.shapes));
@@ -1180,7 +1177,7 @@ impl Analyzer<'_> {
         if self.stack.len() == 128 {
             return Err(self.reject(
                 "EXN-LIMIT",
-                "distinct nested call limit of 128 exceeded",
+                "nested native call layout limit of 128 exceeded",
                 call,
             ));
         }
@@ -1189,7 +1186,10 @@ impl Analyzer<'_> {
         self.reachability
             .functions
             .insert(instance.to_string(), self.path(&id.to_string()));
-        self.stack.push(id.clone());
+        self.stack.push(CallFrame {
+            source: id.clone(),
+            instance: instance.clone(),
+        });
         let contract = Contract::for_function(&function.specs, id)
             .map_err(|diagnostic| self.with_path(diagnostic))?;
         if let Some(contract) = &contract {
@@ -1197,13 +1197,7 @@ impl Analyzer<'_> {
                 .check_arguments(id, args, call, &self.shapes)
                 .map_err(|diagnostic| self.with_path(diagnostic))?;
         }
-        self.active.insert(
-            id.clone(),
-            ActiveFunction {
-                arguments: args.to_vec(),
-                results: Vec::new(),
-            },
-        );
+        self.active.insert(instance.clone(), Vec::new());
         let implementation = function.implementation.as_ref().ok_or_else(|| {
             self.reject(
                 "EXN-CLAUSES",
@@ -1280,7 +1274,7 @@ impl Analyzer<'_> {
                 .map_err(|diagnostic| self.with_path(diagnostic))?;
         }
         self.stack.pop();
-        self.active.remove(id);
+        self.active.remove(&instance);
         self.lowered.insert(
             instance.clone(),
             LoweredFunction {
@@ -1294,8 +1288,11 @@ impl Analyzer<'_> {
     }
 
     fn seed_return(&mut self, id: &FunctionId, hint: Type) {
-        if let Some(active) = self.active.get_mut(id) {
-            active.results.push(hint);
+        if let Some(frame) = self.stack.last().filter(|frame| &frame.source == id) {
+            self.active
+                .get_mut(&frame.instance)
+                .expect("active function frame")
+                .push(hint);
         }
     }
 
@@ -1331,11 +1328,15 @@ impl Analyzer<'_> {
                 args,
             } => {
                 let id = FunctionId::new(target.as_deref().unwrap_or(module), name, args.len());
-                let active = self.active.get(&id)?;
                 // A forwarding body can inherit a result discovered at its
                 // callee's base clause. Tail lowering checks the final cycle.
-                (!active.results.is_empty())
-                    .then(|| self.shapes.union(active.results.iter().copied()))
+                let hints: Vec<_> = self
+                    .stack
+                    .iter()
+                    .filter(|frame| frame.source == id)
+                    .flat_map(|frame| self.active[&frame.instance].iter().copied())
+                    .collect();
+                (!hints.is_empty()).then(|| self.shapes.union(hints))
             }
             _ => None,
         }

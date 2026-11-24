@@ -88,6 +88,22 @@ def check(source, paths, root, env):
         report = json.loads((replacement / "reachability.json").read_text())
         assert {"tail-loop", "bit-construction"} <= report["capabilities"].keys()
 
+    for count, expected in [("10000000", b"atom state\n"), ("10000001", b"tuple state\n")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeTailCycles.changing_layout()", "--", count,
+                     root=root, env=env)
+        assert oracle.stdout == expected
+        if paths:
+            native = run(paths["tail-layouts"]["executable"], count, root=root, env=env, bounded_native=True)
+            assert native.stdout == oracle.stdout
+    if paths:
+        layouts = Path(paths["tail-layouts"]["evidence"])
+        report = json.loads((layouts / "reachability.json").read_text())
+        assert {"function-specialization", "tail-dispatcher", "tail-return-inferred"} <= report["capabilities"].keys()
+        rejected = run("exn", "check", source, "--native", "--entry", "NativeTailCycles.changing_nontail/0",
+                       "--diagnostics", "json", root=root, env=env, status=1)
+        diagnostic = json.loads(rejected.stderr.splitlines()[-1])
+        assert diagnostic["code"] == "EXN-RECURSION" and "retained_layout/2" in diagnostic["message"]
+
 
 if __name__ == "__main__":
     fixtures = Path(sys.argv[1]).resolve()
