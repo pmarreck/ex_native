@@ -12,7 +12,7 @@ import tomllib
 APPLICATIONS = {
     "hello": ("Hello.main/0", b"hello world\n"),
     "pruned": ("Hello.main/0", b"hello world\n"),
-    "puts": ("PutCases.main/0", "café\nready\n-47\n\nend\n\nleft\0right\n\n".encode()),
+    "puts": ("PutCases.main/0", "café\nready\n-47\n\nend\n\nleft\0right\n\ninner\nok\n".encode()),
     "calls": ("Calls.main/0", b"from a cross-module call\n"),
     "defaults": ("Defaults.main/0", b"from a default argument\nfrom an explicit argument\n"),
 }
@@ -127,6 +127,19 @@ def tests(fixtures, paths, baseline, scratch):
     assert any(
         entry["code"] == "EXN-SOURCE" and entry["span"]["line"] == 4
         and "defines defaults multiple times" in entry["message"]
+        for entry in map(json.loads, failure.stderr.splitlines())
+    ), failure.stderr
+    macro_failure = scratch / "macro-failure.ex"
+    macro_failure.write_text(
+        'defmodule RaiseMacro do\n  defmacro explode, do: raise("expansion failed")\nend\n'
+        'defmodule BrokenExpansion do\n  require RaiseMacro\n'
+        '  def main, do: RaiseMacro.explode()\nend\n'
+    )
+    failure = compiler(
+        "check", macro_failure, "BrokenExpansion.main/0", "--diagnostics", "json", cwd=scratch, status=1,
+    )
+    assert any(
+        entry["code"] == "EXN-SOURCE" and "expansion failed" in entry["message"]
         for entry in map(json.loads, failure.stderr.splitlines())
     ), failure.stderr
     assert run("exnative", "check", cwd=scratch, status=2).stderr.startswith(b"error[EXN-INVOCATION]")

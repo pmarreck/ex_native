@@ -127,7 +127,7 @@ fn run(args: &[String], json: bool) -> Result<(), Failure> {
                         .ok_or_else(|| invocation("cannot derive executable name from source"))?,
                 ),
             };
-            build(&program, &path, options.release)
+            build(&program, &path, options.release, json)
         }
     }
 }
@@ -300,7 +300,22 @@ fn capture(source: &Path, json: bool) -> Result<Vec<wire::Function>, Failure> {
     }
 }
 
-fn build(program: &analysis::Program, path: &Path, release: bool) -> Result<(), Failure> {
+fn build(
+    program: &analysis::Program,
+    path: &Path,
+    release: bool,
+    json: bool,
+) -> Result<(), Failure> {
+    let parent = path
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let output_directory = fs::File::open(parent)
+        .map_err(|error| build_error(format!("cannot open {}: {error}", parent.display())))?;
+    output_directory
+        .lock()
+        .map_err(|error| build_error(format!("cannot lock {}: {error}", parent.display())))?;
+
     match fs::symlink_metadata(path) {
         Ok(_) => {
             return Err(build_error(format!(
@@ -321,7 +336,8 @@ fn build(program: &analysis::Program, path: &Path, release: bool) -> Result<(), 
     })?;
     let scratch = tempfile::tempdir().map_err(internal)?;
     emit::package(program, scratch.path()).map_err(internal)?;
-    let status = Command::new("nix")
+    let mut command = Command::new("nix");
+    command
         .args(["build", "--file"])
         .arg(builder)
         .args(["--argstr", "srcDir"])
@@ -332,9 +348,23 @@ fn build(program: &analysis::Program, path: &Path, release: bool) -> Result<(), 
             if release { "true" } else { "false" },
             "--out-link",
         ])
-        .arg(path)
-        .status()
-        .map_err(|error| build_error(format!("cannot start the Nix application build: {error}")))?;
+        .arg(path);
+    let status = if json {
+        command.output().map(|output| {
+            if !output.stderr.is_empty() {
+                let mut detail = Diagnostic::error(
+                    "EXN-NIX-OUTPUT",
+                    String::from_utf8_lossy(&output.stderr).trim_end(),
+                );
+                detail.severity = "info".into();
+                detail.print(true);
+            }
+            output.status
+        })
+    } else {
+        command.status()
+    }
+    .map_err(|error| build_error(format!("cannot start the Nix application build: {error}")))?;
     if !status.success() {
         let evidence = scratch.keep();
         return Err(build_error(format!(

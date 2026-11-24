@@ -1,23 +1,23 @@
 # Compatibility and acceptance
 
-The matrix tracks full requirements and gates. The [M0 qualification report](m0.md) records the linux-amd64 bootstrap evidence for R01, R05, R07, R10, R11, R12, G00, G01, G06, and G07. These rows remain planned pending the corresponding compiler and application checks.
+The matrix tracks full requirements and gates. The [M0 report](m0.md) records the linux-amd64 bootstrap results. The [M1 report](m1.md) records compiler and application evidence for the hello-world subsets of G00, G01, and G07. Those gates have a broader version-1 corpus.
 
 ## Requirements
 
 | ID | Status | Acceptance evidence |
 | --- | --- | --- |
-| R01 | planned | G01 and an Elixir-to-Rust native execution fixture |
+| R01 | implemented | The M1 Elixir-to-Rust slice passes the native execution fixtures. Frontend fidelity across the static subset remains G01 work. |
 | R02 | planned | G03 through the small-integer boundary and into `ibig` |
 | R03 | planned | G07 and G08, with native and Tokio actor applications |
 | R04 | planned | G08–G10 with deterministic receive, lifecycle, and supervisor fixtures |
-| R05 | planned | G07 with reachability controls and an independently inspected package graph |
+| R05 | implemented | M1 prunes unreachable direct definitions and omits their dependencies. G07 covers the later fixed-point and indirect dispatch cases. |
 | R06 | planned | G04–G05 with the required language corpus and comprehension fixtures |
 | R07 | planned | G06 with actual `become`, a dispatcher, and measured stack/state bounds |
 | R08 | planned | G02 with finite unions, typed dynamic-key maps, and boundary rejection |
-| R09 | planned | G01 and source-span, expansion, capability-path, and diagnostic-format cases |
+| R09 | implemented | M1 has human and JSON source diagnostics, source mappings, and capability paths. G01 includes the broader expansion provenance cases. |
 | R10 | planned | G00–G11 through the complete `./test` and an Elixir differential oracle |
 | R11 | planned | Deployment independence under G07 and runtime qualification under G08–G10 |
-| R12 | planned | G07 and the hello-world graph, features, compile trace, and runtime checks |
+| R12 | verified | The M1 hello-world graph, selected features, build trace, generated Rust, and deployment tests pass. |
 
 ## Gates
 

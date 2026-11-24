@@ -122,6 +122,13 @@
       } ''
         python3 -B ${./tests/m1/check.py} ${fixtures} ${applicationPaths} ${m0} "$out"
       '';
+      hostCheck = pkgs.writeShellApplication {
+        name = "exnative-host-check";
+        runtimeInputs = [ pkgs.python3 pkgs.bubblewrap pkgs.binutils ];
+        text = ''
+          exec python3 -B ${./tests/m1/host.py} ${compiler}/bin/exnative ${fixtures}/hello.ex
+        '';
+      };
       releaseCheck = pkgs.runCommand "exnative-release-completeness" {
         inherit src;
         nativeBuildInputs = [ pkgs.python3 ];
@@ -136,6 +143,7 @@
         default = compiler;
         inherit m0;
         hello = applications.hello;
+        host-check = hostCheck;
         release-check = releaseCheck;
       };
       checks.${system} = { inherit m0 m1; };

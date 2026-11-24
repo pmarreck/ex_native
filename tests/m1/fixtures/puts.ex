@@ -7,6 +7,7 @@ defmodule PutCases do
     IO.puts("end\n")
     IO.puts("left\0right")
     IO.puts(nil)
+    IO.puts(IO.puts("inner"))
   end
 
   defp display(text), do: IO.puts(text)

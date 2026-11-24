@@ -4,16 +4,23 @@ defmodule ExNative.Frontend.Capture do
   """
 
   def compile(source, file) when is_binary(source) and is_binary(file) do
-    Code.with_diagnostics(fn ->
-      try do
-        quoted = Code.string_to_quoted!(source, file: file, columns: true, token_metadata: true)
-        modules = quoted |> Code.compile_quoted(file) |> Map.new(&debug_info!/1)
-        {:ok, %{quoted: quoted, modules: modules}}
-      rescue
-        error in [CompileError, SyntaxError, TokenMissingError] ->
-          {:error, error}
-      end
-    end)
+    {result, diagnostics} =
+      Code.with_diagnostics(fn ->
+        try do
+          quoted = Code.string_to_quoted!(source, file: file, columns: true, token_metadata: true)
+          {:ok, quoted, Code.compile_quoted(quoted, file)}
+        rescue
+          error -> {:error, error}
+        end
+      end)
+
+    case result do
+      {:ok, quoted, modules} ->
+        {{:ok, %{quoted: quoted, modules: Map.new(modules, &debug_info!/1)}}, diagnostics}
+
+      {:error, error} ->
+        {{:error, error}, diagnostics}
+    end
   end
 
   # The Elixir-version-specific boundary. Keep BEAM debug metadata inside this

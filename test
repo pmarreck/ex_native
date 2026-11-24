@@ -3,11 +3,15 @@ set -u
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")" || exit 1
 checks=(.#checks.x86_64-linux.m0 .#checks.x86_64-linux.m1)
+test_all() {
+  nix build "${checks[@]}" --no-link -L && nix run .#host-check
+}
 if [[ $# == 0 ]]; then
-  exec nix build "${checks[@]}" --no-link -L
+  test_all
+  exit $?
 fi
 if [[ $# == 1 && $1 == --release ]]; then
-  nix build "${checks[@]}" --no-link -L || exit $?
+  test_all || exit $?
   exec nix build .#release-check --no-link -L
 fi
 echo "Usage: ./test [--release]" >&2

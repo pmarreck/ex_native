@@ -1,0 +1,68 @@
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+def run(*command, cwd, env, status=0):
+    result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, timeout=120)
+    if result.returncode != status:
+        raise AssertionError(f"{command}: status {result.returncode}\n{result.stderr.decode(errors='replace')}")
+    return result
+
+
+def check(compiler, fixture, scratch):
+    env = {
+        "PATH": os.environ["PATH"],
+        "ERL_FLAGS": "+S 2:2",
+        "LANG": "C.UTF-8",
+        "TMPDIR": str(scratch),
+    }
+    for name in ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR"):
+        directory = scratch / name
+        directory.mkdir(mode=0o700)
+        env[name] = str(directory)
+    source = scratch / "hello.ex"
+    shutil.copyfile(fixture, source)
+    arguments = ("build", "hello.ex", "--entry", "Hello.main/0", "--target", "native")
+    release = run(compiler, *arguments, "--release", "--out", "hello release", cwd=scratch, env=env)
+    assert not release.stdout, release.stdout
+    run(compiler, *arguments, "--debug", cwd=scratch, env=env)
+    for name in ("hello release", "hello"):
+        output = scratch / name
+        assert output.is_symlink(), output
+        executable = output.resolve(strict=True)
+        assert run("nix-store", "-q", "--references", executable, cwd=scratch, env=env).stdout == b""
+        sections = run("readelf", "-SW", executable, cwd=scratch, env=env).stdout
+        assert (b".debug_info" in sections) == (name == "hello"), sections
+        # Bind only the executable. The application root contains no Nix
+        # store, interpreter, shared library, Elixir, or helper process.
+        isolated = run(
+            "bwrap", "--unshare-all", "--die-with-parent", "--ro-bind", executable, "/hello",
+            "--clearenv", "--setenv", "PATH", "/unavailable", "/hello",
+            cwd=scratch, env=env,
+        )
+        assert isolated.stdout == b"hello world\n" and isolated.stderr == b"", isolated
+    negative = run(
+        "bwrap", "--unshare-all", "--die-with-parent",
+        "--ro-bind", shutil.which("python3"), "/python", "/python",
+        cwd=scratch, env=env, status=1,
+    )
+    assert b"execvp" in negative.stderr and b"No such file or directory" in negative.stderr, negative.stderr
+    sentinel = scratch / "existing"
+    sentinel.write_bytes(b"retain me")
+    rejected = run(
+        compiler, *arguments, "--out", "existing", "--diagnostics", "json", cwd=scratch, env=env, status=1,
+    )
+    message = json.loads(rejected.stderr)
+    assert message["code"] == "EXN-BUILD" and "already exists" in message["message"], message
+    assert sentinel.read_bytes() == b"retain me"
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="exnative-build-check-") as work:
+        check(Path(sys.argv[1]), Path(sys.argv[2]), Path(work))
+    print("ExNative public build and empty-root deployment passed")

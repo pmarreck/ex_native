@@ -48,14 +48,10 @@ defmodule ExNative.Frontend.Exchange do
   end
 
   defp implementation([{_meta, params, [], body}], id, file, origin) do
-    case Enum.map(params, &parameter/1) do
-      [] ->
-        %{params: [], body: expression(body, id, file, origin)}
+    bindings = Enum.map(params, &parameter/1)
 
-      bindings ->
-        if Enum.all?(bindings, &is_integer/1) and length(Enum.uniq(bindings)) == length(bindings) do
-          %{params: bindings, body: expression(body, id, file, origin)}
-        end
+    if Enum.all?(bindings, &is_integer/1) and length(Enum.uniq(bindings)) == length(bindings) do
+      %{params: bindings, body: expression(body, id, file, origin)}
     end
   end
 
