@@ -7,14 +7,18 @@ import sys
 import tempfile
 
 
-def restrict_stack():
-    _, hard = resource.getrlimit(resource.RLIMIT_STACK)
-    resource.setrlimit(resource.RLIMIT_STACK, (256 * 1024, hard))
+def restrict_native_process():
+    for limit, maximum in [
+        (resource.RLIMIT_STACK, 256 * 1024),
+        (resource.RLIMIT_AS, 32 * 1024 * 1024),
+    ]:
+        _, hard = resource.getrlimit(limit)
+        resource.setrlimit(limit, (maximum, hard))
 
 
-def run(*args, root, env, status=0, small_stack=False):
+def run(*args, root, env, status=0, bounded_native=False):
     result = subprocess.run(args, cwd=root, env=env, capture_output=True, timeout=45,
-                            preexec_fn=restrict_stack if small_stack else None)
+                            preexec_fn=restrict_native_process if bounded_native else None)
     assert result.returncode == status, (args, result.returncode, result.stderr.decode(errors="replace"))
     return result
 
@@ -27,7 +31,7 @@ def check(source, paths, root, env):
         oracle = run("elixir", "-r", source, "-e", "NativeTailCycles.main()", "--", argument, root=root, env=env)
         assert oracle.stdout == expected, (count, oracle.stdout)
         if paths:
-            native = run(paths["tail-cycles"]["executable"], argument, root=root, env=env, small_stack=True)
+            native = run(paths["tail-cycles"]["executable"], argument, root=root, env=env, bounded_native=True)
             assert native.stdout == oracle.stdout, (count, native.stdout)
     oracle = run("elixir", "-r", source, "-e", "IO.puts(NativeTailCycles.nontail())", root=root, env=env)
     assert oracle.stdout == b"5\n"
@@ -47,7 +51,7 @@ def check(source, paths, root, env):
         assert generated.count("become exn_") == 2
         assert "continue 'exn_self" in generated
         assert generated.count("continue 'exn_dispatch") == 2
-        native = run(paths["tail-inferred"]["executable"], root=root, env=env, small_stack=True)
+        native = run(paths["tail-inferred"]["executable"], root=root, env=env, bounded_native=True)
         assert native.stdout == inferred.stdout
         inferred_report = json.loads((Path(paths["tail-inferred"]["evidence"]) / "reachability.json").read_text())
         assert {"tail-loop", "tail-return-inferred"} <= inferred_report["capabilities"].keys()
@@ -60,4 +64,4 @@ if __name__ == "__main__":
         root = Path(scratch)
         env = {"PATH": os.environ["PATH"], "HOME": str(root), "LANG": "C.UTF-8", "ERL_FLAGS": "+S 2:2"}
         check(fixtures / "cycles.ex", paths, root, env)
-    print("Native tail loops, become transfers, and dispatchers passed")
+    print("Tail loops, become transfers, and dispatchers passed with bounded native stack and address space")
