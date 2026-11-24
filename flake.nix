@@ -238,6 +238,8 @@
         tail-cycles = applicationFor tailFixtures "cycles" "NativeTailCycles.main/0" bigintVendor;
         tail-inferred = applicationFor tailFixtures "cycles" "NativeTailCycles.inferred_conditionals/0" bigintVendor;
         tail-capture = applicationFor tailFixtures "cycles" "NativeTailCycles.indirect/0" bigintVendor;
+        tail-choice = applicationFor tailFixtures "cycles" "NativeTailCycles.indirect_choice/0" bigintVendor;
+        tail-replace = applicationFor tailFixtures "cycles" "NativeTailCycles.replace_state/0" bigintVendor;
       };
       m4Tail = pkgs.runCommand "exnative-m4-tail-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];

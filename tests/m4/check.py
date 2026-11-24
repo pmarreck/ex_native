@@ -64,6 +64,30 @@ def check(source, paths, root, env):
         assert {"function-capture", "tail-loop"} <= capture_report["capabilities"].keys()
         assert "continue 'exn_self" in (captured / "main.rs").read_text()
 
+    for argv, expected in [("left payload", b"left payload\n"), ("right", b"right choice\n")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeTailCycles.indirect_choice()", "--", argv,
+                     root=root, env=env)
+        assert oracle.stdout == expected, (argv, oracle.stdout)
+        if paths:
+            native = run(paths["tail-choice"]["executable"], argv, root=root, env=env, bounded_native=True)
+            assert native.stdout == oracle.stdout
+    if paths:
+        choice = Path(paths["tail-choice"]["evidence"])
+        report = json.loads((choice / "reachability.json").read_text())
+        assert {"closure-dispatch", "tail-dispatcher", "tail-return-inferred"} <= report["capabilities"].keys()
+
+    for count, expected in [("0", b"0\n"), ("2000000", b"1\n")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeTailCycles.replace_state()", "--", count,
+                     root=root, env=env)
+        assert oracle.stdout == expected
+        if paths:
+            native = run(paths["tail-replace"]["executable"], count, root=root, env=env, bounded_native=True)
+            assert native.stdout == oracle.stdout
+    if paths:
+        replacement = Path(paths["tail-replace"]["evidence"])
+        report = json.loads((replacement / "reachability.json").read_text())
+        assert {"tail-loop", "bit-construction"} <= report["capabilities"].keys()
+
 
 if __name__ == "__main__":
     fixtures = Path(sys.argv[1]).resolve()

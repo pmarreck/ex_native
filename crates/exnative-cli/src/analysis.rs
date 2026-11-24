@@ -1111,11 +1111,13 @@ impl Analyzer<'_> {
                     Some(Implementation::Direct { params, body }) => {
                         let scope: Vec<_> =
                             params.iter().copied().zip(args.iter().copied()).collect();
-                        self.return_hint(body, &scope)
+                        self.return_hint(body, &id.module, &scope)
                     }
-                    Some(Implementation::Clauses { clauses, .. }) => {
-                        self.join_return_hints(clauses.iter().map(|clause| &clause.body), &[])
-                    }
+                    Some(Implementation::Clauses { clauses, .. }) => self.join_return_hints(
+                        clauses.iter().map(|clause| &clause.body),
+                        &id.module,
+                        &[],
+                    ),
                     None => None,
                 };
                 inferred.extend(hint);
@@ -1257,7 +1259,7 @@ impl Analyzer<'_> {
         }
     }
 
-    fn return_hint(&mut self, expr: &Expr, scope: &[(u32, Type)]) -> Option<Type> {
+    fn return_hint(&mut self, expr: &Expr, module: &str, scope: &[(u32, Type)]) -> Option<Type> {
         match &expr.node {
             Node::Atom { .. } => Some(Type::Atom),
             Node::Integer { .. } => Some(Type::Integer),
@@ -1269,19 +1271,31 @@ impl Analyzer<'_> {
                 .find_map(|(binding, ty)| (*binding == *version).then_some(*ty)),
             Node::Block { items } => items
                 .last()
-                .and_then(|result| self.return_hint(result, scope)),
+                .and_then(|result| self.return_hint(result, module, scope)),
             Node::Case { clauses, .. } => {
-                self.join_return_hints(clauses.iter().map(|clause| &clause.body), scope)
+                self.join_return_hints(clauses.iter().map(|clause| &clause.body), module, scope)
             }
             Node::Cond { entries } => {
-                self.join_return_hints(entries.iter().map(|(_, body)| body), scope)
+                self.join_return_hints(entries.iter().map(|(_, body)| body), module, scope)
             }
             Node::With {
                 success, otherwise, ..
             } => {
                 let expressions = std::iter::once(success.as_ref())
                     .chain(otherwise.iter().flatten().map(|clause| &clause.body));
-                self.join_return_hints(expressions, scope)
+                self.join_return_hints(expressions, module, scope)
+            }
+            Node::Call {
+                module: target,
+                name,
+                args,
+            } => {
+                let id = FunctionId::new(target.as_deref().unwrap_or(module), name, args.len());
+                let active = self.active.get(&id)?;
+                // A forwarding body can inherit a result discovered at its
+                // callee's base clause. Tail lowering checks the final cycle.
+                (!active.results.is_empty())
+                    .then(|| self.shapes.union(active.results.iter().copied()))
             }
             _ => None,
         }
@@ -1290,10 +1304,11 @@ impl Analyzer<'_> {
     fn join_return_hints<'a>(
         &mut self,
         expressions: impl Iterator<Item = &'a Expr>,
+        module: &str,
         scope: &[(u32, Type)],
     ) -> Option<Type> {
         let hints: Vec<_> = expressions
-            .filter_map(|expr| self.return_hint(expr, scope))
+            .filter_map(|expr| self.return_hint(expr, module, scope))
             .collect();
         (!hints.is_empty()).then(|| self.shapes.union(hints))
     }

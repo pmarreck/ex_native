@@ -44,6 +44,8 @@ A separate seven-run comparison with two warmups measured 291 ms for the origina
 
 Borrowing match subjects and comparison operands reduced the median from 147 ms at `312de47` to 112 ms on the same fixture. Each executable ran on one logical CPU for eleven runs after three warmups with Hyperfine 1.20.0. Precompiled Elixir 1.20.5 with one scheduler took 303 ms, including startup. The zero-transfer medians were 0.39 ms for both native builds and 248 ms for Elixir. The difference between the respective zero-work and full runs still points to faster sustained transfers on Elixir. All three produced identical output for the full workload.
 
+Two closures selected at runtime pass ten million transfers through a typed dispatcher with owned binary captures. The compiler infers the return layout through the forwarding closures. A separate loop constructs and replaces a binary larger than 64 bytes on each of two million transfers. Both fixtures match the Elixir output under the 256 KiB stack and 32 MiB address-space bounds for native executions.
+
 ## Pattern errors
 
 The differential tests compare the Elixir exception message for an unmatched `with` else clause, a failed assignment, and a `case` failure that contains nested tuples, lists, binaries, charlists, maps, and structs. Diagnostics render struct fields in declaration order and use a deterministic order for map keys. Native stack traces, custom inspection, and the full range of Elixir's diagnostic formatting remain open.

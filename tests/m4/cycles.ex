@@ -57,6 +57,35 @@ defmodule NativeTailCycles do
     IO.puts(callback_loop(count, &callback_loop/2))
   end
 
+  def indirect_choice do
+    label = List.first(System.argv(), "left payload")
+
+    callback =
+      if label === "right" do
+        fn count, again -> chosen_right(count, again, label) end
+      else
+        fn count, again -> chosen_left(count, again, label) end
+      end
+
+    IO.puts(chosen_left(10_000_000, callback, label))
+  end
+
+  defp chosen_left(0, _callback, label), do: label
+  defp chosen_left(count, callback, _label), do: callback.(count - 1, callback)
+
+  defp chosen_right(0, _callback, "right"), do: "right choice"
+  defp chosen_right(count, callback, _label), do: callback.(count - 1, callback)
+
+  @buffer "retained payload verifies ownership across an allocating tail loop"
+
+  def replace_state do
+    count = String.to_integer(List.first(System.argv(), "2000000"))
+    IO.puts(replace_buffer(count, <<0::64, @buffer>>))
+  end
+
+  defp replace_buffer(0, <<header::64, @buffer>>), do: header
+  defp replace_buffer(count, _previous), do: replace_buffer(count - 1, <<count::64, @buffer>>)
+
   defp callback_loop(0, _callback), do: :finished
   defp callback_loop(count, callback), do: callback.(count - 1, callback)
 
