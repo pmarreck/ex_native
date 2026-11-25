@@ -16,10 +16,10 @@ defmodule NativeActorMonitors do
     IO.puts(down(explicit_ref, explicit))
 
     waiting = spawn(fn -> receive do :go -> send(parent, :worker_finished) end end)
-    cancelled = Process.monitor(waiting)
-    IO.puts(Process.demonitor(cancelled, [:info]))
-    IO.puts(Process.demonitor(cancelled, [:info]))
-    IO.puts(Process.demonitor(cancelled))
+    canceled = Process.monitor(waiting)
+    IO.puts(Process.demonitor(canceled, [:info]))
+    IO.puts(Process.demonitor(canceled, [:info]))
+    IO.puts(Process.demonitor(canceled))
     send(waiting, :go)
     receive do :worker_finished -> :ok end
 
@@ -37,7 +37,15 @@ defmodule NativeActorMonitors do
     end
 
     receive do :untouched -> IO.puts("retained unrelated message") end
+
+    {spawned, spawned_ref} = spawn_monitor(fn -> :ok end)
+    IO.puts(down(spawned_ref, spawned))
+
+    {requested, requested_ref} = spawn_monitor(__MODULE__, :exit_worker, [:requested])
+    IO.puts(down(requested_ref, requested))
   end
+
+  def exit_worker(reason), do: exit(reason)
 
   defp down(reference, pid) do
     receive do

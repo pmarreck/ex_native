@@ -95,6 +95,21 @@ struct Monitor<M> {
 }
 
 impl<M> ActorTasks<M> {
+    fn add_monitor(&mut self, monitor: Monitor<M>) {
+        let id = monitor.reference.value;
+        self.endpoints
+            .get_mut(&monitor.subject.process)
+            .expect("monitor subject is running")
+            .watched_by
+            .insert(id);
+        self.endpoints
+            .get_mut(&monitor.observer.process)
+            .expect("monitor observer is running")
+            .watching
+            .insert(id);
+        self.monitors.insert(id, monitor);
+    }
+
     fn remove_monitor(&mut self, id: u64) -> Option<Monitor<M>> {
         let monitor = self.monitors.remove(&id)?;
         if let Some(observer) = self.endpoints.get_mut(&monitor.observer.process) {
@@ -203,26 +218,13 @@ impl<M> Actor<M> {
     pub fn monitor(&self, pid: ActorId, message: DownMessage<M>) -> io::Result<ActorReference> {
         let reference = self.make_ref()?;
         let mut tasks = self.system.tasks.lock().unwrap();
-        if pid.runtime == self.system.identity
-            && let Some(subject) = tasks.endpoints.get_mut(&pid.process)
-        {
-            subject.watched_by.insert(reference.value);
-            let observer = self.pid();
-            tasks
-                .endpoints
-                .get_mut(&observer.process)
-                .expect("monitor observer is running")
-                .watching
-                .insert(reference.value);
-            tasks.monitors.insert(
-                reference.value,
-                Monitor {
-                    reference,
-                    observer,
-                    subject: pid,
-                    message,
-                },
-            );
+        if pid.runtime == self.system.identity && tasks.endpoints.contains_key(&pid.process) {
+            tasks.add_monitor(Monitor {
+                reference,
+                observer: self.pid(),
+                subject: pid,
+                message,
+            });
         } else {
             self.endpoint.post(message(reference, pid, "noproc"));
         }
@@ -358,6 +360,30 @@ impl<M: Send + 'static> Actor<M> {
     where
         F: Future<Output = T> + Send,
     {
+        self.spawn_task(entry, None)
+    }
+
+    pub fn spawn_monitor<F, T>(
+        &self,
+        entry: impl FnOnce(Actor<M>) -> F + Send + 'static,
+        message: DownMessage<M>,
+    ) -> io::Result<(ActorId, ActorReference)>
+    where
+        F: Future<Output = T> + Send,
+    {
+        let reference = self.make_ref()?;
+        let pid = self.spawn_task(entry, Some((reference, message)))?;
+        Ok((pid, reference))
+    }
+
+    fn spawn_task<F, T>(
+        &self,
+        entry: impl FnOnce(Actor<M>) -> F + Send + 'static,
+        monitor: Option<(ActorReference, DownMessage<M>)>,
+    ) -> io::Result<ActorId>
+    where
+        F: Future<Output = T> + Send,
+    {
         let child = Self::new(self.system.clone())?;
         let pid = child.pid();
         let (start, ready) = oneshot::channel();
@@ -370,6 +396,14 @@ impl<M: Send + 'static> Actor<M> {
             process: pid.process,
         };
         tasks.endpoints.insert(pid.process, child.record());
+        if let Some((reference, message)) = monitor {
+            tasks.add_monitor(Monitor {
+                reference,
+                observer: self.pid(),
+                subject: pid,
+                message,
+            });
+        }
         let task = tokio::spawn(async move {
             let _completion = completion;
             if ready.await.is_ok() {

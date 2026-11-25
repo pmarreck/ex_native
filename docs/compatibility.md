@@ -291,6 +291,8 @@ Run the actor lifecycle example with `exn run examples/actor-lifecycle.ex --entr
 
 `Process.monitor/1` and `:erlang.monitor(:process, pid)` watch local PIDs and deliver typed `{:DOWN, ref, :process, pid, reason}` messages. The current reason layout covers normal completion, `:noproc`, and explicit atom exits. Other failures currently report `:error`. `Process.demonitor/1,2` accepts literal option lists with `:info` and `:flush`. The source fixture compares the removal of the first matching five-element tuple and the preservation of unrelated messages with Elixir. [Monitor fixture](../tests/m9/monitors.ex)
 
+`spawn_monitor/1` and `spawn_monitor/3` install monitoring before the child can run. They return the child PID and reference together. The tests include an immediately returning callback and a monitored module function with a typed exit argument. [Monitor fixture](../tests/m9/monitors.ex)
+
 ## BEAM interoperability
 
 A BEAM supervisor can run a native executable built with `ExNative.ETF.serve_int64/1`. The worker reads requests of the form `{:request, integer, opaque}` and replies with `{:reply, integer, opaque}`. Both integers fit in a signed 64-bit value. The handler receives the request integer and returns the result. The worker passes through the encoded opaque value byte for byte. Standard input and output carry uncompressed standalone ETF with a four-byte big-endian length and a 16 MiB frame limit. [Erlang External Term Format](https://www.erlang.org/docs/28/apps/erts/erl_ext_dist.html)

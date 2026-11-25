@@ -158,6 +158,13 @@ mod tests {
         run_actors(|root| async move {
             tokio::time::timeout(Duration::from_secs(10), async {
                 for _ in 0..64 {
+                    let (quick, reference) = root.spawn_monitor(|_| async {}, down).unwrap();
+                    assert_eq!(
+                        root.receive(Deadline::Infinite, |message| Some(*message))
+                            .await,
+                        Some((reference, quick, "normal")),
+                    );
+
                     let gate = Arc::new(tokio::sync::Barrier::new(2));
                     let child_gate = gate.clone();
                     let child = root

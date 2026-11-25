@@ -59,12 +59,13 @@ def check_monitors(source, application, work, env):
     assert oracle.returncode == 0 and oracle.stderr == b"", oracle
     assert oracle.stdout == (
         b"normal\nfalse\nnoproc\nfinished\ntrue\nfalse\ntrue\nfalse\n"
-        b"retained second tuple\nretained unrelated message\n"
+        b"retained second tuple\nretained unrelated message\nnormal\nrequested\n"
     ), oracle
     assert native.returncode == oracle.returncode and native.stderr == oracle.stderr, native
     assert native.stdout == oracle.stdout, (native, oracle)
     graph = json.loads((Path(application["evidence"]) / "reachability.json").read_text())
     assert {"erlang.monitor/2", "Process.demonitor/1", "erlang.demonitor/2"} <= graph["adapters"].keys(), graph
+    assert {"erlang.spawn_monitor/1", "erlang.spawn_monitor/3"} <= graph["adapters"].keys(), graph
 
 
 if __name__ == "__main__":

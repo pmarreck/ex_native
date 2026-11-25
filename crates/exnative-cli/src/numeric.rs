@@ -152,7 +152,7 @@ impl Proof<'_> {
                 self.expression(pid, bindings)?;
                 self.expression(value, bindings)
             }
-            ExprKind::ActorSpawn { callback, body } => {
+            ExprKind::ActorSpawn { callback, body, .. } => {
                 self.expression(callback, bindings)?;
                 self.expression(body, bindings)?;
                 Ok(None)

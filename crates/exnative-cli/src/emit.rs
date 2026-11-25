@@ -1494,15 +1494,8 @@ fn expression<'a>(
         ExprKind::ActorMonitor { pid, message } => {
             rust.push_str("_actor.monitor(");
             expression(pid, indices, rust, line, mappings, representation);
-            let mail = coerce(
-                "crate::ExnShared::new((\"DOWN\", reference, \"process\", pid, reason))",
-                *message,
-                representation
-                    .actor_message
-                    .expect("monitor contributes the DOWN layout"),
-                representation.shapes,
-            );
-            write!(rust, ", |reference, pid, reason| ActorMessage({mail}))?").unwrap();
+            let notification = down_message(*message, representation);
+            write!(rust, ", {notification})?").unwrap();
         }
         ExprKind::ActorDemonitor {
             reference,
@@ -1530,14 +1523,29 @@ fn expression<'a>(
                 rust.push_str(".clone()");
             }
         }
-        ExprKind::ActorSpawn { callback, body } => {
+        ExprKind::ActorSpawn {
+            callback,
+            body,
+            monitor_message,
+        } => {
             rust.push_str("{ let _actor_callback = ");
             expression(callback, indices, rust, line, mappings, representation);
             let result = type_name(body.ty, representation);
-            write!(rust, "; _actor.spawn(move |child| async move {{ let _actor = &child; let _result = (async {{ Ok::<{result}, RuntimeError>(").unwrap();
+            let spawn = if monitor_message.is_some() {
+                "crate::ExnShared::new(_actor.spawn_monitor"
+            } else {
+                "_actor.spawn"
+            };
+            write!(rust, "; {spawn}(move |child| async move {{ let _actor = &child; let _result = (async {{ Ok::<{result}, RuntimeError>(").unwrap();
             expression(body, indices, rust, line, mappings, representation);
             let reason = actor_exit_reason("error", representation);
-            write!(rust, ") }}).await; if let Err(error) = _result {{ _actor.mark_exit({reason}); if !matches!(&error, RuntimeError::Exited(_)) {{ error.report(); }} }} }})? }}").unwrap();
+            write!(rust, ") }}).await; if let Err(error) = _result {{ _actor.mark_exit({reason}); if !matches!(&error, RuntimeError::Exited(_)) {{ error.report(); }} }} }}").unwrap();
+            if let Some(message) = monitor_message {
+                let notification = down_message(*message, representation);
+                write!(rust, ", {notification})?) }}").unwrap();
+            } else {
+                rust.push_str(")? }");
+            }
         }
         ExprKind::ActorSend { pid, value } => {
             rust.push_str("{ let _recipient = ");
@@ -3423,6 +3431,18 @@ fn actor_recipient(value: &str, ty: Type, shapes: &Shapes) -> String {
     } else {
         value.into()
     }
+}
+
+fn down_message(message: Type, representation: Representation<'_>) -> String {
+    let mail = coerce(
+        "crate::ExnShared::new((\"DOWN\", reference, \"process\", pid, reason))",
+        message,
+        representation
+            .actor_message
+            .expect("monitor contributes the DOWN layout"),
+        representation.shapes,
+    );
+    format!("|reference, pid, reason| ActorMessage({mail})")
 }
 
 fn actor_exit_reason(error: &str, representation: Representation<'_>) -> String {

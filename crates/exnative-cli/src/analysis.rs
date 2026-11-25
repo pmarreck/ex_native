@@ -89,8 +89,8 @@ pub enum Adapter {
     ActorWhereis,
     ActorMonitor { direct: bool },
     ActorDemonitor { options: bool },
-    ActorSpawn,
-    ActorSpawnMfa,
+    ActorSpawn { monitored: bool },
+    ActorSpawnMfa { monitored: bool },
     ActorSend,
     Puts,
     InspectBinary,
@@ -237,8 +237,12 @@ impl Adapter {
             ("erlang", "monitor", 2) => Some(Self::ActorMonitor { direct: true }),
             ("Process" | "erlang", "demonitor", 1) => Some(Self::ActorDemonitor { options: false }),
             ("Process" | "erlang", "demonitor", 2) => Some(Self::ActorDemonitor { options: true }),
-            ("erlang" | "Kernel", "spawn", 1) => Some(Self::ActorSpawn),
-            ("erlang" | "Kernel", "spawn", 3) => Some(Self::ActorSpawnMfa),
+            ("erlang" | "Kernel", "spawn", 1) => Some(Self::ActorSpawn { monitored: false }),
+            ("erlang" | "Kernel", "spawn", 3) => Some(Self::ActorSpawnMfa { monitored: false }),
+            ("erlang" | "Kernel", "spawn_monitor", 1) => Some(Self::ActorSpawn { monitored: true }),
+            ("erlang" | "Kernel", "spawn_monitor", 3) => {
+                Some(Self::ActorSpawnMfa { monitored: true })
+            }
             ("erlang" | "Kernel", "send", 2) => Some(Self::ActorSend),
             ("Enum", "join", 1) => Some(Self::Join { separator: false }),
             ("Enum", "join", 2) => Some(Self::Join { separator: true }),
@@ -468,8 +472,10 @@ impl Adapter {
             Self::ActorMonitor { direct: true } => "erlang.monitor/2",
             Self::ActorDemonitor { options: false } => "Process.demonitor/1",
             Self::ActorDemonitor { options: true } => "erlang.demonitor/2",
-            Self::ActorSpawn => "erlang.spawn/1",
-            Self::ActorSpawnMfa => "erlang.spawn/3",
+            Self::ActorSpawn { monitored: false } => "erlang.spawn/1",
+            Self::ActorSpawnMfa { monitored: false } => "erlang.spawn/3",
+            Self::ActorSpawn { monitored: true } => "erlang.spawn_monitor/1",
+            Self::ActorSpawnMfa { monitored: true } => "erlang.spawn_monitor/3",
             Self::ActorSend => "erlang.send/2",
             Self::Join { separator: false } => "Enum.join/1",
             Self::Join { separator: true } => "Enum.join/2",
@@ -567,8 +573,8 @@ impl Adapter {
             Self::Argv => "argv",
             Self::EtfServeInt64 => "etf-worker",
             Self::ActorSelf
-            | Self::ActorSpawn
-            | Self::ActorSpawnMfa
+            | Self::ActorSpawn { .. }
+            | Self::ActorSpawnMfa { .. }
             | Self::ActorSend
             | Self::ActorMakeRef
             | Self::ActorAlive
@@ -990,6 +996,7 @@ impl TypedExpr {
             | ExprKind::ActorSpawn {
                 callback: left,
                 body: right,
+                ..
             }
             | ExprKind::EtfServe {
                 callback: left,
@@ -1287,6 +1294,7 @@ pub enum ExprKind {
     ActorSpawn {
         callback: Box<TypedExpr>,
         body: Box<TypedExpr>,
+        monitor_message: Option<Type>,
     },
     ActorSend {
         pid: Box<TypedExpr>,
@@ -1800,7 +1808,11 @@ fn lower_functions<'a>(
                     ExprKind::ActorSend { value, .. } => {
                         messages.insert(value.ty);
                     }
-                    ExprKind::ActorMonitor { message, .. } => {
+                    ExprKind::ActorMonitor { message, .. }
+                    | ExprKind::ActorSpawn {
+                        monitor_message: Some(message),
+                        ..
+                    } => {
                         messages.insert(*message);
                     }
                     _ => {}
@@ -3880,10 +3892,7 @@ impl Analyzer<'_> {
                     return Err(self.reject("EXN-TYPE", "monitor requires a local PID", &pid.span));
                 }
                 let reference = self.shapes.actor_reference();
-                let message =
-                    self.shapes
-                        .tuple(vec![Type::Atom, reference, Type::Atom, pid.ty, Type::Atom]);
-                self.observed_messages.insert(message);
+                let message = self.observe_monitor_message(pid.ty, reference);
                 (
                     reference,
                     ExprKind::ActorMonitor {
@@ -3932,11 +3941,11 @@ impl Analyzer<'_> {
                     },
                 )
             }
-            Adapter::ActorSpawn => {
+            Adapter::ActorSpawn { monitored } => {
                 let callback = args.next().expect("resolved spawn arity");
-                self.spawn_actor_callback(callback, span)?
+                self.spawn_actor_callback(callback, monitored, span)?
             }
-            Adapter::ActorSpawnMfa => {
+            Adapter::ActorSpawnMfa { monitored } => {
                 let module = args.next().expect("resolved spawn module");
                 let function = args.next().expect("resolved spawn function");
                 let inputs = args.next().expect("resolved spawn arguments");
@@ -3971,6 +3980,7 @@ impl Analyzer<'_> {
                         ty,
                         kind,
                     },
+                    monitored,
                     span,
                 )?
             }
@@ -4958,9 +4968,18 @@ impl Analyzer<'_> {
             Err(self.reject("EXN-TYPE", "process names must be atoms", &value.span))
         }
     }
+    fn observe_monitor_message(&mut self, pid: Type, reference: Type) -> Type {
+        let message = self
+            .shapes
+            .tuple(vec![Type::Atom, reference, Type::Atom, pid, Type::Atom]);
+        self.observed_messages.insert(message);
+        message
+    }
+
     fn spawn_actor_callback(
         &mut self,
         callback: TypedExpr,
+        monitored: bool,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         self.require_sendable(&callback)?;
@@ -4977,11 +4996,22 @@ impl Analyzer<'_> {
             ty,
             kind,
         };
+        let pid = self.shapes.actor_pid();
+        let (result, monitor_message) = if monitored {
+            let reference = self.shapes.actor_reference();
+            (
+                self.shapes.tuple(vec![pid, reference]),
+                Some(self.observe_monitor_message(pid, reference)),
+            )
+        } else {
+            (pid, None)
+        };
         Ok((
-            self.shapes.actor_pid(),
+            result,
             ExprKind::ActorSpawn {
                 callback: Box::new(callback),
                 body: Box::new(body),
+                monitor_message,
             },
         ))
     }
