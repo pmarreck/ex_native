@@ -282,8 +282,28 @@ defmodule ExNative.Frontend.Exchange do
       kind: "clauses",
       clauses: Enum.with_index(clauses, fn {meta, params, guards, body}, index ->
         clause(params, guards, body, "#{id}.clause.#{index}", file, span(file, meta, origin))
+        |> Map.put(:head, %{
+          patterns: Enum.map(params, &Macro.to_string/1),
+          guards: Enum.map(guards, &guard_text/1)
+        })
       end)
     }
+  end
+
+  defp guard_text(guard) do
+    guard
+    |> Macro.prewalk(fn
+      {{:., _, [:erlang, :andalso]}, meta, args} -> {:and, meta, args}
+      {{:., _, [:erlang, :orelse]}, meta, args} -> {:or, meta, args}
+      {{:., _, [module, function]}, meta, args} = call ->
+        case :elixir_rewrite.erl_to_ex(module, function, args) do
+          {Kernel, name, arguments, _} -> {name, meta, arguments}
+          _ -> call
+        end
+
+      node -> node
+    end)
+    |> Macro.to_string()
   end
 
   defp parameter({name, meta, context}) when is_atom(name) and is_atom(context), do: meta[:version]

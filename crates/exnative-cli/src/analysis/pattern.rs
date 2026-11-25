@@ -4,7 +4,8 @@ use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::{Shape, Shapes};
 use crate::type_predicate::TypePredicate;
 use crate::wire::{
-    BitEncoding, BitOrder, BitSegment, Clause, Expr, Node, NumericBitSize, Pattern, PatternNode,
+    BitEncoding, BitOrder, BitSegment, Clause, ClauseHead, Expr, Node, NumericBitSize, Pattern,
+    PatternNode,
 };
 use std::collections::BTreeMap;
 
@@ -319,6 +320,31 @@ pub enum MatchFailure {
 pub struct FunctionClauseMfa {
     pub id: FunctionId,
     pub formatted: String,
+    pub attempts: Option<FunctionClauseAttempts>,
+}
+
+pub struct FunctionClauseAttempts {
+    pub public: bool,
+    pub total: usize,
+    pub clauses: Vec<AttemptedClause>,
+}
+
+const CLAUSE_REPORT_LIMIT: usize = 10;
+
+pub struct AttemptedClause {
+    pub head: ClauseHead,
+    pub checks: ClauseChecks,
+}
+
+pub enum ClauseChecks {
+    Rejected {
+        pattern: Option<usize>,
+    },
+    Lowered {
+        index: usize,
+        pattern_ends: Vec<usize>,
+        independent_patterns: bool,
+    },
 }
 
 #[derive(Clone)]
@@ -328,6 +354,24 @@ pub struct WithActorFrames {
 }
 
 impl MatchFailure {
+    fn records_attempts(&self) -> bool {
+        matches!(self, Self::Function(_, _, Some(mfa)) if mfa.attempts.as_ref().is_some_and(|report| report.clauses.len() < CLAUSE_REPORT_LIMIT))
+    }
+
+    fn record_attempt(&mut self, clause: &Clause, checks: ClauseChecks) {
+        if let Self::Function(_, _, Some(mfa)) = self
+            && let Some(report) = &mut mfa.attempts
+            && report.clauses.len() < CLAUSE_REPORT_LIMIT
+        {
+            let head = clause
+                .head
+                .as_ref()
+                .expect("named clause report has source heads")
+                .clone();
+            report.clauses.push(AttemptedClause { head, checks });
+        }
+    }
+
     pub fn exception(&self) -> Option<MatchException> {
         Some(match self {
             Self::Case => MatchException::Case,
@@ -510,7 +554,7 @@ impl Analyzer<'_> {
         clauses: &[Clause],
         caller: &FunctionId,
         outer: &[(u32, Type)],
-        failure: MatchFailure,
+        mut failure: MatchFailure,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let roots: Vec<_> = subjects
             .iter()
@@ -550,6 +594,28 @@ impl Analyzer<'_> {
                 ));
             }
             let mut plan = PatternPlan::default();
+            let tracing = failure.records_attempts();
+            if tracing
+                && let Some(head) = &clause.head
+                && (head.patterns.len() != clause.patterns.len()
+                    || head.guards.len() != clause.guards.len())
+            {
+                return Err(self.reject(
+                    "EXN-INTERNAL",
+                    "source clause head differs from its patterns or guards",
+                    &clause.body.span,
+                ));
+            }
+            let independent_patterns = tracing
+                && clause.patterns.iter().all(|pattern| {
+                    matches!(
+                        pattern.node,
+                        PatternNode::Wildcard
+                            | PatternNode::Variable { .. }
+                            | PatternNode::Literal { .. }
+                    )
+                });
+            let mut pattern_ends = Vec::new();
             let mut root_versions = Vec::new();
             if remaining.is_some() {
                 case_root_versions(&clause.patterns[0], &mut root_versions);
@@ -583,10 +649,20 @@ impl Analyzer<'_> {
                     subject.clone()
                 };
                 if !self.pattern(pattern, &narrowed, &mut plan, caller, outer)? {
+                    failure.record_attempt(
+                        clause,
+                        ClauseChecks::Rejected {
+                            pattern: independent_patterns.then_some(pattern_ends.len()),
+                        },
+                    );
                     continue 'clauses;
+                }
+                if tracing {
+                    pattern_ends.push(plan.checks.len());
                 }
             }
             if !self.refine_guard(&clause.guards, &mut plan) {
+                failure.record_attempt(clause, ClauseChecks::Rejected { pattern: None });
                 continue;
             }
             let scope = plan.scope(outer);
@@ -628,6 +704,16 @@ impl Analyzer<'_> {
                     !covers
                 });
                 exhaustive |= remaining.is_empty();
+            }
+            if tracing {
+                failure.record_attempt(
+                    clause,
+                    ClauseChecks::Lowered {
+                        index: lowered.len(),
+                        pattern_ends,
+                        independent_patterns,
+                    },
+                );
             }
             lowered.push(plan.clause(guards, body));
             if exhaustive {

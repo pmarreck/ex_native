@@ -98,8 +98,8 @@ expect_bytes "$stdout" $'before\n'
 grep -Fq '(FunctionClauseError)' beam.err || die 'wrong reference function error'
 grep -Fq only/2 beam.err || die 'missing reference failed clause'
 grep -Fq '(FunctionClauseError)' "$stderr" || die 'wrong native function error'
-origin=$(grep -nF 'defp only(' "$sources/functions.ex" | cut -d : -f 1) || die 'missing function clause origin'
-caller=$(grep -nF 'IO.puts(only(' "$sources/functions.ex" | cut -d : -f 1) || die 'missing function clause caller'
+origin=$(grep -m 1 -nF 'defp only(' "$sources/functions.ex" | cut -d : -f 1) || die 'missing function clause origin'
+caller=$(grep -nF '_ -> only(List.first(' "$sources/functions.ex" | cut -d : -f 1) || die 'missing function clause caller'
 for error_output in beam.err "$stderr"; do
     for detail in 'The following arguments were given to NativeFunctionClauses.only/2:' \
         '"absent"' '"café"' "functions.ex:$origin: NativeFunctionClauses.only/2" \
@@ -108,6 +108,29 @@ for error_output in beam.err "$stderr"; do
     done
 done
 check_clean function-missing functions NativeFunctionClauses.missing $'before\ncafé\n' present
+run 0 elixirc -o "$work/beam" "$sources/functions.ex"
+function_app=$(artifact function-missing executable) || exit
+clause_attempts() {
+    local line_count=$1
+    shift
+    local section='/Attempted function clauses|^ +defp (only|composite|many)\(|^ +\.\.\.$|^ +\([0-9]+ clause(s)? not shown\)$/ {sub(/^ +/, ""); print}'
+    run 1 elixir -pa "$work/beam" -e 'NativeFunctionClauses.missing()' -- "$@"
+    expect_bytes "$stdout" $'before\n'
+    awk "$section" "$stderr" >beam-clauses
+    [[ $(wc -l <beam-clauses) == "$line_count" ]] || die 'reference did not report all attempted clauses'
+    run 1 "$function_app" "$@"
+    expect_bytes "$stdout" $'before\n'
+    awk "$section" "$stderr" >native-clauses
+    diff -u beam-clauses native-clauses || die 'attempted function clauses differ from Elixir'
+}
+clause_attempts 4 present ''
+clause_attempts 4 absent ''
+clause_attempts 2 shape x same same
+clause_attempts 13 many unknown
+run 1 "$function_app" shape x first second
+grep -Fq 'defp composite(+{tag, same}+, -same-) when ?byte_size(tag) > 1?' "$stderr" ||
+    die 'missing shape-dependent clause details'
+grep -Fq 'Question marks indicate checks without a result.' "$stderr" || die 'unexplained unknown guard'
 for app in functions function-missing; do no_dependencies "$app" function-clauses; done
 
 map_error() {

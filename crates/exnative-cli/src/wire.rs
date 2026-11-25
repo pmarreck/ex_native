@@ -376,6 +376,15 @@ pub struct Clause {
     pub patterns: Vec<Pattern>,
     pub guards: Vec<Expr>,
     pub body: Expr,
+    #[serde(default)]
+    pub head: Option<ClauseHead>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClauseHead {
+    pub patterns: Vec<String>,
+    pub guards: Vec<String>,
 }
 
 #[derive(Deserialize)]

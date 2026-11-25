@@ -122,6 +122,8 @@ The differential tests compare the Elixir exception message for an unmatched `wi
 
 A bound `FunctionClauseError` from a named source function exposes the original module, function, and arity. The default normalized fields and `Exception.message/1` match pinned Elixir, including quoted function names. The fixture also checks a `List.duplicate/2` error. [Function clause rescue fixture](../tests/m3/function-clause.ex)
 
+An uncaught named function clause error in a native program reports the argument values, source frames, and attempted clauses. It reuses the native pattern and guard checks on the error path. The report marks matched and failed checks and shows a question mark when a result is unavailable. The M3 check compares scalar and tuple patterns, repeated variables, guard outcomes, and the ten-clause display limit with pinned Elixir loading a compiled BEAM file. [Named function fixture](../tests/m3/functions.ex)
+
 Native catch clauses can match `:throw`, `:exit`, and supported `:error` reasons, or bind the kind along with the reason. The error fixtures cover explicitly raised runtime and argument exceptions, arithmetic and clause atoms, and typed case and assignment failures. They also check rescue precedence, an unmatched guarded catch, and cleanup order. [Catch fixture](../tests/m3/raw-catch.ex)
 
 Typed maps accept fixed-layout tuple keys with scalar leaves. A native map can hold several such key layouts at once. The tests exercise nested keys containing `1` and `1.0`, a pinned key chosen at runtime, a pin inside a tuple key pattern, and reconstruction through `for into: %{}`. Tuple fields with union layouts and other composite key forms remain open.

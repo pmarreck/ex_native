@@ -26,8 +26,9 @@ use std::fmt;
 
 pub use bit_build::{BitPart, BitPartKind};
 pub use pattern::{
-    BitDecoder, BitPosition, BitWidth, CaseClause, FunctionClauseMfa, MapFieldAccess, MatchCheck,
-    MatchException, MatchFailure, MatchStep, StructFieldAccess,
+    BitDecoder, BitPosition, BitWidth, CaseClause, ClauseChecks, FunctionClauseAttempts,
+    FunctionClauseMfa, MapFieldAccess, MatchCheck, MatchException, MatchFailure, MatchStep,
+    StructFieldAccess,
 };
 pub use supervisor::{ChildRestart, ChildShutdown, SupervisorPlan, SupervisorStrategy};
 
@@ -3408,6 +3409,13 @@ impl Analyzer<'_> {
                             Box::new(FunctionClauseMfa {
                                 id: FunctionId::new(module, &function.name, function.arity),
                                 formatted: formatted.clone(),
+                                attempts: (self.target == Target::Native
+                                    && clauses.iter().all(|clause| clause.head.is_some()))
+                                .then(|| FunctionClauseAttempts {
+                                    public: function.public,
+                                    total: clauses.len(),
+                                    clauses: Vec::new(),
+                                }),
                             })
                         });
                     let arguments = (self.target == Target::Actor

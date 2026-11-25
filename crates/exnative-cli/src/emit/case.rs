@@ -4,8 +4,8 @@ use super::{
     needs_clone, scalar_order, source_frame, sourced_error, type_name,
 };
 use crate::analysis::{
-    BitDecoder, BitWidth, ExprKind, FunctionId, MapFieldAccess, MatchCheck, MatchFailure,
-    StructFieldAccess, Type, TypedExpr,
+    BitDecoder, BitWidth, CaseClause, ClauseChecks, ExprKind, FunctionClauseAttempts, FunctionId,
+    MapFieldAccess, MatchCheck, MatchFailure, StructFieldAccess, Type, TypedExpr,
 };
 use crate::compare::Comparison;
 use crate::shapes::Shape;
@@ -79,344 +79,15 @@ fn emit_case<'a>(
         }
         if has_checks {
             rust.push_str("if ");
-            for (index, check) in clause.checks.iter().enumerate() {
-                if index > 0 {
-                    rust.push_str(" && ");
-                }
-                match check {
-                    MatchCheck::Predicate(check) => {
-                        rust.push('(');
-                        expression(check, indices, rust, line, mappings, representation);
-                        rust.push_str(") == \"true\"");
-                    }
-                    MatchCheck::BitExtent {
-                        value,
-                        start,
-                        width,
-                        id,
-                    } => {
-                        let value = match_subject(value, line, mappings, representation);
-                        let start = bit_position(*start);
-                        write!(rust, "let Some(_bit_end{id}) = ").unwrap();
-                        match width {
-                            BitWidth::Constant(width) => {
-                                write!(rust, "({value}).bit_view().checked_end({start}, {width})")
-                                    .unwrap();
-                            }
-                            BitWidth::Remaining(unit) => {
-                                write!(rust, "({value}).bit_view().remainder_end({start}, {unit})")
-                                    .unwrap();
-                            }
-                            BitWidth::Sized {
-                                value: size,
-                                unit,
-                                bindings,
-                            } => {
-                                rust.push_str("{ ");
-                                emit_bindings(
-                                    bindings,
-                                    indices,
-                                    rust,
-                                    line,
-                                    mappings,
-                                    representation,
-                                );
-                                rust.push_str("let _size = (|| -> Result<_, RuntimeError> { Ok(");
-                                expression(size, indices, rust, line, mappings, representation);
-                                let size = integer_size(size.ty, representation);
-                                write!(rust, ") }})().ok(); _size.and_then({size}).and_then(|size| size.checked_mul({unit})).and_then(|width| ({value}).bit_view().checked_end({start}, width)) }}").unwrap();
-                            }
-                        }
-                    }
-                    MatchCheck::BitDecode {
-                        value,
-                        start,
-                        decoder,
-                        id,
-                    } => {
-                        let value = match_subject(value, line, mappings, representation);
-                        let position = bit_position(*start);
-                        match decoder {
-                            BitDecoder::Float { end, order } => {
-                                let width = bit_width(*start, *end);
-                                let little = little_endian(*order);
-                                write!(rust, "let Some(_decoded{id}) = ({value}).bit_view().float({position}, {width}, {little})").unwrap();
-                            }
-                            BitDecoder::Unicode { encoding, order } => {
-                                let decode = match encoding {
-                                    BitEncoding::Utf8 => format!("utf8({position})"),
-                                    BitEncoding::Utf16 => {
-                                        format!("utf16({position}, {})", little_endian(*order))
-                                    }
-                                    BitEncoding::Utf32 => {
-                                        format!("utf32({position}, {})", little_endian(*order))
-                                    }
-                                };
-                                write!(rust, "let Some((_decoded{id}, _bit_end{id})) = ({value}).bit_view().{decode}").unwrap();
-                            }
-                        }
-                    }
-                    MatchCheck::ListPrefix {
-                        value,
-                        id,
-                        len,
-                        exact,
-                    } => {
-                        let value = match_subject(value, line, mappings, representation);
-                        write!(rust, "let Some((_list_items{id}, _list_tail{id})) = ({value}).match_prefix::<{len}>({exact})").unwrap();
-                    }
-                    MatchCheck::ConsFields {
-                        value,
-                        members,
-                        output,
-                        id,
-                    } => {
-                        let expression = match_subject(value, line, mappings, representation);
-                        let union = match (value.ty, representation.shapes.get(value.ty)) {
-                            (Type::Shape(shape), Some(Shape::Union(_))) => Some(shape),
-                            _ => None,
-                        };
-                        write!(rust, "let Some(_tuple{id}) = {{ match &({expression}) {{ ")
-                            .unwrap();
-                        for member in members {
-                            if let Some(shape) = union {
-                                write!(rust, "Shape{shape}::V{}(_list) => ", member.index).unwrap();
-                            } else {
-                                rust.push_str("_list => ");
-                            }
-                            let count = member.heads.len();
-                            let shapes = representation.shapes;
-                            let improper = match shapes.get(member.layout) {
-                                Some(Shape::ImproperList { terminal, .. }) => Some(*terminal),
-                                _ => None,
-                            };
-                            let list =
-                                improper.is_some() || shapes.list_element(member.layout).is_some();
-                            if list {
-                                let prefix = if improper.is_some() {
-                                    "_list.0"
-                                } else {
-                                    "_list"
-                                };
-                                write!(
-                                    rust,
-                                    "{prefix}.match_prefix::<{count}>(false).map(|(_items, _rest)| ("
-                                )
-                                .unwrap();
-                            } else {
-                                rust.push_str("Some((");
-                            }
-                            for (index, (&head, &target)) in
-                                member.heads.iter().zip(output).enumerate()
-                            {
-                                let field = if list {
-                                    format!("(*_items[{index}]).clone()")
-                                } else {
-                                    format!("_list{}.0.clone()", ".1".repeat(index))
-                                };
-                                write!(
-                                    rust,
-                                    "{}, ",
-                                    coerce(&field, head, target, representation.shapes)
-                                )
-                                .unwrap();
-                            }
-                            let result = if let Some(terminal) = improper {
-                                improper_remainder(
-                                    "_list",
-                                    "_rest",
-                                    member.layout,
-                                    terminal,
-                                    output[count],
-                                    shapes,
-                                )
-                            } else {
-                                let tail = if list {
-                                    "_rest".into()
-                                } else {
-                                    format!("_list{}.clone()", ".1".repeat(count))
-                                };
-                                coerce(&tail, member.tail, output[count], shapes)
-                            };
-                            write!(rust, "{result}, )), ").unwrap();
-                        }
-                        if union.is_some() {
-                            rust.push_str("_ => None, ");
-                        }
-                        rust.push_str("} }");
-                    }
-                    MatchCheck::ListFields {
-                        value,
-                        members,
-                        element,
-                        tail,
-                        id,
-                        len,
-                        exact,
-                    } => {
-                        let Type::Shape(shape) = value.ty else {
-                            unreachable!("list projection requires a union");
-                        };
-                        let value = match_subject(value, line, mappings, representation);
-                        write!(
-                            rust,
-                            "let Some((_list_fields{id}, _list_tail{id})) = {{ match &({value}) {{ "
-                        )
-                        .unwrap();
-                        for (member, list_type, source) in members {
-                            let rest = coerce("_rest", *list_type, *tail, representation.shapes);
-                            let fields = match element {
-                                Some(target) => {
-                                    let source = source.expect("nonempty prefix has elements");
-                                    let owned = if needs_clone(source, representation) {
-                                        "_items[index].clone()"
-                                    } else {
-                                        "*_items[index]"
-                                    };
-                                    let item =
-                                        coerce(owned, source, *target, representation.shapes);
-                                    let target = type_name(*target, representation);
-                                    format!(
-                                        "std::array::from_fn::<{target}, {len}, _>(|index| {item})"
-                                    )
-                                }
-                                None => "[] as [(); 0]".to_owned(),
-                            };
-                            write!(rust, "Shape{shape}::V{member}(list) => list.match_prefix::<{len}>({exact}).map(|(_items, _rest)| ({fields}, {rest})), ").unwrap();
-                        }
-                        rust.push_str("_ => None, } }");
-                    }
-                    MatchCheck::MapField {
-                        value,
-                        key,
-                        domain,
-                        id,
-                    } => {
-                        let value = match_subject(value, line, mappings, representation);
-                        write!(
-                            rust,
-                            "let Some(_map_value{id}) = {{ let _key: {} = ",
-                            type_name(key.ty, representation)
-                        )
-                        .unwrap();
-                        expression(key, indices, rust, line, mappings, representation);
-                        let lookup = map_lookup(
-                            &format!("({value})"),
-                            "&_key",
-                            key.ty,
-                            *domain,
-                            representation,
-                        );
-                        write!(rust, "; {lookup} }}").unwrap();
-                    }
-                    MatchCheck::MapFields {
-                        value,
-                        key,
-                        members,
-                        output,
-                        id,
-                    } => {
-                        let subject = match_subject(value, line, mappings, representation);
-                        write!(
-                            rust,
-                            "let Some(_map_value{id}) = {{ let _key: {} = ",
-                            type_name(key.ty, representation)
-                        )
-                        .unwrap();
-                        expression(key, indices, rust, line, mappings, representation);
-                        if let (Type::Shape(shape), Some(Shape::Union(_))) =
-                            (value.ty, representation.shapes.get(value.ty))
-                        {
-                            write!(rust, "; match &({subject}) {{ ").unwrap();
-                            for (member, access) in members {
-                                let found =
-                                    field_lookup(access, "member", key.ty, *output, representation);
-                                write!(rust, "Shape{shape}::V{member}(member) => {found}, ")
-                                    .unwrap();
-                            }
-                            rust.push_str("_ => None, } }");
-                        } else {
-                            let [(_, access)] = members.as_slice() else {
-                                unreachable!("concrete field projection has one representation");
-                            };
-                            let found = field_lookup(
-                                access,
-                                &format!("({subject})"),
-                                key.ty,
-                                *output,
-                                representation,
-                            );
-                            write!(rust, "; {found} }}").unwrap();
-                        }
-                    }
-                    MatchCheck::Variant { value, member, id } => {
-                        let Type::Shape(shape) = value.ty else {
-                            unreachable!("variant match requires a union");
-                        };
-                        let value = match_subject(value, line, mappings, representation);
-                        write!(
-                            rust,
-                            "let Shape{shape}::V{member}(_variant{id}) = &({value})"
-                        )
-                        .unwrap();
-                    }
-                    MatchCheck::Variants {
-                        value,
-                        members,
-                        output,
-                        id,
-                    } => {
-                        let Type::Shape(shape) = value.ty else {
-                            unreachable!("variant match requires a union");
-                        };
-                        let value = match_subject(value, line, mappings, representation);
-                        write!(rust, "let Some(_variants{id}) = {{ match &({value}) {{ ").unwrap();
-                        for (member, ty) in members {
-                            let owned = if needs_clone(*ty, representation) {
-                                "value.clone()"
-                            } else {
-                                "*value"
-                            };
-                            let narrowed = coerce(owned, *ty, *output, representation.shapes);
-                            write!(rust, "Shape{shape}::V{member}(value) => Some({narrowed}), ")
-                                .unwrap();
-                        }
-                        rust.push_str("_ => None, } }");
-                    }
-                    MatchCheck::TupleFields {
-                        value,
-                        members,
-                        output,
-                        id,
-                    } => {
-                        let Type::Shape(shape) = value.ty else {
-                            unreachable!("tuple projection requires a union");
-                        };
-                        let value = match_subject(value, line, mappings, representation);
-                        write!(rust, "let Some(_tuple{id}) = {{ match &({value}) {{ ").unwrap();
-                        for (member, fields) in members {
-                            write!(rust, "Shape{shape}::V{member}(member) => Some((").unwrap();
-                            for (index, (&source, &target)) in fields.iter().zip(output).enumerate()
-                            {
-                                let owned = if needs_clone(source, representation) {
-                                    ".clone()"
-                                } else {
-                                    ""
-                                };
-                                let field = coerce(
-                                    &format!("member.{index}{owned}"),
-                                    source,
-                                    target,
-                                    representation.shapes,
-                                );
-                                write!(rust, "{field}, ").unwrap();
-                            }
-                            rust.push_str(")), ");
-                        }
-                        rust.push_str("_ => None, } }");
-                    }
-                }
-            }
+            emit_checks(
+                &clause.checks,
+                &[],
+                indices,
+                rust,
+                line,
+                mappings,
+                representation,
+            );
             rust.push_str(" { ");
         }
         emit_bindings(
@@ -433,10 +104,7 @@ fn emit_case<'a>(
                 if index > 0 {
                     rust.push_str(" || ");
                 }
-                rust.push_str("{ let _guard = (|| -> Result<_, RuntimeError> { Ok(");
-                expression(guard, indices, rust, line, mappings, representation);
-                let test = guard_test(guard.ty, representation);
-                write!(rust, ") }})(); {test} }} ").unwrap();
+                emit_guard(guard, indices, rust, line, mappings, representation);
             }
             rust.push_str("{ ");
         }
@@ -532,7 +200,7 @@ fn emit_case<'a>(
                         .expect("typed named clause failure has source metadata"),
                     items.join(", ")
                 )
-            } else if let Some(function) = function {
+            } else if let (Some(function), Some(mfa)) = (function, mfa) {
                 if report_clause {
                     let values = subjects
                         .iter()
@@ -541,8 +209,21 @@ fn emit_case<'a>(
                             value_text(&format!("_case_subject{index}"), subject.ty, representation)
                         })
                         .collect::<Vec<_>>();
+                    let (attempts, total) = mfa.attempts.as_ref().map_or_else(
+                        || (String::new(), 0),
+                        |report| {
+                            emit_attempts(
+                                report,
+                                &mfa.id.name,
+                                clauses,
+                                indices,
+                                line,
+                                representation,
+                            )
+                        },
+                    );
                     format!(
-                        "SourceFunctionClause({function}, Some(Box::new([{}])))",
+                        "SourceFunctionClause({function}, Some(Box::new(NativeClauseReport {{ arguments: Box::new([{}]), attempts: Box::new([{attempts}]), total: {total} }})))",
                         values.join(", ")
                     )
                 } else {
@@ -595,6 +276,110 @@ fn emit_case<'a>(
         write!(rust, "return Err({runtime}); ").unwrap();
     }
     rust.push_str("} }");
+}
+
+fn emit_attempts(
+    report: &FunctionClauseAttempts,
+    name: &str,
+    clauses: &[CaseClause],
+    indices: &BTreeMap<&FunctionId, usize>,
+    line: usize,
+    representation: Representation<'_>,
+) -> (String, usize) {
+    let mut rust = String::new();
+    let mut mappings = Vec::new();
+    let definition = if report.public { "def" } else { "defp" };
+    for attempt in &report.clauses {
+        let head = &attempt.head;
+        let arity = head.patterns.len();
+        let guard_count = head.guards.len();
+        write!(rust, "{{ let mut _guards = [None; {guard_count}]; ").unwrap();
+        match &attempt.checks {
+            ClauseChecks::Rejected { pattern } => {
+                write!(rust, "let mut _patterns = [None; {arity}]; ").unwrap();
+                if let Some(index) = pattern {
+                    write!(rust, "_patterns[{index}] = Some(false); ").unwrap();
+                }
+            }
+            ClauseChecks::Lowered {
+                index,
+                pattern_ends,
+                independent_patterns,
+            } => {
+                let clause = &clauses[*index];
+                let checks = &clause.checks;
+                if *independent_patterns {
+                    rust.push_str("let _patterns = [");
+                    let mut start = 0;
+                    for &end in pattern_ends {
+                        rust.push_str("Some(");
+                        emit_checks(
+                            &checks[start..end],
+                            &[],
+                            indices,
+                            &mut rust,
+                            line,
+                            &mut mappings,
+                            representation,
+                        );
+                        rust.push_str("), ");
+                        start = end;
+                    }
+                    rust.push_str("]; if ");
+                    emit_checks(
+                        &checks[start..],
+                        &[],
+                        indices,
+                        &mut rust,
+                        line,
+                        &mut mappings,
+                        representation,
+                    );
+                } else {
+                    let initial = pattern_ends.partition_point(|end| *end == 0);
+                    write!(rust, "let mut _matched = {initial}usize; if ").unwrap();
+                    emit_checks(
+                        checks,
+                        pattern_ends,
+                        indices,
+                        &mut rust,
+                        line,
+                        &mut mappings,
+                        representation,
+                    );
+                }
+                rust.push_str(" { ");
+                if !clause.guards.is_empty() && clause.guards.len() == guard_count {
+                    emit_bindings(
+                        &clause.bindings,
+                        indices,
+                        &mut rust,
+                        line,
+                        &mut mappings,
+                        representation,
+                    );
+                    for (index, guard) in clause.guards.iter().enumerate() {
+                        write!(rust, "_guards[{index}] = Some(").unwrap();
+                        emit_guard(
+                            guard,
+                            indices,
+                            &mut rust,
+                            line,
+                            &mut mappings,
+                            representation,
+                        );
+                        rust.push_str("); ");
+                    }
+                }
+                rust.push_str("} ");
+                if !independent_patterns {
+                    write!(rust, "let _patterns = std::array::from_fn::<_, {arity}, _>(|index| (index <= _matched).then_some(index < _matched)); ").unwrap();
+                }
+            }
+        }
+        write!(rust, "format_function_attempt({definition:?}, {name:?}, &{:?}, &_patterns, &{:?}, &_guards) }}, ", head.patterns, head.guards).unwrap();
+    }
+    (rust, report.total)
 }
 
 fn emit_bindings<'a>(
@@ -962,5 +747,370 @@ pub(super) fn map_key_order(left: Type, right: Type, representation: Representat
         (Type::Integer, Type::Float) => "std::cmp::Ordering::Less".into(),
         (Type::Float, Type::Integer) => "std::cmp::Ordering::Greater".into(),
         _ => scalar_order(Comparison::Less, left, right, representation).into(),
+    }
+}
+
+fn emit_checks<'a>(
+    checks: &'a [MatchCheck],
+    pattern_ends: &[usize],
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    if checks.is_empty() {
+        rust.push_str("true");
+    }
+    for (index, check) in checks.iter().enumerate() {
+        if index > 0 {
+            rust.push_str(" && ");
+        }
+        emit_match_check(check, indices, rust, line, mappings, representation);
+        if pattern_ends.contains(&(index + 1)) {
+            let matched = pattern_ends.partition_point(|end| *end <= index + 1);
+            write!(rust, " && {{ _matched = {matched}; true }}").unwrap();
+        }
+    }
+}
+
+fn emit_guard<'a>(
+    guard: &'a TypedExpr,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    rust.push_str("{ let _guard = (|| -> Result<_, RuntimeError> { Ok(");
+    expression(guard, indices, rust, line, mappings, representation);
+    let test = guard_test(guard.ty, representation);
+    write!(rust, ") }})(); {test} }}").unwrap();
+}
+
+fn emit_match_check<'a>(
+    check: &'a MatchCheck,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    match check {
+        MatchCheck::Predicate(check) => {
+            rust.push('(');
+            expression(check, indices, rust, line, mappings, representation);
+            rust.push_str(") == \"true\"");
+        }
+        MatchCheck::BitExtent {
+            value,
+            start,
+            width,
+            id,
+        } => {
+            let value = match_subject(value, line, mappings, representation);
+            let start = bit_position(*start);
+            write!(rust, "let Some(_bit_end{id}) = ").unwrap();
+            match width {
+                BitWidth::Constant(width) => {
+                    write!(rust, "({value}).bit_view().checked_end({start}, {width})").unwrap();
+                }
+                BitWidth::Remaining(unit) => {
+                    write!(rust, "({value}).bit_view().remainder_end({start}, {unit})").unwrap();
+                }
+                BitWidth::Sized {
+                    value: size,
+                    unit,
+                    bindings,
+                } => {
+                    rust.push_str("{ ");
+                    emit_bindings(bindings, indices, rust, line, mappings, representation);
+                    rust.push_str("let _size = (|| -> Result<_, RuntimeError> { Ok(");
+                    expression(size, indices, rust, line, mappings, representation);
+                    let size = integer_size(size.ty, representation);
+                    write!(rust, ") }})().ok(); _size.and_then({size}).and_then(|size| size.checked_mul({unit})).and_then(|width| ({value}).bit_view().checked_end({start}, width)) }}").unwrap();
+                }
+            }
+        }
+        MatchCheck::BitDecode {
+            value,
+            start,
+            decoder,
+            id,
+        } => {
+            let value = match_subject(value, line, mappings, representation);
+            let position = bit_position(*start);
+            match decoder {
+                BitDecoder::Float { end, order } => {
+                    let width = bit_width(*start, *end);
+                    let little = little_endian(*order);
+                    write!(rust, "let Some(_decoded{id}) = ({value}).bit_view().float({position}, {width}, {little})").unwrap();
+                }
+                BitDecoder::Unicode { encoding, order } => {
+                    let decode = match encoding {
+                        BitEncoding::Utf8 => format!("utf8({position})"),
+                        BitEncoding::Utf16 => {
+                            format!("utf16({position}, {})", little_endian(*order))
+                        }
+                        BitEncoding::Utf32 => {
+                            format!("utf32({position}, {})", little_endian(*order))
+                        }
+                    };
+                    write!(
+                        rust,
+                        "let Some((_decoded{id}, _bit_end{id})) = ({value}).bit_view().{decode}"
+                    )
+                    .unwrap();
+                }
+            }
+        }
+        MatchCheck::ListPrefix {
+            value,
+            id,
+            len,
+            exact,
+        } => {
+            let value = match_subject(value, line, mappings, representation);
+            write!(rust, "let Some((_list_items{id}, _list_tail{id})) = ({value}).match_prefix::<{len}>({exact})").unwrap();
+        }
+        MatchCheck::ConsFields {
+            value,
+            members,
+            output,
+            id,
+        } => {
+            let expression = match_subject(value, line, mappings, representation);
+            let union = match (value.ty, representation.shapes.get(value.ty)) {
+                (Type::Shape(shape), Some(Shape::Union(_))) => Some(shape),
+                _ => None,
+            };
+            write!(rust, "let Some(_tuple{id}) = {{ match &({expression}) {{ ").unwrap();
+            for member in members {
+                if let Some(shape) = union {
+                    write!(rust, "Shape{shape}::V{}(_list) => ", member.index).unwrap();
+                } else {
+                    rust.push_str("_list => ");
+                }
+                let count = member.heads.len();
+                let shapes = representation.shapes;
+                let improper = match shapes.get(member.layout) {
+                    Some(Shape::ImproperList { terminal, .. }) => Some(*terminal),
+                    _ => None,
+                };
+                let list = improper.is_some() || shapes.list_element(member.layout).is_some();
+                if list {
+                    let prefix = if improper.is_some() {
+                        "_list.0"
+                    } else {
+                        "_list"
+                    };
+                    write!(
+                        rust,
+                        "{prefix}.match_prefix::<{count}>(false).map(|(_items, _rest)| ("
+                    )
+                    .unwrap();
+                } else {
+                    rust.push_str("Some((");
+                }
+                for (index, (&head, &target)) in member.heads.iter().zip(output).enumerate() {
+                    let field = if list {
+                        format!("(*_items[{index}]).clone()")
+                    } else {
+                        format!("_list{}.0.clone()", ".1".repeat(index))
+                    };
+                    write!(
+                        rust,
+                        "{}, ",
+                        coerce(&field, head, target, representation.shapes)
+                    )
+                    .unwrap();
+                }
+                let result = if let Some(terminal) = improper {
+                    improper_remainder(
+                        "_list",
+                        "_rest",
+                        member.layout,
+                        terminal,
+                        output[count],
+                        shapes,
+                    )
+                } else {
+                    let tail = if list {
+                        "_rest".into()
+                    } else {
+                        format!("_list{}.clone()", ".1".repeat(count))
+                    };
+                    coerce(&tail, member.tail, output[count], shapes)
+                };
+                write!(rust, "{result}, )), ").unwrap();
+            }
+            if union.is_some() {
+                rust.push_str("_ => None, ");
+            }
+            rust.push_str("} }");
+        }
+        MatchCheck::ListFields {
+            value,
+            members,
+            element,
+            tail,
+            id,
+            len,
+            exact,
+        } => {
+            let Type::Shape(shape) = value.ty else {
+                unreachable!("list projection requires a union");
+            };
+            let value = match_subject(value, line, mappings, representation);
+            write!(
+                rust,
+                "let Some((_list_fields{id}, _list_tail{id})) = {{ match &({value}) {{ "
+            )
+            .unwrap();
+            for (member, list_type, source) in members {
+                let rest = coerce("_rest", *list_type, *tail, representation.shapes);
+                let fields = match element {
+                    Some(target) => {
+                        let source = source.expect("nonempty prefix has elements");
+                        let owned = if needs_clone(source, representation) {
+                            "_items[index].clone()"
+                        } else {
+                            "*_items[index]"
+                        };
+                        let item = coerce(owned, source, *target, representation.shapes);
+                        let target = type_name(*target, representation);
+                        format!("std::array::from_fn::<{target}, {len}, _>(|index| {item})")
+                    }
+                    None => "[] as [(); 0]".to_owned(),
+                };
+                write!(rust, "Shape{shape}::V{member}(list) => list.match_prefix::<{len}>({exact}).map(|(_items, _rest)| ({fields}, {rest})), ").unwrap();
+            }
+            rust.push_str("_ => None, } }");
+        }
+        MatchCheck::MapField {
+            value,
+            key,
+            domain,
+            id,
+        } => {
+            let value = match_subject(value, line, mappings, representation);
+            write!(
+                rust,
+                "let Some(_map_value{id}) = {{ let _key: {} = ",
+                type_name(key.ty, representation)
+            )
+            .unwrap();
+            expression(key, indices, rust, line, mappings, representation);
+            let lookup = map_lookup(
+                &format!("({value})"),
+                "&_key",
+                key.ty,
+                *domain,
+                representation,
+            );
+            write!(rust, "; {lookup} }}").unwrap();
+        }
+        MatchCheck::MapFields {
+            value,
+            key,
+            members,
+            output,
+            id,
+        } => {
+            let subject = match_subject(value, line, mappings, representation);
+            write!(
+                rust,
+                "let Some(_map_value{id}) = {{ let _key: {} = ",
+                type_name(key.ty, representation)
+            )
+            .unwrap();
+            expression(key, indices, rust, line, mappings, representation);
+            if let (Type::Shape(shape), Some(Shape::Union(_))) =
+                (value.ty, representation.shapes.get(value.ty))
+            {
+                write!(rust, "; match &({subject}) {{ ").unwrap();
+                for (member, access) in members {
+                    let found = field_lookup(access, "member", key.ty, *output, representation);
+                    write!(rust, "Shape{shape}::V{member}(member) => {found}, ").unwrap();
+                }
+                rust.push_str("_ => None, } }");
+            } else {
+                let [(_, access)] = members.as_slice() else {
+                    unreachable!("concrete field projection has one representation");
+                };
+                let found = field_lookup(
+                    access,
+                    &format!("({subject})"),
+                    key.ty,
+                    *output,
+                    representation,
+                );
+                write!(rust, "; {found} }}").unwrap();
+            }
+        }
+        MatchCheck::Variant { value, member, id } => {
+            let Type::Shape(shape) = value.ty else {
+                unreachable!("variant match requires a union");
+            };
+            let value = match_subject(value, line, mappings, representation);
+            write!(
+                rust,
+                "let Shape{shape}::V{member}(_variant{id}) = &({value})"
+            )
+            .unwrap();
+        }
+        MatchCheck::Variants {
+            value,
+            members,
+            output,
+            id,
+        } => {
+            let Type::Shape(shape) = value.ty else {
+                unreachable!("variant match requires a union");
+            };
+            let value = match_subject(value, line, mappings, representation);
+            write!(rust, "let Some(_variants{id}) = {{ match &({value}) {{ ").unwrap();
+            for (member, ty) in members {
+                let owned = if needs_clone(*ty, representation) {
+                    "value.clone()"
+                } else {
+                    "*value"
+                };
+                let narrowed = coerce(owned, *ty, *output, representation.shapes);
+                write!(rust, "Shape{shape}::V{member}(value) => Some({narrowed}), ").unwrap();
+            }
+            rust.push_str("_ => None, } }");
+        }
+        MatchCheck::TupleFields {
+            value,
+            members,
+            output,
+            id,
+        } => {
+            let Type::Shape(shape) = value.ty else {
+                unreachable!("tuple projection requires a union");
+            };
+            let value = match_subject(value, line, mappings, representation);
+            write!(rust, "let Some(_tuple{id}) = {{ match &({value}) {{ ").unwrap();
+            for (member, fields) in members {
+                write!(rust, "Shape{shape}::V{member}(member) => Some((").unwrap();
+                for (index, (&source, &target)) in fields.iter().zip(output).enumerate() {
+                    let owned = if needs_clone(source, representation) {
+                        ".clone()"
+                    } else {
+                        ""
+                    };
+                    let field = coerce(
+                        &format!("member.{index}{owned}"),
+                        source,
+                        target,
+                        representation.shapes,
+                    );
+                    write!(rust, "{field}, ").unwrap();
+                }
+                rust.push_str(")), ");
+            }
+            rust.push_str("_ => None, } }");
+        }
     }
 }

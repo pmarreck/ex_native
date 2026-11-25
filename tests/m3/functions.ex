@@ -14,7 +14,14 @@ defmodule NativeFunctionClauses do
 
   def missing do
     IO.puts("before")
-    IO.puts(only(List.first(System.argv(), "absent"), "café"))
+    arguments = System.argv()
+    value = case arguments do
+      ["shape", tag, first, second] -> composite({tag, first}, second)
+      ["many", word] -> many(word)
+      [name, word] -> only(name, word)
+      _ -> only(List.first(arguments, "absent"), "café")
+    end
+    IO.puts(value)
   end
 
   defp select("literal", _), do: "first clause"
@@ -34,4 +41,13 @@ defmodule NativeFunctionClauses do
   defp decode_unaligned(_), do: :wrong_prefix
 
   defp only("present", message) when byte_size(message) > 0, do: message
+  defp only("away", ""), do: "empty for away"
+  defp only(same, same) when byte_size(same) > 4, do: same
+
+  defp composite({tag, same}, same) when byte_size(tag) > 1, do: same
+
+  for value <- 0..10 do
+    word = Integer.to_string(value)
+    defp many(unquote(word)), do: unquote(word)
+  end
 end

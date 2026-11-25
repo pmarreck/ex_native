@@ -39,7 +39,7 @@ enum RuntimeError {
     DuplicateRegexNames,
     CaseClause(String),
     FunctionClause(&'static str),
-    SourceFunctionClause(&'static FunctionClauseInfo, Option<Box<[String]>>),
+    SourceFunctionClause(&'static FunctionClauseInfo, Option<Box<NativeClauseReport>>),
     TypedFunctionClause {
         function: &'static FunctionClauseInfo,
         arguments: Box<MatchExceptionTerm>,
@@ -114,6 +114,19 @@ struct FunctionClauseInfo {
     name: &'static str,
     arity: i64,
     formatted: &'static str,
+}
+
+#[derive(Debug)]
+struct NativeClauseReport {
+    arguments: Box<[String]>,
+    attempts: Box<[NativeClauseAttempt]>,
+    total: usize,
+}
+
+#[derive(Debug)]
+struct NativeClauseAttempt {
+    text: String,
+    unexamined: bool,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -272,12 +285,27 @@ impl RuntimeError {
         }
         eprintln!("{self}");
         if let Self::Source(failure) = self
-            && let Self::SourceFunctionClause(function, Some(arguments)) = &failure.cause
+            && let Self::SourceFunctionClause(function, Some(report)) = &failure.cause
         {
-            if !arguments.is_empty() {
+            if !report.arguments.is_empty() {
                 eprintln!("\n    The following arguments were given to {}:", function.formatted);
-                for (index, value) in arguments.iter().enumerate() {
+                for (index, value) in report.arguments.iter().enumerate() {
                     eprintln!("\n        # {}\n        {value}", index + 1);
+                }
+                eprintln!();
+            }
+            if !report.attempts.is_empty() {
+                eprintln!("    Attempted function clauses (showing {} out of {}):\n", report.attempts.len(), report.total);
+                for attempt in &report.attempts {
+                    eprintln!("        {}", attempt.text);
+                }
+                match report.total - report.attempts.len() {
+                    0 => {}
+                    1 => eprintln!("        ...\n        (1 clause not shown)"),
+                    count => eprintln!("        ...\n        ({count} clauses not shown)"),
+                }
+                if report.attempts.iter().any(|attempt| attempt.unexamined) {
+                    eprintln!("        Question marks indicate checks without a result.");
                 }
                 eprintln!();
             }
@@ -290,6 +318,43 @@ impl RuntimeError {
             }
         }
         std::process::ExitCode::FAILURE
+    }
+}
+
+fn format_function_attempt(
+    definition: &str,
+    name: &str,
+    patterns: &[&str],
+    pattern_matches: &[Option<bool>],
+    guards: &[&str],
+    guard_matches: &[Option<bool>],
+) -> NativeClauseAttempt {
+    fn mark(output: &mut String, text: &str, matched: Option<bool>) {
+        let marker = match matched {
+            Some(true) => '+',
+            Some(false) => '-',
+            None => '?',
+        };
+        output.push(marker);
+        output.push_str(text);
+        output.push(marker);
+    }
+
+    let mut line = format!("{definition} {name}(");
+    for (index, (pattern, matched)) in patterns.iter().zip(pattern_matches).enumerate() {
+        if index != 0 {
+            line.push_str(", ");
+        }
+        mark(&mut line, pattern, *matched);
+    }
+    line.push(')');
+    for (guard, matched) in guards.iter().zip(guard_matches) {
+        line.push_str(" when ");
+        mark(&mut line, guard, *matched);
+    }
+    NativeClauseAttempt {
+        text: line,
+        unexamined: pattern_matches.contains(&None) || guard_matches.contains(&None),
     }
 }
 
