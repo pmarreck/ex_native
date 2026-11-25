@@ -51,11 +51,14 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## BEAM interoperability
 
-- [ ] Qualify a BEAM-supervised ExNative worker using framed ETF requests and replies with typed payloads.
-- [ ] Round-trip BEAM PIDs and closures as opaque ETF values alongside transformed native data, including nested fields and verification on the originating BEAM.
+- [ ] Extend typed ETF payloads to binaries, atoms, tuples, lists, maps, and arbitrary-precision integers.
 
 ## C interoperability
 
 - [ ] Import C declarations at build time, generate direct calls to reachable symbols, and qualify scalar conversions, C layouts, buffers, and owned handles against C fixtures.
 - [ ] Support declared shared libraries in a loader-enabled build profile and verify symbol resolution and loader errors.
 - [ ] Support C callbacks with explicit lifetimes and thread behavior.
+
+## Upstream Elixir tests
+
+- [ ] Run selected pinned Elixir suites against the supported subset, fix in-scope failures, and retain the upstream cases as regressions.

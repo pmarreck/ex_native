@@ -157,6 +157,11 @@ impl Proof<'_> {
                 self.expression(body, bindings)?;
                 Ok(None)
             }
+            ExprKind::EtfServe { callback, body } => {
+                self.expression(callback, bindings)?;
+                self.expression(body, bindings)?;
+                Ok(None)
+            }
             ExprKind::FunctionArity(function, arities) => {
                 self.expression(function, bindings)?;
                 Ok(arities
@@ -375,7 +380,11 @@ impl Proof<'_> {
             | ExprKind::CollectorValue(_)
             | ExprKind::BitOffset(_)
             | ExprKind::Argv => Ok(None),
-            ExprKind::ActorSelf | ExprKind::ActorCallback | ExprKind::ActorMessage => Ok(None),
+            ExprKind::ActorSelf
+            | ExprKind::ActorCallback
+            | ExprKind::ActorMessage
+            | ExprKind::EtfInput
+            | ExprKind::EtfCallback => Ok(None),
             ExprKind::CaseValue { .. } => {
                 if wide_bit_field(&expr.kind) {
                     return Err(self.reason("bit segment may exceed i64"));

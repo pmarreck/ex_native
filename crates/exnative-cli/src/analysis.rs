@@ -80,6 +80,7 @@ pub enum Iteration {
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Adapter {
+    EtfServeInt64,
     ActorSelf,
     ActorSpawn,
     ActorSpawnMfa,
@@ -215,6 +216,7 @@ impl FloatOp {
 impl Adapter {
     fn from_call(id: &FunctionId) -> Option<Self> {
         match (id.module.as_str(), id.name.as_str(), id.arity) {
+            ("ExNative.ETF", "serve_int64", 1) => Some(Self::EtfServeInt64),
             ("IO", "puts", 1) => Some(Self::Puts),
             ("Kernel", "inspect", 1) => Some(Self::InspectBinary),
             ("System", "argv", 0) => Some(Self::Argv),
@@ -439,6 +441,7 @@ impl Adapter {
             Self::Transfer(TransferKind::Throw) => "Kernel.throw/1",
             Self::Transfer(TransferKind::Exit) => "Kernel.exit/1",
             Self::Argv => "System.argv/0",
+            Self::EtfServeInt64 => "ExNative.ETF.serve_int64/1",
             Self::ActorSelf => "erlang.self/0",
             Self::ActorSpawn => "erlang.spawn/1",
             Self::ActorSpawnMfa => "erlang.spawn/3",
@@ -537,6 +540,7 @@ impl Adapter {
             Self::ListAccess(_) => "list-access",
             Self::BinaryContains => "binary-search",
             Self::Argv => "argv",
+            Self::EtfServeInt64 => "etf-worker",
             Self::ActorSelf | Self::ActorSpawn | Self::ActorSpawnMfa | Self::ActorSend => {
                 "actor-context"
             }
@@ -808,6 +812,7 @@ impl TypedExpr {
         match &self.kind {
             ExprKind::ActorWait { .. } | ExprKind::ActorReceive { .. } => true,
             ExprKind::ActorSpawn { callback, .. } => callback.suspends(functions),
+            ExprKind::EtfServe { callback, .. } => callback.suspends(functions),
             ExprKind::Call(id, _) if functions.contains(id) => true,
             _ => self.children().any(|child| child.suspends(functions)),
         }
@@ -946,6 +951,10 @@ impl TypedExpr {
                 callback: left,
                 body: right,
             }
+            | ExprKind::EtfServe {
+                callback: left,
+                body: right,
+            }
             | ExprKind::ActorSend {
                 pid: left,
                 value: right,
@@ -1051,6 +1060,8 @@ impl TypedExpr {
             | ExprKind::ActorSelf
             | ExprKind::ActorCallback
             | ExprKind::ActorMessage
+            | ExprKind::EtfCallback
+            | ExprKind::EtfInput
             | ExprKind::Argv
             | ExprKind::ForItem { .. }
             | ExprKind::ForSource { .. }
@@ -1198,6 +1209,12 @@ pub enum RaiseKind {
 }
 
 pub enum ExprKind {
+    EtfCallback,
+    EtfInput,
+    EtfServe {
+        callback: Box<TypedExpr>,
+        body: Box<TypedExpr>,
+    },
     ActorSelf,
     ActorCallback,
     ActorMessage,
@@ -1624,6 +1641,28 @@ pub fn analyze(
         boxed_futures: BTreeSet::new(),
         transfer_type,
     };
+    if program.reachability.capabilities.contains_key("etf-worker") {
+        for function in program.functions.values() {
+            let mut invalid = None;
+            function.body.walk(&mut |expr| {
+                let error = match &expr.kind {
+                    ExprKind::Puts(_) => Some("the ETF worker reserves stdout for framed replies"),
+                    ExprKind::EtfServe { body, .. } if body.suspends(&program.suspending) => {
+                        Some("the ETF worker handler must complete synchronously")
+                    }
+                    _ => None,
+                };
+                if let Some(message) = error {
+                    invalid.get_or_insert_with(|| {
+                        Diagnostic::error("EXN-ETF", message).at(&expr.span)
+                    });
+                }
+            });
+            if let Some(error) = invalid {
+                return Err(error);
+            }
+        }
+    }
     tail::lower(&mut program, &analyzer.recursive)?;
     if let Some(path) = numeric::bigint_reason(&program) {
         program
@@ -3680,6 +3719,42 @@ impl Analyzer<'_> {
                 (Type::Atom, ExprKind::Transfer(kind, Box::new(value)))
             }
             Adapter::Argv => (Type::BinaryList, ExprKind::Argv),
+            Adapter::EtfServeInt64 => {
+                let callback = args.next().expect("resolved ETF worker arity");
+                let captured = TypedExpr {
+                    id: format!("{}.worker", callback.id),
+                    span: callback.span.clone(),
+                    ty: callback.ty,
+                    kind: ExprKind::EtfCallback,
+                };
+                let integer = TypedExpr {
+                    id: format!("{}.input", callback.id),
+                    span: span.clone(),
+                    ty: Type::Integer,
+                    kind: ExprKind::EtfInput,
+                };
+                let (ty, kind) = self.invoke_values(&callback.id, span, captured, vec![integer])?;
+                let body = TypedExpr {
+                    id: format!("{}.reply", callback.id),
+                    span: span.clone(),
+                    ty,
+                    kind,
+                };
+                if ty != Type::Integer && !body.diverges() {
+                    return Err(self.reject(
+                        "EXN-ETF",
+                        "the ETF worker handler must return an integer",
+                        &callback.span,
+                    ));
+                }
+                (
+                    Type::Atom,
+                    ExprKind::EtfServe {
+                        callback: Box::new(callback),
+                        body: Box::new(body),
+                    },
+                )
+            }
             Adapter::ActorSelf => (self.shapes.actor_pid(), ExprKind::ActorSelf),
             Adapter::ActorSpawn => {
                 let callback = args.next().expect("resolved spawn arity");

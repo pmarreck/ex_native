@@ -285,11 +285,13 @@ Suspending functions propagate through calls, protected regions, resource callba
 
 Run the actor lifecycle example with `exn run examples/actor-lifecycle.ex --entry ExNativeActorLifecycle.main/0 --actor --release`. The root waits for the worker to become ready, sends a request, prints its reply, and waits for the worker to acknowledge shutdown. [Actor lifecycle example](../examples/actor-lifecycle.ex)
 
-## Planned BEAM interoperability
+## BEAM interoperability
 
-A BEAM-supervised worker will exchange framed Erlang External Term Format (ETF) requests and replies. The worker will decode typed data for native computation and preserve encoded BEAM PIDs and closures as opaque fields, including fields nested in a request. The originating BEAM will decode and use the returned values. [Erlang External Term Format](https://www.erlang.org/docs/28/apps/erts/erl_ext_dist.html)
+A BEAM supervisor can run a native executable built with `ExNative.ETF.serve_int64/1`. The worker reads requests of the form `{:request, integer, opaque}` and replies with `{:reply, integer, opaque}`. Both integers fit in a signed 64-bit value. The handler receives the request integer and returns the result. The worker passes through the encoded opaque value byte for byte. Standard input and output carry uncompressed standalone ETF with a four-byte big-endian length and a 16 MiB frame limit. [Erlang External Term Format](https://www.erlang.org/docs/28/apps/erts/erl_ext_dist.html)
 
-A scratch probe on Elixir 1.20.5 and OTP 28.5.0.8 encoded a live PID and a captured closure with `:erlang.term_to_binary/1`. An ExNative executable transformed a separate integer and returned the hex-encoded ETF verbatim over its CLI. The originating BEAM recovered equal values with `:erlang.binary_to_term/2`, invoked the returned closure, and sent its result to the returned PID. The framed ETF worker and support for embedded opaque fields remain planned.
+The BEAM test uses a supervised port, verifies multiple requests, and forces a worker restart with an out-of-range integer. The originating BEAM decodes the returned PID and functions from nested fields, invokes the functions, and sends to the PID. The test also verifies exact encoded bytes and checks malformed frames and output range errors. [BEAM peer](../tests/etf/peer.exs)
+
+Build the example with `exn build examples/etf-worker.ex --entry ExNativeEtfWorker.main/0 --native --release --out ./etf-worker`. Run the peer with `nix develop --command elixir tests/etf/peer.exs "$PWD/etf-worker"`. [Worker example](../examples/etf-worker.ex)
 
 ## Planned C interoperability
 

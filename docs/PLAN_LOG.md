@@ -40,3 +40,5 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [M6] Lower lazy `Stream.iterate/2` through `Enum.take/2` and `Enum.fetch/2` and qualify streaming Fibonacci (done 2026-11-24 20:10 EST, commit c10f866).
 - [x] [M6] Lower lazy `Stream.resource/3` through `Enum.take/2` and `Enum.fetch/2`, and verify early termination and resource cleanup against Elixir with the Halton example. Verified in d80cfa5.
 - [x] [M8] Lower the actor entry and cooperative process primitives, then qualify selective receive, timeouts, and root shutdown. Verified through 397fc88.
+- [x] [BEAM interoperability] Qualify a BEAM-supervised ExNative worker using framed ETF requests and replies with typed payloads. Verified with the signed 64-bit worker and supervisor restart fixture.
+- [x] [BEAM interoperability] Round-trip BEAM PIDs and closures as opaque ETF values alongside transformed native data, including nested fields and verification on the originating BEAM.

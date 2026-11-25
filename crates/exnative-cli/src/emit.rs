@@ -138,6 +138,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .capabilities
         .contains_key("trim-pattern");
     let regex = program.uses_regex();
+    let etf_worker = program.reachability.capabilities.contains_key("etf-worker");
     let regex_replace = program
         .reachability
         .capabilities
@@ -277,6 +278,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         output_types.insert(Type::Binary);
     }
     let runtime_errors = regex
+        || etf_worker
         || actor_context
         || !program.suspending.is_empty()
         || binary_inspection
@@ -293,6 +295,11 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     if representation.owned_binary {
         rust.push_str(include_str!("runtime/binary.rs"));
         rust.push('\n');
+    }
+    if etf_worker {
+        rust.push_str("\nmod etf_runtime {\n");
+        rust.push_str(include_str!("runtime/etf.rs"));
+        rust.push_str("\n}\n");
     }
     if split_words || trim_whitespace {
         rust.push_str(include_str!("runtime/whitespace.rs"));
@@ -1428,6 +1435,30 @@ fn expression<'a>(
         source: &expr.span,
     });
     match &expr.kind {
+        ExprKind::EtfInput => rust.push_str(if representation.bigint {
+            "Integer::Small(_etf_input)"
+        } else {
+            "_etf_input"
+        }),
+        ExprKind::EtfCallback => {
+            rust.push_str("_etf_callback");
+            if needs_clone(expr.ty, representation) {
+                rust.push_str(".clone()");
+            }
+        }
+        ExprKind::EtfServe { callback, body } => {
+            rust.push_str("{ let _etf_callback = ");
+            expression(callback, indices, rust, line, mappings, representation);
+            let integer = type_name(Type::Integer, representation);
+            write!(rust, "; etf_runtime::serve_int64(std::io::stdin().lock(), std::io::BufWriter::new(std::io::stdout().lock()), |_etf_input| -> Result<i64, RuntimeError> {{ let _etf_output: {integer} = ").unwrap();
+            expression(body, indices, rust, line, mappings, representation);
+            if representation.bigint {
+                rust.push_str("; match _etf_output { Integer::Small(value) => Ok(value), Integer::Big(value) => i64::try_from(value.as_ref()).map_err(|_| std::io::Error::other(\"ETF: result outside i64\").into()), } ");
+            } else {
+                rust.push_str("; Ok(_etf_output) ");
+            }
+            rust.push_str("})?; \"ok\" }");
+        }
         ExprKind::ActorSelf => rust.push_str("_actor.pid()"),
         ExprKind::ActorMessage => rust.push_str("(*_actor_message).clone()"),
         ExprKind::ActorCallback => {

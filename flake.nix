@@ -537,6 +537,13 @@
         cp ${actorTransferCheck false} "$out/debug"
         cp ${actorTransferCheck true} "$out/release"
       '';
+      etfWorker = applicationFor ./examples "etf-worker" "ExNativeEtfWorker.main/0" bigintVendor;
+      etf = pkgs.runCommand "exnative-etf-check" {
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
+      } ''
+        python3 -B ${./tests/etf/check.py} ${etfWorker} ${etfWorker.evidence} ${./tests/etf/peer.exs}
+        touch "$out"
+      '';
       snippetFixtures = ./tests/snippets;
       snippetApplications = {
         population = applicationFor snippetFixtures "workloads" "NativeSnippetWorkloads.population/0" bigintVendor;
@@ -607,6 +614,6 @@
         host-check = hostCheck;
         release-check = releaseCheck;
       };
-      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers snippets; };
+      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers etf snippets; };
     };
 }

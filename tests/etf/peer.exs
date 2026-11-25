@@ -1,0 +1,106 @@
+defmodule EtfOracle.Worker do
+  use GenServer
+
+  def start_link(executable), do: GenServer.start_link(__MODULE__, executable)
+
+  @impl GenServer
+  def init(executable) do
+    port = Port.open(
+      {:spawn_executable, String.to_charlist(executable)},
+      [:binary, :exit_status, {:packet, 4}]
+    )
+
+    {:ok, {port, nil}}
+  end
+
+  @impl GenServer
+  def handle_call({:exchange, value, opaque}, from, {port, nil}) do
+    true = Port.command(port, :erlang.term_to_binary({:request, value, opaque}))
+    {:noreply, {port, from}}
+  end
+
+  @impl GenServer
+  def handle_info({port, {:data, packet}}, {port, from}) do
+    GenServer.reply(from, :erlang.binary_to_term(packet, [:safe]))
+    {:noreply, {port, nil}}
+  end
+
+  def handle_info({port, {:exit_status, status}}, {port, _from}) do
+    {:stop, {:native_exit, status}, {port, nil}}
+  end
+
+  @impl GenServer
+  def terminate(_reason, {port, _}) do
+    if Port.info(port), do: Port.close(port)
+    :ok
+  end
+end
+
+defmodule EtfOracle do
+  import Bitwise
+  alias EtfOracle.Worker
+
+  def run(executable) do
+    {:ok, supervisor} = Supervisor.start_link([{Worker, executable}], strategy: :one_for_one)
+    [{Worker, worker, :worker, [Worker]}] = Supervisor.which_children(supervisor)
+    owner = self()
+    captured = 7
+    function = fn value -> value + captured end
+    remote = &Integer.to_string/1
+    opaque = %{
+      nested: [{owner, function}, %{remote: remote, binary: <<"a", 0, "b">>, bits: <<7::3>>, big: 1 <<< 96}],
+      improper: [owner | function],
+      extras: {:é, -0.0, make_ref()},
+    }
+
+    for value <- [0, 255, -1000, -(1 <<< 63), (1 <<< 63) - 2] do
+      exchange(worker, value, opaque)
+    end
+
+    monitor = Process.monitor(worker)
+    try do
+      GenServer.call(worker, {:exchange, 1 <<< 80, opaque})
+      raise "the signed 64-bit input should fail"
+    catch
+      :exit, {{:native_exit, 1}, _} -> :ok
+    end
+
+    receive do
+      {:DOWN, ^monitor, :process, ^worker, {:native_exit, 1}} -> :ok
+    after
+      3_000 -> raise "the failing worker was not released"
+    end
+
+    replacement = replacement(supervisor, worker, 300)
+    exchange(replacement, 18, opaque)
+    :ok = Supervisor.stop(supervisor)
+    IO.puts("Framed ETF worker, supervisor restart, and opaque fields passed")
+  end
+
+  defp exchange(worker, value, opaque) do
+    {:reply, advanced, returned} = GenServer.call(worker, {:exchange, value, opaque})
+    true = advanced == value + 1
+    true = returned === opaque
+    [{pid, closure}, %{remote: remote}] = returned.nested
+    send(pid, {:opaque_result, closure.(20), remote.(14)})
+
+    receive do
+      {:opaque_result, 27, "14"} -> :ok
+    after
+      1_000 -> raise "returned PID or function did not work"
+    end
+  end
+
+  defp replacement(_supervisor, _previous, 0), do: raise("supervisor did not restart the worker")
+
+  defp replacement(supervisor, previous, attempts) do
+    case Supervisor.which_children(supervisor) do
+      [{Worker, new, :worker, [Worker]}] when is_pid(new) and new != previous -> new
+      _ ->
+        Process.sleep(10)
+        replacement(supervisor, previous, attempts - 1)
+    end
+  end
+end
+
+EtfOracle.run(hd(System.argv()))
