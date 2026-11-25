@@ -14,23 +14,31 @@ def run(command, work, env, data=None):
     return subprocess.run(command, cwd=work, env=env, input=data, capture_output=True, timeout=30)
 
 
-def check(executable, evidence, binary_worker, binary_evidence, integer_worker, integer_evidence, peer, work):
+def check(applications, peer, work):
+    bounded = applications["bounded"]
+    executable = bounded["executable"]
+    binary_worker = applications["binary"]["executable"]
+    integer_worker = applications["integer"]["executable"]
+    atom_worker = applications["atom"]["executable"]
     env = {
         "PATH": os.environ["PATH"], "HOME": work, "LANG": "C.UTF-8", "ERL_FLAGS": "+S 2:2",
     }
-    result = run(["elixir", peer, executable, binary_worker, integer_worker], work, env)
+    result = run(["elixir", peer, executable, binary_worker, integer_worker, atom_worker], work, env)
     assert result.returncode == 0, result.stderr
     assert b"Framed ETF worker, supervisor restart, and opaque fields passed" in result.stdout.splitlines(), result.stdout
     assert b"Framed ETF binary payloads and opaque fields passed" in result.stdout.splitlines(), result.stdout
     assert b"Framed ETF arbitrary-precision integers and opaque fields passed" in result.stdout.splitlines(), result.stdout
-    graph = json.loads((evidence / "reachability.json").read_text())
+    assert b"Framed ETF atoms and opaque fields passed" in result.stdout.splitlines(), result.stdout
+    graph = json.loads((Path(bounded["evidence"]) / "reachability.json").read_text())
     assert "etf-worker" in graph["capabilities"] and "tokio" not in graph["dependencies"], graph
-    binary_graph = json.loads((binary_evidence / "reachability.json").read_text())
+    binary_graph = json.loads((Path(applications["binary"]["evidence"]) / "reachability.json").read_text())
     assert "ExNative.ETF.serve_binary/1" in binary_graph["adapters"], binary_graph
     assert "etf-worker" in binary_graph["capabilities"] and "tokio" not in binary_graph["dependencies"], binary_graph
-    integer_graph = json.loads((integer_evidence / "reachability.json").read_text())
+    integer_graph = json.loads((Path(applications["integer"]["evidence"]) / "reachability.json").read_text())
     assert "ExNative.ETF.serve_integer/1" in integer_graph["adapters"], integer_graph
     assert integer_graph["dependencies"] == ["ibig"], integer_graph
+    atom_graph = json.loads((Path(applications["atom"]["evidence"]) / "reachability.json").read_text())
+    assert "ExNative.ETF.serve_atom/2" in atom_graph["adapters"] and atom_graph["dependencies"] == [], atom_graph
 
     request = b"\x83\x68\x03\x77\x07request"
     reply = b"\x83\x68\x03\x77\x05reply"
@@ -71,6 +79,19 @@ def check(executable, evidence, binary_worker, binary_evidence, integer_worker, 
     result = run([integer_worker], work, env, frame(request + b"\x6e\x01\x02\x01\x6a"))
     assert result.returncode == 1 and result.stdout == b"" and b"invalid bignum sign" in result.stderr, result
 
+    latin1 = b"\x64\x00\x01\xe9"
+    utf8 = b"\x77\x02\xc3\xa9"
+    expected_atom = frame(reply + b"\x77\x04done" + opaque)
+    atom_encodings = (latin1, utf8, b"\x73\x01\xe9", b"\x76\x00\x02\xc3\xa9")
+    result = run([atom_worker], work, env, b"".join(frame(request + atom + opaque) for atom in atom_encodings))
+    assert result.returncode == 0 and result.stdout == expected_atom * len(atom_encodings), result
+    for atom, reason in [
+        (b"\x77\x06absent", b"atom is not declared for this worker"),
+        (b"\x77\x01\xff", b"invalid UTF-8 atom"),
+    ]:
+        result = run([atom_worker], work, env, frame(request + atom + opaque))
+        assert result.returncode == 1 and result.stdout == b"" and reason in result.stderr, result
+
     for data, expected in [
         (b"\x00\x00\x00\x00", b"frame length is outside"),
         ((16 * 1024**2 + 1).to_bytes(4, "big"), b"frame length is outside"),
@@ -105,9 +126,8 @@ def check(executable, evidence, binary_worker, binary_evidence, integer_worker, 
 
 
 if __name__ == "__main__":
-    executable, evidence, binary_worker, binary_evidence, integer_worker, integer_evidence, peer = (
-        Path(value).resolve() for value in sys.argv[1:]
-    )
+    applications = json.loads(Path(sys.argv[1]).read_text())
+    peer = Path(sys.argv[2]).resolve()
     with tempfile.TemporaryDirectory(prefix="exnative-etf-") as work:
-        check(executable, evidence, binary_worker, binary_evidence, integer_worker, integer_evidence, peer, work)
-    print("Framed ETF bounded integers, arbitrary-precision integers, binaries, and BEAM supervision passed")
+        check(applications, peer, work)
+    print("Framed ETF integers, atoms, binaries, and BEAM supervision passed")

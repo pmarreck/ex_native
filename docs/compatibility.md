@@ -264,7 +264,6 @@ The original Sparkline uses regex splitting, `Float.parse/1`, `Enum.min/1`, `Enu
 | Snippet | First observed blocker |
 | --- | --- |
 | Numbers to words with its integer-power dependency | Recursive nested list results do not settle on a finite layout after lowering mixed-element `Enum.join/2` |
-| Functional FizzBuzz currying | `:erlang.apply/2` after lowering `:erlang.fun_info/2` for `:arity` |
 | Regex exercise | An improper list |
 | XML | Recursive return layout inference in `Xml.element/2` after lowering prefix tests and replacement |
 
@@ -334,6 +333,8 @@ Build the example with `exn build examples/etf-worker.ex --entry ExNativeEtfWork
 `ExNative.ETF.serve_binary/1` uses the same framing for `{:request, binary, opaque}` and `{:reply, binary, opaque}`. The handler receives arbitrary bytes and returns a binary. The BEAM test exchanges empty binaries and all 256 byte values, then calls an opaque closure returned with the reply. The wire tests check exact preservation of opaque bytes, byte-aligned bit-binary input, and rejection of nonbinary payloads. [Binary worker example](../examples/etf-binary-worker.ex)
 
 `ExNative.ETF.serve_integer/1` passes arbitrary-precision integers to and from the handler within the frame limit. The tests cross both signed 64-bit limits and the 255-byte boundary between ETF's two bignum encodings. They compare exact wire bytes, preserve an opaque PID, reference, and function, and execute the returned function on BEAM. [Integer worker example](../examples/etf-integer-worker.ex)
+
+`ExNative.ETF.serve_atom/2` takes a literal list of accepted atoms and a handler that returns an atom. The worker accepts ETF's UTF-8 and legacy Latin-1 atom encodings and sends UTF-8 replies. Inbound names resolve to the compile-time atom list. The wire tests exercise empty and non-ASCII names, malformed UTF-8, and undeclared atoms. The BEAM test invokes an opaque closure received alongside a transformed atom. [Atom worker example](../examples/etf-atom-worker.ex)
 
 ## C interoperability
 

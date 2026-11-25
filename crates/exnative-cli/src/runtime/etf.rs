@@ -39,6 +39,24 @@ pub enum IntegerPayload<'a> {
     Big { digits: &'a [u8], negative: bool },
 }
 
+pub fn serve_atom<E: From<io::Error>>(
+    input: impl Read,
+    output: impl Write,
+    allowed: &[&'static str],
+    mut handle: impl FnMut(&'static str) -> Result<&'static str, E>,
+) -> Result<(), E> {
+    serve(
+        input,
+        output,
+        "atom",
+        |request| request.declared_atom(allowed),
+        |value, reply| {
+            append_atom(reply, handle(value)?)?;
+            Ok(())
+        },
+    )
+}
+
 pub fn serve_integer<T, E: From<io::Error>>(
     input: impl Read,
     output: impl Write,
@@ -158,6 +176,25 @@ impl<'a> Cursor<'a> {
             _ => return Err(invalid("expected atom")),
         };
         self.take(len)
+    }
+
+    fn declared_atom(&mut self, allowed: &[&'static str]) -> io::Result<&'static str> {
+        let tag = self.byte()?;
+        let bytes = self.atom_bytes(tag)?;
+        let latin1;
+        let name = if matches!(tag, 100 | 115) && !bytes.is_ascii() {
+            latin1 = bytes
+                .iter()
+                .map(|&byte| char::from(byte))
+                .collect::<String>();
+            latin1.as_str()
+        } else {
+            std::str::from_utf8(bytes).map_err(|_| invalid("invalid UTF-8 atom"))?
+        };
+        let index = allowed
+            .binary_search(&name)
+            .map_err(|_| invalid("atom is not declared for this worker"))?;
+        Ok(allowed[index])
     }
 
     fn integer(&mut self) -> io::Result<i64> {
@@ -315,6 +352,18 @@ pub fn append_binary(output: &mut Vec<u8>, bytes: &[u8]) -> io::Result<()> {
     output.push(109);
     output.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
     output.extend_from_slice(bytes);
+    Ok(())
+}
+
+fn append_atom(output: &mut Vec<u8>, name: &str) -> io::Result<()> {
+    if let Ok(length) = u8::try_from(name.len()) {
+        output.extend_from_slice(&[119, length]);
+    } else {
+        let length = u16::try_from(name.len()).map_err(|_| invalid("atom is too long"))?;
+        output.push(118);
+        output.extend_from_slice(&length.to_be_bytes());
+    }
+    output.extend_from_slice(name.as_bytes());
     Ok(())
 }
 

@@ -91,6 +91,7 @@ pub enum EtfPayload {
     Int64,
     Integer,
     Binary,
+    Atom,
 }
 
 impl EtfPayload {
@@ -98,6 +99,7 @@ impl EtfPayload {
         match self {
             Self::Int64 | Self::Integer => Type::Integer,
             Self::Binary => Type::Binary,
+            Self::Atom => Type::Atom,
         }
     }
 }
@@ -254,6 +256,7 @@ impl Adapter {
             ("ExNative.ETF", "serve_int64", 1) => Some(Self::EtfServe(EtfPayload::Int64)),
             ("ExNative.ETF", "serve_integer", 1) => Some(Self::EtfServe(EtfPayload::Integer)),
             ("ExNative.ETF", "serve_binary", 1) => Some(Self::EtfServe(EtfPayload::Binary)),
+            ("ExNative.ETF", "serve_atom", 2) => Some(Self::EtfServe(EtfPayload::Atom)),
             ("ExNative.FFI", "call", 2) => Some(Self::ForeignCall),
             ("IO", "puts", 1) => Some(Self::Puts),
             ("Kernel", "inspect", 1) => Some(Self::InspectBinary),
@@ -509,6 +512,7 @@ impl Adapter {
             Self::EtfServe(EtfPayload::Int64) => "ExNative.ETF.serve_int64/1",
             Self::EtfServe(EtfPayload::Integer) => "ExNative.ETF.serve_integer/1",
             Self::EtfServe(EtfPayload::Binary) => "ExNative.ETF.serve_binary/1",
+            Self::EtfServe(EtfPayload::Atom) => "ExNative.ETF.serve_atom/2",
             Self::ForeignCall => "ExNative.FFI.call/2",
             Self::ActorSelf => "erlang.self/0",
             Self::ActorMakeRef => "erlang.make_ref/0",
@@ -1368,6 +1372,7 @@ pub enum ExprKind {
         callback: Box<TypedExpr>,
         body: Box<TypedExpr>,
         payload: EtfPayload,
+        atoms: Vec<String>,
     },
     ActorSelf,
     ActorMakeRef,
@@ -4162,6 +4167,30 @@ impl Analyzer<'_> {
                 self.foreign_call(prototype, arguments)?
             }
             Adapter::EtfServe(payload) => {
+                let atoms = if payload == EtfPayload::Atom {
+                    let domain = args.next().expect("resolved ETF atom domain");
+                    let ExprKind::List { items, tail: None } = &domain.kind else {
+                        return Err(self.reject(
+                            "EXN-ETF",
+                            "the ETF atom domain must be a literal list of atoms",
+                            &domain.span,
+                        ));
+                    };
+                    let mut atoms = BTreeSet::new();
+                    for atom in items {
+                        let ExprKind::Atom(name) = &atom.kind else {
+                            return Err(self.reject(
+                                "EXN-ETF",
+                                "the ETF atom domain must be a literal list of atoms",
+                                &atom.span,
+                            ));
+                        };
+                        atoms.insert(name.clone());
+                    }
+                    atoms.into_iter().collect()
+                } else {
+                    Vec::new()
+                };
                 let callback = args.next().expect("resolved ETF worker arity");
                 let captured = TypedExpr {
                     id: format!("{}.worker", callback.id),
@@ -4186,6 +4215,7 @@ impl Analyzer<'_> {
                     let requirement = match payload {
                         EtfPayload::Int64 | EtfPayload::Integer => "an integer",
                         EtfPayload::Binary => "a binary",
+                        EtfPayload::Atom => "an atom",
                     };
                     return Err(self.reject(
                         "EXN-ETF",
@@ -4199,6 +4229,7 @@ impl Analyzer<'_> {
                         callback: Box::new(callback),
                         body: Box::new(body),
                         payload,
+                        atoms,
                     },
                 )
             }

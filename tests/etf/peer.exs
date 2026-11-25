@@ -117,6 +117,27 @@ defmodule EtfOracle do
     IO.puts("Framed ETF arbitrary-precision integers and opaque fields passed")
   end
 
+  def run_atom(executable) do
+    {:ok, worker} = Worker.start_link(executable)
+    owner = self()
+    callback = fn value -> send(owner, {:returned, value}) end
+    opaque = %{source: owner, callback: callback}
+
+    for {request, expected} <- [{:start, :ready}, {:é, :done}, {:"", :empty}] do
+      {:reply, ^expected, returned} = GenServer.call(worker, {:exchange, request, opaque})
+      true = returned === opaque
+      returned.callback.(expected)
+      receive do
+        {:returned, ^expected} -> :ok
+      after
+        1_000 -> raise "returned atom worker closure did not work"
+      end
+    end
+
+    :ok = GenServer.stop(worker)
+    IO.puts("Framed ETF atoms and opaque fields passed")
+  end
+
   defp exchange(worker, value, opaque) do
     {:reply, advanced, returned} = GenServer.call(worker, {:exchange, value, opaque})
     true = advanced == value + 1
@@ -151,4 +172,8 @@ case binary do
   [executable, arbitrary] ->
     EtfOracle.run_binary(executable)
     EtfOracle.run_integer(arbitrary)
+  [executable, arbitrary, atom] ->
+    EtfOracle.run_binary(executable)
+    EtfOracle.run_integer(arbitrary)
+    EtfOracle.run_atom(atom)
 end

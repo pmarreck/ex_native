@@ -568,6 +568,7 @@
       etfWorker = applicationFor ./examples "etf-worker" "ExNativeEtfWorker.main/0" bigintVendor;
       etfBinaryWorker = applicationFor ./examples "etf-binary-worker" "ExNativeEtfBinaryWorker.main/0" null;
       etfIntegerWorker = applicationFor ./examples "etf-integer-worker" "ExNativeEtfIntegerWorker.main/0" bigintVendor;
+      etfAtomWorker = applicationFor ./examples "etf-atom-worker" "ExNativeEtfAtomWorker.main/0" null;
       upstreamFixtures = pkgs.runCommand "exnative-upstream-fixtures" {
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
@@ -596,7 +597,12 @@
       etf = pkgs.runCommand "exnative-etf-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
       } ''
-        python3 -B ${./tests/etf/check.py} ${etfWorker} ${etfWorker.evidence} ${etfBinaryWorker} ${etfBinaryWorker.evidence} ${etfIntegerWorker} ${etfIntegerWorker.evidence} ${./tests/etf/peer.exs}
+        python3 -B ${./tests/etf/check.py} ${applicationPaths "etf" {
+          bounded = etfWorker;
+          binary = etfBinaryWorker;
+          integer = etfIntegerWorker;
+          atom = etfAtomWorker;
+        }} ${./tests/etf/peer.exs}
         touch "$out"
       '';
       cFixtures = pkgs.pkgsMusl.stdenv.mkDerivation {
