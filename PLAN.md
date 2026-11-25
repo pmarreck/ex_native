@@ -23,7 +23,6 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## M7
 
-- [ ] Reduce allocation overhead in the small profile and remeasure the original seeded maze.
 
 ## M9
 

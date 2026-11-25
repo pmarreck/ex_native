@@ -157,7 +157,7 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
             fs::create_dir(&path).map_err(|error| {
                 build_error(format!("cannot create {}: {error}", path.display()))
             })?;
-            emit::package(&program, &path)
+            emit::package(&program, &path, false)
                 .map_err(|error| build_error(format!("cannot emit {}: {error}", path.display())))?;
         }
         Action::Build => {
@@ -428,7 +428,10 @@ fn build(
             invocation("use the Nix-packaged compiler to locate the application builder")
         })?;
     let scratch = tempfile::tempdir().map_err(internal)?;
-    emit::package(program, scratch.path()).map_err(internal)?;
+    let small_allocator = profile == ApplicationProfile::Small
+        && program.target == Target::Native
+        && program.updates_maps();
+    emit::package(program, scratch.path(), small_allocator).map_err(internal)?;
     let mut command = Command::new("nix");
     command
         .args(["build", "--file"])
@@ -488,6 +491,11 @@ fn build(
             } else {
                 "false"
             },
+        ])
+        .args([
+            "--arg",
+            "smallAllocator",
+            if small_allocator { "true" } else { "false" },
         ])
         .args([
             "--arg",

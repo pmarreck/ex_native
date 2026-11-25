@@ -1,14 +1,16 @@
 { pkgs, rust, allocatorSource }:
-{ src, release ? true, cargoVendor ? null, actorVendor ? null, pcre2 ? null, ryu ? null, smallSysroot ? null, fastAllocator ? null, cArchives ? [] }:
+{ src, release ? true, cargoVendor ? null, actorVendor ? null, pcre2 ? null, ryu ? null, smallSysroot ? null, fastAllocator ? null, smallAllocatorVendor ? null, cArchives ? [] }:
 assert smallSysroot == null || release;
 assert fastAllocator == null || (release && smallSysroot == null);
+assert smallAllocatorVendor == null || smallSysroot != null;
 let
+  vendors = builtins.filter (vendor: vendor != null) [ cargoVendor actorVendor smallAllocatorVendor ];
   vendor =
-    if cargoVendor == null then actorVendor
-    else if actorVendor == null then cargoVendor
+    if vendors == [ ] then null
+    else if builtins.length vendors == 1 then builtins.head vendors
     else pkgs.symlinkJoin {
-      name = "exnative-actor-application-vendor";
-      paths = [ cargoVendor actorVendor ];
+      name = "exnative-application-vendor";
+      paths = vendors;
     };
 in
 pkgs.stdenvNoCC.mkDerivation {

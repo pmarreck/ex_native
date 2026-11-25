@@ -273,6 +273,16 @@ The `--fast` profile statically links mimalloc 3.5.3 for Rust allocations. It us
 
 Each median uses seven measured samples after two warmups in alternating order. The startup run generates zero boards and includes process exit. The warmed run prints the checksum for 20 boards before the timer starts and the checksum for the next 500 boards when it ends. The fast startup samples ranged from about 7 to 73 ms in this series. All three native executables were stripped, linked against musl, and had empty Nix store reference lists.
 
+The small profile uses dlmalloc 0.2.14 for native applications with reachable map updates. Trivial programs keep their existing allocator. In a separate interleaved comparison, the change added 2,376 bytes to the maze generator. Each native executable produced the exact Elixir checksums and had no Nix store references.
+
+| Profile | Bytes | Startup, 1 CPU / 12 CPUs | Warmed 500 boards, 1 CPU / 12 CPUs |
+| --- | ---: | ---: | ---: |
+| Previous `--small` | 159,112 | 0.624 / 0.774 ms | 1,144.163 / 1,146.656 ms |
+| Current `--small` | 161,488 | 0.477 / 0.778 ms | 666.242 / 664.623 ms |
+| Elixir | | 262.521 / 249.074 ms | 676.922 / 665.103 ms |
+
+This comparison used seven measured samples per affinity mask, with the same zero-board startup and 20-board warm-up procedures. Small-profile steady-state results were close to pinned Elixir at both affinities.
+
 Build a fast generator with `exn build tests/snippets/maze-generation.ex --entry NativeMazeGeneration.benchmark/0 --native --fast --out maze-benchmark`. Run `./maze-benchmark 500 20` to print a warmup checksum followed by the 500-board checksum.
 
 The `NativeSnippetWorkloads.population_benchmark/0` entry point at `r119-94cd31` sums the original snippet's counts for integers from one through the supplied limit. The native release executable and precompiled Elixir 1.20.5 both printed `7999937` for two million inputs. Hyperfine 1.20.0 measured eleven runs after three warmups on one logical CPU, with one scheduler for Elixir. Build and compilation times are outside these process-runtime measurements.

@@ -71,3 +71,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [M7] Beat pinned Elixir’s steady-state maze traversal time with an allocation-optimized native profile.
 - [x] [C interoperability] Extend C declarations to standalone borrowed arrays and owned handles with explicit cleanup.
 - [x] [M6] Lower lazy Stream.unfold/2 for typed states and qualify the original Fibonacci example.
+- [x] [M7] Reduce allocation overhead in the small profile and remeasure the original seeded maze.

@@ -48,6 +48,9 @@
       bigintVendor = pkgs.rustPlatform.importCargoLock {
         lockFile = ./crates/exnative-cli/src/runtime/Cargo.bigint.lock;
       };
+      smallAllocatorVendor = pkgs.rustPlatform.importCargoLock {
+        lockFile = ./crates/exnative-cli/src/runtime/Cargo.dlmalloc.lock;
+      };
       graphemeVendor = pkgs.rustPlatform.importCargoLock {
         lockFile = ./crates/exnative-cli/src/runtime/Cargo.graphemes.lock;
       };
@@ -97,7 +100,7 @@
         cmakeFlags = (old.cmakeFlags or [ ]) ++ [ "-DMI_OVERRIDE=OFF" ];
       });
       appBuilder = pkgs.writeText "exnative-build.nix" ''
-        { srcDir, release, bigint, graphemes ? false, regex ? false, floatText ? false, actors ? false, small ? false, fast ? false, cArchivesJson ? "[]" }:
+        { srcDir, release, bigint, graphemes ? false, regex ? false, floatText ? false, actors ? false, small ? false, smallAllocator ? false, fast ? false, cArchivesJson ? "[]" }:
         (import ${./nix/application.nix} {
           pkgs = import ${nixpkgs} { system = "${system}"; };
           rust = builtins.storePath "${rust}";
@@ -106,6 +109,7 @@
           src = builtins.path { path = /. + srcDir; name = "exnative-generated"; };
           inherit release;
           fastAllocator = if fast then builtins.storePath "${fastAllocator}" else null;
+          smallAllocatorVendor = if smallAllocator then builtins.storePath "${smallAllocatorVendor}" else null;
           smallSysroot = if small then builtins.storePath "${smallSysroot}" else null;
           pcre2 = if regex then builtins.storePath "${regexPcre2.out}" else null;
           ryu = if floatText then builtins.storePath "${floatShort}" else null;

@@ -117,6 +117,25 @@ def check(export, fixture, ffi_source, ffi_fixture, scratch):
         cwd=scratch, env=env,
     )
     assert isolated.stdout == promoted.stdout and isolated.stderr == b"", isolated
+    map_source = scratch / "map.ex"
+    map_source.write_text(
+        'defmodule MapBuild do\n'
+        '  def main do\n'
+        '    [argument] = System.argv()\n'
+        '    value = String.to_integer(argument)\n'
+        '    map = Map.put(%{key: 1}, :key, value)\n'
+        '    IO.puts(Map.get(map, :key, 0))\n'
+        '  end\n'
+        'end\n'
+    )
+    run(
+        compiler, "build", "map.ex", "--entry", "MapBuild.main/0",
+        "--native", "--small", "--out", "small map", cwd=scratch, env=env,
+    )
+    small_map = (scratch / "small map").resolve(strict=True)
+    assert run("nix-store", "-q", "--references", small_map, cwd=scratch, env=env).stdout == b""
+    result = run(small_map, "9223372036854775808", cwd=scratch, env=env)
+    assert result.stdout == b"9223372036854775808\n" and result.stderr == b"", result
     error_source = scratch / "arithmetic-error.ex"
     error_source.write_text(
         'defmodule ArithmeticErrorCase do\n  def main, do: IO.puts(quotient(1, 0))\n'

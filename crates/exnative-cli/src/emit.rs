@@ -57,6 +57,7 @@ const WORKSPACE: &str = "\n[workspace]\n";
 const BIGINT_DEPENDENCY: &str =
     "ibig = { version = \"=0.3.6\", default-features = false, features = [\"std\"] }";
 const GRAPHEME_DEPENDENCY: &str = "unicode-segmentation = \"=1.12.0\"";
+const DLMALLOC_DEPENDENCY: &str = "dlmalloc = { version = \"=0.2.14\", features = [\"global\"] }";
 const TOKIO_DEPENDENCY: &str = "tokio = { version = \"=1.48.0\", default-features = false, features = [\"rt-multi-thread\", \"sync\", \"time\"] }";
 
 #[derive(Clone, Copy)]
@@ -85,7 +86,7 @@ struct Mapping<'a> {
     source: &'a Span,
 }
 
-pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
+pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io::Result<()> {
     let indices: BTreeMap<_, _> = program
         .functions
         .keys()
@@ -253,12 +254,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .capabilities
         .contains_key("binary-inspection");
     let actor_frames = actor_frames::collect(program);
-    let mut persistent_maps = false;
-    for function in program.functions.values() {
-        function
-            .body
-            .walk(&mut |expr| persistent_maps |= matches!(expr.kind, ExprKind::MapPut { .. }));
-    }
+    let persistent_maps = program.updates_maps();
     let representation = Representation {
         persistent_maps,
         owned_binary: chardata
@@ -875,20 +871,35 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         }
     }
 
+    let mut reachability = Cow::Borrowed(&program.reachability);
+    if small_allocator {
+        rust.push_str("\n#[global_allocator]\nstatic EXN_ALLOCATOR: dlmalloc::GlobalDlmalloc = dlmalloc::GlobalDlmalloc;\n");
+        reachability.to_mut().dependencies.push("dlmalloc".into());
+    }
     let source_map = serde_json::to_vec_pretty(&mappings)?;
-    let report = serde_json::to_vec_pretty(&program.reachability)?;
+    let report = serde_json::to_vec_pretty(&*reachability)?;
 
     fs::create_dir(directory.join("src"))?;
     fs::write(directory.join("src/main.rs"), rust)?;
-    let (manifest, lock) = runtime_package(bigint, graphemes, actors);
+    let (manifest, lock) = runtime_package(bigint, graphemes, actors, small_allocator);
     fs::write(directory.join("Cargo.toml"), manifest)?;
     fs::write(directory.join("Cargo.lock"), lock)?;
     fs::write(directory.join("source-map.json"), source_map)?;
     fs::write(directory.join("reachability.json"), report)
 }
 
-fn runtime_package(bigint: bool, graphemes: bool, actors: bool) -> (String, String) {
+fn runtime_package(
+    bigint: bool,
+    graphemes: bool,
+    actors: bool,
+    small_allocator: bool,
+) -> (String, String) {
     let dependencies = [
+        small_allocator.then_some((
+            "dlmalloc",
+            DLMALLOC_DEPENDENCY,
+            include_str!("runtime/Cargo.dlmalloc.lock"),
+        )),
         bigint.then_some((
             "ibig",
             BIGINT_DEPENDENCY,
@@ -928,6 +939,7 @@ fn runtime_package(bigint: bool, graphemes: bool, actors: bool) -> (String, Stri
     root.push(']');
     packages.push(root);
     packages.sort_unstable();
+    packages.dedup();
     let lock = format!(
         "{header}{PACKAGE}{}\n",
         packages.join(&format!("\n{PACKAGE}"))

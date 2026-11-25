@@ -1013,6 +1013,16 @@ pub struct FailureLayout {
 }
 
 impl Program {
+    pub fn updates_maps(&self) -> bool {
+        self.functions.values().any(|function| {
+            let mut found = false;
+            function
+                .body
+                .walk(&mut |expr| found |= matches!(expr.kind, ExprKind::MapPut { .. }));
+            found
+        })
+    }
+
     pub fn uses_bigint(&self) -> bool {
         self.reachability.capabilities.contains_key("bigint")
     }
@@ -1034,7 +1044,7 @@ impl Program {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Reachability {
     pub adapter_registry: u8,
     pub entry: String,
