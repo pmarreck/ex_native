@@ -9,8 +9,9 @@ use crate::inspect_modes::{
 use crate::shapes::Shape;
 use crate::wire::{Pattern, PatternNode};
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub(super) struct InspectionOptions {
     sorted_maps: bool,
     limit: usize,
@@ -20,6 +21,7 @@ pub(super) struct InspectionOptions {
     modes: InspectModes,
     colors: BTreeMap<InspectColor, String>,
     reset_color: String,
+    protocol_fields: BTreeMap<String, Rc<TypedExpr>>,
 }
 
 impl Default for InspectionOptions {
@@ -33,6 +35,7 @@ impl Default for InspectionOptions {
             modes: InspectModes::default(),
             colors: BTreeMap::new(),
             reset_color: "\x1b[0m".into(),
+            protocol_fields: BTreeMap::new(),
         }
     }
 }
@@ -43,12 +46,12 @@ impl Analyzer<'_> {
         value: TypedExpr,
         options: Option<&TypedExpr>,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        let options = self.inspect_options(options)?;
-        let name = if options == InspectionOptions::default() {
-            "Kernel.inspect/1"
-        } else {
+        let name = if options.is_some() {
             "Kernel.inspect/2"
+        } else {
+            "Kernel.inspect/1"
         };
+        let options = self.inspect_options(options)?;
         let width = (options.pretty && options.width != usize::MAX).then_some(options.width);
         self.inspect_document(value, options, name, width)
     }
@@ -139,14 +142,8 @@ impl Analyzer<'_> {
             let module = module.strip_prefix("Elixir.").unwrap_or(module);
             let implementation = FunctionId::new(&format!("Inspect.{module}"), "inspect", 2);
             if self.definitions.contains_key(&implementation) {
-                if options != InspectionOptions::default() {
-                    return Err(self.reject(
-                        "EXN-PROTOCOL",
-                        "custom Inspect implementations require default options",
-                        &value.span,
-                    ));
-                }
-                let result = self.binary_inspection_call(implementation, value)?;
+                let result =
+                    self.binary_inspection_call(implementation, value, &options.protocol_fields)?;
                 return Ok((Type::Binary, result.kind));
             }
         }
@@ -246,15 +243,16 @@ impl Analyzer<'_> {
             ty,
             kind: ExprKind::CustomInspectInput,
         };
-        self.binary_inspection_call(implementation, value)
+        self.binary_inspection_call(implementation, value, &BTreeMap::new())
     }
 
     fn binary_inspection_call(
         &mut self,
         implementation: FunctionId,
         value: TypedExpr,
+        fields: &BTreeMap<String, Rc<TypedExpr>>,
     ) -> Result<TypedExpr, Diagnostic> {
-        let options = self.inspect_defaults(&value);
+        let options = self.inspect_protocol_options(&value, fields);
         let span = value.span.clone();
         let id = format!("{}.inspect-protocol", value.id);
         let (ty, kind) =
@@ -303,8 +301,8 @@ impl Analyzer<'_> {
             return Err(unsupported());
         };
         for item in items {
-            let (key, value) = keyword(item).ok_or_else(&unsupported)?;
-            match (key, value) {
+            let (key, value) = keyword_value(item).ok_or_else(&unsupported)?;
+            match (key, &value.kind) {
                 ("base", ExprKind::Atom(value)) => {
                     options.modes.radix = match value.as_str() {
                         "decimal" => InspectRadix::Decimal,
@@ -377,6 +375,10 @@ impl Analyzer<'_> {
                 }
                 _ => return Err(unsupported()),
             }
+            let literal = copy_option_literal(value).ok_or_else(&unsupported)?;
+            options
+                .protocol_fields
+                .insert(key.to_owned(), Rc::new(literal));
         }
         Ok(options)
     }
@@ -433,7 +435,11 @@ impl Analyzer<'_> {
         }
     }
 
-    fn inspect_defaults(&mut self, value: &TypedExpr) -> TypedExpr {
+    fn inspect_protocol_options(
+        &mut self,
+        value: &TypedExpr,
+        overrides: &BTreeMap<String, Rc<TypedExpr>>,
+    ) -> TypedExpr {
         let function = self
             .shapes
             .function(FunctionId::new("Inspect", "inspect", 2), true);
@@ -467,33 +473,34 @@ impl Analyzer<'_> {
             ("width", integer(80)),
         ];
         let names: Vec<_> = options.iter().map(|(name, _)| (*name).to_owned()).collect();
-        let fields = options
-            .iter()
-            .map(|(name, (ty, _))| ((*name).to_owned(), *ty))
-            .collect();
-        let ty = self
-            .shapes
-            .struct_type("Elixir.Inspect.Opts".into(), fields, &names);
-        let values = options
+        let values: Vec<_> = options
             .into_iter()
-            .enumerate()
-            .map(|(index, (name, (ty, kind)))| {
-                (
-                    index,
+            .map(|(name, (ty, kind))| {
+                if let Some(option) = overrides.get(name) {
+                    copy_option_literal(option).expect("inspection options have literal values")
+                } else {
                     TypedExpr {
                         id: format!("{}.options.{name}", value.id),
                         span: value.span.clone(),
                         ty,
                         kind,
-                    },
-                )
+                    }
+                }
             })
             .collect();
+        let fields = names
+            .iter()
+            .cloned()
+            .zip(values.iter().map(|value| value.ty))
+            .collect();
+        let ty = self
+            .shapes
+            .struct_type("Elixir.Inspect.Opts".into(), fields, &names);
         TypedExpr {
             id: format!("{}.options", value.id),
             span: value.span.clone(),
             ty,
-            kind: ExprKind::Struct(values),
+            kind: ExprKind::Struct(values.into_iter().enumerate().collect()),
         }
     }
 
@@ -540,6 +547,10 @@ impl Analyzer<'_> {
 }
 
 fn keyword(value: &TypedExpr) -> Option<(&str, &ExprKind)> {
+    keyword_value(value).map(|(key, value)| (key, &value.kind))
+}
+
+fn keyword_value(value: &TypedExpr) -> Option<(&str, &TypedExpr)> {
     let ExprKind::Tuple(fields) = &value.kind else {
         return None;
     };
@@ -549,7 +560,35 @@ fn keyword(value: &TypedExpr) -> Option<(&str, &ExprKind)> {
     let ExprKind::Atom(key) = &key.kind else {
         return None;
     };
-    Some((key, &value.kind))
+    Some((key, value))
+}
+
+fn copy_option_literal(value: &TypedExpr) -> Option<TypedExpr> {
+    let kind = match &value.kind {
+        ExprKind::Atom(atom) => ExprKind::Atom(atom.clone()),
+        ExprKind::Binary(bytes) => ExprKind::Binary(bytes.clone()),
+        ExprKind::Integer(number) => ExprKind::Integer(*number),
+        ExprKind::Tuple(fields) => ExprKind::Tuple(
+            fields
+                .iter()
+                .map(copy_option_literal)
+                .collect::<Option<_>>()?,
+        ),
+        ExprKind::List { items, tail: None } => ExprKind::List {
+            items: items
+                .iter()
+                .map(copy_option_literal)
+                .collect::<Option<_>>()?,
+            tail: None,
+        },
+        _ => return None,
+    };
+    Some(TypedExpr {
+        id: value.id.clone(),
+        span: value.span.clone(),
+        ty: value.ty,
+        kind,
+    })
 }
 
 fn bound(value: &ExprKind) -> Option<usize> {

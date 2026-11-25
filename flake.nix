@@ -1047,6 +1047,11 @@
         elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeStructInspect.custom()" > custom-inspect-beam.out
         ${applicationFor ./tests/upstream "inspect-scalars" "NativeStructInspect.custom/0" null} > custom-inspect-native.out
         diff -u custom-inspect-beam.out custom-inspect-native.out
+        for word in café "é🍊" ""; do
+          elixir -r ${./tests/upstream/inspect-protocol-options.ex} -e "NativeOptionInspection.main()" -- "$word" > protocol-options-beam.out
+          ${applicationFor ./tests/upstream "inspect-protocol-options" "NativeOptionInspection.main/0" null} "$word" > protocol-options-native.out
+          diff -u protocol-options-beam.out protocol-options-native.out
+        done
         if exn check ${./tests/upstream/inspect-scalars.ex} --native --entry NativeStructInspect.custom_raising/0 > custom-inspect.out 2> custom-inspect.err; then
           echo "raising custom inspection unexpectedly compiled without Inspect.Error formatting" >&2
           exit 1
