@@ -1,3 +1,6 @@
 /AGENTS.md
 /inbox/
 /result
+/.nix-out/
+/bin/.exn-build.*/
+/bin/exn

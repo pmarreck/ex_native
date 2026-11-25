@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 
@@ -14,9 +15,20 @@ def run(*command, cwd, env, status=0):
     return result
 
 
-def check(compiler, fixture, scratch):
+def check(export, fixture, scratch):
+    local_bin = scratch / "bin"
+    local_bin.mkdir()
+    compiler = local_bin / "exn"
+    with tarfile.open(export / "exn.tar") as archive:
+        (member,) = archive.getmembers()
+        assert member.name == "exn" and member.isfile(), member
+        archive.extract(member, local_bin, filter="data")
+    packaged = export / "compiler/bin/exn"
+    assert not packaged.is_symlink() and not compiler.is_symlink()
+    executable = compiler.read_bytes()
+    assert executable.startswith(b"\x7fELF") and executable == packaged.read_bytes()
     env = {
-        "PATH": os.environ["PATH"],
+        "PATH": str(local_bin) + os.pathsep + os.environ["PATH"],
         "ERL_FLAGS": "+S 2:2",
         "LANG": "C.UTF-8",
         "TMPDIR": str(scratch),
@@ -27,6 +39,8 @@ def check(compiler, fixture, scratch):
         env[name] = str(directory)
     source = scratch / "hello.ex"
     shutil.copyfile(fixture, source)
+    about = run("exn", "--about", cwd=scratch, env=env)
+    assert about.stdout.endswith(b"PF=linux-amd64 VARIANT=musl\n"), about.stdout
     args_source = scratch / "arguments.ex"
     args_source.write_text(
         'defmodule Arguments do\n  def main, do: IO.puts(Enum.join(System.argv(), "|"))\nend\n'

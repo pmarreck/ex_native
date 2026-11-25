@@ -188,6 +188,10 @@ fn revision() -> &'static str {
     option_env!("EXN_BUILD_REVISION").unwrap_or("revision unavailable")
 }
 
+fn bundled_path(variable: &str, built_in: Option<&str>) -> Option<OsString> {
+    env::var_os(variable).or_else(|| built_in.map(OsString::from))
+}
+
 fn parse(args: &[String]) -> Result<Options, Failure> {
     let (command, args) = args
         .split_first()
@@ -297,12 +301,19 @@ fn capture(source: &Path, json: bool) -> Result<Vec<wire::Function>, Failure> {
         .map_err(|error| build_error(format!("cannot read {}: {error}", source.display())))?;
     let scratch = tempfile::tempdir().map_err(internal)?;
     let frame = scratch.path().join("frontend.frame");
-    let frontend = env::var_os("EXN_FRONTEND")
+    let frontend = bundled_path("EXN_FRONTEND", option_env!("EXN_FRONTEND"))
         .ok_or_else(|| invocation("use the Nix-packaged compiler to locate its frontend"))?;
-    let elixir = env::var_os("EXN_ELIXIR")
+    let elixir = bundled_path("EXN_ELIXIR", option_env!("EXN_ELIXIR"))
         .ok_or_else(|| invocation("use the Nix-packaged compiler to locate pinned Elixir"))?;
     let frontend = PathBuf::from(frontend);
-    let result = Command::new(elixir)
+    let mut command = Command::new(elixir);
+    if let Some(erlang) = option_env!("EXN_ERLANG_BIN") {
+        let ambient = env::var_os("PATH");
+        let paths =
+            std::iter::once(PathBuf::from(erlang)).chain(ambient.iter().flat_map(env::split_paths));
+        command.env("PATH", env::join_paths(paths).map_err(internal)?);
+    }
+    let result = command
         .arg("-r")
         .arg(frontend.join("capture.exs"))
         .arg("-r")
@@ -391,9 +402,10 @@ fn build(
             )));
         }
     }
-    let builder = env::var_os("EXN_APP_BUILDER").ok_or_else(|| {
-        invocation("use the Nix-packaged compiler to locate the application builder")
-    })?;
+    let builder =
+        bundled_path("EXN_APP_BUILDER", option_env!("EXN_APP_BUILDER")).ok_or_else(|| {
+            invocation("use the Nix-packaged compiler to locate the application builder")
+        })?;
     let scratch = tempfile::tempdir().map_err(internal)?;
     emit::package(program, scratch.path()).map_err(internal)?;
     let mut command = Command::new("nix");

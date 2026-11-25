@@ -121,7 +121,11 @@
         version = "0.1.0";
         src = compilerSources;
         strictDeps = true;
-        nativeBuildInputs = [ rust pkgs.makeWrapper ];
+        nativeBuildInputs = [ rust ];
+        EXN_FRONTEND = ./frontend;
+        EXN_ELIXIR = "${elixir}/bin/elixir";
+        EXN_ERLANG_BIN = "${beam.erlang}/bin";
+        EXN_APP_BUILDER = appBuilder;
         EXN_BUILD_REVISION =
           if self ? revCount && self ? shortRev
           then "r${toString self.revCount}-${builtins.substring 0 6 self.shortRev}"
@@ -146,15 +150,18 @@
           cargo test --frozen --target ${target}
         '';
         installPhase = ''
-          install -Dm755 target/${target}/release/exnative "$out/libexec/exnative"
-          makeWrapper "$out/libexec/exnative" "$out/bin/exnative" \
-            --set EXN_FRONTEND ${./frontend} \
-            --set EXN_ELIXIR ${elixir}/bin/elixir \
-            --set EXN_APP_BUILDER ${appBuilder} \
-            --prefix PATH : ${beam.erlang}/bin
-          ln -s exnative "$out/bin/exn"
+          install -Dm755 target/${target}/release/exnative "$out/bin/exn"
+          ln -s exn "$out/bin/exnative"
         '';
       };
+      pathExport = pkgs.runCommand "exnative-path-export" {
+        nativeBuildInputs = [ pkgs.gnutar ];
+      } ''
+        mkdir "$out"
+        tar --format=ustar --mtime=@0 --owner=0 --group=0 --numeric-owner \
+          -C ${compiler}/bin -cf "$out/exn.tar" exn
+        ln -s ${compiler} "$out/compiler"
+      '';
       fixtures = ./tests/m1/fixtures;
       # Build compiler-produced application sources via the same function that
       # the public build command invokes. Nix builds this graph without nesting.
@@ -579,7 +586,7 @@
         name = "exnative-host-check";
         runtimeInputs = [ pkgs.python3 pkgs.bubblewrap pkgs.binutils elixir beam.erlang ];
         text = ''
-          exec python3 -B ${./tests/m1/host.py} ${compiler}/bin/exnative ${fixtures}/hello.ex
+          exec python3 -B ${./tests/m1/host.py} ${pathExport} ${fixtures}/hello.ex
         '';
       };
       releaseCheck = pkgs.runCommand "exnative-release-completeness" {
@@ -594,6 +601,7 @@
       devShells.${system}.default = pkgs.mkShell { packages = tools; };
       packages.${system} = {
         default = compiler;
+        path-export = pathExport;
         inherit m0;
         hello = applications.hello;
         host-check = hostCheck;
