@@ -456,7 +456,7 @@
         list-layouts = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.list_layouts/0" bigintVendor;
         enum-reduce = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.reducing/0" null;
         into-bits = applicationFor comprehensionFixtures "options" "NativeCollectionOptions.bits/0" null;
-        filter-bindings = applicationFor comprehensionFixtures "filters" "NativeFilterBindings.main/0" null;
+        filter-bindings = applicationFor comprehensionFixtures "filters" "NativeFilterBindings.main/0" bigintVendor;
         filter-mismatch = applicationFor comprehensionFixtures "filters" "NativeFilterBindings.mismatch/0" null;
       };
       m6Comprehensions = pkgs.runCommand "exnative-m6-comprehensions-check" {

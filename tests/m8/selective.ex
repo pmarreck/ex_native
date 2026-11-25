@@ -39,7 +39,7 @@ defmodule NativeSelective do
       receive do
         {:absent, _} -> "unexpected"
       after
-        2 -> "timer expired"
+        (duration = trace(2)) -> "timer expired after #{duration}"
       end
     )
 

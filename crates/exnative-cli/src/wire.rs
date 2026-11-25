@@ -383,6 +383,7 @@ pub enum ForStep {
     },
     Filter {
         value: Expr,
+        check_truth: bool,
     },
 }
 

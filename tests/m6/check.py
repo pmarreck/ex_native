@@ -124,7 +124,7 @@ def check_into(source, paths, root, env):
 
 def check_filter_bindings(source, paths, root, env):
     oracle = run("elixir", "-r", source, "-e", "NativeFilterBindings.main()", root=root, env=env)
-    assert oracle == b"true\ntrue\n"
+    assert oracle == b"true\ntrue\n1\n2\n3\ntrue\ntrue\n", oracle
     error = b"** (MatchError) no match of right hand side value:\n\n    :bad\n\n"
     failed = run("elixir", "-r", source, "-e", "NativeFilterBindings.mismatch()", root=root, env=env, error=error)
     assert failed == b"before\n"
@@ -493,7 +493,7 @@ def check_graphs(paths):
             report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
             bigint = {
                 "wide-ranges", "reductions", "map-generators", "event-index", "external-width", "list-layouts",
-                "enumerable-completion", "mixed-enumerable", "enumerable-branches",
+                "enumerable-completion", "mixed-enumerable", "enumerable-branches", "filter-bindings",
             }
             expected = ["ibig"] if name in bigint else []
             if name == "enum-string-join":

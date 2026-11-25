@@ -1071,6 +1071,7 @@ impl Analyzer<'_> {
         };
         match step {
             ForStep::Filter {
+                check_truth,
                 value:
                     assignment @ Expr {
                         node: Node::Assignment { pattern, value },
@@ -1094,14 +1095,18 @@ impl Analyzer<'_> {
                         self.comprehension_steps(remaining, result, caller, &scope, None)?;
                     element = output;
                     exhaustive = plan.checks.is_empty();
-                    let condition = subject.expression(&assignment.id, &assignment.span);
-                    let filtered = flow(
-                        assignment,
-                        ExprKind::ForFilter {
-                            condition: Box::new(condition),
-                            body: Box::new(body),
-                        },
-                    );
+                    let filtered = if *check_truth {
+                        let condition = subject.expression(&assignment.id, &assignment.span);
+                        flow(
+                            assignment,
+                            ExprKind::ForFilter {
+                                condition: Box::new(condition),
+                                body: Box::new(body),
+                            },
+                        )
+                    } else {
+                        body
+                    };
                     clauses.push(plan.clause(Vec::new(), filtered));
                 }
                 let (_, matched) = self.case_expression(
@@ -1112,18 +1117,19 @@ impl Analyzer<'_> {
                 );
                 Ok((element, flow(assignment, matched)))
             }
-            ForStep::Filter { value } => {
-                let condition = Box::new(self.expression(value, caller, scope)?);
+            ForStep::Filter { value, check_truth } => {
+                let condition = self.expression(value, caller, scope)?;
                 let (element, body) =
                     self.comprehension_steps(remaining, result, caller, scope, None)?;
-                let filtered = flow(
-                    value,
+                let kind = if *check_truth {
                     ExprKind::ForFilter {
-                        condition,
+                        condition: Box::new(condition),
                         body: Box::new(body),
-                    },
-                );
-                Ok((element, filtered))
+                    }
+                } else {
+                    ExprKind::Block(vec![condition, body])
+                };
+                Ok((element, flow(value, kind)))
             }
             ForStep::Generator {
                 binary,

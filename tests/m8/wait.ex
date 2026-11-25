@@ -55,7 +55,7 @@ defmodule NativeActorWait do
   defp wait(value) do
     receive do
     after
-      trace(value) -> "elapsed"
+      (duration = trace(value)) -> if is_integer(duration), do: "elapsed", else: "unexpected"
     end
   end
 

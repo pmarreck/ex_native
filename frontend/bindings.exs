@@ -61,17 +61,17 @@ defmodule ExNative.Frontend.Bindings do
 
   defp prepare(%{node: %{kind: "receive", clauses: entries, timeout: timeout} = node} = expr, next) do
     {entries, next} = clauses(entries, next)
-    {timeout, next} =
+    {prefix, timeout, next} =
       case timeout do
         nil ->
-          {nil, next}
+          {[], nil, next}
 
         [duration, body] ->
-          {duration, next} = expression(duration, next)
+          {prefix, duration, next} = operand(duration, next)
           {body, next} = expression(body, next)
-          {[duration, body], next}
+          {prefix, [duration, body], next}
       end
-    {[], %{expr | node: %{node | clauses: entries, timeout: timeout}}, next}
+    {prefix, %{expr | node: %{node | clauses: entries, timeout: timeout}}, next}
   end
 
   defp prepare(%{node: %{kind: "cond", entries: entries}} = expr, next) do
@@ -98,6 +98,12 @@ defmodule ExNative.Frontend.Bindings do
 
     node = %{node | steps: Enum.concat(steps), success: success, otherwise: otherwise}
     {[], %{expr | node: node}, next}
+  end
+
+  defp prepare(%{node: %{kind: "for"} = node} = expr, next) do
+    {steps, next} = Enum.map_reduce(node.steps, next, &for_step/2)
+    {result, next} = for_result(node.result, next)
+    {[], %{expr | node: %{node | steps: Enum.concat(steps), result: result}}, next}
   end
 
   defp prepare(%{node: %{kind: "try"} = node} = expr, next) do
@@ -225,6 +231,29 @@ defmodule ExNative.Frontend.Bindings do
 
   defp with_effect(%{node: %{kind: "assignment"} = assignment}), do: assignment
   defp with_effect(expr), do: %{kind: "effect", value: expr}
+
+  defp for_step(%{kind: "filter", value: value} = step, next) do
+    {prefix, condition, next} = prepare(value, next)
+    effects = Enum.map(prefix, &%{kind: "filter", value: &1, check_truth: false})
+    {effects ++ [%{step | value: condition}], next}
+  end
+
+  defp for_step(%{kind: "generator", value: value} = step, next) do
+    {value, next} = expression(value, next)
+    {[%{step | value: value}], next}
+  end
+
+  defp for_result(%{kind: "collect"} = result, next) do
+    {into, next} = if result.into, do: expression(result.into, next), else: {nil, next}
+    {body, next} = expression(result.body, next)
+    {%{result | into: into, body: body}, next}
+  end
+
+  defp for_result(%{kind: "reduce"} = result, next) do
+    {initial, next} = expression(result.initial, next)
+    {clauses, next} = clauses(result.clauses, next)
+    {%{result | initial: initial, clauses: clauses}, next}
+  end
 
   defp operand(expr, next) do
     case prepare(expr, next) do

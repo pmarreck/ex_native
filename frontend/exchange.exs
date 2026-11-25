@@ -660,7 +660,7 @@ defmodule ExNative.Frontend.Exchange do
   defp for_step({:<-, _, _} = value, id, file, origin),
     do: Map.put(with_step(value, id, file, origin), :binary, false)
   defp for_step(value, id, file, origin),
-    do: %{kind: "filter", value: expression(value, id <> ".filter", file, origin)}
+    do: %{kind: "filter", value: expression(value, id <> ".filter", file, origin), check_truth: true}
 
   defp for_result(options, id, file, origin) do
     cond do

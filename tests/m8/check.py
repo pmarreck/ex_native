@@ -90,7 +90,7 @@ def check_processes(sources, lifecycle, paths, work):
         ("processes", sources / "processes.ex", "NativeActorProcesses", b"true\nfalse\ntrue\n192\n"),
         (
             "selective", sources / "selective.ex", "NativeSelective",
-            b"earlier\nfirst\n17\nlater\nlast\nempty\ntimer expired\ntimeout evaluated\n"
+            b"earlier\nfirst\n17\nlater\nlast\nempty\ntimeout evaluated\ntimer expired after 2\ntimeout evaluated\n"
             b"matched with invalid timeout\ntimeout evaluated\ninvalid timeout after scan\n"
             b"retained after timeout\n128\nreply from child\nroot finished\n",
         ),
