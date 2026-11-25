@@ -564,6 +564,7 @@
           };
           failures = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.main/0" {
             inherit actorVendor;
+            cargoVendor = bigintVendor;
           };
         }}
         touch "$out"

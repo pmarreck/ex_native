@@ -31,6 +31,32 @@ defmodule NativeActorFailures do
       3_000 -> raise "missing throw notification"
     end
 
+    {child, nested} = spawn_monitor(__MODULE__, :non_tail_to_error, ["nested message"])
+    receive do
+      {:DOWN, ^nested, :process, ^child, {%RuntimeError{message: message}, [origin, caller]}} ->
+        IO.puts(message)
+        print_frame(origin, true)
+        print_frame(caller, false)
+    after
+      3_000 -> raise "missing caller frame"
+    end
+
+    {child, deep} = spawn_monitor(__MODULE__, :deep_failure, [12])
+    receive do
+      {:DOWN, ^deep, :process, ^child, {%RuntimeError{message: "deep message"}, stack}} ->
+        IO.puts(length(stack))
+    after
+      3_000 -> raise "missing bounded failure trace"
+    end
+
+    {child, varied} = spawn_monitor(__MODULE__, :varied_failure, [12])
+    receive do
+      {:DOWN, ^varied, :process, ^child, {%RuntimeError{message: "varied message"}, stack}} ->
+        IO.puts(length(stack))
+    after
+      3_000 -> raise "missing varied failure trace"
+    end
+
     send(sibling, :continue)
     receive do :sibling_progress -> IO.puts("sibling progressed") end
 
@@ -53,6 +79,26 @@ defmodule NativeActorFailures do
   def runtime_failure(message), do: raise(message)
   def argument_failure(message), do: raise(ArgumentError, message: message)
   def transfer(payload), do: throw(payload)
+
+  def non_tail_to_error(message), do: {:result, result_or_failure({:error, message})}
+  def result_or_failure({:error, message}), do: raise(message)
+  def result_or_failure(value), do: value
+
+  def deep_failure(0), do: raise("deep message")
+  def deep_failure(count) do
+    deep_failure(count - 1)
+    :ok
+  end
+
+  def varied_failure(0), do: raise("varied message")
+  def varied_failure(count) when rem(count, 2) == 0 do
+    varied_failure(count - 1)
+    :ok
+  end
+  def varied_failure(count) do
+    varied_failure(count - 1)
+    :ok
+  end
 
   defp print_frame({__MODULE__, function, 1, details}, exception_info) do
     {:file, file} = hd(details)

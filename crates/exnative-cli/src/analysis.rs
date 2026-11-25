@@ -977,6 +977,7 @@ pub struct Reachability {
 
 pub struct LoweredFunction {
     pub span: Span,
+    pub origin: Option<FunctionId>,
     pub params: Vec<(u32, Type)>,
     pub body: TypedExpr,
     pub tail: FunctionTail,
@@ -2530,6 +2531,7 @@ impl Analyzer<'_> {
             }
         };
         let ty = body.ty;
+        let origin = self.source_origin();
         if let Some(contract) = &contract {
             contract
                 .check_result(id, &body, &self.shapes)
@@ -2541,6 +2543,7 @@ impl Analyzer<'_> {
             instance.clone(),
             LoweredFunction {
                 span: function.span.clone(),
+                origin,
                 params,
                 body,
                 tail: FunctionTail::Ordinary,

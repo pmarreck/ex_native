@@ -115,17 +115,23 @@ def check_failures(source, application, work, env):
         b"** (RuntimeError) runtime message\n"
         b"** (ArgumentError) argument message\n"
         b"** (throw) {:data, [17, 32]}\n"
+        b"** (RuntimeError) nested message\n"
+        b"** (RuntimeError) deep message\n"
+        b"** (RuntimeError) varied message\n"
     ), built
     assert beam.stdout == built.stdout, (beam, built)
     lines = beam.stdout.splitlines()
     assert lines[0:2] == [b"runtime message", b"runtime_failure"], lines
     assert lines[4:6] == [b"argument message", b"argument_failure"], lines
     assert lines[8:10] == [b"uncaught throw", b"transfer"], lines
+    assert lines[12:14] == [b"nested message", b"result_or_failure"], lines
+    assert lines[16] == b"non_tail_to_error", lines
     definitions = source.read_text().splitlines()
-    for name, location, line in zip(lines[1:12:4], lines[2:12:4], lines[3:12:4]):
+    frames = [lines[i:i + 3] for i in (1, 5, 9, 13, 16)]
+    for name, location, line in frames:
         assert Path(os.fsdecode(location)).name == source.name, location
         assert f"def {name.decode()}(" in definitions[int(line) - 1], line
-    assert lines[12:] == [b"sibling progressed", b"rescued in the parent", b"parent cleanup", b"caught"], lines
+    assert lines[19:] == [b"2", b"8", b"sibling progressed", b"rescued in the parent", b"parent cleanup", b"caught"], lines
 
 
 if __name__ == "__main__":

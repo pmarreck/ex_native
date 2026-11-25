@@ -59,3 +59,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 
 - [x] [BEAM interoperability] Extend typed ETF payloads to tuples, lists, and maps.
 - [x] [M5] Qualify grapheme indexing, splitting, and slicing against selected pinned Elixir String tests.
+- [x] [M9] Preserve supported non-tail caller frames in typed actor exit notifications.

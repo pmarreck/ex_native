@@ -60,18 +60,21 @@ enum RuntimeError {
 struct SourceFailure {
     cause: RuntimeError,
     origin: SourceFrame,
+    callers: Vec<SourceFrame>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Eq, PartialEq)]
 struct SourceFrame {
     module: &'static str,
     function: &'static str,
     arity: i64,
     file: &'static str,
     line: i64,
+    column: u32,
 }
 
 const ARITHMETIC_ERROR_MESSAGE: &str = "bad argument in arithmetic expression";
+const DEFAULT_BACKTRACE_DEPTH: usize = 8;
 
 impl From<std::io::Error> for RuntimeError {
     fn from(error: std::io::Error) -> Self {
@@ -80,6 +83,16 @@ impl From<std::io::Error> for RuntimeError {
 }
 
 impl RuntimeError {
+    fn with_source_frame(mut self, frame: SourceFrame) -> Self {
+        if let Self::Source(failure) = &mut self
+            && failure.callers.len() + 1 < DEFAULT_BACKTRACE_DEPTH
+            && failure.callers.last().unwrap_or(&failure.origin) != &frame
+        {
+            failure.callers.push(frame);
+        }
+        self
+    }
+
     fn source_error(&self) -> &Self {
         match self {
             Self::Source(failure) => &failure.cause,

@@ -1,0 +1,72 @@
+use crate::analysis::{ExprKind, FunctionId, Program, TypedExpr};
+use std::collections::BTreeMap;
+use std::ptr;
+
+type Site<'a> = (&'a str, &'a str, u32, u32);
+pub(super) type Frames<'a> = BTreeMap<Site<'a>, &'a FunctionId>;
+
+pub(super) fn site(expression: &TypedExpr) -> Site<'_> {
+    let span = &expression.span;
+    (&expression.id, &span.file, span.line, span.column)
+}
+
+pub(super) fn collect(program: &Program) -> Frames<'_> {
+    let mut frames = BTreeMap::new();
+    if program.actor_failures.is_some() {
+        for function in program.functions.values() {
+            if let Some(origin) = &function.origin {
+                collect_calls(&function.body, origin, true, &mut frames);
+            }
+        }
+    }
+    frames
+}
+
+fn collect_calls<'a>(
+    expression: &'a TypedExpr,
+    origin: &'a FunctionId,
+    tail: bool,
+    frames: &mut Frames<'a>,
+) {
+    if !tail && matches!(expression.kind, ExprKind::Call(..)) {
+        frames.insert(site(expression), origin);
+    }
+    for child in expression.children() {
+        let child_is_tail = match &expression.kind {
+            // Invocation starts a fresh actor stack.
+            ExprKind::ActorSpawn { body, .. } => ptr::eq(child, body.as_ref()),
+            kind => tail && is_tail_child(kind, child),
+        };
+        collect_calls(child, origin, child_is_tail, frames);
+    }
+}
+
+fn is_tail_child(kind: &ExprKind, child: &TypedExpr) -> bool {
+    match kind {
+        ExprKind::Block(items) => items.last().is_some_and(|last| ptr::eq(last, child)),
+        ExprKind::Case { clauses, .. } => clauses.iter().any(|clause| ptr::eq(&clause.body, child)),
+        ExprKind::Cond(clauses) => clauses.iter().any(|(_, body)| ptr::eq(body, child)),
+        ExprKind::ShortBoolean(_, _, right) | ExprKind::ActorWait { after: right, .. } => {
+            ptr::eq(right.as_ref(), child)
+        }
+        ExprKind::ActorReceive { matcher, after } => {
+            ptr::eq(matcher.as_ref(), child)
+                || after
+                    .as_ref()
+                    .is_some_and(|(_, body)| ptr::eq(body.as_ref(), child))
+        }
+        ExprKind::TryHandle {
+            success,
+            rescues,
+            caught,
+            ..
+        } => {
+            success
+                .as_ref()
+                .is_some_and(|body| ptr::eq(body.as_ref(), child))
+                || rescues.iter().any(|rescue| ptr::eq(&rescue.body, child))
+                || caught.iter().any(|(_, body)| ptr::eq(body.as_ref(), child))
+        }
+        _ => false,
+    }
+}

@@ -1,3 +1,4 @@
+mod actor_frames;
 mod bit_build;
 mod case;
 mod comprehension;
@@ -72,6 +73,7 @@ struct Representation<'a> {
     actor_message: Option<Type>,
     actor_exit: Type,
     actor_failures: Option<&'a ActorFailures>,
+    actor_frames: &'a actor_frames::Frames<'a>,
 }
 
 #[derive(Serialize)]
@@ -210,6 +212,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .reachability
         .capabilities
         .contains_key("binary-inspection");
+    let actor_frames = actor_frames::collect(program);
     let representation = Representation {
         owned_binary: chardata
             || program
@@ -273,6 +276,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         actor_message: program.actor_message,
         actor_exit: program.actor_exit,
         actor_failures: program.actor_failures.as_ref(),
+        actor_frames: &actor_frames,
     };
     let equality = Equality::collect(program, representation);
     let float_runtime = ["float-arithmetic", "bit-float-construction"]
@@ -3370,10 +3374,15 @@ fn expression<'a>(
                 rust.push(')');
             }
             rust.push_str(if representation.suspending.contains(id) {
-                ").await?"
+                ").await"
             } else {
-                ")?"
+                ")"
             });
+            if let Some(origin) = representation.actor_frames.get(&actor_frames::site(expr)) {
+                let frame = source_frame(origin, &expr.span);
+                write!(rust, ".map_err(|error| error.with_source_frame({frame}))").unwrap();
+            }
+            rust.push('?');
         }
         ExprKind::TailCall {
             target,
@@ -4071,13 +4080,20 @@ fn sourced_error(
 ) -> String {
     match origin {
         Some(origin) if representation.actor_failures.is_some() => {
+            let origin = source_frame(origin, span);
             format!(
-                "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: SourceFrame {{ module: {:?}, function: {:?}, arity: {}, file: {:?}, line: {} }} }}))",
-                origin.module, origin.name, origin.arity, span.file, span.line
+                "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {origin}, callers: Vec::new() }}))"
             )
         }
         _ => error,
     }
+}
+
+fn source_frame(origin: &FunctionId, span: &Span) -> String {
+    format!(
+        "SourceFrame {{ module: {:?}, function: {:?}, arity: {}, file: {:?}, line: {}, column: {} }}",
+        origin.module, origin.name, origin.arity, span.file, span.line, span.column
+    )
 }
 
 fn emit_actor_failures(
@@ -4109,7 +4125,7 @@ fn emit_actor_failures(
         failures.location_value,
         shapes,
     );
-    writeln!(rust, "fn actor_source_stack(origin: &SourceFrame, exception_info: bool) -> {stack} {{\n    let file = List::from_values(origin.file.chars().map(|point| {point}).collect::<Vec<_>>().into_iter());\n    let mut properties = vec![crate::ExnShared::new((\"file\", {file})), crate::ExnShared::new((\"line\", {line}))];\n    if exception_info {{ let error_info = crate::ExnShared::new(std::collections::HashMap::from([(\"module\", \"Elixir.Exception\")])); properties.push(crate::ExnShared::new((\"error_info\", {error_info}))); }}\n    List::from_array([crate::ExnShared::new((origin.module, origin.function, {arity}, List::from_values(properties.into_iter())))])\n}}").unwrap();
+    writeln!(rust, "fn actor_source_stack(failure: &SourceFailure, exception_info: bool) -> {stack} {{\n    let mut frames = Vec::with_capacity(1 + failure.callers.len());\n    for (depth, origin) in std::iter::once(&failure.origin).chain(&failure.callers).enumerate() {{\n        let file = List::from_values(origin.file.chars().map(|point| {point}).collect::<Vec<_>>().into_iter());\n        let mut properties = vec![crate::ExnShared::new((\"file\", {file})), crate::ExnShared::new((\"line\", {line}))];\n        if depth == 0 && exception_info {{ let error_info = crate::ExnShared::new(std::collections::HashMap::from([(\"module\", \"Elixir.Exception\")])); properties.push(crate::ExnShared::new((\"error_info\", {error_info}))); }}\n        frames.push(crate::ExnShared::new((origin.module, origin.function, {arity}, List::from_values(properties.into_iter()))));\n    }}\n    List::from_values(frames.into_iter())\n}}").unwrap();
 
     let target = representation.actor_exit;
     let generic = actor_exit_reason(
@@ -4120,7 +4136,7 @@ fn emit_actor_failures(
         },
     );
     let fallback = coerce("\"error\"", Type::Atom, target, shapes);
-    rust.push_str("fn actor_failure_reason(error: &RuntimeError) -> ActorExitReason {\n    if let RuntimeError::Source(failure) = error { let origin = &failure.origin; return ActorExitReason(match &failure.cause {\n");
+    rust.push_str("fn actor_failure_reason(error: &RuntimeError) -> ActorExitReason {\n    if let RuntimeError::Source(failure) = error { return ActorExitReason(match &failure.cause {\n");
     for (&kind, layout) in &failures.raised {
         let (variant, metadata) = match kind {
             RaiseKind::Runtime => ("Raised", true),
@@ -4128,7 +4144,7 @@ fn emit_actor_failures(
         };
         let payload = type_name(layout.payload, representation);
         let reason = coerce("reason", layout.reason, target, shapes);
-        writeln!(rust, "        RuntimeError::{variant}(bytes) => {{ let exception: {payload} = crate::ExnShared::new((\"true\", Binary::from_buffer(bytes.clone()))); let reason = crate::ExnShared::new((exception, actor_source_stack(origin, {metadata}))); {reason} }},").unwrap();
+        writeln!(rust, "        RuntimeError::{variant}(bytes) => {{ let exception: {payload} = crate::ExnShared::new((\"true\", Binary::from_buffer(bytes.clone()))); let reason = crate::ExnShared::new((exception, actor_source_stack(failure, {metadata}))); {reason} }},").unwrap();
     }
     if !failures.thrown.is_empty() {
         let source = representation.transfer_type;
@@ -4136,7 +4152,7 @@ fn emit_actor_failures(
             failures.thrown.get(&ty).map_or(fallback.clone(), |layout| {
                 let payload = type_name(layout.payload, representation);
                 let reason = coerce("reason", layout.reason, target, shapes);
-                format!("{{ let payload: {payload} = crate::ExnShared::new((\"nocatch\", ({value}).clone())); let reason = crate::ExnShared::new((payload, actor_source_stack(origin, false))); {reason} }}")
+                format!("{{ let payload: {payload} = crate::ExnShared::new((\"nocatch\", ({value}).clone())); let reason = crate::ExnShared::new((payload, actor_source_stack(failure, false))); {reason} }}")
             })
         };
         rust.push_str("        RuntimeError::Thrown(TransferReason(value)) => ");
