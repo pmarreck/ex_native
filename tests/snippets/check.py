@@ -666,6 +666,41 @@ def check_numbers_to_words(source, paths, root, env):
                 module="NativeNumbersToWords")
 
 
+def check_additional_samples(source, paths, root, env):
+    module = "NativeAdditionalSamples"
+
+    for text, ending, strip, expected in [
+        ("Peter was here", "here", "e", ["true", "Peter was ", "Peter was her"]),
+        ("Peter was here", "was", "re", ["false", "Peter was here", "Peter was he"]),
+        ("αββ", "β", "β", ["true", "αβ", "α"]),
+        ("🐈 café  ", "  ", " ", ["true", "🐈 café", "🐈 café"]),
+        ("", "", " ", ["false", "", ""]),
+        ("tail", "", " ", ["false", "tail", "tail"]),
+        ("same", "same", "same", ["true", "", ""]),
+    ]:
+        compare(source, paths, root, env, "tails", (text, ending, strip), lines(expected), module=module)
+
+    for argv, expected in [
+        ((), "none"),
+        (("one",), "first"),
+        (("two",), "second"),
+        (("other",), "later"),
+    ]:
+        compare(source, paths, root, env, "cookie", argv, lines([expected]), module=module)
+
+    def halton_fraction(index, base):
+        numerator, denominator = 0, 1
+        while index:
+            index, digit = divmod(index, base)
+            numerator = numerator * base + digit
+            denominator *= base
+        return f"{numerator}/{denominator}"
+
+    for base, count in [(2, 0), (2, 17), (3, 82), (4, 129), (7, 257), (2**74, 5)]:
+        expected = lines(halton_fraction(index, base) for index in range(1, count + 1))
+        compare(source, paths, root, env, "halton", (str(base), str(count)), expected, module=module)
+
+
 if __name__ == "__main__":
     source = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -675,6 +710,7 @@ if __name__ == "__main__":
         check(source, paths, root, env)
         check_maze(source.with_name("maze.ex"), paths, root, env)
         check_additional(source.with_name("additional.ex"), paths, root, env)
+        check_additional_samples(source.with_name("more-samples.ex"), paths, root, env)
         check_recursive_layouts(source.with_name("recursive_layouts.ex"), paths, root, env)
         check_numbers_to_words(source.with_name("numbers-to-words.ex"), paths, root, env)
         check_printable(source.with_name("printable.ex"), paths, root, env)

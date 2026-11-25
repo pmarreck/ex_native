@@ -326,6 +326,8 @@ The original Sparkline uses regex splitting, `Float.parse/1`, `Enum.min/1`, `Enu
 
 The regex exercise from sibling commit `8d6e1ed` runs natively. The compiler retains each literal atom-key field's layout while storing the map in the existing homogeneous table. A pattern can therefore recover the proper list at `:stack` even when `:debug` is an atom. The fixture compares the original scanner's result and debug output, including Unicode character sets, missing delimiters, and malformed sets. [Regex exercise fixture](../tests/snippets/regex-exercise.ex)
 
+The original suffix matcher, Halton sequence, and cookie-header matcher are exercised from sibling commit `5f9a5e3`. The fixture compares UTF-8 suffix matching and truncation, exact rational fractions from `Stream.resource/3`, and clause priority when cookie headers repeat. An independent digit-reversal oracle checks the Halton fractions, including a base wider than 64 bits. [Additional snippet fixtures](../tests/snippets/more-samples.ex)
+
 | Snippet | First observed blocker |
 | --- | --- |
 | XML | Recursive return layout inference in `Xml.element/2` after lowering prefix tests and replacement |
