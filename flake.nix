@@ -555,6 +555,9 @@
           reasons = applicationTargetWith "actor" ./tests/m9 "reasons" "NativeActorReasons.main/0" {
             inherit actorVendor;
           };
+          races = applicationTargetWith "actor" ./tests/m9 "races" "NativeActorRaces.main/0" {
+            inherit actorVendor;
+          };
           match-failures = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.matched/0" {
             inherit actorVendor;
           };

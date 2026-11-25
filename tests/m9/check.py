@@ -106,6 +106,14 @@ def check_reasons(source, application, work, env):
     assert beam.returncode == built.returncode == 0 and beam.stderr == built.stderr == b"", (beam, built)
     assert beam.stdout == built.stdout == b"caught throw\nreason payload\ntrue\n17\nlinked reason\n", (beam, built)
 
+def check_races(source, application, work, env):
+    oracle = ["elixir", "-r", source, "-e", "NativeActorRaces.main()"]
+    for command in (oracle, [application["executable"]]):
+        result = run(command, (), work, env)
+        assert result.returncode == 0 and result.stderr == b"", result
+        assert result.stdout == b"registration and monitor races passed\n", result
+
+
 def check_match_failures(source, application, work, env):
     oracle = ["elixir", "-r", source, "-e", "Logger.configure(level: :none); NativeActorFailures.matched()"]
     for argument, tag, function in [
@@ -168,4 +176,5 @@ if __name__ == "__main__":
         check_reasons(source / "reasons.ex", paths["reasons"], work, env)
         check_failures(source / "failures.ex", paths["failures"], work, env)
         check_match_failures(source / "failures.ex", paths["match-failures"], work, env)
+        check_races(source / "races.ex", paths["races"], work, env)
     print("Local actor references, name registration, monitors, and typed exit signals passed")
