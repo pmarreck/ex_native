@@ -345,6 +345,9 @@ impl Adapter {
             ("Range", "new", 2) => Some(Self::RangeNew { step: false }),
             ("Range", "new", 3) => Some(Self::RangeNew { step: true }),
             ("String", "to_charlist", 1) => Some(Self::StringToCharlist),
+            ("String", "reverse", 1) => Some(Self::Grapheme(GraphemeOp::Reverse)),
+            ("String", "codepoints", 1) => Some(Self::Grapheme(GraphemeOp::Codepoints)),
+            ("String", "next_codepoint", 1) => Some(Self::Grapheme(GraphemeOp::NextCodepoint)),
             ("String", "length", 1) => Some(Self::Grapheme(GraphemeOp::Length)),
             ("String", "graphemes", 1) => Some(Self::Grapheme(GraphemeOp::Split)),
             ("String", "first", 1) => Some(Self::Grapheme(GraphemeOp::First)),
@@ -687,6 +690,7 @@ impl Adapter {
             Self::Puts => "stdout",
             Self::InspectBinary => "binary-inspection",
             Self::StringToCharlist | Self::ListToString => "utf8-chardata",
+            Self::Grapheme(GraphemeOp::Codepoints | GraphemeOp::NextCodepoint) => "utf8-codepoints",
             Self::Grapheme(_) | Self::GraphemeRange(_) => "unicode-grapheme",
             Self::Regex(_) | Self::RegexReplace { .. } => "regex",
             Self::CompileRegex { .. } => "regex-compile",
@@ -788,6 +792,9 @@ pub enum MapKeyCall {
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum GraphemeOp {
+    Reverse,
+    Codepoints,
+    NextCodepoint,
     Length,
     Split,
     First,
@@ -799,6 +806,9 @@ pub enum GraphemeOp {
 impl GraphemeOp {
     fn name(self) -> &'static str {
         match self {
+            Self::Reverse => "String.reverse/1",
+            Self::Codepoints => "String.codepoints/1",
+            Self::NextCodepoint => "String.next_codepoint/1",
             Self::Length => "String.length/1",
             Self::Split => "String.graphemes/1",
             Self::First => "String.first/1",
@@ -3947,7 +3957,7 @@ impl Analyzer<'_> {
                 )
             }
             Adapter::Grapheme(operation) => {
-                let value = args.next().expect("resolved grapheme length arity");
+                let value = args.next().expect("resolved string operation arity");
                 if value.ty != Type::Binary {
                     return Err(self.reject(
                         "EXN-TYPE",
@@ -3957,21 +3967,27 @@ impl Analyzer<'_> {
                 }
                 let ty = match operation {
                     GraphemeOp::Length => Type::Integer,
-                    GraphemeOp::Split => self.shapes.list(Some(Type::Binary)),
+                    GraphemeOp::Reverse => Type::Binary,
+                    GraphemeOp::Split | GraphemeOp::Codepoints => {
+                        self.shapes.list(Some(Type::Binary))
+                    }
                     GraphemeOp::First | GraphemeOp::Last => {
                         self.shapes.union([Type::Atom, Type::Binary])
                     }
-                    GraphemeOp::Next | GraphemeOp::NextSize => {
-                        let first = if operation == GraphemeOp::Next {
-                            Type::Binary
-                        } else {
+                    GraphemeOp::Next | GraphemeOp::NextSize | GraphemeOp::NextCodepoint => {
+                        let first = if operation == GraphemeOp::NextSize {
                             Type::Integer
+                        } else {
+                            Type::Binary
                         };
                         let tuple = self.shapes.tuple(vec![first, Type::Binary]);
                         self.shapes.union([Type::Atom, tuple])
                     }
                 };
-                if operation != GraphemeOp::Length {
+                if !matches!(
+                    operation,
+                    GraphemeOp::Length | GraphemeOp::Codepoints | GraphemeOp::NextCodepoint
+                ) {
                     self.record_capability("grapheme-slices", operation.name());
                 }
                 (ty, ExprKind::Grapheme(operation, Box::new(value)))

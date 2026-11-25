@@ -25,3 +25,36 @@ defmodule NativeGraphemeRange do
     :invalid
   end
 end
+
+defmodule NativeUtf8Traversal do
+  def reverse do
+    for text <- texts(), do: IO.puts(inspect(String.reverse(text)))
+  end
+
+  def codepoints do
+    for text <- texts() do
+      pieces = String.codepoints(text)
+      IO.puts(Enum.join(Enum.map(pieces, &inspect/1), "|"))
+
+      case String.next_codepoint(text) do
+        nil ->
+          IO.puts("empty")
+
+        {point, rest} ->
+          IO.puts(inspect(point))
+          IO.puts(inspect(rest))
+      end
+    end
+  end
+
+  defp texts do
+    [
+      "",
+      "\u0300e",
+      "🇨🇦🇺👩‍🔬\r\nxy",
+      <<"ab", 0xE1, 0x80, "cd", 0xFF, "ef">>,
+      <<0xF4, 0x90, 0x80, 0x80, "é", 0xED, 0xA0, 0x80, "z">>,
+      <<0xC0, 0xAF, "a", 0xF0, 0x9F, 0xA7>>
+    ]
+  end
+end

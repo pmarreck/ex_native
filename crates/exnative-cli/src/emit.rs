@@ -193,6 +193,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .reachability
         .capabilities
         .contains_key("binary-copy");
+    let codepoints = program
+        .reachability
+        .capabilities
+        .contains_key("utf8-codepoints");
     let grapheme_slices = program
         .reachability
         .capabilities
@@ -266,6 +270,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
                 .capabilities
                 .contains_key("rescue-argument-error")
             || grapheme_slices
+            || codepoints
             || program
                 .reachability
                 .capabilities
@@ -465,6 +470,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     }
     if grapheme_slices {
         rust.push_str(include_str!("runtime/grapheme_slices.rs"));
+        rust.push('\n');
+    }
+    if codepoints {
+        rust.push_str(include_str!("runtime/codepoints.rs"));
         rust.push('\n');
     }
     if join {
@@ -4063,11 +4072,19 @@ fn grapheme_outcome(
         }
     };
     match operation {
+        GraphemeOp::Reverse => return "reverse_graphemes(&_text)".into(),
+        GraphemeOp::Codepoints => {
+            return "List::from_values(split_codepoints(&_text).into_iter())".into();
+        }
         GraphemeOp::Length => return count(&format!("grapheme_length({bytes})")),
         GraphemeOp::Split => {
             return "List::from_values(split_graphemes(&_text).into_iter())".into();
         }
-        GraphemeOp::Next | GraphemeOp::NextSize | GraphemeOp::First | GraphemeOp::Last => {}
+        GraphemeOp::Next
+        | GraphemeOp::NextSize
+        | GraphemeOp::NextCodepoint
+        | GraphemeOp::First
+        | GraphemeOp::Last => {}
     }
     let content = representation
         .shapes
@@ -4083,7 +4100,7 @@ fn grapheme_outcome(
             format!("graphemes({bytes}).last().map(|part| part.len())"),
             format!("_text.byte_slice({bytes}.len() - width, width)"),
         ),
-        GraphemeOp::Next | GraphemeOp::NextSize => {
+        GraphemeOp::Next | GraphemeOp::NextSize | GraphemeOp::NextCodepoint => {
             let first = if operation == GraphemeOp::NextSize {
                 count("width")
             } else {
@@ -4092,9 +4109,16 @@ fn grapheme_outcome(
             let tuple = format!(
                 "crate::ExnShared::new(({first}, _text.byte_slice(width, {bytes}.len() - width)))"
             );
-            (starting_width, tuple)
+            let width = if operation == GraphemeOp::NextCodepoint {
+                format!("first_codepoint_length({bytes})")
+            } else {
+                starting_width
+            };
+            (width, tuple)
         }
-        GraphemeOp::Length | GraphemeOp::Split => unreachable!("handled grapheme computation"),
+        GraphemeOp::Length | GraphemeOp::Split | GraphemeOp::Reverse | GraphemeOp::Codepoints => {
+            unreachable!("handled string computation")
+        }
     };
     let found = coerce(&found, content, result, representation.shapes);
     let nil = coerce("\"nil\"", Type::Atom, result, representation.shapes);

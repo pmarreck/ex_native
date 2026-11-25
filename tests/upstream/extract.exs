@@ -38,7 +38,10 @@ defmodule NativeUpstreamExtract do
              "last/1",
              "length/1",
              "at/2",
-             "slice/3"
+             "slice/3",
+             "reverse/1",
+             "codepoints/1",
+             "next_codepoint/1"
            ]}
         ] do
       path = Path.join(test_root, file <> "_test.exs")

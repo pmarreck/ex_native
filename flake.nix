@@ -593,6 +593,7 @@
       } ''
         elixir ${./tests/upstream/extract.exs} ${elixir.src}/lib/elixir/test/elixir "$out"
       '';
+      upstreamCodepoints = applicationFor ./tests/upstream "grapheme-range" "NativeUtf8Traversal.codepoints/0" null;
       upstream = pkgs.runCommand "exnative-upstream-check" {
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
@@ -625,6 +626,16 @@
           ${applicationFor ./tests/upstream "grapheme-range" "NativeGraphemeRange.main/0" bigintGraphemeVendor} "$index" "$width" > text-native.out
           diff -u text-beam.out text-native.out
         done
+        elixir -r ${./tests/upstream/grapheme-range.ex} -e "NativeUtf8Traversal.reverse()" > reverse-beam.out
+        ${applicationFor ./tests/upstream "grapheme-range" "NativeUtf8Traversal.reverse/0" graphemeVendor} > reverse-native.out
+        diff -u reverse-beam.out reverse-native.out
+        elixir -r ${./tests/upstream/grapheme-range.ex} -e "NativeUtf8Traversal.codepoints()" > codepoints-beam.out
+        ${upstreamCodepoints} > codepoints-native.out
+        diff -u codepoints-beam.out codepoints-native.out
+        if [[ "$(< ${upstreamCodepoints.evidence}/Cargo.lock)" == *unicode-segmentation* ]]; then
+          echo "UTF-8 code point traversal unexpectedly linked grapheme segmentation" >&2
+          exit 1
+        fi
         echo "Pinned Elixir Bitwise and selected Integer, List, and String tests passed as native programs"
         touch "$out"
       '';
