@@ -580,6 +580,10 @@
           with-failures = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.with_frames/0" {
             inherit actorVendor;
           };
+          bad-boolean = applicationTargetWith "actor" ./tests/m9 "bad-boolean" "NativeBadBoolean.main/0" {
+            inherit actorVendor;
+          };
+          rescue-bad-boolean = applicationFor ./tests/m9 "bad-boolean" "NativeBadBoolean.rescue_bindings/0" null;
           failures = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.main/0" {
             inherit actorVendor;
             cargoVendor = bigintVendor;

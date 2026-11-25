@@ -63,13 +63,16 @@ enum RuntimeError {
     ActorPanicked,
     ProcessRegistration(String, &'static str),
     BadBoolean(&'static str, String),
+    TypedBadBoolean(&'static str, Box<MatchExceptionTerm>),
     IntegerInvariant,
     AtomWordInvariant,
 }
 
 impl std::fmt::Debug for ArithmeticOperands {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_struct("ArithmeticOperands").finish_non_exhaustive()
+        formatter
+            .debug_struct("ArithmeticOperands")
+            .finish_non_exhaustive()
     }
 }
 
@@ -102,7 +105,9 @@ impl From<std::io::Error> for RuntimeError {
 impl RuntimeError {
     fn with_source_frame(mut self, frame: SourceFrame) -> Self {
         if let Self::Source(failure) = &mut self
-            && failure.callers.len() + 1 + usize::from(matches!(failure.cause, Self::ArithmeticCall(..)))
+            && failure.callers.len()
+                + 1
+                + usize::from(matches!(failure.cause, Self::ArithmeticCall(..)))
                 < DEFAULT_BACKTRACE_DEPTH
             && failure.callers.last().unwrap_or(&failure.origin) != &frame
         {
@@ -176,7 +181,7 @@ impl RuntimeError {
             Self::TypedMatchException { class, .. } => class,
             Self::TryClause(_) => "TryClauseError",
             Self::CondClause => "CondClauseError",
-            Self::BadBoolean(..) => "BadBooleanError",
+            Self::BadBoolean(..) | Self::TypedBadBoolean(..) => "BadBooleanError",
             Self::InvalidTimeout | Self::ProcessNoProc => "ErlangError",
             Self::Io(_)
             | Self::IntegerInvariant
@@ -311,6 +316,7 @@ impl std::fmt::Display for RuntimeError {
                 inspect_atom(name),
             ),
             Self::BadBoolean(operation, value) => write!(formatter, "** (BadBooleanError) expected a boolean on left-side of {operation:?}, got:\n\n    {value}\n"),
+            Self::TypedBadBoolean(operation, value) => write!(formatter, "** (BadBooleanError) expected a boolean on left-side of {operation:?}, got:\n\n    {value:?}\n"),
             Self::IntegerInvariant => {
                 formatter.write_str("error[EXN-INTERNAL]: invalid integer constant or range proof")
             }
@@ -325,11 +331,7 @@ fn match_exception_message(description: &str, term: &str) -> String {
     format!("{description}\n\n    {term}\n")
 }
 
-fn inspect_sequence(
-    open: &str,
-    close: &str,
-    values: impl IntoIterator<Item = String>,
-) -> String {
+fn inspect_sequence(open: &str, close: &str, values: impl IntoIterator<Item = String>) -> String {
     inspect_sequence_with_limit(open, close, values, 50)
 }
 
@@ -394,9 +396,15 @@ fn quote_bytes(bytes: &[u8], limit: usize) -> String {
                 items.next();
                 "\\#{"
             }
-            '\u{a0}' | '\u{34f}' | '\u{61c}' | '\u{2000}'..='\u{200f}'
-            | '\u{2028}'..='\u{202e}' | '\u{205f}'..='\u{2064}'
-            | '\u{2066}'..='\u{2069}' | '\u{feff}' | '\u{fff9}'..='\u{fffc}' => {
+            '\u{a0}'
+            | '\u{34f}'
+            | '\u{61c}'
+            | '\u{2000}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{205f}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{feff}'
+            | '\u{fff9}'..='\u{fffc}' => {
                 write!(result, "\\u{:04X}", u32::from(ch)).unwrap();
                 continue;
             }
@@ -441,10 +449,14 @@ fn inspect_binary_with_limit(bytes: &[u8], limit: &mut usize) -> String {
     const PRINTABLE_LIMIT: usize = 4096;
     // Four bytes per escaped item and one extra code point for lookahead.
     let prefix = bytes.get(..4 * (PRINTABLE_LIMIT + 1)).unwrap_or(bytes);
-    if utf8_items(prefix).take(PRINTABLE_LIMIT).all(|item| item.is_ok_and(printable_codepoint)) {
+    if utf8_items(prefix)
+        .take(PRINTABLE_LIMIT)
+        .all(|item| item.is_ok_and(printable_codepoint))
+    {
         quote_bytes(prefix, PRINTABLE_LIMIT)
     } else {
-        let displayed = inspect_sequence_with_limit("<<", ">>", bytes.iter().map(u8::to_string), *limit);
+        let displayed =
+            inspect_sequence_with_limit("<<", ">>", bytes.iter().map(u8::to_string), *limit);
         *limit = limit.saturating_sub(bytes.len());
         displayed
     }
@@ -468,7 +480,9 @@ fn inspect_atom(atom: &str) -> String {
     if let Some(alias) = atom.strip_prefix("Elixir.")
         && alias.split('.').all(|part| {
             part.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
-                && part.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
         })
     {
         return alias.into();
@@ -477,12 +491,40 @@ fn inspect_atom(atom: &str) -> String {
 }
 
 fn atom_label(atom: &str) -> String {
-    let name = atom.strip_suffix('?').or_else(|| atom.strip_suffix('!')).unwrap_or(atom);
+    let name = atom
+        .strip_suffix('?')
+        .or_else(|| atom.strip_suffix('!'))
+        .unwrap_or(atom);
     let mut bytes = name.bytes();
-    let identifier = bytes.next().is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_')
+    let identifier = bytes
+        .next()
+        .is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_')
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'@'));
-    if identifier || matches!(atom, "+" | "-" | "*" | "/" | "++" | "--" | "<>" | "==" | "===" |
-        "!=" | "!==" | "<" | ">" | "<=" | ">=" | "!" | "^" | "=" | "::" | ".." | "|>" | "~~~")
+    if identifier
+        || matches!(
+            atom,
+            "+" | "-"
+                | "*"
+                | "/"
+                | "++"
+                | "--"
+                | "<>"
+                | "=="
+                | "==="
+                | "!="
+                | "!=="
+                | "<"
+                | ">"
+                | "<="
+                | ">="
+                | "!"
+                | "^"
+                | "="
+                | "::"
+                | ".."
+                | "|>"
+                | "~~~"
+        )
     {
         atom.into()
     } else {
@@ -504,12 +546,16 @@ fn inspect_map<'a, K: 'a, V: 'a>(
     let mut entries: Vec<_> = map.collect();
     entries.sort_by(|(left, _), (right, _)| order(left, right));
     let use_keywords = entries.iter().all(|(key, _)| keyword(key).is_some());
-    inspect_sequence("%{", "}", entries.into_iter().map(|(key, value)| {
-        if use_keywords {
-            let label = atom_label(keyword(key).expect("all keys have keyword labels"));
-            format!("{label}: {}", value_text(value))
-        } else {
-            format!("{} => {}", key_text(key), value_text(value))
-        }
-    }))
+    inspect_sequence(
+        "%{",
+        "}",
+        entries.into_iter().map(|(key, value)| {
+            if use_keywords {
+                let label = atom_label(keyword(key).expect("all keys have keyword labels"));
+                format!("{label}: {}", value_text(value))
+            } else {
+                format!("{} => {}", key_text(key), value_text(value))
+            }
+        }),
+    )
 }

@@ -1095,6 +1095,7 @@ pub struct ActorFailures {
     pub raised: BTreeMap<RaiseKind, FailureLayout>,
     pub thrown: BTreeMap<Type, FailureLayout>,
     pub matched: BTreeMap<(MatchException, Type), FailureLayout>,
+    pub bad_boolean: BTreeMap<Type, FailureLayout>,
     pub arithmetic: Option<ArithmeticFailureLayout>,
 }
 
@@ -1123,6 +1124,7 @@ impl Program {
         let mut terms = BTreeSet::new();
         if let Some(failures) = &self.actor_failures {
             terms.extend(failures.matched.keys().map(|(_, ty)| *ty));
+            terms.extend(failures.bad_boolean.keys().copied());
         }
         for function in self.functions.values() {
             function.body.walk(&mut |expr| {
@@ -1131,6 +1133,15 @@ impl Program {
                         .reachability
                         .capabilities
                         .contains_key(exception.binding_capability())
+                    && can_retain_exception_term(&self.shapes, self.target, ty)
+                {
+                    terms.insert(ty);
+                }
+                if self
+                    .reachability
+                    .capabilities
+                    .contains_key("rescue-bad-boolean-error")
+                    && let Some(ty) = bad_boolean_term(&expr.kind)
                     && can_retain_exception_term(&self.shapes, self.target, ty)
                 {
                     terms.insert(ty);
@@ -1690,6 +1701,7 @@ pub enum RescueMessage {
     Argument,
     RegexCompile,
     MatchException(Type),
+    BadBoolean(Type),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1936,6 +1948,7 @@ pub enum ExprKind {
     BadBoolean {
         operation: BooleanOp,
         value: Box<TypedExpr>,
+        origin: Option<FunctionId>,
     },
     Cond(Vec<(TypedExpr, TypedExpr)>),
     ForCollect {
@@ -2553,6 +2566,7 @@ fn lower_functions<'a>(
                         .values()
                         .chain(failures.thrown.values())
                         .chain(failures.matched.values())
+                        .chain(failures.bad_boolean.values())
                         .map(|layout| layout.reason),
                 );
                 if let Some(arithmetic) = &failures.arithmetic {
@@ -2688,6 +2702,7 @@ impl Analyzer<'_> {
         let mut raised = BTreeSet::new();
         let mut thrown = BTreeSet::new();
         let mut matched = BTreeSet::new();
+        let mut bad_boolean = BTreeSet::new();
         let mut has_arithmetic = false;
         while let Some(body) = pending.pop() {
             body.walk(&mut |expr| match &expr.kind {
@@ -2702,6 +2717,13 @@ impl Analyzer<'_> {
                 {
                     thrown.extend(self.shapes.alternatives(&value.ty).iter().copied());
                 }
+                ExprKind::BadBoolean {
+                    value,
+                    origin: Some(_),
+                    ..
+                } if self.shapes.is_sendable(value.ty) => {
+                    bad_boolean.insert(value.ty);
+                }
                 kind => {
                     has_arithmetic |= actor_division_name(kind).is_some();
                     if let ExprKind::Case { failure, .. } = kind
@@ -2714,7 +2736,12 @@ impl Analyzer<'_> {
                 }
             });
         }
-        if raised.is_empty() && thrown.is_empty() && matched.is_empty() && !has_arithmetic {
+        if raised.is_empty()
+            && thrown.is_empty()
+            && matched.is_empty()
+            && bad_boolean.is_empty()
+            && !has_arithmetic
+        {
             return None;
         }
 
@@ -2763,6 +2790,14 @@ impl Analyzer<'_> {
                 ((exception, ty), FailureLayout { payload, reason })
             })
             .collect();
+        let bad_boolean = bad_boolean
+            .into_iter()
+            .map(|ty| {
+                let payload = self.shapes.tuple(vec![Type::Atom, Type::Atom, ty]);
+                let reason = self.shapes.tuple(vec![payload, stack]);
+                (ty, FailureLayout { payload, reason })
+            })
+            .collect();
         Some(ActorFailures {
             stack,
             frame_argument,
@@ -2772,6 +2807,7 @@ impl Analyzer<'_> {
             raised,
             thrown,
             matched,
+            bad_boolean,
             arithmetic,
         })
     }
@@ -3893,6 +3929,28 @@ impl Analyzer<'_> {
                             "rescue-regex-compile-error",
                             class,
                         ),
+                        Some([class]) if class == "BadBooleanError" => {
+                            let Some(term) = self.caught_type(&body, bad_boolean_term)? else {
+                                continue;
+                            };
+                            if !can_retain_exception_term(&self.shapes, self.target, term) {
+                                return Err(self.reject(
+                                    "EXN-TYPE",
+                                    "the BadBooleanError term cannot cross this rescue boundary",
+                                    &rescue.body.span,
+                                ));
+                            }
+                            let ty = self.exception_fields_shape(
+                                class,
+                                [("term", term), ("operator", Type::Atom)],
+                            );
+                            (
+                                ty,
+                                RescueMessage::BadBoolean(term),
+                                "rescue-bad-boolean-error",
+                                class,
+                            )
+                        }
                         Some([class])
                             if let Some(exception) = MatchException::from_class(class) =>
                         {
@@ -4402,21 +4460,33 @@ impl Analyzer<'_> {
     }
 
     fn exception_field_shape(&mut self, class: &str, field: &str, ty: Type) -> Type {
+        self.exception_fields_shape(class, [(field, ty)])
+    }
+
+    fn exception_fields_shape<const N: usize>(
+        &mut self,
+        class: &str,
+        fields: [(&str, Type); N],
+    ) -> Type {
         let module = format!("Elixir.{class}");
-        let marker = "__exception__".to_owned();
         self.shapes.register_struct_inspection(
             &module,
             StructInspection {
                 name: class.to_owned(),
-                labels: BTreeMap::from([(field.to_owned(), format!("{field}:"))]),
+                labels: fields
+                    .iter()
+                    .map(|(field, _)| ((*field).to_owned(), format!("{field}:")))
+                    .collect(),
             },
         );
-        let field = field.to_owned();
-        self.shapes.struct_type(
-            module,
-            vec![(marker.clone(), Type::Atom), (field.clone(), ty)],
-            &[marker, field],
-        )
+        let mut fields: Vec<_> = [("__exception__", Type::Atom)]
+            .into_iter()
+            .chain(fields)
+            .map(|(field, ty)| (field.to_owned(), ty))
+            .collect();
+        let order: Vec<_> = fields.iter().map(|(field, _)| field.clone()).collect();
+        fields.sort_by(|(left, _), (right, _)| left.cmp(right));
+        self.shapes.struct_type(module, fields, &order)
     }
 
     fn argument_exception(&mut self, options: TypedExpr) -> Result<(Type, ExprKind), Diagnostic> {
@@ -5306,6 +5376,7 @@ impl Analyzer<'_> {
                     ExprKind::BadBoolean {
                         operation,
                         value: Box::new(value),
+                        origin: self.source_origin(),
                     },
                 )
             }
@@ -7378,6 +7449,13 @@ pub fn actor_division_name(kind: &ExprKind) -> Option<&'static str> {
                 _ => None,
             }
         }
+        _ => None,
+    }
+}
+
+fn bad_boolean_term(kind: &ExprKind) -> Option<Type> {
+    match kind {
+        ExprKind::BadBoolean { value, .. } => Some(value.ty),
         _ => None,
     }
 }

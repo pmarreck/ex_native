@@ -421,6 +421,8 @@ An unwinding Rust panic in an actor stops that actor with reason `:exnative_pani
 
 The host check builds the public actor lifecycle example with `exn build` and verifies the executable has no Nix store references. It mounts only that executable in an empty filesystem root and matches the request, reply, and shutdown output from pinned Elixir. [Host deployment check](../tests/m1/host.py)
 
+A strict boolean failure retains its original typed term and operator. Rescue binds `%BadBooleanError{term: term, operator: operator}` with Elixir's field order for default inspection. Actors report `{{:badbool, operator, term}, stack}` to monitors when the error term is sendable. The differential fixture compares both operators, successful boolean operands, the original tuple with a UTF-8 value, and the named failure frame. [Strict boolean fixture](../tests/m9/bad-boolean.ex)
+
 ## Supervisor trees
 
 `Supervisor.start_link/2` supports literal child specification maps with atom IDs and reached public start functions. Start arguments are evaluated once in the caller and reused to create each fresh child. The adapter accepts `:one_for_one`, `:one_for_all`, and `:rest_for_one`, with literal `:max_restarts` and `:max_seconds` options. A child can use `:permanent`, `:transient`, or `:temporary` restart policy and a shutdown timeout, `:infinity`, or `:brutal_kill`. Duplicate IDs are diagnosed before startup. A start function that returns `{:error, reason}` triggers reverse-order rollback during startup. [Supervision fixture](../tests/m10/strategies.ex)

@@ -177,6 +177,36 @@ def check_with_failures(source, application, work, env):
             assert lines[5] == name and lines[4] == lines[8], lines
 
 
+def check_bad_boolean(source, paths, work, env):
+    actor_oracle = ["elixir", "-r", source, "-e", "Logger.configure(level: :none); NativeBadBoolean.main()", "--"]
+    rescue_oracle = ["elixir", "-r", source, "-e", "NativeBadBoolean.rescue_bindings()", "--"]
+    actor = [paths["bad-boolean"]["executable"]]
+    rescue = [paths["rescue-bad-boolean"]["executable"]]
+    for operator, boolean in (("and", "false"), ("or", "true")):
+        for value in ("on", "off", "café"):
+            args = (operator, value)
+            invalid = value == "café"
+            caught = f'{operator}\ntrue\n%BadBooleanError{{term: {{:payload, "café"}}, operator: :{operator}}}\n'
+            result = caught if invalid else boolean + "\n"
+            expected_rescue = result.encode()
+            for command in (rescue_oracle, rescue):
+                output = run(command, args, work, env)
+                assert output.returncode == 0 and output.stdout == expected_rescue and output.stderr == b"", output
+            beam = run(actor_oracle, args, work, env)
+            native = run(actor, args, work, env)
+            assert beam.returncode == native.returncode == 0 and beam.stderr == b"", (beam, native)
+            assert beam.stdout == native.stdout, (beam, native)
+            if invalid:
+                expected_error = f'** (BadBooleanError) expected a boolean on left-side of "{operator}", got:\n\n    {{:payload, "café"}}\n\n'.encode()
+                assert native.stderr == expected_error, native
+                op, func, arity, filename, line = beam.stdout.decode().splitlines()
+                assert (op, func, arity) == (operator, "perform", "2")
+                assert Path(filename) == source
+                assert f'perform("{operator}", value)' in source.read_text().splitlines()[int(line) - 1]
+            else:
+                assert native.stdout == b"normal\n" and native.stderr == b"", native
+
+
 def check_failures(source, application, work, env):
     oracle = ["elixir", "-r", source, "-e", "Logger.configure(level: :none); NativeActorFailures.main()"]
     beam = run(oracle, (), work, env)
@@ -226,6 +256,7 @@ if __name__ == "__main__":
         check_failures(source / "failures.ex", paths["failures"], work, env)
         check_match_failures(source / "failures.ex", paths["match-failures"], work, env)
         check_with_failures(source / "failures.ex", paths["with-failures"], work, env)
+        check_bad_boolean(source / "bad-boolean.ex", paths, work, env)
         check_arithmetic_failures(source / "failures.ex", paths["arithmetic-failures"], work, env)
         check_anonymous_frames(source / "failures.ex", paths["anonymous-frames"], work, env)
         check_races(source / "races.ex", paths["races"], work, env)

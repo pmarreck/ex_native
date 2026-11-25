@@ -3229,16 +3229,28 @@ fn expression<'a>(
                 rust.push_str("; return Err(RuntimeError::InvalidBoolean); }");
             }
         }
-        ExprKind::BadBoolean { operation, value } => {
+        ExprKind::BadBoolean {
+            operation,
+            value,
+            origin,
+        } => {
             rust.push_str("{ let _bad_value = ");
             expression(value, indices, rust, line, mappings, representation);
-            let inspected = case::value_text("&_bad_value", value.ty, representation);
-            write!(
-                rust,
-                "; return Err(RuntimeError::BadBoolean({:?}, {inspected})); }}",
-                operation.name()
-            )
-            .unwrap();
+            let operation = operation.name();
+            let error = match representation
+                .match_exception_terms
+                .binary_search(&value.ty)
+            {
+                Ok(member) => format!(
+                    "RuntimeError::TypedBadBoolean({operation:?}, Box::new(MatchExceptionTerm::V{member}(_bad_value)))"
+                ),
+                Err(_) => {
+                    let inspected = case::value_text("&_bad_value", value.ty, representation);
+                    format!("RuntimeError::BadBoolean({operation:?}, {inspected})")
+                }
+            };
+            let error = sourced_error(error, origin.as_ref(), &expr.span, representation);
+            write!(rust, "; return Err({error}); }}").unwrap();
         }
         ExprKind::Cond(clauses) => {
             rust.push_str("'exn_cond: { ");
@@ -4213,11 +4225,17 @@ fn expression<'a>(
                             rust.push_str("{ ");
                             "Binary::from_buffer(_try_error.regex_compile_message())"
                         }
-                        RescueMessage::MatchException(term) => {
-                            rust.push_str("{ let RuntimeError::TypedMatchException { term: _term, .. } = _try_error.source_error() else { return Err(_try_error); }; ");
+                        RescueMessage::MatchException(term) | RescueMessage::BadBoolean(term) => {
+                            let (pattern, fields) = match binding.message {
+                                RescueMessage::BadBoolean(_) => {
+                                    ("TypedBadBoolean(_operator, _term)", "*_operator, _term")
+                                }
+                                _ => ("TypedMatchException { term: _term, .. }", "_term"),
+                            };
+                            write!(rust, "{{ let RuntimeError::{pattern} = _try_error.source_error() else {{ return Err(_try_error); }}; ").unwrap();
                             let value = match_exception_value(term, representation);
                             write!(rust, "let _term = {value}; ").unwrap();
-                            "_term"
+                            fields
                         }
                     };
                     write!(
@@ -5619,6 +5637,21 @@ fn emit_actor_failures(
             let payload = type_name(layout.payload, representation);
             let reason = coerce("reason", layout.reason, target, shapes);
             writeln!(rust, "            ({class:?}, MatchExceptionTerm::V{member}(term)) => {{ let payload: {payload} = crate::ExnShared::new(({tag:?}, (*term).clone())); let reason = crate::ExnShared::new((payload, actor_source_stack(failure, false))); {reason} }},").unwrap();
+        }
+        writeln!(rust, "            _ => {fallback},\n        }},").unwrap();
+    }
+    if !failures.bad_boolean.is_empty() {
+        rust.push_str(
+            "        RuntimeError::TypedBadBoolean(operation, term) => match term.as_ref() {\n",
+        );
+        for (&ty, layout) in &failures.bad_boolean {
+            let member = representation
+                .match_exception_terms
+                .binary_search(&ty)
+                .expect("actor boolean error payload retained");
+            let payload = type_name(layout.payload, representation);
+            let reason = coerce("reason", layout.reason, target, shapes);
+            writeln!(rust, "            MatchExceptionTerm::V{member}(term) => {{ let payload: {payload} = crate::ExnShared::new((\"badbool\", *operation, (*term).clone())); let reason = crate::ExnShared::new((payload, actor_source_stack(failure, false))); {reason} }},").unwrap();
         }
         writeln!(rust, "            _ => {fallback},\n        }},").unwrap();
     }
