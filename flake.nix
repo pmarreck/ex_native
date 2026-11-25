@@ -160,14 +160,15 @@
       # the public build command invokes. Nix builds this graph without nesting.
       applicationFor = fixtureRoot: fixture: entry: cargoVendor:
         applicationWith fixtureRoot fixture entry { inherit cargoVendor; };
-      applicationWith = fixtureRoot: fixture: entry: dependencies:
+      applicationWith = applicationTargetWith "native";
+      applicationTargetWith = mode: fixtureRoot: fixture: entry: dependencies:
         builder (dependencies // {
           src = pkgs.runCommand "exnative-generated-${fixture}" {
             nativeBuildInputs = [ compiler ];
             ERL_FLAGS = "+S 2:2";
             LANG = "C.UTF-8";
           } ''
-            exnative emit-rust ${fixtureRoot}/${fixture}.ex --entry '${entry}' --target native --out-dir "$out"
+            exnative emit-rust ${fixtureRoot}/${fixture}.ex --entry '${entry}' --target ${mode} --out-dir "$out"
           '';
         });
       application = fixture: entry: applicationFor fixtures fixture entry null;
@@ -477,6 +478,17 @@
         timeout 60s cargo test --frozen --target ${target}
         touch "$out"
       '';
+      m8Actors = pkgs.runCommand "exnative-m8-actor-wait-check" {
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
+      } ''
+        python3 -B ${./tests/m8/check.py} ${./tests/m8/wait.ex} ${applicationPaths "m8-actors" {
+          wait = applicationTargetWith "actor" ./tests/m8 "wait" "NativeActorWait.main/0" {
+            inherit actorVendor;
+            cargoVendor = bigintVendor;
+          };
+        }}
+        touch "$out"
+      '';
       snippetFixtures = ./tests/snippets;
       snippetApplications = {
         population = applicationFor snippetFixtures "workloads" "NativeSnippetWorkloads.population/0" bigintVendor;
@@ -546,6 +558,6 @@
         host-check = hostCheck;
         release-check = releaseCheck;
       };
-      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox snippets; };
+      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors snippets; };
     };
 }

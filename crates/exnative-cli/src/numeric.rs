@@ -133,6 +133,10 @@ impl Proof<'_> {
         self.visits -= 1;
         match &expr.kind {
             ExprKind::Integer(value) => Ok(Some(*value)),
+            ExprKind::ActorWait { timeout, after } => {
+                self.expression(timeout, bindings)?;
+                self.expression(after, bindings)
+            }
             ExprKind::FunctionArity(function, arities) => {
                 self.expression(function, bindings)?;
                 Ok(arities

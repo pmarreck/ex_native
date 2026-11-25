@@ -159,6 +159,27 @@ defmodule ExNative.Frontend.Exchange do
     }
   end
 
+  defp node({:receive, _, [options]}, id, file, origin) do
+    clauses =
+      case Keyword.fetch!(options, :do) do
+        {:__block__, _, []} -> []
+        clauses -> Enum.with_index(clauses, &case_clause(&1, "#{id}.clause.#{&2}", file, origin))
+      end
+
+    timeout =
+      case Keyword.fetch(options, :after) do
+        {:ok, [{:->, meta, [[duration], body]}]} ->
+          origin = span(file, meta, origin)
+          [expression(duration, id <> ".timeout", file, origin),
+           expression(body, id <> ".after", file, origin)]
+
+        :error ->
+          nil
+      end
+
+    %{kind: "receive", clauses: clauses, timeout: timeout}
+  end
+
   defp node({:cond, _, [[do: clauses]]}, id, file, origin) do
     entries = Enum.with_index(clauses, fn {:->, meta, [[condition], body]}, index ->
       origin = span(file, meta, origin)

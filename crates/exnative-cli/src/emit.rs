@@ -19,7 +19,7 @@ use crate::wire::{BitOrder, RegexOption};
 use equality::{Equality, map_lookup, needs_structural};
 use serde::Serialize;
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::io;
@@ -62,6 +62,9 @@ struct Representation<'a> {
     integer_runtime: bool,
     shapes: &'a Shapes,
     transfer_type: Type,
+    suspending: &'a BTreeSet<FunctionId>,
+    boxed_futures: &'a BTreeSet<FunctionId>,
+    asynchronous_push: bool,
 }
 
 #[derive(Serialize)]
@@ -219,6 +222,9 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
                 .contains_key("integer-arithmetic"),
         shapes: &program.shapes,
         transfer_type: program.transfer_type,
+        suspending: &program.suspending,
+        boxed_futures: &program.boxed_futures,
+        asynchronous_push: false,
     };
     let equality = Equality::collect(program, representation);
     let float_runtime = ["float-arithmetic", "bit-float-construction"]
@@ -257,6 +263,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         output_types.insert(Type::Binary);
     }
     let runtime_errors = regex
+        || !program.suspending.is_empty()
         || binary_inspection
         || binary_part
         || binary_copy
@@ -626,13 +633,22 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             .collect::<Vec<_>>()
             .join(", ");
         let index = indices[id];
+        let asynchronous = if program.suspending.contains(id) {
+            "async "
+        } else {
+            ""
+        };
         let body_type = type_name(function.body.ty, representation);
         let result = if runtime_errors {
             format!("Result<{body_type}, RuntimeError>")
         } else {
             format!("std::io::Result<{body_type}>")
         };
-        writeln!(rust, "fn exn_{index}({params}) -> {result} {{").unwrap();
+        writeln!(
+            rust,
+            "{asynchronous}fn exn_{index}({params}) -> {result} {{"
+        )
+        .unwrap();
         match function.tail {
             FunctionTail::Dispatch(dispatch) => {
                 let args = function
@@ -641,9 +657,14 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                     .map(|(version, _)| format!("v{version}"))
                     .collect::<Vec<_>>()
                     .join(", ");
+                let await_result = if asynchronous.is_empty() {
+                    ""
+                } else {
+                    ".await"
+                };
                 writeln!(
                     rust,
-                    "    exn_dispatch_{dispatch}(ExnDispatch{dispatch}::F{index}({args}))\n}}\n"
+                    "    exn_dispatch_{dispatch}(ExnDispatch{dispatch}::F{index}({args})){await_result}\n}}\n"
                 )
                 .unwrap();
             }
@@ -676,7 +697,12 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         rust.push_str("\nmod actor_runtime {\n");
         rust.push_str(include_str!("runtime/actor.rs"));
         rust.push_str("\n}\n");
-        let run = format!("actor_runtime::run_root(async {{ exn_{entry}() }})");
+        let await_result = if program.suspending.contains(&program.entry) {
+            ".await"
+        } else {
+            ""
+        };
+        let run = format!("actor_runtime::run_root(async {{ exn_{entry}(){await_result} }})");
         if runtime_errors {
             format!("{run}.map_err(RuntimeError::from).and_then(std::convert::identity)")
         } else {
@@ -1364,6 +1390,14 @@ fn expression<'a>(
         source: &expr.span,
     });
     match &expr.kind {
+        ExprKind::ActorWait { timeout, after } => {
+            rust.push_str("{ let _timeout = ");
+            expression(timeout, indices, rust, line, mappings, representation);
+            let delay = actor_delay("_timeout", timeout.ty, representation);
+            write!(rust, "; actor_runtime::wait(({delay})?).await; ").unwrap();
+            expression(after, indices, rust, line, mappings, representation);
+            rust.push_str(" }");
+        }
         ExprKind::FunctionRef => rust.push_str("()"),
         ExprKind::FunctionArity(function, arities) => {
             rust.push_str("{ let _function = ");
@@ -1942,10 +1976,19 @@ fn expression<'a>(
         ExprKind::ForYield { value, unique } => {
             rust.push_str("{ let _yield = ");
             expression(value, indices, rust, line, mappings, representation);
-            if *unique {
-                rust.push_str("; if _for_seen.insert(_yield.clone()) { _for_push(_yield)?; } ");
+            let await_push = if representation.asynchronous_push {
+                ".await"
             } else {
-                rust.push_str("; _for_push(_yield)?; ");
+                ""
+            };
+            if *unique {
+                write!(
+                    rust,
+                    "; if _for_seen.insert(_yield.clone()) {{ _for_push(_yield){await_push}?; }} "
+                )
+                .unwrap();
+            } else {
+                write!(rust, "; _for_push(_yield){await_push}?; ").unwrap();
             }
             rust.push_str("\"nil\" }");
         }
@@ -2741,12 +2784,23 @@ fn expression<'a>(
             rust.push_str(" }");
         }
         ExprKind::Call(id, args) => {
+            let boxed = representation.boxed_futures.contains(id);
+            if boxed {
+                rust.push_str("Box::pin(");
+            }
             write!(rust, "exn_{}(", indices[id]).unwrap();
             for arg in args {
                 expression(arg, indices, rust, line, mappings, representation);
                 rust.push_str(", ");
             }
-            rust.push_str(")?");
+            if boxed {
+                rust.push(')');
+            }
+            rust.push_str(if representation.suspending.contains(id) {
+                ").await?"
+            } else {
+                ")?"
+            });
         }
         ExprKind::TailCall {
             target,
@@ -3079,14 +3133,47 @@ fn emit_protected<'a>(
     mappings: &mut Vec<Mapping<'a>>,
     representation: Representation<'_>,
 ) {
-    write!(
-        rust,
-        "(|| -> Result<{}, RuntimeError> {{ Ok(",
-        type_name(body.ty, representation)
-    )
-    .unwrap();
+    let result = type_name(body.ty, representation);
+    if body.suspends(representation.suspending) {
+        write!(rust, "(async {{ Ok::<{result}, RuntimeError>(").unwrap();
+        expression(body, indices, rust, line, mappings, representation);
+        rust.push_str(") }).await");
+        return;
+    }
+    write!(rust, "(|| -> Result<{result}, RuntimeError> {{ Ok(").unwrap();
     expression(body, indices, rust, line, mappings, representation);
     rust.push_str(") })()");
+}
+
+fn actor_delay(value: &str, ty: Type, representation: Representation<'_>) -> String {
+    let invalid = "Err(RuntimeError::InvalidTimeout)";
+    let checked = |value| {
+        format!(
+            "u32::try_from({value}).map(|ms| Some(u64::from(ms))).map_err(|_| RuntimeError::InvalidTimeout)"
+        )
+    };
+    match ty {
+        Type::Integer if representation.bigint => format!(
+            "match {value} {{ Integer::Small(ms) => {}, Integer::Big(_) => {invalid} }}",
+            checked("ms")
+        ),
+        Type::Integer => checked(value),
+        Type::Atom => format!("if {value} == \"infinity\" {{ Ok(None) }} else {{ {invalid} }}"),
+        Type::Shape(id) => {
+            if let Some(Shape::Union(members)) = representation.shapes.get(ty) {
+                let mut code = format!("match {value} {{ ");
+                for (index, member) in members.iter().enumerate() {
+                    let delay = actor_delay("_member", *member, representation);
+                    write!(code, "Shape{id}::V{index}(_member) => {delay}, ").unwrap();
+                }
+                code.push('}');
+                code
+            } else {
+                invalid.into()
+            }
+        }
+        _ => invalid.into(),
+    }
 }
 
 fn transfer_variant(kind: TransferKind) -> &'static str {

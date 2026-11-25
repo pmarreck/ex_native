@@ -68,6 +68,7 @@ fn literal_sign(expression: &TypedExpr, scope: Option<&ValueScope<'_>>) -> Optio
             Ordering::Greater
         }),
         ExprKind::Block(items) => literal_sign(items.last()?, scope),
+        ExprKind::ActorWait { after, .. } => literal_sign(after, scope),
         ExprKind::IntegerUnary(operation, value) => {
             let sign = literal_sign(value, scope)?;
             match operation {
@@ -366,6 +367,9 @@ impl SpecType {
                 .all(|(_, body)| body.diverges() || self.accepts_value(body, shapes, scope)),
             (ExprKind::TryAfter { body, cleanup }, _) => {
                 cleanup.diverges() || self.accepts_value(body, shapes, scope)
+            }
+            (ExprKind::ActorWait { after, .. }, _) => {
+                after.diverges() || self.accepts_value(after, shapes, scope)
             }
             (
                 ExprKind::TryHandle {

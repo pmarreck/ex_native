@@ -59,6 +59,21 @@ defmodule ExNative.Frontend.Bindings do
     {prefix, %{expr | node: %{node | subject: subject, clauses: clauses}}, next}
   end
 
+  defp prepare(%{node: %{kind: "receive", clauses: entries, timeout: timeout} = node} = expr, next) do
+    {entries, next} = clauses(entries, next)
+    {timeout, next} =
+      case timeout do
+        nil ->
+          {nil, next}
+
+        [duration, body] ->
+          {duration, next} = expression(duration, next)
+          {body, next} = expression(body, next)
+          {[duration, body], next}
+      end
+    {[], %{expr | node: %{node | clauses: entries, timeout: timeout}}, next}
+  end
+
   defp prepare(%{node: %{kind: "cond", entries: entries} = node} = expr, next) do
     {entries, next} =
       Enum.map_reduce(entries, next, fn [condition, body], next ->

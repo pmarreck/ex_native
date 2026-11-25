@@ -4,7 +4,7 @@ mod actor;
 
 #[cfg(test)]
 mod tests {
-    use super::actor::{ActorId, Deadline, Inbox, run_root};
+    use super::actor::{ActorId, Deadline, Inbox, run_root, wait};
     use std::future::{Future, poll_fn};
     use std::pin::pin;
     use std::sync::Arc;
@@ -33,6 +33,35 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(1)).await;
         })
         .unwrap();
+    }
+
+    #[test]
+    fn actor_wait_uses_monotonic_time_and_keeps_an_infinite_wait_pending() {
+        run(async {
+            let mut immediate = pin!(wait(Some(0)));
+            let mut finite = pin!(wait(Some(5)));
+            let mut infinite = pin!(wait(None));
+            poll_fn(|cx| {
+                assert!(immediate.as_mut().poll(cx).is_ready());
+                assert!(finite.as_mut().poll(cx).is_pending());
+                assert!(infinite.as_mut().poll(cx).is_pending());
+                Poll::Ready(())
+            })
+            .await;
+            advance(Duration::from_millis(2)).await;
+            poll_fn(|cx| {
+                assert!(finite.as_mut().poll(cx).is_pending());
+                Poll::Ready(())
+            })
+            .await;
+            advance(Duration::from_millis(8)).await;
+            finite.await;
+            poll_fn(|cx| {
+                assert!(infinite.as_mut().poll(cx).is_pending());
+                Poll::Ready(())
+            })
+            .await;
+        });
     }
 
     #[test]

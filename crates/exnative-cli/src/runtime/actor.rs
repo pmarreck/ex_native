@@ -12,6 +12,14 @@ pub fn run_root<T>(entry: impl Future<Output = T>) -> std::io::Result<T> {
     Ok(runtime.block_on(entry))
 }
 
+pub async fn wait(milliseconds: Option<u64>) {
+    match milliseconds {
+        Some(0) => {}
+        Some(value) => tokio::time::sleep(std::time::Duration::from_millis(value)).await,
+        None => std::future::pending().await,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ActorId {
     pub runtime: u64,

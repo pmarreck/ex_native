@@ -28,6 +28,18 @@ pub(super) fn consume<'a>(
     let shapes = representation.shapes;
     let state_type = type_name(*state, representation);
     let next_type = type_name(next.ty, representation);
+    let next_suspends = next.suspends(representation.suspending);
+    let cleanup_suspends = cleanup.suspends(representation.suspending);
+    let (async_next, await_next) = if next_suspends {
+        ("async ", ".await")
+    } else {
+        ("", "")
+    };
+    let (async_cleanup, await_cleanup) = if cleanup_suspends {
+        ("async ", ".await")
+    } else {
+        ("", "")
+    };
     rust.push_str("{ let _for_source = ");
     expression(stream, indices, rust, line, mappings, representation);
     rust.push_str("; let _number = ");
@@ -40,11 +52,11 @@ pub(super) fn consume<'a>(
     rust.push_str("let _start = ");
     expression(start, indices, rust, line, mappings, representation);
     let initial = coerce("_start", start.ty, *state, shapes);
-    write!(rust, "; let mut _state: {state_type} = {initial}; let _advance = |_for_item: {state_type}| -> Result<{next_type}, RuntimeError> {{ Ok(").unwrap();
+    write!(rust, "; let mut _state: {state_type} = {initial}; let _advance = {async_next}|_for_item: {state_type}| -> Result<{next_type}, RuntimeError> {{ Ok(").unwrap();
     expression(next, indices, rust, line, mappings, representation);
     write!(
         rust,
-        ") }}; let _cleanup = |_for_item: {state_type}| -> Result<(), RuntimeError> {{ let _ = "
+        ") }}; let _cleanup = {async_cleanup}|_for_item: {state_type}| -> Result<(), RuntimeError> {{ let _ = "
     )
     .unwrap();
     expression(cleanup, indices, rust, line, mappings, representation);
@@ -64,13 +76,20 @@ pub(super) fn consume<'a>(
         rust.push_str(" } }; ");
     }
 
-    rust.push_str("'resource: loop { let _batch = match _advance(_state.clone()) { Ok(batch) => batch, Err(error) => { _cleanup(_state)?; return Err(error); } }; ");
+    write!(rust, "'resource: loop {{ let _batch = match _advance(_state.clone()){await_next} {{ Ok(batch) => batch, Err(error) => {{ _cleanup(_state){await_cleanup}?; return Err(error); }} }}; ").unwrap();
     if next.diverges() {
         rust.push_str("unreachable!(\"diverging resource callback returned\"); ");
     } else {
-        emit_batch(rust, next.ty, *state, *element, representation);
+        emit_batch(
+            rust,
+            next.ty,
+            *state,
+            *element,
+            await_cleanup,
+            representation,
+        );
     }
-    rust.push_str("} _cleanup(_state)?; ");
+    write!(rust, "}} _cleanup(_state){await_cleanup}?; ").unwrap();
     match operation {
         StreamOperation::Take => {
             rust.push_str(if element.is_some() {
@@ -96,6 +115,7 @@ fn emit_batch(
     ty: Type,
     state: Type,
     element: Option<Type>,
+    await_cleanup: &str,
     representation: Representation<'_>,
 ) {
     let shapes = representation.shapes;
@@ -105,7 +125,7 @@ fn emit_batch(
             rust.push_str("match _batch { ");
             for (index, member) in members.iter().enumerate() {
                 write!(rust, "Shape{id}::V{index}(_batch) => {{ ").unwrap();
-                emit_batch(rust, *member, state, element, representation);
+                emit_batch(rust, *member, state, element, await_cleanup, representation);
                 rust.push_str("}, ");
             }
             rust.push_str("} ");
@@ -116,7 +136,7 @@ fn emit_batch(
             };
             let next_state = coerce("_batch.1.clone()", *step_state, state, shapes);
             write!(rust, "_state = {next_state}; let _entries = &_batch.0; ").unwrap();
-            emit_entries(rust, *entries, element, representation);
+            emit_entries(rust, *entries, element, await_cleanup, representation);
         }
         _ => unreachable!("resource next callback returns a pair"),
     }
@@ -126,6 +146,7 @@ fn emit_entries(
     rust: &mut String,
     ty: Type,
     element: Option<Type>,
+    await_cleanup: &str,
     representation: Representation<'_>,
 ) {
     let shapes = representation.shapes;
@@ -133,12 +154,12 @@ fn emit_entries(
         rust.push_str("match _entries { ");
         for (index, member) in members.iter().enumerate() {
             write!(rust, "Shape{id}::V{index}(_entries) => {{ ").unwrap();
-            emit_entries(rust, *member, element, representation);
+            emit_entries(rust, *member, element, await_cleanup, representation);
             rust.push_str("}, ");
         }
         rust.push_str("} ");
     } else if ty == Type::Atom {
-        rust.push_str("if *_entries == \"halt\" { break 'resource; } _cleanup(_state)?; return Err(RuntimeError::EnumerableAtom(*_entries)); ");
+        write!(rust, "if *_entries == \"halt\" {{ break 'resource; }} _cleanup(_state){await_cleanup}?; return Err(RuntimeError::EnumerableAtom(*_entries)); ").unwrap();
     } else if let Some(Some(item)) = shapes.list_element(ty) {
         let item = coerce(
             "entry",

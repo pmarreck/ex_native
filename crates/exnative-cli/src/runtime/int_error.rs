@@ -35,6 +35,7 @@ enum RuntimeError {
     TryClause(String),
     CondClause,
     InvalidBoolean,
+    InvalidTimeout,
     BadBoolean(&'static str, String),
     IntegerInvariant,
 }
@@ -82,6 +83,7 @@ impl RuntimeError {
             Self::TryClause(_) => "TryClauseError",
             Self::CondClause => "CondClauseError",
             Self::BadBoolean(..) => "BadBooleanError",
+            Self::InvalidTimeout => "ErlangError",
             Self::Io(_) | Self::IntegerInvariant | Self::Thrown(_) | Self::Exited(_) => return None,
         })
     }
@@ -169,6 +171,7 @@ impl std::fmt::Display for RuntimeError {
             Self::TryClause(value) => write!(formatter, "** (TryClauseError) no try clause matching:\n\n    {value}\n"),
             Self::CondClause => formatter.write_str("** (CondClauseError) no cond clause evaluated to a truthy value"),
             Self::InvalidBoolean => formatter.write_str("** (ArgumentError) argument error"),
+            Self::InvalidTimeout => formatter.write_str("** (ErlangError) Erlang error: :timeout_value"),
             Self::BadBoolean(operation, value) => write!(formatter, "** (BadBooleanError) expected a boolean on left-side of {operation:?}, got:\n\n    {value}\n"),
             Self::IntegerInvariant => {
                 formatter.write_str("error[EXN-INTERNAL]: invalid integer constant or range proof")

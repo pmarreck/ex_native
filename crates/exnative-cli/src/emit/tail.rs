@@ -26,7 +26,12 @@ pub(super) fn dispatchers<'a>(
             rust.push_str("),\n");
         }
         let result = type_name(group.result, representation);
-        writeln!(rust, "}}\n\nfn exn_dispatch_{dispatch}(mut state: ExnDispatch{dispatch}) -> Result<{result}, {error}> {{\n    'exn_dispatch: loop {{\n        match state {{").unwrap();
+        let asynchronous = if program.suspending.contains(&group.members[0]) {
+            "async "
+        } else {
+            ""
+        };
+        writeln!(rust, "}}\n\n{asynchronous}fn exn_dispatch_{dispatch}(mut state: ExnDispatch{dispatch}) -> Result<{result}, {error}> {{\n    'exn_dispatch: loop {{\n        match state {{").unwrap();
         for member in &group.members {
             let function = &program.functions[member];
             let line = rust.lines().count() + 1;

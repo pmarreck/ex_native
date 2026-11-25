@@ -90,11 +90,21 @@ pub(super) fn custom_collect<'a>(
         representation.shapes,
     );
     write!(rust, "let mut _for_accumulator = {accumulator}; ").unwrap();
-    rust.push_str("let _for_progress = (|| -> Result<(), RuntimeError> { ");
+    let asynchronous_push = collector
+        .append
+        .as_ref()
+        .is_some_and(|(_, append)| append.suspends(representation.suspending));
+    let asynchronous_progress = asynchronous_push || body.suspends(representation.suspending);
+    rust.push_str(if asynchronous_progress {
+        "let _for_progress = (async { "
+    } else {
+        "let _for_progress = (|| -> Result<(), RuntimeError> { "
+    });
     if let Some((element, append)) = &collector.append {
+        let asynchronous = if asynchronous_push { "async " } else { "" };
         write!(
             rust,
-            "let mut _for_push = |_for_yielded_item: {}| -> Result<(), RuntimeError> {{ ",
+            "let mut _for_push = {asynchronous}|_for_yielded_item: {}| -> Result<(), RuntimeError> {{ ",
             type_name(*element, representation)
         )
         .unwrap();
@@ -116,8 +126,23 @@ pub(super) fn custom_collect<'a>(
         }
     }
     rust.push_str("let _ = ");
-    expression(body, indices, rust, line, mappings, representation);
-    rust.push_str("; Ok(()) })(); if let Err(_for_error) = _for_progress { let _ = ");
+    expression(
+        body,
+        indices,
+        rust,
+        line,
+        mappings,
+        Representation {
+            asynchronous_push,
+            ..representation
+        },
+    );
+    rust.push_str(if asynchronous_progress {
+        "; Ok::<(), RuntimeError>(()) }).await; "
+    } else {
+        "; Ok(()) })(); "
+    });
+    rust.push_str("if let Err(_for_error) = _for_progress { let _ = ");
     expression(
         &collector.halt,
         indices,
@@ -226,7 +251,17 @@ pub(super) fn collect<'a>(
         }
     }
     rust.push_str("let _ = ");
-    expression(body, indices, rust, line, mappings, representation);
+    expression(
+        body,
+        indices,
+        rust,
+        line,
+        mappings,
+        Representation {
+            asynchronous_push: false,
+            ..representation
+        },
+    );
     if matches!(collection, ForCollection::Bits) {
         write!(
             rust,

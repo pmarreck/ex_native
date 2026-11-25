@@ -735,6 +735,8 @@ pub struct Program {
     pub reachability: Reachability,
     pub shapes: Shapes,
     pub dispatchers: Vec<Dispatcher>,
+    pub suspending: BTreeSet<FunctionId>,
+    pub boxed_futures: BTreeSet<FunctionId>,
     pub transfer_type: Type,
 }
 
@@ -786,6 +788,14 @@ pub struct TypedExpr {
 }
 
 impl TypedExpr {
+    pub fn suspends(&self, functions: &BTreeSet<FunctionId>) -> bool {
+        match &self.kind {
+            ExprKind::ActorWait { .. } => true,
+            ExprKind::Call(id, _) if functions.contains(id) => true,
+            _ => self.children().any(|child| child.suspends(functions)),
+        }
+    }
+
     pub fn children(&self) -> impl Iterator<Item = &Self> {
         use std::slice::from_ref;
         let (left, right, default): (&[Self], &[Self], Option<&Self>) = match &self.kind {
@@ -903,6 +913,10 @@ impl TypedExpr {
             | ExprKind::TryAfter {
                 body: left,
                 cleanup: right,
+            }
+            | ExprKind::ActorWait {
+                timeout: left,
+                after: right,
             }
             | ExprKind::ForFilter {
                 condition: left,
@@ -1091,6 +1105,7 @@ impl TypedExpr {
             | ExprKind::Raise(..)
             | ExprKind::Transfer(..) => true,
             ExprKind::Block(items) => items.last().is_some_and(Self::diverges),
+            ExprKind::ActorWait { after, .. } => after.diverges(),
             ExprKind::Case { clauses, .. } => clauses.iter().all(|clause| clause.body.diverges()),
             ExprKind::Cond(clauses) => clauses.iter().all(|(_, body)| body.diverges()),
             ExprKind::TryAfter { body, cleanup } => body.diverges() || cleanup.diverges(),
@@ -1145,6 +1160,10 @@ pub enum RaiseKind {
 }
 
 pub enum ExprKind {
+    ActorWait {
+        timeout: Box<TypedExpr>,
+        after: Box<TypedExpr>,
+    },
     FunctionRef,
     FunctionArity(Box<TypedExpr>, Vec<i64>),
     ListPredicate {
@@ -1526,6 +1545,20 @@ pub fn analyze(
     } else {
         analyzer.shapes.union(reasons)
     };
+    let mut suspending = BTreeSet::new();
+    if target == Target::Actor {
+        loop {
+            let count = suspending.len();
+            for (id, function) in &analyzer.lowered {
+                if !suspending.contains(id) && function.body.suspends(&suspending) {
+                    suspending.insert(id.clone());
+                }
+            }
+            if suspending.len() == count {
+                break;
+            }
+        }
+    }
     let mut program = Program {
         target,
         entry,
@@ -1533,6 +1566,8 @@ pub fn analyze(
         reachability: analyzer.reachability,
         shapes: analyzer.shapes,
         dispatchers: Vec::new(),
+        suspending,
+        boxed_futures: BTreeSet::new(),
         transfer_type,
     };
     tail::lower(&mut program, &analyzer.recursive)?;
@@ -1944,6 +1979,13 @@ impl Analyzer<'_> {
             Node::Case { clauses, .. } => {
                 self.join_return_hints(clauses.iter().map(|clause| &clause.body), module, scope)
             }
+            Node::Receive { clauses, timeout } => {
+                let bodies = clauses
+                    .iter()
+                    .map(|clause| &clause.body)
+                    .chain(timeout.iter().map(|(_, body)| body.as_ref()));
+                self.join_return_hints(bodies, module, scope)
+            }
             Node::Cond { entries } => {
                 self.join_return_hints(entries.iter().map(|(_, body)| body), module, scope)
             }
@@ -2070,6 +2112,24 @@ impl Analyzer<'_> {
                 (ty, ExprKind::Block(items))
             }
             Node::Case { subject, clauses } => self.case(subject, clauses, caller, params)?,
+            Node::Receive { clauses, timeout } => {
+                if self.target == Target::Native || !clauses.is_empty() {
+                    return Err(self.actor_error("receive", &expr.span));
+                }
+                let Some((duration, after)) = timeout else {
+                    return Err(self.actor_error("receive without an after clause", &expr.span));
+                };
+                let duration = self.expression(duration, caller, params)?;
+                let after = self.expression(after, caller, params)?;
+                self.record_capability("actor-wait", "receive after");
+                (
+                    after.ty,
+                    ExprKind::ActorWait {
+                        timeout: Box::new(duration),
+                        after: Box::new(after),
+                    },
+                )
+            }
             Node::Cond { entries } => {
                 let mut clauses = Vec::with_capacity(entries.len());
                 for (condition, body) in entries {

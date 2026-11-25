@@ -65,6 +65,8 @@ fn lower_cycle(
         .iter()
         .any(|id| program.functions[id].body.ty != result);
     let span = function.body.span.clone();
+    let suspending = program.suspending.contains(root);
+    // Keep a suspending mutual cycle in one dispatcher future.
     let (capability, mechanism) = if members.len() == 1 {
         (
             "tail-loop",
@@ -76,13 +78,15 @@ fn lower_cycle(
                     .collect(),
             ),
         )
-    } else if members.iter().all(|id| {
-        program.functions[id]
-            .params
-            .iter()
-            .map(|(_, ty)| ty)
-            .eq(function.params.iter().map(|(_, ty)| ty))
-    }) {
+    } else if !suspending
+        && members.iter().all(|id| {
+            program.functions[id]
+                .params
+                .iter()
+                .map(|(_, ty)| ty)
+                .eq(function.params.iter().map(|(_, ty)| ty))
+        })
+    {
         ("tail-become", TailMechanism::Become)
     } else {
         (
@@ -110,6 +114,9 @@ fn lower_cycle(
     }
     if let Some(caller) = retained_call {
         record_cycle(program, caller, "non-tail-recursion");
+        if suspending {
+            program.boxed_futures.extend(members.iter().cloned());
+        }
     }
     if has_tail {
         if mismatched_result {
@@ -175,6 +182,7 @@ fn mark_tail(
             mark_tail(body, members, mechanism) || found
         }),
         ExprKind::ShortBoolean(_, _, right) => mark_tail(right, members, mechanism),
+        ExprKind::ActorWait { after, .. } => mark_tail(after, members, mechanism),
         _ => false,
     }
 }

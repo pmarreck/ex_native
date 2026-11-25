@@ -158,6 +158,10 @@ pub enum Node {
         subject: Box<Expr>,
         clauses: Vec<Clause>,
     },
+    Receive {
+        clauses: Vec<Clause>,
+        timeout: Option<(Box<Expr>, Box<Expr>)>,
+    },
     Cond {
         entries: Vec<(Expr, Expr)>,
     },
