@@ -2,7 +2,7 @@
 set -u
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")" || exit 1
-checks=(.#checks.x86_64-linux.m0 .#checks.x86_64-linux.m1 .#checks.x86_64-linux.m2Numeric .#checks.x86_64-linux.m2Values .#checks.x86_64-linux.m3Case .#checks.x86_64-linux.m4Tail .#checks.x86_64-linux.m5FixedSegments .#checks.x86_64-linux.m6Comprehensions .#checks.x86_64-linux.m7Pruning .#checks.x86_64-linux.m8Mailbox .#checks.x86_64-linux.m8Actors .#checks.x86_64-linux.snippets)
+checks=(.#checks.x86_64-linux.m0 .#checks.x86_64-linux.m1 .#checks.x86_64-linux.m2Numeric .#checks.x86_64-linux.m2Values .#checks.x86_64-linux.m3Case .#checks.x86_64-linux.m4Tail .#checks.x86_64-linux.m5FixedSegments .#checks.x86_64-linux.m6Comprehensions .#checks.x86_64-linux.m7Pruning .#checks.x86_64-linux.m8Mailbox .#checks.x86_64-linux.m8Actors .#checks.x86_64-linux.m8ActorTransfers .#checks.x86_64-linux.snippets)
 test_all() {
   nix build "${checks[@]}" --no-link -L && nix run .#host-check
 }

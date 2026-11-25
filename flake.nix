@@ -505,6 +505,31 @@
         }}
         touch "$out"
       '';
+      actorTransferSource = pkgs.runCommand "exnative-generated-actor-transfer-measurement" {
+        nativeBuildInputs = [ compiler ];
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        exnative emit-rust ${./tests/m8/mailbox-loop.ex} --entry NativeMailboxLoop.main/0 --actor --out-dir "$out"
+        substituteInPlace "$out/src/main.rs" --replace-fail 'fn main() ->' 'fn measured_main() ->'
+        cat ${./tests/m8/allocations.rs} >> "$out/src/main.rs"
+      '';
+      actorTransferCheck = release: let
+        profile = if release then "release" else "debug";
+        executable = builder {
+          src = actorTransferSource;
+          inherit release actorVendor;
+          cargoVendor = bigintVendor;
+        };
+      in pkgs.runCommand "exnative-m8-actor-transfers-${profile}" {
+        nativeBuildInputs = [ pkgs.python3 ];
+      } ''
+        python3 -B ${./tests/m8/transfers.py} ${executable} ${profile} > "$out" && cat "$out"
+      '';
+      m8ActorTransfers = pkgs.runCommand "exnative-m8-actor-transfers" { } ''
+        mkdir "$out"
+        cp ${actorTransferCheck false} "$out/debug"
+        cp ${actorTransferCheck true} "$out/release"
+      '';
       snippetFixtures = ./tests/snippets;
       snippetApplications = {
         population = applicationFor snippetFixtures "workloads" "NativeSnippetWorkloads.population/0" bigintVendor;
@@ -574,6 +599,6 @@
         host-check = hostCheck;
         release-check = releaseCheck;
       };
-      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors snippets; };
+      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers snippets; };
     };
 }
