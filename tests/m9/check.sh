@@ -245,6 +245,20 @@ for api in kernel map wrapped; do
         $'** (BadMapError) expected a map, got:\n\n    {:bad, "café"}\n\n' "$api" invalid café
 done
 
+length_origin=$(source_line list-length 'def check_length(') || die 'missing length origin'
+length_caller=$(source_line list-length 'length = check_length(') || die 'missing length caller'
+length_error=$'** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a list\n\n'
+for selection in direct wrapped; do
+    expression="${logger}NativeActorListLength.main()"
+    exact monitor-list-length list-length "$expression" $'normal\n' '' "$selection" proper café
+    caller='no caller'
+    if [[ $selection == wrapped ]]; then caller=$length_caller; fi
+    printf -v output_text '%s\n%s\n' "$length_origin" "$caller"
+    for mode in improper tuple; do
+        exact monitor-list-length list-length "$expression" "$output_text" "$length_error" "$selection" "$mode" café
+    done
+done
+
 message='no cond clause evaluated to a truthy value'
 for value in first second missing; do
     output_text=$value$'\n'

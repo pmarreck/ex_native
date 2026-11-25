@@ -1179,6 +1179,7 @@ pub struct ActorFailures {
     pub matched: BTreeMap<(MatchException, Type), FailureLayout>,
     pub bad_boolean: BTreeMap<Type, FailureLayout>,
     pub arithmetic: Option<ArithmeticFailureLayout>,
+    pub badarg: Option<Type>,
     pub builtin_arguments: BTreeSet<Type>,
     pub source_arguments: BTreeSet<Type>,
     pub cond_clause: Option<Type>,
@@ -1380,7 +1381,7 @@ impl TypedExpr {
             | ExprKind::FloatUnary(_, value)
             | ExprKind::TypePredicate(_, value)
             | ExprKind::MapSize(value)
-            | ExprKind::ListLength(value)
+            | ExprKind::ListLength { value, .. }
             | ExprKind::BitLengthCheck { value, .. }
             | ExprKind::BitLiteralCheck { value, .. }
             | ExprKind::BitSize { value, .. }
@@ -2258,7 +2259,10 @@ pub enum ExprKind {
         actor_arguments: Option<Type>,
     },
     MapSize(Box<TypedExpr>),
-    ListLength(Box<TypedExpr>),
+    ListLength {
+        value: Box<TypedExpr>,
+        actor_arguments: Option<Type>,
+    },
     Tuple(Vec<TypedExpr>),
     List {
         items: Vec<TypedExpr>,
@@ -2822,6 +2826,7 @@ fn lower_functions<'a>(
                     reasons.insert(arithmetic.reason);
                 }
                 reasons.extend(failures.cond_clause);
+                reasons.extend(failures.badarg);
                 if let Some(layout) = &failures.function_clause {
                     reasons.insert(layout.reason);
                 }
@@ -2969,6 +2974,7 @@ impl Analyzer<'_> {
         let mut builtin_arguments = BTreeSet::new();
         let mut source_arguments = BTreeSet::new();
         let mut has_arithmetic = false;
+        let mut has_badarg = false;
         let mut has_cond_clause = false;
         let mut function_arguments = BTreeSet::new();
         while let Some(body) = pending.pop() {
@@ -3006,6 +3012,13 @@ impl Analyzer<'_> {
                     builtin_arguments.insert(*arguments);
                     matched.insert((MatchException::BadMap, *term));
                 }
+                ExprKind::ListLength {
+                    actor_arguments: Some(arguments),
+                    ..
+                } => {
+                    builtin_arguments.insert(*arguments);
+                    has_badarg = true;
+                }
                 ExprKind::BadMap { value, arguments }
                     if self.shapes.is_sendable(value.ty) && self.shapes.is_sendable(arguments.ty) =>
                 {
@@ -3032,6 +3045,7 @@ impl Analyzer<'_> {
             && matched.is_empty()
             && bad_boolean.is_empty()
             && !has_arithmetic
+            && !has_badarg
             && !has_cond_clause
             && function_arguments.is_empty()
         {
@@ -3056,6 +3070,7 @@ impl Analyzer<'_> {
             .shapes
             .tuple(vec![Type::Atom, Type::Atom, frame_argument, location]);
         let stack = self.shapes.list(Some(frame));
+        let badarg = has_badarg.then(|| self.shapes.tuple(vec![Type::Atom, stack]));
         let cond_clause = has_cond_clause.then(|| self.shapes.tuple(vec![Type::Atom, stack]));
         let arithmetic = operands.map(|operands| ArithmeticFailureLayout {
             operands,
@@ -3113,6 +3128,7 @@ impl Analyzer<'_> {
             matched,
             bad_boolean,
             arithmetic,
+            badarg,
             builtin_arguments,
             source_arguments,
             cond_clause,
@@ -7539,10 +7555,20 @@ impl Analyzer<'_> {
             }
             Adapter::ListLength => {
                 let list = args.next().expect("resolved list arity");
-                if !self.shapes.is_flattenable_list(list.ty) {
+                let can_fail = !self.shapes.is_flattenable_list(list.ty);
+                if can_fail {
                     self.record_capability("invalid-list-length", adapter.name());
                 }
-                (Type::Integer, ExprKind::ListLength(Box::new(list)))
+                let actor_arguments =
+                    (can_fail && self.target == Target::Actor && self.shapes.is_sendable(list.ty))
+                        .then(|| self.shapes.list(Some(list.ty)));
+                (
+                    Type::Integer,
+                    ExprKind::ListLength {
+                        value: Box::new(list),
+                        actor_arguments,
+                    },
+                )
             }
             Adapter::ListEndpoint(end, empty) => {
                 let list = args.next().expect("resolved list endpoint arity");

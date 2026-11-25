@@ -492,6 +492,8 @@ An explicit `RuntimeError` or `ArgumentError` in a spawned function delivers the
 
 A named source function whose clauses all fail reports `{:function_clause, frames}` when its original arguments are sendable. The first frame holds the typed argument list and the function's source location. Later frames retain numeric arities. The monitor fixture checks a direct failure, propagation through a non-tail caller, and successful literal and guarded clauses. [Function-clause fixture](../tests/m9/function-clause.ex)
 
+An actor that calls `length/1` on an improper list or a non-list value can deliver `{:badarg, frames}` with the original sendable argument in the `:erlang.length/1` frame. The monitor check compares successful proper lists, both invalid inputs, BIF error metadata, and the direct and non-tail source frames with pinned Elixir. [List length fixture](../tests/m9/list-length.ex)
+
 Two closures defined on the same line can retain distinct BEAM frame names when the pinned bytecode matches their different nested local calls. The differential fixture checks both generated names and arities when the same exception message propagates through either non-tail caller. [Local call frame fixture](../tests/m9/local-call-frames.ex)
 
 | Event | Receiver traps exits | Receiver does not trap exits |

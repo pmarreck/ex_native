@@ -4297,13 +4297,30 @@ fn expression<'a>(
             let present = map_has_key("&_map", map.ty, key.ty, &raise, representation);
             write!(rust, "{present} }}").unwrap();
         }
-        ExprKind::MapSize(value) | ExprKind::ListLength(value) => {
-            if matches!(expr.kind, ExprKind::ListLength(_))
+        ExprKind::MapSize(value) | ExprKind::ListLength { value, .. } => {
+            if let ExprKind::ListLength {
+                actor_arguments, ..
+            } = &expr.kind
                 && !representation.shapes.is_flattenable_list(value.ty)
             {
                 rust.push_str("{ let _list = ");
                 expression(value, indices, rust, line, mappings, representation);
-                let outcome = list_length("_list", value.ty, representation);
+                let mut error = "RuntimeError::InvalidListLength".to_owned();
+                if let Some(arguments) = actor_arguments
+                    && let Some(failures) = representation.actor_failures
+                    && failures.builtin_arguments.contains(arguments)
+                    && let Some(origin) = representation.actor_frames.get(&actor_frames::site(expr))
+                {
+                    let member = representation
+                        .match_exception_terms
+                        .binary_search(arguments)
+                        .expect("actor BIF arguments retained");
+                    let frame = source_frame(origin, &expr.span);
+                    error = format!(
+                        r#"RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, origin_arguments: None, builtin: Some(BuiltinFrame {{ function: "length", arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([_list.clone()]))) }}), callers: Vec::new() }}))"#
+                    );
+                }
+                let outcome = list_length("&_list", value.ty, &error, representation);
                 write!(rust, "; {outcome} }}").unwrap();
                 return;
             }
@@ -5575,21 +5592,21 @@ fn improper_test(value: &str, ty: Type, shapes: &Shapes) -> String {
     }
 }
 
-fn list_length(value: &str, ty: Type, representation: Representation<'_>) -> String {
+fn list_length(value: &str, ty: Type, error: &str, representation: Representation<'_>) -> String {
     let shapes = representation.shapes;
     if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, shapes.get(ty)) {
         let mut result = format!("match {value} {{ ");
         for (index, &member) in members.iter().enumerate() {
-            let length = list_length("_member", member, representation);
+            let length = list_length("_member", member, error, representation);
             write!(result, "Shape{id}::V{index}(_member) => {length}, ").unwrap();
         }
         result.push('}');
         return result;
     }
     if !shapes.is_flattenable_list(ty) {
-        return "return Err(RuntimeError::InvalidListLength)".into();
+        return format!("return Err({error})");
     }
-    let length = format!("{value}.len() as i64");
+    let length = format!("({value}).len() as i64");
     if representation.bigint {
         format!("Integer::Small({length})")
     } else {
@@ -6541,6 +6558,10 @@ fn emit_actor_failures(
     if let Some(layout) = failures.cond_clause {
         let reason = coerce("reason", layout, target, shapes);
         writeln!(rust, r#"        RuntimeError::CondClause => {{ let reason = crate::ExnShared::new(("cond_clause", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
+    }
+    if let Some(layout) = failures.badarg {
+        let reason = coerce("reason", layout, target, shapes);
+        writeln!(rust, r#"        RuntimeError::InvalidListLength => {{ let reason = crate::ExnShared::new(("badarg", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = &failures.function_clause {
         let reason = coerce("reason", layout.reason, target, shapes);
