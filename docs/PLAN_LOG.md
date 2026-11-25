@@ -49,3 +49,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [M3] Lower `:erlang.apply/2` on typed argument lists and qualify functional FizzBuzz currying.
 - [x] [BEAM interoperability] Exchange typed arbitrary-precision integers over ETF while preserving opaque BEAM values.
 - [x] [M5] Qualify regex function replacements, replacement options, and match-limit diagnostics.
+- [x] [C interoperability] Import scalar C prototypes, link reached symbols and static archives, and qualify conversions against musl C fixtures.

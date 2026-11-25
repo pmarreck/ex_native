@@ -16,6 +16,7 @@ enum RuntimeError {
     BitSizeType,
     TupleElementType,
     ArgumentRange(&'static str),
+    ForeignArgument(usize, &'static str),
     BitConstruction(usize, &'static str, String),
     ZeroWidthGenerator,
     UnicodeConversion(String),
@@ -79,6 +80,7 @@ impl RuntimeError {
             | Self::BitSizeType
             | Self::TupleElementType
             | Self::ArgumentRange(_)
+            | Self::ForeignArgument(..)
             | Self::RegexOptions
             | Self::DuplicateRegexNames
             | Self::BitConstruction(..)
@@ -153,6 +155,7 @@ impl std::fmt::Display for RuntimeError {
             Self::ArgumentRange(argument) => write!(formatter,
                 "** (ArgumentError) errors were found at the given arguments:\n\n  * {argument} argument: out of range\n"
             ),
+            Self::ForeignArgument(index, ty) => write!(formatter, "** (ArgumentError) C argument {index} does not fit {ty}"),
             Self::BitConstruction(segment, kind, detail) => write!(formatter,
                 "** (ArgumentError) construction of binary failed: segment {segment} of type '{kind}': {detail}"
             ),

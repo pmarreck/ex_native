@@ -12,6 +12,14 @@ use std::collections::BTreeMap;
 const MAX_VISITS: usize = 32_768;
 
 pub fn bigint_reason(program: &Program) -> Option<Vec<String>> {
+    if let Some(path) = program.reachability.capabilities.get("c-ffi-unsigned") {
+        return Some(
+            path.iter()
+                .cloned()
+                .chain(["uint64_t result may exceed i64".into(), "bigint".into()])
+                .collect(),
+        );
+    }
     if let Some(path) = program
         .reachability
         .adapters
@@ -336,6 +344,7 @@ impl Proof<'_> {
             | ExprKind::Join { .. }
             | ExprKind::Regex { .. }
             | ExprKind::RegexCompile { .. }
+            | ExprKind::ForeignCall { .. }
             | ExprKind::RegexReplace { .. }
             | ExprKind::Cond(_)
             | ExprKind::ShortBoolean(_, _, _)

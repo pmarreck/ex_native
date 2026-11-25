@@ -13,6 +13,7 @@ use crate::analysis::{
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
+use crate::ffi::{Prototype, Scalar};
 use crate::shapes::{Shape, Shapes};
 use crate::type_predicate::TypePredicate;
 use crate::wire::{BitOrder, RegexOption};
@@ -86,6 +87,17 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .collect();
     let indices = &indices;
     let mut rust = String::new();
+    for prototype in program.foreign.values() {
+        let parameters = prototype
+            .parameters
+            .iter()
+            .enumerate()
+            .map(|(index, parameter)| format!("arg{index}: {}", parameter.rust()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(rust, "unsafe extern \"C\" {{\n    #[link_name = {:?}]\n    fn exn_c_{}({parameters}) -> {};\n}}\n",
+            prototype.symbol, prototype.symbol, prototype.result.rust()).unwrap();
+    }
     let actor_context = program
         .reachability
         .capabilities
@@ -288,6 +300,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     }
     let runtime_errors = regex
         || etf_worker
+        || !program.foreign.is_empty()
         || actor_context
         || !program.suspending.is_empty()
         || binary_inspection
@@ -1470,6 +1483,18 @@ fn expression<'a>(
         source: &expr.span,
     });
     match &expr.kind {
+        ExprKind::ForeignCall {
+            prototype,
+            arguments,
+        } => {
+            rust.push_str("{ ");
+            for (index, argument) in arguments.iter().enumerate() {
+                write!(rust, "let _arg{index} = ").unwrap();
+                expression(argument, indices, rust, line, mappings, representation);
+                rust.push_str("; ");
+            }
+            emit_foreign_call(rust, prototype, representation);
+        }
         ExprKind::EtfInput(payload) => rust.push_str(match payload {
             EtfPayload::Binary => "Binary::from_buffer(_etf_input)",
             EtfPayload::Int64 if representation.bigint => "Integer::Small(_etf_input)",
@@ -3306,6 +3331,53 @@ fn expression<'a>(
             write!(rust, "; let (_left, _right) = (&_first, &_last); let _step = if ({order}).is_le() {{ {up} }} else {{ warn_descending_range(); {down} }}; crate::ExnShared::new((_first, _last, _step)) }}").unwrap();
         }
     }
+}
+
+fn emit_foreign_call(rust: &mut String, prototype: &Prototype, representation: Representation<'_>) {
+    for (index, parameter) in prototype.parameters.iter().copied().enumerate() {
+        let argument = index + 1;
+        let name = parameter.name();
+        match parameter {
+            Scalar::I32 | Scalar::U32 | Scalar::I64 | Scalar::U64 => {
+                let ty = parameter.rust();
+                let checked = if representation.bigint {
+                    format!(
+                        "match _arg{index} {{ Integer::Small(value) => {ty}::try_from(value).ok(), Integer::Big(value) => {ty}::try_from(value.as_ref()).ok() }}"
+                    )
+                } else {
+                    format!("{ty}::try_from(_arg{index}).ok()")
+                };
+                write!(rust, "let _native{index} = ({checked}).ok_or(RuntimeError::ForeignArgument({argument}, {name:?}))?; ").unwrap();
+            }
+            Scalar::F64 => {
+                write!(rust, "let _native{index} = f64::from_bits(_arg{index}.0); ").unwrap()
+            }
+            Scalar::F32 => {
+                write!(rust, "let _native{index} = f64::from_bits(_arg{index}.0) as f32; if !_native{index}.is_finite() {{ return Err(RuntimeError::ForeignArgument({argument}, {name:?})); }} ").unwrap();
+            }
+            Scalar::Void => unreachable!("void can only be a return type"),
+        }
+    }
+    let arguments = (0..prototype.parameters.len())
+        .map(|index| format!("_native{index}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    write!(
+        rust,
+        "let _result = unsafe {{ exn_c_{}({arguments}) }}; ",
+        prototype.symbol
+    )
+    .unwrap();
+    let result = match prototype.result {
+        Scalar::U64 => "Integer::normalize(IBig::from(_result))",
+        Scalar::I32 | Scalar::U32 | Scalar::I64 if representation.bigint => {
+            "Integer::Small(i64::from(_result))"
+        }
+        Scalar::I32 | Scalar::U32 | Scalar::I64 => "i64::from(_result)",
+        Scalar::F32 | Scalar::F64 => "Float(checked_float(f64::from(_result))?.to_bits())",
+        Scalar::Void => "\"nil\"",
+    };
+    write!(rust, "{result} }}").unwrap();
 }
 
 fn emit_explicit_range_step(

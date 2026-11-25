@@ -3,6 +3,7 @@ mod compare;
 mod contracts;
 mod diagnostic;
 mod emit;
+mod ffi;
 #[path = "runtime/int_checked.rs"]
 mod int_checked;
 #[path = "runtime/int_digits.rs"]
@@ -20,7 +21,7 @@ use diagnostic::Diagnostic;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
-use std::io;
+use std::io::{self, Read, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -42,6 +43,7 @@ Options:
   --diagnostics human|json   Diagnostic format (default human)
   --release, --debug        Application build profile (default debug)
   --small                  Release profile with a smaller Rust standard library
+  --link-static FILE       Link a static archive for reached C declarations
   --help, --about           Usage and build identity";
 
 type Failure = (u8, Diagnostic);
@@ -96,6 +98,7 @@ struct Options {
     entry: FunctionId,
     output: Option<PathBuf>,
     profile: ApplicationProfile,
+    archives: Vec<PathBuf>,
 }
 
 fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<ExitCode, Failure> {
@@ -162,12 +165,18 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
                         .ok_or_else(|| invocation("cannot derive executable name from source"))?,
                 ),
             };
-            build(&program, &path, options.profile, json)?;
+            build(&program, &path, options.profile, &options.archives, json)?;
         }
         Action::Run => {
             let scratch = tempfile::tempdir().map_err(internal)?;
             let executable = scratch.path().join("application");
-            build(&program, &executable, options.profile, json)?;
+            build(
+                &program,
+                &executable,
+                options.profile,
+                &options.archives,
+                json,
+            )?;
             let arguments = application.map_or(&[][..], |arguments| &arguments[1..]);
             let status = Command::new(&executable)
                 .args(arguments)
@@ -210,6 +219,7 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
     let mut output = None;
     let mut profile = None;
     let mut diagnostics = None;
+    let mut archives = Vec::new();
     let mut remaining = args.iter().map(String::as_str);
     while let Some(argument) = remaining.next() {
         let mut read_value = || {
@@ -235,6 +245,9 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
             }
             "--out-dir" if action == Action::Emit && output.is_none() => {
                 output = Some(read_value()?.into())
+            }
+            "--link-static" if matches!(action, Action::Build | Action::Run) => {
+                archives.push(PathBuf::from(read_value()?));
             }
             "--release" | "--debug" | "--small"
                 if matches!(action, Action::Build | Action::Run) && profile.is_none() =>
@@ -270,6 +283,7 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
         source,
         output,
         profile: profile.unwrap_or_default(),
+        archives,
     })
 }
 
@@ -375,6 +389,7 @@ fn build(
     program: &analysis::Program,
     path: &Path,
     profile: ApplicationProfile,
+    archives: &[PathBuf],
     json: bool,
 ) -> Result<(), Failure> {
     let parent = path
@@ -479,6 +494,21 @@ fn build(
             "--out-link",
         ])
         .arg(path);
+    let archive_storage = (!program.foreign.is_empty() && !archives.is_empty())
+        .then(tempfile::tempdir)
+        .transpose()
+        .map_err(internal)?;
+    if let Some(storage) = &archive_storage {
+        let archives = archives
+            .iter()
+            .enumerate()
+            .map(|(index, path)| {
+                static_archive(path, &storage.path().join(format!("lib-{index}.a")))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let encoded = serde_json::to_string(&archives).map_err(internal)?;
+        command.args(["--argstr", "cArchivesJson", &encoded]);
+    }
     let status = if json {
         command.output().map(|output| {
             if !output.stderr.is_empty() {
@@ -509,6 +539,47 @@ fn build(
         )));
     }
     Ok(())
+}
+
+fn static_archive(path: &Path, output: &Path) -> Result<String, Failure> {
+    let metadata = fs::metadata(path).map_err(|error| {
+        build_error(format!(
+            "cannot inspect C archive {}: {error}",
+            path.display()
+        ))
+    })?;
+    if !metadata.is_file() {
+        return Err(build_error(format!(
+            "expected a static archive at {}",
+            path.display()
+        )));
+    }
+    let mut file = fs::File::open(path).map_err(|error| {
+        build_error(format!("cannot open C archive {}: {error}", path.display()))
+    })?;
+    let mut signature = [0; 8];
+    file.read_exact(&mut signature).map_err(|error| {
+        build_error(format!("cannot read C archive {}: {error}", path.display()))
+    })?;
+    if &signature != b"!<arch>\n" {
+        return Err(build_error(format!(
+            "expected a static archive at {}",
+            path.display()
+        )));
+    }
+    let mut staged = fs::File::create(output).map_err(internal)?;
+    staged.write_all(&signature).map_err(internal)?;
+    io::copy(&mut file, &mut staged).map_err(|error| {
+        build_error(format!(
+            "cannot stage C archive {}: {error}",
+            path.display()
+        ))
+    })?;
+    output
+        .to_path_buf()
+        .into_os_string()
+        .into_string()
+        .map_err(|_| build_error("temporary C archive path must be UTF-8"))
 }
 
 fn invocation(message: impl Into<String>) -> Failure {

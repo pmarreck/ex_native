@@ -1,0 +1,50 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+def run(command, work, env):
+    return subprocess.run(command, cwd=work, env=env, capture_output=True, timeout=30)
+
+
+def check(compiler, source, executable, evidence, oracle, work):
+    env = {
+        "PATH": os.environ["PATH"], "HOME": work, "LANG": "C.UTF-8",
+        "ERL_FLAGS": "+S 2:2",
+    }
+    c = run([oracle], work, env)
+    native = run([executable], work, env)
+    expected = b"-2147483631\n-9223372036854775737\n4294967294\n18446744073709551614\n-2.5\n-5.75\n93\n"
+    assert c.returncode == native.returncode == 0 and c.stderr == native.stderr == b"", (c, native)
+    assert c.stdout == native.stdout == expected, (c, native)
+    overflow = run([executable, "overflow"], work, env)
+    assert overflow.returncode == 1 and overflow.stdout == b"", overflow
+    assert overflow.stderr == b"** (ArgumentError) C argument 1 does not fit int32_t\n", overflow
+
+    graph = json.loads((evidence / "reachability.json").read_text())
+    emitted = (evidence / "main.rs").read_text()
+    assert "ExNative.FFI.call/2" in graph["adapters"], graph
+    assert "exnative_fixture_u64" in emitted and "exnative_unreachable_symbol" not in emitted
+    assert emitted.count('#[link_name = "exnative_fixture_i32"]') == 1
+
+    for entry, expected in [
+        ("conflict", "conflicting C declarations for exnative_fixture_i32"),
+        ("pointer", "unsupported C return type"),
+    ]:
+        result = run([
+            compiler, "check", source, "--native", "--entry", f"NativeCScalars.{entry}/0",
+            "--diagnostics", "json",
+        ], work, env)
+        assert result.returncode == 1, result
+        diagnostic = json.loads(result.stderr.splitlines()[-1])
+        assert diagnostic["code"] == "EXN-FFI" and diagnostic["message"] == expected, diagnostic
+
+
+if __name__ == "__main__":
+    compiler, source, executable, evidence, oracle = (Path(argument).resolve() for argument in sys.argv[1:])
+    with tempfile.TemporaryDirectory(prefix="exnative-c-scalars-") as work:
+        check(compiler, source, executable, evidence, oracle, work)
+    print("C scalar calls, archive linkage, and independent musl output passed")

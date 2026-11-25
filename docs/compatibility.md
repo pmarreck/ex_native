@@ -334,9 +334,13 @@ Build the example with `exn build examples/etf-worker.ex --entry ExNativeEtfWork
 
 `ExNative.ETF.serve_integer/1` passes arbitrary-precision integers to and from the handler within the frame limit. The tests cross both signed 64-bit limits and the 255-byte boundary between ETF's two bignum encodings. They compare exact wire bytes, preserve an opaque PID, reference, and function, and execute the returned function on BEAM. [Integer worker example](../examples/etf-integer-worker.ex)
 
-## Planned C interoperability
+## C interoperability
 
-The first public FFI slice will consume C declarations at build time and generate calls to linked C symbols. It will cover scalars, structs, arrays, borrowed buffers, and owned handles with explicit cleanup. The compiler will check target ABI layouts, pass arbitrary bytes as pointer plus length, and include libraries when reachable calls require them. The existing PCRE2 adapter already calls statically linked C code through handwritten bindings. Shared-library loading in a loader-enabled profile and callbacks are follow-up items. [LuaJIT FFI API](https://luajit.org/ext_ffi_api.html) · [Foreign-call policy](ExNative-SPEC.md#88-standard-library-and-foreign-call-policy)
+`ExNative.FFI.call/2` imports a literal C function prototype and emits a direct call to a linked symbol. It supports signed and unsigned 32-bit and 64-bit integers, C `float` and `double`, and `void` returns. The compiler checks Elixir argument types and C integer ranges. A `void` result becomes `nil`. Each reachable symbol has one prototype, which must match the linked C definition. [Scalar fixture](../tests/ffi/scalars.ex)
+
+Run `exn run examples/ffi-abs.ex --entry ExNativeCAbs.main/0 --native --release` to call musl's `abs`. Pass `--link-static FILE` to `exn build` or `exn run` to link an additional static archive. Nix stages the archive as a build input. The tests compare the executable with a separately compiled musl program and check argument overflow, conflicting prototypes, and omission of unreachable symbols. [C example](../examples/ffi-abs.ex) · [Musl fixture](../tests/ffi/scalars.c)
+
+Structs, arrays, borrowed buffers, and owned handles are planned. Shared-library loading and callbacks are follow-up items. [LuaJIT FFI API](https://luajit.org/ext_ffi_api.html) · [Foreign-call policy](ExNative-SPEC.md#88-standard-library-and-foreign-call-policy)
 
 ## Outside the version-1 subset
 

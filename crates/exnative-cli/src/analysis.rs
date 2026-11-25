@@ -5,6 +5,7 @@ mod tail;
 use crate::compare::Comparison;
 use crate::contracts::Contract;
 use crate::diagnostic::{Diagnostic, Span};
+use crate::ffi::{Prototype, Scalar};
 use crate::int_checked::{BinaryOp, Unary};
 use crate::numeric;
 use crate::shapes::{Shape, Shapes};
@@ -103,6 +104,7 @@ impl EtfPayload {
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Adapter {
+    ForeignCall,
     EtfServe(EtfPayload),
     ActorSelf,
     ActorMakeRef,
@@ -252,6 +254,7 @@ impl Adapter {
             ("ExNative.ETF", "serve_int64", 1) => Some(Self::EtfServe(EtfPayload::Int64)),
             ("ExNative.ETF", "serve_integer", 1) => Some(Self::EtfServe(EtfPayload::Integer)),
             ("ExNative.ETF", "serve_binary", 1) => Some(Self::EtfServe(EtfPayload::Binary)),
+            ("ExNative.FFI", "call", 2) => Some(Self::ForeignCall),
             ("IO", "puts", 1) => Some(Self::Puts),
             ("Kernel", "inspect", 1) => Some(Self::InspectBinary),
             ("System", "argv", 0) => Some(Self::Argv),
@@ -506,6 +509,7 @@ impl Adapter {
             Self::EtfServe(EtfPayload::Int64) => "ExNative.ETF.serve_int64/1",
             Self::EtfServe(EtfPayload::Integer) => "ExNative.ETF.serve_integer/1",
             Self::EtfServe(EtfPayload::Binary) => "ExNative.ETF.serve_binary/1",
+            Self::ForeignCall => "ExNative.FFI.call/2",
             Self::ActorSelf => "erlang.self/0",
             Self::ActorMakeRef => "erlang.make_ref/0",
             Self::ActorAlive => "Process.alive?/1",
@@ -625,6 +629,7 @@ impl Adapter {
             Self::BinaryContains => "binary-search",
             Self::Argv => "argv",
             Self::EtfServe(_) => "etf-worker",
+            Self::ForeignCall => "c-ffi",
             Self::ActorSelf
             | Self::ActorSpawn { .. }
             | Self::ActorLink { .. }
@@ -854,6 +859,7 @@ pub struct Program {
     pub boxed_futures: BTreeSet<FunctionId>,
     pub actor_message: Option<Type>,
     pub actor_exit: Type,
+    pub foreign: BTreeMap<String, Prototype>,
     pub transfer_type: Type,
 }
 
@@ -921,6 +927,9 @@ impl TypedExpr {
         use std::slice::from_ref;
         let (left, right, default): (&[Self], &[Self], Option<&Self>) = match &self.kind {
             ExprKind::Call(_, items)
+            | ExprKind::ForeignCall {
+                arguments: items, ..
+            }
             | ExprKind::TailCall { args: items, .. }
             | ExprKind::Block(items)
             | ExprKind::Tuple(items)
@@ -1349,6 +1358,10 @@ pub enum SpawnSignal {
 }
 
 pub enum ExprKind {
+    ForeignCall {
+        prototype: Prototype,
+        arguments: Vec<TypedExpr>,
+    },
     EtfCallback,
     EtfInput(EtfPayload),
     EtfServe {
@@ -1814,6 +1827,7 @@ pub fn analyze(
         reachability: analyzer.reachability,
         actor_message: analyzer.actor_message,
         actor_exit: analyzer.actor_exit,
+        foreign: BTreeMap::new(),
         shapes: analyzer.shapes,
         dispatchers: Vec::new(),
         suspending,
@@ -1866,6 +1880,31 @@ pub fn analyze(
                 }
             });
             if let Some(error) = invalid {
+                return Err(error);
+            }
+        }
+    }
+    if program.reachability.capabilities.contains_key("c-ffi") {
+        for function in program.functions.values() {
+            let mut conflict = None;
+            function.body.walk(&mut |expr| {
+                if let ExprKind::ForeignCall { prototype, .. } = &expr.kind {
+                    let previous = program
+                        .foreign
+                        .entry(prototype.symbol.clone())
+                        .or_insert_with(|| prototype.clone());
+                    if previous != prototype {
+                        conflict.get_or_insert_with(|| {
+                            Diagnostic::error(
+                                "EXN-FFI",
+                                format!("conflicting C declarations for {}", prototype.symbol),
+                            )
+                            .at(&expr.span)
+                        });
+                    }
+                }
+            });
+            if let Some(error) = conflict {
                 return Err(error);
             }
         }
@@ -4111,6 +4150,11 @@ impl Analyzer<'_> {
                 (Type::Atom, ExprKind::Transfer(kind, Box::new(value)))
             }
             Adapter::Argv => (Type::BinaryList, ExprKind::Argv),
+            Adapter::ForeignCall => {
+                let prototype = args.next().expect("resolved C declaration");
+                let arguments = args.next().expect("resolved C arguments");
+                self.foreign_call(prototype, arguments)?
+            }
             Adapter::EtfServe(payload) => {
                 let callback = args.next().expect("resolved ETF worker arity");
                 let captured = TypedExpr {
@@ -5349,6 +5393,68 @@ impl Analyzer<'_> {
             .tuple(vec![Type::Atom, reference, Type::Atom, pid, reason]);
         self.observed_messages.insert(message);
         message
+    }
+
+    fn foreign_call(
+        &mut self,
+        declaration: TypedExpr,
+        arguments: TypedExpr,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let ExprKind::Binary(source) = &declaration.kind else {
+            return Err(self.reject(
+                "EXN-FFI",
+                "expected a literal C function declaration",
+                &declaration.span,
+            ));
+        };
+        let prototype = Prototype::parse(source)
+            .map_err(|message| self.reject("EXN-FFI", message, &declaration.span))?;
+        let ExprKind::List { items, tail: None } = arguments.kind else {
+            return Err(self.reject(
+                "EXN-FFI",
+                "C arguments require a literal proper list",
+                &arguments.span,
+            ));
+        };
+        if items.len() != prototype.parameters.len() {
+            return Err(self.reject(
+                "EXN-FFI",
+                format!(
+                    "{} takes {} C arguments, received {}",
+                    prototype.symbol,
+                    prototype.parameters.len(),
+                    items.len()
+                ),
+                &arguments.span,
+            ));
+        }
+        for (index, (item, &parameter)) in items.iter().zip(&prototype.parameters).enumerate() {
+            if item.ty != parameter.elixir() {
+                return Err(self.reject(
+                    "EXN-FFI",
+                    format!(
+                        "C argument {} requires an Elixir {:?} for {}",
+                        index + 1,
+                        parameter.elixir(),
+                        parameter.name()
+                    ),
+                    &item.span,
+                ));
+            }
+        }
+        if prototype.result == Scalar::U64 {
+            self.record_capability("c-ffi-unsigned", "uint64_t return type");
+        }
+        if prototype.result.elixir() == Type::Float {
+            self.record_capability("float-arithmetic", "C floating-point return");
+        }
+        Ok((
+            prototype.result.elixir(),
+            ExprKind::ForeignCall {
+                prototype,
+                arguments: items,
+            },
+        ))
     }
 
     fn regex_replacement_global(&self, options: &TypedExpr) -> Result<bool, Diagnostic> {

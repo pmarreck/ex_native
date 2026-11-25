@@ -1,5 +1,5 @@
 { pkgs, rust }:
-{ src, release ? true, cargoVendor ? null, actorVendor ? null, pcre2 ? null, ryu ? null, smallSysroot ? null }:
+{ src, release ? true, cargoVendor ? null, actorVendor ? null, pcre2 ? null, ryu ? null, smallSysroot ? null, cArchives ? [] }:
 assert smallSysroot == null || release;
 let
   vendor =
@@ -32,7 +32,7 @@ pkgs.stdenvNoCC.mkDerivation {
     ${pkgs.lib.optionalString (smallSysroot != null) ''
       substituteInPlace Cargo.toml --replace-fail 'panic = "abort"' 'panic = "immediate-abort"'
     ''}
-    export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes${pkgs.lib.optionalString (pcre2 != null) " -Lnative=${pcre2}/lib"}${pkgs.lib.optionalString (ryu != null) " -Lnative=${ryu}/lib"}${pkgs.lib.optionalString (smallSysroot != null) " --sysroot ${smallSysroot}"}"
+    export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes${pkgs.lib.optionalString (pcre2 != null) " -Lnative=${pcre2}/lib"}${pkgs.lib.optionalString (ryu != null) " -Lnative=${ryu}/lib"}${pkgs.lib.optionalString (smallSysroot != null) " --sysroot ${smallSysroot}"}${pkgs.lib.concatMapStrings (archive: " -Clink-arg=${archive}") cArchives}"
     cargo ${pkgs.lib.optionalString (smallSysroot != null) "-Z panic-immediate-abort "}build --frozen ${if release then "--release" else ""} \
       --target x86_64-unknown-linux-musl --message-format=json-render-diagnostics > cargo-build.jsonl
     cargo ${pkgs.lib.optionalString (smallSysroot != null) "-Z panic-immediate-abort "}metadata --frozen --format-version=1 --filter-platform x86_64-unknown-linux-musl > cargo-metadata.json

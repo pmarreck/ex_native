@@ -93,7 +93,7 @@
         meta.license = pkgs.lib.licenses.boost;
       };
       appBuilder = pkgs.writeText "exnative-build.nix" ''
-        { srcDir, release, bigint, graphemes ? false, regex ? false, floatText ? false, actors ? false, small ? false }:
+        { srcDir, release, bigint, graphemes ? false, regex ? false, floatText ? false, actors ? false, small ? false, cArchivesJson ? "[]" }:
         (import ${./nix/application.nix} {
           pkgs = import ${nixpkgs} { system = "${system}"; };
           rust = builtins.storePath "${rust}";
@@ -104,6 +104,10 @@
           pcre2 = if regex then builtins.storePath "${regexPcre2.out}" else null;
           ryu = if floatText then builtins.storePath "${floatShort}" else null;
           actorVendor = if actors then builtins.storePath "${actorVendor}" else null;
+          cArchives = map (archive: builtins.path {
+            path = /. + archive;
+            name = "exnative-foreign.a";
+          }) (builtins.fromJSON cArchivesJson);
           cargoVendor =
             if bigint && graphemes then builtins.storePath "${bigintGraphemeVendor}"
             else if bigint then builtins.storePath "${bigintVendor}"
@@ -595,6 +599,34 @@
         python3 -B ${./tests/etf/check.py} ${etfWorker} ${etfWorker.evidence} ${etfBinaryWorker} ${etfBinaryWorker.evidence} ${etfIntegerWorker} ${etfIntegerWorker.evidence} ${./tests/etf/peer.exs}
         touch "$out"
       '';
+      cFixtures = pkgs.pkgsMusl.stdenv.mkDerivation {
+        pname = "exnative-c-scalars";
+        version = "0";
+        dontUnpack = true;
+        strictDeps = true;
+        buildPhase = ''
+          "$CC" -std=c11 -O2 -c ${./tests/ffi/scalars.c} -o scalars.o
+          "$AR" rcs libexnative-fixture.a scalars.o
+          "$CC" -std=c11 -O2 -static -DEXN_C_ORACLE ${./tests/ffi/scalars.c} -o oracle
+        '';
+        installPhase = ''
+          mkdir -p "$out"
+          cp libexnative-fixture.a oracle "$out/"
+        '';
+      };
+      cScalars = applicationWith ./tests/ffi "scalars" "NativeCScalars.main/0" {
+        cargoVendor = bigintVendor;
+        ryu = floatShort;
+        cArchives = [ "${cFixtures}/libexnative-fixture.a" ];
+      };
+      ffi = pkgs.runCommand "exnative-c-scalar-check" {
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
+        passthru = { inherit cFixtures; };
+      } ''
+        python3 -B ${./tests/ffi/check.py} ${compiler}/bin/exn ${./tests/ffi/scalars.ex} \
+          ${cScalars} ${cScalars.evidence} ${cFixtures}/oracle
+        touch "$out"
+      '';
       snippetFixtures = ./tests/snippets;
       snippetApplications = {
         population = applicationFor snippetFixtures "workloads" "NativeSnippetWorkloads.population/0" bigintVendor;
@@ -645,7 +677,7 @@
         name = "exnative-host-check";
         runtimeInputs = [ pkgs.python3 pkgs.bubblewrap pkgs.binutils elixir beam.erlang ];
         text = ''
-          exec python3 -B ${./tests/m1/host.py} ${pathExport} ${fixtures}/hello.ex
+          exec python3 -B ${./tests/m1/host.py} ${pathExport} ${fixtures}/hello.ex ${./tests/ffi/scalars.ex} ${cFixtures}
         '';
       };
       releaseCheck = pkgs.runCommand "exnative-release-completeness" {
@@ -666,6 +698,6 @@
         host-check = hostCheck;
         release-check = releaseCheck;
       };
-      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes etf snippets upstream; };
+      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes etf ffi snippets upstream; };
     };
 }

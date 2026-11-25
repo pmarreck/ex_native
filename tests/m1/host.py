@@ -15,7 +15,7 @@ def run(*command, cwd, env, status=0):
     return result
 
 
-def check(export, fixture, scratch):
+def check(export, fixture, ffi_source, ffi_fixture, scratch):
     local_bin = scratch / "bin"
     local_bin.mkdir()
     compiler = local_bin / "exn"
@@ -156,8 +156,22 @@ def check(export, fixture, scratch):
     assert message["code"] == "EXN-BUILD" and "already exists" in message["message"], message
     assert sentinel.read_bytes() == b"retain me"
 
+    archive = scratch / "foreign library.a"
+    archive.symlink_to(ffi_fixture / "libexnative-fixture.a")
+    arguments = (
+        ffi_source, "--entry", "NativeCScalars.main/0", "--native", "--release", "--link-static",
+    )
+    run(compiler, "build", *arguments, archive, "--out", "foreign", cwd=scratch, env=env)
+    expected = run(ffi_fixture / "oracle", cwd=scratch, env=env).stdout
+    assert run(scratch / "foreign", cwd=scratch, env=env).stdout == expected
+    invalid = scratch / "invalid.a"
+    invalid.write_bytes(b"invalid library data")
+    rejected = run(compiler, "build", *arguments, invalid, "--out", "failed-foreign", cwd=scratch, env=env, status=1)
+    assert b"expected a static archive" in rejected.stderr
+    assert not (scratch / "failed-foreign").exists()
+
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="exnative-build-check-") as work:
-        check(Path(sys.argv[1]), Path(sys.argv[2]), Path(work))
+        check(*(Path(value) for value in sys.argv[1:]), Path(work))
     print("ExNative public build and empty-root deployment passed")
