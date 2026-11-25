@@ -1034,6 +1034,7 @@ pub struct ActorFailures {
     pub error_info: Type,
     pub raised: BTreeMap<RaiseKind, FailureLayout>,
     pub thrown: BTreeMap<Type, FailureLayout>,
+    pub matched: BTreeMap<(MatchException, Type), FailureLayout>,
 }
 
 pub struct FailureLayout {
@@ -1054,6 +1055,9 @@ impl Program {
 
     pub fn match_exception_terms(&self) -> Vec<Type> {
         let mut terms = BTreeSet::new();
+        if let Some(failures) = &self.actor_failures {
+            terms.extend(failures.matched.keys().map(|(_, ty)| *ty));
+        }
         for function in self.functions.values() {
             function.body.walk(&mut |expr| {
                 if let Some((exception, ty)) = match_exception_term(&expr.kind)
@@ -2433,6 +2437,7 @@ fn lower_functions<'a>(
                         .raised
                         .values()
                         .chain(failures.thrown.values())
+                        .chain(failures.matched.values())
                         .map(|layout| layout.reason),
                 );
                 analyzer.actor_failures = Some(failures);
@@ -2561,6 +2566,7 @@ impl Analyzer<'_> {
         let mut checked = BTreeSet::new();
         let mut raised = BTreeSet::new();
         let mut thrown = BTreeSet::new();
+        let mut matched = BTreeSet::new();
         while let Some(body) = pending.pop() {
             body.walk(&mut |expr| match &expr.kind {
                 ExprKind::Call(target, _) if checked.insert(target.clone()) => {
@@ -2574,10 +2580,17 @@ impl Analyzer<'_> {
                 {
                     thrown.extend(self.shapes.alternatives(&value.ty).iter().copied());
                 }
-                _ => {}
+                kind => {
+                    if let Some((exception, ty)) = match_exception_term(kind)
+                        && exception.actor_tag().is_some()
+                        && self.shapes.is_sendable(ty)
+                    {
+                        matched.insert((exception, ty));
+                    }
+                }
             });
         }
-        if raised.is_empty() && thrown.is_empty() {
+        if raised.is_empty() && thrown.is_empty() && matched.is_empty() {
             return None;
         }
 
@@ -2610,6 +2623,14 @@ impl Analyzer<'_> {
                 (ty, FailureLayout { payload, reason })
             })
             .collect();
+        let matched = matched
+            .into_iter()
+            .map(|(exception, ty)| {
+                let payload = self.shapes.tuple(vec![Type::Atom, ty]);
+                let reason = self.shapes.tuple(vec![payload, stack]);
+                ((exception, ty), FailureLayout { payload, reason })
+            })
+            .collect();
         Some(ActorFailures {
             stack,
             location_value,
@@ -2617,6 +2638,7 @@ impl Analyzer<'_> {
             error_info,
             raised,
             thrown,
+            matched,
         })
     }
 
@@ -3154,6 +3176,7 @@ impl Analyzer<'_> {
                 cleanup.as_deref(),
                 rescues,
                 [(TransferKind::Throw, catches), (TransferKind::Exit, exits)],
+                &expr.span,
                 caller,
                 params,
             )?,
@@ -3625,6 +3648,7 @@ impl Analyzer<'_> {
         cleanup: Option<&Expr>,
         rescues: &[RescueClause],
         catches: [(TransferKind, &[Clause]); 2],
+        span: &Span,
         caller: &FunctionId,
         params: &[(u32, Type)],
     ) -> Result<(Type, ExprKind), Diagnostic> {
@@ -3659,7 +3683,7 @@ impl Analyzer<'_> {
             caught.push((transfer, Box::new(TypedExpr { id, span, ty, kind })));
         }
         let body = if rescues.is_empty() && caught.is_empty() {
-            self.try_success(body, success, caller, params)?
+            self.try_success(body, success, caller, params, span)?
         } else {
             let success = if body.diverges() {
                 None
@@ -3670,7 +3694,9 @@ impl Analyzer<'_> {
                     ty: body.ty,
                     kind: ExprKind::TryValue,
                 };
-                Some(Box::new(self.try_success(value, success, caller, params)?))
+                Some(Box::new(
+                    self.try_success(value, success, caller, params, span)?,
+                ))
             };
             let mut handlers = Vec::new();
             for rescue in rescues {
@@ -3836,12 +3862,13 @@ impl Analyzer<'_> {
         clauses: Option<&[Clause]>,
         caller: &FunctionId,
         params: &[(u32, Type)],
+        span: &Span,
     ) -> Result<TypedExpr, Diagnostic> {
         let Some(clauses) = clauses.filter(|_| !value.diverges()) else {
             return Ok(value);
         };
         let id = format!("{}.else", value.id);
-        let span = value.span.clone();
+        let span = span.clone();
         let (ty, kind) =
             self.match_clauses(vec![value], clauses, caller, params, MatchFailure::TryElse)?;
         Ok(TypedExpr { id, span, ty, kind })

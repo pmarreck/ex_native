@@ -247,7 +247,7 @@ impl MatchFailure {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum MatchException {
     Case,
     Assignment,
@@ -282,6 +282,15 @@ impl MatchException {
             Self::With => "rescue-with-clause-error",
             Self::Try => "rescue-try-clause-error",
         }
+    }
+
+    pub fn actor_tag(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Case => "case_clause",
+            Self::Assignment => "badmatch",
+            Self::Try => "try_clause",
+            Self::With => return None,
+        })
     }
 
     pub fn description(self) -> &'static str {

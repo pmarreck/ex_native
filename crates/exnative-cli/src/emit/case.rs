@@ -1,6 +1,7 @@
 use super::{
-    Mapping, Representation, bit_position, bit_width, borrow_expression, coerce, expression,
-    little_endian, map_lookup, match_value, needs_clone, scalar_order, type_name,
+    Mapping, Representation, actor_frames, bit_position, bit_width, borrow_expression, coerce,
+    expression, little_endian, map_lookup, match_value, needs_clone, scalar_order, sourced_error,
+    type_name,
 };
 use crate::analysis::{
     BitDecoder, BitWidth, ExprKind, FunctionId, MapFieldAccess, MatchCheck, MatchFailure,
@@ -490,7 +491,13 @@ fn emit_case<'a>(
                 format!("{variant}({value})")
             }
         };
-        write!(rust, "return Err(RuntimeError::{error}); ").unwrap();
+        let runtime = format!("RuntimeError::{error}");
+        let origin = representation
+            .actor_frames
+            .get(&actor_frames::site(expr))
+            .copied();
+        let runtime = sourced_error(runtime, origin, &expr.span, representation);
+        write!(rust, "return Err({runtime}); ").unwrap();
     }
     rust.push_str("} }");
 }

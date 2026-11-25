@@ -28,7 +28,10 @@ fn collect_calls<'a>(
     tail: bool,
     frames: &mut Frames<'a>,
 ) {
-    if !tail && matches!(expression.kind, ExprKind::Call(..)) {
+    if (!tail && matches!(expression.kind, ExprKind::Call(..)))
+        || matches!(&expression.kind, ExprKind::Case { exhaustive: false, failure, .. }
+            if failure.exception().is_some_and(|exception| exception.actor_tag().is_some()))
+    {
         frames.insert(site(expression), origin);
     }
     for child in expression.children() {

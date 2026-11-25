@@ -5271,6 +5271,23 @@ fn emit_actor_failures(
         let reason = coerce("reason", layout.reason, target, shapes);
         writeln!(rust, "        RuntimeError::{variant}(bytes) => {{ let exception: {payload} = crate::ExnShared::new((\"true\", Binary::from_buffer(bytes.clone()))); let reason = crate::ExnShared::new((exception, actor_source_stack(failure, {metadata}))); {reason} }},").unwrap();
     }
+    if !failures.matched.is_empty() {
+        rust.push_str("        RuntimeError::TypedMatchException { class, term, .. } => match (*class, term.as_ref()) {\n");
+        for (&(exception, ty), layout) in &failures.matched {
+            let member = representation
+                .match_exception_terms
+                .binary_search(&ty)
+                .expect("actor exception payload retained");
+            let class = exception.class();
+            let tag = exception
+                .actor_tag()
+                .expect("supported actor match exception");
+            let payload = type_name(layout.payload, representation);
+            let reason = coerce("reason", layout.reason, target, shapes);
+            writeln!(rust, "            ({class:?}, MatchExceptionTerm::V{member}(term)) => {{ let payload: {payload} = crate::ExnShared::new(({tag:?}, (*term).clone())); let reason = crate::ExnShared::new((payload, actor_source_stack(failure, false))); {reason} }},").unwrap();
+        }
+        writeln!(rust, "            _ => {fallback},\n        }},").unwrap();
+    }
     if !failures.thrown.is_empty() {
         let source = representation.transfer_type;
         let thrown = |ty, value: &str| {

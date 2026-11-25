@@ -84,6 +84,46 @@ defmodule NativeActorFailures do
     end
   end
 
+  def matched do
+    payload = {:payload, "a typed value"}
+
+    {tag, {pid, reference}} =
+      case List.first(System.argv(), "case") do
+        "case" -> {:case_clause, spawn_monitor(__MODULE__, :case_failure, [payload])}
+        "assignment" -> {:badmatch, spawn_monitor(__MODULE__, :match_failure, [payload])}
+        "try" -> {:try_clause, spawn_monitor(__MODULE__, :try_failure, [payload])}
+      end
+
+    receive do
+      {:DOWN, ^reference, :process, ^pid, {{^tag, ^payload}, [frame]}} ->
+        IO.puts(tag)
+        print_frame(frame, false)
+
+      {:DOWN, ^reference, :process, ^pid, reason} when is_atom(reason) ->
+        IO.puts(reason)
+    after
+      3_000 -> raise "missing match error reason"
+    end
+  end
+
+  def case_failure(value) do
+    case value do
+      {:ok, result} -> result
+    end
+  end
+
+  def match_failure(value), do: {:ok, _} = value
+
+  def try_failure(value) do
+    try do
+      value
+    else
+      {:ok, result} -> result
+    after
+      :ok
+    end
+  end
+
   defp spawn_anonymous(message) do
     spawn_monitor(fn -> raise(message) end)
   end
