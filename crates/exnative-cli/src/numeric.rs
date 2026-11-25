@@ -394,8 +394,7 @@ impl Proof<'_> {
             }
             ExprKind::Compare(_, left, right)
             | ExprKind::Extremum(_, left, right)
-            | ExprKind::BinaryContains(left, right)
-            | ExprKind::StartsWith(left, right) => {
+            | ExprKind::StringMatch(_, left, right) => {
                 self.expression(left, bindings)?;
                 self.expression(right, bindings)?;
                 Ok(None)

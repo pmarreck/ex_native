@@ -169,7 +169,7 @@ pub enum Adapter {
     Join { separator: bool },
     RangeNew { step: bool },
     SplitWords,
-    StartsWith,
+    StringMatch(StringMatch),
     ReplacePrefix,
     SplitPattern { options: bool, regex_first: bool },
     TrimWhitespace(TrimOp),
@@ -415,7 +415,9 @@ impl Adapter {
             }
             ("String", "match?", 2) => Some(Self::Regex(RegexCall::StringFirst)),
             ("String", "split", 1) => Some(Self::SplitWords),
-            ("String", "starts_with?", 2) => Some(Self::StartsWith),
+            ("String", "starts_with?", 2) => Some(Self::StringMatch(StringMatch::StartsWith)),
+            ("String", "ends_with?", 2) => Some(Self::StringMatch(StringMatch::EndsWith)),
+            ("String", "contains?", 2) => Some(Self::StringMatch(StringMatch::Contains)),
             ("String", "replace_prefix", 3) => Some(Self::ReplacePrefix),
             (module @ ("Regex" | "String"), "split", arity @ (2 | 3)) => Some(Self::SplitPattern {
                 options: arity == 3,
@@ -603,7 +605,9 @@ impl Adapter {
             Self::FloatToString { erlang: false } => "Float.to_string/1",
             Self::FloatToString { erlang: true } => "erlang.float_to_binary/2",
             Self::SplitWords => "String.split/1",
-            Self::StartsWith => "String.starts_with?/2",
+            Self::StringMatch(StringMatch::StartsWith) => "String.starts_with?/2",
+            Self::StringMatch(StringMatch::EndsWith) => "String.ends_with?/2",
+            Self::StringMatch(StringMatch::Contains) => "String.contains?/2",
             Self::ReplacePrefix => "String.replace_prefix/3",
             Self::SplitPattern {
                 options: false,
@@ -798,7 +802,9 @@ impl Adapter {
             Self::Round => "round",
             Self::FloatToString { .. } => "float-formatting",
             Self::SplitWords => "split-words",
-            Self::StartsWith => "binary-starts-with",
+            Self::StringMatch(StringMatch::StartsWith) => "binary-starts-with",
+            Self::StringMatch(StringMatch::EndsWith) => "binary-ends-with",
+            Self::StringMatch(StringMatch::Contains) => "binary-search",
             Self::ReplacePrefix => "binary-replace-prefix",
             Self::SplitPattern { .. } => "split-pattern",
             Self::TrimWhitespace(_) => "trim-whitespace",
@@ -883,6 +889,13 @@ pub enum TrimOp {
     Both,
     Leading,
     Trailing,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StringMatch {
+    StartsWith,
+    EndsWith,
+    Contains,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1405,7 +1418,6 @@ impl TypedExpr {
             | ExprKind::FloatBinary(_, left, right)
             | ExprKind::Compare(_, left, right)
             | ExprKind::Extremum(_, left, right)
-            | ExprKind::BinaryContains(left, right)
             | ExprKind::StringMyersDifference(left, right)
             | ExprKind::Regex { left, right, .. }
             | ExprKind::RegexCompile {
@@ -1466,7 +1478,7 @@ impl TypedExpr {
             }
             | ExprKind::HasFunctionArity(left, right)
             | ExprKind::ListMember(left, right)
-            | ExprKind::StartsWith(left, right) => {
+            | ExprKind::StringMatch(_, left, right) => {
                 (from_ref(left.as_ref()), from_ref(right.as_ref()), None)
             }
             ExprKind::RangeNew {
@@ -1882,7 +1894,6 @@ pub enum ExprKind {
     },
     RegexReplacement,
     RegexReplacementCapture(usize),
-    BinaryContains(Box<TypedExpr>, Box<TypedExpr>),
     Bitstring {
         bytes: Vec<u8>,
         bits: usize,
@@ -1891,7 +1902,7 @@ pub enum ExprKind {
     StringToCharlist(Box<TypedExpr>),
     SplitWords(Box<TypedExpr>),
     AtomWords(Box<TypedExpr>),
-    StartsWith(Box<TypedExpr>, Box<TypedExpr>),
+    StringMatch(StringMatch, Box<TypedExpr>, Box<TypedExpr>),
     ReplacePrefix {
         subject: Box<TypedExpr>,
         prefix: Box<TypedExpr>,
@@ -5087,26 +5098,29 @@ impl Analyzer<'_> {
                     ExprKind::SplitWords(Box::new(value)),
                 )
             }
-            Adapter::StartsWith => {
-                let subject = args.next().expect("resolved String.starts_with? subject");
-                let prefix = args.next().expect("resolved String.starts_with? prefix");
-                let valid_prefix = self.shapes.alternatives(&prefix.ty).iter().all(|&ty| {
+            Adapter::StringMatch(operation) => {
+                let subject = args.next().expect("resolved string match subject");
+                let patterns = args.next().expect("resolved string match pattern");
+                let valid_pattern = self.shapes.alternatives(&patterns.ty).iter().all(|&ty| {
                     ty == Type::Binary
                         || matches!(
                             self.shapes.list_element(ty),
                             Some(None | Some(Type::Binary))
                         )
                 });
-                if subject.ty != Type::Binary || !valid_prefix {
+                if subject.ty != Type::Binary || !valid_pattern {
                     return Err(self.reject(
                         "EXN-TYPE",
-                        "String.starts_with?/2 requires a binary subject and binary or list of binary prefixes",
+                        format!(
+                            "{} requires a binary subject and a binary or list of binaries",
+                            adapter.name()
+                        ),
                         span,
                     ));
                 }
                 (
                     Type::Atom,
-                    ExprKind::StartsWith(Box::new(subject), Box::new(prefix)),
+                    ExprKind::StringMatch(operation, Box::new(subject), Box::new(patterns)),
                 )
             }
             Adapter::ReplacePrefix => {
@@ -5186,7 +5200,8 @@ impl Analyzer<'_> {
             }
             Adapter::BinaryContains => (
                 Type::Atom,
-                ExprKind::BinaryContains(
+                ExprKind::StringMatch(
+                    StringMatch::Contains,
                     Box::new(args.next().expect("resolved binary match arity")),
                     Box::new(args.next().expect("resolved binary match arity")),
                 ),

@@ -127,6 +127,14 @@ defmodule NativeActorFailures do
     {left, right}
   end
 
+  def same_line_frames do
+    {left, right} = launch_same_line()
+    observe_failure(left)
+    observe_failure(right)
+  end
+
+  defp launch_same_line, do: {spawn_monitor(fn -> raise("same-line first") end), spawn_monitor(fn -> raise("same-line second") end)}
+
   defp observe_failure({pid, reference}) do
     receive do
       {:DOWN, ^reference, :process, ^pid, {%RuntimeError{message: message}, [frame]}} ->
@@ -254,7 +262,7 @@ defmodule NativeActorFailures do
     :ok
   end
 
-  defp print_frame({__MODULE__, function, 1, details}, exception_info) do
+  defp print_frame({__MODULE__, function, arity, details}, exception_info) when is_integer(arity) do
     {:file, file} = hd(details)
     {:line, line} = hd(tl(details))
     if exception_info do

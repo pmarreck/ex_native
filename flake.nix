@@ -575,6 +575,9 @@
           anonymous-frames = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.distinct_frames/0" {
             inherit actorVendor;
           };
+          same-line-frames = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.same_line_frames/0" {
+            inherit actorVendor;
+          };
           match-failures = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.matched/0" {
             inherit actorVendor;
           };
@@ -647,6 +650,16 @@
         diff -u names-beam.out names-native.out
         diff -u ${upstreamFixtures}/list.cases list.out
         diff -u ${upstreamFixtures}/string.cases string.out
+        elixir -r ${./tests/upstream/grapheme-range.ex} -e "NativeStringMatch.borrowed()" > affix-beam.out
+        ${applicationFor ./tests/upstream "grapheme-range" "NativeStringMatch.borrowed/0" null} > affix-native.out
+        diff -u affix-beam.out affix-native.out
+        for mode in one list; do
+          for text in alphabet phantom goodbye "" café; do
+            elixir -r ${./tests/upstream/grapheme-range.ex} -e "NativeStringMatch.main()" -- "$mode" "$text" > affix-beam.out
+            ${applicationFor ./tests/upstream "grapheme-range" "NativeStringMatch.main/0" null} "$mode" "$text" > affix-native.out
+            diff -u affix-beam.out affix-native.out
+          done
+        done
         diff -u ${upstreamFixtures}/sigils.cases sigils.out
         diff -u ${upstreamFixtures}/with.cases with.out
         diff -u ${upstreamFixtures}/inspect.cases inspect.out

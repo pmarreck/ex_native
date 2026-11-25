@@ -85,14 +85,11 @@ defmodule ExNative.Frontend.Capture do
     if Enum.any?(origins, fn {_parent, frames} ->
          length(frames) > length(Enum.uniq_by(frames, & &1.arity))
        end) do
-      locations = function_locations(bytecode)
+      facts = function_facts(bytecode)
 
       Map.new(origins, fn {parent, frames} ->
         {parent, Enum.map(frames, fn frame ->
-          case Map.fetch(locations, {frame.name, frame.arity}) do
-            {:ok, location} -> Map.put(frame, :location, location)
-            :error -> frame
-          end
+          Map.merge(frame, Map.get(facts, {frame.name, frame.arity}, %{}))
         end)}
       end)
     else
@@ -100,16 +97,31 @@ defmodule ExNative.Frontend.Capture do
     end
   end
 
-  defp function_locations(bytecode) do
+  defp function_facts(bytecode) do
     with {:ok, _module, code, lines} <- beam_locations(bytecode) do
-      for {:function, name, arity, _, [{:line, index} | _]} <- code,
+      for {:function, name, arity, _, [{:line, index} | _] = instructions} <- code,
           {:ok, location} <- [Map.fetch(lines, index)],
           into: %{},
-          do: {{Atom.to_string(name), arity}, location}
+          do: {{Atom.to_string(name), arity},
+            %{location: location, literal_raise: literal_raise(instructions)}}
     else
       _ -> %{}
     end
   end
+
+  # Match the full terminal instruction sequence of a literal RuntimeError in
+  # the pinned compiler. A string appearing elsewhere is insufficient.
+  defp literal_raise([
+    {:line, _}, {:label, _}, {:func_info, _, _, _}, {:label, _},
+    {:allocate, 0, 0},
+    {:move, {:literal, message}, {:x, 0}},
+    {:call_ext, 1, {:extfunc, RuntimeError, :exception, 1}},
+    {:move, {:literal, [error_info: %{module: Exception}]}, {:x, 2}},
+    {:move, {:atom, :none}, {:x, 1}},
+    {:call_ext_last, 3, {:extfunc, :erlang, :error, 3}, 0}
+  ]) when is_binary(message), do: Base.encode16(message, case: :lower)
+
+  defp literal_raise(_instructions), do: nil
 
   defp beam_locations(bytecode) do
     with {:ok, {module, [{~c"Line", chunk}]}} <- :beam_lib.chunks(bytecode, [~c"Line"]),

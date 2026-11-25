@@ -148,6 +148,19 @@ def check_anonymous_frames(source, application, work, env):
     assert beam.stdout == built.stdout, (beam, built)
 
 
+def check_same_line_frames(source, application, work, env):
+    oracle = ["elixir", "-r", source, "-e", "Logger.configure(level: :none); NativeActorFailures.same_line_frames()"]
+    beam = run(oracle, (), work, env)
+    native = run([application["executable"]], (), work, env)
+    assert beam.returncode == native.returncode == 0 and beam.stderr == b"", (beam, native)
+    assert beam.stdout == native.stdout, (beam, native)
+    first, first_name, first_file, first_line, last, last_name, last_file, last_line = beam.stdout.decode().splitlines()
+    assert (first, last) == ("same-line first", "same-line second")
+    assert (first_name, last_name) == ("-launch_same_line/0-fun-1-", "-launch_same_line/0-fun-0-")
+    assert Path(first_file) == Path(last_file) == source and first_line == last_line
+    assert "defp launch_same_line" in source.read_text().splitlines()[int(first_line) - 1]
+
+
 def check_match_failures(source, application, work, env):
     oracle = ["elixir", "-r", source, "-e", "Logger.configure(level: :none); NativeActorFailures.matched()"]
     for argument, tag, function in [
@@ -259,6 +272,7 @@ if __name__ == "__main__":
         check_bad_boolean(source / "bad-boolean.ex", paths, work, env)
         check_arithmetic_failures(source / "failures.ex", paths["arithmetic-failures"], work, env)
         check_anonymous_frames(source / "failures.ex", paths["anonymous-frames"], work, env)
+        check_same_line_frames(source / "failures.ex", paths["same-line-frames"], work, env)
         check_races(source / "races.ex", paths["races"], work, env)
         check_isolation(source / "isolation.ex", paths["isolation"], work, env)
     print("Local actor references, name registration, monitors, and typed exit signals passed")

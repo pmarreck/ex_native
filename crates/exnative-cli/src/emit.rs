@@ -14,8 +14,8 @@ use crate::analysis::{
     ActorFailures, Adapter, BitPosition, BooleanOp, CollectorValue, EtfPayload, ExprKind,
     ForDomain, FunctionId, FunctionTail, GraphemeOp, GraphemeRange, ListAccess, ListDomain,
     ListEnd, ListFallback, ListOperation, ListPredicate, MatchStep, Program, Projection, RadixOp,
-    RaiseKind, RandomAlgorithm, RegexCapture, RegexRun, RescueMessage, SpawnSignal, Target,
-    TransferKind, TrimOp, Type, TypedExpr, actor_division_name, puts_types,
+    RaiseKind, RandomAlgorithm, RegexCapture, RegexRun, RescueMessage, SpawnSignal, StringMatch,
+    Target, TransferKind, TrimOp, Type, TypedExpr, actor_division_name, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -2735,18 +2735,6 @@ fn expression<'a>(
             )
             .unwrap();
         }
-        ExprKind::BinaryContains(left, right) => {
-            rust.push_str("{ let _haystack = ");
-            expression(left, indices, rust, line, mappings, representation);
-            rust.push_str("; let _needle = ");
-            expression(right, indices, rust, line, mappings, representation);
-            if representation.owned_binary {
-                rust.push_str(
-                    "; let _haystack = _haystack.as_bytes(); let _needle = _needle.as_bytes()",
-                );
-            }
-            rust.push_str("; if _needle.is_empty() || _haystack.windows(_needle.len()).any(|part| part == _needle) { \"true\" } else { \"false\" } }");
-        }
         ExprKind::Bitstring { bytes, bits } => {
             write!(rust, "Bitstring::literal(&{bytes:?}, {bits})").unwrap();
         }
@@ -2802,15 +2790,15 @@ fn expression<'a>(
                 rust.push(')');
             }
         }
-        ExprKind::StartsWith(subject, prefix) => {
+        ExprKind::StringMatch(operation, subject, patterns) => {
             rust.push_str("{ let _subject = ");
             expression(subject, indices, rust, line, mappings, representation);
-            rust.push_str("; let _prefix = ");
-            expression(prefix, indices, rust, line, mappings, representation);
+            rust.push_str("; let _patterns = ");
+            expression(patterns, indices, rust, line, mappings, representation);
             if representation.owned_binary {
                 rust.push_str("; let _subject = _subject.as_bytes()");
             }
-            let matched = prefix_test(prefix.ty, representation);
+            let matched = string_match(*operation, patterns.ty, representation);
             write!(
                 rust,
                 "; if {matched} {{ \"true\" }} else {{ \"false\" }} }}"
@@ -5121,28 +5109,37 @@ fn list_sequence(
     }
 }
 
-fn prefix_test(ty: Type, representation: Representation<'_>) -> String {
+fn string_match(operation: StringMatch, ty: Type, representation: Representation<'_>) -> String {
     let shapes = representation.shapes;
     if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, shapes.get(ty)) {
-        let mut test = String::from("match _prefix { ");
+        let mut test = String::from("match _patterns { ");
         for (index, member) in members.iter().enumerate() {
-            let branch = prefix_test(*member, representation);
-            write!(test, "Shape{id}::V{index}(_prefix) => {branch}, ").unwrap();
+            let branch = string_match(operation, *member, representation);
+            write!(test, "Shape{id}::V{index}(_patterns) => {branch}, ").unwrap();
         }
         test.push('}');
-        test
-    } else if ty == Type::Binary {
-        if representation.owned_binary {
-            "_subject.starts_with(_prefix.as_bytes())".into()
+        return test;
+    }
+    let matches = |pattern: &str| {
+        let bytes = if representation.owned_binary {
+            format!("{pattern}.as_bytes()")
         } else {
-            "_subject.starts_with(_prefix)".into()
+            pattern.to_owned()
+        };
+        match operation {
+            StringMatch::StartsWith => format!("_subject.starts_with({bytes})"),
+            StringMatch::EndsWith => format!("_subject.ends_with({bytes})"),
+            StringMatch::Contains => format!(
+                "{{ let _needle: &[u8] = {bytes}; _needle.is_empty() || _subject.windows(_needle.len()).any(|part| part == _needle) }}"
+            ),
         }
-    } else if list_element(ty, shapes).is_none() {
-        "false".into()
-    } else if representation.owned_binary {
-        "_prefix.iter().any(|candidate| _subject.starts_with(candidate.as_bytes()))".into()
+    };
+    if ty == Type::Binary {
+        matches("_patterns")
+    } else if list_element(ty, shapes).is_some() {
+        format!("_patterns.iter().any(|candidate| {})", matches("candidate"))
     } else {
-        "_prefix.iter().any(|candidate| _subject.starts_with(candidate))".into()
+        "false".into()
     }
 }
 

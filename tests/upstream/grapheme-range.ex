@@ -58,3 +58,21 @@ defmodule NativeUtf8Traversal do
     ]
   end
 end
+
+defmodule NativeStringMatch do
+  def borrowed do
+    IO.puts(String.starts_with?("alphabet", ["pha", "al"]))
+    IO.puts(String.ends_with?("alphabet", ["al", "bet"]))
+    IO.puts(String.contains?("alphabet", ["rise", "pha"]))
+    IO.puts(String.contains?("alphabet", [""]))
+    IO.puts(String.contains?("alphabet", []))
+  end
+
+  def main do
+    [mode, text] = System.argv()
+    prefix = if mode == "one", do: "al", else: ["al", "ph"]
+    IO.puts(String.starts_with?(text, prefix))
+    IO.puts(String.ends_with?(text <> <<255>>, [<<255>>, "bet"]))
+    IO.puts(String.contains?(text, prefix))
+  end
+end

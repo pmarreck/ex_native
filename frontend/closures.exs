@@ -20,6 +20,7 @@ defmodule ExNative.Frontend.Closures do
   defp assign_origins(lifted, origins) do
     source_arities = Enum.frequencies_by(lifted, & &1.arity)
     source_locations = Enum.frequencies_by(lifted, &{&1.arity, location(&1)})
+    source_raises = Enum.frequencies_by(lifted, &{&1.arity, location(&1), literal_raise(&1)})
     beam_origins = Enum.group_by(origins, & &1.arity)
 
     Enum.map(lifted, fn function ->
@@ -37,13 +38,31 @@ defmodule ExNative.Frontend.Closures do
 
             case {source_locations[{arity, location}], positions} do
               {1, [origin]} -> origin
-              _ -> nil
+              _ -> choose_literal_raise(function, location, positions, source_raises)
             end
         end
 
       if origin, do: Map.put(function, :stack_origin, Map.take(origin, [:name, :arity])), else: function
     end)
   end
+
+  defp choose_literal_raise(function, location, positions, source_raises) do
+    message = literal_raise(function)
+
+    with true <- is_binary(message),
+         1 <- source_raises[{function.arity, location, message}],
+         [origin] <- Enum.filter(positions, &(Map.get(&1, :literal_raise) == message)) do
+      origin
+    else
+      _ -> nil
+    end
+  end
+
+  defp literal_raise(%{implementation: %{clauses: [
+    %{guards: [], body: %{node: %{kind: "raise", message: %{node: %{kind: "binary", hex: message}}}}}
+  ]}}), do: message
+
+  defp literal_raise(_function), do: nil
 
   defp location(function), do: {Path.expand(function.span.file), function.span.line}
 
