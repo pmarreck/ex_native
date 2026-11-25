@@ -2664,10 +2664,21 @@ impl Analyzer<'_> {
             .retain(|name, _| reached_names.contains(name));
     }
 
+    fn reported_function(&self, id: &FunctionId) -> FunctionId {
+        let function = self.definitions[id];
+        if let Some(origin) = &function.enumerable_origin {
+            FunctionId::new(&id.module, origin, 3)
+        } else if function.enumerable_source.is_some() {
+            FunctionId::new(&id.module, "reduce", 3)
+        } else {
+            id.clone()
+        }
+    }
+
     fn path(&self, end: &str) -> Vec<String> {
         self.stack
             .iter()
-            .map(|frame| frame.source.to_string())
+            .map(|frame| self.reported_function(&frame.source).to_string())
             .chain([end.to_owned()])
             .collect()
     }
@@ -2680,7 +2691,7 @@ impl Analyzer<'_> {
         diagnostic.path = self
             .stack
             .iter()
-            .map(|frame| frame.source.to_string())
+            .map(|frame| self.reported_function(&frame.source).to_string())
             .collect();
         diagnostic
     }
@@ -2783,9 +2794,10 @@ impl Analyzer<'_> {
                 call,
             ));
         }
-        self.reachability
-            .functions
-            .insert(instance.to_string(), self.path(&id.to_string()));
+        self.reachability.functions.insert(
+            instance.to_string(),
+            self.path(&self.reported_function(id).to_string()),
+        );
         self.stack.push(CallFrame {
             source: id.clone(),
             instance: instance.clone(),
@@ -2842,11 +2854,7 @@ impl Analyzer<'_> {
                         kind: ExprKind::Variable(version),
                     })
                     .collect();
-                let source = if function.enumerable_source.is_some() {
-                    FunctionId::new(&id.module, "reduce", 3)
-                } else {
-                    id.clone()
-                };
+                let source = self.reported_function(id);
                 let (ty, kind) = self.match_clauses(
                     subjects,
                     clauses,

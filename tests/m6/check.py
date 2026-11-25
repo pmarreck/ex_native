@@ -169,6 +169,15 @@ def check_custom_collectable(source, paths, root, env):
         assert guarded == expected, (mode, guarded)
         if paths:
             assert run(paths["guarded-enumerable"]["executable"], mode, root=root, env=env) == guarded
+    for mode, expected in [
+        ("take", b"selected delegate\nremote delegate\nprivate delegate\nfirst\nsecond\n"),
+        ("direct", b"direct delegate\nfirst\nsecond\n"),
+    ]:
+        delegated = run("elixir", "-r", source, "-e", "NativeCustomCollection.delegated_enum()",
+                        "--", mode, root=root, env=env)
+        assert delegated == expected, (mode, delegated)
+        if paths:
+            assert run(paths["delegated-enumerable"]["executable"], mode, root=root, env=env) == delegated
     error = b"** (FunctionClauseError) no function clause matching in Enumerable.NativeGuardedSource.reduce/3"
     unhandled = run("elixir", "-r", source, "-e", "NativeCustomCollection.guarded_enum()", "--", "missing",
                     root=root, env=env, error=error + b"    \n")
@@ -479,6 +488,14 @@ def check_graphs(paths):
                     assert {"custom-enumerable", "for-range"} <= report["capabilities"].keys()
             elif name == "guarded-enumerable":
                 assert {"custom-enumerable", "for-list"} <= report["capabilities"].keys()
+            elif name == "delegated-enumerable":
+                assert {"custom-enumerable", "for-list"} <= report["capabilities"].keys()
+                reached_sources = {entry for path in report["functions"].values() for entry in path}
+                assert {
+                    "Enumerable.NativeDelegatedSource.reduce/3",
+                    "NativeDelegation.traversal/3",
+                    "NativeDelegation.finish/3",
+                } <= reached_sources, report["functions"]
             elif name == "changing-collector":
                 assert {"custom-collectable", "custom-collector-layouts", "for-into"} <= report["capabilities"].keys()
             elif name == "event-index":

@@ -32,6 +32,8 @@ pub struct Function {
     pub stack_origin: Option<StackOrigin>,
     #[serde(default)]
     pub enumerable_source: Option<EnumerableSource>,
+    #[serde(default)]
+    pub enumerable_origin: Option<String>,
     pub span: Span,
     #[serde(default)]
     pub specs: Vec<Spec>,

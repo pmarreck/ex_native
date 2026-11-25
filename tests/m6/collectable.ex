@@ -147,6 +147,38 @@ defimpl Enumerable, for: NativePostEffectSource do
   def slice(_value), do: {:error, __MODULE__}
 end
 
+defmodule NativeDelegatedSource do
+  defstruct [:mode, :values]
+end
+
+defmodule NativeDelegation do
+  def traversal(values, state, callback) do
+    IO.puts("remote delegate")
+    finish(values, state, callback)
+  end
+
+  defp finish(values, state, callback) do
+    IO.puts("private delegate")
+    Enumerable.List.reduce(values, state, callback)
+  end
+end
+
+defimpl Enumerable, for: NativeDelegatedSource do
+  def reduce(%NativeDelegatedSource{mode: "take", values: values}, state, callback) do
+    IO.puts("selected delegate")
+    NativeDelegation.traversal(values, state, callback)
+  end
+
+  def reduce(%NativeDelegatedSource{values: values}, state, callback) do
+    IO.puts("direct delegate")
+    Enumerable.List.reduce(values, state, callback)
+  end
+
+  def count(_), do: {:error, __MODULE__}
+  def member?(_, _), do: {:error, __MODULE__}
+  def slice(_), do: {:error, __MODULE__}
+end
+
 defmodule NativeCustomCollection do
   def main do
     mode = List.first(System.argv(), "ok")
@@ -198,6 +230,15 @@ defmodule NativeCustomCollection do
 
   def post_effect do
     for item <- %NativePostEffectSource{}, do: IO.puts(item)
+  end
+
+  def delegated_enum do
+    mode = List.first(System.argv(), "take")
+    source = %NativeDelegatedSource{mode: mode, values: ["first", "second"]}
+    for item <- source do
+      IO.puts(item)
+    end
+    :ok
   end
 
   def guarded_enum do

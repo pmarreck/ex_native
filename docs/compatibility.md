@@ -195,6 +195,8 @@ For a statically typed struct, `for ... into:` can call a reachable `Collectable
 
 ## Custom enumerable delegation
 
+A custom `Enumerable.reduce/3` may delegate through reached named three-argument functions when each forwards the accumulator and reducer unchanged. The source proof follows both remote and private calls to the native list or range implementation. The fixture checks runtime selection between direct and helper delegation, one execution of each setup effect, and the original helper names in reachability paths. Effects that run after enumeration still need a cleanup-aware lowering.
+
 A reachable struct `Enumerable.reduce/3` implementation can tail-delegate to `Enumerable.List.reduce/3` or `Enumerable.Range.reduce/3`. Multiple clauses and `case` or `cond` branches may select the source when they all delegate to the same built-in reducer and pass the reduction state and callback through unchanged. Native execution runs the selected source effects once before traversal. Tests cover guarded clauses, source effects, filters, empty input, range traversal, use with a custom collector, and the original protocol function name on a failed clause match. An implementation that reads the reduction state or callback before delegation or performs work after the delegated call receives a protocol diagnostic. Arbitrary state transitions and mixed reduction domains remain open.
 
 `Enum.map/2` uses the same native traversal for typed proper lists, argv, integer ranges, plain maps, and supported custom enumerables. The source expression runs before the callback expression, and traversal invokes the callback once per item. Tests cover a closure with effects, empty input, a captured function, and the effects of a custom `Enumerable` implementation.

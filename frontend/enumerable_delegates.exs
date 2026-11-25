@@ -1,39 +1,102 @@
 defmodule ExNative.Frontend.EnumerableDelegates do
   def add(functions) do
-    used = MapSet.new(functions, &{&1.module, &1.name, &1.arity})
+    definitions = Map.new(functions, &{function_key(&1), &1})
+    used = MapSet.new(Map.keys(definitions))
+    roots = for function <- functions, root?(function), do: function_key(function)
+    reached = reachable(roots, definitions, MapSet.new())
 
-    delegates =
-      Enum.flat_map(functions, fn
-        %{module: "Enumerable." <> _, name: "reduce", arity: 3, public: true} = function ->
-          case project(function.implementation) do
-            {implementation, domain} ->
-              if MapSet.member?(used, {"Enumerable." <> String.capitalize(domain), "reduce", 3}) do
-                []
-              else
-                name = available_name(function.module, used)
-
-                [
-                  %{
-                    function
-                    | name: name,
-                      arity: 1,
-                      public: false,
-                      specs: [],
-                      implementation: implementation
-                  }
-                  |> Map.merge(%{lifted: true, enumerable_source: domain})
-                ]
-              end
-
-            nil ->
-              []
-          end
-
-        _ ->
-          []
+    {candidates, _used} =
+      Enum.map_reduce(Enum.sort(reached), used, fn key, used ->
+        function = Map.fetch!(definitions, key)
+        name = available_name(function.module, used)
+        {{key, function, name}, MapSet.put(used, {function.module, name, 1})}
       end)
 
-    functions ++ delegates
+    builtins =
+      for {module, domain} <- [{"Enumerable.List", "list"}, {"Enumerable.Range", "range"}],
+          key = {module, "reduce", 3},
+          not MapSet.member?(used, key),
+          into: %{},
+          do: {key, {:builtin, domain}}
+
+    {targets, projected} = project_helpers(candidates, builtins, %{})
+
+    companions = Map.new(projected, fn {_key, function} -> {function_key(function), function} end)
+
+    reachable_companions =
+      roots
+      |> Enum.flat_map(fn key ->
+        case Map.get(targets, key) do
+          {name, _domain} when is_binary(name) -> [{elem(key, 0), name, 1}]
+          _ -> []
+        end
+      end)
+      |> reachable(companions, MapSet.new())
+
+    functions ++ (reachable_companions |> Enum.sort() |> Enum.map(&Map.fetch!(companions, &1)))
+  end
+
+  defp function_key(function), do: {function.module, function.name, function.arity}
+
+  defp root?(%{module: "Enumerable." <> _, name: "reduce", arity: 3, public: true}), do: true
+  defp root?(_function), do: false
+
+  defp reachable([], _definitions, visited), do: visited
+
+  defp reachable([key | pending], definitions, visited) do
+    if MapSet.member?(visited, key) or not Map.has_key?(definitions, key) do
+      reachable(pending, definitions, visited)
+    else
+      function = Map.fetch!(definitions, key)
+      calls =
+        function.implementation
+        |> referenced_calls(elem(key, 2))
+        |> Enum.map(fn {module, name, arity} -> {module || function.module, name, arity} end)
+
+      reachable(calls ++ pending, definitions, MapSet.put(visited, key))
+    end
+  end
+
+  defp referenced_calls(node, arity) when is_map(node) do
+    case node do
+      %{kind: "call", module: module, name: name, args: args} when length(args) == arity ->
+        [{module, name, arity} | referenced_calls(args, arity)]
+
+      _ ->
+        node |> Map.values() |> referenced_calls(arity)
+    end
+  end
+
+  defp referenced_calls(items, arity) when is_list(items), do: Enum.flat_map(items, &referenced_calls(&1, arity))
+  defp referenced_calls(_node, _arity), do: []
+
+  defp project_helpers(candidates, targets, projected) do
+    {remaining, {targets, refined}} =
+      Enum.map_reduce(candidates, {targets, projected}, fn {key, function, name} = candidate, {targets, found} ->
+        case project(function.implementation, {function.module, targets}) do
+          {implementation, domain} ->
+            companion = %{function | name: name, arity: 1, specs: [], implementation: implementation}
+            companion = Map.put(companion, :lifted, true)
+
+            companion =
+              if root?(function) do
+                Map.put(companion, :enumerable_source, domain)
+              else
+                Map.put(companion, :enumerable_origin, function.name)
+              end
+
+            {nil, {Map.put(targets, key, {name, domain}), Map.put(found, key, companion)}}
+
+          nil ->
+            {candidate, {targets, found}}
+        end
+      end)
+
+    if map_size(refined) == map_size(projected) do
+      {targets, refined}
+    else
+      project_helpers(Enum.reject(remaining, &is_nil/1), targets, refined)
+    end
   end
 
   defp available_name(module, used) do
@@ -42,21 +105,21 @@ defmodule ExNative.Frontend.EnumerableDelegates do
     |> Enum.find(&(not MapSet.member?(used, {module, &1, 1})))
   end
 
-  defp project(%{kind: "direct", params: [source, state, callback], body: body} = implementation) do
-    case projected_body(body, [state, callback]) do
+  defp project(%{kind: "direct", params: [source, state, callback], body: body} = implementation, targets) do
+    case projected_body(body, [state, callback], targets) do
       {body, domain} -> {%{implementation | params: [source], body: body}, domain}
       nil -> nil
     end
   end
 
-  defp project(%{kind: "clauses", clauses: clauses} = implementation) do
-    case project_branches(clauses, &project_clause/1) do
+  defp project(%{kind: "clauses", clauses: clauses} = implementation, targets) do
+    case project_branches(clauses, &project_clause(&1, targets)) do
       {clauses, domain} -> {%{implementation | clauses: clauses}, domain}
       nil -> nil
     end
   end
 
-  defp project(_implementation), do: nil
+  defp project(_implementation, _targets), do: nil
 
   defp project_clause(%{
          patterns: [
@@ -66,19 +129,19 @@ defmodule ExNative.Frontend.EnumerableDelegates do
          ],
          guards: guards,
          body: body
-       } = clause)
+       } = clause, targets)
        when is_integer(state) and is_integer(callback) and state != callback do
     control = [state, callback]
 
     with false <- reads_control?([source | guards], control),
-         {body, domain} <- projected_body(body, control) do
+         {body, domain} <- projected_body(body, control, targets) do
       {%{clause | patterns: [source], body: body}, domain}
     else
       _ -> nil
     end
   end
 
-  defp project_clause(_clause), do: nil
+  defp project_clause(_clause, _targets), do: nil
 
   defp project_branches(branches, project) do
     with [{_, domain} | _] = projected <- Enum.map(branches, project),
@@ -89,30 +152,30 @@ defmodule ExNative.Frontend.EnumerableDelegates do
     end
   end
 
-  defp projected_body(%{node: %{kind: "block", items: [_ | _] = items} = node} = body, control) do
+  defp projected_body(%{node: %{kind: "block", items: [_ | _] = items} = node} = body, control, targets) do
     {last, prefix} = List.pop_at(items, -1)
 
     with false <- reads_control?(prefix, control),
-         {source, domain} <- projected_body(last, control) do
+         {source, domain} <- projected_body(last, control, targets) do
       {%{body | node: %{node | items: prefix ++ [source]}}, domain}
     else
       _ -> nil
     end
   end
 
-  defp projected_body(%{node: %{kind: "case", subject: subject, clauses: clauses} = node} = body, control) do
+  defp projected_body(%{node: %{kind: "case", subject: subject, clauses: clauses} = node} = body, control, targets) do
     with false <- reads_control?(subject, control),
-         {clauses, domain} <- project_branches(clauses, &project_case_clause(&1, control)) do
+         {clauses, domain} <- project_branches(clauses, &project_case_clause(&1, control, targets)) do
       {%{body | node: %{node | clauses: clauses}}, domain}
     else
       _ -> nil
     end
   end
 
-  defp projected_body(%{node: %{kind: "cond", entries: entries} = node} = body, control) do
+  defp projected_body(%{node: %{kind: "cond", entries: entries} = node} = body, control, targets) do
     project = fn [condition, body] ->
       with false <- reads_control?(condition, control),
-           {body, domain} <- projected_body(body, control) do
+           {body, domain} <- projected_body(body, control, targets) do
         {[condition, body], domain}
       else
         _ -> nil
@@ -130,28 +193,31 @@ defmodule ExNative.Frontend.EnumerableDelegates do
            node: %{
              kind: "call",
              module: module,
-             name: "reduce",
+             name: name,
              args: [
                source,
                %{node: %{kind: "variable", version: state}},
                %{node: %{kind: "variable", version: callback}}
              ]
-           }
-         },
-         [state, callback]
-       )
-       when module in ["Enumerable.List", "Enumerable.Range"] do
-    unless reads_control?(source, [state, callback]) do
-      domain = if module == "Enumerable.List", do: "list", else: "range"
-      {source, domain}
+           } = call
+         } = body,
+         [state, callback],
+         {owner, targets}
+       ) do
+    if not reads_control?(source, [state, callback]) do
+      case Map.get(targets, {module || owner, name, 3}) do
+        {:builtin, domain} -> {source, domain}
+        {name, domain} -> {%{body | node: %{call | name: name, args: [source]}}, domain}
+        nil -> nil
+      end
     end
   end
 
-  defp projected_body(_body, _control), do: nil
+  defp projected_body(_body, _control, _targets), do: nil
 
-  defp project_case_clause(%{patterns: patterns, guards: guards, body: body} = clause, control) do
+  defp project_case_clause(%{patterns: patterns, guards: guards, body: body} = clause, control, targets) do
     with false <- reads_control?(patterns ++ guards, control),
-         {body, domain} <- projected_body(body, control) do
+         {body, domain} <- projected_body(body, control, targets) do
       {%{clause | body: body}, domain}
     else
       _ -> nil
