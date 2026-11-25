@@ -45,10 +45,36 @@ def check(compiler, fixture, scratch):
         assert oracle.stdout == expected and ran.stdout == oracle.stdout, (oracle.stdout, ran.stdout)
     assert set(scratch.iterdir()) == before_run, "run left an output in the working directory"
     actor = run(
-        compiler.with_name("exn"), "run", "hello.ex", "--entry", "Hello.main/0", "--actor",
-        "--diagnostics", "json", cwd=scratch, env=env, status=2,
+        compiler.with_name("exn"), "run", "arguments.ex", "--entry", "Arguments.main/0",
+        "--actor", "--release", "--", *app_arguments, cwd=scratch, env=env,
     )
-    assert json.loads(actor.stderr)["code"] == "EXN-TARGET-UNAVAILABLE", actor.stderr
+    assert actor.stdout == b"--actor|--target|actor|a b||caf\xc3\xa9|--|--release\n", actor
+    oracle = run(
+        "elixir", "-r", "hello.ex", "-e", "Hello.main()", cwd=scratch, env=env,
+    )
+    actor = run(
+        compiler.with_name("exn"), "run", "hello.ex", "--entry", "Hello.main/0",
+        "--target", "actor", "--release", cwd=scratch, env=env,
+    )
+    assert actor.stdout == oracle.stdout == b"hello world\n", actor
+    report = run(
+        compiler, "explain-reachability", "hello.ex", "--entry", "Hello.main/0", "--actor",
+        cwd=scratch, env=env,
+    )
+    graph = json.loads(report.stdout)
+    assert graph["dependencies"] == ["tokio"]
+    assert graph["capabilities"]["actors"] == ["Hello.main/0", "actors"]
+    actors_source = scratch / "actors.ex"
+    actors_source.write_text(
+        "defmodule Actors do\n  def main, do: spawn(fn -> :ok end)\nend\n"
+    )
+    actor_operation = run(
+        compiler, "check", "actors.ex", "--entry", "Actors.main/0", "--actor",
+        "--diagnostics", "json", cwd=scratch, env=env, status=1,
+    )
+    actor_diagnostic = json.loads(actor_operation.stderr)
+    assert actor_diagnostic["code"] == "EXN-ACTOR-UNSUPPORTED", actor_diagnostic
+    assert actor_diagnostic["path"][-1] == "actors", actor_diagnostic
     duplicate_target = run(
         compiler.with_name("exn"), "check", "hello.ex", "--entry", "Hello.main/0", "--native",
         "--actor", "--diagnostics", "json", cwd=scratch, env=env, status=2,
@@ -75,6 +101,11 @@ def check(compiler, fixture, scratch):
             "--native", profile, cwd=scratch, env=env, status=1,
         )
         assert not failed.stdout and b"(ArithmeticError)" in failed.stderr, failed.stderr
+    failed = run(
+        compiler, "run", "arithmetic-error.ex", "--entry", "ArithmeticErrorCase.main/0",
+        "--actor", "--release", cwd=scratch, env=env, status=1,
+    )
+    assert not failed.stdout and b"(ArithmeticError)" in failed.stderr, failed.stderr
     arguments = ("build", "hello.ex", "--entry", "Hello.main/0", "--target", "native")
     release = run(compiler, *arguments, "--release", "--out", "hello release", cwd=scratch, env=env)
     assert not release.stdout, release.stdout

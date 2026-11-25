@@ -1,8 +1,16 @@
 use std::collections::VecDeque;
+use std::future::Future;
 use std::sync::{Arc, Mutex, Weak};
 
 use tokio::sync::Notify;
 use tokio::time::{Instant, timeout_at};
+
+pub fn run_root<T>(entry: impl Future<Output = T>) -> std::io::Result<T> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_time()
+        .build()?;
+    Ok(runtime.block_on(entry))
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ActorId {

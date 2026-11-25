@@ -4,7 +4,7 @@ mod actor;
 
 #[cfg(test)]
 mod tests {
-    use super::actor::{ActorId, Deadline, Inbox};
+    use super::actor::{ActorId, Deadline, Inbox, run_root};
     use std::future::{Future, poll_fn};
     use std::pin::pin;
     use std::sync::Arc;
@@ -21,6 +21,18 @@ mod tests {
                 pause();
                 test.await;
             });
+    }
+
+    #[test]
+    fn root_runs_inside_a_tokio_runtime_with_timers() {
+        run_root(async {
+            assert_eq!(
+                tokio::runtime::Handle::current().runtime_flavor(),
+                tokio::runtime::RuntimeFlavor::MultiThread,
+            );
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        })
+        .unwrap();
     }
 
     #[test]
@@ -148,6 +160,33 @@ mod tests {
             pid.send(123);
             advance(Duration::from_millis(10)).await;
             assert_eq!(waiting.await, Some(123));
+        });
+    }
+
+    #[test]
+    fn infinite_receive_resumes_at_the_first_unscanned_message() {
+        run(async {
+            let (mut inbox, pid) = Inbox::new(ActorId {
+                runtime: 1,
+                process: 1,
+            });
+            let mut visited = Vec::new();
+            pid.send(1);
+            pid.send(2);
+            {
+                let mut waiting = pin!(inbox.receive(Deadline::Infinite, |value| {
+                    visited.push(*value);
+                    (*value == 3).then_some(*value)
+                }));
+                poll_fn(|cx| {
+                    assert!(waiting.as_mut().poll(cx).is_pending());
+                    Poll::Ready(())
+                })
+                .await;
+                pid.send(3);
+                assert_eq!(waiting.await, Some(3));
+            }
+            assert_eq!(visited, [1, 2, 3]);
         });
     }
 

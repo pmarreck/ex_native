@@ -1,6 +1,15 @@
 { pkgs, rust }:
-{ src, release ? true, cargoVendor ? null, pcre2 ? null, ryu ? null, smallSysroot ? null }:
+{ src, release ? true, cargoVendor ? null, actorVendor ? null, pcre2 ? null, ryu ? null, smallSysroot ? null }:
 assert smallSysroot == null || release;
+let
+  vendor =
+    if cargoVendor == null then actorVendor
+    else if actorVendor == null then cargoVendor
+    else pkgs.symlinkJoin {
+      name = "exnative-actor-application-vendor";
+      paths = [ cargoVendor actorVendor ];
+    };
+in
 pkgs.stdenvNoCC.mkDerivation {
   pname = "exnative-application";
   version = "0.0.0";
@@ -11,13 +20,13 @@ pkgs.stdenvNoCC.mkDerivation {
   buildPhase = ''
     runHook preBuild
     export CARGO_HOME="$TMPDIR/cargo"
-    ${pkgs.lib.optionalString (cargoVendor != null) ''
+    ${pkgs.lib.optionalString (vendor != null) ''
       mkdir -p "$CARGO_HOME"
       cat > "$CARGO_HOME/config.toml" <<'EOF'
       [source.crates-io]
       replace-with = "vendored"
       [source.vendored]
-      directory = "${cargoVendor}"
+      directory = "${vendor}"
       EOF
     ''}
     ${pkgs.lib.optionalString (smallSysroot != null) ''

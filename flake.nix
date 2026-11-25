@@ -93,7 +93,7 @@
         meta.license = pkgs.lib.licenses.boost;
       };
       appBuilder = pkgs.writeText "exnative-build.nix" ''
-        { srcDir, release, bigint, graphemes ? false, regex ? false, floatText ? false, small ? false }:
+        { srcDir, release, bigint, graphemes ? false, regex ? false, floatText ? false, actors ? false, small ? false }:
         (import ${./nix/application.nix} {
           pkgs = import ${nixpkgs} { system = "${system}"; };
           rust = builtins.storePath "${rust}";
@@ -103,6 +103,7 @@
           smallSysroot = if small then builtins.storePath "${smallSysroot}" else null;
           pcre2 = if regex then builtins.storePath "${regexPcre2.out}" else null;
           ryu = if floatText then builtins.storePath "${floatShort}" else null;
+          actorVendor = if actors then builtins.storePath "${actorVendor}" else null;
           cargoVendor =
             if bigint && graphemes then builtins.storePath "${bigintGraphemeVendor}"
             else if bigint then builtins.storePath "${bigintVendor}"
@@ -456,7 +457,7 @@
         }}
         touch "$out"
       '';
-      actorTestVendor = pkgs.rustPlatform.importCargoLock { lockFile = ./tests/m8/Cargo.lock; };
+      actorVendor = pkgs.rustPlatform.importCargoLock { lockFile = ./tests/m8/Cargo.lock; };
       m8Mailbox = pkgs.runCommand "exnative-m8-mailbox-check" {
         nativeBuildInputs = [ rust ];
       } ''
@@ -470,7 +471,7 @@
         [source.crates-io]
         replace-with = "vendored"
         [source.vendored]
-        directory = "${actorTestVendor}"
+        directory = "${actorVendor}"
         EOF
         export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes"
         timeout 60s cargo test --frozen --target ${target}

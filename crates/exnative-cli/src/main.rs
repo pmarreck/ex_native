@@ -15,7 +15,7 @@ mod shapes;
 mod type_predicate;
 mod wire;
 
-use analysis::FunctionId;
+use analysis::{FunctionId, Target};
 use diagnostic::Diagnostic;
 use std::env;
 use std::ffi::OsString;
@@ -89,6 +89,7 @@ enum ApplicationProfile {
 
 struct Options {
     action: Action,
+    target: Target,
     source: PathBuf,
     entry: FunctionId,
     output: Option<PathBuf>,
@@ -131,7 +132,7 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
 
     let options = parse(args)?;
     let definitions = capture(&options.source, json)?;
-    let program = analysis::analyze(&definitions, options.entry)
+    let program = analysis::analyze(&definitions, options.entry, options.target)
         .map_err(|error| (if error.code == "EXN-INTERNAL" { 70 } else { 1 }, error))?;
     match options.action {
         Action::Check => {}
@@ -248,24 +249,17 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
             }
         }
     }
-    match target {
-        Some("native") => {}
-        Some("actor") => {
-            return Err((
-                2,
-                Diagnostic::error(
-                    "EXN-TARGET-UNAVAILABLE",
-                    "the actor target is scheduled for M8",
-                ),
-            ));
-        }
+    let target = match target {
+        Some("native") => Target::Native,
+        Some("actor") => Target::Actor,
         _ => return Err(invocation("choose --native or --actor (or use --target)")),
-    }
+    };
     let entry =
         parse_entry(entry.ok_or_else(|| invocation("expected --entry Module.function/0"))?)?;
     let source = source.ok_or_else(|| invocation("expected an Elixir source file"))?;
     Ok(Options {
         action,
+        target,
         entry,
         source,
         output,
@@ -437,6 +431,15 @@ fn build(
             "--arg",
             "floatText",
             if program.uses_float_text() {
+                "true"
+            } else {
+                "false"
+            },
+        ])
+        .args([
+            "--arg",
+            "actors",
+            if program.target == Target::Actor {
                 "true"
             } else {
                 "false"

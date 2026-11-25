@@ -8,8 +8,8 @@ mod tail;
 use crate::analysis::{
     Adapter, BitPosition, BooleanOp, CollectorValue, ExprKind, ForDomain, FunctionId, FunctionTail,
     GraphemeOp, ListAccess, ListDomain, ListOperation, ListPredicate, MatchStep, Program,
-    Projection, RadixOp, RaiseKind, RegexCapture, RegexRun, RescueMessage, TransferKind, TrimOp,
-    Type, TypedExpr, puts_types,
+    Projection, RadixOp, RaiseKind, RegexCapture, RegexRun, RescueMessage, Target, TransferKind,
+    TrimOp, Type, TypedExpr, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -52,6 +52,7 @@ const WORKSPACE: &str = "\n[workspace]\n";
 const BIGINT_DEPENDENCY: &str =
     "ibig = { version = \"=0.3.6\", default-features = false, features = [\"std\"] }";
 const GRAPHEME_DEPENDENCY: &str = "unicode-segmentation = \"=1.12.0\"";
+const TOKIO_DEPENDENCY: &str = "tokio = { version = \"=1.48.0\", default-features = false, features = [\"rt-multi-thread\", \"sync\", \"time\"] }";
 
 #[derive(Clone, Copy)]
 struct Representation<'a> {
@@ -670,15 +671,29 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         });
     }
     let entry = indices[&program.entry];
+    let actors = program.target == Target::Actor;
+    let entry_call = if actors {
+        rust.push_str("\nmod actor_runtime {\n");
+        rust.push_str(include_str!("runtime/actor.rs"));
+        rust.push_str("\n}\n");
+        let run = format!("actor_runtime::run_root(async {{ exn_{entry}() }})");
+        if runtime_errors {
+            format!("{run}.map_err(RuntimeError::from).and_then(std::convert::identity)")
+        } else {
+            format!("{run}?")
+        }
+    } else {
+        format!("exn_{entry}()")
+    };
     if runtime_errors {
         writeln!(
             rust,
-            "fn main() -> std::process::ExitCode {{\n    match exn_{entry}() {{\n        Ok(_) => std::process::ExitCode::SUCCESS,\n        Err(error) => error.report(),\n    }}\n}}"
+            "fn main() -> std::process::ExitCode {{\n    match {entry_call} {{\n        Ok(_) => std::process::ExitCode::SUCCESS,\n        Err(error) => error.report(),\n    }}\n}}"
         ).unwrap();
     } else {
         writeln!(
             rust,
-            "fn main() -> std::io::Result<()> {{\n    let _ = exn_{entry}()?;\n    Ok(())\n}}"
+            "fn main() -> std::io::Result<()> {{\n    let _ = {entry_call}?;\n    Ok(())\n}}"
         )
         .unwrap();
     }
@@ -687,19 +702,24 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
 
     fs::create_dir(directory.join("src"))?;
     fs::write(directory.join("src/main.rs"), rust)?;
-    let (manifest, lock) = runtime_package(bigint, graphemes);
+    let (manifest, lock) = runtime_package(bigint, graphemes, actors);
     fs::write(directory.join("Cargo.toml"), manifest)?;
     fs::write(directory.join("Cargo.lock"), lock)?;
     fs::write(directory.join("source-map.json"), source_map)?;
     fs::write(directory.join("reachability.json"), report)
 }
 
-fn runtime_package(bigint: bool, graphemes: bool) -> (String, String) {
+fn runtime_package(bigint: bool, graphemes: bool, actors: bool) -> (String, String) {
     let dependencies = [
         bigint.then_some((
             "ibig",
             BIGINT_DEPENDENCY,
             include_str!("runtime/Cargo.bigint.lock"),
+        )),
+        actors.then_some((
+            "tokio",
+            TOKIO_DEPENDENCY,
+            include_str!("runtime/Cargo.actors.lock"),
         )),
         graphemes.then_some((
             "unicode-segmentation",
@@ -708,7 +728,7 @@ fn runtime_package(bigint: bool, graphemes: bool) -> (String, String) {
         )),
     ];
     let mut manifest = [MANIFEST, WORKSPACE].concat();
-    if !bigint && !graphemes {
+    if dependencies.iter().all(Option::is_none) {
         return (manifest, LOCK.into());
     }
 

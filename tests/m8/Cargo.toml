@@ -8,4 +8,4 @@ publish = false
 path = "mailbox.rs"
 
 [dependencies]
-tokio = { version = "=1.48.0", default-features = false, features = ["rt", "sync", "time", "test-util"] }
+tokio = { version = "=1.48.0", default-features = false, features = ["rt-multi-thread", "sync", "time", "test-util"] }

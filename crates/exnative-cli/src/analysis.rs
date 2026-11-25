@@ -722,7 +722,14 @@ pub struct RegexCompileResult {
     pub failure: Type,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Native,
+    Actor,
+}
+
 pub struct Program {
+    pub target: Target,
     pub entry: FunctionId,
     pub functions: BTreeMap<FunctionId, LoweredFunction>,
     pub reachability: Reachability,
@@ -1471,7 +1478,11 @@ pub enum ForCollection {
     Seed,
 }
 
-pub fn analyze(definitions: &[Function], entry: FunctionId) -> Result<Program, Diagnostic> {
+pub fn analyze(
+    definitions: &[Function],
+    entry: FunctionId,
+    target: Target,
+) -> Result<Program, Diagnostic> {
     let mut functions = BTreeMap::new();
     for function in definitions {
         let id = FunctionId::new(&function.module, &function.name, function.arity);
@@ -1489,7 +1500,7 @@ pub fn analyze(definitions: &[Function], entry: FunctionId) -> Result<Program, D
         .ok_or_else(|| {
             Diagnostic::error("EXN-ENTRY", format!("public entry {entry} is missing"))
         })?;
-    let mut analyzer = lower_functions(&functions, &entry, &function.span)?;
+    let mut analyzer = lower_functions(&functions, &entry, &function.span, target)?;
     analyzer.reachability.excluded_functions = functions
         .iter()
         .filter(|(id, function)| {
@@ -1516,6 +1527,7 @@ pub fn analyze(definitions: &[Function], entry: FunctionId) -> Result<Program, D
         analyzer.shapes.union(reasons)
     };
     let mut program = Program {
+        target,
         entry,
         functions: analyzer.lowered,
         reachability: analyzer.reachability,
@@ -1543,6 +1555,13 @@ pub fn analyze(definitions: &[Function], entry: FunctionId) -> Result<Program, D
     if program.uses_float_text() {
         program.reachability.dependencies.push("otp-ryu".to_owned());
     }
+    if target == Target::Actor {
+        program.reachability.capabilities.insert(
+            "actors".to_owned(),
+            vec![program.entry.to_string(), "actors".to_owned()],
+        );
+        program.reachability.dependencies.push("tokio".to_owned());
+    }
     Ok(program)
 }
 
@@ -1550,6 +1569,7 @@ fn lower_functions<'a>(
     definitions: &'a BTreeMap<FunctionId, &'a Function>,
     entry: &FunctionId,
     span: &Span,
+    target: Target,
 ) -> Result<Analyzer<'a>, Diagnostic> {
     let mut shapes = Shapes::default();
     let mut return_layouts = ReturnLayouts::new();
@@ -1558,6 +1578,7 @@ fn lower_functions<'a>(
     let mut remaining = 16;
     loop {
         let mut analyzer = Analyzer {
+            target,
             definitions,
             lowered: BTreeMap::new(),
             instances: BTreeMap::new(),
@@ -1638,6 +1659,7 @@ struct Callable {
 type ReturnLayouts = BTreeMap<FunctionId, BTreeMap<Vec<Type>, Type>>;
 
 struct Analyzer<'a> {
+    target: Target,
     definitions: &'a BTreeMap<FunctionId, &'a Function>,
     lowered: BTreeMap<FunctionId, LoweredFunction>,
     instances: BTreeMap<FunctionId, BTreeMap<Vec<Type>, FunctionId>>,
@@ -4376,11 +4398,18 @@ impl Analyzer<'_> {
     }
 
     fn actor_error(&self, operation: &str, span: &Span) -> Diagnostic {
-        let mut error = self.reject(
-            "EXN-TARGET",
-            format!("{operation} requires the actor target"),
-            span,
-        );
+        let mut error = match self.target {
+            Target::Native => self.reject(
+                "EXN-TARGET",
+                format!("{operation} requires the actor target"),
+                span,
+            ),
+            Target::Actor => self.reject(
+                "EXN-ACTOR-UNSUPPORTED",
+                format!("{operation} is not available in the actor backend yet"),
+                span,
+            ),
+        };
         error.path = self.path(operation);
         error.path.push("actors".into());
         error

@@ -273,7 +273,9 @@ Hyperfine 1.20.0 measured 15 runs after three warmups for each command, with Lin
 
 ## M8 actor runtime
 
-The [mailbox tests](../tests/m8/mailbox.rs) exercise typed messages over Tokio 1.48. Each inbox has one receiver. PIDs hold weak mailbox references, and closing an inbox releases its queued messages while preserving the source return value of a send to a stale PID. Receives leave unmatched messages in order. A zero timeout scans the queue present at entry. A finite deadline applies to the enqueue time, and incoming nonmatches leave that deadline intact. Virtual-time cases exercise both sides of the deadline after suspension. Connecting the runtime to source actor entries, process creation, and receive clauses remains open.
+`exn run examples/binary-codec.ex --entry ExNativeBinaryCodec.main/0 --actor --release` runs the entry on a Tokio 1.48 runtime. An entry using the existing synchronous language subset completes with its ordinary output and exit status. The actor package includes Tokio and its runtime features in the build, and the native package keeps its separate dependency graph. The public CLI check covers argument forwarding, source errors, and normal root return. Source-level process creation and selective receive remain open.
+
+The [mailbox tests](../tests/m8/mailbox.rs) exercise typed messages over Tokio. Each inbox has one receiver. PIDs hold weak mailbox references, and closing an inbox releases its queued messages while preserving the source return value of a send to a stale PID. Receives leave unmatched messages in order. A zero timeout scans the queue present at entry. A finite deadline applies to the enqueue time, and incoming nonmatches leave that deadline intact. Virtual-time cases exercise both sides of the deadline after suspension and confirm that an infinite receive resumes from its scan cursor.
 
 ## Planned BEAM interoperability
 
