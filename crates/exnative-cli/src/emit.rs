@@ -4570,12 +4570,17 @@ fn expression<'a>(
             limit,
             printable_limit,
             width,
+            modes,
             ..
         } => {
             rust.push_str("{ let _inspected = ");
             expression(value, indices, rust, line, mappings, representation);
             let name = inspect::function(value.ty);
-            write!(rust, "; let mut _out = ValueInspection::new({limit}, {printable_limit}, {width:?}); {name}(&mut _out, &_inspected); Binary::from_buffer(_out.finish().into_bytes()) }}").unwrap();
+            let styles = format!(
+                "InspectModes {{ radix: InspectRadix::{:?}, binaries: InspectBinaries::{:?}, charlists: InspectCharlists::{:?} }}",
+                modes.radix, modes.binaries, modes.charlists
+            );
+            write!(rust, "; let mut _out = ValueInspection::new({limit}, {printable_limit}, {width:?}, {styles}); {name}(&mut _out, &_inspected); Binary::from_buffer(_out.finish().into_bytes()) }}").unwrap();
         }
         ExprKind::MatchExceptionMessage(exception, value) => {
             rust.push_str("{ let _term = ");

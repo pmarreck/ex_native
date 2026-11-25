@@ -4,6 +4,7 @@ mod contracts;
 mod diagnostic;
 mod emit;
 mod ffi;
+mod inspect_modes;
 #[path = "runtime/int_checked.rs"]
 mod int_checked;
 #[path = "runtime/int_digits.rs"]

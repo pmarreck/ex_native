@@ -458,10 +458,14 @@ fn inspect_binary(bytes: &[u8]) -> String {
     inspect_binary_with_limit(bytes, &mut 200, 4096)
 }
 
-fn inspect_binary_with_limit(bytes: &[u8], limit: &mut usize, printable_limit: usize) -> String {
+fn printable_prefix(bytes: &[u8], limit: usize) -> &[u8] {
     // Four bytes per escaped item and one extra code point for lookahead.
-    let bound = printable_limit.saturating_add(1).saturating_mul(4);
-    let prefix = &bytes[..bytes.len().min(bound)];
+    let bound = limit.saturating_add(1).saturating_mul(4);
+    &bytes[..bytes.len().min(bound)]
+}
+
+fn inspect_binary_with_limit(bytes: &[u8], limit: &mut usize, printable_limit: usize) -> String {
+    let prefix = printable_prefix(bytes, printable_limit);
     if utf8_items(prefix)
         .take(printable_limit)
         .all(|item| item.is_ok_and(printable_codepoint))

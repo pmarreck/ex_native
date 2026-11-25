@@ -17,6 +17,7 @@ pub(super) fn function(ty: Type) -> String {
 }
 
 pub(super) fn emit(rust: &mut String, program: &Program, representation: Representation<'_>) {
+    rust.push_str(include_str!("../inspect_modes.rs"));
     rust.push_str(include_str!("../runtime/inspect_layout.rs"));
     rust.push_str(include_str!("../runtime/value_inspect.rs"));
     let shapes = representation.shapes;
@@ -31,10 +32,14 @@ pub(super) fn emit(rust: &mut String, program: &Program, representation: Represe
             }
         });
     }
+    let explicit_radix = program
+        .reachability
+        .capabilities
+        .contains_key("inspect-integer-radix");
     for ty in layouts {
         let name = function(ty);
         let rust_type = type_name(ty, representation);
-        let body = render(ty, representation);
+        let body = render(ty, representation, explicit_radix);
         writeln!(
             rust,
             "fn {name}(out: &mut ValueInspection, value: &{rust_type}) {{ {body} }}"
@@ -43,13 +48,33 @@ pub(super) fn emit(rust: &mut String, program: &Program, representation: Represe
     }
 }
 
-fn render(ty: Type, representation: Representation<'_>) -> String {
+fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) -> String {
     match ty {
+        Type::Integer if explicit_radix => {
+            let radix = if representation.bigint {
+                "Integer::Small(i64::from(out.modes.radix.base()))"
+            } else {
+                "i64::from(out.modes.radix.base())"
+            };
+            format!(r#"if out.modes.radix == InspectRadix::Decimal {{
+                use std::fmt::Write as _;
+                write!(out.text, "{{value}}").unwrap();
+            }} else {{
+                let digits = format_integer(value.clone(), {radix}).expect("verified inspect base");
+                let digits = std::str::from_utf8(digits.as_bytes()).expect("integer digits are ASCII");
+                out.number_text(digits);
+            }}"#)
+        }
+
         Type::Integer => "use std::fmt::Write as _; write!(out.text, \"{value}\").unwrap();".into(),
         Type::Atom => "out.text.push_str(std::str::from_utf8(inspect_atom_value(value).as_bytes()).expect(\"atom inspection is UTF-8\"));".into(),
         Type::Float => "out.text.push_str(std::str::from_utf8(inspect_float(f64::from_bits(value.0)).as_bytes()).expect(\"float inspection is ASCII\"));".into(),
-        Type::Binary => "let rendered = inspect_binary_with_limit(value.as_bytes(), &mut out.remaining, out.printable_limit); out.binary(&rendered);".into(),
-        Type::Bitstring => "let bits = value.bit_view(); out.binary(&bits.inspect_segments_with_limit(out.remaining)); out.remaining = out.remaining.saturating_sub(bits.bits.div_ceil(8));".into(),
+        Type::Binary => "out.byte_string(value.as_bytes());".into(),
+        Type::Bitstring => "let bits = value.bit_view();
+            out.segments((0..bits.bits).step_by(8).map(|start| {
+                let width = (bits.bits - start).min(8);
+                (bits.chunk(start, width), width)
+            }), bits.bits.div_ceil(8));".into(),
         Type::BinaryList => list(Type::Binary, representation),
         Type::Shape(id) => match representation.shapes.get(ty).expect("initialized shape") {
             Shape::Tuple(fields) => tuple(fields),
@@ -94,14 +119,14 @@ fn render(ty: Type, representation: Representation<'_>) -> String {
                 let mut display_arms = String::new();
                 for (index, head) in heads.into_iter().enumerate() {
                     let access = format!("&value{}.0", ".1".repeat(index));
-                    let ascii = ascii_code(head, &format!("({access})"), representation)
+                    let ascii = char_code(head, &format!("({access})"), representation)
                         .unwrap_or_else(|| "None".into());
                     let nested = function(head);
                     write!(ascii_arms, "{index} => {ascii}, ").unwrap();
                     write!(display_arms, "{index} => {nested}(out, {access}), ").unwrap();
                 }
                 let mut body = format!(r#"if out.printable_limit <= {head_count}
-                    && out.ascii_list(0..{head_count}, {}, |index| match index {{
+                    && out.list_text(0..{head_count}, {}, |index| match index {{
                         {ascii_arms} _ => unreachable!("cons cell index"),
                     }}) {{ return; }}
                     out.cons({head_count}, |out, index| match index {{ {display_arms}"#,
@@ -113,12 +138,12 @@ fn render(ty: Type, representation: Representation<'_>) -> String {
             Shape::RecursiveList(element) => {
                 let nested = function(*element);
                 let current = function(ty);
-                let ascii = if let Some(code) = ascii_code(*element, "leaf", representation) {
+                let ascii = if let Some(code) = char_code(*element, "leaf", representation) {
                     format!("match item {{ RecursiveItem::Leaf(leaf) => {code}, RecursiveItem::Branch(_) => None }}")
                 } else {
                     "None".into()
                 };
-                let mut body = format!("if out.ascii_list(value.iter(), value.len(), |item| {ascii}) {{ return; }} ");
+                let mut body = format!("if out.list_text(value.iter(), value.len(), |item| {ascii}) {{ return; }} ");
                 write!(body, "out.sequence(\"[\", \"]\", SectionStyle::List, value.iter(), |out, item| match item {{
                     RecursiveItem::Leaf(leaf) => {nested}(out, leaf),
                     RecursiveItem::Branch(list) => {current}(out, list),
@@ -126,12 +151,12 @@ fn render(ty: Type, representation: Representation<'_>) -> String {
                 body
             }
             Shape::ImproperList { item, terminal } => {
-                let ascii = ascii_code(*item, "item", representation).unwrap_or_else(|| "None".into());
+                let ascii = char_code(*item, "item", representation).unwrap_or_else(|| "None".into());
                 let item = function(*item);
                 let terminal = function(*terminal);
                 format!(r#"let heads = value.0.len();
                     if out.printable_limit <= heads
-                        && out.ascii_list(value.0.iter(), heads.saturating_add(1), |item| {ascii}) {{ return; }}
+                        && out.list_text(value.0.iter(), heads.saturating_add(1), |item| {ascii}) {{ return; }}
                     let mut _items = value.0.iter();
                     out.cons(heads, |out, _| {item}(out, _items.next().expect("cons cell index")), |out| {terminal}(out, &value.1));"#)
             }
@@ -174,9 +199,9 @@ fn tuple(fields: &[Type]) -> String {
 }
 
 fn list(element: Type, representation: Representation<'_>) -> String {
-    let ascii = ascii_code(element, "item", representation).unwrap_or_else(|| "None".into());
+    let ascii = char_code(element, "item", representation).unwrap_or_else(|| "None".into());
     let mut body =
-        format!("if out.ascii_list(value.iter(), value.len(), |item| {ascii}) {{ return; }} ");
+        format!("if out.list_text(value.iter(), value.len(), |item| {ascii}) {{ return; }} ");
     if let Some(test) = keyword_item(element, representation.shapes, false) {
         let render =
             keyword_item(element, representation.shapes, true).expect("same keyword shape");
@@ -198,14 +223,14 @@ fn list(element: Type, representation: Representation<'_>) -> String {
     body
 }
 
-fn ascii_code(ty: Type, name: &str, representation: Representation<'_>) -> Option<String> {
+fn char_code(ty: Type, name: &str, representation: Representation<'_>) -> Option<String> {
     if ty == Type::Integer {
         return Some(if representation.bigint {
             format!(
-                "match {name} {{ Integer::Small(value) => u8::try_from(*value).ok(), Integer::Big(_) => None }}"
+                "match {name} {{ Integer::Small(value) => u32::try_from(*value).ok().and_then(char::from_u32), Integer::Big(_) => None }}"
             )
         } else {
-            format!("u8::try_from(*{name}).ok()")
+            format!("u32::try_from(*{name}).ok().and_then(char::from_u32)")
         });
     }
     let (Type::Shape(id), Some(Shape::Union(members))) = (ty, representation.shapes.get(ty)) else {
@@ -213,7 +238,7 @@ fn ascii_code(ty: Type, name: &str, representation: Representation<'_>) -> Optio
     };
     let integer = members.iter().position(|ty| *ty == Type::Integer)?;
     let conversion =
-        ascii_code(Type::Integer, "number", representation).expect("integer conversion");
+        char_code(Type::Integer, "number", representation).expect("integer conversion");
     Some(format!(
         "match {name} {{ Shape{id}::V{integer}(number) => {conversion}, _ => None }}"
     ))

@@ -11,6 +11,7 @@ use crate::compare::Comparison;
 use crate::contracts::Contract;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::ffi::{Callback, Parameter, Prototype, Scalar, Value as CValue};
+use crate::inspect_modes::InspectModes;
 use crate::int_checked::{BinaryOp, Unary};
 use crate::numeric;
 use crate::shapes::{Shape, Shapes};
@@ -2220,6 +2221,7 @@ pub enum ExprKind {
         limit: usize,
         printable_limit: usize,
         width: Option<usize>,
+        modes: InspectModes,
     },
     RecursiveList(Box<TypedExpr>),
     RecursiveMapReturn {

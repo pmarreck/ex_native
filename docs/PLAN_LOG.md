@@ -81,3 +81,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [M9] Verify actor failure isolation and lifecycle races against Elixir under G09.
 - [x] [M6] Stabilize variable-length improper lists and qualify their remaining operations.
 - [x] [M6] Stabilize recursive result layouts in `Xml.element/2` and qualify the original XML parser. (done 2026-11-25 06:48 EST, commit fca3117)
+- [x] [M6] Survey the remaining Elixir snippets and add differential coverage for compilable workloads. The 57-file survey and its last differential fixtures are recorded in the compatibility report at `8a87bf7`.

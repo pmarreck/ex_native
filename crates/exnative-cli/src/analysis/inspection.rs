@@ -3,6 +3,7 @@ use super::{
     Type, TypedExpr,
 };
 use crate::diagnostic::Diagnostic;
+use crate::inspect_modes::{InspectBinaries, InspectCharlists, InspectModes, InspectRadix};
 use crate::shapes::Shape;
 use std::collections::BTreeSet;
 
@@ -13,6 +14,7 @@ struct InspectionOptions {
     printable_limit: usize,
     pretty: bool,
     width: usize,
+    modes: InspectModes,
 }
 
 impl Default for InspectionOptions {
@@ -23,6 +25,7 @@ impl Default for InspectionOptions {
             printable_limit: 4096,
             pretty: false,
             width: 80,
+            modes: InspectModes::default(),
         }
     }
 }
@@ -170,12 +173,17 @@ impl Analyzer<'_> {
         if layouts.contains(&Type::Float) {
             self.record_capability("float-formatting", name);
         }
+        if options.modes.radix != InspectRadix::Decimal && layouts.contains(&Type::Integer) {
+            self.record_capability("integer-formatting", name);
+            self.record_capability("inspect-integer-radix", name);
+        }
         let default = InspectionOptions::default();
-        let default_limits =
-            options.limit == default.limit && options.printable_limit == default.printable_limit;
+        let default_display = options.limit == default.limit
+            && options.printable_limit == default.printable_limit
+            && options.modes == default.modes;
         let scalar_width_irrelevant =
             !layouts.contains(&Type::Binary) && !layouts.contains(&Type::Bitstring);
-        let inspected = if default_limits
+        let inspected = if default_display
             && self.shapes.is_scalar(value.ty)
             && (width.is_none() || scalar_width_irrelevant)
         {
@@ -191,6 +199,7 @@ impl Analyzer<'_> {
                 limit: options.limit,
                 printable_limit: options.printable_limit,
                 width,
+                modes: options.modes,
             }
         };
         Ok((Type::Binary, inspected))
@@ -207,7 +216,7 @@ impl Analyzer<'_> {
         let unsupported = || {
             self.reject(
                 "EXN-UNSUPPORTED",
-                "native inspection supports literal limit, printable_limit, pretty, width, and sort_maps options",
+                "native inspection supports literal limit, printable_limit, pretty, width, base, binaries, charlists, and sort_maps options",
                 &expression.span,
             )
         };
@@ -217,6 +226,31 @@ impl Analyzer<'_> {
         for item in items {
             let (key, value) = keyword(item).ok_or_else(&unsupported)?;
             match (key, value) {
+                ("base", ExprKind::Atom(value)) => {
+                    options.modes.radix = match value.as_str() {
+                        "decimal" => InspectRadix::Decimal,
+                        "binary" => InspectRadix::Binary,
+                        "octal" => InspectRadix::Octal,
+                        "hex" => InspectRadix::Hex,
+                        _ => return Err(unsupported()),
+                    };
+                }
+                ("binaries", ExprKind::Atom(value)) => {
+                    options.modes.binaries = match value.as_str() {
+                        "infer" => InspectBinaries::Infer,
+                        "as_binaries" => InspectBinaries::AsBinaries,
+                        "as_strings" => InspectBinaries::AsStrings,
+                        _ => return Err(unsupported()),
+                    };
+                }
+                ("charlists", ExprKind::Atom(value)) => {
+                    options.modes.charlists = match value.as_str() {
+                        "infer" => InspectCharlists::Infer,
+                        "as_lists" => InspectCharlists::AsLists,
+                        "as_charlists" => InspectCharlists::AsCharlists,
+                        _ => return Err(unsupported()),
+                    };
+                }
                 ("limit", value) => options.limit = bound(value).ok_or_else(&unsupported)?,
                 ("printable_limit", value) => {
                     options.printable_limit = bound(value).ok_or_else(&unsupported)?;

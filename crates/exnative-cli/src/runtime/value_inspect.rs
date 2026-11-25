@@ -3,15 +3,22 @@ struct ValueInspection {
     remaining: usize,
     printable_limit: usize,
     layout: Option<InspectionLayout>,
+    modes: InspectModes,
 }
 
 impl ValueInspection {
-    fn new(remaining: usize, printable_limit: usize, width: Option<usize>) -> Self {
+    fn new(
+        remaining: usize,
+        printable_limit: usize,
+        width: Option<usize>,
+        modes: InspectModes,
+    ) -> Self {
         Self {
             text: String::new(),
             remaining,
             printable_limit,
             layout: width.map(InspectionLayout::new),
+            modes,
         }
     }
 
@@ -95,46 +102,87 @@ impl ValueInspection {
         self.end("]");
     }
 
-    fn binary(&mut self, rendered: &str) {
-        if self.layout.is_some()
-            && let Some(segments) = rendered
-                .strip_prefix("<<")
-                .and_then(|text| text.strip_suffix(">>"))
-        {
-            self.begin("<<", SectionStyle::Bitstring);
-            for (index, segment) in segments.split(", ").enumerate() {
-                if index > 0 {
-                    self.separator(",");
-                }
-                self.text.push_str(segment);
+    fn byte_string(&mut self, bytes: &[u8]) {
+        let prefix = printable_prefix(bytes, self.printable_limit);
+        let quoted = match self.modes.binaries {
+            InspectBinaries::AsStrings => true,
+            InspectBinaries::AsBinaries => false,
+            InspectBinaries::Infer => {
+                self.modes.radix == InspectRadix::Decimal
+                    && utf8_items(prefix)
+                        .take(self.printable_limit)
+                        .all(|item| item.is_ok_and(printable_codepoint))
             }
-            self.end(">>");
+        };
+        if quoted {
+            self.text
+                .push_str(&quote_bytes(prefix, self.printable_limit));
         } else {
-            self.text.push_str(rendered);
+            self.segments(bytes.iter().map(|&byte| (u64::from(byte), 8)), bytes.len());
         }
     }
 
-    fn ascii_list<T>(
+    fn segments(&mut self, bytes: impl Iterator<Item = (u64, usize)>, size: usize) {
+        use std::fmt::Write as _;
+        self.begin("<<", SectionStyle::Bitstring);
+        for (index, (value, width)) in bytes.enumerate() {
+            if index > 0 {
+                self.separator(",");
+            }
+            if index >= self.remaining {
+                self.text.push_str("...");
+                break;
+            }
+            match self.modes.radix {
+                InspectRadix::Decimal => write!(self.text, "{value}").unwrap(),
+                InspectRadix::Binary => write!(self.text, "0b{value:b}").unwrap(),
+                InspectRadix::Octal => write!(self.text, "0o{value:o}").unwrap(),
+                InspectRadix::Hex => write!(self.text, "0x{value:X}").unwrap(),
+            }
+            if width != 8 {
+                write!(self.text, "::size({width})").unwrap();
+            }
+        }
+        self.end(">>");
+        self.remaining = self.remaining.saturating_sub(size);
+    }
+
+    fn number_text(&mut self, digits: &str) {
+        let magnitude = if let Some(magnitude) = digits.strip_prefix('-') {
+            self.text.push('-');
+            magnitude
+        } else {
+            digits
+        };
+        self.text.push_str(self.modes.radix.prefix());
+        self.text.push_str(magnitude);
+    }
+
+    fn list_text<T>(
         &mut self,
         items: impl Iterator<Item = T>,
         length: usize,
-        code: impl Fn(T) -> Option<u8>,
+        code: impl Fn(T) -> Option<char>,
     ) -> bool {
-        if length == 0 {
+        if length == 0 || self.modes.charlists == InspectCharlists::AsLists {
             return false;
         }
-
-        let bytes = items
+        let text = items
             .take(self.printable_limit)
-            .map(|item| code(item).filter(|byte| matches!(byte, 7..=13 | 27 | 32..=126)))
-            .collect::<Option<Vec<_>>>();
-        let Some(bytes) = bytes else {
+            .map(|item| {
+                code(item).filter(|&point| {
+                    self.modes.charlists == InspectCharlists::AsCharlists
+                        || matches!(point, '\u{7}'..='\u{d}' | '\u{1b}' | ' '..='~')
+                })
+            })
+            .collect::<Option<String>>();
+        let Some(text) = text else {
             return false;
         };
 
         self.text.push_str("~c");
         self.text
-            .push_str(&quote_bytes(&bytes, self.printable_limit));
+            .push_str(&quote_bytes(text.as_bytes(), self.printable_limit));
         if length > self.printable_limit {
             self.text.push_str(" ++ ...");
         }

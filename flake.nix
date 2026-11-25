@@ -695,6 +695,11 @@
         elixir -r ${./tests/upstream/inspect-options.ex} -e "NativeInspectOptions.main()" -- "é🍊more" > inspect-options-beam.out
         ${applicationFor ./tests/upstream "inspect-options" "NativeInspectOptions.main/0" null} "é🍊more" > inspect-options-native.out
         diff -u inspect-options-beam.out inspect-options-native.out
+        for number in -9223372036854775808 123456789012345678901234567890 0; do
+          elixir -r ${./tests/upstream/inspect-styles.ex} -e "NativeInspectStyles.main()" -- "$number" > inspect-styles-beam.out
+          ${applicationFor ./tests/upstream "inspect-styles" "NativeInspectStyles.main/0" bigintVendor} "$number" > inspect-styles-native.out
+          diff -u inspect-styles-beam.out inspect-styles-native.out
+        done
         if exn check ${./tests/upstream/inspect-options.ex} --native --entry NativeInspectOptions.hashed_map/0 > hash-map.out 2> hash-map.err; then
           echo "hashed map inspection unexpectedly compiled without an explicit ordering" >&2
           exit 1
