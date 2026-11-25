@@ -137,6 +137,17 @@ impl Proof<'_> {
                 self.expression(timeout, bindings)?;
                 self.expression(after, bindings)
             }
+            ExprKind::ActorReceive { matcher, after } => {
+                if let Some((duration, _)) = after {
+                    self.expression(duration, bindings)?;
+                }
+                let matched = self.expression(matcher, bindings)?;
+                if let Some((_, body)) = after {
+                    let expired = self.expression(body, bindings)?;
+                    return Ok((matched == expired).then_some(matched).flatten());
+                }
+                Ok(matched)
+            }
             ExprKind::ActorSend { pid, value } => {
                 self.expression(pid, bindings)?;
                 self.expression(value, bindings)
@@ -364,7 +375,7 @@ impl Proof<'_> {
             | ExprKind::CollectorValue(_)
             | ExprKind::BitOffset(_)
             | ExprKind::Argv => Ok(None),
-            ExprKind::ActorSelf | ExprKind::ActorCallback => Ok(None),
+            ExprKind::ActorSelf | ExprKind::ActorCallback | ExprKind::ActorMessage => Ok(None),
             ExprKind::CaseValue { .. } => {
                 if wide_bit_field(&expr.kind) {
                     return Err(self.reason("bit segment may exceed i64"));

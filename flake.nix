@@ -481,7 +481,7 @@
       m8Actors = pkgs.runCommand "exnative-m8-actor-source-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
       } ''
-        python3 -B ${./tests/m8/check.py} ${./tests/m8} ${applicationPaths "m8-actors" {
+        python3 -B ${./tests/m8/check.py} ${./tests/m8} ${./examples/actor-lifecycle.ex} ${applicationPaths "m8-actors" {
           wait = applicationTargetWith "actor" ./tests/m8 "wait" "NativeActorWait.main/0" {
             inherit actorVendor;
             cargoVendor = bigintVendor;
@@ -491,6 +491,14 @@
             cargoVendor = bigintVendor;
           };
           processes = applicationTargetWith "actor" ./tests/m8 "processes" "NativeActorProcesses.main/0" {
+            inherit actorVendor;
+            cargoVendor = bigintVendor;
+          };
+          selective = applicationTargetWith "actor" ./tests/m8 "selective" "NativeSelective.main/0" {
+            inherit actorVendor;
+            cargoVendor = bigintVendor;
+          };
+          lifecycle = applicationTargetWith "actor" ./examples "actor-lifecycle" "ExNativeActorLifecycle.main/0" {
             inherit actorVendor;
             cargoVendor = bigintVendor;
           };

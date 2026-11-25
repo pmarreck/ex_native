@@ -1429,6 +1429,7 @@ fn expression<'a>(
     });
     match &expr.kind {
         ExprKind::ActorSelf => rust.push_str("_actor.pid()"),
+        ExprKind::ActorMessage => rust.push_str("(*_actor_message).clone()"),
         ExprKind::ActorCallback => {
             rust.push_str("_actor_callback");
             if needs_clone(expr.ty, representation) {
@@ -1469,6 +1470,65 @@ fn expression<'a>(
             write!(rust, "; actor_runtime::wait(({delay})?).await; ").unwrap();
             expression(after, indices, rust, line, mappings, representation);
             rust.push_str(" }");
+        }
+        ExprKind::ActorReceive { matcher, after } => {
+            let ExprKind::Case { clauses, .. } = &matcher.kind else {
+                unreachable!()
+            };
+            rust.push_str("{ enum ReceiveArm { ");
+            for (index, clause) in clauses.iter().enumerate() {
+                write!(rust, "Case{index}(").unwrap();
+                for (_, binding) in &clause.bindings {
+                    write!(rust, "{}, ", type_name(binding.ty, representation)).unwrap();
+                }
+                rust.push_str("), ");
+            }
+            rust.push_str("} ");
+            if let Some((duration, _)) = after {
+                rust.push_str("let _timeout = ");
+                expression(duration, indices, rust, line, mappings, representation);
+                let delay = actor_delay("_timeout", duration.ty, representation);
+                write!(rust, "; let _delay = {delay}; let _deadline = match &_delay {{ Ok(delay) => actor_runtime::Deadline::after(*delay), Err(_) => actor_runtime::Deadline::Immediate, }}; ").unwrap();
+            } else {
+                rust.push_str("let _deadline = actor_runtime::Deadline::Infinite; ");
+            }
+            rust.push_str("let _selected = _actor.receive(_deadline, |message| { let _actor_message = &message.0; (|| -> Result<Option<ReceiveArm>, RuntimeError> { Ok(");
+            case::select(matcher, indices, rust, line, mappings, representation);
+            rust.push_str(") })().unwrap_or(None) }).await; match _selected { ");
+            for (index, clause) in clauses.iter().enumerate() {
+                write!(rust, "Some(ReceiveArm::Case{index}(").unwrap();
+                for (version, _) in &clause.bindings {
+                    write!(rust, "v{version}, ").unwrap();
+                }
+                rust.push_str(")) => ");
+                emit_rescue_result(
+                    &clause.body,
+                    expr.ty,
+                    indices,
+                    rust,
+                    line,
+                    mappings,
+                    representation,
+                );
+                rust.push_str(", ");
+            }
+            rust.push_str("None => ");
+            if let Some((_, fallback)) = after {
+                rust.push_str("{ let _ = _delay?; ");
+                emit_rescue_result(
+                    fallback,
+                    expr.ty,
+                    indices,
+                    rust,
+                    line,
+                    mappings,
+                    representation,
+                );
+                rust.push_str(" }");
+            } else {
+                rust.push_str("unreachable!(\"an infinite receive has no timeout\")");
+            }
+            rust.push_str(" } }");
         }
         ExprKind::FunctionRef => rust.push_str("()"),
         ExprKind::FunctionArity(function, arities) => {
@@ -3408,6 +3468,7 @@ fn borrow_expression<'a>(
     representation: Representation<'_>,
 ) {
     let place = match &expr.kind {
+        ExprKind::ActorMessage => "(*_actor_message)".to_owned(),
         ExprKind::Variable(binding) => format!("v{binding}"),
         ExprKind::CaseValue { subject, steps } => match_value(*subject, steps, representation),
         _ => {

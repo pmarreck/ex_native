@@ -80,29 +80,39 @@ def check(source, paths, work):
     assert diagnostic["code"] == "EXN-TARGET" and "receive" in diagnostic["path"], diagnostic
 
 
-def check_processes(sources, paths, work):
+def check_processes(sources, lifecycle, paths, work):
     env = {
         "PATH": os.environ["PATH"], "HOME": work, "LANG": "C.UTF-8",
         "ERL_FLAGS": "+S 2:2", "TOKIO_WORKER_THREADS": "2",
     }
-    for key, entry, expected in [
-        ("pid", "NativeActorPid", b"true\ntrue\ntrue\ntrue\nsame actor after suspension\n"),
-        ("processes", "NativeActorProcesses", b"true\nfalse\ntrue\n192\n"),
+    for key, source, entry, expected in [
+        ("pid", sources / "pid.ex", "NativeActorPid", b"true\ntrue\ntrue\ntrue\nsame actor after suspension\n"),
+        ("processes", sources / "processes.ex", "NativeActorProcesses", b"true\nfalse\ntrue\n192\n"),
+        (
+            "selective", sources / "selective.ex", "NativeSelective",
+            b"earlier\nfirst\n17\nlater\nlast\nempty\ntimer expired\ntimeout evaluated\n"
+            b"matched with invalid timeout\ntimeout evaluated\ninvalid timeout after scan\n"
+            b"retained after timeout\n128\nreply from child\nroot finished\n",
+        ),
+        ("lifecycle", lifecycle, "ExNativeActorLifecycle", b"worker ready\nhellohello\nworker stopped\n"),
     ]:
-        source = sources / f"{key}.ex"
         elixir = run(["elixir", "-r", source, "-e", f"{entry}.main()"], (), work, env)
         executable = run([paths[key]["executable"]], (), work, env)
         assert elixir.returncode == 0 and elixir.stdout == expected, elixir
         assert executable.returncode == 0 and executable.stdout == elixir.stdout, executable
         graph = json.loads((Path(paths[key]["evidence"]) / "reachability.json").read_text())
         assert "tokio" in graph["dependencies"] and "erlang.self/0" in graph["adapters"], graph
-    assert {"erlang.spawn/1", "erlang.send/2"} <= graph["adapters"].keys(), graph
+        if key != "pid":
+            assert {"erlang.spawn/1", "erlang.send/2"} <= graph["adapters"].keys(), graph
+        if key in {"selective", "lifecycle"}:
+            assert "selective-receive" in graph["capabilities"], graph
 
 
 if __name__ == "__main__":
     sources = Path(sys.argv[1]).resolve()
-    paths = json.loads(Path(sys.argv[2]).read_text())
+    lifecycle = Path(sys.argv[2]).resolve()
+    paths = json.loads(Path(sys.argv[3]).read_text())
     with tempfile.TemporaryDirectory(prefix="exnative-actor-wait-") as work:
         check(sources / "wait.ex", paths["wait"], work)
-        check_processes(sources, paths, work)
-    print("Actor identities, timeouts, sends, and bounded-stack transfers passed")
+        check_processes(sources, lifecycle, paths, work)
+    print("Actor identities, selective receives, timeouts, and bounded-stack transfers passed")

@@ -20,6 +20,29 @@ pub(super) fn emit<'a>(
     mappings: &mut Vec<Mapping<'a>>,
     representation: Representation<'_>,
 ) {
+    emit_case(expr, indices, rust, line, mappings, representation, false);
+}
+
+pub(super) fn select<'a>(
+    expr: &'a TypedExpr,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    emit_case(expr, indices, rust, line, mappings, representation, true);
+}
+
+fn emit_case<'a>(
+    expr: &'a TypedExpr,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+    select: bool,
+) {
     let ExprKind::Case {
         subjects,
         clauses,
@@ -46,7 +69,7 @@ pub(super) fn emit<'a>(
         rust.push_str("; ");
     }
     rust.push_str("'exn_case: { ");
-    for clause in clauses {
+    for (index, clause) in clauses.iter().enumerate() {
         let has_checks = !clause.checks.is_empty();
         let guarded = !clause.guards.is_empty();
         let needs_scope = !has_checks && guarded;
@@ -336,7 +359,13 @@ pub(super) fn emit<'a>(
             }
             rust.push_str("{ ");
         }
-        if clause.body.diverges() {
+        if select {
+            write!(rust, "break 'exn_case Some(ReceiveArm::Case{index}(").unwrap();
+            for (version, _) in &clause.bindings {
+                write!(rust, "v{version}, ").unwrap();
+            }
+            rust.push_str(")); ");
+        } else if clause.body.diverges() {
             expression(&clause.body, indices, rust, line, mappings, representation);
             rust.push_str("; ");
         } else {
@@ -357,7 +386,11 @@ pub(super) fn emit<'a>(
             rust.push_str("} ");
         }
     }
-    if !exhaustive && matches!(failure, MatchFailure::Comprehension) {
+    if select {
+        if !exhaustive {
+            rust.push_str("None ");
+        }
+    } else if !exhaustive && matches!(failure, MatchFailure::Comprehension) {
         rust.push_str("continue 'exn_for; ");
     } else if !exhaustive && matches!(failure, MatchFailure::BinaryFrame) {
         rust.push_str(if representation.bigint {
@@ -382,6 +415,7 @@ pub(super) fn emit<'a>(
                 | MatchFailure::Comprehension
                 | MatchFailure::BinaryFrame
                 | MatchFailure::TryCatch
+                | MatchFailure::Receive
                 | MatchFailure::Unreachable => unreachable!(),
             };
             let value = value_text("_case_subject0", subjects[0].ty, representation);

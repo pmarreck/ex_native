@@ -801,7 +801,7 @@ pub struct TypedExpr {
 impl TypedExpr {
     pub fn suspends(&self, functions: &BTreeSet<FunctionId>) -> bool {
         match &self.kind {
-            ExprKind::ActorWait { .. } => true,
+            ExprKind::ActorWait { .. } | ExprKind::ActorReceive { .. } => true,
             ExprKind::ActorSpawn { callback, .. } => callback.suspends(functions),
             ExprKind::Call(id, _) if functions.contains(id) => true,
             _ => self.children().any(|child| child.suspends(functions)),
@@ -850,6 +850,13 @@ impl TypedExpr {
                 (from_ref(body.as_ref()), &[], seed.as_deref())
             }
             ExprKind::ForCustomCollect { body, .. } => (from_ref(body.as_ref()), &[], None),
+            ExprKind::ActorReceive { matcher, after } => {
+                let (duration, body) =
+                    after.as_ref().map_or((&[][..], None), |(duration, body)| {
+                        (from_ref(duration.as_ref()), Some(body.as_ref()))
+                    });
+                (from_ref(matcher.as_ref()), duration, body)
+            }
             ExprKind::TryHandle { body, success, .. } => {
                 (from_ref(body.as_ref()), &[], success.as_deref())
             }
@@ -1038,6 +1045,7 @@ impl TypedExpr {
             | ExprKind::CaseValue { .. }
             | ExprKind::ActorSelf
             | ExprKind::ActorCallback
+            | ExprKind::ActorMessage
             | ExprKind::Argv
             | ExprKind::ForItem { .. }
             | ExprKind::ForSource { .. }
@@ -1128,6 +1136,9 @@ impl TypedExpr {
             | ExprKind::Transfer(..) => true,
             ExprKind::Block(items) => items.last().is_some_and(Self::diverges),
             ExprKind::ActorWait { after, .. } => after.diverges(),
+            ExprKind::ActorReceive { matcher, after } => {
+                matcher.diverges() && after.as_ref().is_none_or(|(_, body)| body.diverges())
+            }
             ExprKind::Case { clauses, .. } => clauses.iter().all(|clause| clause.body.diverges()),
             ExprKind::Cond(clauses) => clauses.iter().all(|(_, body)| body.diverges()),
             ExprKind::TryAfter { body, cleanup } => body.diverges() || cleanup.diverges(),
@@ -1184,6 +1195,11 @@ pub enum RaiseKind {
 pub enum ExprKind {
     ActorSelf,
     ActorCallback,
+    ActorMessage,
+    ActorReceive {
+        matcher: Box<TypedExpr>,
+        after: Option<(Box<TypedExpr>, Box<TypedExpr>)>,
+    },
     ActorSpawn {
         callback: Box<TypedExpr>,
         body: Box<TypedExpr>,
@@ -1565,14 +1581,10 @@ pub fn analyze(
         .map(|(id, _)| id.to_string())
         .collect();
     let mut reasons = BTreeSet::new();
-    let mut actor_messages = BTreeSet::new();
     for function in analyzer.lowered.values() {
         function.body.walk(&mut |expr| {
             if let ExprKind::Transfer(_, reason) = &expr.kind {
                 reasons.insert(reason.ty);
-            }
-            if let ExprKind::ActorSend { value, .. } = &expr.kind {
-                actor_messages.insert(value.ty);
             }
         });
     }
@@ -1600,7 +1612,7 @@ pub fn analyze(
         entry,
         functions: analyzer.lowered,
         reachability: analyzer.reachability,
-        actor_message: (!actor_messages.is_empty()).then(|| analyzer.shapes.union(actor_messages)),
+        actor_message: analyzer.actor_message,
         shapes: analyzer.shapes,
         dispatchers: Vec::new(),
         suspending,
@@ -1645,6 +1657,7 @@ fn lower_functions<'a>(
 ) -> Result<Analyzer<'a>, Diagnostic> {
     let mut shapes = Shapes::default();
     let mut return_layouts = ReturnLayouts::new();
+    let mut actor_message = None;
     // Some functions grow a fresh structural layout on every recursive call.
     // Bound refinement before those layouts reach native code generation.
     let mut remaining = 16;
@@ -1660,6 +1673,8 @@ fn lower_functions<'a>(
             stack: Vec::new(),
             shapes,
             return_layouts,
+            actor_message,
+            observed_messages: BTreeSet::new(),
             reachability: Reachability {
                 adapter_registry: 1,
                 entry: entry.to_string(),
@@ -1672,6 +1687,31 @@ fn lower_functions<'a>(
         };
         analyzer.visit(entry, &[], span)?;
         analyzer.retain_reached_functions(entry);
+        if target == Target::Actor {
+            let mut messages = BTreeSet::new();
+            for function in analyzer.lowered.values() {
+                function.body.walk(&mut |expr| {
+                    if let ExprKind::ActorSend { value, .. } = &expr.kind {
+                        messages.insert(value.ty);
+                    }
+                });
+            }
+            let refined = (!messages.is_empty()).then(|| analyzer.shapes.union(messages));
+            if refined != actor_message {
+                remaining -= 1;
+                if remaining == 0 {
+                    return Err(Diagnostic::error(
+                        "EXN-TYPE-UNRESOLVED",
+                        "actor message layouts did not stabilize",
+                    )
+                    .at(span));
+                }
+                shapes = analyzer.shapes;
+                actor_message = refined;
+                return_layouts = ReturnLayouts::new();
+                continue;
+            }
+        }
         if analyzer.recursive.is_empty() {
             return Ok(analyzer);
         }
@@ -1742,6 +1782,8 @@ struct Analyzer<'a> {
     reachability: Reachability,
     shapes: Shapes,
     return_layouts: ReturnLayouts,
+    actor_message: Option<Type>,
+    observed_messages: BTreeSet<Type>,
 }
 
 impl Analyzer<'_> {
@@ -2150,22 +2192,7 @@ impl Analyzer<'_> {
             }
             Node::Case { subject, clauses } => self.case(subject, clauses, caller, params)?,
             Node::Receive { clauses, timeout } => {
-                if self.target == Target::Native || !clauses.is_empty() {
-                    return Err(self.actor_error("receive", &expr.span));
-                }
-                let Some((duration, after)) = timeout else {
-                    return Err(self.actor_error("receive without an after clause", &expr.span));
-                };
-                let duration = self.expression(duration, caller, params)?;
-                let after = self.expression(after, caller, params)?;
-                self.record_capability("actor-wait", "receive after");
-                (
-                    after.ty,
-                    ExprKind::ActorWait {
-                        timeout: Box::new(duration),
-                        after: Box::new(after),
-                    },
-                )
+                self.receive(expr, clauses, timeout.as_ref(), caller, params)?
             }
             Node::Cond { entries } => {
                 let mut clauses = Vec::with_capacity(entries.len());
@@ -2457,6 +2484,82 @@ impl Analyzer<'_> {
             .iter()
             .map(|item| self.expression(item, caller, params))
             .collect()
+    }
+
+    fn receive(
+        &mut self,
+        expr: &Expr,
+        clauses: &[Clause],
+        timeout: Option<&(Box<Expr>, Box<Expr>)>,
+        caller: &FunctionId,
+        params: &[(u32, Type)],
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        if self.target == Target::Native {
+            return Err(self.actor_error("receive", &expr.span));
+        }
+        let after = if let Some((duration, body)) = timeout {
+            Some((
+                Box::new(self.expression(duration, caller, params)?),
+                Box::new(self.expression(body, caller, params)?),
+            ))
+        } else {
+            None
+        };
+        let message_layout = self.actor_message.or_else(|| {
+            (!self.observed_messages.is_empty())
+                .then(|| self.shapes.union(self.observed_messages.iter().copied()))
+        });
+        if clauses.is_empty() || message_layout.is_none() {
+            let literal = |id: &str, atom: &str| {
+                Box::new(TypedExpr {
+                    id: format!("{}.{id}", expr.id),
+                    span: expr.span.clone(),
+                    ty: Type::Atom,
+                    kind: ExprKind::Atom(atom.to_owned()),
+                })
+            };
+            let (timeout, after) = after
+                .unwrap_or_else(|| (literal("duration", "infinity"), literal("parked", "nil")));
+            self.record_capability("actor-wait", "receive after");
+            return Ok((after.ty, ExprKind::ActorWait { timeout, after }));
+        }
+        self.record_capability("actor-context", "receive");
+        self.record_capability("selective-receive", "receive");
+        let subject = TypedExpr {
+            id: format!("{}.incoming", expr.id),
+            span: expr.span.clone(),
+            ty: message_layout.expect("known mailbox layout"),
+            kind: ExprKind::ActorMessage,
+        };
+        let (matched, kind) = self.match_clauses(
+            vec![subject],
+            clauses,
+            caller,
+            params,
+            MatchFailure::Receive,
+        )?;
+        let ExprKind::Case { clauses, .. } = &kind else {
+            unreachable!()
+        };
+        let possible = clauses
+            .iter()
+            .map(|clause| &clause.body)
+            .chain(after.iter().map(|(_, result)| result.as_ref()))
+            .filter(|body| !body.diverges())
+            .map(|body| body.ty)
+            .collect::<Vec<_>>();
+        let ty = if possible.is_empty() {
+            Type::Atom
+        } else {
+            self.shapes.union(possible)
+        };
+        let matcher = Box::new(TypedExpr {
+            id: format!("{}.clauses", expr.id),
+            span: expr.span.clone(),
+            ty: matched,
+            kind,
+        });
+        Ok((ty, ExprKind::ActorReceive { matcher, after }))
     }
 
     fn record_capability(&mut self, capability: &str, operation: &str) {
@@ -3609,6 +3712,7 @@ impl Analyzer<'_> {
                     ));
                 }
                 self.require_sendable(&value)?;
+                self.observed_messages.insert(value.ty);
                 (
                     value.ty,
                     ExprKind::ActorSend {

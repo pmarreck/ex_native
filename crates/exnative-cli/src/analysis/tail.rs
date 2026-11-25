@@ -182,6 +182,13 @@ fn mark_tail(
         }),
         ExprKind::ShortBoolean(_, _, right) => mark_tail(right, members, mechanism),
         ExprKind::ActorWait { after, .. } => mark_tail(after, members, mechanism),
+        ExprKind::ActorReceive { matcher, after } => {
+            let matched = mark_tail(matcher, members, mechanism);
+            let expired = after
+                .as_mut()
+                .is_some_and(|(_, body)| mark_tail(body, members, mechanism));
+            matched || expired
+        }
         _ => false,
     }
 }

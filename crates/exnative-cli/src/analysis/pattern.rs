@@ -203,6 +203,7 @@ impl BitWidth {
 }
 
 pub enum MatchFailure {
+    Receive,
     Case,
     Function(FunctionId),
     Assignment,
@@ -323,7 +324,7 @@ impl Analyzer<'_> {
             MatchFailure::TryCatch => self.record_capability("try-catch", "try catch"),
             MatchFailure::Comprehension => self.record_capability("for-list", "for"),
             MatchFailure::BinaryFrame => self.record_capability("for-binary", "binary frame"),
-            MatchFailure::Unreachable => {}
+            MatchFailure::Unreachable | MatchFailure::Receive => {}
         }
         'clauses: for clause in clauses {
             if clause.patterns.len() != roots.len() {

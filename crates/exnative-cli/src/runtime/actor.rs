@@ -245,6 +245,16 @@ pub enum Deadline {
     Infinite,
 }
 
+impl Deadline {
+    pub fn after(milliseconds: Option<u64>) -> Self {
+        match milliseconds {
+            None => Self::Infinite,
+            Some(0) => Self::Immediate,
+            Some(value) => Self::At(Instant::now() + Duration::from_millis(value)),
+        }
+    }
+}
+
 impl<M> Pid<M> {
     pub fn id(&self) -> ActorId {
         self.id
