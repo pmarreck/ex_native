@@ -62,6 +62,20 @@ check segments segments NativeBitFields.main "$prefix"$'binary mismatch\n' ABC
 truths $((17 * 8 * 2 * 2))
 check widths segments NativeBitFields.widths "$truth_lines"
 
+for word in café ''; do
+    check_clean bit-bindings bit-bindings NativeBitBindings.main \
+        $'new byte\nold byte\nBA\n66\npayload\nwidth\nsuffix\n'"$word"$'!\n1\n' "$word"
+done
+for mode in valid invalid raise; do
+    case $mode in
+        valid) result='"AB"' ;;
+        invalid) result='invalid size' ;;
+        raise) result='later operand raised' ;;
+    esac
+    check_clean bit-construction-order bit-bindings NativeBitBindings.construction_order \
+        $'first\nsize\nsecond\n'"$result"$'\n' "$mode"
+done
+
 codec=$examples/binary-codec.ex
 codec_case() {
     local output_text=$1
@@ -516,7 +530,8 @@ while IFS= read -r app; do
         flag("bit-construction") == (
             oneof(["binary-codec", "regex-dynamic", "regex-dynamic-values", "regex-dynamic-floats",
                 "regex-replace-callback", "pinned-prefixes", "word-sigil", "word-sigil-charlists",
-                "trim-edges", "float-text", "bit-population"]) or prefix("construction") or prefix("encoding")) and
+                "trim-edges", "float-text", "bit-population", "bit-bindings", "bit-construction-order"]) or
+            prefix("construction") or prefix("encoding")) and
         flag("encoded-bit-segments") == prefix("encoding") and
         flag("utf8-chardata") == (prefix("chardata") or oneof(["regex-dynamic-values", "regex-dynamic-result", "word-sigil-charlists"])) and
         flag("variable-integer-segments") == oneof(["wide-integers", "construction"]) and

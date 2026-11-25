@@ -133,6 +133,21 @@ defmodule ExNative.Frontend.Bindings do
     {prefix, %{expr | node: %{node | items: items}}, next}
   end
 
+  defp prepare(%{node: %{kind: "bit_build", segments: segments} = node} = expr, next) do
+    fields = Enum.map(segments, &{&1, bit_operand_paths(&1)})
+    values = for {segment, paths} <- fields, path <- paths, do: get_in(segment, path)
+    {prefix, values, next} = operands(values, next)
+
+    {segments, []} =
+      Enum.map_reduce(fields, values, fn {segment, paths}, values ->
+        Enum.reduce(paths, {segment, values}, fn path, {segment, [value | remaining]} ->
+          {put_in(segment, path, value), remaining}
+        end)
+      end)
+
+    {prefix, %{expr | node: %{node | segments: segments}}, next}
+  end
+
   defp prepare(%{node: %{kind: "list", items: items, tail: nil} = node} = expr, next) do
     {prefix, items, next} = operands(items, next)
     {prefix, %{expr | node: %{node | items: items}}, next}
@@ -177,6 +192,13 @@ defmodule ExNative.Frontend.Bindings do
   end
 
   defp prepare(expr, next), do: {[], expr, next}
+
+  defp bit_operand_paths(%{value: _, size: %{kind: "variable"}}),
+    do: [[:value], [:size, :value]]
+
+  defp bit_operand_paths(%{value: _, size: %{node: _}}), do: [[:value], [:size]]
+  defp bit_operand_paths(%{value: _}), do: [[:value]]
+  defp bit_operand_paths(%{kind: "unsupported"}), do: []
 
   defp scoped_cond(origin, clauses) do
     {plain, scoped} = Enum.split_while(clauses, fn {prefix, _, _} -> prefix == [] end)

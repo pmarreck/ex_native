@@ -33,16 +33,27 @@ pub(super) fn build<'a>(
         });
         return;
     }
-    rust.push_str("{ let mut _writer = ");
+    rust.push_str("{ ");
+    // BEAM evaluates the segment operands before it validates or writes the
+    // bitstring. Keep errors from a later operand ahead of construction errors.
+    for (index, part) in parts.iter().enumerate() {
+        write!(rust, "let _segment_value{index} = ").unwrap();
+        expression(&part.value, indices, rust, line, mappings, representation);
+        rust.push_str("; ");
+        if let Some(BitWidth::Sized { value, .. }) = part.kind.width() {
+            write!(rust, "let _segment_size{index} = ").unwrap();
+            expression(value, indices, rust, line, mappings, representation);
+            rust.push_str("; ");
+        }
+    }
+    rust.push_str("let mut _writer = ");
     let remaining = if let [prefix, remaining @ ..] = parts.as_slice()
         && prefix.value.ty == Type::Binary
         && matches!(
             prefix.kind,
             BitPartKind::Slice(BitWidth::Remaining(1 | 2 | 4 | 8))
         ) {
-        rust.push_str("BitWriter::from_binary(");
-        expression(&prefix.value, indices, rust, line, mappings, representation);
-        rust.push_str(")?; ");
+        rust.push_str("BitWriter::from_binary(_segment_value0)?; ");
         remaining
     } else {
         rust.push_str("BitWriter::default(); ");
@@ -50,16 +61,14 @@ pub(super) fn build<'a>(
     };
     let prefix_parts = parts.len() - remaining.len();
     for (index, part) in remaining.iter().enumerate() {
-        let segment = prefix_parts + index + 1;
+        let index = prefix_parts + index;
+        let segment = index + 1;
         let name = part.kind.name();
-        rust.push_str("let _bit_value = ");
-        expression(&part.value, indices, rust, line, mappings, representation);
-        rust.push_str("; ");
+        write!(rust, "let _bit_value = _segment_value{index}; ").unwrap();
         match part.kind.width() {
             Some(BitWidth::Constant(width)) => write!(rust, "let _width = {width}usize; ").unwrap(),
             Some(BitWidth::Sized { value, unit, .. }) => {
-                rust.push_str("let _size = ");
-                expression(value, indices, rust, line, mappings, representation);
+                write!(rust, "let _size = _segment_size{index}").unwrap();
                 let invalid = if representation.bigint {
                     "match &_size { Integer::Small(value) => *value < 0, Integer::Big(value) => value.as_ref() < &IBig::from(0) }"
                 } else {

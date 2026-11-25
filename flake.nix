@@ -548,6 +548,8 @@
         raw-bytes = applicationFor bitFixtures "raw-bytes" "NativeRawBytes.main/0" null;
         segments = applicationFor bitFixtures "segments" "NativeBitFields.main/0" null;
         widths = applicationFor bitFixtures "segments" "NativeBitFields.widths/0" null;
+        bit-bindings = applicationFor bitFixtures "bit-bindings" "NativeBitBindings.main/0" null;
+        bit-construction-order = applicationFor bitFixtures "bit-bindings" "NativeBitBindings.construction_order/0" null;
         wide-integers = applicationFor bitFixtures "wide-integers" "NativeWideBitIntegers.main/0" bigintVendor;
         wide-wildcard = applicationFor bitFixtures "wide-integers" "NativeWideBitIntegers.skip/0" null;
         bit-population = applicationFor bitFixtures "population" "NativePopulationFold.main/0" bigintVendor;
