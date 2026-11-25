@@ -45,3 +45,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [M9] Implement local references, PID liveness, process registration, and registered sends with differential and concurrent-claim tests.
 - [x] [M9] Implement actor links, monitors, typed exit signals, and trapped exits.
 - [x] [BEAM interoperability] Exchange typed binary payloads over ETF while preserving opaque BEAM values.
+- [x] [Upstream Elixir tests] Run selected pinned Elixir suites against the supported subset, fix in-scope failures, and retain the upstream cases as regressions.

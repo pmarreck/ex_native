@@ -1,0 +1,106 @@
+defmodule NativeUpstreamExtract do
+  def generate(test_root, output) do
+    File.mkdir_p!(output)
+    ExUnit.start(autorun: false, seed: 0)
+
+    for {file, module, cases} <- [
+          {"bitwise", NativeUpstreamBitwise, :all},
+          {"integer", NativeUpstreamInteger,
+           [
+             "is_odd/1",
+             "is_even/1",
+             "mod/2",
+             "mod/2 raises ArithmeticError when divisor is 0",
+             "floor_div/2",
+             "floor_div/2 raises ArithmeticError when divisor is 0",
+             "floor_div/2 raises ArithmeticError when non-integers used as arguments"
+           ]}
+        ] do
+      path = Path.join(test_root, file <> "_test.exs")
+      source = File.read!(path)
+      {:__block__, _, [_, {:defmodule, _, [_, [do: {:__block__, _, forms}]]} = original]} =
+        Code.string_to_quoted!(source, file: path)
+
+      # These suites need no fixtures from their repository test helper.
+      Code.compile_quoted(original, path)
+      all_tests = for {:test, _, [name, [do: body]]} <- forms, do: {name, body}
+      tests = if cases == :all, do: all_tests, else: Enum.map(cases, &List.keyfind!(all_tests, &1, 0))
+
+      declarations =
+        Enum.filter(forms, fn {form, _, _} -> form in [:import, :require, :def, :defp] end)
+
+      functions =
+        Enum.with_index(tests, fn {name, body}, index ->
+          function = String.to_atom("upstream_case_#{index}")
+
+          definition =
+            quote do
+              defp unquote(function)() do
+                unquote(body)
+              end
+            end
+
+          call =
+            quote do
+              IO.puts(unquote(name))
+              unquote(function)()
+            end
+
+          {definition, call}
+        end)
+
+      {definitions, calls} = Enum.unzip(functions)
+
+      program =
+        quote do
+          defmodule NativeUpstreamAssertions do
+            defmacro assert(value) do
+              quote do
+                if unquote(value), do: :ok, else: raise("pinned assertion failed")
+              end
+            end
+
+            defmacro assert_raise(type, assertion) do
+              quote do
+                result =
+                  try do
+                    unquote(assertion).()
+                    false
+                  rescue
+                    _error in [unquote(type)] -> true
+                  end
+
+                assert(result)
+              end
+            end
+          end
+
+          defmodule unquote(module) do
+            import NativeUpstreamAssertions
+            unquote_splicing(declarations)
+            unquote_splicing(definitions)
+
+            def main do
+              unquote_splicing(calls)
+            end
+          end
+        end
+
+      header = source |> String.split("\n\n", parts: 2) |> hd()
+      File.write!(
+        Path.join(output, file <> ".ex"),
+        header <> "\n\n" <> Macro.to_string(program) <> "\n"
+      )
+
+      File.write!(
+        Path.join(output, file <> ".cases"),
+        Enum.map_join(tests, "", fn {name, _} -> name <> "\n" end)
+      )
+    end
+
+    %{failures: 0} = ExUnit.run()
+  end
+end
+
+[test_root, output] = System.argv()
+NativeUpstreamExtract.generate(test_root, output)

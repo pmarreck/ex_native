@@ -4274,8 +4274,10 @@ impl Analyzer<'_> {
             Adapter::IntegerBinary(operation) => {
                 let left = args.next().expect("resolved binary arity");
                 let right = args.next().expect("resolved binary arity");
-                self.require_integer(adapter, &left)?;
-                self.require_integer(adapter, &right)?;
+                if operation != BinaryOp::FloorDivide {
+                    self.require_integer(adapter, &left)?;
+                    self.require_integer(adapter, &right)?;
+                }
                 (
                     Type::Integer,
                     ExprKind::IntegerBinary(operation, Box::new(left), Box::new(right)),

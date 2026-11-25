@@ -1,4 +1,6 @@
-use crate::analysis::{Adapter, ExprKind, FunctionId, MatchStep, Program, RadixOp, TypedExpr};
+use crate::analysis::{
+    Adapter, ExprKind, FunctionId, MatchStep, Program, RadixOp, Type, TypedExpr,
+};
 use crate::int_checked::CheckedError;
 use crate::int_digits::{ParseSmallError, integer_radix, parse_small};
 use std::borrow::Cow;
@@ -190,6 +192,19 @@ impl Proof<'_> {
                     .ok_or_else(|| self.reason(Adapter::IntegerUnary(*operation).name()))
             }
             ExprKind::IntegerBinary(operation, left, right) => {
+                if [left, right].into_iter().any(|operand| {
+                    operand.ty != Type::Integer
+                        && !self
+                            .program
+                            .shapes
+                            .alternatives(&operand.ty)
+                            .contains(&Type::Integer)
+                }) {
+                    self.expression(left, bindings)?;
+                    self.expression(right, bindings)?;
+                    // The generated operation raises before producing an integer.
+                    return Ok(Some(0));
+                }
                 let left = self.integer(left, bindings)?;
                 let right = self.integer(right, bindings)?;
                 match operation.checked(left, right) {

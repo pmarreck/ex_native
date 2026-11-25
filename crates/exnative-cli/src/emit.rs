@@ -1328,6 +1328,19 @@ fn scalar_order(
     }
 }
 
+fn integer_operand(name: &str, ty: Type, shapes: &Shapes) -> Option<String> {
+    if ty == Type::Integer {
+        return Some(name.into());
+    }
+    let (Type::Shape(id), Some(Shape::Union(members))) = (ty, shapes.get(ty)) else {
+        return None;
+    };
+    let index = members.iter().position(|member| *member == Type::Integer)?;
+    Some(format!(
+        "match {name} {{ Shape{id}::V{index}(value) => value, _ => return Err(RuntimeError::Arithmetic) }}"
+    ))
+}
+
 fn float_operand(variable: &str, ty: Type, bigint: bool) -> String {
     match ty {
         Type::Float => format!("f64::from_bits({variable}.0)"),
@@ -2084,6 +2097,25 @@ fn expression<'a>(
             write!(rust, "integer_unary(Unary::{operation:?}, ").unwrap();
             expression(value, indices, rust, line, mappings, representation);
             rust.push_str(")?");
+        }
+        ExprKind::IntegerBinary(operation, left, right)
+            if left.ty != Type::Integer || right.ty != Type::Integer =>
+        {
+            rust.push_str("{ let _left = ");
+            expression(left, indices, rust, line, mappings, representation);
+            rust.push_str("; let _right = ");
+            expression(right, indices, rust, line, mappings, representation);
+            let left = integer_operand("_left", left.ty, representation.shapes);
+            let right = integer_operand("_right", right.ty, representation.shapes);
+            if let (Some(left), Some(right)) = (left, right) {
+                write!(
+                    rust,
+                    "; integer_binary(BinaryOp::{operation:?}, {left}, {right})? }}"
+                )
+                .unwrap();
+            } else {
+                rust.push_str("; return Err(RuntimeError::Arithmetic); }");
+            }
         }
         ExprKind::IntegerBinary(operation, left, right) => {
             write!(rust, "integer_binary(BinaryOp::{operation:?}, ").unwrap();

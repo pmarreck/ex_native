@@ -561,6 +561,31 @@
       '';
       etfWorker = applicationFor ./examples "etf-worker" "ExNativeEtfWorker.main/0" bigintVendor;
       etfBinaryWorker = applicationFor ./examples "etf-binary-worker" "ExNativeEtfBinaryWorker.main/0" null;
+      upstreamFixtures = pkgs.runCommand "exnative-upstream-fixtures" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        elixir ${./tests/upstream/extract.exs} ${elixir.src}/lib/elixir/test/elixir "$out"
+      '';
+      upstream = pkgs.runCommand "exnative-upstream-check" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        set -eu
+        ${applicationFor upstreamFixtures "bitwise" "NativeUpstreamBitwise.main/0" null} > bitwise.out
+        ${applicationFor upstreamFixtures "integer" "NativeUpstreamInteger.main/0" bigintVendor} > integer.out
+        diff -u ${upstreamFixtures}/bitwise.cases bitwise.out
+        diff -u ${upstreamFixtures}/integer.cases integer.out
+        for argument in integer float; do
+          elixir -r ${./tests/upstream/floor-div.ex} -e "NativeUpstreamFloorDiv.main()" -- "$argument" > floor-beam.out
+          ${applicationFor ./tests/upstream "floor-div" "NativeUpstreamFloorDiv.main/0" bigintVendor} "$argument" > floor-native.out
+          diff -u floor-beam.out floor-native.out
+        done
+        echo "Pinned Elixir Bitwise and selected Integer tests passed as native programs"
+        touch "$out"
+      '';
       etf = pkgs.runCommand "exnative-etf-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
       } ''
@@ -637,6 +662,6 @@
         host-check = hostCheck;
         release-check = releaseCheck;
       };
-      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes etf snippets; };
+      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes etf snippets upstream; };
     };
 }

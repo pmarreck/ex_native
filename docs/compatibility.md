@@ -36,6 +36,12 @@ The matrix tracks full requirements and gates. The [M0 report](m0.md) records th
 | G10 | planned | Supervisor strategies, restart policies, ordering, intensity, and escalation |
 | G11 | planned | Complete verified matrix, platform qualification, licenses, runnable examples, and review |
 
+## Upstream test coverage
+
+The checks load the pinned Elixir Bitwise and Integer test modules and run them in ExUnit. Elixir 1.20.5 passes 27 tests and 83 doctests. The same inputs supply all ten explicit Bitwise tests and seven Integer tests to native builds. The extractor preserves the assertions and helper definitions and replaces the ExUnit test runner with a native `main/0`. The native Integer cases cover parity guards, modulo, floor division, zero divisors, and noninteger operands. [Bitwise tests](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/test/elixir/bitwise_test.exs) · [Integer tests](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/test/elixir/integer_test.exs)
+
+The upstream floor division test found that a float caused the compiler to reject the expression before the caller could rescue it. `Integer.floor_div/2` now evaluates both operands before raising `ArithmeticError` for noninteger values. The differential fixture also checks a parameter whose inferred layout can hold an integer or a float. [Floor division fixture](../tests/upstream/floor-div.ex)
+
 ## Native executable size
 
 The optional `--small` profile uses a shared standard library built from the pinned Rust sources with `panic = "immediate-abort"` and without Cargo's default standard-library features. Both profiles use stripped static musl executables on linux-amd64.

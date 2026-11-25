@@ -57,5 +57,3 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 - [ ] Support C callbacks with explicit lifetimes and thread behavior.
 
 ## Upstream Elixir tests
-
-- [ ] Run selected pinned Elixir suites against the supported subset, fix in-scope failures, and retain the upstream cases as regressions.
