@@ -13,7 +13,11 @@ defmodule NativeUpstreamExtract do
              "mod/2 raises ArithmeticError when divisor is 0",
              "floor_div/2",
              "floor_div/2 raises ArithmeticError when divisor is 0",
-             "floor_div/2 raises ArithmeticError when non-integers used as arguments"
+             "floor_div/2 raises ArithmeticError when non-integers used as arguments",
+             "ceil_div/2",
+             "ceil_div/2 raises ArithmeticError when divisor is 0",
+             "ceil_div/2 raises ArithmeticError when non-integers used as arguments",
+             "to_string/2"
            ]},
           {"list", NativeUpstreamList,
            [
@@ -41,7 +45,11 @@ defmodule NativeUpstreamExtract do
              "slice/3",
              "reverse/1",
              "codepoints/1",
-             "next_codepoint/1"
+             "next_codepoint/1",
+             "duplicate/2",
+             "trim/1,2",
+             "trim_leading/1,2",
+             "trim_trailing/1,2"
            ]},
           {"kernel/sigils", NativeUpstreamSigils,
            [

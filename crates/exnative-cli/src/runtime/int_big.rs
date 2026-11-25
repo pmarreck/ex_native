@@ -106,21 +106,25 @@ fn integer_binary_promoted(
         BinaryOp::ShiftLeft | BinaryOp::ShiftRight => return integer_shift(operation, left, right),
         BinaryOp::Divide => left / right,
         BinaryOp::Remainder => left % right,
-        BinaryOp::FloorDivide | BinaryOp::Modulo => {
+        BinaryOp::FloorDivide | BinaryOp::CeilDivide | BinaryOp::Modulo => {
             let remainder = left % right;
             let zero = IBig::from(0);
-            let correct = remainder != zero && (remainder < zero) != (right < &zero);
-            match operation {
-                BinaryOp::FloorDivide => {
-                    let quotient = left / right;
-                    if correct {
-                        quotient - IBig::from(1)
-                    } else {
-                        quotient
-                    }
+            let inexact = remainder != zero;
+            let same_sign = (remainder < zero) == (right < &zero);
+            if operation == BinaryOp::Modulo {
+                if inexact && !same_sign {
+                    remainder + right
+                } else {
+                    remainder
                 }
-                _ if correct => remainder + right,
-                _ => remainder,
+            } else {
+                let quotient = left / right;
+                let adjustment = operation.quotient_adjustment(inexact, same_sign);
+                if adjustment == 0 {
+                    quotient
+                } else {
+                    quotient + IBig::from(adjustment)
+                }
             }
         }
     };

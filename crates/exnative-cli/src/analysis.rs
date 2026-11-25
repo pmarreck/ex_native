@@ -451,6 +451,7 @@ impl Adapter {
             ("erlang" | "Kernel", "div", 2) => Some(Self::IntegerBinary(BinaryOp::Divide)),
             ("erlang" | "Kernel", "rem", 2) => Some(Self::IntegerBinary(BinaryOp::Remainder)),
             ("Integer", "floor_div", 2) => Some(Self::IntegerBinary(BinaryOp::FloorDivide)),
+            ("Integer", "ceil_div", 2) => Some(Self::IntegerBinary(BinaryOp::CeilDivide)),
             ("Integer", "mod", 2) => Some(Self::IntegerBinary(BinaryOp::Modulo)),
             ("erlang" | "Bitwise", "band" | "&&&", 2) => {
                 Some(Self::IntegerBinary(BinaryOp::BitAnd))
@@ -651,6 +652,7 @@ impl Adapter {
             Self::IntegerBinary(BinaryOp::Divide) => "Kernel.div/2",
             Self::IntegerBinary(BinaryOp::Remainder) => "Kernel.rem/2",
             Self::IntegerBinary(BinaryOp::FloorDivide) => "Integer.floor_div/2",
+            Self::IntegerBinary(BinaryOp::CeilDivide) => "Integer.ceil_div/2",
             Self::IntegerBinary(BinaryOp::Modulo) => "Integer.mod/2",
             Self::IntegerBinary(BinaryOp::BitAnd) => "Bitwise.band/2",
             Self::IntegerBinary(BinaryOp::BitOr) => "Bitwise.bor/2",
@@ -5141,13 +5143,12 @@ impl Analyzer<'_> {
                         }
                         (RadixOp::Parse, Type::Integer)
                     }
-                    _ => {
-                        self.require_integer(adapter, &value)?;
-                        (RadixOp::Format, Type::Binary)
-                    }
+                    _ => (RadixOp::Format, Type::Binary),
                 };
                 let radix = args.next().map(Box::new);
-                if let Some(radix) = &radix {
+                if operation == RadixOp::Parse
+                    && let Some(radix) = &radix
+                {
                     self.require_integer(adapter, radix)?;
                 }
                 (
@@ -5249,7 +5250,7 @@ impl Analyzer<'_> {
             Adapter::IntegerBinary(operation) => {
                 let left = args.next().expect("resolved binary arity");
                 let right = args.next().expect("resolved binary arity");
-                if operation != BinaryOp::FloorDivide {
+                if !matches!(operation, BinaryOp::FloorDivide | BinaryOp::CeilDivide) {
                     self.require_integer(adapter, &left)?;
                     self.require_integer(adapter, &right)?;
                 }

@@ -25,6 +25,7 @@ pub(super) enum BinaryOp {
     Divide,
     Remainder,
     FloorDivide,
+    CeilDivide,
     Modulo,
     BitAnd,
     BitOr,
@@ -43,7 +44,7 @@ impl BinaryOp {
     pub(super) fn needs_nonzero_rhs(self) -> bool {
         matches!(
             self,
-            Self::Divide | Self::Remainder | Self::FloorDivide | Self::Modulo
+            Self::Divide | Self::Remainder | Self::FloorDivide | Self::CeilDivide | Self::Modulo
         )
     }
 
@@ -84,16 +85,20 @@ impl BinaryOp {
                     Some(remainder)
                 }
             }
-            Self::FloorDivide => left.checked_div(right).map(|quotient| {
+            Self::FloorDivide | Self::CeilDivide => left.checked_div(right).map(|quotient| {
                 let remainder = left % right;
-                if remainder != 0 && (remainder < 0) != (right < 0) {
-                    quotient - 1
-                } else {
-                    quotient
-                }
+                quotient + self.quotient_adjustment(remainder != 0, (remainder < 0) == (right < 0))
             }),
         }
         .ok_or(CheckedError::Overflow)
+    }
+
+    pub(super) fn quotient_adjustment(self, inexact: bool, same_sign: bool) -> i64 {
+        match (self, inexact, same_sign) {
+            (Self::FloorDivide, true, false) => -1,
+            (Self::CeilDivide, true, true) => 1,
+            _ => 0,
+        }
     }
 
     pub(super) fn shifts_left(self, negative: bool) -> bool {

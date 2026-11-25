@@ -1585,6 +1585,16 @@ fn integer_pattern(name: &str, ty: Type, shapes: &Shapes) -> Option<String> {
     Some(format!("Shape{id}::V{index}({name})"))
 }
 
+fn optional_integer(name: &str, ty: Type, shapes: &Shapes) -> String {
+    if ty == Type::Integer {
+        return format!("Some({name})");
+    }
+    match integer_pattern("number", ty, shapes) {
+        Some(pattern) => format!("match {name} {{ {pattern} => Some(number), _ => None }}"),
+        None => "None".into(),
+    }
+}
+
 fn float_operand(variable: &str, ty: Type, bigint: bool) -> String {
     match ty {
         Type::Float => format!("f64::from_bits({variable}.0)"),
@@ -1663,7 +1673,24 @@ fn parse_integer(text: &[u8], base: {integer}) -> Result<{integer}, RuntimeError
             rust,
             r#"
 fn format_integer(value: {integer}, base: {integer}) -> Result<Binary, RuntimeError> {{
-    let radix = required_radix(base)?;
+    format_integer_arguments(Some(value), Some(base))
+}}
+
+fn format_integer_arguments(value: Option<{integer}>, base: Option<{integer}>) -> Result<Binary, RuntimeError> {{
+    let radix = base.and_then(|base| required_radix(base).ok());
+    let (value, radix) = match (value, radix) {{
+        (Some(value), Some(radix)) => (value, radix),
+        (value, radix) => {{
+            let mut message = String::from("errors were found at the given arguments:\n\n");
+            if value.is_none() {{
+                message.push_str("  * 1st argument: not an integer\n");
+            }}
+            if radix.is_none() {{
+                message.push_str("  * 2nd argument: not an integer in the range 2 through 36\n");
+            }}
+            return Err(RuntimeError::RaisedArgument(message.into_bytes()));
+        }}
+    }};
     Ok({render})
 }}
 
@@ -2623,6 +2650,27 @@ fn expression<'a>(
             value,
             radix,
         } => {
+            if *operation == RadixOp::Format
+                && (value.ty != Type::Integer
+                    || radix
+                        .as_ref()
+                        .is_some_and(|radix| radix.ty != Type::Integer))
+            {
+                rust.push_str("{ let _number = ");
+                expression(value, indices, rust, line, mappings, representation);
+                let number = optional_integer("_number", value.ty, representation.shapes);
+                let base = if let Some(radix) = radix {
+                    rust.push_str("; let _base = ");
+                    expression(radix, indices, rust, line, mappings, representation);
+                    optional_integer("_base", radix.ty, representation.shapes)
+                } else if representation.bigint {
+                    "Some(Integer::Small(10))".into()
+                } else {
+                    "Some(10i64)".into()
+                };
+                write!(rust, "; format_integer_arguments({number}, {base})? }}").unwrap();
+                return;
+            }
             let borrow = *operation == RadixOp::Parse && representation.owned_binary;
             match operation {
                 RadixOp::Parse => rust.push_str("parse_integer("),
