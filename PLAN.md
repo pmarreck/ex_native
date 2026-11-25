@@ -24,7 +24,6 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 ## M7
 
 - [ ] Close the remaining steady-state traversal gap on the original seeded maze.
-- [ ] Extend fixed-point pruning qualification to additional dispatch and typed runtime layouts, and verify binary size and startup time on representative workloads.
 
 ## M9
 

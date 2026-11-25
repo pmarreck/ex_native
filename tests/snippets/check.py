@@ -2,6 +2,7 @@ import json
 from itertools import groupby
 import math
 import os
+import re
 from pathlib import Path
 import random
 import subprocess
@@ -365,6 +366,13 @@ def check_maze_generation(source, paths, root, env):
                 pending.extend(neighbors[current] - visited)
         assert visited == neighbors.keys(), arguments
     if paths:
+        evidence = Path(paths["maze_benchmark"]["evidence"])
+        generated = (evidence / "main.rs").read_text()
+        declarations = re.findall(r"^(?:type|enum) (Shape[0-9]+)\b", generated, re.MULTILINE)
+        assert len(declarations) > 10
+        references = re.findall(r"\bShape[0-9]+\b", generated)
+        orphaned = [name for name in declarations if references.count(name) == 1]
+        assert not orphaned, orphaned
         beam = ["elixir", "-r", source, "-e", "NativeMazeGeneration.benchmark()", "--"]
         native = [paths["maze_benchmark"]["executable"]]
         for count in ("0", "1", "3"):

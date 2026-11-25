@@ -60,6 +60,13 @@ def check_specialization(source, paths, cwd, env):
 
     generated = (evidence / "main.rs").read_text()
     assert len(re.findall(r"^fn exn_\d+\(", generated, re.MULTILINE)) == 2
+    mappings = json.loads((evidence / "source-map.json").read_text())
+    lines = generated.splitlines()
+    assert any(
+        item["node"] == entry
+        and re.match(r"^fn exn_\d+\(", lines[item["generated_line"] - 1])
+        for item in mappings
+    ), mappings
     executable = Path(paths["specialization"]["executable"])
     for args, expected in [((), b"0\n0\n"), (("ab", "c", ""), b"3\n3\n"), (("é",), b"2\n1\n")]:
         oracle = run("elixir", "-r", source, "-e", "NativePrunedLayouts.main()", "--", *args, cwd=cwd, env=env)

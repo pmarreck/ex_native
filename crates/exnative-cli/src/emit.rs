@@ -638,14 +638,6 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     {
         rust.push_str("#[derive(Clone, Copy, PartialEq, Eq, Hash)]\nstruct Float(u64);\n\n");
     }
-    if program
-        .shapes
-        .iter()
-        .any(|(_, shape)| matches!(shape, Shape::List(_) | Shape::ListPrefix { .. }))
-    {
-        rust.push_str(include_str!("runtime/list.rs"));
-        rust.push('\n');
-    }
     if program.reachability.capabilities.contains_key("for-range") {
         rust.push_str(include_str!("runtime/for_range.rs"));
         rust.push('\n');
@@ -654,18 +646,8 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             rust.push('\n');
         }
     }
-    if persistent_maps {
-        rust.push_str("mod typed_map {\n");
-        rust.push_str(include_str!("runtime/map.rs"));
-        rust.push_str("}\nuse typed_map::Map as NativeMap;\n");
-    } else if program
-        .shapes
-        .iter()
-        .any(|(_, shape)| matches!(shape, Shape::Map(..)))
-    {
-        rust.push_str("use std::collections::HashMap as NativeMap;\n");
-    }
-    emit_shapes(&mut rust, representation);
+    let declarations_at = rust.len();
+    let declarations_line = rust.lines().count();
     rust.push_str(&equality.source);
     if !output_types.is_empty() {
         let result = if runtime_errors {
@@ -872,6 +854,15 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         )
         .unwrap();
     }
+    let declarations = reachable_declarations(&rust, representation);
+    let added_lines = declarations.lines().count();
+    rust.insert_str(declarations_at, &declarations);
+    for mapping in &mut mappings {
+        if mapping.generated_line > declarations_line {
+            mapping.generated_line += added_lines;
+        }
+    }
+
     let source_map = serde_json::to_vec_pretty(&mappings)?;
     let report = serde_json::to_vec_pretty(&program.reachability)?;
 
@@ -951,115 +942,161 @@ fn has_float(expr: &TypedExpr) -> bool {
     expr.ty == Type::Float || expr.children().any(has_float)
 }
 
-fn emit_shapes(rust: &mut String, representation: Representation<'_>) {
-    for (id, shape) in representation.shapes.iter() {
-        match shape {
-            Shape::Map(fields, _) => {
-                let (key, value) = fields.map_or_else(
-                    || (Cow::Borrowed("()"), Cow::Borrowed("()")),
-                    |(key, value)| {
-                        (
-                            type_name(key, representation),
-                            type_name(value, representation),
-                        )
-                    },
-                );
+fn rust_identifiers(source: &str) -> impl Iterator<Item = &str> {
+    source.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+}
+
+fn shape_references(source: &str) -> impl Iterator<Item = usize> {
+    // Generated layout names are ASCII identifiers. A spelling in a literal
+    // or comment can retain a declaration conservatively.
+    rust_identifiers(source).filter_map(|word| word.strip_prefix("Shape")?.parse().ok())
+}
+
+fn reachable_declarations(source: &str, representation: Representation<'_>) -> String {
+    let shapes: Vec<_> = representation
+        .shapes
+        .iter()
+        .map(|(_, shape)| shape)
+        .collect();
+    let mut pending: Vec<_> = shape_references(source).collect();
+    let mut emitted = BTreeMap::<usize, String>::new();
+    while let Some(id) = pending.pop() {
+        let Some(&shape) = shapes.get(id) else {
+            continue;
+        };
+        if emitted.contains_key(&id) {
+            continue;
+        }
+
+        let mut declaration = String::new();
+        emit_shape(&mut declaration, id, shape, representation);
+        pending.extend(shape_references(&declaration));
+        emitted.insert(id, declaration);
+    }
+    let declarations = emitted.into_values().collect::<String>();
+    let identifiers = || rust_identifiers(source).chain(rust_identifiers(&declarations));
+    let mut result = String::new();
+    if identifiers().any(|name| name == "List") {
+        result.push_str(include_str!("runtime/list.rs"));
+        result.push('\n');
+    }
+    if identifiers().any(|name| name == "NativeMap") {
+        if representation.persistent_maps {
+            result.push_str("mod typed_map {\n");
+            result.push_str(include_str!("runtime/map.rs"));
+            result.push_str("}\nuse typed_map::Map as NativeMap;\n");
+        } else {
+            result.push_str("use std::collections::HashMap as NativeMap;\n");
+        }
+    }
+    result.push_str(&declarations);
+    result
+}
+
+fn emit_shape(rust: &mut String, id: usize, shape: &Shape, representation: Representation<'_>) {
+    match shape {
+        Shape::Map(fields, _) => {
+            let (key, value) = fields.map_or_else(
+                || (Cow::Borrowed("()"), Cow::Borrowed("()")),
+                |(key, value)| {
+                    (
+                        type_name(key, representation),
+                        type_name(value, representation),
+                    )
+                },
+            );
+            writeln!(
+                rust,
+                "type Shape{id} = crate::ExnShared<NativeMap<{key}, {value}>>;\n"
+            )
+            .unwrap();
+        }
+        Shape::Union(types) => {
+            let traits = if representation.shapes.has_exact_hash(Type::Shape(id)) {
+                "Clone, PartialEq, Eq, Hash"
+            } else {
+                "Clone"
+            };
+            writeln!(rust, "#[derive({traits})]\nenum Shape{id} {{").unwrap();
+            for (index, ty) in types.iter().enumerate() {
+                writeln!(rust, "    V{index}({}),", type_name(*ty, representation)).unwrap();
+            }
+            rust.push_str("}\n\n");
+            if types.iter().all(|ty| ty.is_bit_sequence()) {
                 writeln!(
                     rust,
-                    "type Shape{id} = crate::ExnShared<NativeMap<{key}, {value}>>;\n"
+                    "impl Shape{id} {{ fn bit_view(&self) -> BitView<'_> {{ match self {{"
                 )
                 .unwrap();
-            }
-            Shape::Union(types) => {
-                let traits = if representation.shapes.has_exact_hash(Type::Shape(id)) {
-                    "Clone, PartialEq, Eq, Hash"
-                } else {
-                    "Clone"
-                };
-                writeln!(rust, "#[derive({traits})]\nenum Shape{id} {{").unwrap();
-                for (index, ty) in types.iter().enumerate() {
-                    writeln!(rust, "    V{index}({}),", type_name(*ty, representation)).unwrap();
+                for index in 0..types.len() {
+                    writeln!(rust, "    Self::V{index}(value) => value.bit_view(),").unwrap();
                 }
-                rust.push_str("}\n\n");
-                if types.iter().all(|ty| ty.is_bit_sequence()) {
+                rust.push_str("} } }\n\n");
+            }
+            if representation.shapes.is_list_domain(Type::Shape(id)) {
+                writeln!(
+                    rust,
+                    "impl Shape{id} {{ fn len(&self) -> usize {{ match self {{"
+                )
+                .unwrap();
+                for index in 0..types.len() {
+                    writeln!(rust, "    Self::V{index}(value) => value.len(),").unwrap();
+                }
+                rust.push_str("} } }\n\n");
+            }
+            if representation.chardata && representation.shapes.is_chardata(Type::Shape(id)) {
+                writeln!(rust, "impl AppendUtf8 for Shape{id} {{ fn append_utf8(&self, bytes: &mut ChardataBytes) -> Result<(), String> {{ match self {{").unwrap();
+                for index in 0..types.len() {
                     writeln!(
                         rust,
-                        "impl Shape{id} {{ fn bit_view(&self) -> BitView<'_> {{ match self {{"
+                        "    Self::V{index}(value) => value.append_utf8(bytes),"
                     )
                     .unwrap();
-                    for index in 0..types.len() {
-                        writeln!(rust, "    Self::V{index}(value) => value.bit_view(),").unwrap();
-                    }
-                    rust.push_str("} } }\n\n");
                 }
-                if representation.shapes.is_list_domain(Type::Shape(id)) {
-                    writeln!(
-                        rust,
-                        "impl Shape{id} {{ fn len(&self) -> usize {{ match self {{"
-                    )
-                    .unwrap();
-                    for index in 0..types.len() {
-                        writeln!(rust, "    Self::V{index}(value) => value.len(),").unwrap();
-                    }
-                    rust.push_str("} } }\n\n");
-                }
-                if representation.chardata && representation.shapes.is_chardata(Type::Shape(id)) {
-                    writeln!(rust, "impl AppendUtf8 for Shape{id} {{ fn append_utf8(&self, bytes: &mut ChardataBytes) -> Result<(), String> {{ match self {{").unwrap();
-                    for index in 0..types.len() {
-                        writeln!(
-                            rust,
-                            "    Self::V{index}(value) => value.append_utf8(bytes),"
-                        )
-                        .unwrap();
-                    }
-                    rust.push_str("} } }\n\n");
-                }
+                rust.push_str("} } }\n\n");
             }
-            Shape::Tuple(fields) => {
-                emit_product(rust, representation, id, fields.iter().copied());
-            }
-            Shape::Struct { fields, .. } => {
-                emit_product(rust, representation, id, fields.iter().map(|(_, ty)| *ty));
-            }
-            Shape::Function { .. } => writeln!(rust, "type Shape{id} = ();\n").unwrap(),
-            Shape::Closure { captures, .. } => {
-                emit_product(rust, representation, id, captures.iter().copied());
-            }
-            Shape::RegexProgram => writeln!(rust, "type Shape{id} = RegexProgram;\n").unwrap(),
-            Shape::ActorPid => {
-                writeln!(rust, "type Shape{id} = actor_runtime::ActorId;\n").unwrap()
-            }
-            Shape::ActorReference => {
-                writeln!(rust, "type Shape{id} = actor_runtime::ActorReference;\n").unwrap()
-            }
-            Shape::StreamIterate { initial, next } => {
-                writeln!(
-                    rust,
-                    "type Shape{id} = crate::ExnShared<({}, {})>;\n",
-                    type_name(*initial, representation),
-                    type_name(*next, representation)
-                )
-                .unwrap();
-            }
-            Shape::StreamResource { start, next, after } => {
-                writeln!(
-                    rust,
-                    "type Shape{id} = crate::ExnShared<({}, {}, {})>;\n",
-                    type_name(*start, representation),
-                    type_name(*next, representation),
-                    type_name(*after, representation)
-                )
-                .unwrap();
-            }
-            Shape::List(element) => {
-                let element =
-                    element.map_or(Cow::Borrowed("()"), |ty| type_name(ty, representation));
-                writeln!(rust, "type Shape{id} = List<{element}>;\n").unwrap();
-            }
-            Shape::ListPrefix { element, .. } => {
-                let element = type_name(*element, representation);
-                writeln!(rust, "type Shape{id} = List<{element}>;\n").unwrap();
-            }
+        }
+        Shape::Tuple(fields) => {
+            emit_product(rust, representation, id, fields.iter().copied());
+        }
+        Shape::Struct { fields, .. } => {
+            emit_product(rust, representation, id, fields.iter().map(|(_, ty)| *ty));
+        }
+        Shape::Function { .. } => writeln!(rust, "type Shape{id} = ();\n").unwrap(),
+        Shape::Closure { captures, .. } => {
+            emit_product(rust, representation, id, captures.iter().copied());
+        }
+        Shape::RegexProgram => writeln!(rust, "type Shape{id} = RegexProgram;\n").unwrap(),
+        Shape::ActorPid => writeln!(rust, "type Shape{id} = actor_runtime::ActorId;\n").unwrap(),
+        Shape::ActorReference => {
+            writeln!(rust, "type Shape{id} = actor_runtime::ActorReference;\n").unwrap()
+        }
+        Shape::StreamIterate { initial, next } => {
+            writeln!(
+                rust,
+                "type Shape{id} = crate::ExnShared<({}, {})>;\n",
+                type_name(*initial, representation),
+                type_name(*next, representation)
+            )
+            .unwrap();
+        }
+        Shape::StreamResource { start, next, after } => {
+            writeln!(
+                rust,
+                "type Shape{id} = crate::ExnShared<({}, {}, {})>;\n",
+                type_name(*start, representation),
+                type_name(*next, representation),
+                type_name(*after, representation)
+            )
+            .unwrap();
+        }
+        Shape::List(element) => {
+            let element = element.map_or(Cow::Borrowed("()"), |ty| type_name(ty, representation));
+            writeln!(rust, "type Shape{id} = List<{element}>;\n").unwrap();
+        }
+        Shape::ListPrefix { element, .. } => {
+            let element = type_name(*element, representation);
+            writeln!(rust, "type Shape{id} = List<{element}>;\n").unwrap();
         }
     }
 }
