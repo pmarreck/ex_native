@@ -332,13 +332,14 @@ defmodule ExNative.Frontend.Exchange do
           unsupported("rescue clause")
 
         Enum.any?(catches, &is_nil/1) ->
-          unsupported("catch clauses require :throw or :exit")
+          unsupported("catch clauses require a reason or a kind and reason")
 
         true ->
-          catches_by_kind = Enum.group_by(catches, &elem(&1, 0), &elem(&1, 1))
+          catches_by_kind = catches |> Enum.concat() |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
           %{kind: "try", body: expression(Keyword.fetch!(options, :do), id <> ".do", file, origin),
             success: success, cleanup: cleanup, rescues: rescues,
-            catches: Map.get(catches_by_kind, :throw, []), exits: Map.get(catches_by_kind, :exit, [])}
+            catches: Map.get(catches_by_kind, :throw, []), exits: Map.get(catches_by_kind, :exit, []),
+            errors: Map.get(catches_by_kind, :error, [])}
       end
     else
       unsupported("try options")
@@ -663,9 +664,13 @@ defmodule ExNative.Frontend.Exchange do
       end
 
     case patterns do
-      [reason] -> {:throw, clause([reason], guards, body, id, file, origin)}
-      [kind, reason] when kind in [:throw, :exit] ->
-        {kind, clause([reason], guards, body, id, file, origin)}
+      [reason] ->
+        [{:throw, clause([:throw, reason], guards, body, id, file, origin)}]
+
+      [kind, reason] ->
+        for category <- [:throw, :exit, :error], not is_atom(kind) or kind == category do
+          {category, clause([kind, reason], guards, body, id <> ".#{category}", file, origin)}
+        end
       _ -> nil
     end
   end

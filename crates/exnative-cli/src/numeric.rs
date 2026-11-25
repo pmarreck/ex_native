@@ -431,6 +431,7 @@ impl Proof<'_> {
             | ExprKind::TryHandle { .. }
             | ExprKind::BooleanNot(_)
             | ExprKind::BadBoolean { .. }
+            | ExprKind::BadMap { .. }
             | ExprKind::ForCollect { .. }
             | ExprKind::ForCustomCollect { .. }
             | ExprKind::ForYield { .. }

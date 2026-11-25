@@ -201,6 +201,7 @@ pub enum Adapter {
     ListToCharlist,
     BooleanNot,
     ErlangError,
+    ErlangErrorArgs,
     ArgumentException,
     FunctionArity,
     HasFunctionArity,
@@ -477,6 +478,7 @@ impl Adapter {
             ("erlang", "orelse", 2) => Some(Self::ShortBoolean(BooleanOp::Or)),
             ("erlang", "not", 1) => Some(Self::BooleanNot),
             ("erlang", "error", 1) => Some(Self::ErlangError),
+            ("erlang", "error", 2) => Some(Self::ErlangErrorArgs),
             ("ArgumentError", "exception", 1) => Some(Self::ArgumentException),
             ("erlang", "fun_info", 2) => Some(Self::FunctionArity),
             ("erlang" | "Kernel", "is_function", 2) => Some(Self::HasFunctionArity),
@@ -684,6 +686,7 @@ impl Adapter {
             Self::ListToCharlist => "List.to_charlist/1",
             Self::BooleanNot => "Kernel.not/1",
             Self::ErlangError => "erlang.error/1",
+            Self::ErlangErrorArgs => "erlang.error/2",
             Self::ArgumentException => "ArgumentError.exception/1",
             Self::FunctionArity => "erlang.fun_info/2",
             Self::HasFunctionArity => "Kernel.is_function/2",
@@ -889,6 +892,7 @@ impl Adapter {
             Self::Compare(_) => "comparison",
             Self::TypePredicate(_) => "type-predicates",
             Self::ShortBoolean(_) | Self::BooleanNot | Self::ErlangError => "boolean-short-circuit",
+            Self::ErlangErrorArgs => "raise",
             Self::ArgumentException => "typed-struct",
             Self::FunctionArity => "function-introspection",
             Self::HasFunctionArity => "function-arity-test",
@@ -1212,18 +1216,20 @@ impl Program {
         for function in self.functions.values() {
             function.body.walk(&mut |expr| {
                 if let Some((exception, ty)) = match_exception_term(&expr.kind)
-                    && self
-                        .reachability
-                        .capabilities
-                        .contains_key(exception.binding_capability())
+                    && (self.reachability.capabilities.contains_key("catch-error")
+                        || self
+                            .reachability
+                            .capabilities
+                            .contains_key(exception.binding_capability()))
                     && can_retain_exception_term(&self.shapes, self.target, ty)
                 {
                     terms.insert(ty);
                 }
-                if self
-                    .reachability
-                    .capabilities
-                    .contains_key("rescue-bad-boolean-error")
+                if (self.reachability.capabilities.contains_key("catch-error")
+                    || self
+                        .reachability
+                        .capabilities
+                        .contains_key("rescue-bad-boolean-error"))
                     && let Some(ty) = bad_boolean_term(&expr.kind)
                     && can_retain_exception_term(&self.shapes, self.target, ty)
                 {
@@ -1442,6 +1448,7 @@ impl TypedExpr {
             | ExprKind::ListDuplicate(left, right) => (from_ref(left), from_ref(right), None),
             ExprKind::TrimPattern(_, value, pattern) => (from_ref(value), from_ref(pattern), None),
             ExprKind::BinaryCopy(text, count) => (from_ref(text), from_ref(count), None),
+            ExprKind::BadMap { value, arguments } => (from_ref(value), from_ref(arguments), None),
             ExprKind::ListFlatten { list, tail } => (from_ref(list), &[], tail.as_deref()),
             ExprKind::MapFetch {
                 map,
@@ -1744,6 +1751,7 @@ impl TypedExpr {
     pub fn diverges(&self) -> bool {
         match &self.kind {
             ExprKind::BadBoolean { .. }
+            | ExprKind::BadMap { .. }
             | ExprKind::BadArity { .. }
             | ExprKind::BadFunction(_)
             | ExprKind::TailCall { .. }
@@ -1821,6 +1829,23 @@ impl OutputChannel {
 pub enum TransferKind {
     Throw,
     Exit,
+}
+
+pub enum CatchReason {
+    Transfer(TransferKind),
+    Error(CatchErrorLayout),
+}
+
+pub struct CatchErrorLayout {
+    pub reason: Type,
+    pub variants: BTreeMap<RawErrorKind, Type>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RawErrorKind {
+    Raised(RaiseKind),
+    Match(MatchException, Type),
+    BadBoolean(Type),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1948,7 +1973,7 @@ pub enum ExprKind {
         body: Box<TypedExpr>,
         success: Option<Box<TypedExpr>>,
         rescues: Vec<RescueHandler>,
-        caught: Vec<(TransferKind, Box<TypedExpr>)>,
+        caught: Vec<(CatchReason, Box<TypedExpr>)>,
     },
     TryValue,
     TryReason,
@@ -2067,6 +2092,10 @@ pub enum ExprKind {
         operation: BooleanOp,
         value: Box<TypedExpr>,
         origin: Option<FunctionId>,
+    },
+    BadMap {
+        value: Box<TypedExpr>,
+        arguments: Box<TypedExpr>,
     },
     Cond(Vec<(TypedExpr, TypedExpr)>),
     ForCollect {
@@ -3762,12 +3791,14 @@ impl Analyzer<'_> {
                 rescues,
                 catches,
                 exits,
+                errors,
             } => self.try_expression(
                 body,
                 success.as_deref(),
                 cleanup.as_deref(),
                 rescues,
                 [(TransferKind::Throw, catches), (TransferKind::Exit, exits)],
+                errors,
                 &expr.span,
                 caller,
                 params,
@@ -4290,6 +4321,7 @@ impl Analyzer<'_> {
         cleanup: Option<&Expr>,
         rescues: &[RescueClause],
         catches: [(TransferKind, &[Clause]); 2],
+        errors: &[Clause],
         span: &Span,
         caller: &FunctionId,
         params: &[(u32, Type)],
@@ -4309,20 +4341,38 @@ impl Analyzer<'_> {
             };
             let id = format!("{}.caught.{}", body.id, caught.len());
             let span = body.span.clone();
-            let reason = TypedExpr {
-                id: format!("{id}.reason"),
-                span: span.clone(),
-                ty: reason_type,
-                kind: ExprKind::TryReason,
+            let tag = match transfer {
+                TransferKind::Throw => "throw",
+                TransferKind::Exit => "exit",
             };
             let (ty, kind) = self.match_clauses(
-                vec![reason],
+                catch_subjects(&id, &span, tag, reason_type),
                 clauses,
                 caller,
                 params,
                 MatchFailure::TryCatch,
             )?;
-            caught.push((transfer, Box::new(TypedExpr { id, span, ty, kind })));
+            caught.push((
+                CatchReason::Transfer(transfer),
+                Box::new(TypedExpr { id, span, ty, kind }),
+            ));
+        }
+        if !errors.is_empty() {
+            let layout = self.catch_error_layout(&body)?;
+            let id = format!("{}.caught.error", body.id);
+            let span = body.span.clone();
+            let (ty, kind) = self.match_clauses(
+                catch_subjects(&id, &span, "error", layout.reason),
+                errors,
+                caller,
+                params,
+                MatchFailure::TryCatch,
+            )?;
+            caught.push((
+                CatchReason::Error(layout),
+                Box::new(TypedExpr { id, span, ty, kind }),
+            ));
+            self.record_capability("catch-error", "catch :error");
         }
         let body = if rescues.is_empty() && caught.is_empty() {
             self.try_success(body, success, caller, params, span)?
@@ -4547,13 +4597,22 @@ impl Analyzer<'_> {
         body: &TypedExpr,
         payload_type: impl Fn(&ExprKind) -> Option<Type>,
     ) -> Result<Option<Type>, Diagnostic> {
+        let reasons = self.caught_layouts(body, payload_type)?;
+        Ok((!reasons.is_empty()).then(|| self.shapes.union(reasons)))
+    }
+
+    fn caught_layouts<T: Ord>(
+        &self,
+        body: &TypedExpr,
+        payload: impl Fn(&ExprKind) -> Option<T>,
+    ) -> Result<BTreeSet<T>, Diagnostic> {
         let mut pending = vec![body];
         let mut visited = BTreeSet::new();
         let mut reasons = BTreeSet::new();
         while let Some(body) = pending.pop() {
             let mut unresolved = None;
             body.walk(&mut |expr| {
-                reasons.extend(payload_type(&expr.kind));
+                reasons.extend(payload(&expr.kind));
                 if let ExprKind::Call(id, _) | ExprKind::TailCall { target: id, .. } = &expr.kind
                     && visited.insert(id.clone())
                 {
@@ -4572,7 +4631,64 @@ impl Analyzer<'_> {
                 ));
             }
         }
-        Ok((!reasons.is_empty()).then(|| self.shapes.union(reasons)))
+        Ok(reasons)
+    }
+
+    fn catch_error_layout(&mut self, body: &TypedExpr) -> Result<CatchErrorLayout, Diagnostic> {
+        let sources = self.caught_layouts(body, |kind| {
+            if let ExprKind::Raise(kind, _, _) = kind {
+                Some(RawErrorKind::Raised(*kind))
+            } else if let Some((exception, ty)) = match_exception_term(kind) {
+                Some(RawErrorKind::Match(exception, ty))
+            } else {
+                bad_boolean_term(kind).map(RawErrorKind::BadBoolean)
+            }
+        })?;
+        let mut tagged = vec![(Type::Atom, None)];
+        let mut variants = BTreeMap::new();
+        for source in sources {
+            let (layout, tag) = match source {
+                RawErrorKind::Raised(kind) => {
+                    let class = match kind {
+                        RaiseKind::Runtime => "RuntimeError",
+                        RaiseKind::Argument => "ArgumentError",
+                    };
+                    (self.exception_shape(class), None)
+                }
+                RawErrorKind::Match(exception, term) => {
+                    if !can_retain_exception_term(&self.shapes, self.target, term) {
+                        return Err(self.reject(
+                            "EXN-TYPE",
+                            "the error term cannot cross this catch boundary",
+                            &body.span,
+                        ));
+                    }
+                    (
+                        self.shapes.tuple(vec![Type::Atom, term]),
+                        Some(exception.erlang_tag()),
+                    )
+                }
+                RawErrorKind::BadBoolean(term) => {
+                    if !can_retain_exception_term(&self.shapes, self.target, term) {
+                        return Err(self.reject(
+                            "EXN-TYPE",
+                            "the error term cannot cross this catch boundary",
+                            &body.span,
+                        ));
+                    }
+                    (
+                        self.shapes.tuple(vec![Type::Atom, Type::Atom, term]),
+                        Some("badbool"),
+                    )
+                }
+            };
+            variants.insert(source, layout);
+            tagged.push((layout, tag));
+        }
+        Ok(CatchErrorLayout {
+            reason: self.shapes.union_with_tags(tagged),
+            variants,
+        })
     }
 
     fn try_success(
@@ -5937,6 +6053,36 @@ impl Analyzer<'_> {
             Adapter::ArgumentException => {
                 let options = args.next().expect("resolved ArgumentError.exception arity");
                 self.argument_exception(options)?
+            }
+            Adapter::ErlangErrorArgs => {
+                let reason = args.next().expect("resolved erlang.error reason");
+                let arguments = args.next().expect("resolved erlang.error arguments");
+                let unsupported = || {
+                    self.reject(
+                        "EXN-TYPE",
+                        "erlang.error/2 requires a typed badmap reason and proper argument list",
+                        span,
+                    )
+                };
+                let ExprKind::Tuple(pair) = reason.kind else {
+                    return Err(unsupported());
+                };
+                let Ok([tag, value]) = <Vec<TypedExpr> as TryInto<[TypedExpr; 2]>>::try_into(pair)
+                else {
+                    return Err(unsupported());
+                };
+                if !matches!(tag.kind, ExprKind::Atom(name) if name == "badmap")
+                    || !self.shapes.is_list_domain(arguments.ty)
+                {
+                    return Err(unsupported());
+                }
+                (
+                    Type::Atom,
+                    ExprKind::BadMap {
+                        value: Box::new(value),
+                        arguments: Box::new(arguments),
+                    },
+                )
             }
             Adapter::ErlangError => {
                 let reason = args.next().expect("resolved error arity");
@@ -8226,6 +8372,9 @@ fn bad_boolean_term(kind: &ExprKind) -> Option<Type> {
 }
 
 fn match_exception_term(kind: &ExprKind) -> Option<(MatchException, Type)> {
+    if let ExprKind::BadMap { value, .. } = kind {
+        return Some((MatchException::BadMap, value.ty));
+    }
     if let ExprKind::MapHasKey {
         bad_map: Some(term),
         ..
@@ -8251,6 +8400,23 @@ fn match_exception_term(kind: &ExprKind) -> Option<(MatchException, Type)> {
         return None;
     };
     Some((failure.exception()?, subjects.first()?.ty))
+}
+
+fn catch_subjects(id: &str, span: &Span, tag: &str, reason: Type) -> Vec<TypedExpr> {
+    vec![
+        TypedExpr {
+            id: format!("{id}.kind"),
+            span: span.clone(),
+            ty: Type::Atom,
+            kind: ExprKind::Atom(tag.into()),
+        },
+        TypedExpr {
+            id: format!("{id}.reason"),
+            span: span.clone(),
+            ty: reason,
+            kind: ExprKind::TryReason,
+        },
+    ]
 }
 
 fn can_retain_exception_term(shapes: &Shapes, target: Target, ty: Type) -> bool {

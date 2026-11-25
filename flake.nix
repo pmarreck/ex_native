@@ -268,6 +268,9 @@
         functions = applicationFor patternFixtures "functions" "NativeFunctionClauses.main/0" null;
         function-missing = applicationFor patternFixtures "functions" "NativeFunctionClauses.missing/0" null;
         function-clause-rescue = applicationFor patternFixtures "function-clause" "NativeFunctionClauseRescue.main/0" bigintVendor;
+        raw-catch = applicationFor patternFixtures "raw-catch" "NativeRawCatch.main/0" bigintVendor;
+        narrowed-catch = applicationFor patternFixtures "raw-catch" "NativeRawCatch.narrow/0" bigintVendor;
+        dynamic-catch = applicationFor patternFixtures "raw-catch" "NativeRawCatch.dynamic/0" bigintVendor;
         guards = applicationFor patternFixtures "guards" "NativeTypeGuards.main/0" null;
         binary-guard-arguments = applicationFor patternFixtures "guards" "NativeTypeGuards.binary_part_arguments/0" null;
         bit-size-arguments = applicationFor patternFixtures "guards" "NativeTypeGuards.size_arguments/0" null;
@@ -730,6 +733,11 @@
           elixir -r ${./tests/upstream/map-library.ex} -e "NativeMapLibrary.main()" -- "$map" > map-library-beam.out
           ${applicationFor ./tests/upstream "map-library" "NativeMapLibrary.main/0" null} "$map" > map-library-native.out
           diff -u map-library-beam.out map-library-native.out
+        done
+        for mode in map invalid; do
+          elixir -r ${./tests/upstream/map-error.ex} -e "NativeMapUpdateError.main()" -- "$mode" > map-error-beam.out
+          ${applicationFor ./tests/upstream "map-error" "NativeMapUpdateError.main/0" null} "$mode" > map-error-native.out
+          diff -u map-error-beam.out map-error-native.out
         done
         for mode in map empty struct nonmap; do
           elixir -r ${./tests/upstream/map-key-guard.ex} -e "NativeMapKeyGuard.main()" -- "$mode" > map-guard-beam.out

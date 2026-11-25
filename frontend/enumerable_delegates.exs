@@ -216,7 +216,7 @@ defmodule ExNative.Frontend.EnumerableDelegates do
          %{
            node: %{
              kind: "try", body: protected, cleanup: cleanup, success: nil,
-             rescues: [], catches: [], exits: []
+             rescues: [], catches: [], exits: [], errors: []
            }
          } = body,
          control,

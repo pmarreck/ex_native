@@ -65,6 +65,8 @@ The comprehension selections cover nested generators, guarded and pinned pattern
 
 The pinned `Map.new/1` definition compiles for typed lists of pairs and statically known plain maps. The list adapter preserves the last value for duplicate keys. `is_map_key/2` handles both maps and structs and narrows a guarded variable to those layouts. An ordinary call on another value raises `BadMapError` and preserves the typed term in a bound rescue. [Map guard fixture](../tests/upstream/map-key-guard.ex)
 
+A structural `case` branch narrows an existing subject variable for the branch body. The pinned `Map.update/4` implementation uses this narrowing for a typed map-or-binary input. Its ordinary failure path preserves the argument evaluation and raises a bound `BadMapError` with the original term. [Map update error fixture](../tests/upstream/map-error.ex)
+
 Typed ranges use the pinned `Inspect.Range` form. Tests cover ascending, descending, empty, explicitly stepped, nested, and arbitrary-precision ranges, including nondecimal output.
 
 Typed Regex inspection uses the regex source and options fields and works inside typed containers. It preserves modifier order and escapes delimiters, interpolation markers, malformed bytes, and invisible Unicode characters. Options without a sigil equivalent render as a `Regex.compile!/2` expression with the enclosing inspection settings. A metadata-only Regex fixture builds without PCRE2. [Regex inspection fixture](../tests/upstream/regex-effects.ex)
@@ -107,6 +109,8 @@ A dispatcher can return a finite union when its members infer different return l
 The differential tests compare the Elixir exception message for an unmatched `with` else clause, a failed assignment, and a `case` failure that contains nested tuples, lists, binaries, charlists, maps, and structs. Diagnostics render struct fields in declaration order and use a deterministic order for map keys. Native stack traces, custom inspection, and the full range of Elixir's diagnostic formatting remain open.
 
 A bound `FunctionClauseError` from a named source function exposes the original module, function, and arity. The default normalized fields and `Exception.message/1` match pinned Elixir, including quoted function names. The fixture also checks a `List.duplicate/2` error. [Function clause rescue fixture](../tests/m3/function-clause.ex)
+
+Native catch clauses can match `:throw`, `:exit`, and supported `:error` reasons, or bind the kind along with the reason. The error fixtures cover explicitly raised runtime and argument exceptions, arithmetic and clause atoms, and typed case and assignment failures. They also check rescue precedence, an unmatched guarded catch, and cleanup order. [Catch fixture](../tests/m3/raw-catch.ex)
 
 Typed maps accept fixed-layout tuple keys with scalar leaves. A native map can hold several such key layouts at once. The tests exercise nested keys containing `1` and `1.0`, a pinned key chosen at runtime, a pin inside a tuple key pattern, and reconstruction through `for into: %{}`. Tuple fields with union layouts and other composite key forms remain open.
 
@@ -298,6 +302,8 @@ Borrowing from OTP's private binary append, native bit construction can reuse th
 For lookups with atom and integer tuple keys, the compiler scans tables whose allocated capacity is at most three entries and hashes the key for larger tables. In a separate comparison with buffer reuse enabled in both builds, this cut the 500-board release median from 61.41 ms to 50.03 ms on one CPU. Precompiled Elixir took 36.46 ms.
 
 The compact profile also selects dlmalloc for a reached fused `Enum.map/2 |> Enum.join/1`. On the original renderer, the allocator reduced the warmed 500-board median from 49.61 ms to 21.72 ms. Precompiled Elixir took 37.03 ms. Median zero-board launch and exit took 1.65 ms before the change, 1.51 ms with dlmalloc, and 254.35 ms with Elixir. The stripped executable grew from 122,880 to 125,392 bytes. The interleaved runs used one logical CPU, two discarded samples, nine measured samples, and checksum `4223414`. On a separate 20-board syscall trace, the previous compact build made 500 `mmap` and 498 `munmap` calls. With dlmalloc it made one `mmap` call and zero `munmap` calls.
+
+With the published `r245-9ed8f6` compiler, a later interleaved run measured 25.01 ms for the 125,744-byte small executable, 45.94 ms for precompiled Elixir, and 59.54 ms for the small `r240-6f9062` baseline. It used the same 500 boards, warm-up, sample count, CPU affinity, and checksum. The `r245` executable had no Nix store references.
 
 The [original maze generator](../tests/snippets/maze-generation.ex) also compiles with an explicit integer seed triplet. Its native grid matches pinned Elixir for five board dimensions and seeds, including negative and arbitrary-precision seeds. The check independently verifies the boundary, cell connectivity, and the expected number of passages in the spanning tree. The native target supports legacy `:random.seed/1` and `:random.uniform/1`, discarded `:rand.seed/2` results for `:exs64` and `:exsss` with integer triplets, and list `Enum.shuffle/1`. The random fixture checks both shuffle sequences, seed replacement, and boundary errors against Elixir and checks that unseeded shuffles preserve the input elements.
 

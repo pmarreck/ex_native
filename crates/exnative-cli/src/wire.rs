@@ -232,6 +232,8 @@ pub enum Node {
         catches: Vec<Clause>,
         #[serde(default)]
         exits: Vec<Clause>,
+        #[serde(default)]
+        errors: Vec<Clause>,
     },
     Raise {
         message: Box<Expr>,

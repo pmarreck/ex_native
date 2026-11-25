@@ -27,6 +27,7 @@ enum RuntimeError {
     UnicodeConversion(String),
     Raised(Vec<u8>),
     RaisedArgument(Vec<u8>),
+    ExplicitArgument(Vec<u8>),
     Thrown(TransferReason),
     Exited(TransferReason),
     Source(Box<SourceFailure>),
@@ -146,7 +147,7 @@ impl RuntimeError {
 
     fn argument_message(self) -> Vec<u8> {
         let error = match self {
-            Self::RaisedArgument(bytes) => return bytes,
+            Self::RaisedArgument(bytes) | Self::ExplicitArgument(bytes) => return bytes,
             Self::Source(failure) => return failure.cause.argument_message(),
             error => error,
         };
@@ -174,6 +175,7 @@ impl RuntimeError {
             | Self::InvalidChardata
             | Self::EmptyTrimPattern
             | Self::RaisedArgument(_)
+            | Self::ExplicitArgument(_)
             | Self::NonemptyList
             | Self::InvalidListLength
             | Self::InvalidBinaryPart
@@ -285,7 +287,7 @@ impl std::fmt::Display for RuntimeError {
                 "** (ArgumentError) native binary generator matched a zero-width frame",
             ),
             Self::UnicodeConversion(message) => write!(formatter, "** (UnicodeConversionError) {message}"),
-            Self::Raised(bytes) | Self::RaisedArgument(bytes) => {
+            Self::Raised(bytes) | Self::RaisedArgument(bytes) | Self::ExplicitArgument(bytes) => {
                 let class = self.class().expect("raised exceptions have a class");
                 match std::str::from_utf8(bytes) {
                     Ok(message) => write!(formatter, "** ({class}) {message}"),

@@ -112,8 +112,9 @@ defmodule ExNative.Frontend.Bindings do
     {rescues, next} = clauses(node.rescues, next)
     {catches, next} = clauses(node.catches, next)
     {exits, next} = clauses(node.exits, next)
+    {errors, next} = clauses(node.errors, next)
     {cleanup, next} = if node.cleanup, do: expression(node.cleanup, next), else: {nil, next}
-    node = %{node | body: body, success: success, cleanup: cleanup, rescues: rescues, catches: catches, exits: exits}
+    node = %{node | body: body, success: success, cleanup: cleanup, rescues: rescues, catches: catches, exits: exits, errors: errors}
     {[], %{expr | node: node}, next}
   end
 

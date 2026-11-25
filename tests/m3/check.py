@@ -686,6 +686,46 @@ def check_function_clause_rescue(source, paths, root, env):
             assert native.stdout == oracle.stdout and native.stderr == b"", (mode, value, native)
 
 
+def check_raw_catch(source, paths, root, env):
+    def compare(entry, name, arguments, expected, status=0, banner=b""):
+        oracle = run("elixir", "-r", source, "-e", f"NativeRawCatch.{entry}()", "--",
+                     *arguments, root=root, env=env, status=status)
+        assert oracle.stdout == expected, (entry, arguments, oracle)
+        if paths:
+            native = run(paths[name]["executable"], *arguments, root=root, env=env, status=status)
+            assert native.stdout == expected and native.stderr.startswith(banner), (entry, arguments, native)
+            if status == 0:
+                assert native.stderr == oracle.stderr == b"", (native, oracle)
+
+    cases = [
+        ("raised", b'%RuntimeError{message: "explicit error"}\n'),
+        ("argument", b'%ArgumentError{message: "explicit argument"}\n'),
+        ("thrown", b"thrown\n"),
+        ("exited", b"exited\n"),
+        ("cond", b":cond_clause\n"),
+        ("function", b":function_clause\n"),
+        ("division", b":badarith\n"),
+        ("case", b'{:case_clause, "other"}\n'),
+        ("assignment", b'{:badmatch, {:error, "other"}}\n'),
+        ("other", b"other\n"),
+    ]
+    for mode in ("catch", "protected"):
+        for failure, value in cases:
+            if mode == "protected" and failure == "raised":
+                value = b"rescued\n"
+            compare("main", "raw-catch", (mode, failure), value + b"cleanup\n")
+    compare("narrow", "narrowed-catch", ("case",), b"caught other\nnarrow cleanup\n")
+    compare("narrow", "narrowed-catch", ("cond",), b"narrow cleanup\n", 1, b"** (CondClauseError)")
+    compare("narrow", "narrowed-catch", ("other",), b"other\nnarrow cleanup\n")
+    for failure, value in [
+        ("raised", b'error\n%RuntimeError{message: "explicit error"}\n'),
+        ("thrown", b"throw\n:signal\n"),
+        ("exited", b"exit\n:signal\n"),
+        ("assignment", b'error\n{:badmatch, {:error, "other"}}\n'),
+    ]:
+        compare("dynamic", "dynamic-catch", (failure,), value)
+
+
 if __name__ == "__main__":
     fixtures = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -703,6 +743,7 @@ if __name__ == "__main__":
         check_type_guards(fixtures / "guards.ex", paths, root, env)
         check_conditionals(fixtures / "conditionals.ex", paths, root, env)
         check_function_clause_rescue(fixtures / "function-clause.ex", paths, root, env)
+        check_raw_catch(fixtures / "raw-catch.ex", paths, root, env)
         check_cond_scope(fixtures / "conditionals.ex", paths, root, env)
         check_bindings(fixtures / "bindings.ex", paths, root, env)
         check_captures(fixtures / "captures.ex", paths, root, env)

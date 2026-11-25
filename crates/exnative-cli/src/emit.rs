@@ -18,6 +18,7 @@ use crate::analysis::{
     RegexRun, RescueMessage, SpawnSignal, StringCaseMode, StringMatch, Target, TransferKind,
     TrimOp, Type, TypedExpr, actor_division_name, cond_failure_span, puts_types,
 };
+use crate::analysis::{CatchErrorLayout, CatchReason, RawErrorKind};
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
 use crate::ffi::{Callback, Parameter, Prototype, Scalar, Value as CValue};
@@ -323,6 +324,10 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
                 .contains_key("etf-owned-binary")
             || scalar_inspection
             || exception_message
+            || program
+                .reachability
+                .capabilities
+                .contains_key("catch-error")
             || finite_atom_words
             || split_words
             || replace_prefix
@@ -1341,16 +1346,26 @@ fn map_has_key(
         }
         _ => {
             let term = bad_map.expect("invalid map layout recorded");
-            if let Ok(member) = representation.match_exception_terms.binary_search(&term) {
-                let value = coerce(&format!("(*({map})).clone()"), ty, term, shapes);
-                format!(
-                    "return Err(RuntimeError::TypedMatchException {{ class: \"BadMapError\", description: None, term: Box::new(MatchExceptionTerm::V{member}({value})) }})"
-                )
-            } else {
-                let term = case::value_text(map, ty, representation);
-                format!("return Err(RuntimeError::BadMap({term}))")
-            }
+            let error = bad_map_error(map, ty, term, representation);
+            format!("return Err({error})")
         }
+    }
+}
+
+fn bad_map_error(value: &str, ty: Type, term: Type, representation: Representation<'_>) -> String {
+    if let Ok(member) = representation.match_exception_terms.binary_search(&term) {
+        let value = coerce(
+            &format!("(*({value})).clone()"),
+            ty,
+            term,
+            representation.shapes,
+        );
+        format!(
+            "RuntimeError::TypedMatchException {{ class: \"BadMapError\", description: None, term: Box::new(MatchExceptionTerm::V{member}({value})) }}"
+        )
+    } else {
+        let term = case::value_text(value, ty, representation);
+        format!("RuntimeError::BadMap({term})")
     }
 }
 
@@ -2343,6 +2358,14 @@ fn expression<'a>(
         ExprKind::SupervisorStart(plan) => {
             supervisor::start(plan, expr.ty, indices, rust, line, mappings, representation)
         }
+        ExprKind::BadMap { value, arguments } => {
+            rust.push_str("{ let _term = ");
+            expression(value, indices, rust, line, mappings, representation);
+            rust.push_str("; let _ = ");
+            expression(arguments, indices, rust, line, mappings, representation);
+            let error = bad_map_error("&_term", value.ty, value.ty, representation);
+            write!(rust, "; return Err({error}); }}").unwrap();
+        }
         ExprKind::BadFunction(value) => {
             rust.push_str("{ let _invalid = ");
             expression(value, indices, rust, line, mappings, representation);
@@ -2719,7 +2742,7 @@ fn expression<'a>(
             };
             let variant = match kind {
                 RaiseKind::Runtime => "Raised",
-                RaiseKind::Argument => "RaisedArgument",
+                RaiseKind::Argument => "ExplicitArgument",
             };
             let error = sourced_error(
                 format!("RuntimeError::{variant}({bytes}.to_vec())"),
@@ -4495,11 +4518,22 @@ fn expression<'a>(
                 rust.push_str(" { Ok(_) => unreachable!(\"nonreturning try body\")");
             }
             rust.push_str(", Err(_try_error) => { ");
-            for (kind, handler) in caught {
+            let mut transfer_count = 0;
+            let mut error = None;
+            for (rule, handler) in caught {
+                let kind = match rule {
+                    CatchReason::Transfer(kind) => kind,
+                    CatchReason::Error(layout) => {
+                        error = Some((layout, handler));
+                        continue;
+                    }
+                };
+                transfer_count += 1;
                 let ExprKind::Case { subjects, .. } = &handler.kind else {
                     unreachable!("catch handlers match a transfer reason");
                 };
-                let reason = caught_value(subjects[0].ty, representation);
+                let reason =
+                    caught_value(subjects.last().expect("catch reason").ty, representation);
                 let variant = transfer_variant(*kind);
                 write!(rust, "if let RuntimeError::{variant}(TransferReason(_reason)) = _try_error.source_error() {{ let _try_reason = {reason}; ").unwrap();
                 emit_rescue_result(
@@ -4599,8 +4633,23 @@ fn expression<'a>(
                 }
                 rust.push_str(", ");
             }
-            rust.push_str("_ => return Err(_try_error), }");
-            rust.push_str(&" }".repeat(caught.len()));
+            if let Some((layout, handler)) = error {
+                let reason = catch_error_reason(layout, representation);
+                write!(rust, "_ => {{ let Some(_try_reason) = ({reason}) else {{ return Err(_try_error); }}; ").unwrap();
+                emit_rescue_result(
+                    handler,
+                    expr.ty,
+                    indices,
+                    rust,
+                    line,
+                    mappings,
+                    representation,
+                );
+                rust.push_str(" }, }");
+            } else {
+                rust.push_str("_ => return Err(_try_error), }");
+            }
+            rust.push_str(&" }".repeat(transfer_count));
             rust.push_str(" }, } }");
         }
         ExprKind::Block(items) => {
@@ -5921,6 +5970,84 @@ fn source_frame(origin: &FunctionId, span: &Span) -> String {
     )
 }
 
+fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<'_>) -> String {
+    let shapes = representation.shapes;
+    let coerce_reason = |value: &str, ty| coerce(value, ty, layout.reason, shapes);
+    let mut reason = String::from("match _try_error.source_error() { ");
+    for (variant, tag) in [
+        ("Arithmetic | RuntimeError::ArithmeticCall(..)", "badarith"),
+        ("CondClause", "cond_clause"),
+        (
+            "FunctionClause(_) | RuntimeError::SourceFunctionClause(_) | RuntimeError::TypedFunctionClause { .. }",
+            "function_clause",
+        ),
+    ] {
+        let atom = coerce_reason(&format!("{tag:?}"), Type::Atom);
+        write!(reason, "RuntimeError::{variant} => Some({atom}), ").unwrap();
+    }
+    let mut matches = String::new();
+    let mut booleans = String::new();
+    for (&variant, &source) in &layout.variants {
+        match variant {
+            RawErrorKind::Raised(kind) => {
+                let runtime = match kind {
+                    RaiseKind::Runtime => "Raised",
+                    RaiseKind::Argument => "ExplicitArgument",
+                };
+                let payload = coerce_reason(
+                    r#"crate::ExnShared::new(("true", Binary::from_buffer(bytes.clone())))"#,
+                    source,
+                );
+                write!(
+                    reason,
+                    "RuntimeError::{runtime}(bytes) => Some({payload}), "
+                )
+                .unwrap();
+            }
+            RawErrorKind::Match(exception, term) => {
+                let member = representation
+                    .match_exception_terms
+                    .binary_search(&term)
+                    .expect("caught match term retained");
+                let class = exception.class();
+                let tag = exception.erlang_tag();
+                let payload = coerce_reason(
+                    &format!("crate::ExnShared::new(({tag:?}, (*value).clone()))"),
+                    source,
+                );
+                write!(
+                    matches,
+                    "({class:?}, MatchExceptionTerm::V{member}(value)) => Some({payload}), "
+                )
+                .unwrap();
+            }
+            RawErrorKind::BadBoolean(term) => {
+                let member = representation
+                    .match_exception_terms
+                    .binary_search(&term)
+                    .expect("caught boolean term retained");
+                let payload = coerce_reason(
+                    r#"crate::ExnShared::new(("badbool", *operator, (*value).clone()))"#,
+                    source,
+                );
+                write!(
+                    booleans,
+                    "MatchExceptionTerm::V{member}(value) => Some({payload}), "
+                )
+                .unwrap();
+            }
+        }
+    }
+    if !matches.is_empty() {
+        write!(reason, "RuntimeError::TypedMatchException {{ class, term, .. }} => match (*class, term.as_ref()) {{ {matches} _ => None, }}, ").unwrap();
+    }
+    if !booleans.is_empty() {
+        write!(reason, "RuntimeError::TypedBadBoolean(operator, term) => match term.as_ref() {{ {booleans} _ => None, }}, ").unwrap();
+    }
+    reason.push_str("_ => None, }");
+    reason
+}
+
 fn builtin_function_clause(formatted: &str) -> String {
     let (qualified, arity) = formatted.rsplit_once('/').expect("builtin signature arity");
     let (module, name) = qualified.split_once('.').expect("builtin signature name");
@@ -6049,7 +6176,7 @@ fn emit_actor_failures(
     for (&kind, layout) in &failures.raised {
         let (variant, metadata) = match kind {
             RaiseKind::Runtime => ("Raised", true),
-            RaiseKind::Argument => ("RaisedArgument", false),
+            RaiseKind::Argument => ("ExplicitArgument", false),
         };
         let payload = type_name(layout.payload, representation);
         let reason = coerce("reason", layout.reason, target, shapes);
@@ -6075,9 +6202,7 @@ fn emit_actor_failures(
                 .binary_search(&ty)
                 .expect("actor exception payload retained");
             let class = exception.class();
-            let tag = exception
-                .actor_tag()
-                .expect("supported actor match exception");
+            let tag = exception.erlang_tag();
             let payload = type_name(layout.payload, representation);
             let reason = coerce("reason", layout.reason, target, shapes);
             writeln!(rust, "            ({class:?}, MatchExceptionTerm::V{member}(term)) => {{ let payload: {payload} = crate::ExnShared::new(({tag:?}, (*term).clone())); let reason = crate::ExnShared::new((payload, actor_source_stack(failure, false))); {reason} }},").unwrap();

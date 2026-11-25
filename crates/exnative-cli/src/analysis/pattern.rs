@@ -47,6 +47,16 @@ fn alias_layout(pattern: &Pattern, ty: Type, shapes: &Shapes) -> bool {
     }
 }
 
+fn subject_layout(pattern: &Pattern, ty: Type, shapes: &Shapes) -> bool {
+    match &pattern.node {
+        PatternNode::Fields { .. } => TypePredicate::Map.result_for(ty, shapes) == Some(true),
+        PatternNode::Alias { left, right } => {
+            subject_layout(left, ty, shapes) && subject_layout(right, ty, shapes)
+        }
+        _ => alias_layout(pattern, ty, shapes),
+    }
+}
+
 fn pattern_atom(pattern: &Pattern) -> Option<&str> {
     let PatternNode::Literal { value } = &pattern.node else {
         return None;
@@ -310,15 +320,15 @@ impl MatchException {
         }
     }
 
-    pub fn actor_tag(self) -> Option<&'static str> {
-        Some(match self {
+    pub fn erlang_tag(self) -> &'static str {
+        match self {
             Self::Case => "case_clause",
             Self::Assignment => "badmatch",
             Self::Try => "try_clause",
             Self::With => "else_clause",
             Self::Key => "badkey",
-            Self::BadMap => return None,
-        })
+            Self::BadMap => "badmap",
+        }
     }
 
     pub fn description(self) -> Option<&'static str> {
@@ -429,6 +439,7 @@ impl Analyzer<'_> {
             .collect();
         let mut lowered = Vec::new();
         let mut exhaustive = false;
+        let mut maps_covered = false;
         match &failure {
             MatchFailure::Case => self.record_capability("ordered-case", "case"),
             MatchFailure::Function(id, _, _) => {
@@ -452,8 +463,28 @@ impl Analyzer<'_> {
                 ));
             }
             let mut plan = PatternPlan::default();
-            for (pattern, subject) in clause.patterns.iter().zip(&roots) {
-                if !self.pattern(pattern, subject, &mut plan, caller, outer)? {
+            for ((pattern, subject), value) in clause.patterns.iter().zip(&roots).zip(&subjects) {
+                let narrowed = if matches!(failure, MatchFailure::Case) {
+                    let Some(narrowed) =
+                        self.narrow_subject(subject, &mut plan, &pattern.span, |ty, shapes| {
+                            (!maps_covered
+                                || TypePredicate::Map.result_for(ty, shapes) == Some(false))
+                                && subject_layout(pattern, ty, shapes)
+                        })
+                    else {
+                        continue 'clauses;
+                    };
+                    if narrowed.ty != subject.ty
+                        && let ExprKind::Variable(version) = value.kind
+                    {
+                        plan.bindings
+                            .insert(version, (narrowed.clone(), pattern.span.clone()));
+                    }
+                    narrowed
+                } else {
+                    subject.clone()
+                };
+                if !self.pattern(pattern, &narrowed, &mut plan, caller, outer)? {
                     continue 'clauses;
                 }
             }
@@ -488,6 +519,18 @@ impl Analyzer<'_> {
                 self.seed_return(id, body.ty);
             }
             exhaustive = plan.checks.is_empty() && guards.is_empty();
+            if matches!(failure, MatchFailure::Case)
+                && clause.guards.is_empty()
+                && let [
+                    Pattern {
+                        node: PatternNode::Fields { entries },
+                        ..
+                    },
+                ] = clause.patterns.as_slice()
+                && entries.is_empty()
+            {
+                maps_covered = true;
+            }
             lowered.push(plan.clause(guards, body));
             if exhaustive {
                 break;
@@ -1607,6 +1650,7 @@ impl PatternPlan {
     fn scope(&self, outer: &[(u32, Type)]) -> Vec<(u32, Type)> {
         outer
             .iter()
+            .filter(|(version, _)| !self.bindings.contains_key(version))
             .copied()
             .chain(
                 self.bindings
