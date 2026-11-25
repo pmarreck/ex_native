@@ -68,6 +68,37 @@ def check_monitors(source, application, work, env):
     assert {"erlang.spawn_monitor/1", "erlang.spawn_monitor/3"} <= graph["adapters"].keys(), graph
 
 
+def check_signals(source, application, work, env):
+    oracle = ["elixir", "-r", source, "-e", "NativeActorSignals.main()", "--"]
+    native = [application["executable"]]
+    beam = run(oracle, (), work, env)
+    built = run(native, (), work, env)
+    assert beam.returncode == built.returncode == 0 and beam.stderr == built.stderr == b"", (beam, built)
+    assert beam.stdout == (
+        b"false\ntrue\ntrue\nno exit signal\ntrue\ntrue\nabnormal\nfalse\n"
+        b"normal\nfalse\ntrue\ntrue\nkill\nno exit signal\ntrue\nnoproc\n"
+        b"true\nkilled\ntrue\nshutdown\nno exit signal\ntrue\nnormal\n"
+        b"failed\nfalse\nfalse\n"
+    ), beam
+    assert beam.stdout == built.stdout, (beam, built)
+    expected = {
+        "invalid_flag": b"** (ArgumentError) errors were found at the given arguments:\n\n"
+                        b"  * 2nd argument: invalid value for this process flag",
+        "missing_link": b"** (ErlangError) Erlang error: :noproc:\n\n"
+                        b"  * 1st argument: the pid does not refer to an existing process",
+    }
+    for argument, message in expected.items():
+        beam = run(oracle, (argument,), work, env)
+        built = run(native, (argument,), work, env)
+        assert beam.returncode == built.returncode == 1 and beam.stdout == built.stdout == b"", (beam, built)
+        assert banner(beam.stderr) == banner(built.stderr) == message, (beam.stderr, built.stderr)
+    graph = json.loads((Path(application["evidence"]) / "reachability.json").read_text())
+    assert {
+        "erlang.spawn_link/1", "erlang.spawn_link/3", "erlang.link/1",
+        "erlang.unlink/1", "erlang.process_flag/2", "erlang.exit/2",
+    } <= graph["adapters"].keys(), graph
+
+
 if __name__ == "__main__":
     source = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text())
@@ -79,4 +110,5 @@ if __name__ == "__main__":
         check_references(source / "references.ex", paths["references"], work, env)
         check_registry(source / "registry.ex", paths["registry"], work, env)
         check_monitors(source / "monitors.ex", paths["monitors"], work, env)
-    print("Local actor references, liveness, name registration, and monitors passed")
+        check_signals(source / "signals.ex", paths["signals"], work, env)
+    print("Local actor references, name registration, monitors, and exit signals passed")

@@ -550,6 +550,9 @@
           monitors = applicationTargetWith "actor" ./tests/m9 "monitors" "NativeActorMonitors.main/0" {
             inherit actorVendor;
           };
+          signals = applicationTargetWith "actor" ./tests/m9 "signals" "NativeActorSignals.main/0" {
+            inherit actorVendor;
+          };
         }}
         touch "$out"
       '';

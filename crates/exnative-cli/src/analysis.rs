@@ -79,6 +79,13 @@ pub enum Iteration {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ActorSpawnMode {
+    Plain,
+    Monitor,
+    Link,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Adapter {
     EtfServeInt64,
     ActorSelf,
@@ -89,8 +96,10 @@ pub enum Adapter {
     ActorWhereis,
     ActorMonitor { direct: bool },
     ActorDemonitor { options: bool },
-    ActorSpawn { monitored: bool },
-    ActorSpawnMfa { monitored: bool },
+    ActorSpawn { mode: ActorSpawnMode, mfa: bool },
+    ActorLink { unlink: bool },
+    ActorTrapExit,
+    ActorExitSignal,
     ActorSend,
     Puts,
     InspectBinary,
@@ -237,12 +246,21 @@ impl Adapter {
             ("erlang", "monitor", 2) => Some(Self::ActorMonitor { direct: true }),
             ("Process" | "erlang", "demonitor", 1) => Some(Self::ActorDemonitor { options: false }),
             ("Process" | "erlang", "demonitor", 2) => Some(Self::ActorDemonitor { options: true }),
-            ("erlang" | "Kernel", "spawn", 1) => Some(Self::ActorSpawn { monitored: false }),
-            ("erlang" | "Kernel", "spawn", 3) => Some(Self::ActorSpawnMfa { monitored: false }),
-            ("erlang" | "Kernel", "spawn_monitor", 1) => Some(Self::ActorSpawn { monitored: true }),
-            ("erlang" | "Kernel", "spawn_monitor", 3) => {
-                Some(Self::ActorSpawnMfa { monitored: true })
+            ("erlang" | "Kernel", "spawn" | "spawn_monitor" | "spawn_link", 1 | 3) => {
+                let mode = match id.name.as_str() {
+                    "spawn_monitor" => ActorSpawnMode::Monitor,
+                    "spawn_link" => ActorSpawnMode::Link,
+                    _ => ActorSpawnMode::Plain,
+                };
+                Some(Self::ActorSpawn {
+                    mode,
+                    mfa: id.arity == 3,
+                })
             }
+            ("Process" | "erlang", "link", 1) => Some(Self::ActorLink { unlink: false }),
+            ("Process" | "erlang", "unlink", 1) => Some(Self::ActorLink { unlink: true }),
+            ("Process", "flag", 2) | ("erlang", "process_flag", 2) => Some(Self::ActorTrapExit),
+            ("Process" | "erlang", "exit", 2) => Some(Self::ActorExitSignal),
             ("erlang" | "Kernel", "send", 2) => Some(Self::ActorSend),
             ("Enum", "join", 1) => Some(Self::Join { separator: false }),
             ("Enum", "join", 2) => Some(Self::Join { separator: true }),
@@ -472,10 +490,18 @@ impl Adapter {
             Self::ActorMonitor { direct: true } => "erlang.monitor/2",
             Self::ActorDemonitor { options: false } => "Process.demonitor/1",
             Self::ActorDemonitor { options: true } => "erlang.demonitor/2",
-            Self::ActorSpawn { monitored: false } => "erlang.spawn/1",
-            Self::ActorSpawnMfa { monitored: false } => "erlang.spawn/3",
-            Self::ActorSpawn { monitored: true } => "erlang.spawn_monitor/1",
-            Self::ActorSpawnMfa { monitored: true } => "erlang.spawn_monitor/3",
+            Self::ActorSpawn { mode, mfa } => match (mode, mfa) {
+                (ActorSpawnMode::Plain, false) => "erlang.spawn/1",
+                (ActorSpawnMode::Plain, true) => "erlang.spawn/3",
+                (ActorSpawnMode::Monitor, false) => "erlang.spawn_monitor/1",
+                (ActorSpawnMode::Monitor, true) => "erlang.spawn_monitor/3",
+                (ActorSpawnMode::Link, false) => "erlang.spawn_link/1",
+                (ActorSpawnMode::Link, true) => "erlang.spawn_link/3",
+            },
+            Self::ActorLink { unlink: false } => "erlang.link/1",
+            Self::ActorLink { unlink: true } => "erlang.unlink/1",
+            Self::ActorTrapExit => "erlang.process_flag/2",
+            Self::ActorExitSignal => "erlang.exit/2",
             Self::ActorSend => "erlang.send/2",
             Self::Join { separator: false } => "Enum.join/1",
             Self::Join { separator: true } => "Enum.join/2",
@@ -574,7 +600,9 @@ impl Adapter {
             Self::EtfServeInt64 => "etf-worker",
             Self::ActorSelf
             | Self::ActorSpawn { .. }
-            | Self::ActorSpawnMfa { .. }
+            | Self::ActorLink { .. }
+            | Self::ActorTrapExit
+            | Self::ActorExitSignal
             | Self::ActorSend
             | Self::ActorMakeRef
             | Self::ActorAlive
@@ -849,7 +877,9 @@ pub struct TypedExpr {
 impl TypedExpr {
     pub fn suspends(&self, functions: &BTreeSet<FunctionId>) -> bool {
         match &self.kind {
-            ExprKind::ActorWait { .. } | ExprKind::ActorReceive { .. } => true,
+            ExprKind::ActorWait { .. }
+            | ExprKind::ActorReceive { .. }
+            | ExprKind::ActorExitSignal { .. } => true,
             ExprKind::ActorSpawn { callback, .. } => callback.suspends(functions),
             ExprKind::EtfServe { callback, .. } => callback.suspends(functions),
             ExprKind::Call(id, _) if functions.contains(id) => true,
@@ -874,6 +904,8 @@ impl TypedExpr {
             | ExprKind::ActorUnregister(value)
             | ExprKind::ActorWhereis(value, _)
             | ExprKind::ActorMonitor { pid: value, .. }
+            | ExprKind::ActorLink { pid: value, .. }
+            | ExprKind::ActorTrapExit(value)
             | ExprKind::ActorDemonitor {
                 reference: value, ..
             }
@@ -996,6 +1028,11 @@ impl TypedExpr {
             | ExprKind::ActorSpawn {
                 callback: left,
                 body: right,
+                ..
+            }
+            | ExprKind::ActorExitSignal {
+                pid: left,
+                reason: right,
                 ..
             }
             | ExprKind::EtfServe {
@@ -1260,6 +1297,11 @@ pub enum RaiseKind {
     Argument,
 }
 
+pub enum SpawnSignal {
+    Down(Type),
+    Exit(Type),
+}
+
 pub enum ExprKind {
     EtfCallback,
     EtfInput,
@@ -1285,6 +1327,16 @@ pub enum ExprKind {
         flush: bool,
         info: bool,
     },
+    ActorLink {
+        pid: Box<TypedExpr>,
+        message: Option<Type>,
+    },
+    ActorTrapExit(Box<TypedExpr>),
+    ActorExitSignal {
+        pid: Box<TypedExpr>,
+        reason: Box<TypedExpr>,
+        message: Type,
+    },
     ActorCallback,
     ActorMessage,
     ActorReceive {
@@ -1294,7 +1346,7 @@ pub enum ExprKind {
     ActorSpawn {
         callback: Box<TypedExpr>,
         body: Box<TypedExpr>,
-        monitor_message: Option<Type>,
+        signal: Option<SpawnSignal>,
     },
     ActorSend {
         pid: Box<TypedExpr>,
@@ -1809,8 +1861,13 @@ fn lower_functions<'a>(
                         messages.insert(value.ty);
                     }
                     ExprKind::ActorMonitor { message, .. }
+                    | ExprKind::ActorExitSignal { message, .. }
+                    | ExprKind::ActorLink {
+                        message: Some(message),
+                        ..
+                    }
                     | ExprKind::ActorSpawn {
-                        monitor_message: Some(message),
+                        signal: Some(SpawnSignal::Down(message) | SpawnSignal::Exit(message)),
                         ..
                     } => {
                         messages.insert(*message);
@@ -3941,11 +3998,63 @@ impl Analyzer<'_> {
                     },
                 )
             }
-            Adapter::ActorSpawn { monitored } => {
-                let callback = args.next().expect("resolved spawn arity");
-                self.spawn_actor_callback(callback, monitored, span)?
+            Adapter::ActorLink { unlink } => {
+                let pid = args.next().expect("resolved link PID");
+                self.require_local_pid(&pid)?;
+                let message = (!unlink).then(|| self.observe_exit_message(pid.ty));
+                (
+                    Type::Atom,
+                    ExprKind::ActorLink {
+                        pid: Box::new(pid),
+                        message,
+                    },
+                )
             }
-            Adapter::ActorSpawnMfa { monitored } => {
+            Adapter::ActorTrapExit => {
+                let flag = args.next().expect("resolved process flag");
+                if !matches!(&flag.kind, ExprKind::Atom(name) if name == "trap_exit") {
+                    return Err(self.reject(
+                        "EXN-ACTOR-UNSUPPORTED",
+                        "process flag must be :trap_exit",
+                        &flag.span,
+                    ));
+                }
+                let value = args.next().expect("resolved trap_exit value");
+                if value.ty != Type::Atom {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "trap_exit requires a boolean",
+                        &value.span,
+                    ));
+                }
+                (Type::Atom, ExprKind::ActorTrapExit(Box::new(value)))
+            }
+            Adapter::ActorExitSignal => {
+                let pid = args.next().expect("resolved exit target");
+                let reason = args.next().expect("resolved exit reason");
+                self.require_local_pid(&pid)?;
+                if reason.ty != Type::Atom {
+                    return Err(self.reject(
+                        "EXN-ACTOR-UNSUPPORTED",
+                        "exit signals require an atom reason",
+                        &reason.span,
+                    ));
+                }
+                let message = self.observe_exit_message(pid.ty);
+                (
+                    Type::Atom,
+                    ExprKind::ActorExitSignal {
+                        pid: Box::new(pid),
+                        reason: Box::new(reason),
+                        message,
+                    },
+                )
+            }
+            Adapter::ActorSpawn { mode, mfa: false } => {
+                let callback = args.next().expect("resolved spawn arity");
+                self.spawn_actor_callback(callback, mode, span)?
+            }
+            Adapter::ActorSpawn { mode, mfa: true } => {
                 let module = args.next().expect("resolved spawn module");
                 let function = args.next().expect("resolved spawn function");
                 let inputs = args.next().expect("resolved spawn arguments");
@@ -3980,7 +4089,7 @@ impl Analyzer<'_> {
                         ty,
                         kind,
                     },
-                    monitored,
+                    mode,
                     span,
                 )?
             }
@@ -4976,10 +5085,24 @@ impl Analyzer<'_> {
         message
     }
 
+    fn observe_exit_message(&mut self, pid: Type) -> Type {
+        let message = self.shapes.tuple(vec![Type::Atom, pid, Type::Atom]);
+        self.observed_messages.insert(message);
+        message
+    }
+
+    fn require_local_pid(&self, value: &TypedExpr) -> Result<(), Diagnostic> {
+        if matches!(self.shapes.get(value.ty), Some(Shape::ActorPid)) {
+            Ok(())
+        } else {
+            Err(self.reject("EXN-TYPE", "expected a local PID", &value.span))
+        }
+    }
+
     fn spawn_actor_callback(
         &mut self,
         callback: TypedExpr,
-        monitored: bool,
+        mode: ActorSpawnMode,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         self.require_sendable(&callback)?;
@@ -4997,21 +5120,25 @@ impl Analyzer<'_> {
             kind,
         };
         let pid = self.shapes.actor_pid();
-        let (result, monitor_message) = if monitored {
-            let reference = self.shapes.actor_reference();
-            (
-                self.shapes.tuple(vec![pid, reference]),
-                Some(self.observe_monitor_message(pid, reference)),
-            )
-        } else {
-            (pid, None)
+        let (result, signal) = match mode {
+            ActorSpawnMode::Plain => (pid, None),
+            ActorSpawnMode::Link => (pid, Some(SpawnSignal::Exit(self.observe_exit_message(pid)))),
+            ActorSpawnMode::Monitor => {
+                let reference = self.shapes.actor_reference();
+                (
+                    self.shapes.tuple(vec![pid, reference]),
+                    Some(SpawnSignal::Down(
+                        self.observe_monitor_message(pid, reference),
+                    )),
+                )
+            }
         };
         Ok((
             result,
             ExprKind::ActorSpawn {
                 callback: Box::new(callback),
                 body: Box::new(body),
-                monitor_message,
+                signal,
             },
         ))
     }
@@ -5041,19 +5168,25 @@ fn flattened_elements(shapes: &Shapes, root: Type) -> BTreeSet<Type> {
 
 fn is_actor_operation(id: &FunctionId) -> bool {
     match id.module.as_str() {
-        "erlang" | "Kernel" => matches!(
-            id.name.as_str(),
-            "spawn"
-                | "spawn_link"
-                | "spawn_monitor"
-                | "send"
-                | "self"
-                | "make_ref"
-                | "is_process_alive"
-                | "unregister"
-                | "monitor"
-                | "demonitor"
-        ),
+        "erlang" | "Kernel" => {
+            (id.name == "exit" && id.arity == 2)
+                || matches!(
+                    id.name.as_str(),
+                    "spawn"
+                        | "spawn_link"
+                        | "spawn_monitor"
+                        | "send"
+                        | "self"
+                        | "make_ref"
+                        | "is_process_alive"
+                        | "unregister"
+                        | "monitor"
+                        | "demonitor"
+                        | "link"
+                        | "unlink"
+                        | "process_flag"
+                )
+        }
         "Process" | "Supervisor" => true,
         _ => false,
     }

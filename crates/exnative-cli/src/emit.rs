@@ -8,8 +8,8 @@ mod tail;
 use crate::analysis::{
     Adapter, BitPosition, BooleanOp, CollectorValue, ExprKind, ForDomain, FunctionId, FunctionTail,
     GraphemeOp, ListAccess, ListDomain, ListOperation, ListPredicate, MatchStep, Program,
-    Projection, RadixOp, RaiseKind, RegexCapture, RegexRun, RescueMessage, Target, TransferKind,
-    TrimOp, Type, TypedExpr, puts_types,
+    Projection, RadixOp, RaiseKind, RegexCapture, RegexRun, RescueMessage, SpawnSignal, Target,
+    TransferKind, TrimOp, Type, TypedExpr, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -741,7 +741,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             writeln!(rust, "#[derive(Clone)]\nstruct ActorMessage({layout});").unwrap();
             let reason = actor_exit_reason("error", representation);
             format!(
-                "actor_runtime::run_actors(|actor| async move {{ let result = exn_{entry}(&actor){await_result}; if let Err(ref error) = result {{ actor.mark_exit({reason}); }} result }})"
+                "actor_runtime::run_actor_application(|actor| async move {{ let result = exn_{entry}(&actor){await_result}; if let Err(ref error) = result {{ actor.mark_exit({reason}); }} result }}).map(|outcome| match outcome {{ actor_runtime::RootOutcome::Completed(result) => result.map(|_| ()), actor_runtime::RootOutcome::Terminated(\"normal\") => Ok(()), actor_runtime::RootOutcome::Terminated(reason) => Err(RuntimeError::ActorTerminated(reason)) }})"
             )
         } else {
             format!("actor_runtime::run_root(async {{ exn_{entry}(){await_result} }})")
@@ -1516,6 +1516,41 @@ fn expression<'a>(
                 "\"true\" }"
             });
         }
+        ExprKind::ActorLink { pid, message } => {
+            if message.is_some() {
+                rust.push_str("if !_actor.link(");
+            } else {
+                rust.push_str("{ _actor.unlink(");
+            }
+            expression(pid, indices, rust, line, mappings, representation);
+            if let Some(message) = message {
+                let notification = exit_message(*message, representation);
+                write!(rust, ", {notification}) {{ return Err(RuntimeError::ProcessNoProc); }} else {{ \"true\" }}").unwrap();
+            } else {
+                rust.push_str("); \"true\" }");
+            }
+        }
+        ExprKind::ActorTrapExit(value) => {
+            rust.push_str("{ let _trap = match ");
+            expression(value, indices, rust, line, mappings, representation);
+            rust.push_str(" { \"true\" => true, \"false\" => false, _ => return Err(RuntimeError::InvalidTrapExit) }; if _actor.trap_exit(_trap) { \"true\" } else { \"false\" } }");
+        }
+        ExprKind::ActorExitSignal {
+            pid,
+            reason,
+            message,
+        } => {
+            rust.push_str("{ let _recipient = ");
+            expression(pid, indices, rust, line, mappings, representation);
+            rust.push_str("; let _reason = ");
+            expression(reason, indices, rust, line, mappings, representation);
+            let signal = exit_message(*message, representation);
+            write!(
+                rust,
+                "; _actor.exit_signal(_recipient, _reason, {signal}).await; \"true\" }}"
+            )
+            .unwrap();
+        }
         ExprKind::ActorMessage => rust.push_str("(*_actor_message).clone()"),
         ExprKind::ActorCallback => {
             rust.push_str("_actor_callback");
@@ -1526,25 +1561,30 @@ fn expression<'a>(
         ExprKind::ActorSpawn {
             callback,
             body,
-            monitor_message,
+            signal,
         } => {
             rust.push_str("{ let _actor_callback = ");
             expression(callback, indices, rust, line, mappings, representation);
             let result = type_name(body.ty, representation);
-            let spawn = if monitor_message.is_some() {
-                "crate::ExnShared::new(_actor.spawn_monitor"
-            } else {
-                "_actor.spawn"
+            let spawn = match signal {
+                Some(SpawnSignal::Down(_)) => "crate::ExnShared::new(_actor.spawn_monitor",
+                Some(SpawnSignal::Exit(_)) => "_actor.spawn_link",
+                None => "_actor.spawn",
             };
             write!(rust, "; {spawn}(move |child| async move {{ let _actor = &child; let _result = (async {{ Ok::<{result}, RuntimeError>(").unwrap();
             expression(body, indices, rust, line, mappings, representation);
             let reason = actor_exit_reason("error", representation);
             write!(rust, ") }}).await; if let Err(error) = _result {{ _actor.mark_exit({reason}); if !matches!(&error, RuntimeError::Exited(_)) {{ error.report(); }} }} }}").unwrap();
-            if let Some(message) = monitor_message {
-                let notification = down_message(*message, representation);
-                write!(rust, ", {notification})?) }}").unwrap();
-            } else {
-                rust.push_str(")? }");
+            match signal {
+                Some(SpawnSignal::Down(message)) => {
+                    let notification = down_message(*message, representation);
+                    write!(rust, ", {notification})?) }}").unwrap();
+                }
+                Some(SpawnSignal::Exit(message)) => {
+                    let notification = exit_message(*message, representation);
+                    write!(rust, ", {notification})? }}").unwrap();
+                }
+                None => rust.push_str(")? }"),
             }
         }
         ExprKind::ActorSend { pid, value } => {
@@ -3443,6 +3483,18 @@ fn down_message(message: Type, representation: Representation<'_>) -> String {
         representation.shapes,
     );
     format!("|reference, pid, reason| ActorMessage({mail})")
+}
+
+fn exit_message(message: Type, representation: Representation<'_>) -> String {
+    let mail = coerce(
+        "crate::ExnShared::new((\"EXIT\", sender, reason))",
+        message,
+        representation
+            .actor_message
+            .expect("exit signal contributes the EXIT layout"),
+        representation.shapes,
+    );
+    format!("|sender, reason| ActorMessage({mail})")
 }
 
 fn actor_exit_reason(error: &str, representation: Representation<'_>) -> String {

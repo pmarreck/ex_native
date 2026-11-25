@@ -220,6 +220,46 @@ mod tests {
     }
 
     #[test]
+    fn unlink_racing_with_exit_delivers_at_most_one_signal() {
+        run_actors(|root| async move {
+            assert!(!root.trap_exit(true));
+            tokio::time::timeout(Duration::from_secs(10), async {
+                for _ in 0..64 {
+                    let gate = Arc::new(tokio::sync::Barrier::new(2));
+                    let child_gate = gate.clone();
+                    let child = root
+                        .spawn_link(
+                            move |child| async move {
+                                child_gate.wait().await;
+                                child.mark_exit("done");
+                            },
+                            |sender, reason| (sender, reason),
+                        )
+                        .unwrap();
+                    assert!(root.link(child, |sender, reason| (sender, reason)));
+                    gate.wait().await;
+                    root.unlink(child);
+                    while root.is_alive(child) {
+                        tokio::task::yield_now().await;
+                    }
+                    let queued = root
+                        .receive(Deadline::Immediate, |message| Some(*message))
+                        .await;
+                    assert!(queued.is_none() || queued == Some((child, "done")));
+                    assert_eq!(
+                        root.receive(Deadline::Immediate, |message| Some(*message))
+                            .await,
+                        None,
+                    );
+                }
+            })
+            .await
+            .unwrap();
+        })
+        .unwrap();
+    }
+
+    #[test]
     fn actor_wait_uses_monotonic_time_and_keeps_an_infinite_wait_pending() {
         run(async {
             let mut immediate = pin!(wait(Some(0)));

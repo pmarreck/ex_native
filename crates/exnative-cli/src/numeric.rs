@@ -384,6 +384,8 @@ impl Proof<'_> {
             | ExprKind::ActorUnregister(value)
             | ExprKind::ActorWhereis(value, _)
             | ExprKind::ActorMonitor { pid: value, .. }
+            | ExprKind::ActorLink { pid: value, .. }
+            | ExprKind::ActorTrapExit(value)
             | ExprKind::ActorDemonitor {
                 reference: value, ..
             } => {
@@ -393,6 +395,11 @@ impl Proof<'_> {
             ExprKind::ActorRegister { pid, name } => {
                 self.expression(pid, bindings)?;
                 self.expression(name, bindings)?;
+                Ok(None)
+            }
+            ExprKind::ActorExitSignal { pid, reason, .. } => {
+                self.expression(pid, bindings)?;
+                self.expression(reason, bindings)?;
                 Ok(None)
             }
             ExprKind::ActorSelf

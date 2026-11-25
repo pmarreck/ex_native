@@ -37,6 +37,9 @@ enum RuntimeError {
     InvalidBoolean,
     InvalidTimeout,
     ProcessArgument(&'static str),
+    ProcessNoProc,
+    InvalidTrapExit,
+    ActorTerminated(&'static str),
     ProcessRegistration(String, &'static str),
     BadBoolean(&'static str, String),
     IntegerInvariant,
@@ -72,7 +75,9 @@ impl RuntimeError {
             | Self::BitConstruction(..)
             | Self::ZeroWidthGenerator
             | Self::InvalidBoolean => "ArgumentError",
-            Self::ProcessArgument(_) | Self::ProcessRegistration(..) => "ArgumentError",
+            Self::ProcessArgument(_) | Self::ProcessRegistration(..) | Self::InvalidTrapExit => {
+                "ArgumentError"
+            }
             Self::UnicodeConversion(_) => "UnicodeConversionError",
             Self::EmptyEnumeration => "Enum.EmptyError",
             Self::EnumerableAtom(_) => "Protocol.UndefinedError",
@@ -86,8 +91,12 @@ impl RuntimeError {
             Self::TryClause(_) => "TryClauseError",
             Self::CondClause => "CondClauseError",
             Self::BadBoolean(..) => "BadBooleanError",
-            Self::InvalidTimeout => "ErlangError",
-            Self::Io(_) | Self::IntegerInvariant | Self::Thrown(_) | Self::Exited(_) => return None,
+            Self::InvalidTimeout | Self::ProcessNoProc => "ErlangError",
+            Self::Io(_)
+            | Self::IntegerInvariant
+            | Self::Thrown(_)
+            | Self::Exited(_)
+            | Self::ActorTerminated(_) => return None,
         })
     }
 
@@ -176,6 +185,9 @@ impl std::fmt::Display for RuntimeError {
             Self::InvalidBoolean => formatter.write_str("** (ArgumentError) argument error"),
             Self::InvalidTimeout => formatter.write_str("** (ErlangError) Erlang error: :timeout_value"),
             Self::ProcessArgument(detail) => write!(formatter, "** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: {detail}\n"),
+            Self::ProcessNoProc => formatter.write_str("** (ErlangError) Erlang error: :noproc:\n\n  * 1st argument: the pid does not refer to an existing process\n"),
+            Self::InvalidTrapExit => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 2nd argument: invalid value for this process flag\n"),
+            Self::ActorTerminated(reason) => write!(formatter, "** (exit) :{reason}"),
             Self::ProcessRegistration(pid, name) => write!(
                 formatter,
                 "** (ArgumentError) could not register {pid} with name {} because it is not alive, the name is already taken, or it has already been given another name",

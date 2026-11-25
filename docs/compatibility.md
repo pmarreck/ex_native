@@ -32,7 +32,7 @@ The matrix tracks full requirements and gates. The [M0 report](m0.md) records th
 | G06 | verified | Native debug and release builds pass ten million transfers per call with a 256 KiB stack and a 32 MiB address-space limit. The emitted Rust uses a loop for self recursion, `become` across a compatible mutual cycle in two source modules, and a typed dispatcher for different argument layouts and runtime closure selection. An independent non-tail executable exhausts the restricted stack and succeeds on a larger stack. Debug and release actor builds pass ten million mailbox round trips with the stack limit and a 64 MiB address-space limit. The requested allocation peak of 14,373 bytes and the 1,608 remaining bytes after shutdown match the zero-transfer runs in both profiles. |
 | G07 | verified | On linux-amd64, hello matches Elixir and runs in an empty filesystem root. An unused module with regex, grapheme, and word-splitting operations and an unused actor and wide-integer call leave generated Rust and executable bytes identical. Cargo builds only the application package with no active features. The stripped executable is 384,736 bytes, 12,448 above the matched Rust baseline and within the 93,072-byte budget. |
 | G08 | verified | Source fixtures match Elixir for message-major selection, clause order, retained messages, guards, pins, timeout exits, and a parent-child handshake. Virtual-time tests cover arrivals during suspension and after a deadline. Root completion and failure cancel suspended children. |
-| G09 | planned | Local references, PID liveness, name registration, and local PID monitors pass source fixtures. Host tests exercise simultaneous name claims and races between monitoring, demonitoring, and process exit. Links, trapped exits, full failure reasons, and panic isolation remain open. |
+| G09 | planned | Local references, PID liveness, name registration, monitors, links, and trapped exits for atom reasons pass source fixtures. Host tests exercise simultaneous name claims and races between monitoring, demonitoring, unlinking, and process exit. Structured failure reasons and panic isolation remain open. |
 | G10 | planned | Supervisor strategies, restart policies, ordering, intensity, and escalation |
 | G11 | planned | Complete verified matrix, platform qualification, licenses, runnable examples, and review |
 
@@ -292,6 +292,21 @@ Run the actor lifecycle example with `exn run examples/actor-lifecycle.ex --entr
 `Process.monitor/1` and `:erlang.monitor(:process, pid)` watch local PIDs and deliver typed `{:DOWN, ref, :process, pid, reason}` messages. The current reason layout covers normal completion, `:noproc`, and explicit atom exits. Other failures currently report `:error`. `Process.demonitor/1,2` accepts literal option lists with `:info` and `:flush`. The source fixture compares the removal of the first matching five-element tuple and the preservation of unrelated messages with Elixir. [Monitor fixture](../tests/m9/monitors.ex)
 
 `spawn_monitor/1` and `spawn_monitor/3` install monitoring before the child can run. They return the child PID and reference together. The tests include an immediately returning callback and a monitored module function with a typed exit argument. [Monitor fixture](../tests/m9/monitors.ex)
+
+`spawn_link/1,3` installs a bidirectional link before the child can run. Repeated `Process.link/1` calls keep one link, and either process can remove it with `Process.unlink/1`. `Process.flag(:trap_exit, boolean)` returns the process's previous setting. `Process.exit/2` sends an atom reason to a local PID. Trapped signals arrive as typed `{:EXIT, pid, reason}` messages and use ordinary selective receive. [Signal fixture](../tests/m9/signals.ex)
+
+| Event | Receiver traps exits | Receiver does not trap exits |
+| --- | --- | --- |
+| Death of an actively linked process with reason `:normal` | Queues `:normal` | Continues |
+| Death of an actively linked process with any other atom reason | Queues the original reason, including `:kill` | Terminates with the original reason |
+| Explicit `Process.exit(pid, :normal)` from another process | Queues `:normal` | Continues |
+| Explicit `Process.exit(self(), :normal)` | Queues `:normal` | Terminates with `:normal` |
+| Explicit `Process.exit(pid, :kill)` | Terminates with `:killed` | Terminates with `:killed` |
+| Explicit exit with another atom reason | Queues the original reason | Terminates with the original reason |
+| Attempt to link an absent PID | Queues `:noproc` | Raises an `ErlangError` with reason `:noproc` |
+| Unlink wins the registry race against peer exit | Continues without a signal from that link | Continues without a signal from that link |
+
+The registry lock orders link changes, process exit, and signal posting. If peer exit wins the race and converts the signal to a message, unlinking leaves that message queued. A fatal signal wakes a suspended actor and takes effect at the next poll of its task. A task that keeps running without yielding can defer termination. A monitor receives one terminal notification after the process releases its name. Source failures other than explicit atom exits currently report `:error`. [Erlang process reference](https://www.erlang.org/doc/system/ref_man_processes.html#receiving-exit-signals) · [Elixir process tests](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/test/elixir/process_test.exs#L122-L147)
 
 ## BEAM interoperability
 
