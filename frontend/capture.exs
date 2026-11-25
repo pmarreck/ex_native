@@ -118,13 +118,22 @@ defmodule ExNative.Frontend.Capture do
             Map.update(facts, target, [signature], &[signature | &1])
         end
 
+      returned_slots =
+        for {:function, name, arity, _, instructions} <- code,
+            MapSet.member?(parents, {name, arity}),
+            {target, slot} <- returned_tuple_slots(instructions, module),
+            reduce: %{} do
+          facts -> Map.update(facts, target, [slot], &[slot | &1])
+        end
+
       for {:function, name, arity, _, [{:line, index} | _] = instructions} <- code,
           {:ok, location} <- [Map.fetch(lines, index)],
           into: %{},
           do: {{Atom.to_string(name), arity},
             %{location: location, literal_raise: literal_raise(instructions),
               nested_local_calls: nested_local_calls(instructions, module),
-              captured_parameters: unique_capture(captures[{name, arity}])}}
+              captured_parameters: unique_capture(captures[{name, arity}]),
+              returned_slot: unique_capture(returned_slots[{name, arity}])}}
     else
       _ -> %{}
     end
@@ -139,6 +148,34 @@ defmodule ExNative.Frontend.Capture do
   end
 
   defp nested_local_calls(_instructions, _owner), do: nil
+
+  # Prove the returned tuple's slots from its input registers. The creation
+  # order alone cannot establish which function the caller receives in a slot.
+  defp returned_tuple_slots([
+    {:line, _}, {:label, _}, {:func_info, {:atom, owner}, _, arity}, {:label, _},
+    {:test_heap, _, arity} | instructions
+  ], owner) do
+    {creations, tail} = Enum.split_while(instructions, &match?({:make_fun3, {^owner, _, _}, _, _, _, _}, &1))
+
+    with [{:put_tuple2, {:x, 0}, {:list, registers}}, :return] <- tail,
+         width when width > 1 <- length(registers),
+         ^width <- length(creations),
+         ^width <- length(Enum.uniq(registers)) do
+      targets = Map.new(creations, fn {:make_fun3, {_, name, arity}, _, _, register, _} ->
+        {register, {name, arity}}
+      end)
+
+      if map_size(targets) == width and Enum.all?(registers, &Map.has_key?(targets, &1)) do
+        Enum.with_index(registers, fn register, index -> {Map.fetch!(targets, register), {width, index}} end)
+      else
+        []
+      end
+    else
+      _ -> []
+    end
+  end
+
+  defp returned_tuple_slots(_instructions, _owner), do: []
 
   # Follow parameters through the pinned BEAM's straight-line closure creation.
   # Reject the whole proof on unknown instructions or control-flow edges.

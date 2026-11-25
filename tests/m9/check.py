@@ -304,6 +304,18 @@ def check_map_key(source, paths, work, env):
                 assert banner(native.stderr) == stderr, native
 
 
+def check_tuple_frames(source, application, work, env):
+    line = next(index for index, text in enumerate(source.read_text().splitlines(), 1) if "defp triple(" in text)
+    expected = "".join(f"-triple/1-fun-{slot}-\n{line}\n" for slot in (2, 1, 0)).encode()
+    command = ["elixir", "-r", source, "-e", "Logger.configure(level: :none); NativeTupleFrames.main()", "--"]
+    for word in ("same", "café"):
+        beam = run(command, (word,), work, env)
+        native = run([application["executable"]], (word,), work, env)
+        assert beam.returncode == native.returncode == 0 and beam.stderr == b"", (beam, native)
+        assert beam.stdout == native.stdout == expected, (beam, native)
+        assert native.stderr == f"** (RuntimeError) {word}\n".encode() * 3, native
+
+
 def check_bad_function(source, paths, work, env):
     command = ["elixir", "-r", source, "-e"]
     caught = [*command, "NativeBadFunction.caught()", "--"]
@@ -431,6 +443,7 @@ if __name__ == "__main__":
         check_anonymous_frames(source / "failures.ex", paths["anonymous-frames"], work, env)
         check_same_line_frames(source / "failures.ex", paths["same-line-frames"], work, env)
         check_same_line_captures(source / "failures.ex", paths["captured-same-line-frames"], work, env)
+        check_tuple_frames(source / "tuple-frames.ex", paths["tuple-frames"], work, env)
         check_local_call_frames(source / "local-call-frames.ex", paths["local-call-frames"], work, env)
         check_races(source / "races.ex", paths["races"], work, env)
         check_isolation(source / "isolation.ex", paths["isolation"], work, env)

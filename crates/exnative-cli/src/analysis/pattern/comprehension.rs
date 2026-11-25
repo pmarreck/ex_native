@@ -33,6 +33,7 @@ struct IterationSource {
 struct IterationCompletion {
     prepare: TypedExpr,
     success: Option<TypedExpr>,
+    observes_result: Option<TypedExpr>,
     cleanup: Option<TypedExpr>,
 }
 
@@ -62,6 +63,7 @@ impl IterationSource {
         };
         match self.completion {
             Some(completion) => {
+                debug_assert!(completion.observes_result.is_none());
                 let mut body = traversal;
                 if let Some(success) = completion.success {
                     body = TypedExpr {
@@ -470,7 +472,8 @@ impl Analyzer<'_> {
                 &source.span,
             ));
         }
-        let (projected, domain, element) = self.iteration_source(source, source_reference)?;
+        let (projected, domain, element) =
+            self.iteration_source(source, source_reference, false)?;
         let ok = || local("ok", Type::Atom, ExprKind::Atom("ok".into()));
         let body = if let Some(element) = element {
             let receiver = reference(callee_index, "function", callee.ty);
@@ -491,7 +494,7 @@ impl Analyzer<'_> {
             let (step, collected) = if each {
                 (value, None)
             } else if flatten {
-                let projected = self.delegated_enumerable(value)?;
+                let projected = self.delegated_enumerable(value, false)?;
                 let (domain, element) = self.generator_domain(&projected.source)?;
                 let body = element.map(|element| {
                     let item = local(
@@ -631,8 +634,9 @@ impl Analyzer<'_> {
                 plain_map: self.source_is_plain_map(source),
             },
         );
-        let (projected, domain, element) = self.iteration_source(source, source_reference)?;
-        let (ty, body) = if let Some(element) = element {
+        let (mut projected, domain, element) =
+            self.iteration_source(source, source_reference, true)?;
+        let (ty, step) = if let Some(element) = element {
             let call_id = format!("{}.reduce.call", source.id);
             let (ty, value) =
                 self.stable_accumulator(initial.ty, span, "Enum.reduce/3", |analyzer, ty| {
@@ -661,11 +665,13 @@ impl Analyzer<'_> {
                     destination: ty,
                 },
             );
-            (ty, projected.traverse(domain, Some(step)))
+            (ty, Some(step))
         } else {
             self.iteration_callback(callee, "Enum.reduce/3", 2)?;
-            (initial.ty, projected.traverse(domain, None))
+            (initial.ty, None)
         };
+        self.finish_enumerable_reduction(&mut projected, ty)?;
+        let body = projected.traverse(domain, step);
         let body = local(
             "result",
             ty,
@@ -692,8 +698,9 @@ impl Analyzer<'_> {
         &mut self,
         source: &TypedExpr,
         reference: TypedExpr,
+        can_observe_result: bool,
     ) -> Result<(IterationSource, ForDomain, Option<Type>), Diagnostic> {
-        let projected = self.delegated_enumerable(reference)?;
+        let projected = self.delegated_enumerable(reference, can_observe_result)?;
         let domain_source = if source.ty == projected.source.ty {
             source
         } else {
@@ -1211,14 +1218,18 @@ impl Analyzer<'_> {
                 guards,
                 value,
             } => {
+                let initial = match (result, outer_source.as_ref()) {
+                    (ForTerminal::Reduce { ty, .. }, Some(_)) => Some(*ty),
+                    _ => None,
+                };
                 let source = match outer_source {
                     Some(source) => source,
                     None => self.expression(value, caller, scope)?,
                 };
-                let source = if *binary {
+                let mut source = if *binary {
                     IterationSource::direct(source)
                 } else {
-                    self.delegated_enumerable(source)?
+                    self.delegated_enumerable(source, initial.is_some())?
                 };
                 let (domain, element) = if *binary {
                     self.bit_generator(&source.source, pattern, caller, scope)?
@@ -1226,6 +1237,9 @@ impl Analyzer<'_> {
                     self.generator_domain(&source.source)?
                 };
                 let Some(ty) = element else {
+                    if let Some(initial) = initial {
+                        self.finish_enumerable_reduction(&mut source, initial)?;
+                    }
                     return Ok((None, source.traverse(domain, None)));
                 };
                 let subject = Subject {
@@ -1237,6 +1251,9 @@ impl Analyzer<'_> {
                 if !self.pattern(pattern, &subject, &mut plan, caller, scope)?
                     || !self.refine_guard(guards, &mut plan)
                 {
+                    if let Some(initial) = initial {
+                        self.finish_enumerable_reduction(&mut source, initial)?;
+                    }
                     return Ok((None, source.traverse(domain, None)));
                 }
                 let scope = plan.scope(scope);
@@ -1259,6 +1276,9 @@ impl Analyzer<'_> {
                     exhaustive,
                     MatchFailure::Comprehension,
                 );
+                if let Some(accumulator) = initial.map(|initial| element.unwrap_or(initial)) {
+                    self.finish_enumerable_reduction(&mut source, accumulator)?;
+                }
                 Ok((element, source.traverse(domain, Some(flow(value, matched)))))
             }
         }
@@ -1348,7 +1368,11 @@ impl Analyzer<'_> {
         ))
     }
 
-    fn delegated_enumerable(&mut self, source: TypedExpr) -> Result<IterationSource, Diagnostic> {
+    fn delegated_enumerable(
+        &mut self,
+        source: TypedExpr,
+        can_observe_result: bool,
+    ) -> Result<IterationSource, Diagnostic> {
         let Some(Shape::Struct { module, .. }) = self.shapes.get(source.ty) else {
             return Ok(IterationSource::direct(source));
         };
@@ -1377,6 +1401,15 @@ impl Analyzer<'_> {
             }
             return Ok(IterationSource::direct(source));
         };
+        if matches!(completion, Some(EnumerableCompletion::Result)) && !can_observe_result {
+            return Err(self.reject(
+                "EXN-PROTOCOL",
+                format!(
+                    "{original} observes the native reduction result and requires Enum.reduce/3 or a leading for reduce generator"
+                ),
+                &source.span,
+            ));
+        }
         let id = format!("{}.enumerable", source.id);
         let span = source.span.clone();
         let (ty, kind) = self.lower_call(delegate, None, vec![source], &span)?;
@@ -1442,12 +1475,20 @@ impl Analyzer<'_> {
                     call
                 })
             };
-            let success = (!matches!(mode, EnumerableCompletion::Always))
-                .then(|| finish("success"))
-                .transpose()?;
-            let cleanup = (!matches!(mode, EnumerableCompletion::Success))
-                .then(|| finish("always"))
-                .transpose()?;
+            let success = matches!(
+                mode,
+                EnumerableCompletion::Success | EnumerableCompletion::Mixed
+            )
+            .then(|| finish("success"))
+            .transpose()?;
+            let cleanup = matches!(
+                mode,
+                EnumerableCompletion::Always | EnumerableCompletion::Mixed
+            )
+            .then(|| finish("always"))
+            .transpose()?;
+            let observes_result =
+                matches!(mode, EnumerableCompletion::Result).then(|| pair_field(1, callback_ty));
             let mut source = pair_field(0, source_ty);
             if cleanup.is_some() {
                 source = self.enumerable_acquisition(source)?;
@@ -1459,6 +1500,7 @@ impl Analyzer<'_> {
                 completion: Some(IterationCompletion {
                     prepare: prepared,
                     success,
+                    observes_result,
                     cleanup,
                 }),
             };
@@ -1472,6 +1514,34 @@ impl Analyzer<'_> {
         }
         self.record_capability("custom-enumerable", &original.to_string());
         Ok(iteration)
+    }
+
+    fn finish_enumerable_reduction(
+        &mut self,
+        iteration: &mut IterationSource,
+        accumulator: Type,
+    ) -> Result<(), Diagnostic> {
+        let Some(completion) = &mut iteration.completion else {
+            return Ok(());
+        };
+        let Some(callback) = completion.observes_result.take() else {
+            return Ok(());
+        };
+        let id = format!("{}.complete.result", callback.id);
+        let span = callback.span.clone();
+        let expression = |label: &str, ty, kind| TypedExpr {
+            id: format!("{id}.{label}"),
+            span: span.clone(),
+            ty,
+            kind,
+        };
+        let done = expression("done", Type::Atom, ExprKind::Atom("done".into()));
+        let value = expression("accumulator", accumulator, ExprKind::ForAccumulator);
+        let tuple = self.shapes.tuple(vec![done.ty, accumulator]);
+        let result = expression("tuple", tuple, ExprKind::Tuple(vec![done, value]));
+        let (ty, kind) = self.invoke_values(&id, &span, callback, vec![result])?;
+        completion.success = Some(TypedExpr { id, span, ty, kind });
+        Ok(())
     }
 
     fn enumerable_completion(

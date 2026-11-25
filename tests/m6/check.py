@@ -224,7 +224,7 @@ def check_custom_collectable(source, paths, root, env):
         )
         assert rejected.returncode == 1, rejected.stderr
         diagnostic = json.loads(rejected.stderr.splitlines()[-1])
-        assert diagnostic["code"] == "EXN-PROTOCOL" and "tail delegation" in diagnostic["message"]
+        assert diagnostic["code"] == "EXN-PROTOCOL" and "requires Enum.reduce/3" in diagnostic["message"]
 
     for mode, expected, error in [
         ("all", b"first\nsecond\nnext\nthree\n", None),
@@ -522,6 +522,12 @@ def check_graphs(paths):
                 assert {"custom-enumerable", "for-list"} <= report["capabilities"].keys()
             elif name == "enumerable-completion":
                 assert {"custom-enumerable", "enumerable-completion", "for-list"} <= report["capabilities"].keys()
+            elif name == "enumerable-result":
+                expected = {"custom-enumerable", "enumerable-completion", "enum-reduce-layouts", "list-or-range-enumerable"}
+                assert expected <= report["capabilities"].keys()
+            elif name == "for-enumerable-result":
+                expected = {"custom-enumerable", "enumerable-completion", "for-reduce", "for-reduce-layouts", "list-or-range-enumerable"}
+                assert expected <= report["capabilities"].keys()
             elif name == "enumerable-branches":
                 expected = {"custom-enumerable", "enumerable-cleanup", "enumerable-completion", "list-or-range-enumerable"}
                 assert expected <= report["capabilities"].keys()
@@ -622,6 +628,48 @@ def check_mixed_enumerable(source, paths, root, env):
         assert invalid.returncode == 1, invalid
         diagnostic = json.loads(invalid.stderr.splitlines()[-1])
         assert "delegated Enumerable reducer received an incompatible source type" in diagnostic["message"], diagnostic
+
+
+def check_enumerable_result(source, paths, root, env):
+    prefix = "source\ninitial\n"
+    cases = {
+        "plain": "1\n2\n{:pair, 1, 2}\n",
+        "list": "1\n2\ncafé\n{:done, {:pair, 1, 2}}\n{:pair, 1, 2}\n",
+        "range": "2\n1\ncafé\n{:done, {:pair, 2, 1}}\n{:pair, 2, 1}\n",
+        "empty": "café\n{:done, :seed}\n:seed\n",
+        "fail": "reducer rejected an item\n",
+    }
+    for mode, output in cases.items():
+        args = (mode, "café")
+        expected = (prefix + output).encode()
+        oracle = run("elixir", "-r", source, "-e", "NativeEnumerableResult.main()", "--", *args, root=root, env=env)
+        assert oracle == expected, (mode, oracle)
+        if paths:
+            native = run(paths["enumerable-result"]["executable"], *args, root=root, env=env)
+            assert native == oracle, (mode, native)
+
+    for mode, output in {
+        "plain": "{:picked, 1}\n",
+        "list": "café\n{:done, {:picked, 1}}\n{:picked, 1}\n",
+        "range": "café\n{:done, {:picked, 1}}\n{:picked, 1}\n",
+        "empty": "café\n{:done, :seed}\n:seed\n",
+    }.items():
+        args = (mode, "café")
+        expected = (prefix + output).encode()
+        oracle = run("elixir", "-r", source, "-e", "NativeEnumerableResult.comprehension()", "--", *args, root=root, env=env)
+        assert oracle == expected, (mode, oracle)
+        if paths:
+            native = run(paths["for-enumerable-result"]["executable"], *args, root=root, env=env)
+            assert native == oracle, (mode, native)
+
+    if paths:
+        rejected = subprocess.run(
+            ["exn", "check", source, "--native", "--entry", "NativeEnumerableResult.unsupported/0", "--diagnostics", "json"],
+            cwd=root, env=env, capture_output=True, timeout=30,
+        )
+        assert rejected.returncode == 1, rejected
+        diagnostic = json.loads(rejected.stderr.splitlines()[-1])
+        assert diagnostic["code"] == "EXN-PROTOCOL" and "requires Enum.reduce/3" in diagnostic["message"], diagnostic
 
 
 def check_enumerable_branches(source, paths, root, env):
@@ -726,6 +774,7 @@ if __name__ == "__main__":
         check_into(fixtures / "options.ex", paths, root, env)
         check_custom_collectable(fixtures / "collectable.ex", paths, root, env)
         check_mixed_enumerable(fixtures / "mixed-enumerable.ex", paths, root, env)
+        check_enumerable_result(fixtures / "enumerable-result.ex", paths, root, env)
         check_enumerable_branches(fixtures / "enumerable-branches.ex", paths, root, env)
         check_mixed_cleanup(fixtures / "enumerable-mixed-cleanup.ex", paths, root, env)
         check_collector_choice(fixtures / "collector-choice.ex", paths, root, env)

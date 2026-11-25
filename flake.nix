@@ -432,6 +432,8 @@
         mixed-enumerable = applicationFor comprehensionFixtures "mixed-enumerable" "NativeMixedEnumerable.main/0" bigintVendor;
         enumerable-branches = applicationFor comprehensionFixtures "enumerable-branches" "NativeEnumerableBranches.main/0" bigintVendor;
         enumerable-mixed-cleanup = applicationFor comprehensionFixtures "enumerable-mixed-cleanup" "NativeMixedCleanupEntry.main/0" bigintVendor;
+        enumerable-result = applicationFor comprehensionFixtures "enumerable-result" "NativeEnumerableResult.main/0" null;
+        for-enumerable-result = applicationFor comprehensionFixtures "enumerable-result" "NativeEnumerableResult.comprehension/0" null;
         collector-choice = applicationFor comprehensionFixtures "collector-choice" "NativeCollectorChoiceEntry.main/0" bigintVendor;
         custom-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.enumerable/0" null;
         delegated-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.delegated_enum/0" null;
@@ -608,6 +610,9 @@
             inherit actorVendor;
           };
           local-call-frames = applicationTargetWith "actor" ./tests/m9 "local-call-frames" "NativeLocalCallFrame.main/0" {
+            inherit actorVendor;
+          };
+          tuple-frames = applicationTargetWith "actor" ./tests/m9 "tuple-frames" "NativeTupleFrames.main/0" {
             inherit actorVendor;
           };
           match-failures = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.matched/0" {

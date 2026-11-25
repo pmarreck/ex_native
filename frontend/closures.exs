@@ -10,14 +10,15 @@ defmodule ExNative.Frontend.Closures do
         {implementation, state} =
           lower(function.implementation, {function.module, function.module_atom}, %{state | lifted: []})
 
-        lifted = assign_origins(state.lifted, origins, function.implementation)
+        slots = returned_tuple_slots(implementation)
+        lifted = assign_origins(state.lifted, origins, function.implementation, slots)
         {%{function | implementation: implementation}, %{state | lifted: lifted ++ previous}}
       end)
 
     functions ++ Enum.reverse(state.lifted)
   end
 
-  defp assign_origins(lifted, origins, implementation) do
+  defp assign_origins(lifted, origins, implementation, slots) do
     parameters = parameter_indices(implementation)
     source_arities = Enum.frequencies_by(lifted, & &1.arity)
     source_locations = Enum.frequencies_by(lifted, &{&1.arity, location(&1)})
@@ -46,12 +47,38 @@ defmodule ExNative.Frontend.Closures do
                   choose_origin(function, location, positions, captured_parameters(function, parameters),
                                 source_captures, :captured_parameters) ||
                   choose_origin(function, location, positions, nested_local_calls(function),
-                                source_calls, :nested_local_calls)
+                                source_calls, :nested_local_calls) ||
+                  returned_origin(positions, slots[{function.name, arity}])
             end
         end
 
       if origin, do: Map.put(function, :stack_origin, Map.take(origin, [:name, :arity])), else: function
     end)
+  end
+
+  defp returned_tuple_slots(%{kind: "direct", body: %{node: %{kind: "tuple", items: items}}}) do
+    width = length(items)
+
+    with true <- width > 1,
+         true <- Enum.all?(items, &match?(%{node: %{kind: "closure"}}, &1)) do
+      items
+      |> Enum.with_index()
+      |> Map.new(fn {%{node: %{name: name, arity: arity, captures: captures}}, index} ->
+        {{name, arity + length(captures)}, {width, index}}
+      end)
+    else
+      _ -> %{}
+    end
+  end
+
+  defp returned_tuple_slots(_implementation), do: %{}
+
+  defp returned_origin(_origins, nil), do: nil
+  defp returned_origin(origins, slot) do
+    case Enum.filter(origins, &(Map.get(&1, :returned_slot) == slot)) do
+      [origin] -> origin
+      _ -> nil
+    end
   end
 
   defp choose_origin(function, location, positions, signature, source_facts, fact) do

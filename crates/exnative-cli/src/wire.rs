@@ -81,6 +81,7 @@ pub enum EnumerableSource {
 #[serde(rename_all = "snake_case")]
 pub enum EnumerableCompletion {
     Success,
+    Result,
     Always,
     Mixed,
 }
