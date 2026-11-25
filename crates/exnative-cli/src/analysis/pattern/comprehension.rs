@@ -366,6 +366,7 @@ impl Analyzer<'_> {
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let list_map = operation == Iteration::ListMap;
         let each = operation == Iteration::EnumEach;
+        let flatten = operation == Iteration::EnumFlatMap;
         let filter = operation == Iteration::EnumFilter;
         let map = operation == Iteration::MapNew;
         let (source_index, callee_index) = if list_map { (1, 0) } else { (0, 1) };
@@ -414,16 +415,50 @@ impl Analyzer<'_> {
             let (mapped, call) =
                 self.invoke_values(&call_id, span, receiver, vec![item("item", filter)])?;
             let value = local("value", mapped, call);
-            let collected = if filter { element } else { mapped };
-            let step = if each {
-                value
+            let (step, collected) = if each {
+                (value, None)
+            } else if flatten {
+                let projected = self.delegated_enumerable(value)?;
+                let (domain, element) = self.generator_domain(&projected)?;
+                let step = match element {
+                    Some(element) => {
+                        let item = local(
+                            "nested-item",
+                            element,
+                            ExprKind::ForItem {
+                                bit_frame: false,
+                                preserve: false,
+                            },
+                        );
+                        let yield_item = local(
+                            "nested-yield",
+                            Type::Atom,
+                            ExprKind::ForYield {
+                                value: Box::new(item),
+                                unique: false,
+                            },
+                        );
+                        local(
+                            "nested-loop",
+                            Type::Atom,
+                            ExprKind::ForLoop {
+                                source: Box::new(projected),
+                                body: Box::new(yield_item),
+                                domain,
+                            },
+                        )
+                    }
+                    None => projected,
+                };
+                (step, element)
             } else {
                 let (condition, value) = if filter {
                     (Some(value), item("kept-item", false))
                 } else {
                     (None, value)
                 };
-                let yield_item = local(
+                let collected = Some(value.ty);
+                let yielded = local(
                     "yield",
                     Type::Atom,
                     ExprKind::ForYield {
@@ -431,18 +466,19 @@ impl Analyzer<'_> {
                         unique: false,
                     },
                 );
-                if let Some(condition) = condition {
+                let step = if let Some(condition) = condition {
                     local(
                         "filter",
                         Type::Atom,
                         ExprKind::ForFilter {
                             condition: Box::new(condition),
-                            body: Box::new(yield_item),
+                            body: Box::new(yielded),
                         },
                     )
                 } else {
-                    yield_item
-                }
+                    yielded
+                };
+                (step, collected)
             };
             let loop_body = local(
                 "loop",
@@ -461,7 +497,7 @@ impl Analyzer<'_> {
                 } else if join && mapped == Type::Binary {
                     (Type::Binary, ForCollection::Binary)
                 } else {
-                    (self.shapes.list(Some(collected)), ForCollection::List)
+                    (self.shapes.list(collected), ForCollection::List)
                 };
                 local(
                     "result",
@@ -469,7 +505,7 @@ impl Analyzer<'_> {
                     ExprKind::ForCollect {
                         body: Box::new(loop_body),
                         seed: None,
-                        element: Some(collected),
+                        element: collected,
                         collection,
                         unique: false,
                     },

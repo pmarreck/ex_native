@@ -330,6 +330,8 @@ The regex exercise from sibling commit `8d6e1ed` runs natively. The compiler ret
 
 The original suffix matcher, Halton sequence, and cookie-header matcher are exercised from sibling commit `5f9a5e3`. The fixture compares UTF-8 suffix matching and truncation, exact rational fractions from `Stream.resource/3`, and clause priority when cookie headers repeat. An independent digit-reversal oracle checks the Halton fractions, including a base wider than 64 bits. [Additional snippet fixtures](../tests/snippets/more-samples.ex)
 
+The original deep-value search from sibling commit `5f9a5e3` runs natively with `Enum.flat_map/2` over typed maps. The differential fixture checks a nested match, a top-level match, and an absent value. The adapter traverses each mapper result before invoking the mapper again. The tests cover mapper effects, empty lists, one-level flattening that retains nested lists, and integer ranges. [Deep-value fixture](../tests/snippets/find-deep-values.ex)
+
 | Snippet | First observed blocker |
 | --- | --- |
 | XML | Recursive return layout inference in `Xml.element/2` after lowering prefix tests and replacement |

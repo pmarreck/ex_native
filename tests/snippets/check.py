@@ -701,6 +701,19 @@ def check_additional_samples(source, paths, root, env):
         compare(source, paths, root, env, "halton", (str(base), str(count)), expected, module=module)
 
 
+def check_deep_values(source, paths, root, env):
+    programs = {"main": paths["deep_values"], "effects": paths["flat_map_effects"]} if paths else None
+    for text, expected in [
+        ("found", ["true", "false", "false"]),
+        ("unused", ["false", "true", "false"]),
+        ("missing", ["false", "false", "true"]),
+    ]:
+        compare(source, programs, root, env, "main", (text,), lines(expected), module="NativeDeepValues")
+
+    compare(source, programs, root, env, "effects", (),
+            lines(["empty", "nested", "values", "true", "true"]), module="NativeDeepValues")
+
+
 if __name__ == "__main__":
     source = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -711,6 +724,7 @@ if __name__ == "__main__":
         check_maze(source.with_name("maze.ex"), paths, root, env)
         check_additional(source.with_name("additional.ex"), paths, root, env)
         check_additional_samples(source.with_name("more-samples.ex"), paths, root, env)
+        check_deep_values(source.with_name("find-deep-values.ex"), paths, root, env)
         check_recursive_layouts(source.with_name("recursive_layouts.ex"), paths, root, env)
         check_numbers_to_words(source.with_name("numbers-to-words.ex"), paths, root, env)
         check_printable(source.with_name("printable.ex"), paths, root, env)

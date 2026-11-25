@@ -786,6 +786,8 @@
         stream_unfold = applicationFor snippetFixtures "stream" "NativeStreamUnfold.main/0" bigintVendor;
         numbers_to_words = applicationFor snippetFixtures "numbers-to-words" "NativeNumbersToWords.main/0" bigintVendor;
         recursive_lists = applicationFor snippetFixtures "numbers-to-words" "NativeNumbersToWords.recursive_lists/0" bigintVendor;
+        deep_values = applicationFor snippetFixtures "find-deep-values" "NativeDeepValues.main/0" null;
+        flat_map_effects = applicationFor snippetFixtures "find-deep-values" "NativeDeepValues.effects/0" null;
         tails = applicationFor snippetFixtures "more-samples" "NativeAdditionalSamples.tails/0" null;
         halton = applicationFor snippetFixtures "more-samples" "NativeAdditionalSamples.halton/0" bigintVendor;
         cookie = applicationFor snippetFixtures "more-samples" "NativeAdditionalSamples.cookie/0" null;
