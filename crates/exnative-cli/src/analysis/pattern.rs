@@ -267,6 +267,7 @@ pub enum MatchException {
     With,
     Try,
     Key,
+    BadMap,
 }
 
 impl MatchException {
@@ -277,6 +278,7 @@ impl MatchException {
             "WithClauseError" => Self::With,
             "TryClauseError" => Self::Try,
             "KeyError" => Self::Key,
+            "BadMapError" => Self::BadMap,
             _ => return None,
         })
     }
@@ -288,6 +290,7 @@ impl MatchException {
             Self::With => "WithClauseError",
             Self::Try => "TryClauseError",
             Self::Key => "KeyError",
+            Self::BadMap => "BadMapError",
         }
     }
 
@@ -298,6 +301,7 @@ impl MatchException {
             Self::With => "rescue-with-clause-error",
             Self::Try => "rescue-try-clause-error",
             Self::Key => "rescue-key-error",
+            Self::BadMap => "rescue-bad-map-error",
         }
     }
 
@@ -308,6 +312,7 @@ impl MatchException {
             Self::Try => "try_clause",
             Self::With => "else_clause",
             Self::Key => "badkey",
+            Self::BadMap => return None,
         })
     }
 
@@ -317,7 +322,7 @@ impl MatchException {
             Self::Assignment => "no match of right hand side value:",
             Self::With => "no with clause matching:",
             Self::Try => "no try clause matching:",
-            Self::Key => return None,
+            Self::Key | Self::BadMap => return None,
         })
     }
 }
@@ -451,7 +456,21 @@ impl Analyzer<'_> {
                 continue;
             }
             let scope = plan.scope(outer);
-            let guards = self.collection_items(&clause.guards, caller, &scope)?;
+            let mut guards = self.collection_items(&clause.guards, caller, &scope)?;
+            if guards.iter().any(|guard| match &guard.kind {
+                ExprKind::Atom(atom) => atom == "true",
+                ExprKind::TypePredicate(predicate, input)
+                    if matches!(input.kind, ExprKind::Variable(_)) =>
+                {
+                    self.shapes
+                        .alternatives(&input.ty)
+                        .iter()
+                        .all(|&ty| predicate.result_for(ty, &self.shapes) == Some(true))
+                }
+                _ => false,
+            }) {
+                guards.clear();
+            }
             if let MatchFailure::Function(id, _) = &failure
                 && let Some(hint) = self.return_hint(&clause.body, &caller.module, &scope)
             {
@@ -1549,6 +1568,11 @@ fn guard_may_succeed(guard: &Expr, version: u32, ty: Type, shapes: &Shapes) -> b
         [left, right] if matches!(name.as_str(), "or" | "orelse") => {
             guard_may_succeed(left, version, ty, shapes)
                 || guard_may_succeed(right, version, ty, shapes)
+        }
+        [first, second] if name == "is_map_key" => {
+            let map = if module == "erlang" { second } else { first };
+            !matches!(map.node, Node::Variable { version: operand } if operand == version)
+                || TypePredicate::Map.result_for(ty, shapes) != Some(false)
         }
         [
             Expr {

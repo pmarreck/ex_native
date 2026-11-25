@@ -13,10 +13,10 @@ use crate::analysis::atom_words::{self, Domains, WordError};
 use crate::analysis::{
     ActorFailures, Adapter, BitPosition, BooleanOp, CollectionArm, CollectorValue, EtfPayload,
     ExprKind, ForDomain, FunctionId, FunctionTail, GraphemeOp, GraphemeRange, ListAccess,
-    ListDomain, ListEnd, ListFallback, ListOperation, ListPredicate, MatchStep, OutputChannel,
-    Program, Projection, RadixOp, RaiseKind, RandomAlgorithm, RegexCapture, RegexRun,
-    RescueMessage, SpawnSignal, StringCaseMode, StringMatch, Target, TransferKind, TrimOp, Type,
-    TypedExpr, actor_division_name, cond_failure_span, puts_types,
+    ListDomain, ListEnd, ListFallback, ListOperation, ListPredicate, MatchException, MatchStep,
+    OutputChannel, Program, Projection, RadixOp, RaiseKind, RandomAlgorithm, RegexCapture,
+    RegexRun, RescueMessage, SpawnSignal, StringCaseMode, StringMatch, Target, TransferKind,
+    TrimOp, Type, TypedExpr, actor_division_name, cond_failure_span, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -401,6 +401,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         "boolean-short-circuit",
         "pattern-assignment",
         "map-update",
+        "map-key-type-check",
         "for-list",
         "for-into",
         "enum-map-join",
@@ -1288,6 +1289,62 @@ fn coerce(value: &str, source: Type, destination: Type, shapes: &Shapes) -> Stri
         .position(|ty| *ty == source)
         .expect("union contains the source type");
     format!("Shape{id}::V{index}({value})")
+}
+
+fn map_has_key(
+    map: &str,
+    ty: Type,
+    key: Type,
+    bad_map: Option<Type>,
+    representation: Representation<'_>,
+) -> String {
+    let shapes = representation.shapes;
+    match shapes.get(ty) {
+        Some(Shape::Union(members)) => {
+            let Type::Shape(id) = ty else { unreachable!() };
+            let mut search = format!("match {map} {{ ");
+            for (index, &member) in members.iter().enumerate() {
+                let present = map_has_key("_member", member, key, bad_map, representation);
+                write!(search, "Shape{id}::V{index}(_member) => {present}, ").unwrap();
+            }
+            search.push('}');
+            search
+        }
+        Some(Shape::Map(fields, _)) => {
+            if let Some((domain, _)) = fields
+                && shapes.overlaps(*domain, key)
+            {
+                let found = map_lookup(&format!("({map})"), "&_key", key, *domain, representation);
+                format!("if ({found}).is_some() {{ \"true\" }} else {{ \"false\" }}")
+            } else {
+                "\"false\"".into()
+            }
+        }
+        Some(Shape::Struct { fields, .. }) => {
+            if !shapes.alternatives(&key).contains(&Type::Atom) {
+                return "\"false\"".into();
+            }
+            let names = std::iter::once("__struct__")
+                .chain(fields.iter().map(|(name, _)| name.as_str()))
+                .map(|name| format!("{name:?}"))
+                .collect::<Vec<_>>()
+                .join(" | ");
+            let atom = typed_operand("&_key", key, Type::Atom, representation);
+            format!(r#"if matches!({atom}, Some(&({names}))) {{ "true" }} else {{ "false" }}"#)
+        }
+        _ => {
+            let term = bad_map.expect("invalid map layout recorded");
+            if let Ok(member) = representation.match_exception_terms.binary_search(&term) {
+                let value = coerce(&format!("(*({map})).clone()"), ty, term, shapes);
+                format!(
+                    "return Err(RuntimeError::TypedMatchException {{ class: \"BadMapError\", description: None, term: Box::new(MatchExceptionTerm::V{member}({value})) }})"
+                )
+            } else {
+                let term = case::value_text(map, ty, representation);
+                format!("return Err(RuntimeError::BadMap({term}))")
+            }
+        }
+    }
 }
 
 fn map_fields(ty: Type, shapes: &Shapes) -> Option<(Type, Type)> {
@@ -3986,8 +4043,8 @@ fn expression<'a>(
             map,
             key,
             key_first,
+            bad_map,
         } => {
-            let shapes = representation.shapes;
             let operands = if *key_first {
                 [("_key", key), ("_map", map)]
             } else {
@@ -4004,17 +4061,8 @@ fn expression<'a>(
                 expression(operand, indices, rust, line, mappings, representation);
                 rust.push_str("; ");
             }
-            match map_fields(map.ty, shapes) {
-                Some((domain, _)) if shapes.overlaps(domain, key.ty) => {
-                    let search = map_lookup("_map", "&_key", key.ty, domain, representation);
-                    write!(
-                        rust,
-                        "if ({search}).is_some() {{ \"true\" }} else {{ \"false\" }} }}"
-                    )
-                    .unwrap();
-                }
-                _ => rust.push_str("\"false\" }"),
-            }
+            let present = map_has_key("&_map", map.ty, key.ty, *bad_map, representation);
+            write!(rust, "{present} }}").unwrap();
         }
         ExprKind::MapSize(value) | ExprKind::ListLength(value) => {
             if matches!(expr.kind, ExprKind::ListLength(_))
@@ -4622,9 +4670,15 @@ fn expression<'a>(
             rust.push_str("{ let _term = ");
             expression(value, indices, rust, line, mappings, representation);
             let text = case::value_text("&_term", value.ty, representation);
-            let message = match exception.description() {
-                Some(description) => format!("match_exception_message({description:?}, &({text}))"),
-                None => format!("key_error_message(&({text}))"),
+            let message = match exception {
+                MatchException::BadMap => format!("bad_map_message(&({text}))"),
+                MatchException::Key => format!("key_error_message(&({text}))"),
+                _ => {
+                    let description = exception
+                        .description()
+                        .expect("match exception description");
+                    format!("match_exception_message({description:?}, &({text}))")
+                }
             };
             write!(rust, "; Binary::from_buffer({message}.into_bytes()) }}").unwrap();
         }

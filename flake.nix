@@ -424,6 +424,8 @@
         custom-empty = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.empty/0" null;
         mixed-enumerable = applicationFor comprehensionFixtures "mixed-enumerable" "NativeMixedEnumerable.main/0" bigintVendor;
         enumerable-branches = applicationFor comprehensionFixtures "enumerable-branches" "NativeEnumerableBranches.main/0" bigintVendor;
+        enumerable-mixed-cleanup = applicationFor comprehensionFixtures "enumerable-mixed-cleanup" "NativeMixedCleanupEntry.main/0" bigintVendor;
+        collector-choice = applicationFor comprehensionFixtures "collector-choice" "NativeCollectorChoiceEntry.main/0" bigintVendor;
         custom-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.enumerable/0" null;
         delegated-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.delegated_enum/0" null;
         guarded-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.guarded_enum/0" null;
@@ -725,6 +727,14 @@
           ${applicationFor ./tests/upstream "map-library" "NativeMapLibrary.main/0" null} "$map" > map-library-native.out
           diff -u map-library-beam.out map-library-native.out
         done
+        for mode in map empty struct nonmap; do
+          elixir -r ${./tests/upstream/map-key-guard.ex} -e "NativeMapKeyGuard.main()" -- "$mode" > map-guard-beam.out
+          ${applicationFor ./tests/upstream "map-key-guard" "NativeMapKeyGuard.main/0" null} "$mode" > map-guard-native.out
+          diff -u map-guard-beam.out map-guard-native.out
+        done
+        elixir -r ${./tests/upstream/map-key-guard.ex} -e "NativeMapKeyGuard.new_map()" -- "last" > map-new-beam.out
+        ${applicationFor ./tests/upstream "map-key-guard" "NativeMapKeyGuard.new_map/0" null} "last" > map-new-native.out
+        diff -u map-new-beam.out map-new-native.out
         diff -u ${upstreamFixtures}/inspect.cases inspect.out
         for pattern in abc "a\\/b" "é🍊long pattern"; do
           elixir -r ${./tests/upstream/regex-effects.ex} -e "NativeRegexEffects.inspection()" -- "$pattern" > inspect-regex-beam.out
@@ -882,7 +892,7 @@
           echo "UTF-8 code point traversal unexpectedly linked grapheme segmentation" >&2
           exit 1
         fi
-        echo "Pinned Elixir Bitwise and selected Kernel, Integer, Regex, List, String, sigil, with, and Inspect tests passed as native programs"
+        echo "Pinned Elixir Bitwise and selected Kernel, Integer, Regex, List, String, sigil, with, comprehension, and Inspect tests passed as native programs"
         touch "$out"
       '';
       etf = pkgs.runCommand "exnative-etf-check" {

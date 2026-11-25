@@ -157,20 +157,32 @@ defmodule ExNative.Frontend.EnumerableDelegates do
       case projected |> Enum.map(&elem(&1, 2)) |> Enum.reject(&is_nil/1) |> Enum.uniq() do
         [] -> {Enum.map(projected, &elem(&1, 0)), domain, nil}
         [completion] -> {Enum.map(projected, &with_completion(&1, completion)), domain, completion}
-        _ -> nil
+        _ -> {Enum.map(projected, &with_completion(&1, "mixed")), domain, "mixed"}
       end
     else
       _ -> nil
     end
   end
 
-  defp with_completion({%{body: body} = clause, _, nil}, completion),
-    do: %{clause | body: completion_pair(body, completion)}
+  defp with_completion({%{body: body} = clause, _, policy}, completion),
+    do: %{clause | body: apply_completion(body, policy, completion)}
 
-  defp with_completion({[condition, body], _, nil}, completion),
-    do: [condition, completion_pair(body, completion)]
+  defp with_completion({[condition, body], _, policy}, completion),
+    do: [condition, apply_completion(body, policy, completion)]
 
-  defp with_completion({branch, _, _}, _completion), do: branch
+  defp apply_completion(body, nil, "mixed"),
+    do: tag_completion(completion_pair(body, "success"), "success")
+
+  defp apply_completion(body, policy, "mixed") when policy in ["always", "success"],
+    do: tag_completion(body, policy)
+
+  defp apply_completion(body, nil, policy), do: completion_pair(body, policy)
+  defp apply_completion(body, _policy, _completion), do: body
+
+  defp tag_completion(body, policy) do
+    tag = %{body | id: body.id <> ".policy", node: %{kind: "atom", value: policy}}
+    %{body | id: body.id <> ".tagged", node: %{kind: "tuple", items: [tag, body]}}
+  end
 
   defp completion_pair(body, completion) do
     empty = %{body | id: body.id <> ".noop", node: %{kind: "atom", value: "nil"}}

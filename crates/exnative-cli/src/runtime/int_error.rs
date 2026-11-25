@@ -49,6 +49,7 @@ enum RuntimeError {
         arguments: String,
     },
     Key(String),
+    BadMap(String),
     Match(String),
     WithClause(String),
     TypedMatchException {
@@ -187,6 +188,7 @@ impl RuntimeError {
             Self::BadFunction(_) => "BadFunctionError",
             Self::BadArity { .. } => "BadArityError",
             Self::Key(_) => "KeyError",
+            Self::BadMap(_) => "BadMapError",
             Self::Match(_) => "MatchError",
             Self::WithClause(_) => "WithClauseError",
             Self::TypedMatchException { class, .. } => class,
@@ -298,13 +300,15 @@ impl std::fmt::Display for RuntimeError {
                 "** (FunctionClauseError) no function clause matching in {function}"
             ),
             Self::Key(key) => write!(formatter, "** (KeyError) {}", key_error_message(key)),
+            Self::BadMap(term) => write!(formatter, "** (BadMapError) {}", bad_map_message(term)),
             Self::Match(value) => write!(formatter, "** (MatchError) no match of right hand side value:\n\n    {value}\n"),
             Self::WithClause(value) => write!(formatter, "** (WithClauseError) {}", match_exception_message("no with clause matching:", value)),
             Self::TypedMatchException { class, description, term } => {
                 let term = format!("{term:?}");
-                let message = match description {
-                    Some(description) => match_exception_message(description, &term),
-                    None => key_error_message(&term),
+                let message = match (*class, description) {
+                    ("BadMapError", _) => bad_map_message(&term),
+                    (_, Some(description)) => match_exception_message(description, &term),
+                    (_, None) => key_error_message(&term),
                 };
                 write!(formatter, "** ({class}) {message}")
             }
@@ -345,6 +349,10 @@ impl std::fmt::Display for RuntimeError {
 
 fn key_error_message(key: &str) -> String {
     format!("key {key} not found")
+}
+
+fn bad_map_message(term: &str) -> String {
+    match_exception_message("expected a map, got:", term)
 }
 
 fn match_exception_message(description: &str, term: &str) -> String {

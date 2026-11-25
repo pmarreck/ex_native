@@ -17,6 +17,7 @@ defmodule NativeUpstreamExtract do
              "or/2",
              "tl/1",
              "hd/1",
+             "is_map_key/2",
              "=/2 can be reassigned",
              "=/2 can be reassigned inside a list",
              "=/2 can be reassigned inside a keyword list",
@@ -313,6 +314,12 @@ defmodule NativeUpstreamExtract do
               end
             end
 
+            defmacro flunk(message) do
+              quote do
+                raise(unquote(message))
+              end
+            end
+
             defmacro assert_raise(type, assertion) do
               quote do
                 result =
@@ -380,7 +387,7 @@ defmodule NativeUpstreamExtract do
   defp native_declarations(forms, "kernel/comprehension"), do: Enum.reject(forms, &match?({:import, _, _}, &1))
   defp native_declarations(forms, _file), do: forms
 
-  defp native_test_body(body, "kernel", name) when name in ["and/2", "or/2", "hd/1", "tl/1"],
+  defp native_test_body(body, "kernel", name) when name in ["and/2", "or/2", "hd/1", "tl/1", "is_map_key/2"],
     do: substitute_process_defaults(body)
 
   defp native_test_body(body, _file, _name), do: body

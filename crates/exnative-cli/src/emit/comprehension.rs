@@ -1,7 +1,10 @@
 use super::{
-    Mapping, Representation, coerce, expression, finish_bit_writer, signed_offset, type_name,
+    Mapping, Representation, coerce, expression, finish_bit_writer, project, signed_offset,
+    type_name,
 };
-use crate::analysis::{ExprKind, ForCollection, FunctionId, StreamOperation, Type, TypedExpr};
+use crate::analysis::{
+    ExprKind, ForCollection, FunctionId, Projection, StreamOperation, Type, TypedExpr,
+};
 use crate::shapes::Shape;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -80,9 +83,17 @@ pub(super) fn custom_collect<'a>(
         mappings,
         representation,
     );
-    rust.push_str(
-        "; let _for_initial = _for_setup.0.clone(); let _for_callback = _for_setup.1.clone(); ",
-    );
+    let field = |index, ty| {
+        project(
+            collector.into.ty,
+            &Projection::TupleElement(index),
+            ty,
+            representation,
+        )
+    };
+    let initial = field(0, collector.initial);
+    let callback = field(1, collector.callback);
+    write!(rust, "; let _product = &_for_setup; let _for_initial = {initial}; let _for_callback = {callback}; ").unwrap();
     let accumulator = coerce(
         "_for_initial.clone()",
         collector.initial,

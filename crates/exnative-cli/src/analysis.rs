@@ -231,6 +231,7 @@ pub enum Adapter {
     MapFetch { key_first: bool },
     MapPut { map_first: bool },
     MapHasKey(MapKeyCall),
+    MapsFromList,
     MapSize,
     ListLength,
     ListEndpoint(ListEnd, ListFallback),
@@ -534,6 +535,7 @@ impl Adapter {
             ("Map", "has_key?", 2) => Some(Self::MapHasKey(MapKeyCall::Map)),
             ("Kernel", "is_map_key", 2) => Some(Self::MapHasKey(MapKeyCall::Kernel)),
             ("erlang", "is_map_key", 2) => Some(Self::MapHasKey(MapKeyCall::Erlang)),
+            ("maps", "from_list", 1) => Some(Self::MapsFromList),
             ("erlang" | "Kernel", "map_size", 1) => Some(Self::MapSize),
             ("erlang" | "Kernel", "length", 1) => Some(Self::ListLength),
             ("List", "first", 1) => Some(Self::ListEndpoint(ListEnd::First, ListFallback::Nil)),
@@ -784,6 +786,7 @@ impl Adapter {
             Self::MapHasKey(MapKeyCall::Map) => "Map.has_key?/2",
             Self::MapHasKey(MapKeyCall::Kernel) => "Kernel.is_map_key/2",
             Self::MapHasKey(MapKeyCall::Erlang) => "erlang.is_map_key/2",
+            Self::MapsFromList => "maps.from_list/1",
             Self::MapSize => "Kernel.map_size/1",
             Self::ListLength => "Kernel.length/1",
             Self::ListEndpoint(end, fallback) => match (end, fallback) {
@@ -904,6 +907,7 @@ impl Adapter {
             | Self::MapFetch { .. }
             | Self::MapPut { .. }
             | Self::MapHasKey(_)
+            | Self::MapsFromList
             | Self::MapSize => "typed-map",
             Self::ListLength
             | Self::ListEndpoint(..)
@@ -1446,6 +1450,7 @@ impl TypedExpr {
                 map,
                 key,
                 key_first,
+                ..
             } => {
                 let (first, second) = if *key_first { (key, map) } else { (map, key) };
                 (from_ref(first.as_ref()), from_ref(second.as_ref()), None)
@@ -2160,6 +2165,7 @@ pub enum ExprKind {
         map: Box<TypedExpr>,
         key: Box<TypedExpr>,
         key_first: bool,
+        bad_map: Option<Type>,
     },
     MapSize(Box<TypedExpr>),
     ListLength(Box<TypedExpr>),
@@ -2319,6 +2325,7 @@ pub enum ForDomain {
 pub struct CustomCollector {
     pub into: Box<TypedExpr>,
     pub initial: Type,
+    pub callback: Type,
     pub accumulator: Type,
     pub append: Option<(Type, Box<TypedExpr>)>,
     pub done: Box<TypedExpr>,
@@ -6621,14 +6628,27 @@ impl Analyzer<'_> {
                 } else {
                     (first, second)
                 };
-                self.require_map(&map)?;
                 self.require_map_key(key.ty, "map lookup keys", &key.span)?;
+                let rejected: Vec<_> = self
+                    .shapes
+                    .alternatives(&map.ty)
+                    .iter()
+                    .copied()
+                    .filter(|&ty| TypePredicate::Map.result_for(ty, &self.shapes) == Some(false))
+                    .collect();
+                let bad_map = if rejected.is_empty() {
+                    None
+                } else {
+                    self.record_capability("map-key-type-check", adapter.name());
+                    Some(self.shapes.union(rejected))
+                };
                 (
                     Type::Atom,
                     ExprKind::MapHasKey {
                         map: Box::new(map),
                         key: Box::new(key),
                         key_first,
+                        bad_map,
                     },
                 )
             }
@@ -6671,6 +6691,10 @@ impl Analyzer<'_> {
                 let map = args.next().expect("resolved map_size arity");
                 self.require_map(&map)?;
                 (Type::Integer, ExprKind::MapSize(Box::new(map)))
+            }
+            Adapter::MapsFromList => {
+                let list = args.next().expect("resolved maps.from_list arity");
+                self.map_from_list(list)?
             }
             Adapter::BitSize | Adapter::ByteSize => {
                 let value = args.next().expect("resolved bitstring adapter arity");
@@ -8110,6 +8134,13 @@ fn bad_boolean_term(kind: &ExprKind) -> Option<Type> {
 }
 
 fn match_exception_term(kind: &ExprKind) -> Option<(MatchException, Type)> {
+    if let ExprKind::MapHasKey {
+        bad_map: Some(term),
+        ..
+    } = kind
+    {
+        return Some((MatchException::BadMap, *term));
+    }
     if let ExprKind::MapPut {
         key,
         require_present: true,

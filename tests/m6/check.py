@@ -493,7 +493,8 @@ def check_graphs(paths):
             report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
             bigint = {
                 "wide-ranges", "reductions", "map-generators", "event-index", "external-width", "list-layouts",
-                "enumerable-completion", "mixed-enumerable", "enumerable-branches", "filter-bindings",
+                "enumerable-completion", "mixed-enumerable", "enumerable-branches",
+                "enumerable-mixed-cleanup", "filter-bindings", "collector-choice",
             }
             expected = ["ibig"] if name in bigint else []
             if name == "enum-string-join":
@@ -524,6 +525,11 @@ def check_graphs(paths):
             elif name == "enumerable-branches":
                 expected = {"custom-enumerable", "enumerable-cleanup", "enumerable-completion", "list-or-range-enumerable"}
                 assert expected <= report["capabilities"].keys()
+            elif name == "enumerable-mixed-cleanup":
+                expected = {"custom-enumerable", "enumerable-cleanup", "enumerable-completion", "list-or-range-enumerable"}
+                assert expected <= report["capabilities"].keys()
+            elif name == "collector-choice":
+                assert {"for-into", "custom-collectable"} <= report["capabilities"].keys()
             elif name == "mixed-enumerable":
                 assert {"custom-enumerable", "enumerable-cleanup", "list-or-range-enumerable"} <= report["capabilities"].keys()
             elif name == "enumerable-cleanup":
@@ -649,6 +655,46 @@ def check_enumerable_branches(source, paths, root, env):
                     assert native == expected, (args, native)
 
 
+def check_mixed_cleanup(source, paths, root, env):
+    cases = [
+        ("always", "item", b"range input\n3\n2\n1\nalways completion\n", b"[3, 2, 1]\n", b"3\n"),
+        ("always", "input failure", b"range input\nalways completion\n", b"failed\n", b"failed\n"),
+        ("always", "callback failure", b"range input\n3\nalways completion\n", b"failed\n", b"failed\n"),
+        ("success", "item", b"list input\nitem\nlast\nsuccess completion\n", b'["item", "last"]\n', b"2\n"),
+        ("success", "input failure", b"list input\n", b"failed\n", b"failed\n"),
+        ("success", "callback failure", b"list input\ncallback failure\n", b"failed\n", b"failed\n"),
+        ("empty", "item", b"empty input\n", b"[]\n", b"0\n"),
+    ]
+    for mode, item, prefix, collected, count in cases:
+        args = (mode, item)
+        expected = (prefix + collected) * 2 + prefix + count
+        oracle = run("elixir", "-r", source, "-e", "NativeMixedCleanupEntry.main()", "--", *args, root=root, env=env)
+        assert oracle == expected, (args, oracle)
+        if paths:
+            result = run(paths["enumerable-mixed-cleanup"]["executable"], *args, root=root, env=env)
+            assert result == oracle, (args, result)
+
+
+def check_collector_choice(source, paths, root, env):
+    for mode, tag, initial, final in [
+        ("add", "added", 10, 16),
+        ("subtract", "subtracted", 20, 14),
+    ]:
+        for option, result in [
+            ("standard", f"1\n2\n3\n{{:{tag}, {final}}}\n"),
+            ("empty", f"{{:{tag}, {initial}}}\n"),
+            ("fail", f"1\n2\n{mode} halt {initial}\nfailed\n"),
+        ]:
+            args = (mode, option)
+            expected = f"{mode} setup\n{result}".encode()
+            oracle = run("elixir", "-r", source, "-e", "NativeCollectorChoiceEntry.main()", "--", *args,
+                         root=root, env=env)
+            assert oracle == expected, (args, oracle)
+            if paths:
+                native = run(paths["collector-choice"]["executable"], *args, root=root, env=env)
+                assert native == oracle, (args, native)
+
+
 if __name__ == "__main__":
     fixtures = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -681,6 +727,8 @@ if __name__ == "__main__":
         check_custom_collectable(fixtures / "collectable.ex", paths, root, env)
         check_mixed_enumerable(fixtures / "mixed-enumerable.ex", paths, root, env)
         check_enumerable_branches(fixtures / "enumerable-branches.ex", paths, root, env)
+        check_mixed_cleanup(fixtures / "enumerable-mixed-cleanup.ex", paths, root, env)
+        check_collector_choice(fixtures / "collector-choice.ex", paths, root, env)
         check_filter_bindings(fixtures / "filters.ex", paths, root, env)
     check_graphs(paths)
     print("Comprehension generators, reductions, and exact uniqueness passed")

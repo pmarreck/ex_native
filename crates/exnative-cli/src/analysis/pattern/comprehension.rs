@@ -1,12 +1,13 @@
 use super::{
-    Analyzer, CaseClause, ExprKind, FunctionId, MatchFailure, PatternPlan, Subject, Type, TypedExpr,
+    Analyzer, CaseClause, ExprKind, FunctionId, MatchCheck, MatchFailure, MatchStep, PatternPlan,
+    Subject, Type, TypedExpr,
 };
 use crate::analysis::{
     Adapter, CollectionArm, CollectorValue, CustomCollector, ForCollection, ForDomain, Iteration,
-    ListDomain, ListPredicate, ResourceMode, StreamOperation,
+    ListDomain, ListPredicate, Projection, ResourceMode, StreamOperation,
 };
 use crate::diagnostic::{Diagnostic, Span};
-use crate::shapes::Shape;
+use crate::shapes::{Shape, Shapes};
 use crate::wire::{
     BitSegment, Clause, EnumerableCompletion, EnumerableSource, Expr, ForResult, ForStep, Node,
     NumericBitSize, Pattern, PatternNode,
@@ -26,7 +27,13 @@ enum ForTerminal<'a> {
 
 struct IterationSource {
     source: TypedExpr,
-    completion: Option<(TypedExpr, TypedExpr, EnumerableCompletion)>,
+    completion: Option<IterationCompletion>,
+}
+
+struct IterationCompletion {
+    prepare: TypedExpr,
+    success: Option<TypedExpr>,
+    cleanup: Option<TypedExpr>,
 }
 
 impl IterationSource {
@@ -54,28 +61,33 @@ impl IterationSource {
             None => discard(self.source),
         };
         match self.completion {
-            Some((prepare, completion, mode)) => {
-                let kind = match mode {
-                    EnumerableCompletion::Success => {
-                        ExprKind::Block(vec![traversal, discard(completion)])
-                    }
-                    EnumerableCompletion::Always => ExprKind::TryAfter {
-                        body: Box::new(traversal),
-                        cleanup: Box::new(completion),
-                    },
-                };
-                let body = TypedExpr {
-                    id: format!("{id}.body"),
-                    span: span.clone(),
-                    ty: Type::Atom,
-                    kind,
-                };
+            Some(completion) => {
+                let mut body = traversal;
+                if let Some(success) = completion.success {
+                    body = TypedExpr {
+                        id: format!("{id}.success"),
+                        span: span.clone(),
+                        ty: Type::Atom,
+                        kind: ExprKind::Block(vec![body, discard(success)]),
+                    };
+                }
+                if let Some(cleanup) = completion.cleanup {
+                    body = TypedExpr {
+                        id: format!("{id}.cleanup"),
+                        span: span.clone(),
+                        ty: Type::Atom,
+                        kind: ExprKind::TryAfter {
+                            body: Box::new(body),
+                            cleanup: Box::new(cleanup),
+                        },
+                    };
+                }
                 TypedExpr {
                     id,
                     span,
                     ty: Type::Atom,
                     kind: ExprKind::ForEnumerable {
-                        prepare: Box::new(prepare),
+                        prepare: Box::new(completion.prepare),
                         body: Box::new(body),
                     },
                 }
@@ -841,21 +853,19 @@ impl Analyzer<'_> {
         let (ty, kind) =
             self.lower_call(implementation.clone(), adapter, vec![seed], &origin.span)?;
         let into = local("into", ty, kind);
-        let Some(Shape::Tuple(types)) = self.shapes.get(into.ty) else {
+        let Some(fields) = tuple_pair_layouts(&self.shapes, into.ty) else {
             return Err(self.reject(
                 "EXN-PROTOCOL",
                 "Collectable.into/1 must return an accumulator and a function",
                 &origin.span,
             ));
         };
-        let [initial, callback] = types.as_slice() else {
-            return Err(self.reject(
-                "EXN-PROTOCOL",
-                "Collectable.into/1 must return an accumulator and a function",
-                &origin.span,
-            ));
-        };
-        let (initial, callback) = (*initial, *callback);
+        let initial = self
+            .shapes
+            .union(fields.iter().map(|(initial, _)| *initial));
+        let callback = self
+            .shapes
+            .union(fields.iter().map(|(_, callback)| *callback));
         let action = |analyzer: &mut Self, label: &str, accumulator, state, command| {
             let callee = local(
                 label,
@@ -925,6 +935,7 @@ impl Analyzer<'_> {
                 collector: CustomCollector {
                     into: Box::new(into),
                     initial,
+                    callback,
                     accumulator,
                     append,
                     done: Box::new(done),
@@ -988,6 +999,69 @@ impl Analyzer<'_> {
             "EXN-TYPE-UNRESOLVED",
             "comprehension collector requires an empty list, binary, or typed map",
             &seed.span,
+        ))
+    }
+
+    pub(in crate::analysis) fn map_from_list(
+        &mut self,
+        list: TypedExpr,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let Some((domain, element)) = self.list_domain(list.ty) else {
+            return Err(self.reject(
+                "EXN-TYPE",
+                "maps.from_list/1 requires a proper list",
+                &list.span,
+            ));
+        };
+        let span = list.span.clone();
+        let id = list.id.clone();
+        let local = |suffix: &str, ty, kind| TypedExpr {
+            id: format!("{id}.{suffix}"),
+            span: span.clone(),
+            ty,
+            kind,
+        };
+        let Some(element) = element else {
+            let ty = self.shapes.map(None);
+            let empty = local("empty-map", ty, ExprKind::Map(Vec::new()));
+            return Ok((ty, ExprKind::Block(vec![list, empty])));
+        };
+        let (ty, collection) = self.map_collection(None, element, &span)?;
+        let item = local(
+            "pair",
+            element,
+            ExprKind::ForItem {
+                bit_frame: false,
+                preserve: false,
+            },
+        );
+        let body = local(
+            "yield",
+            Type::Atom,
+            ExprKind::ForYield {
+                value: Box::new(item),
+                unique: false,
+            },
+        );
+        let body = local(
+            "map-pairs",
+            Type::Atom,
+            ExprKind::ForLoop {
+                source: Box::new(list),
+                domain: ForDomain::List(domain),
+                body: Box::new(body),
+            },
+        );
+        self.record_capability("for-list", "maps.from_list/1");
+        Ok((
+            ty,
+            ExprKind::ForCollect {
+                body: Box::new(body),
+                seed: None,
+                element: Some(element),
+                collection,
+                unique: false,
+            },
         ))
     }
 
@@ -1309,32 +1383,29 @@ impl Analyzer<'_> {
         let prepared = TypedExpr { id, span, ty, kind };
         let mut iteration = IterationSource::direct(prepared);
         if let Some(mode) = completion {
-            let fields: Option<Vec<_>> = self
-                .shapes
-                .alternatives(&ty)
-                .iter()
-                .map(|&member| {
-                    let Some(Shape::Tuple(fields)) = self.shapes.get(member) else {
-                        return None;
-                    };
-                    let [source, completion] = fields.as_slice() else {
-                        return None;
-                    };
-                    Some((*source, *completion))
-                })
-                .collect();
-            let Some(fields) = fields else {
-                return Err(self.reject(
+            let prepared = iteration.source;
+            let invalid = |analyzer: &Self| {
+                analyzer.reject(
                     "EXN-PROTOCOL",
                     format!("{original} has an incompatible completion layout"),
-                    &iteration.source.span,
-                ));
+                    &prepared.span,
+                )
             };
+            let mixed = matches!(mode, EnumerableCompletion::Mixed);
+            let pairs = if mixed {
+                let tagged = tuple_pair_layouts(&self.shapes, ty).ok_or_else(|| invalid(self))?;
+                if tagged.iter().any(|(policy, _)| *policy != Type::Atom) {
+                    return Err(invalid(self));
+                }
+                self.shapes.union(tagged.into_iter().map(|(_, pair)| pair))
+            } else {
+                ty
+            };
+            let fields = tuple_pair_layouts(&self.shapes, pairs).ok_or_else(|| invalid(self))?;
             let source_ty = self.shapes.union(fields.iter().map(|(source, _)| *source));
             let callback_ty = self
                 .shapes
                 .union(fields.iter().map(|(_, callback)| *callback));
-            let prepared = iteration.source;
             let field = |index, ty| TypedExpr {
                 id: format!("{}.field.{index}", prepared.id),
                 span: prepared.span.clone(),
@@ -1344,28 +1415,52 @@ impl Analyzer<'_> {
                     prepared: prepared.ty,
                 },
             };
-            let callback = field(1, callback_ty);
-            let id = format!("{}.complete", prepared.id);
-            let span = prepared.span.clone();
-            let (ty, kind) = self.invoke_values(&id, &span, callback, Vec::new())?;
-            let source = field(0, source_ty);
-            let source = if matches!(mode, EnumerableCompletion::Always) {
-                let id = format!("{}.acquire", prepared.id);
-                let (ty, kind) = self.invoke_values(&id, &span, source, Vec::new())?;
-                self.record_capability("enumerable-cleanup", &original.to_string());
-                TypedExpr {
-                    id,
-                    span: span.clone(),
-                    ty,
-                    kind,
+            let pair_field = |index, ty| {
+                if mixed {
+                    TypedExpr {
+                        id: format!("{}.pair.{index}", prepared.id),
+                        span: prepared.span.clone(),
+                        ty,
+                        kind: ExprKind::Project {
+                            value: Box::new(field(1, pairs)),
+                            projection: Projection::TupleElement(index),
+                        },
+                    }
+                } else {
+                    field(index, ty)
                 }
-            } else {
-                source
             };
+            let mut finish = |policy: &str| {
+                let callee = pair_field(1, callback_ty);
+                let id = format!("{}.complete.{policy}", prepared.id);
+                let span = prepared.span.clone();
+                let (ty, kind) = self.invoke_values(&id, &span, callee, Vec::new())?;
+                let call = TypedExpr { id, span, ty, kind };
+                Ok::<_, Diagnostic>(if mixed {
+                    self.enumerable_completion(field(0, Type::Atom), policy, call)
+                } else {
+                    call
+                })
+            };
+            let success = (!matches!(mode, EnumerableCompletion::Always))
+                .then(|| finish("success"))
+                .transpose()?;
+            let cleanup = (!matches!(mode, EnumerableCompletion::Success))
+                .then(|| finish("always"))
+                .transpose()?;
+            let mut source = pair_field(0, source_ty);
+            if cleanup.is_some() {
+                source = self.enumerable_acquisition(source)?;
+                self.record_capability("enumerable-cleanup", &original.to_string());
+            }
             self.record_capability("enumerable-completion", &original.to_string());
             iteration = IterationSource {
                 source,
-                completion: Some((prepared, TypedExpr { id, span, ty, kind }, mode)),
+                completion: Some(IterationCompletion {
+                    prepare: prepared,
+                    success,
+                    cleanup,
+                }),
             };
         }
         if !self.supports_enumerable_domain(iteration.source.ty, domain) {
@@ -1377,6 +1472,100 @@ impl Analyzer<'_> {
         }
         self.record_capability("custom-enumerable", &original.to_string());
         Ok(iteration)
+    }
+
+    fn enumerable_completion(
+        &mut self,
+        policy: TypedExpr,
+        expected: &str,
+        call: TypedExpr,
+    ) -> TypedExpr {
+        let span = call.span.clone();
+        let id = call.id.clone();
+        let subject = Subject {
+            index: 0,
+            ty: Type::Atom,
+            steps: Vec::new(),
+        };
+        let mut matching = PatternPlan::default();
+        matching.exact(
+            &subject,
+            TypedExpr {
+                id: format!("{id}.policy"),
+                span: span.clone(),
+                ty: Type::Atom,
+                kind: ExprKind::Atom(expected.into()),
+            },
+            &span,
+        );
+        let skipped = TypedExpr {
+            id: format!("{id}.skip"),
+            span: span.clone(),
+            ty: Type::Atom,
+            kind: ExprKind::Atom("nil".into()),
+        };
+        let (ty, kind) = self.case_expression(
+            vec![policy],
+            vec![
+                matching.clause(Vec::new(), discard(call)),
+                PatternPlan::default().clause(Vec::new(), skipped),
+            ],
+            true,
+            MatchFailure::Unreachable,
+        );
+        TypedExpr { id, span, ty, kind }
+    }
+
+    fn enumerable_acquisition(&mut self, source: TypedExpr) -> Result<TypedExpr, Diagnostic> {
+        let acquire = |analyzer: &mut Self, value: TypedExpr| {
+            if analyzer.shapes.function_arity(value.ty) == Some(0) {
+                let id = format!("{}.acquire", value.id);
+                let span = value.span.clone();
+                let (ty, kind) = analyzer.invoke_values(&id, &span, value, Vec::new())?;
+                Ok(TypedExpr { id, span, ty, kind })
+            } else {
+                Ok(value)
+            }
+        };
+        let Some(Shape::Union(members)) = self.shapes.get(source.ty) else {
+            return acquire(self, source);
+        };
+        let members = members.clone();
+        let span = source.span.clone();
+        let id = source.id.clone();
+        let subject = Subject {
+            index: 0,
+            ty: source.ty,
+            steps: Vec::new(),
+        };
+        let clauses: Result<Vec<_>, Diagnostic> = members
+            .into_iter()
+            .enumerate()
+            .map(|(member, ty)| {
+                let value = Subject {
+                    index: 0,
+                    ty,
+                    steps: vec![MatchStep::Variant(0)],
+                };
+                let body = acquire(
+                    self,
+                    value.expression(&format!("{id}.member.{member}"), &span),
+                )?;
+                Ok(CaseClause {
+                    checks: vec![MatchCheck::Variant {
+                        value: subject.expression(&format!("{id}.variant.{member}"), &span),
+                        member,
+                        id: 0,
+                    }],
+                    bindings: Vec::new(),
+                    guards: Vec::new(),
+                    body,
+                })
+            })
+            .collect();
+        let (ty, kind) =
+            self.case_expression(vec![source], clauses?, false, MatchFailure::Unreachable);
+        Ok(TypedExpr { id, span, ty, kind })
     }
 
     pub(in crate::analysis) fn list_domain(
@@ -1617,6 +1806,22 @@ fn fixed_width(segment: &BitSegment) -> Option<usize> {
             .and_then(|size| size.checked_mul(*unit)),
         _ => None,
     }
+}
+
+fn tuple_pair_layouts(shapes: &Shapes, ty: Type) -> Option<Vec<(Type, Type)>> {
+    shapes
+        .alternatives(&ty)
+        .iter()
+        .map(|&member| {
+            let Some(Shape::Tuple(fields)) = shapes.get(member) else {
+                return None;
+            };
+            let [first, second] = fields.as_slice() else {
+                return None;
+            };
+            Some((*first, *second))
+        })
+        .collect()
 }
 
 fn flow(origin: &Expr, kind: ExprKind) -> TypedExpr {

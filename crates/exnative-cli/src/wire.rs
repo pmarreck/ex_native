@@ -78,6 +78,7 @@ pub enum EnumerableSource {
 pub enum EnumerableCompletion {
     Success,
     Always,
+    Mixed,
 }
 
 #[derive(Deserialize)]
