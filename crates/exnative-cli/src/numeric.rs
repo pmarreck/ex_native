@@ -157,7 +157,7 @@ impl Proof<'_> {
                 self.expression(body, bindings)?;
                 Ok(None)
             }
-            ExprKind::EtfServe { callback, body } => {
+            ExprKind::EtfServe { callback, body, .. } => {
                 self.expression(callback, bindings)?;
                 self.expression(body, bindings)?;
                 Ok(None)

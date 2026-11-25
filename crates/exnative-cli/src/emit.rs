@@ -6,10 +6,10 @@ mod resource;
 mod tail;
 
 use crate::analysis::{
-    Adapter, BitPosition, BooleanOp, CollectorValue, ExprKind, ForDomain, FunctionId, FunctionTail,
-    GraphemeOp, ListAccess, ListDomain, ListOperation, ListPredicate, MatchStep, Program,
-    Projection, RadixOp, RaiseKind, RegexCapture, RegexRun, RescueMessage, SpawnSignal, Target,
-    TransferKind, TrimOp, Type, TypedExpr, puts_types,
+    Adapter, BitPosition, BooleanOp, CollectorValue, EtfPayload, ExprKind, ForDomain, FunctionId,
+    FunctionTail, GraphemeOp, ListAccess, ListDomain, ListOperation, ListPredicate, MatchStep,
+    Program, Projection, RadixOp, RaiseKind, RegexCapture, RegexRun, RescueMessage, SpawnSignal,
+    Target, TransferKind, TrimOp, Type, TypedExpr, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -194,6 +194,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .contains_key("binary-inspection");
     let representation = Representation {
         owned_binary: chardata
+            || program
+                .reachability
+                .adapters
+                .contains_key("ExNative.ETF.serve_binary/1")
             || binary_inspection
             || split_words
             || replace_prefix
@@ -1442,10 +1446,11 @@ fn expression<'a>(
         source: &expr.span,
     });
     match &expr.kind {
-        ExprKind::EtfInput => rust.push_str(if representation.bigint {
-            "Integer::Small(_etf_input)"
-        } else {
-            "_etf_input"
+        ExprKind::EtfInput => rust.push_str(match expr.ty {
+            Type::Binary => "Binary::from_buffer(_etf_input)",
+            Type::Integer if representation.bigint => "Integer::Small(_etf_input)",
+            Type::Integer => "_etf_input",
+            _ => unreachable!("unsupported ETF input type"),
         }),
         ExprKind::EtfCallback => {
             rust.push_str("_etf_callback");
@@ -1453,16 +1458,31 @@ fn expression<'a>(
                 rust.push_str(".clone()");
             }
         }
-        ExprKind::EtfServe { callback, body } => {
+        ExprKind::EtfServe {
+            callback,
+            body,
+            payload,
+        } => {
             rust.push_str("{ let _etf_callback = ");
             expression(callback, indices, rust, line, mappings, representation);
-            let integer = type_name(Type::Integer, representation);
-            write!(rust, "; etf_runtime::serve_int64(std::io::stdin().lock(), std::io::BufWriter::new(std::io::stdout().lock()), |_etf_input| -> Result<i64, RuntimeError> {{ let _etf_output: {integer} = ").unwrap();
+            let result = type_name(payload.ty(), representation);
+            let (serve, handler) = match payload {
+                EtfPayload::Int64 => ("serve_int64", "|_etf_input| -> Result<i64, RuntimeError>"),
+                EtfPayload::Binary => (
+                    "serve_binary",
+                    "|_etf_input, _etf_reply| -> Result<(), RuntimeError>",
+                ),
+            };
+            write!(rust, "; etf_runtime::{serve}(std::io::stdin().lock(), std::io::BufWriter::new(std::io::stdout().lock()), {handler} {{ let _etf_output: {result} = ").unwrap();
             expression(body, indices, rust, line, mappings, representation);
-            if representation.bigint {
-                rust.push_str("; match _etf_output { Integer::Small(value) => Ok(value), Integer::Big(value) => i64::try_from(value.as_ref()).map_err(|_| std::io::Error::other(\"ETF: result outside i64\").into()), } ");
-            } else {
-                rust.push_str("; Ok(_etf_output) ");
+            match payload {
+                EtfPayload::Int64 if representation.bigint => {
+                    rust.push_str("; match _etf_output { Integer::Small(value) => Ok(value), Integer::Big(value) => i64::try_from(value.as_ref()).map_err(|_| std::io::Error::other(\"ETF: result outside i64\").into()), } ");
+                }
+                EtfPayload::Int64 => rust.push_str("; Ok(_etf_output) "),
+                EtfPayload::Binary => rust.push_str(
+                    "; etf_runtime::append_binary(_etf_reply, _etf_output.as_bytes())?; Ok(()) ",
+                ),
             }
             rust.push_str("})?; \"ok\" }");
         }

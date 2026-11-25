@@ -44,3 +44,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [BEAM interoperability] Round-trip BEAM PIDs and closures as opaque ETF values alongside transformed native data, including nested fields and verification on the originating BEAM.
 - [x] [M9] Implement local references, PID liveness, process registration, and registered sends with differential and concurrent-claim tests.
 - [x] [M9] Implement actor links, monitors, typed exit signals, and trapped exits.
+- [x] [BEAM interoperability] Exchange typed binary payloads over ETF while preserving opaque BEAM values.

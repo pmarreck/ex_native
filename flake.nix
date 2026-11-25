@@ -560,10 +560,11 @@
         touch "$out"
       '';
       etfWorker = applicationFor ./examples "etf-worker" "ExNativeEtfWorker.main/0" bigintVendor;
+      etfBinaryWorker = applicationFor ./examples "etf-binary-worker" "ExNativeEtfBinaryWorker.main/0" null;
       etf = pkgs.runCommand "exnative-etf-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
       } ''
-        python3 -B ${./tests/etf/check.py} ${etfWorker} ${etfWorker.evidence} ${./tests/etf/peer.exs}
+        python3 -B ${./tests/etf/check.py} ${etfWorker} ${etfWorker.evidence} ${etfBinaryWorker} ${etfBinaryWorker.evidence} ${./tests/etf/peer.exs}
         touch "$out"
       '';
       snippetFixtures = ./tests/snippets;

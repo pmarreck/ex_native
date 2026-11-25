@@ -86,8 +86,23 @@ pub enum ActorSpawnMode {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum EtfPayload {
+    Int64,
+    Binary,
+}
+
+impl EtfPayload {
+    pub fn ty(self) -> Type {
+        match self {
+            Self::Int64 => Type::Integer,
+            Self::Binary => Type::Binary,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Adapter {
-    EtfServeInt64,
+    EtfServe(EtfPayload),
     ActorSelf,
     ActorMakeRef,
     ActorAlive,
@@ -232,7 +247,8 @@ impl FloatOp {
 impl Adapter {
     fn from_call(id: &FunctionId) -> Option<Self> {
         match (id.module.as_str(), id.name.as_str(), id.arity) {
-            ("ExNative.ETF", "serve_int64", 1) => Some(Self::EtfServeInt64),
+            ("ExNative.ETF", "serve_int64", 1) => Some(Self::EtfServe(EtfPayload::Int64)),
+            ("ExNative.ETF", "serve_binary", 1) => Some(Self::EtfServe(EtfPayload::Binary)),
             ("IO", "puts", 1) => Some(Self::Puts),
             ("Kernel", "inspect", 1) => Some(Self::InspectBinary),
             ("System", "argv", 0) => Some(Self::Argv),
@@ -479,7 +495,8 @@ impl Adapter {
             Self::Transfer(TransferKind::Throw) => "Kernel.throw/1",
             Self::Transfer(TransferKind::Exit) => "Kernel.exit/1",
             Self::Argv => "System.argv/0",
-            Self::EtfServeInt64 => "ExNative.ETF.serve_int64/1",
+            Self::EtfServe(EtfPayload::Int64) => "ExNative.ETF.serve_int64/1",
+            Self::EtfServe(EtfPayload::Binary) => "ExNative.ETF.serve_binary/1",
             Self::ActorSelf => "erlang.self/0",
             Self::ActorMakeRef => "erlang.make_ref/0",
             Self::ActorAlive => "Process.alive?/1",
@@ -597,7 +614,7 @@ impl Adapter {
             Self::ListAccess(_) => "list-access",
             Self::BinaryContains => "binary-search",
             Self::Argv => "argv",
-            Self::EtfServeInt64 => "etf-worker",
+            Self::EtfServe(_) => "etf-worker",
             Self::ActorSelf
             | Self::ActorSpawn { .. }
             | Self::ActorLink { .. }
@@ -1039,6 +1056,7 @@ impl TypedExpr {
             | ExprKind::EtfServe {
                 callback: left,
                 body: right,
+                ..
             }
             | ExprKind::ActorSend {
                 pid: left,
@@ -1309,6 +1327,7 @@ pub enum ExprKind {
     EtfServe {
         callback: Box<TypedExpr>,
         body: Box<TypedExpr>,
+        payload: EtfPayload,
     },
     ActorSelf,
     ActorMakeRef,
@@ -3876,7 +3895,7 @@ impl Analyzer<'_> {
                 (Type::Atom, ExprKind::Transfer(kind, Box::new(value)))
             }
             Adapter::Argv => (Type::BinaryList, ExprKind::Argv),
-            Adapter::EtfServeInt64 => {
+            Adapter::EtfServe(payload) => {
                 let callback = args.next().expect("resolved ETF worker arity");
                 let captured = TypedExpr {
                     id: format!("{}.worker", callback.id),
@@ -3884,23 +3903,27 @@ impl Analyzer<'_> {
                     ty: callback.ty,
                     kind: ExprKind::EtfCallback,
                 };
-                let integer = TypedExpr {
+                let input = TypedExpr {
                     id: format!("{}.input", callback.id),
                     span: span.clone(),
-                    ty: Type::Integer,
+                    ty: payload.ty(),
                     kind: ExprKind::EtfInput,
                 };
-                let (ty, kind) = self.invoke_values(&callback.id, span, captured, vec![integer])?;
+                let (ty, kind) = self.invoke_values(&callback.id, span, captured, vec![input])?;
                 let body = TypedExpr {
                     id: format!("{}.reply", callback.id),
                     span: span.clone(),
                     ty,
                     kind,
                 };
-                if ty != Type::Integer && !body.diverges() {
+                if ty != payload.ty() && !body.diverges() {
+                    let requirement = match payload {
+                        EtfPayload::Int64 => "an integer",
+                        EtfPayload::Binary => "a binary",
+                    };
                     return Err(self.reject(
                         "EXN-ETF",
-                        "the ETF worker handler must return an integer",
+                        format!("the ETF worker handler must return {requirement}"),
                         &callback.span,
                     ));
                 }
@@ -3909,6 +3932,7 @@ impl Analyzer<'_> {
                     ExprKind::EtfServe {
                         callback: Box::new(callback),
                         body: Box::new(body),
+                        payload,
                     },
                 )
             }

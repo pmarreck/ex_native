@@ -77,6 +77,28 @@ defmodule EtfOracle do
     IO.puts("Framed ETF worker, supervisor restart, and opaque fields passed")
   end
 
+  def run_binary(executable) do
+    {:ok, worker} = Worker.start_link(executable)
+    owner = self()
+    opaque = {owner, fn message -> send(owner, message) end}
+
+    for value <- [<<>>, <<0, 255, 1>>, :binary.list_to_bin(Enum.to_list(0..255))] do
+      {:reply, output, returned} = GenServer.call(worker, {:exchange, value, opaque})
+      true = output == value <> <<0, 255>>
+      true = returned === opaque
+      {^owner, callback} = returned
+      callback.({:opaque, value})
+      receive do
+        {:opaque, ^value} -> :ok
+      after
+        1_000 -> raise "returned closure did not work"
+      end
+    end
+
+    :ok = GenServer.stop(worker)
+    IO.puts("Framed ETF binary payloads and opaque fields passed")
+  end
+
   defp exchange(worker, value, opaque) do
     {:reply, advanced, returned} = GenServer.call(worker, {:exchange, value, opaque})
     true = advanced == value + 1
@@ -103,4 +125,9 @@ defmodule EtfOracle do
   end
 end
 
-EtfOracle.run(hd(System.argv()))
+[integer | binary] = System.argv()
+EtfOracle.run(integer)
+case binary do
+  [] -> :ok
+  [executable] -> EtfOracle.run_binary(executable)
+end

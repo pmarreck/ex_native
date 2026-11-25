@@ -4,9 +4,42 @@ const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 const VERSION: u8 = 131;
 
 pub fn serve_int64<E: From<io::Error>>(
+    input: impl Read,
+    output: impl Write,
+    mut handle: impl FnMut(i64) -> Result<i64, E>,
+) -> Result<(), E> {
+    serve(
+        input,
+        output,
+        "integer",
+        |request| request.integer(),
+        |value, reply| {
+            append_integer(reply, handle(value)?);
+            Ok(())
+        },
+    )
+}
+
+pub fn serve_binary<E: From<io::Error>>(
+    input: impl Read,
+    output: impl Write,
+    handle: impl FnMut(Vec<u8>, &mut Vec<u8>) -> Result<(), E>,
+) -> Result<(), E> {
+    serve(
+        input,
+        output,
+        "binary",
+        |request| Ok(request.binary()?.to_vec()),
+        handle,
+    )
+}
+
+fn serve<T, E: From<io::Error>>(
     mut input: impl Read,
     mut output: impl Write,
-    mut handle: impl FnMut(i64) -> Result<i64, E>,
+    payload_type: &str,
+    mut decode: impl FnMut(&mut Cursor<'_>) -> io::Result<T>,
+    mut encode: impl FnMut(T, &mut Vec<u8>) -> Result<(), E>,
 ) -> Result<(), E> {
     let mut frame = Vec::new();
     let mut reply = Vec::new();
@@ -30,19 +63,18 @@ pub fn serve_int64<E: From<io::Error>>(
             || request.tuple_arity()? != 3
             || request.atom()? != b"request"
         {
-            return Err(invalid("expected {:request, integer, opaque}").into());
+            return Err(invalid(&format!("expected {{:request, {payload_type}, opaque}}")).into());
         }
-        let value = request.integer()?;
+        let value = decode(&mut request)?;
         let opaque = request.0;
         request.skip_term()?;
         if !request.0.is_empty() {
             return Err(invalid("trailing bytes").into());
         }
-        let result = handle(value)?;
         reply.clear();
         reply.extend_from_slice(&[VERSION, 104, 3, 119, 5]);
         reply.extend_from_slice(b"reply");
-        append_integer(&mut reply, result);
+        encode(value, &mut reply)?;
         let reply_len = reply.len() + opaque.len();
         if reply_len > MAX_FRAME_BYTES {
             return Err(invalid("reply exceeds the frame limit").into());
@@ -144,6 +176,23 @@ impl<'a> Cursor<'a> {
         }
     }
 
+    fn binary(&mut self) -> io::Result<&'a [u8]> {
+        match self.byte()? {
+            109 => {
+                let len = self.u32()?;
+                self.take(len)
+            }
+            77 => {
+                let len = self.u32()?;
+                if len == 0 || self.byte()? != 8 {
+                    return Err(invalid("expected byte-aligned binary"));
+                }
+                self.take(len)
+            }
+            _ => Err(invalid("expected binary")),
+        }
+    }
+
     fn skip_term(&mut self) -> io::Result<()> {
         let mut pending = 1;
         while pending != 0 {
@@ -224,6 +273,16 @@ impl<'a> Cursor<'a> {
         self.take(width)?;
         Ok(0)
     }
+}
+
+pub fn append_binary(output: &mut Vec<u8>, bytes: &[u8]) -> io::Result<()> {
+    if bytes.len() > MAX_FRAME_BYTES {
+        return Err(invalid("reply exceeds the frame limit"));
+    }
+    output.push(109);
+    output.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+    output.extend_from_slice(bytes);
+    Ok(())
 }
 
 fn append_integer(output: &mut Vec<u8>, value: i64) {

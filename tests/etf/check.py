@@ -14,15 +14,19 @@ def run(command, work, env, data=None):
     return subprocess.run(command, cwd=work, env=env, input=data, capture_output=True, timeout=30)
 
 
-def check(executable, evidence, peer, work):
+def check(executable, evidence, binary_worker, binary_evidence, peer, work):
     env = {
         "PATH": os.environ["PATH"], "HOME": work, "LANG": "C.UTF-8", "ERL_FLAGS": "+S 2:2",
     }
-    result = run(["elixir", peer, executable], work, env)
+    result = run(["elixir", peer, executable, binary_worker], work, env)
     assert result.returncode == 0, result.stderr
     assert b"Framed ETF worker, supervisor restart, and opaque fields passed" in result.stdout.splitlines(), result.stdout
+    assert b"Framed ETF binary payloads and opaque fields passed" in result.stdout.splitlines(), result.stdout
     graph = json.loads((evidence / "reachability.json").read_text())
     assert "etf-worker" in graph["capabilities"] and "tokio" not in graph["dependencies"], graph
+    binary_graph = json.loads((binary_evidence / "reachability.json").read_text())
+    assert "ExNative.ETF.serve_binary/1" in binary_graph["adapters"], binary_graph
+    assert "etf-worker" in binary_graph["capabilities"] and "tokio" not in binary_graph["dependencies"], binary_graph
 
     request = b"\x83\x68\x03\x77\x07request"
     reply = b"\x83\x68\x03\x77\x05reply"
@@ -31,6 +35,23 @@ def check(executable, evidence, peer, work):
     result = run([executable], work, env, frame(request + b"\x61\x00" + opaque) * 2)
     assert result.returncode == 0, result.stderr
     assert result.stdout == frame(reply + b"\x61\x01" + opaque) * 2, result.stdout
+
+    empty = b"\x6d\x00\x00\x00\x00"
+    byte_aligned_bits = b"\x4d\x00\x00\x00\x03\x08\x00\xffA"
+    input_frames = frame(request + empty + opaque) + frame(request + byte_aligned_bits + opaque)
+    output_frames = (
+        frame(reply + b"\x6d\x00\x00\x00\x02\x00\xff" + opaque)
+        + frame(reply + b"\x6d\x00\x00\x00\x05\x00\xffA\x00\xff" + opaque)
+    )
+    result = run([binary_worker], work, env, input_frames)
+    assert result.returncode == 0 and result.stdout == output_frames, result
+    for payload, error in [
+        (b"\x61\x00\x6a", b"expected binary"),
+        (b"\x4d\x00\x00\x00\x01\x03\xe0\x6a", b"expected byte-aligned binary"),
+        (b"\x6d\x00\x00\x00\x05\x20\x6a", b"truncated term"),
+    ]:
+        result = run([binary_worker], work, env, frame(request + payload))
+        assert result.returncode == 1 and result.stdout == b"" and error in result.stderr, result
 
     for data, expected in [
         (b"\x00\x00\x00\x00", b"frame length is outside"),
@@ -66,7 +87,9 @@ def check(executable, evidence, peer, work):
 
 
 if __name__ == "__main__":
-    executable, evidence, peer = (Path(value).resolve() for value in sys.argv[1:])
+    executable, evidence, binary_worker, binary_evidence, peer = (
+        Path(value).resolve() for value in sys.argv[1:]
+    )
     with tempfile.TemporaryDirectory(prefix="exnative-etf-") as work:
-        check(executable, evidence, peer, work)
-    print("Framed ETF requests, exact opaque bytes, and BEAM supervision passed")
+        check(executable, evidence, binary_worker, binary_evidence, peer, work)
+    print("Framed ETF integer and binary requests, exact opaque bytes, and BEAM supervision passed")
