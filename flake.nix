@@ -617,6 +617,14 @@
           }} "$argument" > inspect-native.out
           diff -u inspect-beam.out inspect-native.out
         done
+        elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeStructInspect.main()" > struct-beam.out
+        ${applicationFor ./tests/upstream "inspect-scalars" "NativeStructInspect.main/0" null} > struct-native.out
+        diff -u struct-beam.out struct-native.out
+        if exn check ${./tests/upstream/inspect-scalars.ex} --native --entry NativeStructInspect.custom/0 > custom-inspect.out 2> custom-inspect.err; then
+          echo "custom inspection unexpectedly used the default struct presentation" >&2
+          exit 1
+        fi
+        grep -F 'Kernel.inspect/1 requires a supported value layout' custom-inspect.err
         for size in 0 1 198 199 200 201 4096 4097 5000; do
           elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeStructuredInspect.main()" -- "$size" > collection-beam.out
           ${applicationWith ./tests/upstream "inspect-scalars" "NativeStructuredInspect.main/0" {

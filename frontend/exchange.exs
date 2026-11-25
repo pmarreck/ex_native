@@ -398,9 +398,15 @@ defmodule ExNative.Frontend.Exchange do
             []
           end
         end)
-        |> Enum.map(&Atom.to_string/1)
 
-      %{kind: "struct", module: Atom.to_string(module), fields: entries, declared: declared}
+      node = %{kind: "struct", module: Atom.to_string(module), fields: entries, declared: Enum.map(declared, &Atom.to_string/1)}
+
+      if Inspect.impl_for(%{__struct__: module}) == Inspect.Any do
+        labels = Map.new(declared, &{Atom.to_string(&1), Macro.inspect_atom(:key, &1)})
+        Map.put(node, :inspection, %{name: Macro.inspect_atom(:literal, module), labels: labels})
+      else
+        node
+      end
     else
       unsupported("struct update")
     end

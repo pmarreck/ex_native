@@ -1,5 +1,6 @@
 use crate::diagnostic::{Diagnostic, Span};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::io::{self, Read};
 
 const VERSION: u16 = 1;
@@ -38,6 +39,13 @@ pub struct Function {
     #[serde(default)]
     pub specs: Vec<Spec>,
     pub implementation: Option<Implementation>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StructInspection {
+    pub name: String,
+    pub labels: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -243,6 +251,8 @@ pub enum Node {
         module: String,
         fields: Vec<(String, Expr)>,
         declared: Vec<String>,
+        #[serde(default)]
+        inspection: Option<StructInspection>,
     },
     Field {
         receiver: Box<Expr>,

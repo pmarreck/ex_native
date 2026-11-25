@@ -1,4 +1,5 @@
 use crate::analysis::{FunctionId, Type};
+use crate::wire::StructInspection;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -71,6 +72,7 @@ impl ListFacts {
 pub struct Shapes {
     shapes: Vec<Shape>,
     ids: BTreeMap<Shape, usize>,
+    struct_inspections: BTreeMap<String, StructInspection>,
 }
 
 impl Shapes {
@@ -155,6 +157,16 @@ impl Shapes {
             .all(|ty| ty.comparison_rank().is_some())
     }
 
+    pub fn register_struct_inspection(&mut self, module: &str, inspection: StructInspection) {
+        self.struct_inspections
+            .entry(module.to_owned())
+            .or_insert(inspection);
+    }
+
+    pub fn struct_inspection(&self, module: &str) -> Option<&StructInspection> {
+        self.struct_inspections.get(module)
+    }
+
     pub fn inspect_layouts(&self, ty: Type, layouts: &mut BTreeSet<Type>) -> bool {
         if !layouts.insert(ty) {
             return true;
@@ -174,6 +186,16 @@ impl Shapes {
                     .into_iter()
                     .chain([tail])
                     .all(|field| self.inspect_layouts(field, layouts))
+            }
+            Some(Shape::Struct { module, fields, .. })
+                if let Some(inspection) = self.struct_inspection(module) =>
+            {
+                fields
+                    .iter()
+                    .filter(|(field, _)| field != "__exception__")
+                    .all(|(field, ty)| {
+                        inspection.labels.contains_key(field) && self.inspect_layouts(*ty, layouts)
+                    })
             }
             Some(Shape::List(None)) => true,
             None if ty == Type::BinaryList => self.inspect_layouts(Type::Binary, layouts),

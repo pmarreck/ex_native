@@ -49,6 +49,23 @@ fn render(ty: Type, representation: Representation<'_>) -> String {
         Type::BinaryList => list(Type::Binary, representation),
         Type::Shape(id) => match representation.shapes.get(ty).expect("initialized shape") {
             Shape::Tuple(fields) => tuple(fields),
+            Shape::Struct { module, fields, declaration_order } => {
+                let inspection = representation.shapes.struct_inspection(module).expect("analyzed default inspection");
+                let open = format!("%{}{{", inspection.name);
+                let mut arms = String::new();
+                let mut field_count = 0;
+                for &index in declaration_order {
+                    let (field, ty) = &fields[index];
+                    if field == "__exception__" {
+                        continue;
+                    }
+                    let label = format!("{} ", inspection.labels[field]);
+                    let nested = function(*ty);
+                    write!(arms, "{field_count} => {{ out.text.push_str({label:?}); {nested}(out, &value.{index}); }}, ").unwrap();
+                    field_count += 1;
+                }
+                format!(r#"out.sequence({open:?}, "}}", 0..{field_count}, |out, index| match index {{ {arms} _ => unreachable!("struct field index"), }});"#)
+            }
             Shape::Union(members) => {
                 let mut body = String::from("match value { ");
                 for (index, member) in members.iter().enumerate() {

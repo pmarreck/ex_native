@@ -50,3 +50,32 @@ defmodule NativeStructuredInspect do
   defp nest(0), do: [:last]
   defp nest(size) when size > 0, do: [0, nest(size - 1)]
 end
+
+defmodule NativeInspectRecord do
+  defstruct [:second, :first, :"::"]
+end
+
+defmodule NativeInspectCustom do
+  defstruct [:value]
+end
+
+defimpl Inspect, for: NativeInspectCustom do
+  def inspect(%NativeInspectCustom{value: value}, _options), do: value
+end
+
+defmodule NativeStructInspect do
+  def main do
+    record = %NativeInspectRecord{second: "second", first: [1, 2], "::": :ready}
+    IO.puts(inspect({record, [record]}))
+
+    try do
+      raise "inspection example"
+    rescue
+      error in RuntimeError -> IO.puts(inspect(error))
+    end
+  end
+
+  def custom do
+    IO.puts(inspect(%NativeInspectCustom{value: "chosen by implementation"}))
+  end
+end

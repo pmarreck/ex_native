@@ -13,7 +13,9 @@ use crate::int_checked::{BinaryOp, Unary};
 use crate::numeric;
 use crate::shapes::{Shape, Shapes};
 use crate::type_predicate::TypePredicate;
-use crate::wire::{Clause, Expr, Function, Implementation, Node, RegexOption, RescueClause};
+use crate::wire::{
+    Clause, Expr, Function, Implementation, Node, RegexOption, RescueClause, StructInspection,
+};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -3367,7 +3369,12 @@ impl Analyzer<'_> {
                 module,
                 fields,
                 declared,
+                inspection,
             } => {
+                if let Some(inspection) = inspection {
+                    self.shapes
+                        .register_struct_inspection(module, inspection.clone());
+                }
                 let values = fields
                     .iter()
                     .map(|(field, value)| Ok((field, self.expression(value, caller, params)?)))
@@ -3738,13 +3745,7 @@ impl Analyzer<'_> {
                                     &rescue.body.span,
                                 ));
                             }
-                            let marker = "__exception__".to_owned();
-                            let field = "term".to_owned();
-                            let ty = self.shapes.struct_type(
-                                format!("Elixir.{class}"),
-                                vec![(marker.clone(), Type::Atom), (field.clone(), term)],
-                                &[marker, field],
-                            );
+                            let ty = self.exception_field_shape(class, "term", term);
                             (
                                 ty,
                                 RescueMessage::MatchException(term),
@@ -4231,15 +4232,24 @@ impl Analyzer<'_> {
     }
 
     fn exception_shape(&mut self, class: &str) -> Type {
+        self.exception_field_shape(class, "message", Type::Binary)
+    }
+
+    fn exception_field_shape(&mut self, class: &str, field: &str, ty: Type) -> Type {
+        let module = format!("Elixir.{class}");
         let marker = "__exception__".to_owned();
-        let message = "message".to_owned();
+        self.shapes.register_struct_inspection(
+            &module,
+            StructInspection {
+                name: class.to_owned(),
+                labels: BTreeMap::from([(field.to_owned(), format!("{field}:"))]),
+            },
+        );
+        let field = field.to_owned();
         self.shapes.struct_type(
-            format!("Elixir.{class}"),
-            vec![
-                (marker.clone(), Type::Atom),
-                (message.clone(), Type::Binary),
-            ],
-            &[marker, message],
+            module,
+            vec![(marker.clone(), Type::Atom), (field.clone(), ty)],
+            &[marker, field],
         )
     }
 
