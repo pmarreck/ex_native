@@ -17,6 +17,7 @@ pub enum Shape {
     },
     RegexProgram,
     ActorPid,
+    ActorReference,
     StreamIterate {
         initial: Type,
         next: Type,
@@ -109,7 +110,7 @@ impl Shapes {
                 Shape::RegexProgram | Shape::StreamIterate { .. } | Shape::StreamResource { .. },
             ) => false,
             Some(Shape::Function { .. }) => true,
-            Some(Shape::ActorPid) => false,
+            Some(Shape::ActorPid | Shape::ActorReference) => false,
             None => ty.comparison_rank().is_some() || ty == Type::BinaryList,
         }
     }
@@ -137,7 +138,7 @@ impl Shapes {
             Some(Shape::StreamResource { start, next, after }) => [*start, *next, *after]
                 .into_iter()
                 .all(|ty| self.is_sendable(ty)),
-            Some(Shape::Function { .. } | Shape::ActorPid) | None => true,
+            Some(Shape::Function { .. } | Shape::ActorPid | Shape::ActorReference) | None => true,
         }
     }
 
@@ -217,6 +218,10 @@ impl Shapes {
 
     pub fn actor_pid(&mut self) -> Type {
         self.intern(Shape::ActorPid)
+    }
+
+    pub fn actor_reference(&mut self) -> Type {
+        self.intern(Shape::ActorReference)
     }
 
     pub fn stream_iterate(&mut self, initial: Type, next: Type) -> Type {

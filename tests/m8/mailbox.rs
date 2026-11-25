@@ -63,6 +63,7 @@ mod tests {
         .unwrap();
         assert!(observed.upgrade().is_none());
         run_actors(|root| async move {
+            assert!(!root.is_alive(stale));
             root.post(stale, 5);
             assert_eq!(
                 root.receive(Deadline::Immediate, |value| Some(*value))

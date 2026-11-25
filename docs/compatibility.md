@@ -32,7 +32,7 @@ The matrix tracks full requirements and gates. The [M0 report](m0.md) records th
 | G06 | verified | Native debug and release builds pass ten million transfers per call with a 256 KiB stack and a 32 MiB address-space limit. The emitted Rust uses a loop for self recursion, `become` across a compatible mutual cycle in two source modules, and a typed dispatcher for different argument layouts and runtime closure selection. An independent non-tail executable exhausts the restricted stack and succeeds on a larger stack. Debug and release actor builds pass ten million mailbox round trips with the stack limit and a 64 MiB address-space limit. The requested allocation peak of 14,373 bytes and the 1,608 remaining bytes after shutdown match the zero-transfer runs in both profiles. |
 | G07 | verified | On linux-amd64, hello matches Elixir and runs in an empty filesystem root. An unused module with regex, grapheme, and word-splitting operations and an unused actor and wide-integer call leave generated Rust and executable bytes identical. Cargo builds only the application package with no active features. The stripped executable is 384,736 bytes, 12,448 above the matched Rust baseline and within the 93,072-byte budget. |
 | G08 | verified | Source fixtures match Elixir for message-major selection, clause order, retained messages, guards, pins, timeout exits, and a parent-child handshake. Virtual-time tests cover arrivals during suspension and after a deadline. Root completion and failure cancel suspended children. |
-| G09 | planned | Actor identities, lifecycle, signals, race tests, and panic isolation |
+| G09 | planned | Local references and PID liveness pass source fixtures. Links, monitors, registration, signal races, and panic isolation remain open. |
 | G10 | planned | Supervisor strategies, restart policies, ordering, intensity, and escalation |
 | G11 | planned | Complete verified matrix, platform qualification, licenses, runnable examples, and review |
 
@@ -284,6 +284,8 @@ Selective receive visits messages in arrival order and tests clauses in source o
 Suspending functions propagate through calls, protected regions, resource callbacks, and custom collectors. The timeout fixture verifies ten million self or mutual tail transfers with zero timeouts. The mailbox transfer fixture sends an owned list of binaries between the root and a worker. Both builds check a checksum and an `after` cleanup marker over ten million request and reply cycles with a 256 KiB stack and a 64 MiB address-space limit. A counting allocator observes allocations across Tokio threads. The gate compares peak live bytes and bytes remaining after shutdown against the zero-transfer run in each build profile. [Transfer check](../tests/m8/transfers.py)
 
 Run the actor lifecycle example with `exn run examples/actor-lifecycle.ex --entry ExNativeActorLifecycle.main/0 --actor --release`. The root waits for the worker to become ready, sends a request, prints its reply, and waits for the worker to acknowledge shutdown. [Actor lifecycle example](../examples/actor-lifecycle.ex)
+
+`make_ref/0` allocates a unique local reference. References work in equality checks, message fields, pins, and `is_reference/1`. `Process.alive?/1` looks up the identity in the local process table. The tests cover a live worker and a stale PID from a previous runtime. [Reference fixture](../tests/m9/references.ex)
 
 ## BEAM interoperability
 

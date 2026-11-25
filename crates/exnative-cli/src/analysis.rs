@@ -82,6 +82,8 @@ pub enum Iteration {
 pub enum Adapter {
     EtfServeInt64,
     ActorSelf,
+    ActorMakeRef,
+    ActorAlive,
     ActorSpawn,
     ActorSpawnMfa,
     ActorSend,
@@ -221,6 +223,8 @@ impl Adapter {
             ("Kernel", "inspect", 1) => Some(Self::InspectBinary),
             ("System", "argv", 0) => Some(Self::Argv),
             ("erlang" | "Kernel", "self", 0) => Some(Self::ActorSelf),
+            ("erlang" | "Kernel", "make_ref", 0) => Some(Self::ActorMakeRef),
+            ("erlang", "is_process_alive", 1) | ("Process", "alive?", 1) => Some(Self::ActorAlive),
             ("erlang" | "Kernel", "spawn", 1) => Some(Self::ActorSpawn),
             ("erlang" | "Kernel", "spawn", 3) => Some(Self::ActorSpawnMfa),
             ("erlang" | "Kernel", "send", 2) => Some(Self::ActorSend),
@@ -443,6 +447,8 @@ impl Adapter {
             Self::Argv => "System.argv/0",
             Self::EtfServeInt64 => "ExNative.ETF.serve_int64/1",
             Self::ActorSelf => "erlang.self/0",
+            Self::ActorMakeRef => "erlang.make_ref/0",
+            Self::ActorAlive => "Process.alive?/1",
             Self::ActorSpawn => "erlang.spawn/1",
             Self::ActorSpawnMfa => "erlang.spawn/3",
             Self::ActorSend => "erlang.send/2",
@@ -541,9 +547,12 @@ impl Adapter {
             Self::BinaryContains => "binary-search",
             Self::Argv => "argv",
             Self::EtfServeInt64 => "etf-worker",
-            Self::ActorSelf | Self::ActorSpawn | Self::ActorSpawnMfa | Self::ActorSend => {
-                "actor-context"
-            }
+            Self::ActorSelf
+            | Self::ActorSpawn
+            | Self::ActorSpawnMfa
+            | Self::ActorSend
+            | Self::ActorMakeRef
+            | Self::ActorAlive => "actor-context",
             Self::Join { .. } => "binary-assembly",
             Self::RangeNew => "range-construction",
             Self::IntegerUnary(_) | Self::IntegerBinary(_) => "integer-arithmetic",
@@ -831,6 +840,7 @@ impl TypedExpr {
             } => (items, &[], None),
             ExprKind::List { items, tail } => (items, &[], tail.as_deref()),
             ExprKind::Puts(value)
+            | ExprKind::ActorAlive(value)
             | ExprKind::InspectBinary(value)
             | ExprKind::IntegerUnary(_, value)
             | ExprKind::FloatUnary(_, value)
@@ -1058,6 +1068,7 @@ impl TypedExpr {
             | ExprKind::TryReason
             | ExprKind::CaseValue { .. }
             | ExprKind::ActorSelf
+            | ExprKind::ActorMakeRef
             | ExprKind::ActorCallback
             | ExprKind::ActorMessage
             | ExprKind::EtfCallback
@@ -1216,6 +1227,8 @@ pub enum ExprKind {
         body: Box<TypedExpr>,
     },
     ActorSelf,
+    ActorMakeRef,
+    ActorAlive(Box<TypedExpr>),
     ActorCallback,
     ActorMessage,
     ActorReceive {
@@ -3756,6 +3769,18 @@ impl Analyzer<'_> {
                 )
             }
             Adapter::ActorSelf => (self.shapes.actor_pid(), ExprKind::ActorSelf),
+            Adapter::ActorMakeRef => (self.shapes.actor_reference(), ExprKind::ActorMakeRef),
+            Adapter::ActorAlive => {
+                let pid = args.next().expect("resolved process liveness arity");
+                if !matches!(self.shapes.get(pid.ty), Some(Shape::ActorPid)) {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "Process.alive?/1 requires a local PID",
+                        &pid.span,
+                    ));
+                }
+                (Type::Atom, ExprKind::ActorAlive(Box::new(pid)))
+            }
             Adapter::ActorSpawn => {
                 let callback = args.next().expect("resolved spawn arity");
                 self.spawn_actor_callback(callback, span)?
@@ -4827,7 +4852,13 @@ fn is_actor_operation(id: &FunctionId) -> bool {
     match id.module.as_str() {
         "erlang" | "Kernel" => matches!(
             id.name.as_str(),
-            "spawn" | "spawn_link" | "spawn_monitor" | "send" | "self" | "make_ref"
+            "spawn"
+                | "spawn_link"
+                | "spawn_monitor"
+                | "send"
+                | "self"
+                | "make_ref"
+                | "is_process_alive"
         ),
         "Process" | "Supervisor" => true,
         _ => false,

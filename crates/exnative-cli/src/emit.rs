@@ -922,6 +922,9 @@ fn emit_shapes(rust: &mut String, representation: Representation<'_>) {
             Shape::ActorPid => {
                 writeln!(rust, "type Shape{id} = actor_runtime::ActorId;\n").unwrap()
             }
+            Shape::ActorReference => {
+                writeln!(rust, "type Shape{id} = actor_runtime::ActorReference;\n").unwrap()
+            }
             Shape::StreamIterate { initial, next } => {
                 writeln!(
                     rust,
@@ -1460,6 +1463,12 @@ fn expression<'a>(
             rust.push_str("})?; \"ok\" }");
         }
         ExprKind::ActorSelf => rust.push_str("_actor.pid()"),
+        ExprKind::ActorMakeRef => rust.push_str("_actor.make_ref()?"),
+        ExprKind::ActorAlive(pid) => {
+            rust.push_str("if _actor.is_alive(");
+            expression(pid, indices, rust, line, mappings, representation);
+            rust.push_str(") { \"true\" } else { \"false\" }");
+        }
         ExprKind::ActorMessage => rust.push_str("(*_actor_message).clone()"),
         ExprKind::ActorCallback => {
             rust.push_str("_actor_callback");

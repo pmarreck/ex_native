@@ -21,6 +21,7 @@ where
     let system = Arc::new(ActorSystem {
         identity: fresh_id(&RUNTIMES)?,
         next_process: AtomicU64::new(1),
+        next_reference: AtomicU64::new(1),
         tasks: Mutex::new(ActorTasks {
             closing: false,
             active: BTreeMap::new(),
@@ -62,6 +63,7 @@ fn fresh_id(next: &AtomicU64) -> io::Result<u64> {
 struct ActorSystem<M> {
     identity: u64,
     next_process: AtomicU64,
+    next_reference: AtomicU64,
     tasks: Mutex<ActorTasks<M>>,
     completed: Notify,
 }
@@ -130,6 +132,24 @@ impl<M> Actor<M> {
 
     pub fn pid(&self) -> ActorId {
         self.endpoint.id()
+    }
+
+    pub fn make_ref(&self) -> io::Result<ActorReference> {
+        Ok(ActorReference {
+            runtime: self.system.identity,
+            value: fresh_id(&self.system.next_reference)?,
+        })
+    }
+
+    pub fn is_alive(&self, pid: ActorId) -> bool {
+        self.system.identity == pid.runtime
+            && self
+                .system
+                .tasks
+                .lock()
+                .unwrap()
+                .endpoints
+                .contains_key(&pid.process)
     }
 
     pub fn post(&self, recipient: ActorId, value: M) {
@@ -217,6 +237,12 @@ pub async fn wait(milliseconds: Option<u64>) {
 pub struct ActorId {
     pub runtime: u64,
     pub process: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ActorReference {
+    runtime: u64,
+    value: u64,
 }
 
 pub struct Pid<M> {

@@ -380,7 +380,12 @@ impl Proof<'_> {
             | ExprKind::CollectorValue(_)
             | ExprKind::BitOffset(_)
             | ExprKind::Argv => Ok(None),
+            ExprKind::ActorAlive(pid) => {
+                self.expression(pid, bindings)?;
+                Ok(None)
+            }
             ExprKind::ActorSelf
+            | ExprKind::ActorMakeRef
             | ExprKind::ActorCallback
             | ExprKind::ActorMessage
             | ExprKind::EtfInput

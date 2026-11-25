@@ -525,6 +525,7 @@ fn native_name(ty: Type, shapes: &Shapes) -> &'static str {
             Shape::Closure { .. } => "an anonymous function",
             Shape::RegexProgram => "a compiled regex pattern",
             Shape::ActorPid => "a local actor PID",
+            Shape::ActorReference => "a local actor reference",
             Shape::StreamIterate { .. } | Shape::StreamResource { .. } => "a lazy stream",
             Shape::Union(_) => "a finite union",
         },
