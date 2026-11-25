@@ -2566,12 +2566,30 @@ fn expression<'a>(
             }
         }
         ExprKind::Argv => rust.push_str("system_argv()"),
-        ExprKind::Join { items, separator } => {
-            rust.push_str("{ let _items = ");
+        ExprKind::Join {
+            items,
+            separator,
+            conversion,
+        } => {
+            if conversion.is_some() {
+                rust.push_str("{ let _source = ");
+            } else {
+                rust.push_str("{ let _items = ");
+            }
             expression(items, indices, rust, line, mappings, representation);
             rust.push_str("; let _separator = ");
             expression(separator, indices, rust, line, mappings, representation);
-            write!(rust, "; {} }}", join_list(items.ty, representation.shapes)).unwrap();
+            if let Some((domain, item)) = conversion {
+                rust.push_str(
+                    "; let mut _joined = Vec::new(); let mut _first = true; for _for_item in ",
+                );
+                list_iteration(rust, items.ty, domain, representation.shapes);
+                rust.push_str(" { if !_first { _joined.extend_from_slice(_separator.as_bytes()); } _first = false; let _text = ");
+                expression(item, indices, rust, line, mappings, representation);
+                rust.push_str("; _joined.extend_from_slice(_text.as_bytes()); } Binary::from_buffer(_joined) }");
+            } else {
+                write!(rust, "; {} }}", join_list(items.ty, representation.shapes)).unwrap();
+            }
         }
         ExprKind::RangeNew { first, last } => {
             rust.push_str("{ let _first = ");

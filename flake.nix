@@ -408,6 +408,10 @@
         changing-collector = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.changing_collector/0" null;
         enum-map = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.mapping/0" null;
         enum-map-join = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.joining/0" null;
+        enum-string-join = applicationWith comprehensionFixtures "string-join" "NativeStringJoin.main/0" {
+          cargoVendor = bigintVendor;
+          ryu = floatShort;
+        };
         enum-each = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.each/0" null;
         enum-filter = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.filtering/0" null;
         enum-find-index = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.finding_index/0" null;

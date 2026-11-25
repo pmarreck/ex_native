@@ -169,6 +169,8 @@ Comprehensions and callback-based enumeration can traverse proper lists whose la
 
 When `Enum.join/1` immediately consumes `Enum.map/2` with binary results, the generated traversal appends each mapped value to a byte buffer. This preserves source and callback evaluation order, including empty inputs and mapper errors. Ordinary `Enum.map/2` collects into a temporary vector and materializes a linked list whose tails can share storage.
 
+`Enum.join/1,2` also accepts typed proper lists with `String.Chars` elements. The tests cover binary values, `nil`, atoms, arbitrary-precision integers, floats, Unicode charlists, and a native struct implementation of `String.Chars`. With nonbinary mapper results, the mapping phase finishes before the string conversions run.
+
 `Enum.reduce/3` supports the same sources with a known two-argument callback. The source, seed, and callback expressions run in that order before traversal. Tests exercise a callback that matches partial-byte bitstrings and moves its accumulator among atom, tuple, and bitstring layouts, including empty input and a custom enumerable.
 
 ## Comprehension generators and reductions
@@ -227,7 +229,7 @@ The original printable-binary codec matches Elixir's encoded text and round-trip
 | --- | --- |
 | RLE | Recursive list layout specialization reaches its limit after lowering `Enum.reverse/1` |
 | Halton and streaming Fibonacci | `Stream.resource/3` and `Stream.iterate/2`, respectively, upstream of `Enum.take/2` and `Enum.fetch/2` |
-| Numbers to words with its integer-power dependency | `Enum.join/2` requires a binary list after lowering `ArgumentError.exception/1` |
+| Numbers to words with its integer-power dependency | Recursive nested list results do not settle on a finite layout after lowering mixed-element `Enum.join/2` |
 | Functional FizzBuzz currying | `:erlang.apply/2` after lowering `:erlang.fun_info/2` for `:arity` |
 | Sparkline and RPN text cleanup | `String.split/2` and `Regex.replace/3`, respectively |
 | Regex exercise | An improper list |

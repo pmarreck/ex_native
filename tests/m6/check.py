@@ -308,6 +308,21 @@ def check_enum_map_join(source, paths, root, env):
             assert run(paths["enum-map-join"]["executable"], *args, root=root, env=env) == oracle
 
 
+def check_string_join(source, paths, root, env):
+    for args, expected in [
+        ((), b"\n"),
+        (("one", "two"), b"one|two\n"),
+        (("mixed",), b"ok|2\n"),
+        (("scalar", str(2**100)), f"ok||binary|{2**100}|1.5|café\n".encode()),
+        (("effects",), b"map a\nmap b\nstringify\nstringify\nab\nseparator\n3-ready\n"),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", "NativeStringJoin.main()", "--", *args,
+                     root=root, env=env)
+        assert oracle == expected, (args, oracle)
+        if paths:
+            assert run(paths["enum-string-join"]["executable"], *args, root=root, env=env) == oracle
+
+
 def check_graphs(paths):
     if paths:
         for name, app in paths.items():
@@ -315,7 +330,10 @@ def check_graphs(paths):
             bigint = {
                 "wide-ranges", "reductions", "map-generators", "event-index", "external-width", "list-layouts",
             }
-            assert report["dependencies"] == (["ibig"] if name in bigint else [])
+            expected = ["ibig"] if name in bigint else []
+            if name == "enum-string-join":
+                expected = ["ibig", "otp-ryu"]
+            assert report["dependencies"] == expected, (name, report["dependencies"])
             if name in {"reductions", "reduce-mismatch", "reduce-layouts"}:
                 assert "for-reduce" in report["capabilities"]
                 assert ("for-reduce-layouts" in report["capabilities"]) == (name == "reduce-layouts")
@@ -352,6 +370,9 @@ def check_graphs(paths):
                 assert {"enum-map", "enum-map-join", "binary-assembly"} <= report["capabilities"].keys()
                 rust = (Path(app["evidence"]) / "main.rs").read_text()
                 assert "List::from_values(_collected.into_iter())" not in rust
+            elif name == "enum-string-join":
+                assert "String.Chars.NativeJoinedWord.to_string/1" in report["functions"]
+                assert "enum-map-join" not in report["capabilities"]
             elif name == "enum-reduce":
                 assert {"enum-reduce", "enum-reduce-layouts", "custom-enumerable", "bit-segments"} <= report["capabilities"].keys()
             elif name == "into-bits":
@@ -377,6 +398,7 @@ if __name__ == "__main__":
         check_event_index(event_index, paths, root, env)
         check_enum_map(fixtures / "collectable.ex", paths, root, env)
         check_enum_map_join(fixtures / "collectable.ex", paths, root, env)
+        check_string_join(fixtures / "string-join.ex", paths, root, env)
         check_enum_each(fixtures / "collectable.ex", paths, root, env)
         check_enum_filter(fixtures / "collectable.ex", paths, root, env)
         check_find_index(fixtures / "collectable.ex", paths, root, env)

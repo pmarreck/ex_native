@@ -126,7 +126,7 @@ impl Analyzer<'_> {
         args: [TypedExpr; 2],
         operation: Iteration,
         span: &Span,
-        join_span: Option<&Span>,
+        join: bool,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let list_map = operation == Iteration::ListMap;
         let each = operation == Iteration::EnumEach;
@@ -176,15 +176,6 @@ impl Analyzer<'_> {
             let call_id = format!("{}.iteration.call", source.id);
             let (mapped, call) =
                 self.invoke_values(&call_id, span, receiver, vec![item("item", filter)])?;
-            if let Some(join_span) = join_span
-                && mapped != Type::Binary
-            {
-                return Err(self.reject(
-                    "EXN-TYPE",
-                    "Enum.join/1 requires a binary list and a binary separator",
-                    join_span,
-                ));
-            }
             let value = local("value", mapped, call);
             let collected = if filter { element } else { mapped };
             let step = if each {
@@ -228,7 +219,7 @@ impl Analyzer<'_> {
             if each {
                 local("result", Type::Atom, ExprKind::Block(vec![loop_body, ok()]))
             } else {
-                let (ty, collection) = if join_span.is_some() {
+                let (ty, collection) = if join && mapped == Type::Binary {
                     (Type::Binary, ForCollection::Binary)
                 } else {
                     (self.shapes.list(Some(collected)), ForCollection::List)
@@ -249,7 +240,7 @@ impl Analyzer<'_> {
             self.iteration_callback(callee, function, 1)?;
             let result = if each {
                 ok()
-            } else if join_span.is_some() {
+            } else if join {
                 local("empty", Type::Binary, ExprKind::Binary(Vec::new()))
             } else {
                 local(
@@ -1003,7 +994,10 @@ impl Analyzer<'_> {
         Ok(TypedExpr { id, span, ty, kind })
     }
 
-    fn list_domain(&mut self, ty: Type) -> Option<(ListDomain, Option<Type>)> {
+    pub(in crate::analysis) fn list_domain(
+        &mut self,
+        ty: Type,
+    ) -> Option<(ListDomain, Option<Type>)> {
         if let Some(element) = self.shapes.list_element(ty) {
             return Some((ListDomain::Direct, element));
         }

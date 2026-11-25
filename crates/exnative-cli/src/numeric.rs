@@ -255,10 +255,6 @@ impl Proof<'_> {
             }
             ExprKind::Compare(_, left, right)
             | ExprKind::BinaryContains(left, right)
-            | ExprKind::Join {
-                items: left,
-                separator: right,
-            }
             | ExprKind::RangeNew {
                 first: left,
                 last: right,
@@ -268,6 +264,7 @@ impl Proof<'_> {
                 Ok(None)
             }
             ExprKind::Map(_)
+            | ExprKind::Join { .. }
             | ExprKind::Regex { .. }
             | ExprKind::RegexCompile { .. }
             | ExprKind::Cond(_)

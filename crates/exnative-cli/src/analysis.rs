@@ -841,14 +841,19 @@ impl TypedExpr {
                 predicate: right,
                 ..
             }
-            | ExprKind::Join {
-                items: left,
-                separator: right,
-            }
             | ExprKind::RangeNew {
                 first: left,
                 last: right,
             } => (from_ref(left.as_ref()), from_ref(right.as_ref()), None),
+            ExprKind::Join {
+                items,
+                separator,
+                conversion,
+            } => (
+                from_ref(items.as_ref()),
+                from_ref(separator.as_ref()),
+                conversion.as_ref().map(|(_, value)| value.as_ref()),
+            ),
             ExprKind::ForReduce {
                 source,
                 initial,
@@ -1229,6 +1234,7 @@ pub enum ExprKind {
     Join {
         items: Box<TypedExpr>,
         separator: Box<TypedExpr>,
+        conversion: Option<(ListDomain, Box<TypedExpr>)>,
     },
     RangeNew {
         first: Box<TypedExpr>,
@@ -2182,15 +2188,20 @@ impl Analyzer<'_> {
             let source = self.expression(source, caller, params)?;
             let mapper = self.expression(mapper, caller, params)?;
             self.record_adapter(map);
-            let result = self.iterate(
-                [source, mapper],
-                Iteration::EnumMap,
-                map_span,
-                Some(&expr.span),
-            )?;
-            self.record_adapter(join);
-            self.record_capability("enum-map-join", "Enum.map/2 |> Enum.join/1");
-            result
+            let (ty, kind) = self.iterate([source, mapper], Iteration::EnumMap, map_span, true)?;
+            if ty == Type::Binary {
+                self.record_adapter(join);
+                self.record_capability("enum-map-join", "Enum.map/2 |> Enum.join/1");
+                (ty, kind)
+            } else {
+                let items = TypedExpr {
+                    id: args[0].id.clone(),
+                    span: map_span.clone(),
+                    ty,
+                    kind,
+                };
+                self.lower_adapter(join, vec![items], &expr.span)?
+            }
         } else {
             let args = self.collection_items(args, caller, params)?;
             self.lower_call(id, adapter, args, &expr.span)?
@@ -2972,7 +2983,7 @@ impl Analyzer<'_> {
             Adapter::Iterate(operation) => {
                 let first = args.next().expect("resolved iteration arity");
                 let second = args.next().expect("resolved iteration arity");
-                return self.iterate([first, second], operation, span, None);
+                return self.iterate([first, second], operation, span, false);
             }
             Adapter::ListPredicate(operation) => {
                 let source = args.next().expect("resolved list predicate arity");
@@ -3141,27 +3152,49 @@ impl Analyzer<'_> {
                     ty: Type::Binary,
                     kind: ExprKind::Binary(Vec::new()),
                 });
-                let binary_lists = self.shapes.alternatives(&items.ty).iter().all(|ty| {
-                    matches!(
-                        self.shapes.list_element(*ty),
-                        Some(None | Some(Type::Binary))
-                    )
-                });
-                if !binary_lists || separator.ty != Type::Binary {
+                let Some((domain, element)) = self.list_domain(items.ty) else {
                     return Err(self.reject(
                         "EXN-TYPE",
-                        format!(
-                            "{} requires a binary list and a binary separator",
-                            adapter.name()
-                        ),
-                        span,
+                        format!("{} requires a typed proper list", adapter.name()),
+                        &items.span,
+                    ));
+                };
+                if separator.ty != Type::Binary {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        format!("{} requires a binary separator", adapter.name()),
+                        &separator.span,
                     ));
                 }
+                let conversion = if let Some(element) = element.filter(|ty| *ty != Type::Binary) {
+                    let id = format!("{}.join-item", items.id);
+                    let (ty, kind) = self.string_chars(TypedExpr {
+                        id: id.clone(),
+                        span: items.span.clone(),
+                        ty: element,
+                        kind: ExprKind::ForItem {
+                            bit_frame: false,
+                            preserve: false,
+                        },
+                    })?;
+                    Some((
+                        domain,
+                        Box::new(TypedExpr {
+                            id,
+                            span: items.span.clone(),
+                            ty,
+                            kind,
+                        }),
+                    ))
+                } else {
+                    None
+                };
                 (
                     Type::Binary,
                     ExprKind::Join {
                         items: Box::new(items),
                         separator: Box::new(separator),
+                        conversion,
                     },
                 )
             }
@@ -3497,8 +3530,7 @@ impl Analyzer<'_> {
                 if !self.shapes.is_list_domain(list.ty) {
                     return Err(self.reject("EXN-TYPE", "expected a proper list", &list.span));
                 }
-                let mut elements = BTreeSet::new();
-                flattened_elements(&self.shapes, list.ty, &mut elements);
+                let elements = flattened_elements(&self.shapes, list.ty);
                 let element = (!elements.is_empty()).then(|| self.shapes.union(elements));
                 (
                     self.shapes.list(element),
@@ -3907,16 +3939,26 @@ impl Analyzer<'_> {
     }
 }
 
-fn flattened_elements(shapes: &Shapes, ty: Type, elements: &mut BTreeSet<Type>) {
-    for &member in shapes.alternatives(&ty) {
-        match shapes.list_element(member) {
-            Some(Some(item)) => flattened_elements(shapes, item, elements),
-            Some(None) => {}
-            None => {
-                elements.insert(member);
-            }
+fn flattened_elements(shapes: &Shapes, root: Type) -> BTreeSet<Type> {
+    let mut elements = BTreeSet::new();
+    let mut visited = BTreeSet::new();
+    let mut pending = vec![root];
+    while let Some(ty) = pending.pop() {
+        if !visited.insert(ty) {
+            continue;
+        }
+        match shapes.get(ty) {
+            Some(Shape::Union(members)) => pending.extend(members),
+            _ => match shapes.list_element(ty) {
+                Some(Some(item)) => pending.push(item),
+                Some(None) => {}
+                None => {
+                    elements.insert(ty);
+                }
+            },
         }
     }
+    elements
 }
 
 fn is_actor_operation(id: &FunctionId) -> bool {
