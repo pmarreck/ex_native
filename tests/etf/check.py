@@ -14,19 +14,23 @@ def run(command, work, env, data=None):
     return subprocess.run(command, cwd=work, env=env, input=data, capture_output=True, timeout=30)
 
 
-def check(executable, evidence, binary_worker, binary_evidence, peer, work):
+def check(executable, evidence, binary_worker, binary_evidence, integer_worker, integer_evidence, peer, work):
     env = {
         "PATH": os.environ["PATH"], "HOME": work, "LANG": "C.UTF-8", "ERL_FLAGS": "+S 2:2",
     }
-    result = run(["elixir", peer, executable, binary_worker], work, env)
+    result = run(["elixir", peer, executable, binary_worker, integer_worker], work, env)
     assert result.returncode == 0, result.stderr
     assert b"Framed ETF worker, supervisor restart, and opaque fields passed" in result.stdout.splitlines(), result.stdout
     assert b"Framed ETF binary payloads and opaque fields passed" in result.stdout.splitlines(), result.stdout
+    assert b"Framed ETF arbitrary-precision integers and opaque fields passed" in result.stdout.splitlines(), result.stdout
     graph = json.loads((evidence / "reachability.json").read_text())
     assert "etf-worker" in graph["capabilities"] and "tokio" not in graph["dependencies"], graph
     binary_graph = json.loads((binary_evidence / "reachability.json").read_text())
     assert "ExNative.ETF.serve_binary/1" in binary_graph["adapters"], binary_graph
     assert "etf-worker" in binary_graph["capabilities"] and "tokio" not in binary_graph["dependencies"], binary_graph
+    integer_graph = json.loads((integer_evidence / "reachability.json").read_text())
+    assert "ExNative.ETF.serve_integer/1" in integer_graph["adapters"], integer_graph
+    assert integer_graph["dependencies"] == ["ibig"], integer_graph
 
     request = b"\x83\x68\x03\x77\x07request"
     reply = b"\x83\x68\x03\x77\x05reply"
@@ -52,6 +56,20 @@ def check(executable, evidence, binary_worker, binary_evidence, peer, work):
     ]:
         result = run([binary_worker], work, env, frame(request + payload))
         assert result.returncode == 1 and result.stdout == b"" and error in result.stderr, result
+
+    small_big_maximum = b"\x6e\xff\x00" + b"\xff" * 255
+    large_big_minimum = b"\x6f\x00\x00\x01\x00\x00" + b"\x00" * 255 + b"\x01"
+    negative_large = b"\x6f\x00\x00\x01\x00\x01" + b"\x00" * 255 + b"\x01"
+    negative_small = b"\x6e\xff\x01" + b"\xff" * 255
+    result = run(
+        [integer_worker], work, env,
+        frame(request + small_big_maximum + opaque) + frame(request + negative_large + opaque),
+    )
+    assert result.returncode == 0 and result.stdout == (
+        frame(reply + large_big_minimum + opaque) + frame(reply + negative_small + opaque)
+    ), result
+    result = run([integer_worker], work, env, frame(request + b"\x6e\x01\x02\x01\x6a"))
+    assert result.returncode == 1 and result.stdout == b"" and b"invalid bignum sign" in result.stderr, result
 
     for data, expected in [
         (b"\x00\x00\x00\x00", b"frame length is outside"),
@@ -87,9 +105,9 @@ def check(executable, evidence, binary_worker, binary_evidence, peer, work):
 
 
 if __name__ == "__main__":
-    executable, evidence, binary_worker, binary_evidence, peer = (
+    executable, evidence, binary_worker, binary_evidence, integer_worker, integer_evidence, peer = (
         Path(value).resolve() for value in sys.argv[1:]
     )
     with tempfile.TemporaryDirectory(prefix="exnative-etf-") as work:
-        check(executable, evidence, binary_worker, binary_evidence, peer, work)
-    print("Framed ETF integer and binary requests, exact opaque bytes, and BEAM supervision passed")
+        check(executable, evidence, binary_worker, binary_evidence, integer_worker, integer_evidence, peer, work)
+    print("Framed ETF bounded integers, arbitrary-precision integers, binaries, and BEAM supervision passed")

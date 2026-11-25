@@ -330,6 +330,8 @@ Build the example with `exn build examples/etf-worker.ex --entry ExNativeEtfWork
 
 `ExNative.ETF.serve_binary/1` uses the same framing for `{:request, binary, opaque}` and `{:reply, binary, opaque}`. The handler receives arbitrary bytes and returns a binary. The BEAM test exchanges empty binaries and all 256 byte values, then calls an opaque closure returned with the reply. The wire tests check exact preservation of opaque bytes, byte-aligned bit-binary input, and rejection of nonbinary payloads. [Binary worker example](../examples/etf-binary-worker.ex)
 
+`ExNative.ETF.serve_integer/1` passes arbitrary-precision integers to and from the handler within the frame limit. The tests cross both signed 64-bit limits and the 255-byte boundary between ETF's two bignum encodings. They compare exact wire bytes, preserve an opaque PID, reference, and function, and execute the returned function on BEAM. [Integer worker example](../examples/etf-integer-worker.ex)
+
 ## Planned C interoperability
 
 The first public FFI slice will consume C declarations at build time and generate calls to linked C symbols. It will cover scalars, structs, arrays, borrowed buffers, and owned handles with explicit cleanup. The compiler will check target ABI layouts, pass arbitrary bytes as pointer plus length, and include libraries when reachable calls require them. The existing PCRE2 adapter already calls statically linked C code through handwritten bindings. Shared-library loading in a loader-enabled profile and callbacks are follow-up items. [LuaJIT FFI API](https://luajit.org/ext_ffi_api.html) · [Foreign-call policy](ExNative-SPEC.md#88-standard-library-and-foreign-call-policy)

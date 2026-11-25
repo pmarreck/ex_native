@@ -99,6 +99,24 @@ defmodule EtfOracle do
     IO.puts("Framed ETF binary payloads and opaque fields passed")
   end
 
+  def run_integer(executable) do
+    {:ok, worker} = Worker.start_link(executable)
+    owner = self()
+    reference = make_ref()
+    opaque = {owner, reference, &Integer.to_string/1}
+
+    for value <- [0, -(1 <<< 63) - 1, (1 <<< 63) - 1, (1 <<< 2040) - 1, -(1 <<< 2040), 1 <<< 4096] do
+      {:reply, output, returned} = GenServer.call(worker, {:exchange, value, opaque})
+      true = output == value + 1
+      true = returned === opaque
+      {^owner, ^reference, callback} = returned
+      "21" = callback.(21)
+    end
+
+    :ok = GenServer.stop(worker)
+    IO.puts("Framed ETF arbitrary-precision integers and opaque fields passed")
+  end
+
   defp exchange(worker, value, opaque) do
     {:reply, advanced, returned} = GenServer.call(worker, {:exchange, value, opaque})
     true = advanced == value + 1
@@ -130,4 +148,7 @@ EtfOracle.run(integer)
 case binary do
   [] -> :ok
   [executable] -> EtfOracle.run_binary(executable)
+  [executable, arbitrary] ->
+    EtfOracle.run_binary(executable)
+    EtfOracle.run_integer(arbitrary)
 end

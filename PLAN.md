@@ -47,7 +47,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## BEAM interoperability
 
-- [ ] Extend typed ETF payloads to atoms, tuples, lists, maps, and arbitrary-precision integers.
+- [ ] Extend typed ETF payloads to atoms, tuples, lists, and maps.
 
 ## C interoperability
 

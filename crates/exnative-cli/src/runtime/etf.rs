@@ -34,6 +34,26 @@ pub fn serve_binary<E: From<io::Error>>(
     )
 }
 
+pub enum IntegerPayload<'a> {
+    Small(i64),
+    Big { digits: &'a [u8], negative: bool },
+}
+
+pub fn serve_integer<T, E: From<io::Error>>(
+    input: impl Read,
+    output: impl Write,
+    mut from_wire: impl FnMut(IntegerPayload<'_>) -> T,
+    handle: impl FnMut(T, &mut Vec<u8>) -> Result<(), E>,
+) -> Result<(), E> {
+    serve(
+        input,
+        output,
+        "integer",
+        |request| request.integer_payload().map(&mut from_wire),
+        handle,
+    )
+}
+
 fn serve<T, E: From<io::Error>>(
     mut input: impl Read,
     mut output: impl Write,
@@ -141,28 +161,41 @@ impl<'a> Cursor<'a> {
     }
 
     fn integer(&mut self) -> io::Result<i64> {
+        let (digits, negative) = match self.integer_payload()? {
+            IntegerPayload::Small(value) => return Ok(value),
+            IntegerPayload::Big { digits, negative } => (digits, negative),
+        };
+        let mut bytes = [0; 8];
+        let destination = bytes
+            .get_mut(..digits.len())
+            .ok_or_else(|| invalid("integer outside i64"))?;
+        destination.copy_from_slice(digits);
+        let magnitude = u64::from_le_bytes(bytes);
+        if negative && magnitude == 1 << 63 {
+            return Ok(i64::MIN);
+        }
+        let magnitude = i64::try_from(magnitude).map_err(|_| invalid("integer outside i64"))?;
+        Ok(if negative { -magnitude } else { magnitude })
+    }
+
+    fn integer_payload(&mut self) -> io::Result<IntegerPayload<'a>> {
         let tag = self.byte()?;
         match tag {
-            97 => Ok(i64::from(self.byte()?)),
-            98 => Ok(i64::from(i32::from_be_bytes(self.bytes()?))),
+            97 => Ok(IntegerPayload::Small(i64::from(self.byte()?))),
+            98 => Ok(IntegerPayload::Small(i64::from(i32::from_be_bytes(
+                self.bytes()?,
+            )))),
             110 | 111 => {
                 let len = self.big_length(tag)?;
                 let sign = self.byte()?;
                 let digits = self.take(len)?;
-                let mut bytes = [0; 8];
-                let destination = bytes
-                    .get_mut(..len)
-                    .ok_or_else(|| invalid("integer outside i64"))?;
-                destination.copy_from_slice(digits);
-                let magnitude = u64::from_le_bytes(bytes);
-                match sign {
-                    0 => i64::try_from(magnitude).map_err(|_| invalid("integer outside i64")),
-                    1 if magnitude == 1 << 63 => Ok(i64::MIN),
-                    1 => i64::try_from(magnitude)
-                        .map(|value| -value)
-                        .map_err(|_| invalid("integer outside i64")),
-                    _ => Err(invalid("invalid bignum sign")),
+                if sign > 1 {
+                    return Err(invalid("invalid bignum sign"));
                 }
+                Ok(IntegerPayload::Big {
+                    digits,
+                    negative: sign == 1,
+                })
             }
             _ => Err(invalid("expected integer")),
         }
@@ -285,7 +318,7 @@ pub fn append_binary(output: &mut Vec<u8>, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn append_integer(output: &mut Vec<u8>, value: i64) {
+pub fn append_integer(output: &mut Vec<u8>, value: i64) {
     if let Ok(small) = u8::try_from(value) {
         output.extend_from_slice(&[97, small]);
     } else if let Ok(integer) = i32::try_from(value) {
@@ -298,7 +331,25 @@ fn append_integer(output: &mut Vec<u8>, value: i64) {
             .rposition(|byte| *byte != 0)
             .expect("nonzero i64")
             + 1;
-        output.extend_from_slice(&[110, len as u8, u8::from(value.is_negative())]);
-        output.extend_from_slice(&digits[..len]);
+        append_integer_digits(output, &digits[..len], value.is_negative());
     }
+}
+
+pub fn append_big_integer(output: &mut Vec<u8>, digits: &[u8], negative: bool) -> io::Result<()> {
+    if digits.len() > MAX_FRAME_BYTES {
+        return Err(invalid("reply exceeds the frame limit"));
+    }
+    append_integer_digits(output, digits, negative);
+    Ok(())
+}
+
+fn append_integer_digits(output: &mut Vec<u8>, digits: &[u8], negative: bool) {
+    if let Ok(length) = u8::try_from(digits.len()) {
+        output.extend_from_slice(&[110, length]);
+    } else {
+        output.push(111);
+        output.extend_from_slice(&(digits.len() as u32).to_be_bytes());
+    }
+    output.push(u8::from(negative));
+    output.extend_from_slice(digits);
 }

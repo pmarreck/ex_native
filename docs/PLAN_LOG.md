@@ -47,3 +47,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [BEAM interoperability] Exchange typed binary payloads over ETF while preserving opaque BEAM values.
 - [x] [Upstream Elixir tests] Run selected pinned Elixir suites against the supported subset, fix in-scope failures, and retain the upstream cases as regressions.
 - [x] [M3] Lower `:erlang.apply/2` on typed argument lists and qualify functional FizzBuzz currying.
+- [x] [BEAM interoperability] Exchange typed arbitrary-precision integers over ETF while preserving opaque BEAM values.

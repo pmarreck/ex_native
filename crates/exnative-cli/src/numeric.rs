@@ -12,6 +12,18 @@ use std::collections::BTreeMap;
 const MAX_VISITS: usize = 32_768;
 
 pub fn bigint_reason(program: &Program) -> Option<Vec<String>> {
+    if let Some(path) = program
+        .reachability
+        .adapters
+        .get("ExNative.ETF.serve_integer/1")
+    {
+        return Some(
+            path.iter()
+                .cloned()
+                .chain(["ETF input may exceed i64".into(), "bigint".into()])
+                .collect(),
+        );
+    }
     if let Some(path) = program.reachability.capabilities.get("float-round") {
         return Some(
             path.iter()
@@ -429,7 +441,7 @@ impl Proof<'_> {
             | ExprKind::ActorMakeRef
             | ExprKind::ActorCallback
             | ExprKind::ActorMessage
-            | ExprKind::EtfInput
+            | ExprKind::EtfInput(_)
             | ExprKind::EtfCallback => Ok(None),
             ExprKind::CaseValue { .. } => {
                 if wide_bit_field(&expr.kind) {

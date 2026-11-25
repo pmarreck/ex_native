@@ -88,13 +88,14 @@ pub enum ActorSpawnMode {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EtfPayload {
     Int64,
+    Integer,
     Binary,
 }
 
 impl EtfPayload {
     pub fn ty(self) -> Type {
         match self {
-            Self::Int64 => Type::Integer,
+            Self::Int64 | Self::Integer => Type::Integer,
             Self::Binary => Type::Binary,
         }
     }
@@ -249,6 +250,7 @@ impl Adapter {
     fn from_call(id: &FunctionId) -> Option<Self> {
         match (id.module.as_str(), id.name.as_str(), id.arity) {
             ("ExNative.ETF", "serve_int64", 1) => Some(Self::EtfServe(EtfPayload::Int64)),
+            ("ExNative.ETF", "serve_integer", 1) => Some(Self::EtfServe(EtfPayload::Integer)),
             ("ExNative.ETF", "serve_binary", 1) => Some(Self::EtfServe(EtfPayload::Binary)),
             ("IO", "puts", 1) => Some(Self::Puts),
             ("Kernel", "inspect", 1) => Some(Self::InspectBinary),
@@ -500,6 +502,7 @@ impl Adapter {
             Self::Transfer(TransferKind::Exit) => "Kernel.exit/1",
             Self::Argv => "System.argv/0",
             Self::EtfServe(EtfPayload::Int64) => "ExNative.ETF.serve_int64/1",
+            Self::EtfServe(EtfPayload::Integer) => "ExNative.ETF.serve_integer/1",
             Self::EtfServe(EtfPayload::Binary) => "ExNative.ETF.serve_binary/1",
             Self::ActorSelf => "erlang.self/0",
             Self::ActorMakeRef => "erlang.make_ref/0",
@@ -1187,7 +1190,7 @@ impl TypedExpr {
             | ExprKind::ActorCallback
             | ExprKind::ActorMessage
             | ExprKind::EtfCallback
-            | ExprKind::EtfInput
+            | ExprKind::EtfInput(_)
             | ExprKind::Argv
             | ExprKind::ForItem { .. }
             | ExprKind::ForSource { .. }
@@ -1343,7 +1346,7 @@ pub enum SpawnSignal {
 
 pub enum ExprKind {
     EtfCallback,
-    EtfInput,
+    EtfInput(EtfPayload),
     EtfServe {
         callback: Box<TypedExpr>,
         body: Box<TypedExpr>,
@@ -4074,7 +4077,7 @@ impl Analyzer<'_> {
                     id: format!("{}.input", callback.id),
                     span: span.clone(),
                     ty: payload.ty(),
-                    kind: ExprKind::EtfInput,
+                    kind: ExprKind::EtfInput(payload),
                 };
                 let (ty, kind) = self.invoke_values(&callback.id, span, captured, vec![input])?;
                 let body = TypedExpr {
@@ -4085,7 +4088,7 @@ impl Analyzer<'_> {
                 };
                 if ty != payload.ty() && !body.diverges() {
                     let requirement = match payload {
-                        EtfPayload::Int64 => "an integer",
+                        EtfPayload::Int64 | EtfPayload::Integer => "an integer",
                         EtfPayload::Binary => "a binary",
                     };
                     return Err(self.reject(
