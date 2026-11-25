@@ -252,6 +252,8 @@ Custom list and range delegates may assign the delegated result, run effects tha
 
 Different clauses can select different cleanup callbacks. The same delegate can combine plain branches, branches with `try after`, and branches with success-only completion. Each branch retains its source and callback. Tests cover failures during source acquisition and traversal, along with empty sources, `for`, `Enum.map/2`, and `Enum.reduce/3`. [Branch cleanup fixture](../tests/m6/enumerable-branches.ex) · [Mixed completion fixture](../tests/m6/enumerable-mixed-cleanup.ex)
 
+Directly nested `try after` blocks in a reached custom delegate run their cleanup from the innermost scope outward. Pinned comparisons cover `for` and `Enum.map/2` on success, a failing source expression, a failing reducer callback, and two raising cleanup blocks. The outermost cleanup error wins in the tested nested case. [Nested cleanup fixture](../tests/m6/nested-cleanup.ex)
+
 `Enum.map/2` uses the same native traversal for typed proper lists, argv, integer ranges, plain maps, and supported custom enumerables. The source expression runs before the callback expression, and traversal invokes the callback once per item. Tests cover a closure with effects, empty input, a captured function, and the effects of a custom `Enumerable` implementation.
 
 `Enum.each/2` runs the callback once per item, discards its values without constructing a result list, and returns `:ok`. Differential tests cover callback creation on empty input, a descending range, and argument order. `Enum.join/1` joins typed binary lists with the default empty separator, including lists produced by `Enum.map/2`.

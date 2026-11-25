@@ -356,6 +356,14 @@ mixed_cleanup success item $'list input\nitem\nlast\nsuccess completion\n' $'["i
 mixed_cleanup success 'input failure' $'list input\n' $'failed\n' $'failed\n'
 mixed_cleanup success 'callback failure' $'list input\ncallback failure\n' $'failed\n' $'failed\n'
 mixed_cleanup empty item $'empty input\n' $'[]\n' $'0\n'
+nested_cleanup() {
+    local word=$1 output=$2
+    check nested-cleanup nested-cleanup NativeNestedCleanupEntry.main "$output$output" "$word"
+}
+nested_cleanup ok $'source\nfirst\nok\ninner cleanup\nouter cleanup\n["first", "ok"]\n'
+nested_cleanup 'source failure' $'source\ninner cleanup\nouter cleanup\nsource failed\n'
+nested_cleanup 'callback failure' $'source\nfirst\ninner cleanup\nouter cleanup\ncallback failed\n'
+nested_cleanup 'both fail' $'source\nfirst\nboth fail\ninner cleanup\nouter cleanup\nouter failed\n'
 while read -r mode tag initial final; do
     prefix="$mode setup"$'\n'
     printf -v result '1\n2\n3\n{:%s, %s}\n' "$tag" "$final"
@@ -412,6 +420,7 @@ while IFS= read -r name; do
             require_capabilities custom-enumerable enumerable-cleanup enumerable-completion list-or-range-enumerable ;;
         collector-choice) require_capabilities for-into custom-collectable ;;
         mixed-enumerable) require_capabilities custom-enumerable enumerable-cleanup list-or-range-enumerable ;;
+        nested-cleanup) require_capabilities custom-enumerable enumerable-cleanup for-list ;;
         enumerable-cleanup) require_capabilities enumerable-cleanup custom-enumerable custom-collectable ;;
         delegated-enumerable)
             require_capabilities custom-enumerable for-list

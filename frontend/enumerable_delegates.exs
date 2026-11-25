@@ -228,6 +228,8 @@ defmodule ExNative.Frontend.EnumerableDelegates do
          control,
          targets
        ) when is_map(cleanup) do
+    {protected, cleanup} = nested_cleanup(protected, cleanup)
+
     with false <- reads_control?(cleanup, control),
          {source, domain, nil} <- projected_body(protected, control, targets) do
       acquisition = callback(body, "acquire", source)
@@ -291,6 +293,19 @@ defmodule ExNative.Frontend.EnumerableDelegates do
   end
 
   defp projected_body(_body, _control, _targets), do: nil
+
+  # Directly nested try/after blocks enter both scopes before acquiring the
+  # source. Running their cleanups under try/after preserves failure precedence.
+  defp nested_cleanup(
+         %{node: %{kind: "try", body: body, cleanup: inner, success: nil,
+                   rescues: [], catches: [], exits: [], errors: []} = node} = protected,
+         outer
+       ) when is_map(inner) do
+    finish = %{protected | id: protected.id <> ".nested_cleanup", node: %{node | body: inner, cleanup: outer}}
+    nested_cleanup(body, finish)
+  end
+
+  defp nested_cleanup(protected, cleanup), do: {protected, cleanup}
 
   # A delegated result may pass through an assignment and independent effects.
   # Preserve the reduction as the result and run the effects after it succeeds.
