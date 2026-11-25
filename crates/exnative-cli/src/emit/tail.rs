@@ -32,7 +32,7 @@ pub(super) fn dispatchers<'a>(
             ""
         };
         let context = if representation.actor_context {
-            ", _actor: &actor_runtime::Actor<ActorMessage>"
+            ", _actor: &ActorContext"
         } else {
             ""
         };

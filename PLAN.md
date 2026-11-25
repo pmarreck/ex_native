@@ -34,7 +34,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## M9
 
-- [ ] Implement actor links, monitors, exit signals, and trapped exits.
+- [ ] Preserve typed exceptions, uncaught throws, and source frames in actor exit notifications.
 - [ ] Verify actor failure isolation and lifecycle races against Elixir under G09.
 
 ## M10

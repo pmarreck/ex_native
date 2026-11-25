@@ -58,7 +58,7 @@ def check_monitors(source, application, work, env):
     native = run([application["executable"]], (), work, env)
     assert oracle.returncode == 0 and oracle.stderr == b"", oracle
     assert oracle.stdout == (
-        b"normal\nfalse\nnoproc\nfinished\ntrue\nfalse\ntrue\nfalse\n"
+        b"normal\nfalse\nnoproc\nfinished\ntrue\nfalse\ntrue\nnormal\nfalse\n"
         b"retained second tuple\nretained unrelated message\nnormal\nrequested\n"
     ), oracle
     assert native.returncode == oracle.returncode and native.stderr == oracle.stderr, native
@@ -99,6 +99,14 @@ def check_signals(source, application, work, env):
     } <= graph["adapters"].keys(), graph
 
 
+def check_reasons(source, application, work, env):
+    oracle = ["elixir", "-r", source, "-e", "NativeActorReasons.main()"]
+    beam = run(oracle, (), work, env)
+    built = run([application["executable"]], (), work, env)
+    assert beam.returncode == built.returncode == 0 and beam.stderr == built.stderr == b"", (beam, built)
+    assert beam.stdout == built.stdout == b"caught throw\nreason payload\ntrue\n17\nlinked reason\n", (beam, built)
+
+
 if __name__ == "__main__":
     source = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text())
@@ -111,4 +119,5 @@ if __name__ == "__main__":
         check_registry(source / "registry.ex", paths["registry"], work, env)
         check_monitors(source / "monitors.ex", paths["monitors"], work, env)
         check_signals(source / "signals.ex", paths["signals"], work, env)
-    print("Local actor references, name registration, monitors, and exit signals passed")
+        check_reasons(source / "reasons.ex", paths["reasons"], work, env)
+    print("Local actor references, name registration, monitors, and typed exit signals passed")

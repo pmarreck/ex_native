@@ -39,7 +39,8 @@ enum RuntimeError {
     ProcessArgument(&'static str),
     ProcessNoProc,
     InvalidTrapExit,
-    ActorTerminated(&'static str),
+    ActorTerminated(String),
+    ActorPanicked,
     ProcessRegistration(String, &'static str),
     BadBoolean(&'static str, String),
     IntegerInvariant,
@@ -96,6 +97,7 @@ impl RuntimeError {
             | Self::IntegerInvariant
             | Self::Thrown(_)
             | Self::Exited(_)
+            | Self::ActorPanicked
             | Self::ActorTerminated(_) => return None,
         })
     }
@@ -187,7 +189,8 @@ impl std::fmt::Display for RuntimeError {
             Self::ProcessArgument(detail) => write!(formatter, "** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: {detail}\n"),
             Self::ProcessNoProc => formatter.write_str("** (ErlangError) Erlang error: :noproc:\n\n  * 1st argument: the pid does not refer to an existing process\n"),
             Self::InvalidTrapExit => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 2nd argument: invalid value for this process flag\n"),
-            Self::ActorTerminated(reason) => write!(formatter, "** (exit) :{reason}"),
+            Self::ActorTerminated(reason) => write!(formatter, "** (exit) {reason}"),
+            Self::ActorPanicked => formatter.write_str("actor application root panicked"),
             Self::ProcessRegistration(pid, name) => write!(
                 formatter,
                 "** (ArgumentError) could not register {pid} with name {} because it is not alive, the name is already taken, or it has already been given another name",

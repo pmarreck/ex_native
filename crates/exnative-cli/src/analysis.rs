@@ -824,6 +824,7 @@ pub struct Program {
     pub suspending: BTreeSet<FunctionId>,
     pub boxed_futures: BTreeSet<FunctionId>,
     pub actor_message: Option<Type>,
+    pub actor_exit: Type,
     pub transfer_type: Type,
 }
 
@@ -1757,6 +1758,7 @@ pub fn analyze(
         functions: analyzer.lowered,
         reachability: analyzer.reachability,
         actor_message: analyzer.actor_message,
+        actor_exit: analyzer.actor_exit,
         shapes: analyzer.shapes,
         dispatchers: Vec::new(),
         suspending,
@@ -1824,6 +1826,7 @@ fn lower_functions<'a>(
     let mut shapes = Shapes::default();
     let mut return_layouts = ReturnLayouts::new();
     let mut actor_message = None;
+    let mut actor_exit = Type::Atom;
     // Some functions grow a fresh structural layout on every recursive call.
     // Bound refinement before those layouts reach native code generation.
     let mut remaining = 16;
@@ -1840,7 +1843,9 @@ fn lower_functions<'a>(
             shapes,
             return_layouts,
             actor_message,
+            actor_exit,
             observed_messages: BTreeSet::new(),
+            observed_exits: BTreeSet::new(),
             reachability: Reachability {
                 adapter_registry: 1,
                 entry: entry.to_string(),
@@ -1855,13 +1860,13 @@ fn lower_functions<'a>(
         analyzer.retain_reached_functions(entry);
         if target == Target::Actor {
             let mut messages = BTreeSet::new();
+            let mut reasons = BTreeSet::from([Type::Atom]);
             for function in analyzer.lowered.values() {
                 function.body.walk(&mut |expr| match &expr.kind {
                     ExprKind::ActorSend { value, .. } => {
                         messages.insert(value.ty);
                     }
                     ExprKind::ActorMonitor { message, .. }
-                    | ExprKind::ActorExitSignal { message, .. }
                     | ExprKind::ActorLink {
                         message: Some(message),
                         ..
@@ -1872,11 +1877,21 @@ fn lower_functions<'a>(
                     } => {
                         messages.insert(*message);
                     }
+                    ExprKind::ActorExitSignal {
+                        reason, message, ..
+                    } => {
+                        reasons.insert(reason.ty);
+                        messages.insert(*message);
+                    }
+                    ExprKind::Transfer(TransferKind::Exit, reason) => {
+                        reasons.insert(reason.ty);
+                    }
                     _ => {}
                 });
             }
             let refined = (!messages.is_empty()).then(|| analyzer.shapes.union(messages));
-            if refined != actor_message {
+            let refined_exit = analyzer.shapes.union(reasons);
+            if refined != actor_message || refined_exit != actor_exit {
                 remaining -= 1;
                 if remaining == 0 {
                     return Err(Diagnostic::error(
@@ -1887,6 +1902,7 @@ fn lower_functions<'a>(
                 }
                 shapes = analyzer.shapes;
                 actor_message = refined;
+                actor_exit = refined_exit;
                 return_layouts = ReturnLayouts::new();
                 continue;
             }
@@ -1962,7 +1978,9 @@ struct Analyzer<'a> {
     shapes: Shapes,
     return_layouts: ReturnLayouts,
     actor_message: Option<Type>,
+    actor_exit: Type,
     observed_messages: BTreeSet<Type>,
+    observed_exits: BTreeSet<Type>,
 }
 
 impl Analyzer<'_> {
@@ -3851,6 +3869,10 @@ impl Analyzer<'_> {
             }
             Adapter::Transfer(kind) => {
                 let value = args.next().expect("resolved transfer arity");
+                if kind == TransferKind::Exit && self.target == Target::Actor {
+                    self.require_sendable(&value)?;
+                    self.observed_exits.insert(value.ty);
+                }
                 (Type::Atom, ExprKind::Transfer(kind, Box::new(value)))
             }
             Adapter::Argv => (Type::BinaryList, ExprKind::Argv),
@@ -4033,13 +4055,8 @@ impl Analyzer<'_> {
                 let pid = args.next().expect("resolved exit target");
                 let reason = args.next().expect("resolved exit reason");
                 self.require_local_pid(&pid)?;
-                if reason.ty != Type::Atom {
-                    return Err(self.reject(
-                        "EXN-ACTOR-UNSUPPORTED",
-                        "exit signals require an atom reason",
-                        &reason.span,
-                    ));
-                }
+                self.require_sendable(&reason)?;
+                self.observed_exits.insert(reason.ty);
                 let message = self.observe_exit_message(pid.ty);
                 (
                     Type::Atom,
@@ -5078,17 +5095,24 @@ impl Analyzer<'_> {
         }
     }
     fn observe_monitor_message(&mut self, pid: Type, reference: Type) -> Type {
+        let reason = self.provisional_actor_exit();
         let message = self
             .shapes
-            .tuple(vec![Type::Atom, reference, Type::Atom, pid, Type::Atom]);
+            .tuple(vec![Type::Atom, reference, Type::Atom, pid, reason]);
         self.observed_messages.insert(message);
         message
     }
 
     fn observe_exit_message(&mut self, pid: Type) -> Type {
-        let message = self.shapes.tuple(vec![Type::Atom, pid, Type::Atom]);
+        let reason = self.provisional_actor_exit();
+        let message = self.shapes.tuple(vec![Type::Atom, pid, reason]);
         self.observed_messages.insert(message);
         message
+    }
+
+    fn provisional_actor_exit(&mut self) -> Type {
+        self.shapes
+            .union(std::iter::once(self.actor_exit).chain(self.observed_exits.iter().copied()))
     }
 
     fn require_local_pid(&self, value: &TypedExpr) -> Result<(), Diagnostic> {

@@ -1,6 +1,8 @@
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::{Future, poll_fn};
-use std::io;
+use std::io::{self, Write};
+use std::panic::{self, AssertUnwindSafe};
 use std::pin::pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -24,20 +26,38 @@ where
         RootOutcome::Terminated(reason) => {
             Err(io::Error::other(format!("actor root exited: {reason}")))
         }
+        RootOutcome::Panicked => Err(io::Error::other("actor application root panicked")),
     }
 }
 
-pub enum RootOutcome<T> {
+pub enum RootOutcome<T, R> {
     Completed(T),
-    Terminated(&'static str),
+    Terminated(R),
+    Panicked,
 }
 
-pub fn run_actor_application<M, F, T>(
-    entry: impl FnOnce(Actor<M>) -> F,
-) -> io::Result<RootOutcome<T>>
+pub trait ExitReason: Clone + Send + Sync + 'static {
+    fn atom(name: &'static str) -> Self;
+    fn atom_name(&self) -> Option<&'static str>;
+}
+
+impl ExitReason for &'static str {
+    fn atom(name: &'static str) -> Self {
+        name
+    }
+
+    fn atom_name(&self) -> Option<&'static str> {
+        Some(*self)
+    }
+}
+
+pub fn run_actor_application<M, R: ExitReason, F, T>(
+    entry: impl FnOnce(Actor<M, R>) -> F,
+) -> io::Result<RootOutcome<T, R>>
 where
     F: Future<Output = T>,
 {
+    install_actor_panic_hook();
     static RUNTIMES: AtomicU64 = AtomicU64::new(1);
     let system = Arc::new(ActorSystem {
         identity: fresh_id(&RUNTIMES)?,
@@ -64,9 +84,10 @@ where
         .enable_time()
         .build()?;
     let (result, closed) = runtime.block_on(async {
-        let result = process.run(entry(root)).await;
+        let result = process.run(|| entry(root)).await;
         let result = match process.finish() {
             Some(reason) => RootOutcome::Terminated(reason),
+            None if process.panicked => RootOutcome::Panicked,
             None => RootOutcome::Completed(result.expect("root completed without an exit signal")),
         };
         (result, system.shutdown().await)
@@ -81,6 +102,31 @@ where
     Ok(result)
 }
 
+thread_local! {
+    static CAPTURING_ACTOR_PANIC: Cell<bool> = const { Cell::new(false) };
+}
+
+fn install_actor_panic_hook() {
+    static INSTALLED: OnceLock<()> = OnceLock::new();
+    INSTALLED.get_or_init(|| {
+        let previous = panic::take_hook();
+        panic::set_hook(Box::new(move |info| {
+            if !CAPTURING_ACTOR_PANIC.with(Cell::get) {
+                previous(info);
+            }
+        }));
+    });
+}
+
+fn catch_actor_panic<T>(body: impl FnOnce() -> T) -> std::thread::Result<T> {
+    CAPTURING_ACTOR_PANIC.with(|capturing| {
+        let previous = capturing.replace(true);
+        let result = panic::catch_unwind(AssertUnwindSafe(body));
+        capturing.set(previous);
+        result
+    })
+}
+
 fn fresh_id(next: &AtomicU64) -> io::Result<u64> {
     next.try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
         value.checked_add(1)
@@ -88,51 +134,50 @@ fn fresh_id(next: &AtomicU64) -> io::Result<u64> {
     .map_err(|_| io::Error::other("actor identity space exhausted"))
 }
 
-struct ActorSystem<M> {
+struct ActorSystem<M, R: ExitReason> {
     identity: u64,
     next_process: AtomicU64,
     next_reference: AtomicU64,
-    tasks: Mutex<ActorTasks<M>>,
+    tasks: Mutex<ActorTasks<M, R>>,
     completed: Notify,
 }
 
-struct ActorTasks<M> {
+struct ActorTasks<M, R: ExitReason> {
     closing: bool,
     active: BTreeMap<u64, AbortHandle>,
-    endpoints: BTreeMap<u64, ProcessRecord<M>>,
+    endpoints: BTreeMap<u64, ProcessRecord<M, R>>,
     names: BTreeMap<&'static str, ActorId>,
-    monitors: BTreeMap<u64, Monitor<M>>,
+    monitors: BTreeMap<u64, Monitor<M, R>>,
 }
 
-struct ProcessRecord<M> {
+struct ProcessRecord<M, R: ExitReason> {
     endpoint: Pid<M>,
-    signals: Arc<ProcessSignals>,
+    signals: Arc<ProcessSignals<R>>,
     name: Option<&'static str>,
     watching: BTreeSet<u64>,
     watched_by: BTreeSet<u64>,
-    links: BTreeMap<u64, ExitMessage<M>>,
+    links: BTreeMap<u64, ExitMessage<M, R>>,
     trap_exit: bool,
 }
 
-#[derive(Default)]
-struct ProcessSignals {
-    received_exit: OnceLock<&'static str>,
-    source_exit: OnceLock<&'static str>,
+struct ProcessSignals<R> {
+    received_exit: OnceLock<R>,
+    source_exit: OnceLock<R>,
     ready: Notify,
 }
 
-type DownMessage<M> = fn(ActorReference, ActorId, &'static str) -> M;
-type ExitMessage<M> = fn(ActorId, &'static str) -> M;
+type DownMessage<M, R> = fn(ActorReference, ActorId, R) -> M;
+type ExitMessage<M, R> = fn(ActorId, R) -> M;
 
-struct Monitor<M> {
+struct Monitor<M, R> {
     reference: ActorReference,
     observer: ActorId,
     subject: ActorId,
-    message: DownMessage<M>,
+    message: DownMessage<M, R>,
 }
 
-impl<M> ActorTasks<M> {
-    fn add_link(&mut self, first: ActorId, second: ActorId, message: ExitMessage<M>) {
+impl<M, R: ExitReason> ActorTasks<M, R> {
+    fn add_link(&mut self, first: ActorId, second: ActorId, message: ExitMessage<M, R>) {
         for (pid, peer) in [(first, second), (second, first)] {
             self.endpoints
                 .get_mut(&pid.process)
@@ -142,7 +187,7 @@ impl<M> ActorTasks<M> {
         }
     }
 
-    fn add_monitor(&mut self, monitor: Monitor<M>) {
+    fn add_monitor(&mut self, monitor: Monitor<M, R>) {
         let id = monitor.reference.value;
         self.endpoints
             .get_mut(&monitor.subject.process)
@@ -157,7 +202,7 @@ impl<M> ActorTasks<M> {
         self.monitors.insert(id, monitor);
     }
 
-    fn remove_monitor(&mut self, id: u64) -> Option<Monitor<M>> {
+    fn remove_monitor(&mut self, id: u64) -> Option<Monitor<M, R>> {
         let monitor = self.monitors.remove(&id)?;
         if let Some(observer) = self.endpoints.get_mut(&monitor.observer.process) {
             observer.watching.remove(&id);
@@ -169,37 +214,38 @@ impl<M> ActorTasks<M> {
     }
 }
 
-impl<M> ProcessRecord<M> {
+impl<M, R: ExitReason> ProcessRecord<M, R> {
     fn exit_signal(
         &self,
         sender: ActorId,
-        reason: &'static str,
+        reason: R,
         explicit: bool,
         self_exit: bool,
-        message: ExitMessage<M>,
+        message: ExitMessage<M, R>,
     ) -> bool {
         if self.signals.received_exit.get().is_some() {
             return false;
         }
-        let fatal = if explicit && reason == "kill" {
-            Some("killed")
+        let fatal = if explicit && reason.atom_name() == Some("kill") {
+            Some(R::atom("killed"))
         } else if self.trap_exit {
             self.endpoint.post(message(sender, reason));
             None
-        } else if reason != "normal" || self_exit {
+        } else if reason.atom_name() != Some("normal") || self_exit {
             Some(reason)
         } else {
             None
         };
+        let terminating = fatal.is_some();
         if let Some(reason) = fatal {
             let _ = self.signals.received_exit.set(reason);
             self.signals.ready.notify_one();
         }
-        fatal.is_some()
+        terminating
     }
 }
 
-impl<M> ActorSystem<M> {
+impl<M, R: ExitReason> ActorSystem<M, R> {
     async fn shutdown(&self) -> bool {
         {
             let mut tasks = self.tasks.lock().unwrap();
@@ -218,43 +264,61 @@ impl<M> ActorSystem<M> {
     }
 }
 
-struct ProcessCompletion<M> {
-    system: Arc<ActorSystem<M>>,
+struct ProcessCompletion<M, R: ExitReason> {
+    system: Arc<ActorSystem<M, R>>,
     pid: Option<ActorId>,
-    signals: Arc<ProcessSignals>,
+    signals: Arc<ProcessSignals<R>>,
     child: bool,
+    panicked: bool,
 }
 
-impl<M> ProcessCompletion<M> {
-    async fn run<T>(&self, future: impl Future<Output = T>) -> Option<T> {
+impl<M, R: ExitReason> ProcessCompletion<M, R> {
+    async fn run<T, F: Future<Output = T>>(&mut self, start: impl FnOnce() -> F) -> Option<T> {
+        let future = match catch_actor_panic(start) {
+            Ok(future) => future,
+            Err(_) => {
+                self.panicked = true;
+                return None;
+            }
+        };
         let mut signal = pin!(self.signals.ready.notified());
         let mut future = pin!(future);
-        poll_fn(|context| {
+        let result = poll_fn(|context| {
             if signal.as_mut().poll(context).is_ready() {
-                Poll::Ready(None)
+                Poll::Ready(Ok(None))
             } else {
-                future.as_mut().poll(context).map(Some)
+                match catch_actor_panic(|| future.as_mut().poll(context)) {
+                    Ok(poll) => poll.map(|value| Ok(Some(value))),
+                    Err(payload) => Poll::Ready(Err(payload)),
+                }
             }
         })
-        .await
+        .await;
+        match result {
+            Ok(value) => value,
+            Err(_) => {
+                self.panicked = true;
+                None
+            }
+        }
     }
 }
 
-impl<M> Drop for ProcessCompletion<M> {
+impl<M, R: ExitReason> Drop for ProcessCompletion<M, R> {
     fn drop(&mut self) {
         self.finish();
     }
 }
 
-pub struct Actor<M> {
-    system: Arc<ActorSystem<M>>,
+pub struct Actor<M, R: ExitReason = &'static str> {
+    system: Arc<ActorSystem<M, R>>,
     endpoint: Pid<M>,
     inbox: AsyncMutex<Inbox<M>>,
-    signals: Arc<ProcessSignals>,
+    signals: Arc<ProcessSignals<R>>,
 }
 
-impl<M> Actor<M> {
-    fn new(system: Arc<ActorSystem<M>>) -> io::Result<Self> {
+impl<M, R: ExitReason> Actor<M, R> {
+    fn new(system: Arc<ActorSystem<M, R>>) -> io::Result<Self> {
         let id = ActorId {
             runtime: system.identity,
             process: fresh_id(&system.next_process)?,
@@ -264,7 +328,11 @@ impl<M> Actor<M> {
             system,
             endpoint,
             inbox: AsyncMutex::new(inbox),
-            signals: Arc::new(ProcessSignals::default()),
+            signals: Arc::new(ProcessSignals {
+                received_exit: OnceLock::new(),
+                source_exit: OnceLock::new(),
+                ready: Notify::new(),
+            }),
         })
     }
 
@@ -272,7 +340,7 @@ impl<M> Actor<M> {
         self.endpoint.id()
     }
 
-    fn record(&self) -> ProcessRecord<M> {
+    fn record(&self) -> ProcessRecord<M, R> {
         ProcessRecord {
             endpoint: self.endpoint.clone(),
             signals: self.signals.clone(),
@@ -284,12 +352,13 @@ impl<M> Actor<M> {
         }
     }
 
-    fn completion(&self, child: bool) -> ProcessCompletion<M> {
+    fn completion(&self, child: bool) -> ProcessCompletion<M, R> {
         ProcessCompletion {
             system: self.system.clone(),
             pid: Some(self.pid()),
             signals: self.signals.clone(),
             child,
+            panicked: false,
         }
     }
 
@@ -311,11 +380,11 @@ impl<M> Actor<M> {
                 .contains_key(&pid.process)
     }
 
-    pub fn mark_exit(&self, reason: &'static str) {
+    pub fn mark_exit(&self, reason: R) {
         let _ = self.signals.source_exit.set(reason);
     }
 
-    pub fn link(&self, pid: ActorId, message: ExitMessage<M>) -> bool {
+    pub fn link(&self, pid: ActorId, message: ExitMessage<M, R>) -> bool {
         let mut tasks = self.system.tasks.lock().unwrap();
         if pid == self.pid() {
             return true;
@@ -326,7 +395,7 @@ impl<M> Actor<M> {
         }
         let actor = &tasks.endpoints[&self.pid().process];
         if actor.trap_exit {
-            actor.exit_signal(pid, "noproc", false, false, message);
+            actor.exit_signal(pid, R::atom("noproc"), false, false, message);
         }
         actor.trap_exit
     }
@@ -351,7 +420,7 @@ impl<M> Actor<M> {
         std::mem::replace(&mut actor.trap_exit, enabled)
     }
 
-    pub async fn exit_signal(&self, pid: ActorId, reason: &'static str, message: ExitMessage<M>) {
+    pub async fn exit_signal(&self, pid: ActorId, reason: R, message: ExitMessage<M, R>) {
         let self_exit = pid == self.pid();
         let fatal = {
             let tasks = self.system.tasks.lock().unwrap();
@@ -365,7 +434,7 @@ impl<M> Actor<M> {
         }
     }
 
-    pub fn monitor(&self, pid: ActorId, message: DownMessage<M>) -> io::Result<ActorReference> {
+    pub fn monitor(&self, pid: ActorId, message: DownMessage<M, R>) -> io::Result<ActorReference> {
         let reference = self.make_ref()?;
         let mut tasks = self.system.tasks.lock().unwrap();
         if pid.runtime == self.system.identity && tasks.endpoints.contains_key(&pid.process) {
@@ -376,7 +445,8 @@ impl<M> Actor<M> {
                 message,
             });
         } else {
-            self.endpoint.post(message(reference, pid, "noproc"));
+            self.endpoint
+                .post(message(reference, pid, R::atom("noproc")));
         }
         Ok(reference)
     }
@@ -471,8 +541,8 @@ impl<M> Actor<M> {
     }
 }
 
-impl<M> ProcessCompletion<M> {
-    fn finish(&mut self) -> Option<&'static str> {
+impl<M, R: ExitReason> ProcessCompletion<M, R> {
+    fn finish(&mut self) -> Option<R> {
         let pid = self.pid.take()?;
         let mut tasks = self.system.tasks.lock().unwrap();
         let process = tasks
@@ -485,14 +555,17 @@ impl<M> ProcessCompletion<M> {
         for id in process.watching {
             tasks.remove_monitor(id);
         }
-        let received = self.signals.received_exit.get().copied();
+        let received = self.signals.received_exit.get().cloned();
+        let terminal_panic = received.is_none() && self.panicked;
         let reason = received
-            .or_else(|| self.signals.source_exit.get().copied())
-            .unwrap_or(if tasks.closing { "shutdown" } else { "normal" });
+            .clone()
+            .or_else(|| terminal_panic.then(|| R::atom("exnative_panic")))
+            .or_else(|| self.signals.source_exit.get().cloned())
+            .unwrap_or_else(|| R::atom(if tasks.closing { "shutdown" } else { "normal" }));
         for (peer, message) in process.links {
             if let Some(record) = tasks.endpoints.get_mut(&peer) {
                 record.links.remove(&pid.process);
-                record.exit_signal(pid, reason, false, false, message);
+                record.exit_signal(pid, reason.clone(), false, false, message);
             }
         }
         for id in process.watched_by {
@@ -503,21 +576,25 @@ impl<M> ProcessCompletion<M> {
                 // notification that has just been posted.
                 observer
                     .endpoint
-                    .post((monitor.message)(monitor.reference, pid, reason));
+                    .post((monitor.message)(monitor.reference, pid, reason.clone()));
             }
         }
         if self.child {
             tasks.active.remove(&pid.process);
             self.system.completed.notify_one();
         }
+        drop(tasks);
+        if self.child && terminal_panic {
+            let _ = writeln!(io::stderr().lock(), "actor {pid} panicked");
+        }
         received
     }
 }
 
-impl<M: Send + 'static> Actor<M> {
+impl<M: Send + 'static, R: ExitReason> Actor<M, R> {
     pub fn spawn<F, T>(
         &self,
-        entry: impl FnOnce(Actor<M>) -> F + Send + 'static,
+        entry: impl FnOnce(Actor<M, R>) -> F + Send + 'static,
     ) -> io::Result<ActorId>
     where
         F: Future<Output = T> + Send,
@@ -527,8 +604,8 @@ impl<M: Send + 'static> Actor<M> {
 
     pub fn spawn_monitor<F, T>(
         &self,
-        entry: impl FnOnce(Actor<M>) -> F + Send + 'static,
-        message: DownMessage<M>,
+        entry: impl FnOnce(Actor<M, R>) -> F + Send + 'static,
+        message: DownMessage<M, R>,
     ) -> io::Result<(ActorId, ActorReference)>
     where
         F: Future<Output = T> + Send,
@@ -540,8 +617,8 @@ impl<M: Send + 'static> Actor<M> {
 
     pub fn spawn_link<F, T>(
         &self,
-        entry: impl FnOnce(Actor<M>) -> F + Send + 'static,
-        message: ExitMessage<M>,
+        entry: impl FnOnce(Actor<M, R>) -> F + Send + 'static,
+        message: ExitMessage<M, R>,
     ) -> io::Result<ActorId>
     where
         F: Future<Output = T> + Send,
@@ -551,8 +628,8 @@ impl<M: Send + 'static> Actor<M> {
 
     fn spawn_task<F, T>(
         &self,
-        entry: impl FnOnce(Actor<M>) -> F + Send + 'static,
-        mode: SpawnMode<M>,
+        entry: impl FnOnce(Actor<M, R>) -> F + Send + 'static,
+        mode: SpawnMode<M, R>,
     ) -> io::Result<ActorId>
     where
         F: Future<Output = T> + Send,
@@ -564,7 +641,7 @@ impl<M: Send + 'static> Actor<M> {
         if tasks.closing {
             return Err(io::Error::other("actor runtime is shutting down"));
         }
-        let completion = child.completion(true);
+        let mut completion = child.completion(true);
         tasks.endpoints.insert(pid.process, child.record());
         match mode {
             SpawnMode::Unlinked => {}
@@ -578,7 +655,7 @@ impl<M: Send + 'static> Actor<M> {
         }
         let task = tokio::spawn(async move {
             if ready.await.is_ok() {
-                completion.run(entry(child)).await;
+                completion.run(|| entry(child)).await;
             }
         });
         tasks.active.insert(pid.process, task.abort_handle());
@@ -588,10 +665,10 @@ impl<M: Send + 'static> Actor<M> {
     }
 }
 
-enum SpawnMode<M> {
+enum SpawnMode<M, R> {
     Unlinked,
-    Linked(ExitMessage<M>),
-    Monitored(ActorReference, DownMessage<M>),
+    Linked(ExitMessage<M, R>),
+    Monitored(ActorReference, DownMessage<M, R>),
 }
 
 pub async fn wait(milliseconds: Option<u64>) {

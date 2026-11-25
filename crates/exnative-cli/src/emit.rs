@@ -67,6 +67,7 @@ struct Representation<'a> {
     asynchronous_push: bool,
     actor_context: bool,
     actor_message: Option<Type>,
+    actor_exit: Type,
 }
 
 #[derive(Serialize)]
@@ -240,6 +241,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         asynchronous_push: false,
         actor_context,
         actor_message: program.actor_message,
+        actor_exit: program.actor_exit,
     };
     let equality = Equality::collect(program, representation);
     let float_runtime = ["float-arithmetic", "bit-float-construction"]
@@ -655,7 +657,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             .chain(
                 representation
                     .actor_context
-                    .then_some("_actor: &actor_runtime::Actor<ActorMessage>".into()),
+                    .then_some("_actor: &ActorContext".into()),
             )
             .collect::<Vec<_>>()
             .join(", ");
@@ -739,9 +741,10 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                 .actor_message
                 .map_or(Cow::Borrowed("()"), |ty| type_name(ty, representation));
             writeln!(rust, "#[derive(Clone)]\nstruct ActorMessage({layout});").unwrap();
+            emit_actor_exit_reason(&mut rust, representation);
             let reason = actor_exit_reason("error", representation);
             format!(
-                "actor_runtime::run_actor_application(|actor| async move {{ let result = exn_{entry}(&actor){await_result}; if let Err(ref error) = result {{ actor.mark_exit({reason}); }} result }}).map(|outcome| match outcome {{ actor_runtime::RootOutcome::Completed(result) => result.map(|_| ()), actor_runtime::RootOutcome::Terminated(\"normal\") => Ok(()), actor_runtime::RootOutcome::Terminated(reason) => Err(RuntimeError::ActorTerminated(reason)) }})"
+                "actor_runtime::run_actor_application(|actor| async move {{ let result = exn_{entry}(&actor){await_result}; if let Err(ref error) = result {{ actor.mark_exit({reason}); }} result }}).map(|outcome| match outcome {{ actor_runtime::RootOutcome::Completed(result) => result.map(|_| ()), actor_runtime::RootOutcome::Terminated(reason) if actor_runtime::ExitReason::atom_name(&reason) == Some(\"normal\") => Ok(()), actor_runtime::RootOutcome::Terminated(reason) => Err(RuntimeError::ActorTerminated(reason.inspect())), actor_runtime::RootOutcome::Panicked => Err(RuntimeError::ActorPanicked) }})"
             )
         } else {
             format!("actor_runtime::run_root(async {{ exn_{entry}(){await_result} }})")
@@ -1545,9 +1548,15 @@ fn expression<'a>(
             rust.push_str("; let _reason = ");
             expression(reason, indices, rust, line, mappings, representation);
             let signal = exit_message(*message, representation);
+            let reason = coerce(
+                "_reason",
+                reason.ty,
+                representation.actor_exit,
+                representation.shapes,
+            );
             write!(
                 rust,
-                "; _actor.exit_signal(_recipient, _reason, {signal}).await; \"true\" }}"
+                "; _actor.exit_signal(_recipient, ActorExitReason({reason}), {signal}).await; \"true\" }}"
             )
             .unwrap();
         }
@@ -3474,8 +3483,9 @@ fn actor_recipient(value: &str, ty: Type, shapes: &Shapes) -> String {
 }
 
 fn down_message(message: Type, representation: Representation<'_>) -> String {
+    let reason = actor_message_reason(message, representation);
     let mail = coerce(
-        "crate::ExnShared::new((\"DOWN\", reference, \"process\", pid, reason))",
+        &format!("crate::ExnShared::new((\"DOWN\", reference, \"process\", pid, {reason}))"),
         message,
         representation
             .actor_message
@@ -3486,8 +3496,9 @@ fn down_message(message: Type, representation: Representation<'_>) -> String {
 }
 
 fn exit_message(message: Type, representation: Representation<'_>) -> String {
+    let reason = actor_message_reason(message, representation);
     let mail = coerce(
-        "crate::ExnShared::new((\"EXIT\", sender, reason))",
+        &format!("crate::ExnShared::new((\"EXIT\", sender, {reason}))"),
         message,
         representation
             .actor_message
@@ -3497,24 +3508,63 @@ fn exit_message(message: Type, representation: Representation<'_>) -> String {
     format!("|sender, reason| ActorMessage({mail})")
 }
 
-fn actor_exit_reason(error: &str, representation: Representation<'_>) -> String {
-    let ty = representation.transfer_type;
-    let pattern = match ty {
-        Type::Atom => Some("reason".to_owned()),
-        Type::Shape(id) => representation
-            .shapes
-            .alternatives(&ty)
+fn actor_message_reason(message: Type, representation: Representation<'_>) -> String {
+    let Some(Shape::Tuple(fields)) = representation.shapes.get(message) else {
+        unreachable!("actor notifications use tuple layouts");
+    };
+    coerce(
+        "reason.0",
+        representation.actor_exit,
+        *fields.last().expect("actor notification reason"),
+        representation.shapes,
+    )
+}
+
+fn emit_actor_exit_reason(rust: &mut String, representation: Representation<'_>) {
+    let ty = representation.actor_exit;
+    let shapes = representation.shapes;
+    let type_text = type_name(ty, representation);
+    let atom = coerce("name", Type::Atom, ty, shapes);
+    let atom_name = if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, shapes.get(ty)) {
+        let index = members
             .iter()
             .position(|member| *member == Type::Atom)
-            .map(|index| format!("Shape{id}::V{index}(reason)")),
-        _ => None,
+            .expect("actor exit reasons can be atoms");
+        format!("if let Shape{id}::V{index}(name) = &self.0 {{ Some(*name) }} else {{ None }}")
+    } else {
+        "Some(self.0)".to_owned()
     };
-    match pattern {
-        Some(pattern) => format!(
-            "match &({error}) {{ RuntimeError::Exited(TransferReason({pattern})) => *reason, _ => \"error\" }}"
-        ),
-        None => "\"error\"".into(),
-    }
+    let text = case::value_text("&self.0", ty, representation);
+    writeln!(rust, "#[derive(Clone)]\nstruct ActorExitReason({type_text});\nimpl actor_runtime::ExitReason for ActorExitReason {{\n    fn atom(name: &'static str) -> Self {{ Self({atom}) }}\n    fn atom_name(&self) -> Option<&'static str> {{ {atom_name} }}\n}}\nimpl ActorExitReason {{\n    fn inspect(&self) -> String {{ {text} }}\n}}\ntype ActorContext = actor_runtime::Actor<ActorMessage, ActorExitReason>;").unwrap();
+}
+
+fn actor_exit_reason(error: &str, representation: Representation<'_>) -> String {
+    let source = representation.transfer_type;
+    let destination = representation.actor_exit;
+    let shapes = representation.shapes;
+    let fallback = coerce("\"error\"", Type::Atom, destination, shapes);
+    let destination_members = shapes.alternatives(&destination);
+    let value = if let (Type::Shape(id), Some(Shape::Union(members))) = (source, shapes.get(source))
+    {
+        let mut code = String::from("match reason { ");
+        for (index, member) in members.iter().enumerate() {
+            let value = if destination_members.contains(member) {
+                coerce("(*_member).clone()", *member, destination, shapes)
+            } else {
+                fallback.clone()
+            };
+            write!(code, "Shape{id}::V{index}(_member) => {value}, ").unwrap();
+        }
+        code.push('}');
+        code
+    } else if destination_members.contains(&source) {
+        coerce("(*reason).clone()", source, destination, shapes)
+    } else {
+        fallback.clone()
+    };
+    format!(
+        "ActorExitReason(match &({error}) {{ RuntimeError::Exited(TransferReason(reason)) => {value}, _ => {fallback} }})"
+    )
 }
 
 fn monitor_message_matches(value: &str, ty: Type, shapes: &Shapes) -> String {

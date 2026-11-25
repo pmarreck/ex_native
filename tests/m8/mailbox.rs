@@ -260,6 +260,69 @@ mod tests {
     }
 
     #[test]
+    fn worker_panic_notifies_monitor_and_leaves_sibling_running() {
+        const CHILD_MODE: &str = "EXN_TEST_WORKER_PANIC";
+        if std::env::var_os(CHILD_MODE).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "tests::worker_panic_notifies_monitor_and_leaves_sibling_running",
+                    "--nocapture",
+                ])
+                .env(CHILD_MODE, "1")
+                .env("TOKIO_WORKER_THREADS", "2")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed"),);
+            assert_eq!(output.stderr, b"actor #PID<0.3.0> panicked\n");
+            return;
+        }
+
+        run_actors(|root| async move {
+            let parent = root.pid();
+            let sibling = root
+                .spawn(move |child| async move {
+                    child
+                        .receive(Deadline::Infinite, |message| Some(*message))
+                        .await;
+                    child.post(
+                        parent,
+                        down(child.make_ref().unwrap(), child.pid(), "alive"),
+                    );
+                })
+                .unwrap();
+            let (faulted, reference) = root
+                .spawn_monitor(
+                    |_| async {
+                        tokio::task::yield_now().await;
+                        panic!("sensitive Rust panic payload");
+                    },
+                    down,
+                )
+                .unwrap();
+            let deadline = || Deadline::At(Instant::now() + Duration::from_secs(3));
+            assert_eq!(
+                root.receive(deadline(), |message| Some(*message)).await,
+                Some((reference, faulted, "exnative_panic")),
+            );
+            assert!(!root.is_alive(faulted));
+            assert!(root.is_alive(sibling));
+            root.post(sibling, down(reference, parent, "continue"));
+            let (_, pid, status) = root
+                .receive(deadline(), |message| Some(*message))
+                .await
+                .unwrap();
+            assert_eq!((pid, status), (sibling, "alive"));
+        })
+        .unwrap();
+    }
+
+    #[test]
     fn actor_wait_uses_monotonic_time_and_keeps_an_infinite_wait_pending() {
         run(async {
             let mut immediate = pin!(wait(Some(0)));

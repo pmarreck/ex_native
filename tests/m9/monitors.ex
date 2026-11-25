@@ -17,11 +17,19 @@ defmodule NativeActorMonitors do
 
     waiting = spawn(fn -> receive do :go -> send(parent, :worker_finished) end end)
     canceled = Process.monitor(waiting)
+    retained = Process.monitor(waiting)
     IO.puts(Process.demonitor(canceled, [:info]))
     IO.puts(Process.demonitor(canceled, [:info]))
     IO.puts(Process.demonitor(canceled))
     send(waiting, :go)
     receive do :worker_finished -> :ok end
+    IO.puts(down(retained, waiting))
+
+    receive do
+      {:DOWN, ^canceled, _, _, _} -> raise "canceled monitor notified"
+    after
+      0 -> :ok
+    end
 
     flush = make_ref()
     send(parent, {:first, flush, :tag, parent, :value})

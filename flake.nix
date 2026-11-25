@@ -553,6 +553,9 @@
           signals = applicationTargetWith "actor" ./tests/m9 "signals" "NativeActorSignals.main/0" {
             inherit actorVendor;
           };
+          reasons = applicationTargetWith "actor" ./tests/m9 "reasons" "NativeActorReasons.main/0" {
+            inherit actorVendor;
+          };
         }}
         touch "$out"
       '';
