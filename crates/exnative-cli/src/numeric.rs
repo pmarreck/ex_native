@@ -137,6 +137,15 @@ impl Proof<'_> {
                 self.expression(timeout, bindings)?;
                 self.expression(after, bindings)
             }
+            ExprKind::ActorSend { pid, value } => {
+                self.expression(pid, bindings)?;
+                self.expression(value, bindings)
+            }
+            ExprKind::ActorSpawn { callback, body } => {
+                self.expression(callback, bindings)?;
+                self.expression(body, bindings)?;
+                Ok(None)
+            }
             ExprKind::FunctionArity(function, arities) => {
                 self.expression(function, bindings)?;
                 Ok(arities
@@ -355,6 +364,7 @@ impl Proof<'_> {
             | ExprKind::CollectorValue(_)
             | ExprKind::BitOffset(_)
             | ExprKind::Argv => Ok(None),
+            ExprKind::ActorSelf | ExprKind::ActorCallback => Ok(None),
             ExprKind::CaseValue { .. } => {
                 if wide_bit_field(&expr.kind) {
                     return Err(self.reason("bit segment may exceed i64"));

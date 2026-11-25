@@ -1,15 +1,208 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
+use std::io;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
 
-use tokio::sync::Notify;
+use tokio::sync::{Mutex as AsyncMutex, Notify, oneshot};
+use tokio::task::AbortHandle;
 use tokio::time::{Instant, timeout_at};
 
 pub fn run_root<T>(entry: impl Future<Output = T>) -> std::io::Result<T> {
+    run_actors::<(), _, _>(move |_| entry)
+}
+
+pub fn run_actors<M, F, T>(entry: impl FnOnce(Actor<M>) -> F) -> io::Result<T>
+where
+    F: Future<Output = T>,
+{
+    static RUNTIMES: AtomicU64 = AtomicU64::new(1);
+    let system = Arc::new(ActorSystem {
+        identity: fresh_id(&RUNTIMES)?,
+        next_process: AtomicU64::new(1),
+        tasks: Mutex::new(ActorTasks {
+            closing: false,
+            active: BTreeMap::new(),
+            endpoints: BTreeMap::new(),
+        }),
+        completed: Notify::new(),
+    });
+    let root = Actor::new(system.clone())?;
+    system
+        .tasks
+        .lock()
+        .unwrap()
+        .endpoints
+        .insert(root.pid().process, root.endpoint.clone());
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_time()
         .build()?;
-    Ok(runtime.block_on(entry))
+    let (result, closed) = runtime.block_on(async {
+        let result = entry(root).await;
+        (result, system.shutdown().await)
+    });
+    if !closed {
+        runtime.shutdown_background();
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "actor shutdown timed out",
+        ));
+    }
+    Ok(result)
+}
+
+fn fresh_id(next: &AtomicU64) -> io::Result<u64> {
+    next.try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+        value.checked_add(1)
+    })
+    .map_err(|_| io::Error::other("actor identity space exhausted"))
+}
+
+struct ActorSystem<M> {
+    identity: u64,
+    next_process: AtomicU64,
+    tasks: Mutex<ActorTasks<M>>,
+    completed: Notify,
+}
+
+struct ActorTasks<M> {
+    closing: bool,
+    active: BTreeMap<u64, AbortHandle>,
+    endpoints: BTreeMap<u64, Pid<M>>,
+}
+
+impl<M> ActorSystem<M> {
+    async fn shutdown(&self) -> bool {
+        {
+            let mut tasks = self.tasks.lock().unwrap();
+            tasks.closing = true;
+            for child in tasks.active.values() {
+                child.abort();
+            }
+        }
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while !self.tasks.lock().unwrap().active.is_empty() {
+                self.completed.notified().await;
+            }
+        })
+        .await
+        .is_ok()
+    }
+}
+
+struct ChildCompletion<M> {
+    system: Arc<ActorSystem<M>>,
+    process: u64,
+}
+
+impl<M> Drop for ChildCompletion<M> {
+    fn drop(&mut self) {
+        self.system
+            .tasks
+            .lock()
+            .unwrap()
+            .active
+            .remove(&self.process);
+        self.system.completed.notify_one();
+    }
+}
+
+pub struct Actor<M> {
+    system: Arc<ActorSystem<M>>,
+    endpoint: Pid<M>,
+    inbox: AsyncMutex<Inbox<M>>,
+}
+
+impl<M> Actor<M> {
+    fn new(system: Arc<ActorSystem<M>>) -> io::Result<Self> {
+        let id = ActorId {
+            runtime: system.identity,
+            process: fresh_id(&system.next_process)?,
+        };
+        let (inbox, endpoint) = Inbox::new(id);
+        Ok(Self {
+            system,
+            endpoint,
+            inbox: AsyncMutex::new(inbox),
+        })
+    }
+
+    pub fn pid(&self) -> ActorId {
+        self.endpoint.id()
+    }
+
+    pub fn post(&self, recipient: ActorId, value: M) {
+        if recipient.runtime != self.system.identity {
+            return;
+        }
+        let endpoint = self
+            .system
+            .tasks
+            .lock()
+            .unwrap()
+            .endpoints
+            .get(&recipient.process)
+            .cloned();
+        if let Some(endpoint) = endpoint {
+            endpoint.post(value);
+        }
+    }
+
+    pub async fn receive<T>(
+        &self,
+        deadline: Deadline,
+        select: impl FnMut(&M) -> Option<T>,
+    ) -> Option<T>
+    where
+        M: Clone,
+    {
+        self.inbox.lock().await.receive(deadline, select).await
+    }
+}
+
+impl<M> Drop for Actor<M> {
+    fn drop(&mut self) {
+        self.system
+            .tasks
+            .lock()
+            .unwrap()
+            .endpoints
+            .remove(&self.pid().process);
+    }
+}
+
+impl<M: Send + 'static> Actor<M> {
+    pub fn spawn<F, T>(
+        &self,
+        entry: impl FnOnce(Actor<M>) -> F + Send + 'static,
+    ) -> io::Result<ActorId>
+    where
+        F: Future<Output = T> + Send,
+    {
+        let child = Self::new(self.system.clone())?;
+        let pid = child.pid();
+        let (start, ready) = oneshot::channel();
+        let mut tasks = self.system.tasks.lock().unwrap();
+        if tasks.closing {
+            return Err(io::Error::other("actor runtime is shutting down"));
+        }
+        let completion = ChildCompletion {
+            system: self.system.clone(),
+            process: pid.process,
+        };
+        tasks.endpoints.insert(pid.process, child.endpoint.clone());
+        let task = tokio::spawn(async move {
+            let _completion = completion;
+            if ready.await.is_ok() {
+                entry(child).await;
+            }
+        });
+        tasks.active.insert(pid.process, task.abort_handle());
+        drop(tasks);
+        let _ = start.send(());
+        Ok(pid)
+    }
 }
 
 pub async fn wait(milliseconds: Option<u64>) {
@@ -61,17 +254,25 @@ impl<M> Pid<M> {
     where
         M: Clone,
     {
+        self.enqueue(|| value.clone());
+        value
+    }
+
+    pub fn post(&self, value: M) {
+        self.enqueue(|| value);
+    }
+
+    fn enqueue(&self, value: impl FnOnce() -> M) {
         if let Some(mailbox) = self.mailbox.upgrade() {
             let mut queue = mailbox.queue.lock().unwrap();
             if let Some(queue) = queue.as_mut() {
                 queue.push_back(Message {
                     accepted: Instant::now(),
-                    value: value.clone(),
+                    value: value(),
                 });
                 mailbox.ready.notify_one();
             }
         }
-        value
     }
 }
 

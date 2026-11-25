@@ -66,7 +66,6 @@ fn lower_cycle(
         .any(|id| program.functions[id].body.ty != result);
     let span = function.body.span.clone();
     let suspending = program.suspending.contains(root);
-    // Keep a suspending mutual cycle in one dispatcher future.
     let (capability, mechanism) = if members.len() == 1 {
         (
             "tail-loop",

@@ -80,6 +80,9 @@ pub enum Iteration {
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Adapter {
+    ActorSelf,
+    ActorSpawn,
+    ActorSend,
     Puts,
     InspectBinary,
     Argv,
@@ -214,6 +217,9 @@ impl Adapter {
             ("IO", "puts", 1) => Some(Self::Puts),
             ("Kernel", "inspect", 1) => Some(Self::InspectBinary),
             ("System", "argv", 0) => Some(Self::Argv),
+            ("erlang" | "Kernel", "self", 0) => Some(Self::ActorSelf),
+            ("erlang" | "Kernel", "spawn", 1) => Some(Self::ActorSpawn),
+            ("erlang" | "Kernel", "send", 2) => Some(Self::ActorSend),
             ("Enum", "join", 1) => Some(Self::Join { separator: false }),
             ("Enum", "join", 2) => Some(Self::Join { separator: true }),
             ("Range", "new", 2) => Some(Self::RangeNew),
@@ -431,6 +437,9 @@ impl Adapter {
             Self::Transfer(TransferKind::Throw) => "Kernel.throw/1",
             Self::Transfer(TransferKind::Exit) => "Kernel.exit/1",
             Self::Argv => "System.argv/0",
+            Self::ActorSelf => "erlang.self/0",
+            Self::ActorSpawn => "erlang.spawn/1",
+            Self::ActorSend => "erlang.send/2",
             Self::Join { separator: false } => "Enum.join/1",
             Self::Join { separator: true } => "Enum.join/2",
             Self::RangeNew => "Range.new/2",
@@ -525,6 +534,7 @@ impl Adapter {
             Self::ListAccess(_) => "list-access",
             Self::BinaryContains => "binary-search",
             Self::Argv => "argv",
+            Self::ActorSelf | Self::ActorSpawn | Self::ActorSend => "actor-context",
             Self::Join { .. } => "binary-assembly",
             Self::RangeNew => "range-construction",
             Self::IntegerUnary(_) | Self::IntegerBinary(_) => "integer-arithmetic",
@@ -737,6 +747,7 @@ pub struct Program {
     pub dispatchers: Vec<Dispatcher>,
     pub suspending: BTreeSet<FunctionId>,
     pub boxed_futures: BTreeSet<FunctionId>,
+    pub actor_message: Option<Type>,
     pub transfer_type: Type,
 }
 
@@ -791,6 +802,7 @@ impl TypedExpr {
     pub fn suspends(&self, functions: &BTreeSet<FunctionId>) -> bool {
         match &self.kind {
             ExprKind::ActorWait { .. } => true,
+            ExprKind::ActorSpawn { callback, .. } => callback.suspends(functions),
             ExprKind::Call(id, _) if functions.contains(id) => true,
             _ => self.children().any(|child| child.suspends(functions)),
         }
@@ -918,6 +930,14 @@ impl TypedExpr {
                 timeout: left,
                 after: right,
             }
+            | ExprKind::ActorSpawn {
+                callback: left,
+                body: right,
+            }
+            | ExprKind::ActorSend {
+                pid: left,
+                value: right,
+            }
             | ExprKind::ForFilter {
                 condition: left,
                 body: right,
@@ -1016,6 +1036,8 @@ impl TypedExpr {
             | ExprKind::TryValue
             | ExprKind::TryReason
             | ExprKind::CaseValue { .. }
+            | ExprKind::ActorSelf
+            | ExprKind::ActorCallback
             | ExprKind::Argv
             | ExprKind::ForItem { .. }
             | ExprKind::ForSource { .. }
@@ -1160,6 +1182,16 @@ pub enum RaiseKind {
 }
 
 pub enum ExprKind {
+    ActorSelf,
+    ActorCallback,
+    ActorSpawn {
+        callback: Box<TypedExpr>,
+        body: Box<TypedExpr>,
+    },
+    ActorSend {
+        pid: Box<TypedExpr>,
+        value: Box<TypedExpr>,
+    },
     ActorWait {
         timeout: Box<TypedExpr>,
         after: Box<TypedExpr>,
@@ -1533,10 +1565,14 @@ pub fn analyze(
         .map(|(id, _)| id.to_string())
         .collect();
     let mut reasons = BTreeSet::new();
+    let mut actor_messages = BTreeSet::new();
     for function in analyzer.lowered.values() {
         function.body.walk(&mut |expr| {
             if let ExprKind::Transfer(_, reason) = &expr.kind {
                 reasons.insert(reason.ty);
+            }
+            if let ExprKind::ActorSend { value, .. } = &expr.kind {
+                actor_messages.insert(value.ty);
             }
         });
     }
@@ -1564,6 +1600,7 @@ pub fn analyze(
         entry,
         functions: analyzer.lowered,
         reachability: analyzer.reachability,
+        actor_message: (!actor_messages.is_empty()).then(|| analyzer.shapes.union(actor_messages)),
         shapes: analyzer.shapes,
         dispatchers: Vec::new(),
         suspending,
@@ -2848,6 +2885,9 @@ impl Analyzer<'_> {
         span: &Span,
     ) -> Result<Option<Adapter>, Diagnostic> {
         let definition = self.definitions.get(id);
+        if definition.is_none() && self.target == Target::Native && is_actor_operation(id) {
+            return Err(self.actor_error(&id.to_string(), span));
+        }
         let adapter = if definition.is_none() {
             Adapter::from_call(id)
         } else {
@@ -3532,6 +3572,51 @@ impl Analyzer<'_> {
                 (Type::Atom, ExprKind::Transfer(kind, Box::new(value)))
             }
             Adapter::Argv => (Type::BinaryList, ExprKind::Argv),
+            Adapter::ActorSelf => (self.shapes.actor_pid(), ExprKind::ActorSelf),
+            Adapter::ActorSpawn => {
+                let callback = args.next().expect("resolved spawn arity");
+                self.require_sendable(&callback)?;
+                let callback_value = TypedExpr {
+                    id: format!("{}.task", callback.id),
+                    span: callback.span.clone(),
+                    ty: callback.ty,
+                    kind: ExprKind::ActorCallback,
+                };
+                let (ty, kind) =
+                    self.invoke_values(&callback.id, span, callback_value, Vec::new())?;
+                let body = TypedExpr {
+                    id: format!("{}.spawned", callback.id),
+                    span: span.clone(),
+                    ty,
+                    kind,
+                };
+                (
+                    self.shapes.actor_pid(),
+                    ExprKind::ActorSpawn {
+                        callback: Box::new(callback),
+                        body: Box::new(body),
+                    },
+                )
+            }
+            Adapter::ActorSend => {
+                let pid = args.next().expect("resolved send destination");
+                let value = args.next().expect("resolved send message");
+                if !matches!(self.shapes.get(pid.ty), Some(Shape::ActorPid)) {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "send destination must be a local actor PID",
+                        &pid.span,
+                    ));
+                }
+                self.require_sendable(&value)?;
+                (
+                    value.ty,
+                    ExprKind::ActorSend {
+                        pid: Box::new(pid),
+                        value: Box::new(value),
+                    },
+                )
+            }
             Adapter::ParseInteger
             | Adapter::ParseIntegerRadix
             | Adapter::FormatInteger
@@ -4473,6 +4558,18 @@ impl Analyzer<'_> {
         error.path = self.path(operation);
         error.path.push("actors".into());
         error
+    }
+
+    fn require_sendable(&self, value: &TypedExpr) -> Result<(), Diagnostic> {
+        if self.shapes.is_sendable(value.ty) {
+            Ok(())
+        } else {
+            Err(self.reject(
+                "EXN-ACTOR-UNSUPPORTED",
+                "this layout cannot cross the actor boundary",
+                &value.span,
+            ))
+        }
     }
 }
 

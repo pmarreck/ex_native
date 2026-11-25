@@ -16,6 +16,7 @@ pub enum Shape {
         captures: Vec<Type>,
     },
     RegexProgram,
+    ActorPid,
     StreamIterate {
         initial: Type,
         next: Type,
@@ -108,7 +109,35 @@ impl Shapes {
                 Shape::RegexProgram | Shape::StreamIterate { .. } | Shape::StreamResource { .. },
             ) => false,
             Some(Shape::Function { .. }) => true,
+            Some(Shape::ActorPid) => false,
             None => ty.comparison_rank().is_some() || ty == Type::BinaryList,
+        }
+    }
+
+    pub fn is_sendable(&self, ty: Type) -> bool {
+        match self.get(ty) {
+            Some(Shape::RegexProgram) => false,
+            Some(
+                Shape::Union(types)
+                | Shape::Tuple(types)
+                | Shape::Closure {
+                    captures: types, ..
+                },
+            ) => types.iter().all(|&ty| self.is_sendable(ty)),
+            Some(Shape::Struct { fields, .. }) => {
+                fields.iter().all(|(_, ty)| self.is_sendable(*ty))
+            }
+            Some(Shape::List(inner)) => inner.is_none_or(|ty| self.is_sendable(ty)),
+            Some(Shape::Map(fields)) => {
+                fields.is_none_or(|(key, value)| self.is_sendable(key) && self.is_sendable(value))
+            }
+            Some(Shape::StreamIterate { initial, next }) => {
+                self.is_sendable(*initial) && self.is_sendable(*next)
+            }
+            Some(Shape::StreamResource { start, next, after }) => [*start, *next, *after]
+                .into_iter()
+                .all(|ty| self.is_sendable(ty)),
+            Some(Shape::Function { .. } | Shape::ActorPid) | None => true,
         }
     }
 
@@ -184,6 +213,10 @@ impl Shapes {
 
     pub fn regex_program(&mut self) -> Type {
         self.intern(Shape::RegexProgram)
+    }
+
+    pub fn actor_pid(&mut self) -> Type {
+        self.intern(Shape::ActorPid)
     }
 
     pub fn stream_iterate(&mut self, initial: Type, next: Type) -> Type {

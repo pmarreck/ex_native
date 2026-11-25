@@ -142,6 +142,7 @@ impl Equality {
             (Some(Shape::RegexProgram), Some(Shape::RegexProgram)) => {
                 "_left.same_pattern(_right)".into()
             }
+            (Some(Shape::ActorPid), Some(Shape::ActorPid)) => "_left == _right".into(),
             (
                 Some(Shape::Closure {
                     id: left_id,

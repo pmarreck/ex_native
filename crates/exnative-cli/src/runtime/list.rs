@@ -1,11 +1,11 @@
 struct List<T> {
-    head: Option<std::rc::Rc<ListNode<T>>>,
+    head: Option<crate::ExnShared<ListNode<T>>>,
     len: usize,
 }
 
 struct ListNode<T> {
     value: T,
-    next: Option<std::rc::Rc<ListNode<T>>>,
+    next: Option<crate::ExnShared<ListNode<T>>>,
 }
 
 impl<T> List<T> {
@@ -26,7 +26,7 @@ impl<T> List<T> {
     fn prepend(mut self, items: impl ExactSizeIterator<Item = T> + DoubleEndedIterator) -> Self {
         self.len += items.len();
         for value in items.rev() {
-            self.head = Some(std::rc::Rc::new(ListNode {
+            self.head = Some(crate::ExnShared::new(ListNode {
                 value,
                 next: self.head.take(),
             }));
@@ -96,7 +96,7 @@ impl<T> Drop for List<T> {
         let mut head = self.head.take();
         while let Some(node) = head {
             // A shared suffix belongs to another list and can be left intact.
-            match std::rc::Rc::try_unwrap(node) {
+            match crate::ExnShared::try_unwrap(node) {
                 Ok(node) => head = node.next,
                 Err(_) => break,
             }

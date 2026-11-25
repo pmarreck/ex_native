@@ -1,12 +1,11 @@
 use ibig::IBig;
 use ibig::ops::UnsignedAbs;
 use std::borrow::Cow;
-use std::rc::Rc;
 
 #[derive(Clone)]
 enum Integer {
     Small(i64),
-    Big(Rc<IBig>),
+    Big(crate::ExnShared<IBig>),
 }
 
 impl Integer {
@@ -20,7 +19,7 @@ impl Integer {
     fn normalize(value: IBig) -> Self {
         match i64::try_from(&value) {
             Ok(value) => Self::Small(value),
-            Err(_) => Self::Big(Rc::new(value)),
+            Err(_) => Self::Big(crate::ExnShared::new(value)),
         }
     }
 

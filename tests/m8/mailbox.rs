@@ -4,7 +4,7 @@ mod actor;
 
 #[cfg(test)]
 mod tests {
-    use super::actor::{ActorId, Deadline, Inbox, run_root, wait};
+    use super::actor::{ActorId, Deadline, Inbox, run_actors, run_root, wait};
     use std::future::{Future, poll_fn};
     use std::pin::pin;
     use std::sync::Arc;
@@ -33,6 +33,70 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(1)).await;
         })
         .unwrap();
+    }
+
+    #[test]
+    fn root_and_child_exchange_messages_and_shutdown_drops_suspended_tasks() {
+        let child_lifetime = Arc::new(());
+        let observed = Arc::downgrade(&child_lifetime);
+        let stale = run_actors(move |root| async move {
+            let parent = root.pid();
+            let child = root
+                .spawn(move |actor| async move {
+                    let _lifetime = child_lifetime;
+                    let request = actor
+                        .receive(Deadline::Infinite, |value| Some(*value))
+                        .await;
+                    actor.post(parent, request.unwrap() + 1);
+                    actor.receive::<()>(Deadline::Infinite, |_| None).await;
+                })
+                .unwrap();
+            assert_eq!(root.pid().runtime, child.runtime);
+            assert_ne!(root.pid().process, child.process);
+            root.post(child, 41);
+            assert_eq!(
+                root.receive(Deadline::Infinite, |value| Some(*value)).await,
+                Some(42)
+            );
+            child
+        })
+        .unwrap();
+        assert!(observed.upgrade().is_none());
+        run_actors(|root| async move {
+            root.post(stale, 5);
+            assert_eq!(
+                root.receive(Deadline::Immediate, |value| Some(*value))
+                    .await,
+                None
+            );
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn root_failure_also_cancels_children_and_identities_are_not_reused() {
+        let child_lifetime = Arc::new(());
+        let observed = Arc::downgrade(&child_lifetime);
+        let first = run_actors(move |root| async move {
+            let parent = root.pid();
+            root.spawn(move |actor| async move {
+                let _lifetime = child_lifetime;
+                actor.post(parent, 42);
+                actor.receive::<()>(Deadline::Infinite, |_| None).await;
+            })
+            .unwrap();
+            assert_eq!(
+                root.receive(Deadline::Infinite, |value| Some(*value)).await,
+                Some(42)
+            );
+            Err::<(), _>(root.pid())
+        })
+        .unwrap()
+        .unwrap_err();
+        assert!(observed.upgrade().is_none());
+        let second = run_actors(|root: super::actor::Actor<()>| async move { root.pid() }).unwrap();
+        assert_eq!(first.process, second.process);
+        assert_ne!(first.runtime, second.runtime);
     }
 
     #[test]

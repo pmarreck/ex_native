@@ -1,17 +1,17 @@
 #[derive(Clone)]
 enum Binary {
     Literal(&'static [u8]),
-    Owned(std::rc::Rc<[u8]>),
+    Owned(crate::ExnShared<[u8]>),
     // Keep the builder's capacity available for a following append.
-    Buffer(std::rc::Rc<Vec<u8>>),
-    Slice(std::rc::Rc<BinarySlice>),
+    Buffer(crate::ExnShared<Vec<u8>>),
+    Slice(crate::ExnShared<BinarySlice>),
 }
 
 struct BinarySlice {
     source: Binary,
     start: usize,
     len: usize,
-    packed: std::cell::OnceCell<Box<[u8]>>,
+    packed: crate::ExnOnceCell<Box<[u8]>>,
 }
 
 impl Binary {
@@ -19,7 +19,7 @@ impl Binary {
         if bytes.is_empty() {
             Self::Literal(&[])
         } else {
-            Self::Buffer(std::rc::Rc::new(bytes))
+            Self::Buffer(crate::ExnShared::new(bytes))
         }
     }
 
@@ -41,11 +41,11 @@ impl Binary {
             Self::Owned(_) | Self::Buffer(_) => (self.clone(), offset * 8),
             Self::Slice(slice) => (slice.source.clone(), slice.start + offset * 8),
         };
-        Self::Slice(std::rc::Rc::new(BinarySlice {
+        Self::Slice(crate::ExnShared::new(BinarySlice {
             source,
             start,
             len,
-            packed: std::cell::OnceCell::new(),
+            packed: crate::ExnOnceCell::new(),
         }))
     }
 

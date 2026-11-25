@@ -65,6 +65,8 @@ struct Representation<'a> {
     suspending: &'a BTreeSet<FunctionId>,
     boxed_futures: &'a BTreeSet<FunctionId>,
     asynchronous_push: bool,
+    actor_context: bool,
+    actor_message: Option<Type>,
 }
 
 #[derive(Serialize)]
@@ -83,6 +85,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .collect();
     let indices = &indices;
     let mut rust = String::new();
+    let actor_context = program
+        .reachability
+        .capabilities
+        .contains_key("actor-context");
     if program
         .reachability
         .capabilities
@@ -90,6 +96,12 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     {
         rust.push_str("#![feature(explicit_tail_calls)]\n\n");
     }
+    let shared_types = if actor_context {
+        "std::sync::{Arc as ExnShared, OnceLock as ExnOnceCell}"
+    } else {
+        "std::{rc::Rc as ExnShared, cell::OnceCell as ExnOnceCell}"
+    };
+    writeln!(rust, "#[allow(unused_imports)]\nuse {shared_types};").unwrap();
     let mut mappings = Vec::new();
     let argv = program
         .reachability
@@ -225,6 +237,8 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         suspending: &program.suspending,
         boxed_futures: &program.boxed_futures,
         asynchronous_push: false,
+        actor_context,
+        actor_message: program.actor_message,
     };
     let equality = Equality::collect(program, representation);
     let float_runtime = ["float-arithmetic", "bit-float-construction"]
@@ -263,6 +277,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         output_types.insert(Type::Binary);
     }
     let runtime_errors = regex
+        || actor_context
         || !program.suspending.is_empty()
         || binary_inspection
         || binary_part
@@ -630,6 +645,11 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                 let mutable = if looping { "mut " } else { "" };
                 format!("{mutable}v{version}: {}", type_name(*ty, representation))
             })
+            .chain(
+                representation
+                    .actor_context
+                    .then_some("_actor: &actor_runtime::Actor<ActorMessage>".into()),
+            )
             .collect::<Vec<_>>()
             .join(", ");
         let index = indices[id];
@@ -662,9 +682,14 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                 } else {
                     ".await"
                 };
+                let context = if representation.actor_context {
+                    ", _actor"
+                } else {
+                    ""
+                };
                 writeln!(
                     rust,
-                    "    exn_dispatch_{dispatch}(ExnDispatch{dispatch}::F{index}({args})){await_result}\n}}\n"
+                    "    exn_dispatch_{dispatch}(ExnDispatch{dispatch}::F{index}({args}){context}){await_result}\n}}\n"
                 )
                 .unwrap();
             }
@@ -702,7 +727,17 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         } else {
             ""
         };
-        let run = format!("actor_runtime::run_root(async {{ exn_{entry}(){await_result} }})");
+        let run = if representation.actor_context {
+            let layout = representation
+                .actor_message
+                .map_or(Cow::Borrowed("()"), |ty| type_name(ty, representation));
+            writeln!(rust, "#[derive(Clone)]\nstruct ActorMessage({layout});").unwrap();
+            format!(
+                "actor_runtime::run_actors(|actor| async move {{ exn_{entry}(&actor){await_result} }})"
+            )
+        } else {
+            format!("actor_runtime::run_root(async {{ exn_{entry}(){await_result} }})")
+        };
         if runtime_errors {
             format!("{run}.map_err(RuntimeError::from).and_then(std::convert::identity)")
         } else {
@@ -817,7 +852,7 @@ fn emit_shapes(rust: &mut String, representation: Representation<'_>) {
                 );
                 writeln!(
                     rust,
-                    "type Shape{id} = std::rc::Rc<std::collections::HashMap<{key}, {value}>>;\n"
+                    "type Shape{id} = crate::ExnShared<std::collections::HashMap<{key}, {value}>>;\n"
                 )
                 .unwrap();
             }
@@ -877,10 +912,13 @@ fn emit_shapes(rust: &mut String, representation: Representation<'_>) {
                 emit_product(rust, representation, id, captures.iter().copied());
             }
             Shape::RegexProgram => writeln!(rust, "type Shape{id} = RegexProgram;\n").unwrap(),
+            Shape::ActorPid => {
+                writeln!(rust, "type Shape{id} = actor_runtime::ActorId;\n").unwrap()
+            }
             Shape::StreamIterate { initial, next } => {
                 writeln!(
                     rust,
-                    "type Shape{id} = std::rc::Rc<({}, {})>;\n",
+                    "type Shape{id} = crate::ExnShared<({}, {})>;\n",
                     type_name(*initial, representation),
                     type_name(*next, representation)
                 )
@@ -889,7 +927,7 @@ fn emit_shapes(rust: &mut String, representation: Representation<'_>) {
             Shape::StreamResource { start, next, after } => {
                 writeln!(
                     rust,
-                    "type Shape{id} = std::rc::Rc<({}, {}, {})>;\n",
+                    "type Shape{id} = crate::ExnShared<({}, {}, {})>;\n",
                     type_name(*start, representation),
                     type_name(*next, representation),
                     type_name(*after, representation)
@@ -911,7 +949,7 @@ fn emit_product(
     id: usize,
     fields: impl Iterator<Item = Type>,
 ) {
-    write!(rust, "type Shape{id} = std::rc::Rc<(").unwrap();
+    write!(rust, "type Shape{id} = crate::ExnShared<(").unwrap();
     for ty in fields {
         write!(rust, "{}, ", type_name(ty, representation)).unwrap();
     }
@@ -1390,6 +1428,40 @@ fn expression<'a>(
         source: &expr.span,
     });
     match &expr.kind {
+        ExprKind::ActorSelf => rust.push_str("_actor.pid()"),
+        ExprKind::ActorCallback => {
+            rust.push_str("_actor_callback");
+            if needs_clone(expr.ty, representation) {
+                rust.push_str(".clone()");
+            }
+        }
+        ExprKind::ActorSpawn { callback, body } => {
+            rust.push_str("{ let _actor_callback = ");
+            expression(callback, indices, rust, line, mappings, representation);
+            let result = type_name(body.ty, representation);
+            write!(rust, "; _actor.spawn(move |child| async move {{ let _actor = &child; let _result = (async {{ Ok::<{result}, RuntimeError>(").unwrap();
+            expression(body, indices, rust, line, mappings, representation);
+            rust.push_str(") }).await; if let Err(error) = _result { error.report(); } })? }");
+        }
+        ExprKind::ActorSend { pid, value } => {
+            rust.push_str("{ let _recipient = ");
+            expression(pid, indices, rust, line, mappings, representation);
+            rust.push_str("; let _message = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let message = coerce(
+                "_message.clone()",
+                value.ty,
+                representation
+                    .actor_message
+                    .expect("an emitted send contributes to the message layout"),
+                representation.shapes,
+            );
+            write!(
+                rust,
+                "; _actor.post(_recipient, ActorMessage({message})); _message }}"
+            )
+            .unwrap();
+        }
         ExprKind::ActorWait { timeout, after } => {
             rust.push_str("{ let _timeout = ");
             expression(timeout, indices, rust, line, mappings, representation);
@@ -1508,18 +1580,18 @@ fn expression<'a>(
             } else {
                 rust.push_str("let _program = _compiled?; ");
             }
-            rust.push_str("std::rc::Rc::new((");
+            rust.push_str("crate::ExnShared::new((");
             expression(terms, indices, rust, line, mappings, representation);
             rust.push_str(", _program, _source))");
             if let Some(result) = result {
                 let success = coerce(
-                    "std::rc::Rc::new((\"ok\", _regex))",
+                    "crate::ExnShared::new((\"ok\", _regex))",
                     result.success,
                     expr.ty,
                     representation.shapes,
                 );
                 let failure = coerce(
-                    "std::rc::Rc::new((\"error\", std::rc::Rc::new((_reason, _position))))",
+                    "crate::ExnShared::new((\"error\", crate::ExnShared::new((_reason, _position))))",
                     result.failure,
                     expr.ty,
                     representation.shapes,
@@ -1652,7 +1724,7 @@ fn expression<'a>(
             rust.push_str("{ let _source = ");
             expression(value, indices, rust, line, mappings, representation);
             let hit = coerce(
-                "std::rc::Rc::new((_parsed, _source.byte_slice(_end, _source.byte_length() - _end)))",
+                "crate::ExnShared::new((_parsed, _source.byte_slice(_end, _source.byte_length() - _end)))",
                 *parsed,
                 expr.ty,
                 representation.shapes,
@@ -2062,7 +2134,7 @@ fn expression<'a>(
             }
             match domain {
                 ForDomain::List(list) => list_iteration(rust, source.ty, list, representation.shapes),
-                ForDomain::Map => rust.push_str("_source.iter().map(|(key, value)| std::rc::Rc::new((key.clone(), value.clone())))"),
+                ForDomain::Map => rust.push_str("_source.iter().map(|(key, value)| crate::ExnShared::new((key.clone(), value.clone())))"),
                 ForDomain::Range { first, last, step } if representation.bigint => {
                     write!(rust, "integer_range(&_source.{first}, &_source.{last}, &_source.{step})").unwrap();
                 }
@@ -2132,7 +2204,7 @@ fn expression<'a>(
                     .unwrap();
                 }
                 ListPredicate::SplitWith => {
-                    write!(rust, "; if {truth} {{ _matching.push(_for_item); }} else {{ _remaining.push(_for_item); }} }} std::rc::Rc::new((List::from_values(_matching.into_iter()), List::from_values(_remaining.into_iter()))) }}").unwrap();
+                    write!(rust, "; if {truth} {{ _matching.push(_for_item); }} else {{ _remaining.push(_for_item); }} }} crate::ExnShared::new((List::from_values(_matching.into_iter()), List::from_values(_remaining.into_iter()))) }}").unwrap();
                 }
             }
         }
@@ -2179,7 +2251,7 @@ fn expression<'a>(
             }
             write!(
                 rust,
-                "let _map: {name} = std::rc::Rc::new(_entries); _map }}"
+                "let _map: {name} = crate::ExnShared::new(_entries); _map }}"
             )
             .unwrap();
         }
@@ -2216,7 +2288,7 @@ fn expression<'a>(
                 if map.ty == expr.ty && key.ty == key_type {
                     write!(
                         rust,
-                        "let mut _map = _map; let _entry = std::rc::Rc::make_mut(&mut _map).get_mut(&_key).ok_or_else(|| RuntimeError::Key({inspected}))?; *_entry = {inserted_value}; _map }}"
+                        "let mut _map = _map; let _entry = crate::ExnShared::make_mut(&mut _map).get_mut(&_key).ok_or_else(|| RuntimeError::Key({inspected}))?; *_entry = {inserted_value}; _map }}"
                     )
                     .unwrap();
                     return;
@@ -2235,7 +2307,7 @@ fn expression<'a>(
                 .unwrap();
             }
             if map.ty == expr.ty {
-                write!(rust, "let mut _map = _map; std::rc::Rc::make_mut(&mut _map).insert({inserted_key}, {inserted_value}); _map }}").unwrap();
+                write!(rust, "let mut _map = _map; crate::ExnShared::make_mut(&mut _map).insert({inserted_key}, {inserted_value}); _map }}").unwrap();
             } else {
                 rust.push_str(
                     "let mut _entries = std::collections::HashMap::with_capacity(_map.len() + 1); ",
@@ -2246,7 +2318,7 @@ fn expression<'a>(
                         coerce("(*_old_value).clone()", old_value, value_type, shapes);
                     write!(rust, "for (_old_key, _old_value) in _map.iter() {{ _entries.insert({widened_key}, {widened_value}); }} ").unwrap();
                 }
-                write!(rust, "_entries.insert({inserted_key}, {inserted_value}); std::rc::Rc::new(_entries) }}").unwrap();
+                write!(rust, "_entries.insert({inserted_key}, {inserted_value}); crate::ExnShared::new(_entries) }}").unwrap();
             }
         }
         ExprKind::MapGet { map, key, default } => {
@@ -2334,7 +2406,7 @@ fn expression<'a>(
                 let (domain, _) = map_fields(map.ty, shapes).expect("lookup can find a map entry");
                 let search = map_lookup("_map", "&_key", key.ty, domain, representation);
                 let found = coerce(
-                    "std::rc::Rc::new((\"ok\", (*_value).clone()))",
+                    "crate::ExnShared::new((\"ok\", (*_value).clone()))",
                     *hit,
                     expr.ty,
                     shapes,
@@ -2396,7 +2468,7 @@ fn expression<'a>(
             }
         }
         ExprKind::Tuple(items) => {
-            rust.push_str("std::rc::Rc::new(");
+            rust.push_str("crate::ExnShared::new(");
             tuple_values(items, indices, rust, line, mappings, representation);
             rust.push(')');
         }
@@ -2415,7 +2487,7 @@ fn expression<'a>(
                 expression(value, indices, rust, line, mappings, representation);
                 rust.push_str("; ");
             }
-            rust.push_str("std::rc::Rc::new((");
+            rust.push_str("crate::ExnShared::new((");
             for index in 0..fields.len() {
                 write!(rust, "_field{index}, ").unwrap();
             }
@@ -2746,7 +2818,7 @@ fn expression<'a>(
                     };
                     write!(
                         rust,
-                        "let v{}: {ty} = std::rc::Rc::new((\"true\", {message})); ",
+                        "let v{}: {ty} = crate::ExnShared::new((\"true\", {message})); ",
                         binding.version
                     )
                     .unwrap();
@@ -2792,6 +2864,9 @@ fn expression<'a>(
             for arg in args {
                 expression(arg, indices, rust, line, mappings, representation);
                 rust.push_str(", ");
+            }
+            if representation.actor_context {
+                rust.push_str("_actor");
             }
             if boxed {
                 rust.push(')');
@@ -2895,7 +2970,7 @@ fn expression<'a>(
             } else {
                 ("1i64", "-1i64")
             };
-            write!(rust, "; let (_left, _right) = (&_first, &_last); let _step = if ({order}).is_le() {{ {up} }} else {{ warn_descending_range(); {down} }}; std::rc::Rc::new((_first, _last, _step)) }}").unwrap();
+            write!(rust, "; let (_left, _right) = (&_first, &_last); let _step = if ({order}).is_le() {{ {up} }} else {{ warn_descending_range(); {down} }}; crate::ExnShared::new((_first, _last, _step)) }}").unwrap();
         }
     }
 }
@@ -2951,7 +3026,7 @@ fn list_sequence(
         ),
         ListOperation::Fetch => {
             let hit = hit.expect("nonempty layout can produce a tuple");
-            let found = coerce("std::rc::Rc::new((\"ok\", item))", hit, result, shapes);
+            let found = coerce("crate::ExnShared::new((\"ok\", item))", hit, result, shapes);
             let missing = missing();
             format!(
                 "let _start = if _negative {{ _list.len().checked_sub(_offset) }} else {{ Some(_offset) }}; match _start.and_then(|start| ({items}).nth(start)) {{ Some(item) => {found}, None => {missing} }}"
@@ -3020,7 +3095,7 @@ fn regex_capture_result(run: &RegexRun, program: &str, subject: &str, bigint: bo
         } else {
             "start, length"
         };
-        format!("{{ {offsets} std::rc::Rc::new(({pair})) }}")
+        format!("{{ {offsets} crate::ExnShared::new(({pair})) }}")
     } else {
         format!(
             "capture.map_or(Binary::Literal(&[]), |range| {subject}.byte_slice(range.start, range.len()))"
@@ -3041,7 +3116,7 @@ fn regex_capture_result(run: &RegexRun, program: &str, subject: &str, bigint: bo
         }
         RegexCapture::NamedMap => {
             return format!(
-                "std::rc::Rc::new({program}.named_entries(&_found)?.map(|(name, capture)| (Binary::Owned(name.into()), {item})).collect())"
+                "crate::ExnShared::new({program}.named_entries(&_found)?.map(|(name, capture)| (Binary::Owned(name.into()), {item})).collect())"
             );
         }
     };
@@ -3114,7 +3189,7 @@ fn grapheme_outcome(
                 "_text.byte_slice(0, width)".into()
             };
             let tuple = format!(
-                "std::rc::Rc::new(({first}, _text.byte_slice(width, {bytes}.len() - width)))"
+                "crate::ExnShared::new(({first}, _text.byte_slice(width, {bytes}.len() - width)))"
             );
             (starting_width, tuple)
         }

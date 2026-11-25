@@ -69,6 +69,7 @@ fn literal_sign(expression: &TypedExpr, scope: Option<&ValueScope<'_>>) -> Optio
         }),
         ExprKind::Block(items) => literal_sign(items.last()?, scope),
         ExprKind::ActorWait { after, .. } => literal_sign(after, scope),
+        ExprKind::ActorSend { value, .. } => literal_sign(value, scope),
         ExprKind::IntegerUnary(operation, value) => {
             let sign = literal_sign(value, scope)?;
             match operation {
@@ -371,6 +372,7 @@ impl SpecType {
             (ExprKind::ActorWait { after, .. }, _) => {
                 after.diverges() || self.accepts_value(after, shapes, scope)
             }
+            (ExprKind::ActorSend { value, .. }, _) => self.accepts_value(value, shapes, scope),
             (
                 ExprKind::TryHandle {
                     body,
@@ -516,6 +518,7 @@ fn native_name(ty: Type, shapes: &Shapes) -> &'static str {
             Shape::Function { .. } => "a named function capture",
             Shape::Closure { .. } => "an anonymous function",
             Shape::RegexProgram => "a compiled regex pattern",
+            Shape::ActorPid => "a local actor PID",
             Shape::StreamIterate { .. } | Shape::StreamResource { .. } => "a lazy stream",
             Shape::Union(_) => "a finite union",
         },

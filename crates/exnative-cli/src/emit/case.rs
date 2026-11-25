@@ -576,6 +576,7 @@ pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'
                 "\"anonymous function\".to_owned()".into()
             }
             Shape::RegexProgram => "\"compiled regex pattern\".to_owned()".into(),
+            Shape::ActorPid => "\"<local PID>\".to_owned()".into(),
         },
         Type::BinaryList => list_text(value, Type::Binary, representation),
     }

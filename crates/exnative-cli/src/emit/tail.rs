@@ -31,7 +31,12 @@ pub(super) fn dispatchers<'a>(
         } else {
             ""
         };
-        writeln!(rust, "}}\n\n{asynchronous}fn exn_dispatch_{dispatch}(mut state: ExnDispatch{dispatch}) -> Result<{result}, {error}> {{\n    'exn_dispatch: loop {{\n        match state {{").unwrap();
+        let context = if representation.actor_context {
+            ", _actor: &actor_runtime::Actor<ActorMessage>"
+        } else {
+            ""
+        };
+        writeln!(rust, "}}\n\n{asynchronous}fn exn_dispatch_{dispatch}(mut state: ExnDispatch{dispatch}{context}) -> Result<{result}, {error}> {{\n    'exn_dispatch: loop {{\n        match state {{").unwrap();
         for member in &group.members {
             let function = &program.functions[member];
             let line = rust.lines().count() + 1;
@@ -86,6 +91,9 @@ pub(super) fn transfer<'a>(
     for arg in args {
         expression(arg, indices, rust, line, mappings, representation);
         rust.push_str(", ");
+    }
+    if representation.actor_context && matches!(mechanism, TailMechanism::Become) {
+        rust.push_str("_actor");
     }
     rust.push_str(match mechanism {
         TailMechanism::Become => ")",

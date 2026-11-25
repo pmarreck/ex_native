@@ -101,7 +101,12 @@ pub(super) fn consume<'a>(
         StreamOperation::Fetch => {
             let missing = coerce("\"error\"", Type::Atom, expr.ty, shapes);
             if let Some(hit) = hit {
-                let found = coerce("std::rc::Rc::new((\"ok\", item))", *hit, expr.ty, shapes);
+                let found = coerce(
+                    "crate::ExnShared::new((\"ok\", item))",
+                    *hit,
+                    expr.ty,
+                    shapes,
+                );
                 write!(rust, "let _found = if _negative && _items.len() < _limit {{ None }} else {{ _items.pop_front() }}; match _found {{ Some(item) => {found}, None => {missing} }} }}").unwrap();
             } else {
                 write!(rust, "{missing} }}").unwrap();

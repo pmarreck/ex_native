@@ -7,7 +7,7 @@ struct BitWriter {
 impl BitWriter {
     fn from_binary(binary: Binary) -> Result<Self, RuntimeError> {
         let binary = match binary {
-            Binary::Buffer(bytes) => match std::rc::Rc::try_unwrap(bytes) {
+            Binary::Buffer(bytes) => match crate::ExnShared::try_unwrap(bytes) {
                 Ok(bytes) => {
                     let bits = bytes.len().checked_mul(8).ok_or(RuntimeError::SystemLimit)?;
                     return Ok(Self { bytes, bits });

@@ -1,6 +1,6 @@
 #[derive(Clone)]
 struct BinaryList {
-    items: std::rc::Rc<[Binary]>,
+    items: crate::ExnShared<[Binary]>,
     start: usize,
 }
 

@@ -66,7 +66,7 @@ def check(compiler, fixture, scratch):
     assert graph["capabilities"]["actors"] == ["Hello.main/0", "actors"]
     actors_source = scratch / "actors.ex"
     actors_source.write_text(
-        "defmodule Actors do\n  def main, do: spawn(fn -> :ok end)\nend\n"
+        "defmodule Actors do\n  def main, do: spawn_monitor(fn -> :ok end)\nend\n"
     )
     actor_operation = run(
         compiler, "check", "actors.ex", "--entry", "Actors.main/0", "--actor",

@@ -80,9 +80,29 @@ def check(source, paths, work):
     assert diagnostic["code"] == "EXN-TARGET" and "receive" in diagnostic["path"], diagnostic
 
 
+def check_processes(sources, paths, work):
+    env = {
+        "PATH": os.environ["PATH"], "HOME": work, "LANG": "C.UTF-8",
+        "ERL_FLAGS": "+S 2:2", "TOKIO_WORKER_THREADS": "2",
+    }
+    for key, entry, expected in [
+        ("pid", "NativeActorPid", b"true\ntrue\ntrue\ntrue\nsame actor after suspension\n"),
+        ("processes", "NativeActorProcesses", b"true\nfalse\ntrue\n192\n"),
+    ]:
+        source = sources / f"{key}.ex"
+        elixir = run(["elixir", "-r", source, "-e", f"{entry}.main()"], (), work, env)
+        executable = run([paths[key]["executable"]], (), work, env)
+        assert elixir.returncode == 0 and elixir.stdout == expected, elixir
+        assert executable.returncode == 0 and executable.stdout == elixir.stdout, executable
+        graph = json.loads((Path(paths[key]["evidence"]) / "reachability.json").read_text())
+        assert "tokio" in graph["dependencies"] and "erlang.self/0" in graph["adapters"], graph
+    assert {"erlang.spawn/1", "erlang.send/2"} <= graph["adapters"].keys(), graph
+
+
 if __name__ == "__main__":
-    source = Path(sys.argv[1]).resolve()
-    paths = json.loads(Path(sys.argv[2]).read_text())["wait"]
+    sources = Path(sys.argv[1]).resolve()
+    paths = json.loads(Path(sys.argv[2]).read_text())
     with tempfile.TemporaryDirectory(prefix="exnative-actor-wait-") as work:
-        check(source, paths, work)
-    print("Actor timeouts, suspension, and bounded-stack transfers passed")
+        check(sources / "wait.ex", paths["wait"], work)
+        check_processes(sources, paths, work)
+    print("Actor identities, timeouts, sends, and bounded-stack transfers passed")

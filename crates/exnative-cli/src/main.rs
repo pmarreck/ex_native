@@ -24,6 +24,8 @@ use std::io;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+#[cfg(test)]
+use std::rc::Rc as ExnShared;
 
 const HELP: &str = "ExNative compiles a static subset of Elixir through Rust.
 

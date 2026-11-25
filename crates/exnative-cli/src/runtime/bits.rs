@@ -41,11 +41,11 @@ impl Binary {
         {
             return Self::Literal(&bytes[start / 8..start / 8 + len]);
         }
-        Self::Slice(std::rc::Rc::new(BinarySlice {
+        Self::Slice(crate::ExnShared::new(BinarySlice {
             source,
             start,
             len,
-            packed: std::cell::OnceCell::new(),
+            packed: crate::ExnOnceCell::new(),
         }))
     }
 }

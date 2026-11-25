@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::ffi::{c_int, c_void};
 use std::ops::Range;
 use std::ptr::{NonNull, null_mut};
-use std::rc::Rc;
+use crate::ExnShared;
 
 pub(super) fn regex_offset(offset: i64) -> Result<usize, RuntimeError> {
     // OTP parses the option as a nonnegative C int before calling PCRE2.
@@ -121,7 +121,7 @@ impl Drop for RegexCode {
 }
 
 #[derive(Clone)]
-pub(super) struct RegexProgram(Rc<RegexCode>);
+pub(super) struct RegexProgram(ExnShared<RegexCode>);
 
 impl RegexProgram {
     pub(super) fn compile(
@@ -184,7 +184,7 @@ impl RegexProgram {
             )
         };
         let pointer = NonNull::new(pointer).ok_or_else(|| pattern_error(error, offset))?;
-        Ok(Self(Rc::new(RegexCode {
+        Ok(Self(ExnShared::new(RegexCode {
             pointer,
             source: exported.then(save_source),
             options,
@@ -242,7 +242,7 @@ impl RegexProgram {
     }
 
     pub(super) fn same_pattern(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
+        ExnShared::ptr_eq(&self.0, &other.0)
             || (self.0.source.is_some()
                 && self.0.options == other.0.options
                 && self.0.any_crlf == other.0.any_crlf

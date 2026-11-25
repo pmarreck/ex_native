@@ -478,11 +478,19 @@
         timeout 60s cargo test --frozen --target ${target}
         touch "$out"
       '';
-      m8Actors = pkgs.runCommand "exnative-m8-actor-wait-check" {
+      m8Actors = pkgs.runCommand "exnative-m8-actor-source-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
       } ''
-        python3 -B ${./tests/m8/check.py} ${./tests/m8/wait.ex} ${applicationPaths "m8-actors" {
+        python3 -B ${./tests/m8/check.py} ${./tests/m8} ${applicationPaths "m8-actors" {
           wait = applicationTargetWith "actor" ./tests/m8 "wait" "NativeActorWait.main/0" {
+            inherit actorVendor;
+            cargoVendor = bigintVendor;
+          };
+          pid = applicationTargetWith "actor" ./tests/m8 "pid" "NativeActorPid.main/0" {
+            inherit actorVendor;
+            cargoVendor = bigintVendor;
+          };
+          processes = applicationTargetWith "actor" ./tests/m8 "processes" "NativeActorProcesses.main/0" {
             inherit actorVendor;
             cargoVendor = bigintVendor;
           };

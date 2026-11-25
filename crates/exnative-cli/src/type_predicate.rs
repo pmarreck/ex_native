@@ -13,6 +13,7 @@ pub enum TypePredicate {
     List,
     Map,
     Number,
+    Pid,
     Tuple,
 }
 
@@ -29,6 +30,7 @@ impl TypePredicate {
             "is_list" => Some(Self::List),
             "is_map" => Some(Self::Map),
             "is_number" => Some(Self::Number),
+            "is_pid" => Some(Self::Pid),
             "is_tuple" => Some(Self::Tuple),
             _ => None,
         }
@@ -46,6 +48,7 @@ impl TypePredicate {
             Self::List => "Kernel.is_list/1",
             Self::Map => "Kernel.is_map/1",
             Self::Number => "Kernel.is_number/1",
+            Self::Pid => "Kernel.is_pid/1",
             Self::Tuple => "Kernel.is_tuple/1",
         }
     }
@@ -71,6 +74,7 @@ impl TypePredicate {
             Self::List => shapes.list_element(ty).is_some(),
             Self::Map => matches!(shapes.get(ty), Some(Shape::Map(_) | Shape::Struct { .. })),
             Self::Number => matches!(ty, Type::Integer | Type::Float),
+            Self::Pid => matches!(shapes.get(ty), Some(Shape::ActorPid)),
             Self::Tuple => matches!(shapes.get(ty), Some(Shape::Tuple(_))),
         };
         Some(result)

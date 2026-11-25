@@ -50,7 +50,7 @@ pub(super) fn consume_stream<'a>(
             rust.push_str("let mut _items = Vec::new(); if _limit != 0 { _items.push(_stream_state.clone()); for _ in 1.._limit { _stream_state = _advance(_stream_state)?; _items.push(_stream_state.clone()); } } List::from_values(_items.into_iter()) }");
         }
         StreamOperation::Fetch => {
-            rust.push_str("for _ in 0.._limit { _stream_state = _advance(_stream_state)?; } std::rc::Rc::new((\"ok\", _stream_state)) }");
+            rust.push_str("for _ in 0.._limit { _stream_state = _advance(_stream_state)?; } crate::ExnShared::new((\"ok\", _stream_state)) }");
         }
     }
 }
@@ -274,7 +274,7 @@ pub(super) fn collect<'a>(
     rust.push_str(match collection {
         ForCollection::List => "; List::from_values(_collected.into_iter()) }",
         ForCollection::Binary => "; Binary::from_buffer(_collected) }",
-        ForCollection::Map { .. } => "; std::rc::Rc::new(_collected) }",
+        ForCollection::Map { .. } => "; crate::ExnShared::new(_collected) }",
         ForCollection::Seed => "; _for_seed }",
         ForCollection::Bits => unreachable!(),
     });
