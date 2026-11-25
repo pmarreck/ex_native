@@ -44,22 +44,27 @@ The current actor target rejects `:gen_tcp.listen/2`.
 
 These are medians from five fresh launches per runtime on linux-amd64
 with an AMD Ryzen Threadripper 3990X. The run used ExNative
-`r256-e8f68a` with `--fast`, Elixir 1.20.5, and OTP 28.5.0.8.
+`r258-d84509` with `--fast`, Elixir 1.20.5, and OTP 28.5.0.8.
 Each pair is ExNative / Elixir in milliseconds.
 
 | Workload | CPUs | First output | Warmed |
 | --- | ---: | ---: | ---: |
-| Prime counting | 1 | 5.198 / 407.151 | 47.287 / 25.451 |
-| Prime counting | 12 | 5.185 / 391.203 | 48.011 / 25.170 |
-| UTF-8 split and join | 1 | 6.397 / 407.466 | 48.338 / 66.310 |
-| UTF-8 split and join | 12 | 7.744 / 392.480 | 48.758 / 67.507 |
-| Binary record decoding | 1 | 6.876 / 405.562 | 5.201 / 0.320 |
-| Binary record decoding | 12 | 5.267 / 394.062 | 4.998 / 0.307 |
-| Mailbox round trips | 1 | 8.323 / 392.832 | 336.920 / 19.934 |
-| Mailbox round trips | 12 | 8.425 / 378.664 | 489.228 / 25.654 |
-| Actor Mandelbrot | 1 | 7.443 / 406.659 | 272.838 / 781.040 |
-| Actor Mandelbrot | 12 | 13.322 / 384.623 | 29.208 / 87.764 |
+| Prime counting | 1 | 9.295 / 401.723 | 48.050 / 25.126 |
+| Prime counting | 12 | 7.838 / 390.587 | 47.067 / 25.079 |
+| UTF-8 split and join | 1 | 6.903 / 400.070 | 50.244 / 66.210 |
+| UTF-8 split and join | 12 | 9.943 / 388.664 | 47.173 / 68.061 |
+| Binary record decoding | 1 | 8.127 / 400.832 | 5.146 / 0.315 |
+| Binary record decoding | 12 | 8.288 / 383.023 | 5.181 / 0.312 |
+| Mailbox round trips | 1 | 8.280 / 387.733 | 20.379 / 20.023 |
+| Mailbox round trips | 12 | 15.098 / 372.955 | 451.948 / 27.571 |
+| Actor Mandelbrot | 1 | 3.965 / 402.035 | 270.595 / 776.398 |
+| Actor Mandelbrot | 12 | 8.305 / 376.272 | 29.840 / 90.773 |
 
-A separate five-launch run at 128 logical CPUs measured the Mandelbrot
-workload at 15.440 / 519.802 ms to first output and 16.708 / 29.957 ms warmed.
-Its matching single-CPU warmed medians were 278.367 / 784.040 ms.
+The preceding release, `r256-e8f68a`, needed 336.920 ms for the
+single-CPU mailbox workload. Running the root and children on the same
+thread with one worker reduced that median to 20.379 ms.
+
+A separate five-launch run of `r256-e8f68a` at 128 logical CPUs measured the
+Mandelbrot workload at 15.440 / 519.802 ms to first output and 16.708 /
+29.957 ms warmed. Its matching single-CPU warmed medians were 278.367 /
+784.040 ms.
