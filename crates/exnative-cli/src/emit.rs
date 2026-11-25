@@ -346,6 +346,10 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
                 .reachability
                 .capabilities
                 .contains_key("rescue-argument-error")
+            || program
+                .reachability
+                .capabilities
+                .contains_key("rescue-regex-compile-error")
             || grapheme_slices
             || codepoints
             || program
@@ -4166,6 +4170,10 @@ fn expression<'a>(
                         RescueMessage::Argument => {
                             rust.push_str("{ ");
                             "Binary::from_buffer(_try_error.argument_message())"
+                        }
+                        RescueMessage::RegexCompile => {
+                            rust.push_str("{ ");
+                            "Binary::from_buffer(_try_error.regex_compile_message())"
                         }
                         RescueMessage::MatchException(term) => {
                             rust.push_str("{ let RuntimeError::TypedMatchException { term: _term, .. } = _try_error.source_error() else { return Err(_try_error); }; ");

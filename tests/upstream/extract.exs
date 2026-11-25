@@ -49,6 +49,7 @@ defmodule NativeUpstreamExtract do
              "Unicode",
              "compile/1",
              "compile/1 with Erlang options",
+             "compile!/1",
              "opts/1",
              "names/1",
              "match?/2",
@@ -245,13 +246,19 @@ defmodule NativeUpstreamExtract do
             end
 
             defmacro assert_raise(type, message, assertion) do
+              match_message =
+                case message do
+                  {:sigil_r, _, _} -> quote(do: Exception.message(error) =~ unquote(message))
+                  _ -> quote(do: Exception.message(error) == unquote(message))
+                end
+
               quote do
                 result =
                   try do
                     unquote(assertion).()
                     false
                   rescue
-                    error in [unquote(type)] -> Exception.message(error) == unquote(message)
+                    error in [unquote(type)] -> unquote(match_message)
                   end
 
                 assert(result)

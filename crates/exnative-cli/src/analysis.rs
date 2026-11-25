@@ -1672,6 +1672,7 @@ pub enum RescueMessage {
     Raised,
     Arithmetic,
     Argument,
+    RegexCompile,
     MatchException(Type),
 }
 
@@ -3847,6 +3848,12 @@ impl Analyzer<'_> {
                             "rescue-argument-error",
                             class,
                         ),
+                        Some([class]) if class == "Regex.CompileError" => (
+                            self.exception_shape(class),
+                            RescueMessage::RegexCompile,
+                            "rescue-regex-compile-error",
+                            class,
+                        ),
                         Some([class])
                             if let Some(exception) = MatchException::from_class(class) =>
                         {
@@ -4509,9 +4516,10 @@ impl Analyzer<'_> {
                     .and_then(MatchException::from_class);
                 let field = match module.as_str() {
                     _ if exception.is_some() => "term",
-                    "Elixir.RuntimeError" | "Elixir.ArithmeticError" | "Elixir.ArgumentError" => {
-                        "message"
-                    }
+                    "Elixir.RuntimeError"
+                    | "Elixir.ArithmeticError"
+                    | "Elixir.ArgumentError"
+                    | "Elixir.Regex.CompileError" => "message",
                     _ => return Err(unsupported()),
                 };
                 let (_, ty) = fields

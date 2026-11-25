@@ -189,6 +189,14 @@ impl RuntimeError {
         })
     }
 
+    fn regex_compile_message(&self) -> Vec<u8> {
+        self.to_string()
+            .strip_prefix("** (Regex.CompileError) ")
+            .expect("regex compile error display has an exception prefix")
+            .as_bytes()
+            .to_vec()
+    }
+
     fn report(&self) -> std::process::ExitCode {
         if let Self::Exited(reason) = self
             && let Some(status) = reason.exit_status()
