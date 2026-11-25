@@ -1307,7 +1307,7 @@ fn map_has_key(
     map: &str,
     ty: Type,
     key: Type,
-    bad_map: Option<Type>,
+    raise: &impl Fn(&str, Type) -> String,
     representation: Representation<'_>,
 ) -> String {
     let shapes = representation.shapes;
@@ -1316,7 +1316,7 @@ fn map_has_key(
             let Type::Shape(id) = ty else { unreachable!() };
             let mut search = format!("match {map} {{ ");
             for (index, &member) in members.iter().enumerate() {
-                let present = map_has_key("_member", member, key, bad_map, representation);
+                let present = map_has_key("_member", member, key, raise, representation);
                 write!(search, "Shape{id}::V{index}(_member) => {present}, ").unwrap();
             }
             search.push('}');
@@ -1344,11 +1344,7 @@ fn map_has_key(
             let atom = typed_operand("&_key", key, Type::Atom, representation);
             format!(r#"if matches!({atom}, Some(&({names}))) {{ "true" }} else {{ "false" }}"#)
         }
-        _ => {
-            let term = bad_map.expect("invalid map layout recorded");
-            let error = bad_map_error(map, ty, term, representation);
-            format!("return Err({error})")
-        }
+        _ => format!("return Err({})", raise(map, ty)),
     }
 }
 
@@ -4075,6 +4071,7 @@ fn expression<'a>(
             key,
             key_first,
             bad_map,
+            actor_arguments,
         } => {
             let operands = if *key_first {
                 [("_key", key), ("_map", map)]
@@ -4092,7 +4089,32 @@ fn expression<'a>(
                 expression(operand, indices, rust, line, mappings, representation);
                 rust.push_str("; ");
             }
-            let present = map_has_key("&_map", map.ty, key.ty, *bad_map, representation);
+            let raise = |value: &str, ty| {
+                let term = bad_map.expect("invalid map layout recorded");
+                let error = bad_map_error(value, ty, term, representation);
+                if let Some(arguments) = *actor_arguments
+                    && let Some(failures) = representation.actor_failures
+                    && failures.builtin_arguments.contains(&arguments)
+                    && let Some(origin) = representation.actor_frames.get(&actor_frames::site(expr))
+                {
+                    let shapes = representation.shapes;
+                    let element =
+                        list_element(arguments, shapes).expect("BIF arguments have an element");
+                    let key = coerce("_key.clone()", key.ty, element, shapes);
+                    let bad_value = coerce(&format!("(*({value})).clone()"), ty, element, shapes);
+                    let member = representation
+                        .match_exception_terms
+                        .binary_search(&arguments)
+                        .expect("actor BIF arguments retained");
+                    let frame = source_frame(origin, &expr.span);
+                    format!(
+                        r#"RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, builtin: Some(BuiltinFrame {{ function: "is_map_key", arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{key}, {bad_value}]))) }}), callers: Vec::new() }}))"#
+                    )
+                } else {
+                    error
+                }
+            };
+            let present = map_has_key("&_map", map.ty, key.ty, &raise, representation);
             write!(rust, "{present} }}").unwrap();
         }
         ExprKind::MapSize(value) | ExprKind::ListLength(value) => {
@@ -5956,7 +5978,7 @@ fn sourced_error(
         Some(origin) if representation.actor_failures.is_some() => {
             let origin = source_frame(origin, span);
             format!(
-                "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {origin}, callers: Vec::new() }}))"
+                "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {origin}, builtin: None, callers: Vec::new() }}))"
             )
         }
         _ => error,
@@ -6146,6 +6168,33 @@ fn emit_actor_failures(
 "#
             )
         });
+    let builtin_arguments = if failures.builtin_arguments.is_empty() {
+        String::new()
+    } else {
+        let mut cases = String::new();
+        for ty in &failures.builtin_arguments {
+            let member = representation
+                .match_exception_terms
+                .binary_search(ty)
+                .expect("actor BIF arguments retained");
+            let arguments = coerce("(*arguments).clone()", *ty, failures.frame_argument, shapes);
+            write!(
+                cases,
+                "MatchExceptionTerm::V{member}(arguments) => {arguments}, "
+            )
+            .unwrap();
+        }
+        format!(
+            r#"
+    if let Some(builtin) = &failure.builtin {{
+        let arguments = match builtin.arguments.as_ref() {{ {cases} _ => unreachable!("retained BIF arguments") }};
+        let error_info = crate::ExnShared::new(NativeMap::from([("module", "erl_erts_errors")]));
+        let location = List::from_array([crate::ExnShared::new(("error_info", {error_info}))]);
+        frames.push(crate::ExnShared::new(("erlang", builtin.function, arguments, location)));
+    }}
+"#
+        )
+    };
     let source_argument = failures.function_clause.as_ref().map_or_else(
         || arity.clone(),
         |layout| {
@@ -6161,7 +6210,7 @@ fn emit_actor_failures(
             )
         },
     );
-    writeln!(rust, "fn actor_source_stack(failure: &SourceFailure, exception_info: bool) -> {stack} {{\n    let mut frames = Vec::with_capacity(1 + failure.callers.len());{builtin_frame}\n    for (depth, origin) in std::iter::once(&failure.origin).chain(&failure.callers).enumerate() {{\n        let file = List::from_values(origin.file.chars().map(|point| {point}).collect::<Vec<_>>().into_iter());\n        let mut properties = vec![crate::ExnShared::new((\"file\", {file})), crate::ExnShared::new((\"line\", {line}))];\n        if depth == 0 && exception_info {{ let error_info = crate::ExnShared::new(NativeMap::from([(\"module\", \"Elixir.Exception\")])); properties.push(crate::ExnShared::new((\"error_info\", {error_info}))); }}\n        frames.push(crate::ExnShared::new((origin.module, origin.function, {source_argument}, List::from_values(properties.into_iter()))));\n    }}\n    List::from_values(frames.into_iter())\n}}").unwrap();
+    writeln!(rust, "fn actor_source_stack(failure: &SourceFailure, exception_info: bool) -> {stack} {{\n    let mut frames = Vec::with_capacity(1 + failure.callers.len());{builtin_frame}{builtin_arguments}\n    for (depth, origin) in std::iter::once(&failure.origin).chain(&failure.callers).enumerate() {{\n        let file = List::from_values(origin.file.chars().map(|point| {point}).collect::<Vec<_>>().into_iter());\n        let mut properties = vec![crate::ExnShared::new((\"file\", {file})), crate::ExnShared::new((\"line\", {line}))];\n        if depth == 0 && exception_info {{ let error_info = crate::ExnShared::new(NativeMap::from([(\"module\", \"Elixir.Exception\")])); properties.push(crate::ExnShared::new((\"error_info\", {error_info}))); }}\n        frames.push(crate::ExnShared::new((origin.module, origin.function, {source_argument}, List::from_values(properties.into_iter()))));\n    }}\n    List::from_values(frames.into_iter())\n}}").unwrap();
 
     let target = representation.actor_exit;
     let generic = actor_exit_reason(

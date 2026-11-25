@@ -87,7 +87,14 @@ impl std::fmt::Debug for ArithmeticOperands {
 struct SourceFailure {
     cause: RuntimeError,
     origin: SourceFrame,
+    builtin: Option<BuiltinFrame>,
     callers: Vec<SourceFrame>,
+}
+
+#[derive(Debug)]
+struct BuiltinFrame {
+    function: &'static str,
+    arguments: Box<MatchExceptionTerm>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -122,7 +129,9 @@ impl RuntimeError {
         if let Self::Source(failure) = &mut self
             && failure.callers.len()
                 + 1
-                + usize::from(matches!(failure.cause, Self::ArithmeticCall(..)))
+                + usize::from(
+                    failure.builtin.is_some() || matches!(failure.cause, Self::ArithmeticCall(..)),
+                )
                 < DEFAULT_BACKTRACE_DEPTH
             && failure.callers.last().unwrap_or(&failure.origin) != &frame
         {
@@ -140,7 +149,9 @@ impl RuntimeError {
 
     fn function_clause_info(&self) -> Option<FunctionClauseInfo> {
         match self.source_error() {
-            Self::SourceFunctionClause(info) | Self::TypedFunctionClause { function: info, .. } => Some(**info),
+            Self::SourceFunctionClause(info) | Self::TypedFunctionClause { function: info, .. } => {
+                Some(**info)
+            }
             _ => None,
         }
     }
@@ -202,7 +213,9 @@ impl RuntimeError {
             Self::Raised(_) => "RuntimeError",
             Self::RegexCompile(..) | Self::RegexPattern(..) => "Regex.CompileError",
             Self::CaseClause(_) => "CaseClauseError",
-            Self::FunctionClause(_) | Self::SourceFunctionClause(_) | Self::TypedFunctionClause { .. } => "FunctionClauseError",
+            Self::FunctionClause(_)
+            | Self::SourceFunctionClause(_)
+            | Self::TypedFunctionClause { .. } => "FunctionClauseError",
             Self::BadFunction(_) => "BadFunctionError",
             Self::BadArity { .. } => "BadArityError",
             Self::Key(_) => "KeyError",

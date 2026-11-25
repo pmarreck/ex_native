@@ -304,6 +304,29 @@ def check_map_key(source, paths, work, env):
                 assert banner(native.stderr) == stderr, native
 
 
+def check_map_key_argument(source, application, work, env):
+    definitions = source.read_text().splitlines()
+    oracle = ["elixir", "-r", source, "-e",
+              "Logger.configure(level: :none); NativeMapKeyArgument.main()", "--"]
+    native = [application["executable"]]
+    cases = {"kernel": "kernel_key", "map": "map_key", "wrapped": "erlang_key"}
+    caller = next(line for line, text in enumerate(definitions, 1) if "result = erlang_key(" in text)
+    for api, function in cases.items():
+        origin = next(line for line, text in enumerate(definitions, 1) if f"def {function}(" in text)
+        for mode, word in [("map", "present"), ("map", "café"), ("invalid", "café")]:
+            beam = run(oracle, (api, mode, word), work, env)
+            compiled = run(native, (api, mode, word), work, env)
+            assert beam.returncode == compiled.returncode == 0 and beam.stderr == b"", (beam, compiled)
+            if mode == "invalid":
+                expected_caller = caller if api == "wrapped" else "no caller"
+                expected = f"{function}\n{origin}\n{expected_caller}\n".encode()
+                error = '** (BadMapError) expected a map, got:\n\n    {:bad, "café"}\n\n'.encode()
+            else:
+                expected, error = b"normal\n", b""
+            assert beam.stdout == compiled.stdout == expected, (beam, compiled)
+            assert compiled.stderr == error, compiled
+
+
 def check_cond_clause(source, paths, work, env):
     definitions = source.read_text().splitlines()
     origin = next(line for line, text in enumerate(definitions, 1) if '== "second"' in text)
@@ -372,6 +395,7 @@ if __name__ == "__main__":
         check_with_failures(source / "failures.ex", paths["with-failures"], work, env)
         check_bad_boolean(source / "bad-boolean.ex", paths, work, env)
         check_map_key(source / "map-key.ex", paths, work, env)
+        check_map_key_argument(source / "map-key-argument.ex", paths["monitor-map-key-argument"], work, env)
         check_cond_clause(source / "cond-clause.ex", paths, work, env)
         check_function_clause(source / "function-clause.ex", paths, work, env)
         check_arithmetic_failures(source / "failures.ex", paths["arithmetic-failures"], work, env)

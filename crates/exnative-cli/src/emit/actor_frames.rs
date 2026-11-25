@@ -33,6 +33,13 @@ fn collect_calls<'a>(
         || matches!(&expression.kind, ExprKind::Cond(_))
         || matches!(
             &expression.kind,
+            ExprKind::MapHasKey {
+                actor_arguments: Some(_),
+                ..
+            }
+        )
+        || matches!(
+            &expression.kind,
             ExprKind::MapPut {
                 require_present: true,
                 ..

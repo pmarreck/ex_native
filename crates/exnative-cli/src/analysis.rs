@@ -1174,6 +1174,7 @@ pub struct ActorFailures {
     pub matched: BTreeMap<(MatchException, Type), FailureLayout>,
     pub bad_boolean: BTreeMap<Type, FailureLayout>,
     pub arithmetic: Option<ArithmeticFailureLayout>,
+    pub builtin_arguments: BTreeSet<Type>,
     pub cond_clause: Option<Type>,
     pub function_clause: Option<FunctionClauseFailureLayout>,
 }
@@ -1209,6 +1210,7 @@ impl Program {
         if let Some(failures) = &self.actor_failures {
             terms.extend(failures.matched.keys().map(|(_, ty)| *ty));
             terms.extend(failures.bad_boolean.keys().copied());
+            terms.extend(&failures.builtin_arguments);
             if let Some(layout) = &failures.function_clause {
                 terms.extend(&layout.arguments);
             }
@@ -2199,6 +2201,7 @@ pub enum ExprKind {
         key: Box<TypedExpr>,
         key_first: bool,
         bad_map: Option<Type>,
+        actor_arguments: Option<Type>,
     },
     MapSize(Box<TypedExpr>),
     ListLength(Box<TypedExpr>),
@@ -2901,6 +2904,7 @@ impl Analyzer<'_> {
         let mut thrown = BTreeSet::new();
         let mut matched = BTreeSet::new();
         let mut bad_boolean = BTreeSet::new();
+        let mut builtin_arguments = BTreeSet::new();
         let mut has_arithmetic = false;
         let mut has_cond_clause = false;
         let mut function_arguments = BTreeSet::new();
@@ -2930,6 +2934,14 @@ impl Analyzer<'_> {
                     ..
                 } => {
                     function_arguments.insert(*arguments);
+                }
+                ExprKind::MapHasKey {
+                    bad_map: Some(term),
+                    actor_arguments: Some(arguments),
+                    ..
+                } => {
+                    builtin_arguments.insert(*arguments);
+                    matched.insert((MatchException::BadMap, *term));
                 }
                 kind => {
                     has_arithmetic |= actor_division_name(kind).is_some();
@@ -2965,6 +2977,7 @@ impl Analyzer<'_> {
             [Type::Integer]
                 .into_iter()
                 .chain(operands)
+                .chain(builtin_arguments.iter().copied())
                 .chain(function_arguments.iter().copied()),
         );
         let frame = self
@@ -3028,6 +3041,7 @@ impl Analyzer<'_> {
             matched,
             bad_boolean,
             arithmetic,
+            builtin_arguments,
             cond_clause,
             function_clause,
         })
@@ -6880,6 +6894,17 @@ impl Analyzer<'_> {
                     self.record_capability("map-key-type-check", adapter.name());
                     Some(self.shapes.union(rejected))
                 };
+                let actor_arguments = bad_map.and_then(|term| {
+                    if self.target == Target::Actor
+                        && self.shapes.is_sendable(key.ty)
+                        && self.shapes.is_sendable(term)
+                    {
+                        let element = self.shapes.union([key.ty, term]);
+                        Some(self.shapes.list(Some(element)))
+                    } else {
+                        None
+                    }
+                });
                 (
                     Type::Atom,
                     ExprKind::MapHasKey {
@@ -6887,6 +6912,7 @@ impl Analyzer<'_> {
                         key: Box::new(key),
                         key_first,
                         bad_map,
+                        actor_arguments,
                     },
                 )
             }
