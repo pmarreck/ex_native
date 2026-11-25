@@ -20,6 +20,11 @@ pub enum Shape {
         initial: Type,
         next: Type,
     },
+    StreamResource {
+        start: Type,
+        next: Type,
+        after: Type,
+    },
     Struct {
         module: String,
         fields: Vec<(String, Type)>,
@@ -99,7 +104,9 @@ impl Shapes {
             Some(Shape::List(field)) => field.is_none_or(|field| self.has_exact_hash(field)),
             Some(Shape::Map(_)) => false,
             Some(Shape::Closure { .. }) => false,
-            Some(Shape::RegexProgram | Shape::StreamIterate { .. }) => false,
+            Some(
+                Shape::RegexProgram | Shape::StreamIterate { .. } | Shape::StreamResource { .. },
+            ) => false,
             Some(Shape::Function { .. }) => true,
             None => ty.comparison_rank().is_some() || ty == Type::BinaryList,
         }
@@ -181,6 +188,10 @@ impl Shapes {
 
     pub fn stream_iterate(&mut self, initial: Type, next: Type) -> Type {
         self.intern(Shape::StreamIterate { initial, next })
+    }
+
+    pub fn stream_resource(&mut self, start: Type, next: Type, after: Type) -> Type {
+        self.intern(Shape::StreamResource { start, next, after })
     }
 
     fn intern(&mut self, shape: Shape) -> Type {

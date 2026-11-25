@@ -35,6 +35,20 @@ impl Analyzer<'_> {
         Ok((layout, ExprKind::Tuple(vec![initial, next])))
     }
 
+    pub(in crate::analysis) fn stream_resource(
+        &mut self,
+        start: TypedExpr,
+        next: TypedExpr,
+        after: TypedExpr,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let name = Adapter::StreamResource.name();
+        self.iteration_callback(&start, name, 0)?;
+        self.iteration_callback(&next, name, 1)?;
+        self.iteration_callback(&after, name, 1)?;
+        let layout = self.shapes.stream_resource(start.ty, next.ty, after.ty);
+        Ok((layout, ExprKind::Tuple(vec![start, next, after])))
+    }
+
     pub(in crate::analysis) fn consume_stream(
         &mut self,
         operation: StreamOperation,
@@ -49,35 +63,16 @@ impl Analyzer<'_> {
                 &bound.span,
             ));
         }
-        let Some(Shape::StreamIterate { initial, next }) = self.shapes.get(stream.ty) else {
-            unreachable!("stream consumer requires a stream");
-        };
-        let (initial, callback_type) = (*initial, *next);
-        let local = |label, ty, kind| TypedExpr {
-            id: format!("{}.stream.{label}", stream.id),
-            span: span.clone(),
-            ty,
-            kind,
+        let (initial, callback) = match self.shapes.get(stream.ty) {
+            Some(Shape::StreamIterate { initial, next }) => (*initial, *next),
+            Some(Shape::StreamResource { .. }) => {
+                return self.consume_resource(operation, stream, bound, span);
+            }
+            _ => unreachable!("stream consumer requires a stream"),
         };
         let (state, next) =
             self.stable_accumulator(initial, span, "Stream.iterate/2", |analyzer, state| {
-                let callback = local("callback", callback_type, ExprKind::StreamNext);
-                let value = local(
-                    "state",
-                    state,
-                    ExprKind::ForItem {
-                        bit_frame: false,
-                        preserve: false,
-                    },
-                );
-                let id = format!("{}.stream.next", stream.id);
-                let (ty, kind) = analyzer.invoke_values(&id, span, callback, vec![value])?;
-                Ok(TypedExpr {
-                    id,
-                    span: span.clone(),
-                    ty,
-                    kind,
-                })
+                analyzer.call_stream_field(&stream, 1, callback, Some(state), span)
             })?;
         let result = match operation {
             StreamOperation::Take => self.shapes.list(Some(state)),
@@ -94,6 +89,128 @@ impl Analyzer<'_> {
                 next: Box::new(next),
             },
         ))
+    }
+
+    fn call_stream_field(
+        &mut self,
+        stream: &TypedExpr,
+        field: usize,
+        function: Type,
+        state: Option<Type>,
+        span: &Span,
+    ) -> Result<TypedExpr, Diagnostic> {
+        let id = format!("{}.stream.callback.{field}", stream.id);
+        let callback = TypedExpr {
+            id: format!("{id}.callee"),
+            span: span.clone(),
+            ty: function,
+            kind: ExprKind::StreamField(field),
+        };
+        let args = state
+            .into_iter()
+            .map(|ty| TypedExpr {
+                id: format!("{id}.state"),
+                span: span.clone(),
+                ty,
+                kind: ExprKind::ForItem {
+                    bit_frame: false,
+                    preserve: false,
+                },
+            })
+            .collect();
+        let (ty, kind) = self.invoke_values(&id, span, callback, args)?;
+        Ok(TypedExpr {
+            id,
+            span: span.clone(),
+            ty,
+            kind,
+        })
+    }
+
+    fn consume_resource(
+        &mut self,
+        operation: StreamOperation,
+        stream: TypedExpr,
+        bound: TypedExpr,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let Some(Shape::StreamResource { start, next, after }) = self.shapes.get(stream.ty) else {
+            unreachable!("resource enumeration requires resource callbacks");
+        };
+        let (start, next, after) = (*start, *next, *after);
+        let start = self.call_stream_field(&stream, 0, start, None, span)?;
+        let (state, next) = self.stable_state(
+            start.ty,
+            span,
+            Adapter::StreamResource.name(),
+            |analyzer, state| {
+                let step = analyzer.call_stream_field(&stream, 1, next, Some(state), span)?;
+                let (successor, _) = analyzer.resource_layout(&step)?;
+                Ok((step, successor))
+            },
+        )?;
+        let after = self.call_stream_field(&stream, 2, after, Some(state), span)?;
+        let (_, element) = self.resource_layout(&next)?;
+        let hit = if operation == StreamOperation::Fetch {
+            element.map(|element| self.shapes.tuple(vec![Type::Atom, element]))
+        } else {
+            None
+        };
+        let ty = match operation {
+            StreamOperation::Take => self.shapes.list(element),
+            StreamOperation::Fetch => self.shapes.union(hit.into_iter().chain([Type::Atom])),
+        };
+        self.record_capability("resource-consumption", Adapter::StreamResource.name());
+        Ok((
+            ty,
+            ExprKind::ResourceConsume {
+                operation,
+                stream: Box::new(stream),
+                bound: Box::new(bound),
+                state,
+                element,
+                hit,
+                callbacks: Box::new([start, next, after]),
+            },
+        ))
+    }
+
+    fn resource_layout(
+        &mut self,
+        step: &TypedExpr,
+    ) -> Result<(Option<Type>, Option<Type>), Diagnostic> {
+        if step.diverges() {
+            return Ok((None, None));
+        }
+        let invalid = || {
+            self.reject(
+                "EXN-TYPE-UNRESOLVED",
+                "Stream.resource/3 requires next results shaped as {list, state} or {:halt, state}",
+                &step.span,
+            )
+        };
+        let mut states = Vec::new();
+        let mut items = Vec::new();
+        for ty in self.shapes.alternatives(&step.ty) {
+            let Some(Shape::Tuple(fields)) = self.shapes.get(*ty) else {
+                return Err(invalid());
+            };
+            let [batch, state] = fields.as_slice() else {
+                return Err(invalid());
+            };
+            states.push(*state);
+            for &ty in self.shapes.alternatives(batch) {
+                if ty != Type::Atom {
+                    let Some(element) = self.shapes.list_element(ty) else {
+                        return Err(invalid());
+                    };
+                    items.extend(element);
+                }
+            }
+        }
+        let state = (!states.is_empty()).then(|| self.shapes.union(states));
+        let element = (!items.is_empty()).then(|| self.shapes.union(items));
+        Ok((state, element))
     }
 
     pub(in crate::analysis) fn list_predicate(
@@ -1011,15 +1128,29 @@ impl Analyzer<'_> {
         operation: &str,
         mut step: impl FnMut(&mut Self, Type) -> Result<TypedExpr, Diagnostic>,
     ) -> Result<(Type, TypedExpr), Diagnostic> {
+        self.stable_state(initial, span, operation, |analyzer, state| {
+            let value = step(analyzer, state)?;
+            let next = (!value.diverges()).then_some(value.ty);
+            Ok((value, next))
+        })
+    }
+
+    fn stable_state(
+        &mut self,
+        initial: Type,
+        span: &Span,
+        operation: &str,
+        mut step: impl FnMut(&mut Self, Type) -> Result<(TypedExpr, Option<Type>), Diagnostic>,
+    ) -> Result<(Type, TypedExpr), Diagnostic> {
         let mut ty = initial;
         // A step that nests its previous accumulator can produce a new layout on every pass.
         const MAX_LAYOUT_PASSES: usize = 16;
         for _ in 0..MAX_LAYOUT_PASSES {
-            let value = step(self, ty)?;
-            if value.diverges() {
+            let (value, candidate) = step(self, ty)?;
+            let Some(candidate) = candidate else {
                 return Ok((ty, value));
-            }
-            let expanded = self.shapes.union([ty, value.ty]);
+            };
+            let expanded = self.shapes.union([ty, candidate]);
             if expanded == ty {
                 return Ok((ty, value));
             }

@@ -287,6 +287,7 @@ impl Proof<'_> {
             | ExprKind::ForYield { .. }
             | ExprKind::ForReduce { .. }
             | ExprKind::StreamConsume { .. }
+            | ExprKind::ResourceConsume { .. }
             | ExprKind::ForUpdate { .. }
             | ExprKind::ForLoop { .. }
             | ExprKind::ForFilter { .. }
@@ -345,7 +346,7 @@ impl Proof<'_> {
             | ExprKind::Float(_)
             | ExprKind::ForItem { .. }
             | ExprKind::ForSource { .. }
-            | ExprKind::StreamNext
+            | ExprKind::StreamField(_)
             | ExprKind::ForAccumulator
             | ExprKind::CollectorValue(_)
             | ExprKind::BitOffset(_)

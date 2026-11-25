@@ -1,0 +1,155 @@
+use super::{Mapping, Representation, coerce, expression, signed_offset, type_name};
+use crate::analysis::{ExprKind, FunctionId, StreamOperation, Type, TypedExpr};
+use crate::shapes::Shape;
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+pub(super) fn consume<'a>(
+    expr: &'a TypedExpr,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    let ExprKind::ResourceConsume {
+        operation,
+        stream,
+        bound,
+        state,
+        element,
+        hit,
+        callbacks,
+    } = &expr.kind
+    else {
+        unreachable!("resource emitter requires a resource enumeration")
+    };
+    let [start, next, cleanup] = callbacks.as_ref();
+    let shapes = representation.shapes;
+    let state_type = type_name(*state, representation);
+    let next_type = type_name(next.ty, representation);
+    rust.push_str("{ let _for_source = ");
+    expression(stream, indices, rust, line, mappings, representation);
+    rust.push_str("; let _number = ");
+    expression(bound, indices, rust, line, mappings, representation);
+    rust.push_str(signed_offset(representation.bigint));
+    rust.push_str("let _limit = _offset.unwrap_or(usize::MAX); ");
+    if *operation == StreamOperation::Take {
+        rust.push_str("if _limit == 0 { List::from_array([]) } else { ");
+    }
+    rust.push_str("let _start = ");
+    expression(start, indices, rust, line, mappings, representation);
+    let initial = coerce("_start", start.ty, *state, shapes);
+    write!(rust, "; let mut _state: {state_type} = {initial}; let _advance = |_for_item: {state_type}| -> Result<{next_type}, RuntimeError> {{ Ok(").unwrap();
+    expression(next, indices, rust, line, mappings, representation);
+    write!(
+        rust,
+        ") }}; let _cleanup = |_for_item: {state_type}| -> Result<(), RuntimeError> {{ let _ = "
+    )
+    .unwrap();
+    expression(cleanup, indices, rust, line, mappings, representation);
+    rust.push_str("; Ok(()) }; ");
+
+    if let Some(element) = element {
+        let item_type = type_name(*element, representation);
+        rust.push_str("let mut _items = std::collections::VecDeque::new(); ");
+        if *operation == StreamOperation::Fetch {
+            rust.push_str("let mut _remaining = _limit; ");
+        }
+        write!(rust, "let mut _accept = |item: {item_type}| {{ if _negative {{ if _items.len() == _limit {{ _items.pop_front(); }} _items.push_back(item); false }} else {{ ").unwrap();
+        match operation {
+            StreamOperation::Take => rust.push_str("_items.push_back(item); _items.len() == _limit"),
+            StreamOperation::Fetch => rust.push_str("if _remaining == 0 { _items.push_back(item); true } else { _remaining -= 1; false }"),
+        }
+        rust.push_str(" } }; ");
+    }
+
+    rust.push_str("'resource: loop { let _batch = match _advance(_state.clone()) { Ok(batch) => batch, Err(error) => { _cleanup(_state)?; return Err(error); } }; ");
+    if next.diverges() {
+        rust.push_str("unreachable!(\"diverging resource callback returned\"); ");
+    } else {
+        emit_batch(rust, next.ty, *state, *element, representation);
+    }
+    rust.push_str("} _cleanup(_state)?; ");
+    match operation {
+        StreamOperation::Take => {
+            rust.push_str(if element.is_some() {
+                "List::from_values(_items.into_iter()) } }"
+            } else {
+                "List::from_array([]) } }"
+            });
+        }
+        StreamOperation::Fetch => {
+            let missing = coerce("\"error\"", Type::Atom, expr.ty, shapes);
+            if let Some(hit) = hit {
+                let found = coerce("std::rc::Rc::new((\"ok\", item))", *hit, expr.ty, shapes);
+                write!(rust, "let _found = if _negative && _items.len() < _limit {{ None }} else {{ _items.pop_front() }}; match _found {{ Some(item) => {found}, None => {missing} }} }}").unwrap();
+            } else {
+                write!(rust, "{missing} }}").unwrap();
+            }
+        }
+    }
+}
+
+fn emit_batch(
+    rust: &mut String,
+    ty: Type,
+    state: Type,
+    element: Option<Type>,
+    representation: Representation<'_>,
+) {
+    let shapes = representation.shapes;
+    match shapes.get(ty) {
+        Some(Shape::Union(members)) => {
+            let Type::Shape(id) = ty else { unreachable!() };
+            rust.push_str("match _batch { ");
+            for (index, member) in members.iter().enumerate() {
+                write!(rust, "Shape{id}::V{index}(_batch) => {{ ").unwrap();
+                emit_batch(rust, *member, state, element, representation);
+                rust.push_str("}, ");
+            }
+            rust.push_str("} ");
+        }
+        Some(Shape::Tuple(fields)) => {
+            let [entries, step_state] = fields.as_slice() else {
+                unreachable!()
+            };
+            let next_state = coerce("_batch.1.clone()", *step_state, state, shapes);
+            write!(rust, "_state = {next_state}; let _entries = &_batch.0; ").unwrap();
+            emit_entries(rust, *entries, element, representation);
+        }
+        _ => unreachable!("resource next callback returns a pair"),
+    }
+}
+
+fn emit_entries(
+    rust: &mut String,
+    ty: Type,
+    element: Option<Type>,
+    representation: Representation<'_>,
+) {
+    let shapes = representation.shapes;
+    if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, shapes.get(ty)) {
+        rust.push_str("match _entries { ");
+        for (index, member) in members.iter().enumerate() {
+            write!(rust, "Shape{id}::V{index}(_entries) => {{ ").unwrap();
+            emit_entries(rust, *member, element, representation);
+            rust.push_str("}, ");
+        }
+        rust.push_str("} ");
+    } else if ty == Type::Atom {
+        rust.push_str("if *_entries == \"halt\" { break 'resource; } _cleanup(_state)?; return Err(RuntimeError::EnumerableAtom(*_entries)); ");
+    } else if let Some(Some(item)) = shapes.list_element(ty) {
+        let item = coerce(
+            "entry",
+            item,
+            element.expect("resource item layout"),
+            shapes,
+        );
+        write!(
+            rust,
+            "for entry in _entries.iter().cloned() {{ if _accept({item}) {{ break 'resource; }} }} "
+        )
+        .unwrap();
+    }
+}

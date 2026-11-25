@@ -463,6 +463,7 @@
         repeat_values = applicationFor snippetFixtures "workloads" "NativeSnippetWorkloads.repeat_values/0" bigintVendor;
         fibonacci = applicationFor snippetFixtures "workloads" "NativeSnippetWorkloads.fibonacci/0" bigintVendor;
         stream_iterate = applicationFor snippetFixtures "stream" "NativeStreamIterate.main/0" bigintVendor;
+        stream_resource = applicationFor snippetFixtures "resource" "NativeResourceStream.main/0" bigintVendor;
         population_benchmark = applicationFor snippetFixtures "workloads" "NativeSnippetWorkloads.population_benchmark/0" bigintVendor;
         maze-render = applicationFor snippetFixtures "maze" "Maze.render_fixture/0" bigintVendor;
         maze-render-benchmark = applicationFor snippetFixtures "maze" "Maze.benchmark/0" bigintVendor;

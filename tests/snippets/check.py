@@ -203,6 +203,66 @@ def check_additional(source, paths, root, env):
                   b"true\ntrue\nfalse\nfalse\nfalse\nfalse\n")
 
 
+def check_resource_stream(source, paths, root, env):
+    elixir = ["elixir", "-r", source, "-e", "NativeResourceStream.main()", "--"]
+    native = [paths["stream_resource"]["executable"]] if paths else None
+    constructed = b"constructed\n"
+    started = constructed + b"start\n"
+    two_steps = started + b"next\n0\nnext\n1\n"
+    three_steps = two_steps + b"next\n2\n"
+    exhausted = three_steps + b"next\n3\ncleanup\n99\n"
+    all_items = b"10\n11\n20\n"
+    huge = str(2**100)
+    cases = [
+        (("layouts",), b"true\n2\n2\ntrue\n"),
+        (("take", "ok", "0"), constructed),
+        (("take", "start", "0"), constructed),
+        (("take", "ok", "1"), two_steps + b"cleanup\n2\n10\n"),
+        (("take", "ok", "2"), two_steps + b"cleanup\n2\n10\n11\n"),
+        (("take", "ok", "3"), three_steps + b"cleanup\n3\n" + all_items),
+        (("take", "ok", "-2"), exhausted + b"11\n20\n"),
+        (("fetch", "ok", "0"), two_steps + b"cleanup\n2\n10\n"),
+        (("fetch", "ok", "1"), two_steps + b"cleanup\n2\n11\n"),
+        (("fetch", "ok", "2"), three_steps + b"cleanup\n3\n20\n"),
+        (("fetch", "ok", "-1"), exhausted + b"20\n"),
+        (("fetch", "ok", "-2"), exhausted + b"11\n"),
+    ]
+    cases.extend((("take", "ok", bound), exhausted + all_items) for bound in ("4", "-9", huge, f"-{huge}"))
+    cases.extend((("fetch", "ok", bound), exhausted + b"missing\n") for bound in ("3", "-4", huge, f"-{huge}"))
+    for base, count in [(2, 8), (3, 10), (7, 10), (2**65 + 1, 4), (3, 0)]:
+        fractions = []
+        for index in range(1, count + 1):
+            numerator, denominator = 0, 1
+            while index:
+                index, digit = divmod(index, base)
+                numerator = numerator * base + digit
+                denominator *= base
+            fractions.extend([numerator, denominator])
+        cases.append((("halton", str(base), str(count)), lines(fractions)))
+
+    for args, expected in cases:
+        oracle = run([*elixir, *args], root, env)
+        assert oracle.stdout == expected and oracle.stderr == b"", (args, oracle)
+        if native:
+            actual = run([*native, *args], root, env)
+            assert actual.stdout == expected and actual.stderr == b"", (args, actual)
+
+    for args, printed, error in [
+        (("take", "start", "1"), started, b"** (RuntimeError) start failed\n"),
+        (("take", "next", "1"), two_steps + b"cleanup\n1\n", b"** (RuntimeError) next failed\n"),
+        (("fetch", "next", "2"), two_steps + b"cleanup\n1\n", b"** (RuntimeError) next failed\n"),
+        (("take", "after", "1"), two_steps + b"cleanup\n2\n", b"** (RuntimeError) cleanup failed\n"),
+        (("fetch", "after", "9"), exhausted, b"** (RuntimeError) cleanup failed\n"),
+        (("take", "both", "1"), two_steps + b"cleanup\n1\n", b"** (RuntimeError) cleanup failed\n"),
+        (("take", "invalid", "1"), two_steps + b"cleanup\n99\n",
+         b"** (Protocol.UndefinedError) protocol Enumerable not implemented for Atom\n\nGot value:\n\n    :invalid\n"),
+    ]:
+        for command in [elixir, native] if native else [elixir]:
+            result = subprocess.run([*command, *args], cwd=root, env=env, capture_output=True, timeout=30)
+            assert result.returncode == 1 and result.stdout == printed, (args, result)
+            assert result.stderr.startswith(error), (args, result.stderr)
+
+
 def check_stream_iterate(source, paths, root, env):
     elixir = ["elixir", "-r", source, "-e", "NativeStreamIterate.main()", "--"]
     native = [paths["stream_iterate"]["executable"]] if paths else None
@@ -366,4 +426,5 @@ if __name__ == "__main__":
         check_printable(source.with_name("printable.ex"), paths, root, env)
         check_sparkline(source.with_name("sparkline.ex"), paths, root, env)
         check_stream_iterate(source.with_name("stream.ex"), paths, root, env)
+        check_resource_stream(source.with_name("resource.ex"), paths, root, env)
     print("Original Elixir snippets matched the native executables" if paths else "Elixir snippet outputs verified")

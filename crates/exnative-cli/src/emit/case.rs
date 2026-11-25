@@ -572,7 +572,7 @@ pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'
                 )
             }
             Shape::Function { id, .. } => format!("{:?}.to_owned()", format!("&{id}")),
-            Shape::Closure { .. } | Shape::StreamIterate { .. } => {
+            Shape::Closure { .. } | Shape::StreamIterate { .. } | Shape::StreamResource { .. } => {
                 "\"anonymous function\".to_owned()".into()
             }
             Shape::RegexProgram => "\"compiled regex pattern\".to_owned()".into(),

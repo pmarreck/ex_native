@@ -137,6 +137,7 @@ pub enum Adapter {
     ListDuplicate,
     ListSequence(ListOperation),
     StreamIterate,
+    StreamResource,
     BinaryCopy,
     TupleSize,
     TupleElement,
@@ -334,6 +335,7 @@ impl Adapter {
             ("Enum", "take", 2) => Some(Self::ListSequence(ListOperation::Take)),
             ("Enum", "fetch", 2) => Some(Self::ListSequence(ListOperation::Fetch)),
             ("Stream", "iterate", 2) => Some(Self::StreamIterate),
+            ("Stream", "resource", 3) => Some(Self::StreamResource),
             ("String", "duplicate", 2) | ("binary", "copy", 2) => Some(Self::BinaryCopy),
             ("erlang" | "Kernel", "tuple_size", 1) => Some(Self::TupleSize),
             ("Kernel", "elem", 2) => Some(Self::TupleElement),
@@ -485,6 +487,7 @@ impl Adapter {
             Self::ListSequence(ListOperation::Take) => "Enum.take/2",
             Self::ListSequence(ListOperation::Fetch) => "Enum.fetch/2",
             Self::StreamIterate => "Stream.iterate/2",
+            Self::StreamResource => "Stream.resource/3",
             Self::BinaryCopy => "binary.copy/2",
             Self::TupleSize => "Kernel.tuple_size/1",
             Self::TupleElement => "Kernel.elem/2",
@@ -551,6 +554,7 @@ impl Adapter {
             | Self::ListFlatten => "typed-list",
             Self::ListSequence(_) | Self::ListDuplicate => "list-enumeration",
             Self::StreamIterate => "stream-iterate",
+            Self::StreamResource => "stream-resource",
             Self::BinaryCopy => "binary-copy",
             Self::TupleSize | Self::TupleElement => "typed-tuple",
             Self::BitSize | Self::ByteSize => "bit-segments",
@@ -954,6 +958,16 @@ impl TypedExpr {
                 from_ref(bound.as_ref()),
                 Some(next.as_ref()),
             ),
+            ExprKind::ResourceConsume {
+                stream,
+                bound,
+                callbacks,
+                ..
+            } => (
+                from_ref(stream.as_ref()),
+                callbacks.as_slice(),
+                Some(bound.as_ref()),
+            ),
             ExprKind::RegexReplace {
                 regex,
                 subject,
@@ -984,7 +998,7 @@ impl TypedExpr {
             | ExprKind::Argv
             | ExprKind::ForItem { .. }
             | ExprKind::ForSource { .. }
-            | ExprKind::StreamNext
+            | ExprKind::StreamField(_)
             | ExprKind::ForAccumulator
             | ExprKind::CollectorValue(_)
             | ExprKind::BitOffset(_)
@@ -1266,6 +1280,15 @@ pub enum ExprKind {
         state: Type,
         next: Box<TypedExpr>,
     },
+    ResourceConsume {
+        operation: StreamOperation,
+        stream: Box<TypedExpr>,
+        bound: Box<TypedExpr>,
+        state: Type,
+        element: Option<Type>,
+        hit: Option<Type>,
+        callbacks: Box<[TypedExpr; 3]>,
+    },
     ForUpdate {
         value: Box<TypedExpr>,
         destination: Type,
@@ -1274,7 +1297,7 @@ pub enum ExprKind {
     ForSource {
         plain_map: bool,
     },
-    StreamNext,
+    StreamField(usize),
     ForLoop {
         source: Box<TypedExpr>,
         domain: ForDomain,
@@ -3315,7 +3338,10 @@ impl Analyzer<'_> {
                     .alternatives(&function.ty)
                     .iter()
                     .map(|&ty| {
-                        if matches!(self.shapes.get(ty), Some(Shape::StreamIterate { .. })) {
+                        if matches!(
+                            self.shapes.get(ty),
+                            Some(Shape::StreamIterate { .. } | Shape::StreamResource { .. })
+                        ) {
                             return Ok(2);
                         }
                         let callable = self.callable(ty, &function.span)?;
@@ -3746,10 +3772,23 @@ impl Analyzer<'_> {
                 let next = args.next().expect("resolved Stream.iterate callback");
                 return self.stream_iterate(initial, next);
             }
+            Adapter::StreamResource => {
+                let start = args
+                    .next()
+                    .expect("resolved Stream.resource start callback");
+                let next = args.next().expect("resolved Stream.resource next callback");
+                let after = args
+                    .next()
+                    .expect("resolved Stream.resource cleanup callback");
+                return self.stream_resource(start, next, after);
+            }
             Adapter::ListSequence(operation) => {
                 let list = args.next().expect("resolved list enumeration arity");
                 if matches!(operation, ListOperation::Take | ListOperation::Fetch)
-                    && matches!(self.shapes.get(list.ty), Some(Shape::StreamIterate { .. }))
+                    && matches!(
+                        self.shapes.get(list.ty),
+                        Some(Shape::StreamIterate { .. } | Shape::StreamResource { .. })
+                    )
                 {
                     let bound = args.next().expect("resolved stream bound");
                     let operation = if operation == ListOperation::Take {

@@ -2,6 +2,7 @@ mod bit_build;
 mod case;
 mod comprehension;
 mod equality;
+mod resource;
 mod tail;
 
 use crate::analysis::{
@@ -246,6 +247,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         "list-access",
         "list-enumeration",
         "stream-consumption",
+        "resource-consumption",
     ]
     .iter()
     .any(|capability| program.reachability.capabilities.contains_key(*capability));
@@ -835,6 +837,16 @@ fn emit_shapes(rust: &mut String, representation: Representation<'_>) {
                     "type Shape{id} = std::rc::Rc<({}, {})>;\n",
                     type_name(*initial, representation),
                     type_name(*next, representation)
+                )
+                .unwrap();
+            }
+            Shape::StreamResource { start, next, after } => {
+                writeln!(
+                    rust,
+                    "type Shape{id} = std::rc::Rc<({}, {}, {})>;\n",
+                    type_name(*start, representation),
+                    type_name(*next, representation),
+                    type_name(*after, representation)
                 )
                 .unwrap();
             }
@@ -1920,6 +1932,9 @@ fn expression<'a>(
         ExprKind::StreamConsume { .. } => {
             comprehension::consume_stream(expr, indices, rust, line, mappings, representation)
         }
+        ExprKind::ResourceConsume { .. } => {
+            resource::consume(expr, indices, rust, line, mappings, representation)
+        }
         ExprKind::ForReduce {
             source,
             initial,
@@ -1950,7 +1965,7 @@ fn expression<'a>(
             rust.push_str("; _for_accumulator }");
         }
         ExprKind::ForSource { .. } => rust.push_str("_for_source"),
-        ExprKind::StreamNext => rust.push_str("_for_source.1.clone()"),
+        ExprKind::StreamField(index) => write!(rust, "_for_source.{index}.clone()").unwrap(),
         ExprKind::ForUpdate { value, .. } if value.diverges() => {
             expression(value, indices, rust, line, mappings, representation);
         }
