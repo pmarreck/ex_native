@@ -674,6 +674,13 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
     if program
         .reachability
         .capabilities
+        .contains_key("function-clause-message")
+    {
+        emit_function_clause_messages(&mut rust, program);
+    }
+    if program
+        .reachability
+        .capabilities
         .contains_key("structured-inspection")
     {
         inspect::emit(&mut rust, program, representation);
@@ -1672,7 +1679,7 @@ fn list_endpoint(
         } else {
             "List.last/2"
         };
-        return format!("return Err(RuntimeError::FunctionClause({function:?}))");
+        return format!("return Err({})", builtin_function_clause(function));
     }
     match shapes.list_element(source) {
         None => {
@@ -1682,7 +1689,7 @@ fn list_endpoint(
                 (ListEnd::First, _) => "List.first/2",
                 (ListEnd::Last, _) => "List.\"-inlined-last/2-\"/2",
             };
-            format!("return Err(RuntimeError::FunctionClause({function:?}))")
+            format!("return Err({})", builtin_function_clause(function))
         }
         Some(None) => fallback.into(),
         Some(Some(element)) => {
@@ -2368,7 +2375,8 @@ fn expression<'a>(
             expression(pid, indices, rust, line, mappings, representation);
             rust.push_str("; let _name = ");
             expression(name, indices, rust, line, mappings, representation);
-            rust.push_str("; match _actor.register(_pid, _name) { Ok(()) => \"true\", Err(actor_runtime::RegisterError::Reserved) => return Err(RuntimeError::FunctionClause(\"Process.register/2\")), Err(actor_runtime::RegisterError::Unavailable) => return Err(RuntimeError::ProcessRegistration(_pid.to_string(), _name)), } }");
+            let reserved = builtin_function_clause("Process.register/2");
+            write!(rust, "; match _actor.register(_pid, _name) {{ Ok(()) => \"true\", Err(actor_runtime::RegisterError::Reserved) => return Err({reserved}), Err(actor_runtime::RegisterError::Unavailable) => return Err(RuntimeError::ProcessRegistration(_pid.to_string(), _name)), }} }}").unwrap();
         }
         ExprKind::ActorUnregister(name) => {
             rust.push_str("if _actor.unregister(");
@@ -3351,7 +3359,7 @@ fn expression<'a>(
             } else {
                 rust.push_str("; let _radix = 10; ");
             }
-            let fail = r#"return Err(RuntimeError::FunctionClause("Integer.parse/2"))"#;
+            let fail = format!("return Err({})", builtin_function_clause("Integer.parse/2"));
             if value.ty != Type::Binary {
                 let Some(pattern) =
                     member_pattern("_binary", value.ty, Type::Binary, representation.shapes)
@@ -4322,7 +4330,8 @@ fn expression<'a>(
             rust.push_str("; let _number = ");
             expression(count, indices, rust, line, mappings, representation);
             rust.push_str(signed_offset(representation.bigint));
-            rust.push_str("if _negative { return Err(RuntimeError::FunctionClause(\"List.duplicate/2\")); } let _count = _offset.map_err(|_| RuntimeError::SystemLimit)?; List::from_values(std::iter::repeat_n(_item, _count)) }");
+            let failure = builtin_function_clause("List.duplicate/2");
+            write!(rust, "if _negative {{ return Err({failure}); }} let _count = _offset.map_err(|_| RuntimeError::SystemLimit)?; List::from_values(std::iter::repeat_n(_item, _count)) }}").unwrap();
         }
         ExprKind::ListSequence {
             operation,
@@ -4542,6 +4551,14 @@ fn expression<'a>(
                             rust.push_str("{ ");
                             ""
                         }
+                        RescueMessage::FunctionClause => {
+                            rust.push_str("{ let Some(_function) = _try_error.function_clause_info() else { return Err(_try_error); }; ");
+                            if representation.bigint {
+                                "\"nil\", Integer::Small(_function.arity), \"nil\", _function.name, \"nil\", _function.module"
+                            } else {
+                                "\"nil\", _function.arity, \"nil\", _function.name, \"nil\", _function.module"
+                            }
+                        }
                         RescueMessage::MatchException(term)
                         | RescueMessage::KeyError(term)
                         | RescueMessage::BadBoolean(term) => {
@@ -4682,6 +4699,18 @@ fn expression<'a>(
             };
             write!(rust, "; Binary::from_buffer({message}.into_bytes()) }}").unwrap();
         }
+        ExprKind::FunctionClauseMessage {
+            exception,
+            fields: [module, name, arity, args],
+        } => {
+            rust.push_str("{ let _exception = ");
+            expression(exception, indices, rust, line, mappings, representation);
+            write!(rust, r#"; if _exception.{args} != "nil" {{
+                return Err(RuntimeError::RaisedArgument(b"function clause message requires a normalized exception".to_vec()));
+            }}
+            Binary::from_buffer(function_clause_message(_exception.{module}, _exception.{name},
+                &_exception.{arity}.to_string()).into_bytes()) }}"#).unwrap();
+        }
         ExprKind::Puts(value, channel) => {
             if let (Type::Shape(id), Some(Shape::Union(members))) =
                 (value.ty, representation.shapes.get(value.ty))
@@ -4747,7 +4776,8 @@ fn expression<'a>(
             if representation.bigint {
                 positive = "match &_range { Integer::Small(value) => *value > 0, Integer::Big(value) => value.as_ref() > &IBig::from(0) }";
             }
-            write!(rust, "; if !({positive}) {{ return Err(RuntimeError::FunctionClause(\":random.uniform/1\")); }} let _unit = random_runtime::legacy_uniform(); ").unwrap();
+            let failure = builtin_function_clause(":random.uniform/1");
+            write!(rust, "; if !({positive}) {{ return Err({failure}); }} let _unit = random_runtime::legacy_uniform(); ").unwrap();
             if representation.bigint {
                 rust.push_str("let _product = checked_float(_unit * integer_float(&_range)?)?; integer_binary(BinaryOp::Add, integer_from_whole_float(_product.trunc()), Integer::Small(1))? }");
             } else {
@@ -5216,7 +5246,10 @@ fn improper_test(value: &str, ty: Type, shapes: &Shapes) -> String {
     match shapes.get(ty) {
         Some(Shape::ImproperCons { .. } | Shape::ImproperList { .. }) => "\"true\"".into(),
         _ if shapes.is_flattenable_list(ty) => "\"false\"".into(),
-        _ => "return Err(RuntimeError::FunctionClause(\"List.improper?/1\"))".into(),
+        _ => format!(
+            "return Err({})",
+            builtin_function_clause("List.improper?/1")
+        ),
     }
 }
 
@@ -5652,7 +5685,7 @@ fn grapheme_range(
     result: Type,
     representation: Representation<'_>,
 ) -> String {
-    let error = format!("RuntimeError::FunctionClause({:?})", operation.name());
+    let error = builtin_function_clause(operation.name());
     let coordinate = |value: &str| {
         let small = "let magnitude = usize::try_from(number.unsigned_abs()).unwrap_or(usize::MAX); (number < 0, magnitude)";
         if representation.bigint {
@@ -5886,6 +5919,50 @@ fn source_frame(origin: &FunctionId, span: &Span) -> String {
         "SourceFrame {{ module: {:?}, function: {:?}, arity: {}, file: {:?}, line: {}, column: {} }}",
         origin.module, origin.name, origin.arity, span.file, span.line, span.column
     )
+}
+
+fn builtin_function_clause(formatted: &str) -> String {
+    let (qualified, arity) = formatted.rsplit_once('/').expect("builtin signature arity");
+    let (module, name) = qualified.split_once('.').expect("builtin signature name");
+    let module = module
+        .strip_prefix(':')
+        .map_or_else(|| format!("Elixir.{module}"), str::to_owned);
+    let name = name.trim_matches('"');
+    format!(
+        "RuntimeError::SourceFunctionClause(&FunctionClauseInfo {{ module: {module:?}, name: {name:?}, arity: {arity}, formatted: {formatted:?} }})"
+    )
+}
+
+fn emit_function_clause_messages(rust: &mut String, program: &Program) {
+    let mut signatures = BTreeMap::new();
+    for function in program.functions.values() {
+        function.body.walk(&mut |expression| {
+            if let ExprKind::Case {
+                exhaustive: false,
+                failure: crate::analysis::MatchFailure::Function(_, _, Some(mfa)),
+                ..
+            } = &expression.kind
+            {
+                signatures.insert(&mfa.id, &mfa.formatted);
+            }
+        });
+    }
+    rust.push_str("fn function_clause_message(module: &str, name: &str, arity: &str) -> String {\n    match (module, name, arity) {\n        (_, \"nil\", _) => \"no function clause matches\".into(),\n");
+    for (id, formatted) in signatures {
+        let message = format!("no function clause matching in {formatted}");
+        writeln!(
+            rust,
+            "        ({:?}, {:?}, {:?}) => {message:?}.into(),",
+            id.module,
+            id.name,
+            id.arity.to_string()
+        )
+        .unwrap();
+    }
+    rust.push_str(r#"        _ => format!("no function clause matching in {}.{}/{}", inspect_atom(module), atom_label(name), arity),
+    }
+}
+"#);
 }
 
 fn emit_actor_failures(

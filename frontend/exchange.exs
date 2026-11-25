@@ -56,6 +56,7 @@ defmodule ExNative.Frontend.Exchange do
           module_atom: module_atom,
           name: Atom.to_string(name),
           arity: arity,
+          function_mfa: if(body.kind == "clauses", do: Exception.format_mfa(String.to_existing_atom(module_atom), name, arity)),
           public: visibility == :def,
           span: origin,
           specs: Map.get(contracts, key, []),
@@ -383,7 +384,9 @@ defmodule ExNative.Frontend.Exchange do
 
   defp node({:&, _, [{:/, _, [{{:., _, [module, name]}, _, []}, arity]}]}, _id, _file, _origin)
        when is_atom(module) and is_atom(name) and is_integer(arity) do
-    %{kind: "function_ref", module: module_name(module), name: Atom.to_string(name), arity: arity}
+    inspected = "&#{Macro.inspect_atom(:literal, module)}.#{Macro.inspect_atom(:remote_call, name)}/#{arity}"
+    %{kind: "function_ref", module: module_name(module), name: Atom.to_string(name), arity: arity,
+      inspected: inspected}
   end
 
   defp node({{:., _, [callee]}, _, args}, id, file, origin) when is_list(args) do

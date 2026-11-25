@@ -484,8 +484,13 @@ fn emit_case<'a>(
     } else if !exhaustive && matches!(failure, MatchFailure::TryCatch) {
         rust.push_str("return Err(_try_error); ");
     } else if !exhaustive {
-        let error = if let MatchFailure::Function(id, arguments) = failure {
-            let function = id.to_string();
+        let error = if let MatchFailure::Function(id, arguments, mfa) = failure {
+            let function = mfa.as_ref().map(|mfa| {
+                format!(
+                    "&FunctionClauseInfo {{ module: {:?}, name: {:?}, arity: {}, formatted: {:?} }}",
+                    mfa.id.module, mfa.id.name, mfa.id.arity, mfa.formatted
+                )
+            });
             if let Some(ty) = arguments
                 && representation.actor_failures.is_some_and(|failures| {
                     failures
@@ -510,11 +515,16 @@ fn emit_case<'a>(
                     }));
                 }
                 format!(
-                    "TypedFunctionClause {{ function: {function:?}, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{}]))) }}",
+                    "TypedFunctionClause {{ function: {}, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{}]))) }}",
+                    function
+                        .as_ref()
+                        .expect("typed named clause failure has source metadata"),
                     items.join(", ")
                 )
+            } else if let Some(function) = function {
+                format!("SourceFunctionClause({function})")
             } else {
-                format!("FunctionClause({function:?})")
+                format!("FunctionClause({:?})", id.to_string())
             }
         } else {
             let exception = failure

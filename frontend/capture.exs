@@ -107,7 +107,7 @@ defmodule ExNative.Frontend.Capture do
   end
 
   defp function_facts(bytecode, parents) do
-    with {:ok, _module, code, lines} <- beam_locations(bytecode) do
+    with {:ok, module, code, lines} <- beam_locations(bytecode) do
       captures =
         for {:function, name, arity, _, instructions} <- code,
             MapSet.member?(parents, {name, arity}),
@@ -123,11 +123,22 @@ defmodule ExNative.Frontend.Capture do
           into: %{},
           do: {{Atom.to_string(name), arity},
             %{location: location, literal_raise: literal_raise(instructions),
+              nested_local_calls: nested_local_calls(instructions, module),
               captured_parameters: unique_capture(captures[{name, arity}])}}
     else
       _ -> %{}
     end
   end
+
+  defp nested_local_calls([
+    {:line, _}, {:label, _}, {:func_info, {:atom, owner}, _, 0}, {:label, _},
+    {:allocate, 0, 0}, {:call, 0, {inner_owner, inner, 0}},
+    {:call_last, 1, {outer_owner, outer, 1}, 0}
+  ], owner) when inner_owner == owner and outer_owner == owner do
+    {Atom.to_string(inner), Atom.to_string(outer)}
+  end
+
+  defp nested_local_calls(_instructions, _owner), do: nil
 
   # Follow parameters through the pinned BEAM's straight-line closure creation.
   # Reject the whole proof on unknown instructions or control-flow edges.

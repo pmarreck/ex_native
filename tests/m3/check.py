@@ -666,6 +666,26 @@ def check_cond_scope(source, paths, root, env):
             assert native.stdout == expected and native.stderr == b"", native
 
 
+def check_function_clause_rescue(source, paths, root, env):
+    command = ("elixir", "-r", source, "-e", "NativeFunctionClauseRescue.main()", "--")
+    for mode, value, expected in [
+        ("named", "allowed", b"accepted\n"),
+        ("quoted", "allowed", b"quoted accepted\n"),
+        ("builtin", "2", b"value,value\n"),
+        ("named", "missing", b"no function clause matching in NativeFunctionClauseRescue.choose/2\n2\n"),
+        ("quoted", "missing", b'no function clause matching in NativeFunctionClauseRescue."named choice"/1\n1\n'),
+        ("builtin", "-1", b"no function clause matching in List.duplicate/2\n2\n"),
+        ("invalid", "value", b"no function clause matching in NativeFunctionClauseRescue.attempt/2\n2\n"),
+    ]:
+        oracle = run(*command, mode, value, root=root, env=env)
+        assert oracle.stdout.endswith(expected) and oracle.stderr == b"", (mode, value, oracle)
+        if expected.startswith(b"no function clause"):
+            assert oracle.stdout.startswith(b"%FunctionClauseError{module: "), oracle
+        if paths:
+            native = run(paths["function-clause-rescue"]["executable"], mode, value, root=root, env=env)
+            assert native.stdout == oracle.stdout and native.stderr == b"", (mode, value, native)
+
+
 if __name__ == "__main__":
     fixtures = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -682,6 +702,7 @@ if __name__ == "__main__":
         check_argument_error(fixtures / "cleanup.ex", paths, root, env)
         check_type_guards(fixtures / "guards.ex", paths, root, env)
         check_conditionals(fixtures / "conditionals.ex", paths, root, env)
+        check_function_clause_rescue(fixtures / "function-clause.ex", paths, root, env)
         check_cond_scope(fixtures / "conditionals.ex", paths, root, env)
         check_bindings(fixtures / "bindings.ex", paths, root, env)
         check_captures(fixtures / "captures.ex", paths, root, env)

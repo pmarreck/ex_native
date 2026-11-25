@@ -23,6 +23,7 @@ defmodule ExNative.Frontend.Closures do
     source_locations = Enum.frequencies_by(lifted, &{&1.arity, location(&1)})
     source_raises = Enum.frequencies_by(lifted, &{&1.arity, location(&1), literal_raise(&1)})
     source_captures = Enum.frequencies_by(lifted, &{&1.arity, location(&1), captured_parameters(&1, parameters)})
+    source_calls = Enum.frequencies_by(lifted, &{&1.arity, location(&1), nested_local_calls(&1)})
     beam_origins = Enum.group_by(origins, & &1.arity)
 
     Enum.map(lifted, fn function ->
@@ -43,7 +44,9 @@ defmodule ExNative.Frontend.Closures do
               _ ->
                 choose_origin(function, location, positions, literal_raise(function), source_raises, :literal_raise) ||
                   choose_origin(function, location, positions, captured_parameters(function, parameters),
-                                source_captures, :captured_parameters)
+                                source_captures, :captured_parameters) ||
+                  choose_origin(function, location, positions, nested_local_calls(function),
+                                source_calls, :nested_local_calls)
             end
         end
 
@@ -74,6 +77,14 @@ defmodule ExNative.Frontend.Closures do
   ]}}), do: message
 
   defp literal_raise(_function), do: nil
+
+  defp nested_local_calls(%{arity: 0, implementation: %{clauses: [
+    %{guards: [], body: %{node: %{kind: "call", module: nil, name: outer, args: [
+      %{node: %{kind: "call", module: nil, name: inner, args: []}}
+    ]}}}
+  ]}}), do: {inner, outer}
+
+  defp nested_local_calls(_function), do: nil
 
   defp location(function), do: {Path.expand(function.span.file), function.span.line}
 

@@ -267,6 +267,7 @@
         cond-scope = applicationFor patternFixtures "conditionals" "NativeCondScope.main/0" null;
         functions = applicationFor patternFixtures "functions" "NativeFunctionClauses.main/0" null;
         function-missing = applicationFor patternFixtures "functions" "NativeFunctionClauses.missing/0" null;
+        function-clause-rescue = applicationFor patternFixtures "function-clause" "NativeFunctionClauseRescue.main/0" bigintVendor;
         guards = applicationFor patternFixtures "guards" "NativeTypeGuards.main/0" null;
         binary-guard-arguments = applicationFor patternFixtures "guards" "NativeTypeGuards.binary_part_arguments/0" null;
         bit-size-arguments = applicationFor patternFixtures "guards" "NativeTypeGuards.size_arguments/0" null;
@@ -600,6 +601,9 @@
           captured-same-line-frames = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.captured_same_line_frames/0" {
             inherit actorVendor;
           };
+          local-call-frames = applicationTargetWith "actor" ./tests/m9 "local-call-frames" "NativeLocalCallFrame.main/0" {
+            inherit actorVendor;
+          };
           match-failures = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.matched/0" {
             inherit actorVendor;
           };
@@ -736,6 +740,11 @@
         ${applicationFor ./tests/upstream "map-key-guard" "NativeMapKeyGuard.new_map/0" null} "last" > map-new-native.out
         diff -u map-new-beam.out map-new-native.out
         diff -u ${upstreamFixtures}/inspect.cases inspect.out
+        for capture in elixir erlang quoted; do
+          elixir -r ${./tests/upstream/inspect-captures.ex} -e "NativeCaptureInspection.main()" -- "$capture" > inspect-capture-beam.out
+          ${applicationFor ./tests/upstream "inspect-captures" "NativeCaptureInspection.main/0" null} "$capture" > inspect-capture-native.out
+          diff -u inspect-capture-beam.out inspect-capture-native.out
+        done
         for pattern in abc "a\\/b" "é🍊long pattern"; do
           elixir -r ${./tests/upstream/regex-effects.ex} -e "NativeRegexEffects.inspection()" -- "$pattern" > inspect-regex-beam.out
           ${applicationWith ./tests/upstream "regex-effects" "NativeRegexEffects.inspection/0" { pcre2 = regexPcre2.out; }} "$pattern" > inspect-regex-native.out

@@ -174,6 +174,17 @@ def check_same_line_captures(source, application, work, env):
         assert Path(left_file) == Path(right_file) == source and left_line == right_line
 
 
+def check_local_call_frames(source, application, work, env):
+    oracle = ["elixir", "-r", source, "-e", "Logger.configure(level: :none); NativeLocalCallFrame.main()", "--"]
+    for selection, closure in [("first", "-pair/0-fun-1-"), ("second", "-pair/0-fun-0-")]:
+        beam = run(oracle, (selection,), work, env)
+        native = run([application["executable"]], (selection,), work, env)
+        expected = f"{selection}\n0\n{closure}\n0\n".encode()
+        assert beam.returncode == native.returncode == 0 and beam.stderr == b"", (beam, native)
+        assert native.stdout == beam.stdout == expected, (beam, native)
+        assert banner(native.stderr) == b"** (RuntimeError) failed", native
+
+
 def check_match_failures(source, application, work, env):
     oracle = ["elixir", "-r", source, "-e", "Logger.configure(level: :none); NativeActorFailures.matched()"]
     for argument, tag, function in [
@@ -367,6 +378,7 @@ if __name__ == "__main__":
         check_anonymous_frames(source / "failures.ex", paths["anonymous-frames"], work, env)
         check_same_line_frames(source / "failures.ex", paths["same-line-frames"], work, env)
         check_same_line_captures(source / "failures.ex", paths["captured-same-line-frames"], work, env)
+        check_local_call_frames(source / "local-call-frames.ex", paths["local-call-frames"], work, env)
         check_races(source / "races.ex", paths["races"], work, env)
         check_isolation(source / "isolation.ex", paths["isolation"], work, env)
     print("Local actor references, name registration, monitors, and typed exit signals passed")

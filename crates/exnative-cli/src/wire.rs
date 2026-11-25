@@ -26,6 +26,8 @@ pub struct Function {
     pub module_atom: Option<String>,
     pub name: String,
     pub arity: usize,
+    #[serde(default)]
+    pub function_mfa: Option<String>,
     pub public: bool,
     #[serde(default)]
     pub lifted: bool,
@@ -247,6 +249,8 @@ pub enum Node {
         module: Option<String>,
         name: String,
         arity: usize,
+        #[serde(default)]
+        inspected: Option<String>,
     },
     Closure {
         name: String,

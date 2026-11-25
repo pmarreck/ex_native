@@ -387,6 +387,9 @@ impl Proof<'_> {
             | ExprKind::InspectScalar(value)
             | ExprKind::InspectValue { value, .. }
             | ExprKind::MatchExceptionMessage(_, value)
+            | ExprKind::FunctionClauseMessage {
+                exception: value, ..
+            }
             | ExprKind::Raise(_, value, _)
             | ExprKind::Transfer(_, value, _) => {
                 self.expression(value, bindings)?;

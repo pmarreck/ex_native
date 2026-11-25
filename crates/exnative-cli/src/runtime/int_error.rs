@@ -37,8 +37,9 @@ enum RuntimeError {
     DuplicateRegexNames,
     CaseClause(String),
     FunctionClause(&'static str),
+    SourceFunctionClause(&'static FunctionClauseInfo),
     TypedFunctionClause {
-        function: &'static str,
+        function: &'static FunctionClauseInfo,
         arguments: Box<MatchExceptionTerm>,
     },
     BadFunction(String),
@@ -88,6 +89,14 @@ struct SourceFailure {
     callers: Vec<SourceFrame>,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct FunctionClauseInfo {
+    module: &'static str,
+    name: &'static str,
+    arity: i64,
+    formatted: &'static str,
+}
+
 #[derive(Debug, Eq, PartialEq)]
 struct SourceFrame {
     module: &'static str,
@@ -125,6 +134,13 @@ impl RuntimeError {
         match self {
             Self::Source(failure) => &failure.cause,
             other => other,
+        }
+    }
+
+    fn function_clause_info(&self) -> Option<FunctionClauseInfo> {
+        match self.source_error() {
+            Self::SourceFunctionClause(info) | Self::TypedFunctionClause { function: info, .. } => Some(**info),
+            _ => None,
         }
     }
 
@@ -184,7 +200,7 @@ impl RuntimeError {
             Self::Raised(_) => "RuntimeError",
             Self::RegexCompile(..) | Self::RegexPattern(..) => "Regex.CompileError",
             Self::CaseClause(_) => "CaseClauseError",
-            Self::FunctionClause(_) | Self::TypedFunctionClause { .. } => "FunctionClauseError",
+            Self::FunctionClause(_) | Self::SourceFunctionClause(_) | Self::TypedFunctionClause { .. } => "FunctionClauseError",
             Self::BadFunction(_) => "BadFunctionError",
             Self::BadArity { .. } => "BadArityError",
             Self::Key(_) => "KeyError",
@@ -295,7 +311,9 @@ impl std::fmt::Display for RuntimeError {
             Self::RegexLimit(pattern, limit) => write!(formatter, "** (SystemLimitError) regex {pattern} could not complete the match because it reached :{limit}, see the \"Match limits\" section in the Regex docs"),
             Self::DuplicateRegexNames => formatter.write_str("** (ArgumentError) native named capture selection requires distinct group names"),
             Self::CaseClause(value) => write!(formatter, "** (CaseClauseError) no case clause matching:\n\n    {value}\n"),
-            Self::FunctionClause(function) | Self::TypedFunctionClause { function, .. } => write!(
+            Self::FunctionClause(function)
+            | Self::SourceFunctionClause(FunctionClauseInfo { formatted: function, .. })
+            | Self::TypedFunctionClause { function: FunctionClauseInfo { formatted: function, .. }, .. } => write!(
                 formatter,
                 "** (FunctionClauseError) no function clause matching in {function}"
             ),

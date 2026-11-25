@@ -78,6 +78,7 @@ pub struct Shapes {
     ids: BTreeMap<ShapeLayout, usize>,
     recursive_maps: BTreeMap<Type, Type>,
     struct_inspections: BTreeMap<String, StructInspection>,
+    function_inspections: BTreeMap<Type, String>,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -266,6 +267,18 @@ impl Shapes {
         self.struct_inspections.get(module)
     }
 
+    pub fn register_function_inspection(&mut self, ty: Type, text: &str) -> bool {
+        self.function_inspections
+            .entry(ty)
+            .or_insert_with(|| text.to_owned())
+            .as_str()
+            == text
+    }
+
+    pub fn function_inspection(&self, ty: Type) -> Option<&str> {
+        self.function_inspections.get(&ty).map(String::as_str)
+    }
+
     pub fn regex_inspection_fields(&self, ty: Type) -> Option<[usize; 2]> {
         let Shape::Struct { module, fields, .. } = self.get(ty)? else {
             return None;
@@ -355,6 +368,7 @@ impl Shapes {
                     })
             }
             Some(Shape::List(None)) => true,
+            Some(Shape::Function { remote: true, .. }) => self.function_inspection(ty).is_some(),
             None if ty == Type::BinaryList => {
                 self.inspect_layouts(Type::Binary, layouts, sorted_maps)
             }

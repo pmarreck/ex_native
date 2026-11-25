@@ -234,7 +234,8 @@ defmodule NativeUpstreamExtract do
              {:MapTest, "keyword"},
              {:MapTest, "with limit"},
              {:MapTest, "basic"},
-             {:OthersTest, "exported regex"}
+             {:OthersTest, "exported regex"},
+             {:OthersTest, "external Erlang funs"}
            ]}
         ] do
       path = Path.join(test_root, file <> "_test.exs")

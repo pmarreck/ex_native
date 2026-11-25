@@ -26,8 +26,8 @@ use std::fmt;
 
 pub use bit_build::{BitPart, BitPartKind};
 pub use pattern::{
-    BitDecoder, BitPosition, BitWidth, CaseClause, MapFieldAccess, MatchCheck, MatchException,
-    MatchFailure, MatchStep, StructFieldAccess,
+    BitDecoder, BitPosition, BitWidth, CaseClause, FunctionClauseMfa, MapFieldAccess, MatchCheck,
+    MatchException, MatchFailure, MatchStep, StructFieldAccess,
 };
 pub use supervisor::{ChildRestart, ChildShutdown, SupervisorPlan, SupervisorStrategy};
 
@@ -1357,6 +1357,9 @@ impl TypedExpr {
             | ExprKind::RecursiveList(value)
             | ExprKind::RecursiveMapReturn { value, .. }
             | ExprKind::MatchExceptionMessage(_, value)
+            | ExprKind::FunctionClauseMessage {
+                exception: value, ..
+            }
             | ExprKind::IntegerUnary(_, value)
             | ExprKind::FloatUnary(_, value)
             | ExprKind::TypePredicate(_, value)
@@ -1796,6 +1799,7 @@ pub enum RescueMessage {
     KeyError(Type),
     BadBoolean(Type),
     CondClause,
+    FunctionClause,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -2255,6 +2259,10 @@ pub enum ExprKind {
         field: usize,
     },
     MatchExceptionMessage(MatchException, Box<TypedExpr>),
+    FunctionClauseMessage {
+        exception: Box<TypedExpr>,
+        fields: [usize; 4],
+    },
     Argv,
     LegacyRandomSeed(Box<TypedExpr>, Type),
     LegacyRandomUniform(Box<TypedExpr>),
@@ -2888,7 +2896,7 @@ impl Analyzer<'_> {
                     bad_boolean.insert(value.ty);
                 }
                 ExprKind::Case {
-                    failure: MatchFailure::Function(_, Some(arguments)),
+                    failure: MatchFailure::Function(_, Some(arguments), _),
                     exhaustive: false,
                     ..
                 } => {
@@ -3273,8 +3281,20 @@ impl Analyzer<'_> {
                 {
                     folded
                 } else {
+                    let mfa = function
+                        .function_mfa
+                        .as_ref()
+                        .filter(|_| !function.lifted)
+                        .map(|formatted| {
+                            let module =
+                                function.module_atom.as_deref().unwrap_or(&function.module);
+                            Box::new(FunctionClauseMfa {
+                                id: FunctionId::new(module, &function.name, function.arity),
+                                formatted: formatted.clone(),
+                            })
+                        });
                     let arguments = (self.target == Target::Actor
-                        && !function.lifted
+                        && mfa.is_some()
                         && subjects
                             .iter()
                             .all(|subject| self.shapes.is_sendable(subject.ty)))
@@ -3288,7 +3308,7 @@ impl Analyzer<'_> {
                         clauses,
                         id,
                         &params[..captures.len()],
-                        MatchFailure::Function(source, arguments),
+                        MatchFailure::Function(source, arguments, mfa),
                     )?
                 };
                 (
@@ -3786,14 +3806,22 @@ impl Analyzer<'_> {
                 module,
                 name,
                 arity,
+                inspected,
             } => {
                 let target =
                     FunctionId::new(module.as_deref().unwrap_or(&caller.module), name, *arity);
                 self.record_capability("function-capture", &target.to_string());
-                (
-                    self.shapes.function(target, module.is_some()),
-                    ExprKind::FunctionRef,
-                )
+                let ty = self.shapes.function(target, module.is_some());
+                if let Some(text) = inspected
+                    && !self.shapes.register_function_inspection(ty, text)
+                {
+                    return Err(self.reject(
+                        "EXN-CALL",
+                        "ambiguous external function identity",
+                        &expr.span,
+                    ));
+                }
+                (ty, ExprKind::FunctionRef)
             }
             Node::Closure {
                 name,
@@ -4346,6 +4374,43 @@ impl Analyzer<'_> {
                             "rescue-cond-clause-error",
                             class,
                         ),
+                        Some([class]) if class == "FunctionClauseError" => {
+                            let unknown = self.caught_type(&body, |kind| {
+                                matches!(
+                                    kind,
+                                    ExprKind::Case {
+                                        failure: MatchFailure::Function(_, _, None),
+                                        exhaustive: false,
+                                        ..
+                                    }
+                                )
+                                .then_some(Type::Atom)
+                            })?;
+                            if unknown.is_some() {
+                                return Err(self.reject(
+                                    "EXN-TYPE",
+                                    "rescue bindings require a known function clause identity",
+                                    &rescue.body.span,
+                                ));
+                            }
+                            let ty = self.exception_fields_shape(
+                                class,
+                                [
+                                    ("module", Type::Atom),
+                                    ("function", Type::Atom),
+                                    ("arity", Type::Integer),
+                                    ("kind", Type::Atom),
+                                    ("args", Type::Atom),
+                                    ("clauses", Type::Atom),
+                                ],
+                            );
+                            (
+                                ty,
+                                RescueMessage::FunctionClause,
+                                "rescue-function-clause-error",
+                                class,
+                            )
+                        }
                         Some([class]) if class == "BadBooleanError" => {
                             let Some(term) = self.caught_type(&body, bad_boolean_term)? else {
                                 continue;
@@ -5068,6 +5133,33 @@ impl Analyzer<'_> {
                         ),
                     };
                     return Ok((Type::Binary, ExprKind::Block(vec![value, message])));
+                }
+                if module == "Elixir.FunctionClauseError" {
+                    let positions: Option<Vec<_>> = [
+                        ("module", Type::Atom),
+                        ("function", Type::Atom),
+                        ("arity", Type::Integer),
+                        ("args", Type::Atom),
+                    ]
+                    .into_iter()
+                    .map(|(name, ty)| {
+                        fields
+                            .iter()
+                            .position(|(field, actual)| field == name && *actual == ty)
+                    })
+                    .collect();
+                    let fields: [usize; 4] = positions
+                        .ok_or_else(unsupported)?
+                        .try_into()
+                        .expect("function clause message uses four fields");
+                    self.record_capability("function-clause-message", adapter.name());
+                    return Ok((
+                        Type::Binary,
+                        ExprKind::FunctionClauseMessage {
+                            exception: Box::new(value),
+                            fields,
+                        },
+                    ));
                 }
                 let exception = module
                     .strip_prefix("Elixir.")

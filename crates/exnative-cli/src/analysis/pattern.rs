@@ -225,7 +225,7 @@ impl BitWidth {
 pub enum MatchFailure {
     Receive,
     Case,
-    Function(FunctionId, Option<Type>),
+    Function(FunctionId, Option<Type>, Option<Box<FunctionClauseMfa>>),
     Assignment,
     WithElse(Option<Box<WithActorFrames>>),
     TryElse,
@@ -233,6 +233,11 @@ pub enum MatchFailure {
     Comprehension,
     BinaryFrame,
     Unreachable,
+}
+
+pub struct FunctionClauseMfa {
+    pub id: FunctionId,
+    pub formatted: String,
 }
 
 #[derive(Clone)]
@@ -426,7 +431,7 @@ impl Analyzer<'_> {
         let mut exhaustive = false;
         match &failure {
             MatchFailure::Case => self.record_capability("ordered-case", "case"),
-            MatchFailure::Function(id, _) => {
+            MatchFailure::Function(id, _, _) => {
                 self.record_capability("function-clauses", &id.to_string())
             }
             MatchFailure::Assignment | MatchFailure::WithElse(_) => {
@@ -471,13 +476,13 @@ impl Analyzer<'_> {
             }) {
                 guards.clear();
             }
-            if let MatchFailure::Function(id, _) = &failure
+            if let MatchFailure::Function(id, _, _) = &failure
                 && let Some(hint) = self.return_hint(&clause.body, &caller.module, &scope)
             {
                 self.seed_return(id, hint);
             }
             let body = self.expression(&clause.body, caller, &scope)?;
-            if let MatchFailure::Function(id, _) = &failure
+            if let MatchFailure::Function(id, _, _) = &failure
                 && !body.diverges()
             {
                 self.seed_return(id, body.ty);
