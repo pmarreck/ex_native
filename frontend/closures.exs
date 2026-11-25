@@ -4,12 +4,33 @@ defmodule ExNative.Frontend.Closures do
 
     {functions, state} =
       Enum.map_reduce(functions, %{next: 0, used: used, lifted: []}, fn function, state ->
+        {origins, function} = Map.pop(function, :anonymous_origins, [])
+        previous = state.lifted
+
         {implementation, state} =
-          lower(function.implementation, {function.module, function.module_atom}, state)
-        {%{function | implementation: implementation}, state}
+          lower(function.implementation, {function.module, function.module_atom}, %{state | lifted: []})
+
+        lifted = assign_origins(state.lifted, origins)
+        {%{function | implementation: implementation}, %{state | lifted: lifted ++ previous}}
       end)
 
     functions ++ Enum.reverse(state.lifted)
+  end
+
+  defp assign_origins(lifted, origins) do
+    source_arities = Enum.frequencies_by(lifted, & &1.arity)
+    beam_origins = Enum.group_by(origins, & &1.arity)
+
+    Enum.map(lifted, fn function ->
+      arity = function.arity
+
+      # Only attach an identity when the compiled module and the source
+      # lowering each contain a single occurrence at this captured arity.
+      case {source_arities[arity], beam_origins[arity]} do
+        {1, [origin]} -> Map.put(function, :stack_origin, origin)
+        _ -> function
+      end
+    end)
   end
 
   defp lower(%{node: %{kind: "anonymous", clauses: clauses}} = expr, {module, module_atom} = identity, state) do

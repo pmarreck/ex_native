@@ -73,6 +73,19 @@ defmodule NativeActorFailures do
     catch
       value -> IO.puts(value)
     end
+
+    {child, raised} = spawn_anonymous("anonymous message")
+    receive do
+      {:DOWN, ^raised, :process, ^child, {%RuntimeError{message: message}, [frame]}} ->
+        IO.puts(message)
+        print_frame(frame, true)
+    after
+      3_000 -> raise "missing anonymous failure notification"
+    end
+  end
+
+  defp spawn_anonymous(message) do
+    spawn_monitor(fn -> raise(message) end)
   end
 
   def tail_to_error(message), do: runtime_failure(message)

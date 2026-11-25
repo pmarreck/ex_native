@@ -46,6 +46,7 @@ defmodule ExNative.Frontend.Exchange do
           public: visibility == :def,
           span: origin,
           specs: Map.get(contracts, key, []),
+          anonymous_origins: Map.get(info.anonymous_origins, key, []),
           implementation: implementation(clauses, id, file, origin)
         }
       end

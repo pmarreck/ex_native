@@ -72,3 +72,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [C interoperability] Extend C declarations to standalone borrowed arrays and owned handles with explicit cleanup.
 - [x] [M6] Lower lazy Stream.unfold/2 for typed states and qualify the original Fibonacci example.
 - [x] [M7] Reduce allocation overhead in the small profile and remeasure the original seeded maze.
+- [x] [M9] Preserve anonymous function frame identities when the compiled BEAM metadata provides a unique candidate per parent and captured arity.

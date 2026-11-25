@@ -118,6 +118,7 @@ def check_failures(source, application, work, env):
         b"** (RuntimeError) nested message\n"
         b"** (RuntimeError) deep message\n"
         b"** (RuntimeError) varied message\n"
+        b"** (RuntimeError) anonymous message\n"
     ), built
     assert beam.stdout == built.stdout, (beam, built)
     lines = beam.stdout.splitlines()
@@ -131,7 +132,11 @@ def check_failures(source, application, work, env):
     for name, location, line in frames:
         assert Path(os.fsdecode(location)).name == source.name, location
         assert f"def {name.decode()}(" in definitions[int(line) - 1], line
-    assert lines[19:] == [b"2", b"8", b"sibling progressed", b"rescued in the parent", b"parent cleanup", b"caught"], lines
+    assert lines[19:25] == [b"2", b"8", b"sibling progressed", b"rescued in the parent", b"parent cleanup", b"caught"], lines
+    message, function, location, line = lines[25:]
+    assert message == b"anonymous message" and function == b"-spawn_anonymous/1-fun-0-", lines
+    assert Path(os.fsdecode(location)).name == source.name, location
+    assert "spawn_monitor(fn -> raise(message) end)" in definitions[int(line) - 1], line
 
 
 if __name__ == "__main__":

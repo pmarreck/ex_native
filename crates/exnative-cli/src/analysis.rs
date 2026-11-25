@@ -2486,11 +2486,15 @@ impl Analyzer<'_> {
             .last()
             .expect("lowering a source function")
             .source;
-        let module = self.definitions[source]
-            .module_atom
-            .as_deref()
-            .unwrap_or(&source.module);
-        Some(FunctionId::new(module, &source.name, source.arity))
+        let definition = self.definitions[source];
+        let module = definition.module_atom.as_deref().unwrap_or(&source.module);
+        let (name, arity) = definition
+            .stack_origin
+            .as_ref()
+            .map_or((source.name.as_str(), source.arity), |origin| {
+                (origin.name.as_str(), origin.arity)
+            });
+        Some(FunctionId::new(module, name, arity))
     }
 
     fn retain_reached_functions(&mut self, entry: &FunctionId) {

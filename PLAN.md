@@ -26,7 +26,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## M9
 
-- [ ] Extend actor exit reasons to other source exceptions and preserve anonymous function frame identities.
+- [ ] Extend actor exit reasons to other source exceptions and resolve ambiguous anonymous function frame identities.
 - [ ] Verify actor failure isolation and lifecycle races against Elixir under G09.
 
 ## M11

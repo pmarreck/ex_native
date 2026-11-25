@@ -28,10 +28,32 @@ defmodule ExNative.Frontend.Capture do
   defp debug_info!({module, bytecode}) do
     case :beam_lib.chunks(bytecode, [:debug_info]) do
       {:ok, {^module, [debug_info: {:debug_info_v1, :elixir_erl, {:elixir_v1, info, typespecs}}]}} ->
-        {module, Map.put(info, :typespecs, typespecs)}
+        origins = anonymous_origins(bytecode, info.definitions)
+        {module, Map.merge(info, %{typespecs: typespecs, anonymous_origins: origins})}
 
       _other ->
         raise ArgumentError, "missing supported Elixir debug information for #{inspect(module)}"
     end
+  end
+
+  defp anonymous_origins(bytecode, definitions) do
+    locals =
+      case :beam_lib.chunks(bytecode, [:locals]) do
+        {:ok, {_, [locals: locals]}} -> locals
+        _ -> []
+      end
+
+    declared = MapSet.new(definitions, fn {identity, _, _, _} -> identity end)
+
+    Enum.reduce(locals, %{}, fn {name, arity}, acc ->
+      with false <- MapSet.member?(declared, {name, arity}),
+           {parent, source_arity} <- Code.Identifier.extract_anonymous_fun_parent(name),
+           {width, ""} <- Integer.parse(source_arity) do
+        origin = %{name: Atom.to_string(name), arity: arity}
+        Map.update(acc, {parent, width}, [origin], &[origin | &1])
+      else
+        _ -> acc
+      end
+    end)
   end
 end

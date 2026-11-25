@@ -29,11 +29,20 @@ pub struct Function {
     #[serde(default)]
     pub lifted: bool,
     #[serde(default)]
+    pub stack_origin: Option<StackOrigin>,
+    #[serde(default)]
     pub enumerable_source: Option<EnumerableSource>,
     pub span: Span,
     #[serde(default)]
     pub specs: Vec<Spec>,
     pub implementation: Option<Implementation>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StackOrigin {
+    pub name: String,
+    pub arity: usize,
 }
 
 #[derive(Clone, Copy, Deserialize)]
