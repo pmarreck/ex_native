@@ -73,17 +73,34 @@ fn capture_index(digits: &[u8]) -> usize {
 }
 
 impl RegexProgram {
+    fn replacement_matches(
+        &self,
+        input: &[u8],
+        global: bool,
+        mut visit: impl FnMut(&[usize]) -> Result<(), RuntimeError>,
+    ) -> Result<(), RuntimeError> {
+        if global {
+            self.scan(input, 0, visit)
+        } else {
+            if let Some(found) = self.match_subject(input, 0)? {
+                visit(found.captures().0)?;
+            }
+            Ok(())
+        }
+    }
+
     pub(super) fn replace(
         &self,
         subject: super::Binary,
         replacement: super::Binary,
+        global: bool,
     ) -> Result<super::Binary, RuntimeError> {
         let input = subject.as_bytes();
         let raw = replacement.as_bytes();
         let mut parts = None;
         let mut output = Vec::new();
         let mut cursor = 0;
-        self.scan(input, 0, |captures| {
+        self.replacement_matches(input, global, |captures| {
             let (start, end) = (captures[0], captures[1]);
             if start < cursor || end < start {
                 return Err(RuntimeError::RegexOptions);
@@ -114,4 +131,53 @@ impl RegexProgram {
         output.extend_from_slice(&input[cursor..]);
         Ok(super::Binary::from_buffer(output))
     }
+
+    pub(super) fn replace_with(
+        &self,
+        subject: super::Binary,
+        global: bool,
+        arity: usize,
+        mut replace: impl FnMut(&super::Binary, &[usize]) -> Result<super::Binary, RuntimeError>,
+    ) -> Result<super::Binary, RuntimeError> {
+        let input = subject.as_bytes();
+        let width = arity.max(1) * 2;
+        let mut offsets = Vec::new();
+        // Elixir finishes matching before it calls the first replacement.
+        self.replacement_matches(input, global, |captures| {
+            let count = captures.len().min(width);
+            offsets.extend_from_slice(&captures[..count]);
+            offsets.resize(offsets.len() + width - count, usize::MAX);
+            Ok(())
+        })?;
+        if offsets.is_empty() {
+            return Ok(subject);
+        }
+        let mut output = Vec::with_capacity(input.len());
+        let mut cursor = 0;
+        for captures in offsets.chunks_exact(width) {
+            let (start, end) = (captures[0], captures[1]);
+            if start < cursor || end < start {
+                return Err(RuntimeError::RegexOptions);
+            }
+            output.extend_from_slice(&input[cursor..start]);
+            output.extend_from_slice(replace(&subject, captures)?.as_bytes());
+            cursor = end;
+        }
+        output.extend_from_slice(&input[cursor..]);
+        Ok(super::Binary::from_buffer(output))
+    }
+}
+
+pub(super) fn replacement_capture(
+    subject: &super::Binary,
+    captures: &[usize],
+    index: usize,
+) -> super::Binary {
+    captures
+        .chunks_exact(2)
+        .nth(index)
+        .and_then(capture_range)
+        .map_or(super::Binary::Literal(&[]), |range| {
+            subject.byte_slice(range.start, range.len())
+        })
 }

@@ -356,6 +356,7 @@
         grapheme-big = applicationFor bitFixtures "graphemes" "NativeGraphemes.big/0" bigintGraphemeVendor;
         regex = applicationWith bitFixtures "regex" "NativeRegexFixture.main/0" { pcre2 = regexPcre2.out; };
         regex-replace = applicationWith bitFixtures "regex-replace" "NativeRegexReplace.main/0" { pcre2 = regexPcre2.out; };
+        regex-replace-callback = applicationWith bitFixtures "regex-replace" "NativeRegexReplace.callbacks/0" { pcre2 = regexPcre2.out; };
         regex-invalid = applicationWith bitFixtures "regex" "NativeRegexFixture.invalid/0" { pcre2 = regexPcre2.out; };
         regex-captures = applicationWith bitFixtures "regex" "NativeRegexFixture.captures/0" { pcre2 = regexPcre2.out; };
         regex-captures-invalid = applicationWith bitFixtures "regex" "NativeRegexFixture.invalid_capture/0" { pcre2 = regexPcre2.out; };

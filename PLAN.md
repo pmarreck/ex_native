@@ -15,7 +15,6 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 ## M5
 
 - [ ] Qualify Unicode grapheme operations and remaining built-in sigils including regex.
-- [ ] Qualify regex function replacements, replacement options, and match-limit diagnostics.
 
 ## M6
 
@@ -54,5 +53,3 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 - [ ] Import C declarations at build time, generate direct calls to reachable symbols, and qualify scalar conversions, C layouts, buffers, and owned handles against C fixtures.
 - [ ] Support declared shared libraries in a loader-enabled build profile and verify symbol resolution and loader errors.
 - [ ] Support C callbacks with explicit lifetimes and thread behavior.
-
-## Upstream Elixir tests

@@ -502,6 +502,7 @@ def check_regex_replace(source, paths, root, env):
         (("unicode", "(?=é)|é", "xééy", "?"), b"x????y\n"),
         (("plain", "q", "abc", r"\g{broken}"), b"abc\n"),
         (("plain", "a", "abc", r"\g{"), b"\\g{bc\n"),
+        (("first-template", "ab-ab"), b"[b]-ab\n"),
     ]:
         oracle = run(*elixir, *args, root=root, env=env)
         assert oracle.stdout == expected and oracle.stderr == b"", (args, oracle)
@@ -519,6 +520,38 @@ def check_regex_replace(source, paths, root, env):
         for command in commands:
             failed = run(*command, "plain", "a", "abc", replacement, root=root, env=env, status=1)
             assert failed.stdout == b"" and failed.stderr.startswith(message), failed.stderr
+
+
+def check_regex_callbacks(source, paths, root, env):
+    elixir = ["elixir", "-r", source, "-e", "NativeRegexReplace.callbacks()", "--"]
+    native = [paths["regex-replace-callback"]["executable"]] if paths else None
+    tail = " " + "a" * 60 + "c"
+    for args, expected in [
+        (("callback", "b ab b"), b"b\nab\nb\n[|!] [a|!] [|!]\n"),
+        (("first-callback", "b ab b"), b"b\n[] ab b\n"),
+        (("zero-arity", "é"), "|é|\n".encode()),
+        (("no-match", "abc"), b"abc\n"),
+        (("limit-first", "b" + tail), ("replacement called\nx" + tail + "\n").encode()),
+    ]:
+        oracle = run(*elixir, *args, root=root, env=env)
+        assert oracle.stdout == expected and oracle.stderr == b"", (args, oracle)
+        if native:
+            actual = run(*native, *args, root=root, env=env)
+            assert actual.stdout == expected and actual.stderr == b"", (args, actual)
+
+    commands = [elixir, native] if native else [elixir]
+    for mode, pattern, reason in [
+        ("limit", "~r/(*LIMIT_MATCH=6)b|(a+)+$/", "match_limit"),
+        ("depth", "~r/(*LIMIT_DEPTH=1)(a+)+$/i", "match_limit_recursion"),
+        ("limit-options", 'Regex.compile!("(*LIMIT_MATCH=1)(a+)+$", [:unicode])', "match_limit"),
+    ]:
+        message = (
+            f'** (SystemLimitError) regex {pattern} could not complete the match because it '
+            f'reached :{reason}, see the "Match limits" section in the Regex docs'
+        ).encode()
+        for command in commands:
+            result = run(*command, mode, "b" + tail, root=root, env=env, status=1)
+            assert result.stdout == b"" and result.stderr.splitlines()[0] == message, result
 
 
 def check_graphs(paths):
@@ -540,14 +573,15 @@ def check_graphs(paths):
         assert ("regex" in report["capabilities"]) == name.startswith("regex")
         assert ("regex-captures" in report["capabilities"]) == name.startswith(("regex-captures", "regex-options"))
         assert ("regex-run-options" in report["capabilities"]) == name.startswith("regex-options")
-        assert ("regex-compile" in report["capabilities"]) == (name.startswith("regex-dynamic") or name == "regex-replace")
-        assert ("regex-replace" in report["capabilities"]) == (name == "regex-replace")
+        assert ("regex-compile" in report["capabilities"]) == (name.startswith("regex-dynamic") or name.startswith("regex-replace"))
+        assert ("regex-replace" in report["capabilities"]) == name.startswith("regex-replace")
+        assert ("regex-replace-callback" in report["capabilities"]) == (name == "regex-replace-callback")
         assert ("binary-part" in report["capabilities"]) == (name.startswith("binary-part") or name in {"grapheme-clip", "construction"})
-        assert ("bit-segments" in report["capabilities"]) == (name in {"regex-captures", "regex-dynamic", "regex-dynamic-values", "regex-dynamic-floats"} or (name not in {"invalid-text", "grapheme-big", "grapheme-clip", "calendar", "binary-search", "binary-part-errors", "trim-empty-pattern"} and not name.startswith(("chardata", "regex")))), name
+        assert ("bit-segments" in report["capabilities"]) == (name in {"regex-captures", "regex-dynamic", "regex-dynamic-values", "regex-dynamic-floats", "regex-replace-callback"} or (name not in {"invalid-text", "grapheme-big", "grapheme-clip", "calendar", "binary-search", "binary-part-errors", "trim-empty-pattern"} and not name.startswith(("chardata", "regex")))), name
         assert ("binary-slices" in report["capabilities"]) == (name in {"binary-codec", "slices", "slice-large", "slice-expressions", "pinned-prefixes", "bit-slices", "bit-order", "construction", "grapheme-slices", "regex-captures", "binary-part", "word-sigil", "trim-edges"})
         assert ("bitstring-slices" in report["capabilities"]) == (name in {"binary-codec", "bit-slices", "bit-order", "pinned-prefixes"})
         assert ("decoded-bit-segments" in report["capabilities"]) == (name in {"decoded-segments", "float-text"})
-        assert ("bit-construction" in report["capabilities"]) == (name in {"binary-codec", "regex-dynamic", "regex-dynamic-values", "regex-dynamic-floats", "pinned-prefixes", "word-sigil", "word-sigil-charlists", "trim-edges", "float-text"} or name.startswith(("construction", "encoding"))), name
+        assert ("bit-construction" in report["capabilities"]) == (name in {"binary-codec", "regex-dynamic", "regex-dynamic-values", "regex-dynamic-floats", "regex-replace-callback", "pinned-prefixes", "word-sigil", "word-sigil-charlists", "trim-edges", "float-text"} or name.startswith(("construction", "encoding"))), name
         assert ("encoded-bit-segments" in report["capabilities"]) == name.startswith("encoding")
         assert ("utf8-chardata" in report["capabilities"]) == (name.startswith("chardata") or name in {"regex-dynamic-values", "regex-dynamic-result", "word-sigil-charlists"})
         assert ("variable-integer-segments" in report["capabilities"]) == (name in {"wide-integers", "construction"})
@@ -585,6 +619,7 @@ if __name__ == "__main__":
         check_graphemes(fixtures / "graphemes.ex", paths, root, env)
         check_regex(fixtures / "regex.ex", paths, root, env)
         check_regex_replace(fixtures / "regex-replace.ex", paths, root, env)
+        check_regex_callbacks(fixtures / "regex-replace.ex", paths, root, env)
         check_float_text(fixtures / "float-text.ex", paths, root, env)
     if paths:
         check_graphs(paths)

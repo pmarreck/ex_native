@@ -134,7 +134,7 @@ pub enum Adapter {
     StringToCharlist,
     Grapheme(GraphemeOp),
     Regex(RegexCall),
-    RegexReplace,
+    RegexReplace { options: bool },
     CompileRegex { raising: bool, options: bool },
     BinaryContains,
     StringChars,
@@ -294,7 +294,8 @@ impl Adapter {
             ("String", "next_grapheme_size", 1) => Some(Self::Grapheme(GraphemeOp::NextSize)),
             ("Regex", "match?", 2) => Some(Self::Regex(RegexCall::RegexFirst)),
             ("Regex", "run", 2) => Some(Self::Regex(RegexCall::Run)),
-            ("Regex", "replace", 3) => Some(Self::RegexReplace),
+            ("Regex", "replace", 3) => Some(Self::RegexReplace { options: false }),
+            ("Regex", "replace", 4) => Some(Self::RegexReplace { options: true }),
             ("Regex", "run", 3) => Some(Self::Regex(RegexCall::RunOptions)),
             ("Regex", "scan", 2) => Some(Self::Regex(RegexCall::Scan)),
             ("Regex", "scan", 3) => Some(Self::Regex(RegexCall::ScanOptions)),
@@ -448,7 +449,8 @@ impl Adapter {
             Self::Grapheme(operation) => operation.name(),
             Self::Regex(RegexCall::RegexFirst) => "Regex.match?/2",
             Self::Regex(RegexCall::Run) => "Regex.run/2",
-            Self::RegexReplace => "Regex.replace/3",
+            Self::RegexReplace { options: false } => "Regex.replace/3",
+            Self::RegexReplace { options: true } => "Regex.replace/4",
             Self::Regex(RegexCall::RunOptions) => "Regex.run/3",
             Self::Regex(RegexCall::Scan) => "Regex.scan/2",
             Self::Regex(RegexCall::ScanOptions) => "Regex.scan/3",
@@ -601,7 +603,7 @@ impl Adapter {
             Self::InspectBinary => "binary-inspection",
             Self::StringToCharlist | Self::ListToString => "utf8-chardata",
             Self::Grapheme(_) => "unicode-grapheme",
-            Self::Regex(_) | Self::RegexReplace => "regex",
+            Self::Regex(_) | Self::RegexReplace { .. } => "regex",
             Self::CompileRegex { .. } => "regex-compile",
             Self::StringChars => "string-interpolation",
             Self::FloatParse => "float-parsing",
@@ -1159,13 +1161,13 @@ impl TypedExpr {
                 Some(bound.as_ref()),
             ),
             ExprKind::RegexReplace {
-                regex,
-                subject,
-                replacement,
+                arguments,
+                callback,
+                ..
             } => (
-                from_ref(regex.as_ref()),
-                from_ref(subject.as_ref()),
-                Some(replacement.as_ref()),
+                arguments.as_ref(),
+                &[],
+                callback.as_ref().map(|(_, body)| body.as_ref()),
             ),
             ExprKind::MapGet { map, key, default } => (
                 from_ref(map.as_ref()),
@@ -1191,6 +1193,8 @@ impl TypedExpr {
             | ExprKind::ActorMessage
             | ExprKind::EtfCallback
             | ExprKind::EtfInput(_)
+            | ExprKind::RegexReplacement
+            | ExprKind::RegexReplacementCapture(_)
             | ExprKind::Argv
             | ExprKind::ForItem { .. }
             | ExprKind::ForSource { .. }
@@ -1446,10 +1450,12 @@ pub enum ExprKind {
         run: Option<RegexRun>,
     },
     RegexReplace {
-        regex: Box<TypedExpr>,
-        subject: Box<TypedExpr>,
-        replacement: Box<TypedExpr>,
+        arguments: Box<[TypedExpr; 3]>,
+        callback: Option<(usize, Box<TypedExpr>)>,
+        global: bool,
     },
+    RegexReplacement,
+    RegexReplacementCapture(usize),
     BinaryContains(Box<TypedExpr>, Box<TypedExpr>),
     Bitstring {
         bytes: Vec<u8>,
@@ -1828,6 +1834,34 @@ pub fn analyze(
                 if let Some(message) = error {
                     invalid.get_or_insert_with(|| {
                         Diagnostic::error("EXN-ETF", message).at(&expr.span)
+                    });
+                }
+            });
+            if let Some(error) = invalid {
+                return Err(error);
+            }
+        }
+    }
+    if program
+        .reachability
+        .capabilities
+        .contains_key("regex-replace-callback")
+    {
+        for function in program.functions.values() {
+            let mut invalid = None;
+            function.body.walk(&mut |expr| {
+                if let ExprKind::RegexReplace {
+                    callback: Some((_, body)),
+                    ..
+                } = &expr.kind
+                    && body.suspends(&program.suspending)
+                {
+                    invalid.get_or_insert_with(|| {
+                        Diagnostic::error(
+                            "EXN-ACTOR-UNSUPPORTED",
+                            "regex replacement callbacks must complete synchronously",
+                        )
+                        .at(&expr.span)
                     });
                 }
             });
@@ -3649,25 +3683,37 @@ impl Analyzer<'_> {
                     },
                 )
             }
-            Adapter::RegexReplace => {
+            Adapter::RegexReplace { options } => {
                 let regex = args.next().expect("resolved Regex.replace pattern");
                 let subject = args.next().expect("resolved Regex.replace text");
                 let replacement = args.next().expect("resolved Regex.replace replacement");
-                if subject.ty != Type::Binary || replacement.ty != Type::Binary {
+                if subject.ty != Type::Binary {
                     return Err(self.reject(
                         "EXN-TYPE",
-                        "Regex.replace/3 requires a binary subject and replacement",
-                        span,
+                        "Regex.replace requires a binary subject",
+                        &subject.span,
                     ));
                 }
+                let global = if options {
+                    self.regex_replacement_global(
+                        &args.next().expect("resolved Regex.replace options"),
+                    )?
+                } else {
+                    true
+                };
                 let regex = self.regex_program_input(regex)?;
+                let callback = if replacement.ty == Type::Binary {
+                    None
+                } else {
+                    Some(self.regex_replacement_callback(&replacement, span)?)
+                };
                 self.record_capability("regex-replace", adapter.name());
                 (
                     Type::Binary,
                     ExprKind::RegexReplace {
-                        regex: Box::new(regex),
-                        subject: Box::new(subject),
-                        replacement: Box::new(replacement),
+                        arguments: Box::new([regex, subject, replacement]),
+                        callback,
+                        global,
                     },
                 )
             }
@@ -5303,6 +5349,92 @@ impl Analyzer<'_> {
             .tuple(vec![Type::Atom, reference, Type::Atom, pid, reason]);
         self.observed_messages.insert(message);
         message
+    }
+
+    fn regex_replacement_global(&self, options: &TypedExpr) -> Result<bool, Diagnostic> {
+        let unsupported = || {
+            self.reject(
+                "EXN-UNSUPPORTED",
+                "Regex.replace/4 requires a literal options list",
+                &options.span,
+            )
+        };
+        let ExprKind::List { items, tail: None } = &options.kind else {
+            return Err(unsupported());
+        };
+        let mut global = None;
+        for item in items {
+            let ExprKind::Tuple(fields) = &item.kind else {
+                return Err(unsupported());
+            };
+            let [key, value] = fields.as_slice() else {
+                return Err(unsupported());
+            };
+            let ExprKind::Atom(key) = &key.kind else {
+                return Err(unsupported());
+            };
+            if !matches!(
+                &value.kind,
+                ExprKind::Atom(_) | ExprKind::Integer(_) | ExprKind::Float(_) | ExprKind::Binary(_)
+            ) {
+                return Err(unsupported());
+            }
+            if key == "global" {
+                global.get_or_insert_with(
+                    || !matches!(&value.kind, ExprKind::Atom(name) if name == "false"),
+                );
+            }
+        }
+        Ok(global.unwrap_or(true))
+    }
+
+    fn regex_replacement_callback(
+        &mut self,
+        replacement: &TypedExpr,
+        span: &Span,
+    ) -> Result<(usize, Box<TypedExpr>), Diagnostic> {
+        let mut arities = BTreeSet::new();
+        for &ty in self.shapes.alternatives(&replacement.ty) {
+            let function = self.callable(ty, &replacement.span)?;
+            arities.insert(function.target.arity - function.captures.len());
+        }
+        let Some(arity) = arities.first().copied().filter(|_| arities.len() == 1) else {
+            return Err(self.reject(
+                "EXN-UNSUPPORTED",
+                "regex replacement callback alternatives must have the same arity",
+                &replacement.span,
+            ));
+        };
+        let captured = TypedExpr {
+            id: format!("{}.replacement", replacement.id),
+            span: replacement.span.clone(),
+            ty: replacement.ty,
+            kind: ExprKind::RegexReplacement,
+        };
+        let args = (0..arity)
+            .map(|index| TypedExpr {
+                id: format!("{}.capture.{index}", replacement.id),
+                span: span.clone(),
+                ty: Type::Binary,
+                kind: ExprKind::RegexReplacementCapture(index),
+            })
+            .collect();
+        let (ty, kind) = self.invoke_values(&replacement.id, span, captured, args)?;
+        let body = TypedExpr {
+            id: format!("{}.callback", replacement.id),
+            span: span.clone(),
+            ty,
+            kind,
+        };
+        if body.ty != Type::Binary && !body.diverges() {
+            return Err(self.reject(
+                "EXN-TYPE",
+                "regex replacement callbacks must return binaries",
+                &replacement.span,
+            ));
+        }
+        self.record_capability("regex-replace-callback", "Regex.replace callback");
+        Ok((arity, Box::new(body)))
     }
 
     fn observe_exit_message(&mut self, pid: Type) -> Type {

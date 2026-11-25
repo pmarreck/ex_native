@@ -1,9 +1,9 @@
+use crate::ExnShared;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ffi::{c_int, c_void};
 use std::ops::Range;
 use std::ptr::{NonNull, null_mut};
-use crate::ExnShared;
 
 pub(super) fn regex_offset(offset: i64) -> Result<usize, RuntimeError> {
     // OTP parses the option as a nonnegative C int before calling PCRE2.
@@ -63,7 +63,9 @@ impl RegexMatchData {
         let allocated = unsafe {
             pcre2_match_data_create_from_pattern_8(pattern.0.pointer.as_ptr(), null_mut())
         };
-        Ok(Self(NonNull::new(allocated).ok_or(RuntimeError::SystemLimit)?))
+        Ok(Self(
+            NonNull::new(allocated).ok_or(RuntimeError::SystemLimit)?,
+        ))
     }
 
     fn offsets(&self, count: usize) -> &[usize] {
@@ -106,9 +108,50 @@ fn capture_range(pair: &[usize]) -> Option<Range<usize>> {
     (start != usize::MAX).then_some(start..end)
 }
 
+fn escape_sigil(source: &[u8]) -> String {
+    use std::fmt::Write as _;
+
+    let mut normalized = Vec::with_capacity(source.len());
+    let mut rest = source;
+    while let [byte, tail @ ..] = rest {
+        match rest {
+            [b'\\', b'\\', tail @ ..] => {
+                normalized.extend_from_slice(b"\\\\");
+                rest = tail;
+            }
+            [b'\\', b'/', ..] | [b'\\', b'#', b'{', ..] => rest = tail,
+            _ => {
+                normalized.push(*byte);
+                rest = tail;
+            }
+        }
+    }
+    let mut escaped = String::with_capacity(normalized.len());
+    let mut chars = super::utf8_items(&normalized).peekable();
+    while let Some(item) = chars.next() {
+        match item {
+            Ok('/') => escaped.push_str("\\/"),
+            Ok('#') if chars.peek() == Some(&Ok('{')) => escaped.push_str("\\#"),
+            Ok('\0') => escaped.push_str("\\0"),
+            Ok('\u{7}') => escaped.push_str("\\a"),
+            Ok('\u{b}') => escaped.push_str("\\v"),
+            Ok('\u{c}') => escaped.push_str("\\f"),
+            Ok('\n') => escaped.push_str("\\n"),
+            Ok('\r') => escaped.push_str("\\r"),
+            Ok('\t') => escaped.push_str("\\t"),
+            Ok(character) if super::printable_codepoint(character) => escaped.push(character),
+            Ok(character) => write!(escaped, "\\u{:04X}", u32::from(character)).unwrap(),
+            Err(byte) => write!(escaped, "\\x{byte:02X}").unwrap(),
+        }
+    }
+    escaped
+}
+
 struct RegexCode {
     pointer: NonNull<c_void>,
-    source: Option<Cow<'static, [u8]>>,
+    source: Cow<'static, [u8]>,
+    display: RegexDisplay,
+    exported: bool,
     options: u32,
     any_crlf: bool,
 }
@@ -123,14 +166,21 @@ impl Drop for RegexCode {
 #[derive(Clone)]
 pub(super) struct RegexProgram(ExnShared<RegexCode>);
 
+#[derive(Clone, Copy)]
+pub(super) enum RegexDisplay {
+    Sigil(&'static str),
+    CompileOptions(&'static str),
+}
+
 impl RegexProgram {
     pub(super) fn compile(
         source: &'static [u8],
         options: u32,
         any_crlf: bool,
         exported: bool,
+        display: RegexDisplay,
     ) -> Result<Self, RuntimeError> {
-        Self::compile_pattern(source, options, any_crlf, exported, || {
+        Self::compile_pattern(source, options, any_crlf, exported, display, || {
             Cow::Borrowed(source)
         })
     }
@@ -140,8 +190,9 @@ impl RegexProgram {
         options: u32,
         any_crlf: bool,
         exported: bool,
+        display: RegexDisplay,
     ) -> Result<Self, RuntimeError> {
-        Self::compile_pattern(source, options, any_crlf, exported, || {
+        Self::compile_pattern(source, options, any_crlf, exported, display, || {
             Cow::Owned(source.to_vec())
         })
     }
@@ -151,6 +202,7 @@ impl RegexProgram {
         options: u32,
         any_crlf: bool,
         exported: bool,
+        display: RegexDisplay,
         save_source: impl FnOnce() -> Cow<'static, [u8]>,
     ) -> Result<Self, RuntimeError> {
         let mut context = None;
@@ -186,7 +238,9 @@ impl RegexProgram {
         let pointer = NonNull::new(pointer).ok_or_else(|| pattern_error(error, offset))?;
         Ok(Self(ExnShared::new(RegexCode {
             pointer,
-            source: exported.then(save_source),
+            source: save_source(),
+            display,
+            exported,
             options,
             any_crlf,
         })))
@@ -233,6 +287,16 @@ impl RegexProgram {
         const LAST_UTF8_ERROR: c_int = -23;
         const BAD_OFFSET: c_int = -33;
         const BAD_UTF_OFFSET: c_int = -36;
+        const MATCH_LIMIT: c_int = -47;
+        const RECURSION_LIMIT: c_int = -53;
+        let limit = match result {
+            MATCH_LIMIT => Some("match_limit"),
+            RECURSION_LIMIT => Some("match_limit_recursion"),
+            _ => None,
+        };
+        if let Some(limit) = limit {
+            return Err(RuntimeError::RegexLimit(self.inspect(), limit));
+        }
         if (LAST_UTF8_ERROR..=FIRST_UTF8_ERROR).contains(&result)
             || matches!(result, BAD_OFFSET | BAD_UTF_OFFSET)
         {
@@ -241,9 +305,24 @@ impl RegexProgram {
         Ok((result > 0).then_some(result as usize))
     }
 
+    fn inspect(&self) -> String {
+        match self.0.display {
+            RegexDisplay::Sigil(modifiers) => {
+                format!("~r/{}/{modifiers}", escape_sigil(&self.0.source))
+            }
+            RegexDisplay::CompileOptions(options) => {
+                format!(
+                    "Regex.compile!({}, {options})",
+                    super::inspect_binary(&self.0.source)
+                )
+            }
+        }
+    }
+
     pub(super) fn same_pattern(&self, other: &Self) -> bool {
         ExnShared::ptr_eq(&self.0, &other.0)
-            || (self.0.source.is_some()
+            || (self.0.exported
+                && other.0.exported
                 && self.0.options == other.0.options
                 && self.0.any_crlf == other.0.any_crlf
                 && self.0.source == other.0.source)

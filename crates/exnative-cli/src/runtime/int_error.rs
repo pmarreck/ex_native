@@ -26,6 +26,7 @@ enum RuntimeError {
     RegexCompile(i32, usize),
     RegexPattern(String, usize),
     RegexOptions,
+    RegexLimit(String, &'static str),
     DuplicateRegexNames,
     CaseClause(String),
     FunctionClause(&'static str),
@@ -65,7 +66,7 @@ impl RuntimeError {
     fn class(&self) -> Option<&'static str> {
         Some(match self {
             Self::Arithmetic => "ArithmeticError",
-            Self::SystemLimit => "SystemLimitError",
+            Self::SystemLimit | Self::RegexLimit(..) => "SystemLimitError",
             Self::InvalidIntegerText
             | Self::InvalidRadix
             | Self::InvalidChardata
@@ -182,6 +183,7 @@ impl std::fmt::Display for RuntimeError {
             Self::RegexCompile(code, offset) => write!(formatter, "** (Regex.CompileError) PCRE2 error {code} at byte {offset}"),
             Self::RegexPattern(message, offset) => write!(formatter, "** (Regex.CompileError) {message} at position {offset}"),
             Self::RegexOptions => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 3rd argument: invalid options"),
+            Self::RegexLimit(pattern, limit) => write!(formatter, "** (SystemLimitError) regex {pattern} could not complete the match because it reached :{limit}, see the \"Match limits\" section in the Regex docs"),
             Self::DuplicateRegexNames => formatter.write_str("** (ArgumentError) native named capture selection requires distinct group names"),
             Self::CaseClause(value) => write!(formatter, "** (CaseClauseError) no case clause matching:\n\n    {value}\n"),
             Self::FunctionClause(function) => write!(

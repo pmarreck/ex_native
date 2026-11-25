@@ -442,6 +442,8 @@ impl Proof<'_> {
             | ExprKind::ActorCallback
             | ExprKind::ActorMessage
             | ExprKind::EtfInput(_)
+            | ExprKind::RegexReplacement
+            | ExprKind::RegexReplacementCapture(_)
             | ExprKind::EtfCallback => Ok(None),
             ExprKind::CaseValue { .. } => {
                 if wide_bit_field(&expr.kind) {

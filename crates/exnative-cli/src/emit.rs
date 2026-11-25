@@ -1838,9 +1838,10 @@ fn expression<'a>(
             exported,
         } => {
             let (flags, any_crlf) = regex_options(options);
+            let display = regex_display(options);
             write!(
                 rust,
-                "RegexProgram::compile(&{source:?}, {flags}, {any_crlf}, {exported})?"
+                "RegexProgram::compile(&{source:?}, {flags}, {any_crlf}, {exported}, {display})?"
             )
             .unwrap();
         }
@@ -1856,7 +1857,8 @@ fn expression<'a>(
             let exported = options
                 .iter()
                 .any(|option| matches!(option, RegexOption::Export));
-            write!(rust, "; let _compiled = RegexProgram::compile_dynamic(_source.as_bytes(), {flags}, {crlf}, {exported}); ").unwrap();
+            let display = regex_display(options);
+            write!(rust, "; let _compiled = RegexProgram::compile_dynamic(_source.as_bytes(), {flags}, {crlf}, {exported}, {display}); ").unwrap();
             if result.is_some() {
                 rust.push_str("match _compiled { Ok(_program) => { let _regex = ");
             } else {
@@ -1957,17 +1959,41 @@ fn expression<'a>(
             }
         }
         ExprKind::RegexReplace {
-            regex,
-            subject,
-            replacement,
+            arguments,
+            callback,
+            global,
         } => {
+            let [regex, subject, replacement] = arguments.as_ref();
             rust.push_str("{ let _regex = ");
             expression(regex, indices, rust, line, mappings, representation);
             rust.push_str("; let _subject = ");
             expression(subject, indices, rust, line, mappings, representation);
             rust.push_str("; let _replacement = ");
             expression(replacement, indices, rust, line, mappings, representation);
-            rust.push_str("; _regex.replace(_subject, _replacement)? }");
+            if let Some((arity, body)) = callback {
+                write!(rust, "; _regex.replace_with(_subject, {global}, {arity}, |_regex_input, _regex_captures| Ok(").unwrap();
+                expression(body, indices, rust, line, mappings, representation);
+                rust.push_str("))? }");
+            } else {
+                write!(
+                    rust,
+                    "; _regex.replace(_subject, _replacement, {global})? }}"
+                )
+                .unwrap();
+            }
+        }
+        ExprKind::RegexReplacement => {
+            rust.push_str("_replacement");
+            if needs_clone(expr.ty, representation) {
+                rust.push_str(".clone()");
+            }
+        }
+        ExprKind::RegexReplacementCapture(index) => {
+            write!(
+                rust,
+                "regex_runtime::replacement_capture(_regex_input, _regex_captures, {index})"
+            )
+            .unwrap();
         }
         ExprKind::BinaryContains(left, right) => {
             rust.push_str("{ let _haystack = ");
@@ -3482,6 +3508,41 @@ fn regex_options(options: &[RegexOption]) -> (u32, bool) {
         };
     }
     (flags, any_crlf)
+}
+
+fn regex_display(options: &[RegexOption]) -> String {
+    use RegexOption::*;
+
+    let mut modifiers = Vec::new();
+    let mut remaining = options;
+    while !remaining.is_empty() {
+        let (modifier, tail) = match remaining {
+            [Dotall, NewlineAnyCrlf, tail @ ..] => ('s', tail),
+            [Unicode, Ucp, tail @ ..] => ('u', tail),
+            [Caseless, tail @ ..] => ('i', tail),
+            [Extended, tail @ ..] => ('x', tail),
+            [Firstline, tail @ ..] => ('f', tail),
+            [Multiline, tail @ ..] => ('m', tail),
+            [Ungreedy, tail @ ..] => ('U', tail),
+            [Export, tail @ ..] => ('E', tail),
+            _ => {
+                let display = options
+                    .iter()
+                    .map(|option| match option.atom_name() {
+                        Some(name) => format!(":{name}"),
+                        None => "{:newline, :anycrlf}".to_owned(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let list = format!("[{display}]");
+                return format!("regex_runtime::RegexDisplay::CompileOptions({list:?})");
+            }
+        };
+        modifiers.push(modifier);
+        remaining = tail;
+    }
+    let modifiers: String = modifiers.into_iter().rev().collect();
+    format!("regex_runtime::RegexDisplay::Sigil({modifiers:?})")
 }
 
 fn grapheme_outcome(
