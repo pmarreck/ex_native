@@ -58,11 +58,12 @@ def check(export, fixture, ffi_source, ffi_fixture, scratch):
         )
         assert oracle.stdout == expected and ran.stdout == oracle.stdout, (oracle.stdout, ran.stdout)
     assert set(scratch.iterdir()) == before_run, "run left an output in the working directory"
-    actor = run(
-        compiler.with_name("exn"), "run", "arguments.ex", "--entry", "Arguments.main/0",
-        "--actor", "--release", "--", *app_arguments, cwd=scratch, env=env,
-    )
-    assert actor.stdout == b"--actor|--target|actor|a b||caf\xc3\xa9|--|--release\n", actor
+    for profile in ("--release", "--fast"):
+        actor = run(
+            compiler.with_name("exn"), "run", "arguments.ex", "--entry", "Arguments.main/0",
+            "--actor", profile, "--", *app_arguments, cwd=scratch, env=env,
+        )
+        assert actor.stdout == b"--actor|--target|actor|a b||caf\xc3\xa9|--|--release\n", actor
     oracle = run(
         "elixir", "-r", "hello.ex", "-e", "Hello.main()", cwd=scratch, env=env,
     )
@@ -104,12 +105,24 @@ def check(export, fixture, ffi_source, ffi_fixture, scratch):
         "--native", "--release", cwd=scratch, env=env,
     )
     assert promoted.stdout == b"9223372036854775808\n", promoted.stdout
+    run(
+        compiler, "build", "arithmetic.ex", "--entry", "Arithmetic.main/0",
+        "--native", "--fast", "--out", "fast", cwd=scratch, env=env,
+    )
+    accelerated = (scratch / "fast").resolve(strict=True)
+    assert run("nix-store", "-q", "--references", accelerated, cwd=scratch, env=env).stdout == b""
+    isolated = run(
+        "bwrap", "--unshare-all", "--die-with-parent", "--ro-bind", accelerated, "/fast",
+        "--clearenv", "--setenv", "PATH", "/unavailable", "/fast",
+        cwd=scratch, env=env,
+    )
+    assert isolated.stdout == promoted.stdout and isolated.stderr == b"", isolated
     error_source = scratch / "arithmetic-error.ex"
     error_source.write_text(
         'defmodule ArithmeticErrorCase do\n  def main, do: IO.puts(quotient(1, 0))\n'
         '  defp quotient(a, b), do: div(a, b)\nend\n'
     )
-    for profile in ("--release", "--small"):
+    for profile in ("--release", "--small", "--fast"):
         failed = run(
             compiler.with_name("exn"), "run", "arithmetic-error.ex", "--entry", "ArithmeticErrorCase.main/0",
             "--native", profile, cwd=scratch, env=env, status=1,

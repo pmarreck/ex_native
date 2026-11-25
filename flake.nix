@@ -38,7 +38,8 @@
         python3 -B "$src/tests/m0/run.py" "$out" ${cargoVendor}
       '';
       target = "x86_64-unknown-linux-musl";
-      builder = import ./nix/application.nix { inherit pkgs rust; };
+      allocatorSource = ./crates/exnative-cli/src/runtime/mimalloc.rs;
+      builder = import ./nix/application.nix { inherit pkgs rust allocatorSource; };
       rustSpec = (builtins.fromTOML (builtins.readFile ./rust-toolchain.toml)).toolchain;
       rustWithSources = pkgs.rust-bin.fromRustupToolchain (
         rustSpec // { components = rustSpec.components ++ [ "rust-src" ]; }
@@ -92,14 +93,19 @@
         '';
         meta.license = pkgs.lib.licenses.boost;
       };
+      fastAllocator = pkgs.pkgsStatic.mimalloc.overrideAttrs (old: {
+        cmakeFlags = (old.cmakeFlags or [ ]) ++ [ "-DMI_OVERRIDE=OFF" ];
+      });
       appBuilder = pkgs.writeText "exnative-build.nix" ''
-        { srcDir, release, bigint, graphemes ? false, regex ? false, floatText ? false, actors ? false, small ? false, cArchivesJson ? "[]" }:
+        { srcDir, release, bigint, graphemes ? false, regex ? false, floatText ? false, actors ? false, small ? false, fast ? false, cArchivesJson ? "[]" }:
         (import ${./nix/application.nix} {
           pkgs = import ${nixpkgs} { system = "${system}"; };
           rust = builtins.storePath "${rust}";
+          allocatorSource = ${allocatorSource};
         }) {
           src = builtins.path { path = /. + srcDir; name = "exnative-generated"; };
           inherit release;
+          fastAllocator = if fast then builtins.storePath "${fastAllocator}" else null;
           smallSysroot = if small then builtins.storePath "${smallSysroot}" else null;
           pcre2 = if regex then builtins.storePath "${regexPcre2.out}" else null;
           ryu = if floatText then builtins.storePath "${floatShort}" else null;
@@ -705,6 +711,10 @@
         random = applicationFor snippetFixtures "random" "NativeRandomFixture.main/0" bigintVendor;
         maze_generation = applicationFor snippetFixtures "maze-generation" "NativeMazeGeneration.main/0" bigintVendor;
         maze_benchmark = applicationFor snippetFixtures "maze-generation" "NativeMazeGeneration.benchmark/0" bigintVendor;
+        maze_benchmark_fast = applicationWith snippetFixtures "maze-generation" "NativeMazeGeneration.benchmark/0" {
+          inherit fastAllocator;
+          cargoVendor = bigintVendor;
+        };
         factorial = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.factorial/0" bigintVendor;
         plain_factorial = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.plain_factorial/0" bigintVendor;
         fixed_factorial = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.fixed_factorial/0" bigintVendor;

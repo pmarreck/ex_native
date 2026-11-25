@@ -374,11 +374,12 @@ def check_maze_generation(source, paths, root, env):
         orphaned = [name for name in declarations if references.count(name) == 1]
         assert not orphaned, orphaned
         beam = ["elixir", "-r", source, "-e", "NativeMazeGeneration.benchmark()", "--"]
-        native = [paths["maze_benchmark"]["executable"]]
-        for count in ("0", "1", "3"):
-            expected = run([*beam, count], root, env)
-            actual = run([*native, count], root, env)
-            assert actual.stdout == expected.stdout and actual.stderr == b"", (count, expected, actual)
+        for arguments in [("0",), ("1",), ("3",), ("3", "20")]:
+            expected = run([*beam, *arguments], root, env)
+            for build in ("maze_benchmark", "maze_benchmark_fast"):
+                executable = paths[build]["executable"]
+                actual = run([executable, *arguments], root, env)
+                assert actual.stdout == expected.stdout and actual.stderr == b"", (arguments, expected, actual)
 
 
 def check_resource_stream(source, paths, root, env):

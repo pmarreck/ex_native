@@ -258,6 +258,19 @@ The compiler uses a shared hash trie when a reachable function updates a map. An
 
 The one-CPU medians use seven measured runs after two warmups in alternating order. Both native executables are size-optimized release builds and the Elixir module is precompiled. The timer includes process launch and exit. Every one-CPU 500-board run checked the same checksum. On 12 logical CPUs, Hyperfine medians from five runs after one warmup were 9.469 s for the old build, 1.179 s for the new build, and 0.936 s for Elixir. The zero-board medians were 0.787 ms, 0.558 ms, and 246.719 ms. Map traversal depends on the hash path and the shuffle uses four elements on this workload, so the changes target copying and allocation.
 
+The `--fast` profile statically links mimalloc 3.5.3 for Rust allocations. It uses the same application optimization settings as `--release`. On the 20-board allocation probe, `strace` counted 2,281 mappings and 2,278 unmaps in the release build, and five mappings and zero unmaps in the fast build.
+
+| Profile | Bytes | Startup, 1 CPU / 12 CPUs | Warmed 500 boards, 1 CPU / 12 CPUs |
+| --- | ---: | ---: | ---: |
+| `--release` | 514,088 | 0.732 / 0.955 ms | 1,255.948 / 1,251.275 ms |
+| `--small` | 159,112 | 0.510 / 0.754 ms | 1,232.475 / 1,218.801 ms |
+| `--fast` | 751,728 | 29.615 / 25.428 ms | 438.843 / 432.902 ms |
+| Elixir | | 282.965 / 288.947 ms | 706.081 / 698.084 ms |
+
+Each median uses seven measured samples after two warmups in alternating order. The startup run generates zero boards and includes process exit. The warmed run prints the checksum for 20 boards before the timer starts and the checksum for the next 500 boards when it ends. The fast startup samples ranged from about 7 to 73 ms in this series. All three native executables were stripped, linked against musl, and had empty Nix store reference lists.
+
+Build a fast generator with `exn build tests/snippets/maze-generation.ex --entry NativeMazeGeneration.benchmark/0 --native --fast --out maze-benchmark`. Run `./maze-benchmark 500 20` to print a warmup checksum followed by the 500-board checksum.
+
 The `NativeSnippetWorkloads.population_benchmark/0` entry point at `r119-94cd31` sums the original snippet's counts for integers from one through the supplied limit. The native release executable and precompiled Elixir 1.20.5 both printed `7999937` for two million inputs. Hyperfine 1.20.0 measured eleven runs after three warmups on one logical CPU, with one scheduler for Elixir. Build and compilation times are outside these process-runtime measurements.
 
 | Input count | Native median | Elixir median |

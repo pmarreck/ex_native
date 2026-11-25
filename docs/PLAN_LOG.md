@@ -68,3 +68,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [C interoperability] Pass and return named C structs with scalar fields and fixed arrays, and qualify their ABI against musl.
 - [x] [M5] Qualify Unicode grapheme operations and the admitted built-in sigils including regex and ISO calendar literals.
 - [x] [M7] Extend fixed-point pruning qualification to additional dispatch and typed runtime layouts, and verify binary size and startup time on representative workloads.
+- [x] [M7] Beat pinned Elixir’s steady-state maze traversal time with an allocation-optimized native profile.

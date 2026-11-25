@@ -35,8 +35,8 @@ const HELP: &str = "ExNative compiles a static subset of Elixir through Rust.
 
 Usage:
   exn check SOURCE --entry Module.function/0 --target native
-  exn build SOURCE --entry Module.function/0 --target native [--release|--small] [--out FILE]
-  exn run SOURCE --entry Module.function/0 --target native [--release|--small] [-- ARGS...]
+  exn build SOURCE --entry Module.function/0 --target native [--release|--small|--fast] [--out FILE]
+  exn run SOURCE --entry Module.function/0 --target native [--release|--small|--fast] [-- ARGS...]
   exn emit-rust SOURCE --entry Module.function/0 --target native --out-dir DIRECTORY
   exn explain-reachability SOURCE --entry Module.function/0 --target native
   exn version [--verbose]
@@ -46,6 +46,7 @@ Options:
   --diagnostics human|json   Diagnostic format (default human)
   --release, --debug        Application build profile (default debug)
   --small                  Release profile with a smaller Rust standard library
+  --fast                   Release profile with mimalloc for allocation-heavy applications
   --link-static FILE       Link a static archive for reached C declarations
   --help, --about           Usage and build identity";
 
@@ -92,6 +93,7 @@ enum ApplicationProfile {
     Debug,
     Release,
     Small,
+    Fast,
 }
 
 struct Options {
@@ -252,12 +254,13 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
             "--link-static" if matches!(action, Action::Build | Action::Run) => {
                 archives.push(PathBuf::from(read_value()?));
             }
-            "--release" | "--debug" | "--small"
+            "--release" | "--debug" | "--small" | "--fast"
                 if matches!(action, Action::Build | Action::Run) && profile.is_none() =>
             {
                 profile = Some(match argument {
                     "--release" => ApplicationProfile::Release,
                     "--small" => ApplicationProfile::Small,
+                    "--fast" => ApplicationProfile::Fast,
                     _ => ApplicationProfile::Debug,
                 });
             }
@@ -481,6 +484,15 @@ fn build(
             "--arg",
             "small",
             if profile == ApplicationProfile::Small {
+                "true"
+            } else {
+                "false"
+            },
+        ])
+        .args([
+            "--arg",
+            "fast",
+            if profile == ApplicationProfile::Fast {
                 "true"
             } else {
                 "false"

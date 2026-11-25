@@ -41,16 +41,23 @@ defmodule NativeMazeGeneration do
   end
 
   def benchmark do
-    rounds = List.first(System.argv(), "500") |> String.to_integer()
-    checksum =
-      Enum.reduce(1..rounds//1, 0, fn index, sum ->
-        width = 20 + rem(index, 3)
-        rows = Maze.generate(width, 20, %{}, {1454 + index, 367294, 550155})
-        Enum.reduce(rows, sum, fn row, current ->
-          <<first, second, _::binary>> = row
-          current + first + second + byte_size(row)
-        end)
+    args = System.argv()
+    rounds = List.first(args, "500") |> String.to_integer()
+    case args do
+      [_, warmup] -> IO.puts(checksum(String.to_integer(warmup)))
+      _ -> :ok
+    end
+    IO.puts(checksum(rounds))
+  end
+
+  defp checksum(rounds) do
+    Enum.reduce(1..rounds//1, 0, fn index, sum ->
+      width = 20 + rem(index, 3)
+      rows = Maze.generate(width, 20, %{}, {1454 + index, 367294, 550155})
+      Enum.reduce(rows, sum, fn row, current ->
+        <<first, second, _::binary>> = row
+        current + first + second + byte_size(row)
       end)
-    IO.puts(checksum)
+    end)
   end
 end
