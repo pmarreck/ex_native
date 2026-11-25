@@ -64,6 +64,18 @@ impl From<std::io::Error> for RuntimeError {
 }
 
 impl RuntimeError {
+    fn argument_message(self) -> Vec<u8> {
+        if let Self::RaisedArgument(bytes) = self {
+            return bytes;
+        }
+        let message = self.to_string();
+        message
+            .strip_prefix("** (ArgumentError) ")
+            .expect("argument error display has an exception prefix")
+            .as_bytes()
+            .to_vec()
+    }
+
     fn class(&self) -> Option<&'static str> {
         Some(match self {
             Self::Arithmetic => "ArithmeticError",

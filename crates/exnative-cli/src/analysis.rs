@@ -172,10 +172,9 @@ pub enum Adapter {
     MapHasKey(MapKeyCall),
     MapSize,
     ListLength,
-    ListFirst,
-    ListFirstDefault,
+    ListEndpoint(ListEnd, ListFallback),
     ListAppend,
-    ListFlatten,
+    ListFlatten { tail: bool },
     ListDuplicate,
     ListSequence(ListOperation),
     StreamIterate,
@@ -187,6 +186,19 @@ pub enum Adapter {
     ByteSize,
     BinaryPart,
     BinaryPartPair,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ListEnd {
+    First,
+    Last,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ListFallback {
+    Nil,
+    Default,
+    Raise,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -400,10 +412,15 @@ impl Adapter {
             ("erlang", "is_map_key", 2) => Some(Self::MapHasKey(MapKeyCall::Erlang)),
             ("erlang" | "Kernel", "map_size", 1) => Some(Self::MapSize),
             ("erlang" | "Kernel", "length", 1) => Some(Self::ListLength),
-            ("List", "first", 1) => Some(Self::ListFirst),
-            ("List", "first", 2) => Some(Self::ListFirstDefault),
+            ("List", "first", 1) => Some(Self::ListEndpoint(ListEnd::First, ListFallback::Nil)),
+            ("List", "first", 2) => Some(Self::ListEndpoint(ListEnd::First, ListFallback::Default)),
+            ("List", "first!", 1) => Some(Self::ListEndpoint(ListEnd::First, ListFallback::Raise)),
+            ("List", "last", 1) => Some(Self::ListEndpoint(ListEnd::Last, ListFallback::Nil)),
+            ("List", "last", 2) => Some(Self::ListEndpoint(ListEnd::Last, ListFallback::Default)),
+            ("List", "last!", 1) => Some(Self::ListEndpoint(ListEnd::Last, ListFallback::Raise)),
             ("erlang" | "Kernel", "++", 2) => Some(Self::ListAppend),
-            ("List", "flatten", 1) => Some(Self::ListFlatten),
+            ("List", "flatten", 1) => Some(Self::ListFlatten { tail: false }),
+            ("List", "flatten", 2) => Some(Self::ListFlatten { tail: true }),
             ("List", "duplicate", 2) => Some(Self::ListDuplicate),
             ("Enum", "reverse", 1) => Some(Self::ListSequence(ListOperation::Reverse)),
             ("Enum", "min", 1) => Some(Self::ListSequence(ListOperation::Min)),
@@ -583,10 +600,17 @@ impl Adapter {
             Self::MapHasKey(MapKeyCall::Erlang) => "erlang.is_map_key/2",
             Self::MapSize => "Kernel.map_size/1",
             Self::ListLength => "Kernel.length/1",
-            Self::ListFirst => "List.first/1",
-            Self::ListFirstDefault => "List.first/2",
+            Self::ListEndpoint(end, fallback) => match (end, fallback) {
+                (ListEnd::First, ListFallback::Nil) => "List.first/1",
+                (ListEnd::First, ListFallback::Default) => "List.first/2",
+                (ListEnd::First, ListFallback::Raise) => "List.first!/1",
+                (ListEnd::Last, ListFallback::Nil) => "List.last/1",
+                (ListEnd::Last, ListFallback::Default) => "List.last/2",
+                (ListEnd::Last, ListFallback::Raise) => "List.last!/1",
+            },
             Self::ListAppend => "Kernel.++/2",
-            Self::ListFlatten => "List.flatten/1",
+            Self::ListFlatten { tail: false } => "List.flatten/1",
+            Self::ListFlatten { tail: true } => "List.flatten/2",
             Self::ListDuplicate => "List.duplicate/2",
             Self::ListSequence(ListOperation::Reverse) => "Enum.reverse/1",
             Self::ListSequence(ListOperation::Min) => "Enum.min/1",
@@ -672,10 +696,9 @@ impl Adapter {
             | Self::MapHasKey(_)
             | Self::MapSize => "typed-map",
             Self::ListLength
-            | Self::ListFirst
-            | Self::ListFirstDefault
+            | Self::ListEndpoint(..)
             | Self::ListAppend
-            | Self::ListFlatten => "typed-list",
+            | Self::ListFlatten { .. } => "typed-list",
             Self::ListSequence(_) | Self::ListDuplicate => "list-enumeration",
             Self::StreamIterate => "stream-iterate",
             Self::StreamResource => "stream-resource",
@@ -1006,7 +1029,7 @@ impl TypedExpr {
                 };
                 (from_ref(source.as_ref()), from_ref(body.as_ref()), frame)
             }
-            ExprKind::ListFirst { list, default } => {
+            ExprKind::ListEndpoint { list, default, .. } => {
                 (from_ref(list.as_ref()), &[], default.as_deref())
             }
             ExprKind::ListSequence { list, index, .. } => {
@@ -1017,7 +1040,7 @@ impl TypedExpr {
             }
             ExprKind::TrimPattern(_, value, pattern) => (from_ref(value), from_ref(pattern), None),
             ExprKind::BinaryCopy(text, count) => (from_ref(text), from_ref(count), None),
-            ExprKind::ListFlatten(list) => (from_ref(list), &[], None),
+            ExprKind::ListFlatten { list, tail } => (from_ref(list), &[], tail.as_deref()),
             ExprKind::MapFetch {
                 map,
                 key,
@@ -1342,6 +1365,7 @@ pub struct RescueBinding {
 pub enum RescueMessage {
     Raised,
     Arithmetic,
+    Argument,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1637,12 +1661,17 @@ pub enum ExprKind {
         value: Box<TypedExpr>,
         projection: Projection,
     },
-    ListFirst {
+    ListEndpoint {
+        end: ListEnd,
+        empty: ListFallback,
         list: Box<TypedExpr>,
         default: Option<Box<TypedExpr>>,
     },
     ListAppend(Box<TypedExpr>, Box<TypedExpr>),
-    ListFlatten(Box<TypedExpr>),
+    ListFlatten {
+        list: Box<TypedExpr>,
+        tail: Option<Box<TypedExpr>>,
+    },
     ListDuplicate(Box<TypedExpr>, Box<TypedExpr>),
     ListSequence {
         operation: ListOperation,
@@ -3020,9 +3049,12 @@ impl Analyzer<'_> {
                         Some([class]) if class == "ArithmeticError" => {
                             (class, RescueMessage::Arithmetic, "rescue-arithmetic-error")
                         }
+                        Some([class]) if class == "ArgumentError" => {
+                            (class, RescueMessage::Argument, "rescue-argument-error")
+                        }
                         _ => return Err(self.reject(
                             "EXN-UNSUPPORTED",
-                            "rescue bindings require a single RuntimeError or ArithmeticError class",
+                            "rescue bindings require a single RuntimeError, ArithmeticError, or ArgumentError class",
                             &rescue.body.span,
                         )),
                     };
@@ -4909,40 +4941,73 @@ impl Analyzer<'_> {
                     ExprKind::ListAppend(Box::new(left), Box::new(right)),
                 )
             }
-            Adapter::ListFlatten => {
+            Adapter::ListFlatten { .. } => {
                 let list = args.next().expect("resolved list flatten arity");
                 if !self.shapes.is_list_domain(list.ty) {
                     return Err(self.reject("EXN-TYPE", "expected a proper list", &list.span));
                 }
-                let elements = flattened_elements(&self.shapes, list.ty);
+                let mut elements = flattened_elements(&self.shapes, list.ty);
+                let tail = args.next().map(Box::new);
+                if let Some(tail) = &tail {
+                    if !self.shapes.is_list_domain(tail.ty) {
+                        return Err(self.reject("EXN-TYPE", "expected a proper list", &tail.span));
+                    }
+                    elements.extend(
+                        self.shapes
+                            .alternatives(&tail.ty)
+                            .iter()
+                            .filter_map(|&ty| self.shapes.list_element(ty).flatten()),
+                    );
+                }
                 let element = (!elements.is_empty()).then(|| self.shapes.union(elements));
                 (
                     self.shapes.list(element),
-                    ExprKind::ListFlatten(Box::new(list)),
+                    ExprKind::ListFlatten {
+                        list: Box::new(list),
+                        tail,
+                    },
                 )
             }
-            Adapter::ListLength | Adapter::ListFirst | Adapter::ListFirstDefault => {
+            Adapter::ListLength => {
                 let list = args.next().expect("resolved list arity");
-                if adapter == Adapter::ListLength {
-                    if !self.shapes.is_list_domain(list.ty) {
-                        return Err(self.reject("EXN-TYPE", "expected a proper list", &list.span));
-                    }
-                    (Type::Integer, ExprKind::Length(Box::new(list)))
-                } else {
-                    let element = self.shapes.list_element(list.ty).ok_or_else(|| {
-                        self.reject("EXN-TYPE", "expected a proper list", &list.span)
-                    })?;
-                    let default = args.next().map(Box::new);
-                    let fallback = default.as_ref().map_or(Type::Atom, |value| value.ty);
-                    let ty = self.shapes.union(element.into_iter().chain([fallback]));
-                    (
-                        ty,
-                        ExprKind::ListFirst {
-                            list: Box::new(list),
-                            default,
-                        },
-                    )
+                if !self.shapes.is_list_domain(list.ty) {
+                    return Err(self.reject("EXN-TYPE", "expected a proper list", &list.span));
                 }
+                (Type::Integer, ExprKind::Length(Box::new(list)))
+            }
+            Adapter::ListEndpoint(end, empty) => {
+                let list = args.next().expect("resolved list endpoint arity");
+                let default = args.next().map(Box::new);
+                let mut values: Vec<_> = self
+                    .shapes
+                    .alternatives(&list.ty)
+                    .iter()
+                    .filter_map(|&ty| self.shapes.list_element(ty).flatten())
+                    .collect();
+                match empty {
+                    ListFallback::Nil => values.push(Type::Atom),
+                    ListFallback::Default => {
+                        values.push(default.as_ref().expect("explicit default").ty)
+                    }
+                    ListFallback::Raise => {}
+                }
+                if empty == ListFallback::Raise || !self.shapes.is_list_domain(list.ty) {
+                    self.record_capability("list-access", adapter.name());
+                }
+                let ty = if values.is_empty() {
+                    Type::Atom
+                } else {
+                    self.shapes.union(values)
+                };
+                (
+                    ty,
+                    ExprKind::ListEndpoint {
+                        end,
+                        empty,
+                        list: Box::new(list),
+                        default,
+                    },
+                )
             }
             Adapter::TupleSize | Adapter::TupleElement => {
                 let tuple = args.next().expect("resolved tuple arity");

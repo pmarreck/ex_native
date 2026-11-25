@@ -584,14 +584,23 @@
         set -eu
         ${applicationFor upstreamFixtures "bitwise" "NativeUpstreamBitwise.main/0" null} > bitwise.out
         ${applicationFor upstreamFixtures "integer" "NativeUpstreamInteger.main/0" bigintVendor} > integer.out
+        ${applicationFor upstreamFixtures "list" "NativeUpstreamList.main/0" null} > list.out
         diff -u ${upstreamFixtures}/bitwise.cases bitwise.out
         diff -u ${upstreamFixtures}/integer.cases integer.out
+        diff -u ${upstreamFixtures}/list.cases list.out
         for argument in integer float; do
           elixir -r ${./tests/upstream/floor-div.ex} -e "NativeUpstreamFloorDiv.main()" -- "$argument" > floor-beam.out
           ${applicationFor ./tests/upstream "floor-div" "NativeUpstreamFloorDiv.main/0" bigintVendor} "$argument" > floor-native.out
           diff -u floor-beam.out floor-native.out
         done
-        echo "Pinned Elixir Bitwise and selected Integer tests passed as native programs"
+        for argument in "" "missing" "value"; do
+          args=()
+          if [[ -n "$argument" ]]; then args+=("$argument" final); fi
+          elixir -r ${./tests/upstream/list-effects.ex} -e "NativeListEffects.main()" -- "''${args[@]}" > list-beam.out
+          ${applicationFor ./tests/upstream "list-effects" "NativeListEffects.main/0" null} "''${args[@]}" > list-native.out
+          diff -u list-beam.out list-native.out
+        done
+        echo "Pinned Elixir Bitwise and selected Integer and List tests passed as native programs"
         touch "$out"
       '';
       etf = pkgs.runCommand "exnative-etf-check" {

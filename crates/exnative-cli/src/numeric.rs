@@ -393,13 +393,13 @@ impl Proof<'_> {
             | ExprKind::Tuple(_)
             | ExprKind::List { .. }
             | ExprKind::ListAppend(..)
-            | ExprKind::ListFlatten(_)
+            | ExprKind::ListFlatten { .. }
             | ExprKind::ListDuplicate(..)
             | ExprKind::ListSequence { .. }
             | ExprKind::BinaryCopy(..)
             | ExprKind::Project { .. }
             | ExprKind::Struct(_)
-            | ExprKind::ListFirst { .. } => {
+            | ExprKind::ListEndpoint { .. } => {
                 for child in expr.children() {
                     self.expression(child, bindings)?;
                 }

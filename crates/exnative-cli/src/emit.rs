@@ -7,9 +7,9 @@ mod tail;
 
 use crate::analysis::{
     Adapter, BitPosition, BooleanOp, CollectorValue, EtfPayload, ExprKind, ForDomain, FunctionId,
-    FunctionTail, GraphemeOp, ListAccess, ListDomain, ListOperation, ListPredicate, MatchStep,
-    Program, Projection, RadixOp, RaiseKind, RegexCapture, RegexRun, RescueMessage, SpawnSignal,
-    Target, TransferKind, TrimOp, Type, TypedExpr, puts_types,
+    FunctionTail, GraphemeOp, ListAccess, ListDomain, ListEnd, ListFallback, ListOperation,
+    ListPredicate, MatchStep, Program, Projection, RadixOp, RaiseKind, RegexCapture, RegexRun,
+    RescueMessage, SpawnSignal, Target, TransferKind, TrimOp, Type, TypedExpr, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -234,6 +234,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
                 .reachability
                 .capabilities
                 .contains_key("rescue-runtime-error")
+            || program
+                .reachability
+                .capabilities
+                .contains_key("rescue-argument-error")
             || grapheme_slices
             || program
                 .reachability
@@ -1112,9 +1116,12 @@ fn list_prepend(value: &str, source: Type, target: Type, shapes: &Shapes) -> Str
         return prepend;
     }
     let Some(element) = list_element(source, shapes) else {
-        return "List::from_array(items)".into();
+        return "List::from_values(items.into_iter())".into();
     };
     let layout = list_element(target, shapes).expect("result includes the tail's element types");
+    if element == layout && source != Type::BinaryList && target != Type::BinaryList {
+        return format!("{value}.prepend(items.into_iter())");
+    }
     let item = coerce("item", element, layout, shapes);
     format!(
         "{{ let _values = items.into_iter().chain({value}.iter().cloned().map(|item| {item})).collect::<Vec<_>>(); List::from_values(_values.into_iter()) }}"
@@ -1152,6 +1159,46 @@ fn list_access(
         ),
     };
     coerce(&read, ty, result, shapes)
+}
+
+fn list_endpoint(
+    value: &str,
+    source: Type,
+    result: Type,
+    end: ListEnd,
+    empty: ListFallback,
+    fallback: &str,
+    shapes: &Shapes,
+) -> String {
+    if let (Type::Shape(id), Some(Shape::Union(members))) = (source, shapes.get(source)) {
+        let mut dispatch = format!("match {value} {{ ");
+        for (index, &member) in members.iter().enumerate() {
+            let read = list_endpoint("_member", member, result, end, empty, fallback, shapes);
+            write!(dispatch, "Shape{id}::V{index}(_member) => {read}, ").unwrap();
+        }
+        dispatch.push('}');
+        return dispatch;
+    }
+    match shapes.list_element(source) {
+        None => {
+            let function = match (end, empty) {
+                (ListEnd::First, ListFallback::Raise) => "List.first!/1",
+                (ListEnd::Last, ListFallback::Raise) => "List.last!/1",
+                (ListEnd::First, _) => "List.first/2",
+                (ListEnd::Last, _) => "List.\"-inlined-last/2-\"/2",
+            };
+            format!("return Err(RuntimeError::FunctionClause({function:?}))")
+        }
+        Some(None) => fallback.into(),
+        Some(Some(element)) => {
+            let read = match end {
+                ListEnd::First => "first()",
+                ListEnd::Last => "iter().last()",
+            };
+            let item = coerce("(*item).clone()", element, result, shapes);
+            format!("match {value}.{read} {{ Some(item) => {item}, None => {fallback} }}")
+        }
+    }
 }
 
 fn project(
@@ -2904,33 +2951,42 @@ fn expression<'a>(
             let outcome = list_access("_list", value.ty, expr.ty, *operation, representation);
             write!(rust, "; {outcome} }}").unwrap();
         }
-        ExprKind::ListFirst { list, default } => {
+        ExprKind::ListEndpoint {
+            end,
+            empty,
+            list,
+            default,
+        } => {
             let shapes = representation.shapes;
-            rust.push_str("{ let list = ");
+            rust.push_str("{ let _list = ");
             expression(list, indices, rust, line, mappings, representation);
-            let fallback_type = default.as_ref().map_or(Type::Atom, |value| value.ty);
-            write!(
-                rust,
-                "; let fallback: {} = ",
-                type_name(fallback_type, representation)
-            )
-            .unwrap();
-            if let Some(value) = default {
-                expression(value, indices, rust, line, mappings, representation);
-            } else {
-                rust.push_str("\"nil\"");
-            }
-            let fallback = coerce("fallback", fallback_type, expr.ty, shapes);
-            if let Some(element) = list_element(list.ty, shapes) {
-                let first = coerce("(*value).clone()", element, expr.ty, shapes);
-                write!(
-                    rust,
-                    "; match list.first() {{ Some(value) => {first}, None => {fallback} }} }}"
-                )
-                .unwrap();
-            } else {
-                write!(rust, "; {fallback} }}").unwrap();
-            }
+            rust.push_str("; ");
+            let fallback = match empty {
+                ListFallback::Nil => coerce("\"nil\"", Type::Atom, expr.ty, shapes),
+                ListFallback::Default => {
+                    let value = default.as_ref().expect("explicit default");
+                    write!(
+                        rust,
+                        "let _fallback: {} = ",
+                        type_name(value.ty, representation)
+                    )
+                    .unwrap();
+                    expression(value, indices, rust, line, mappings, representation);
+                    rust.push_str("; ");
+                    coerce("_fallback", value.ty, expr.ty, shapes)
+                }
+                ListFallback::Raise => {
+                    let item = match end {
+                        ListEnd::First => "first",
+                        ListEnd::Last => "last",
+                    };
+                    format!(
+                        "return Err(RuntimeError::RaisedArgument(b\"attempted to get the {item} element of an empty list\".to_vec()))"
+                    )
+                }
+            };
+            let read = list_endpoint("_list", list.ty, expr.ty, *end, *empty, &fallback, shapes);
+            write!(rust, "{read} }}").unwrap();
         }
         ExprKind::BinaryCopy(binary, count) => {
             rust.push_str("{ let _binary = ");
@@ -2963,15 +3019,27 @@ fn expression<'a>(
                 rust.push_str("List::from_values(_items.into_iter()) }");
             }
         }
-        ExprKind::ListFlatten(list) => {
+        ExprKind::ListFlatten { list, tail } => {
             let shapes = representation.shapes;
             rust.push_str("{ let _list = ");
             expression(list, indices, rust, line, mappings, representation);
-            rust.push_str("; let mut _items = Vec::new(); ");
+            rust.push_str("; ");
+            if let Some(tail) = tail {
+                rust.push_str("let _tail = ");
+                expression(tail, indices, rust, line, mappings, representation);
+                rust.push_str("; ");
+            }
+            rust.push_str("let mut _items = Vec::new(); ");
             if let Some(element) = list_element(expr.ty, shapes) {
                 collect_list_items(rust, "&_list", list.ty, element, true, shapes);
             }
-            rust.push_str("List::from_values(_items.into_iter()) }");
+            if let Some(tail) = tail {
+                rust.push_str("let items = _items; ");
+                let prepend = list_prepend("_tail", tail.ty, expr.ty, shapes);
+                write!(rust, "{prepend} }}").unwrap();
+            } else {
+                rust.push_str("List::from_values(_items.into_iter()) }");
+            }
         }
         ExprKind::ListDuplicate(item, count) => {
             rust.push_str("{ let _item = ");
@@ -3180,6 +3248,10 @@ fn expression<'a>(
                             } else {
                                 "ARITHMETIC_ERROR_MESSAGE.as_bytes()"
                             }
+                        }
+                        RescueMessage::Argument => {
+                            rust.push_str("{ ");
+                            "Binary::from_buffer(_try_error.argument_message())"
                         }
                     };
                     write!(

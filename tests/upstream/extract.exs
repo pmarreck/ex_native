@@ -14,6 +14,19 @@ defmodule NativeUpstreamExtract do
              "floor_div/2",
              "floor_div/2 raises ArithmeticError when divisor is 0",
              "floor_div/2 raises ArithmeticError when non-integers used as arguments"
+           ]},
+          {"list", NativeUpstreamList,
+           [
+             "cons cell precedence",
+             "flatten/1",
+             "flatten/2",
+             "duplicate/2",
+             "first/1",
+             "first/2",
+             "first!/1",
+             "last/1",
+             "last/2",
+             "last!/1"
            ]}
         ] do
       path = Path.join(test_root, file <> "_test.exs")
@@ -68,6 +81,20 @@ defmodule NativeUpstreamExtract do
                     false
                   rescue
                     _error in [unquote(type)] -> true
+                  end
+
+                assert(result)
+              end
+            end
+
+            defmacro assert_raise(type, message, assertion) do
+              quote do
+                result =
+                  try do
+                    unquote(assertion).()
+                    false
+                  rescue
+                    error in [unquote(type)] -> error.message == unquote(message)
                   end
 
                 assert(result)
