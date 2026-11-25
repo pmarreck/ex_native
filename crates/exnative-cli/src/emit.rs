@@ -117,6 +117,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .capabilities
         .contains_key("trim-pattern");
     let regex = program.uses_regex();
+    let regex_replace = program
+        .reachability
+        .capabilities
+        .contains_key("regex-replace");
     let float_text = program.uses_float_text();
     let binary_part = program
         .reachability
@@ -164,6 +168,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
             || formatting
             || float_text
             || bit_runtime
+            || regex_replace
             || binary_part
             || binary_copy
             || program
@@ -416,6 +421,10 @@ fn narrow_binary_length(length: &Integer) -> Option<i64> {
     if regex {
         rust.push_str("\nmod regex_runtime {\nuse super::RuntimeError;\n");
         rust.push_str(include_str!("runtime/regex.rs"));
+        if regex_replace {
+            rust.push_str(include_str!("runtime/regex_scan.rs"));
+            rust.push_str(include_str!("runtime/regex_replace.rs"));
+        }
         rust.push_str("\n}\nuse regex_runtime::RegexProgram;\n");
     }
     if float_text {
@@ -1461,6 +1470,19 @@ fn expression<'a>(
             } else {
                 write!(rust, "; {program}.is_match({subject})? }}").unwrap();
             }
+        }
+        ExprKind::RegexReplace {
+            regex,
+            subject,
+            replacement,
+        } => {
+            rust.push_str("{ let _regex = ");
+            expression(regex, indices, rust, line, mappings, representation);
+            rust.push_str("; let _subject = ");
+            expression(subject, indices, rust, line, mappings, representation);
+            rust.push_str("; let _replacement = ");
+            expression(replacement, indices, rust, line, mappings, representation);
+            rust.push_str("; _regex.replace(_subject, _replacement)? }");
         }
         ExprKind::BinaryContains(left, right) => {
             rust.push_str("{ let _haystack = ");

@@ -94,6 +94,7 @@ pub enum Adapter {
     StringToCharlist,
     Grapheme(GraphemeOp),
     Regex(RegexCall),
+    RegexReplace,
     CompileRegex { raising: bool, options: bool },
     BinaryContains,
     StringChars,
@@ -211,6 +212,7 @@ impl Adapter {
             ("String", "next_grapheme_size", 1) => Some(Self::Grapheme(GraphemeOp::NextSize)),
             ("Regex", "match?", 2) => Some(Self::Regex(RegexCall::RegexFirst)),
             ("Regex", "run", 2) => Some(Self::Regex(RegexCall::Run)),
+            ("Regex", "replace", 3) => Some(Self::RegexReplace),
             ("Regex", "run", 3) => Some(Self::Regex(RegexCall::RunOptions)),
             ("Regex", "named_captures", 2) => Some(Self::Regex(RegexCall::Named)),
             ("Regex", "named_captures", 3) => Some(Self::Regex(RegexCall::NamedOptions)),
@@ -353,6 +355,7 @@ impl Adapter {
             Self::Grapheme(operation) => operation.name(),
             Self::Regex(RegexCall::RegexFirst) => "Regex.match?/2",
             Self::Regex(RegexCall::Run) => "Regex.run/2",
+            Self::RegexReplace => "Regex.replace/3",
             Self::Regex(RegexCall::RunOptions) => "Regex.run/3",
             Self::Regex(RegexCall::Named) => "Regex.named_captures/2",
             Self::Regex(RegexCall::NamedOptions) => "Regex.named_captures/3",
@@ -467,7 +470,7 @@ impl Adapter {
             Self::InspectBinary => "binary-inspection",
             Self::StringToCharlist | Self::ListToString => "utf8-chardata",
             Self::Grapheme(_) => "unicode-grapheme",
-            Self::Regex(_) => "regex",
+            Self::Regex(_) | Self::RegexReplace => "regex",
             Self::CompileRegex { .. } => "regex-compile",
             Self::StringChars => "string-interpolation",
             Self::FloatToString { .. } => "float-formatting",
@@ -875,6 +878,15 @@ impl TypedExpr {
                 from_ref(initial.as_ref()),
                 Some(body.as_ref()),
             ),
+            ExprKind::RegexReplace {
+                regex,
+                subject,
+                replacement,
+            } => (
+                from_ref(regex.as_ref()),
+                from_ref(subject.as_ref()),
+                Some(replacement.as_ref()),
+            ),
             ExprKind::MapGet { map, key, default } => (
                 from_ref(map.as_ref()),
                 from_ref(key.as_ref()),
@@ -1074,6 +1086,11 @@ pub enum ExprKind {
         right: Box<TypedExpr>,
         call: RegexCall,
         run: Option<RegexRun>,
+    },
+    RegexReplace {
+        regex: Box<TypedExpr>,
+        subject: Box<TypedExpr>,
+        replacement: Box<TypedExpr>,
     },
     BinaryContains(Box<TypedExpr>, Box<TypedExpr>),
     Bitstring {
@@ -2812,28 +2829,7 @@ impl Analyzer<'_> {
                         &subject.span,
                     ));
                 }
-                let program_type = self.shapes.regex_program();
-                let compiled_regex = self.shapes.alternatives(&regex.ty).iter().all(|&ty| {
-                    matches!(self.shapes.get(ty), Some(Shape::Struct { module, fields, .. })
-                        if module == "Elixir.Regex" && fields.iter().any(|(name, ty)|
-                            name == "re_pattern" && *ty == program_type))
-                });
-                if !compiled_regex {
-                    return Err(self.reject(
-                        "EXN-TYPE",
-                        "regex matching requires a compiled Regex value",
-                        &regex.span,
-                    ));
-                }
-                let regex = TypedExpr {
-                    id: format!("{}.program", regex.id),
-                    span: regex.span.clone(),
-                    ty: program_type,
-                    kind: ExprKind::Project {
-                        projection: Projection::StructField("re_pattern".into()),
-                        value: Box::new(regex),
-                    },
-                };
+                let regex = self.regex_program_input(regex)?;
                 let (left, right) = if call.regex_first() {
                     (regex, subject)
                 } else {
@@ -2879,6 +2875,28 @@ impl Analyzer<'_> {
                         right: Box::new(right),
                         call,
                         run,
+                    },
+                )
+            }
+            Adapter::RegexReplace => {
+                let regex = args.next().expect("resolved Regex.replace pattern");
+                let subject = args.next().expect("resolved Regex.replace text");
+                let replacement = args.next().expect("resolved Regex.replace replacement");
+                if subject.ty != Type::Binary || replacement.ty != Type::Binary {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "Regex.replace/3 requires a binary subject and replacement",
+                        span,
+                    ));
+                }
+                let regex = self.regex_program_input(regex)?;
+                self.record_capability("regex-replace", adapter.name());
+                (
+                    Type::Binary,
+                    ExprKind::RegexReplace {
+                        regex: Box::new(regex),
+                        subject: Box::new(subject),
+                        replacement: Box::new(replacement),
                     },
                 )
             }
@@ -3670,6 +3688,31 @@ impl Analyzer<'_> {
             }
         };
         Ok(kind)
+    }
+
+    fn regex_program_input(&mut self, regex: TypedExpr) -> Result<TypedExpr, Diagnostic> {
+        let program_type = self.shapes.regex_program();
+        let compiled_regex = self.shapes.alternatives(&regex.ty).iter().all(|&ty| {
+            matches!(self.shapes.get(ty), Some(Shape::Struct { module, fields, .. })
+                if module == "Elixir.Regex" && fields.iter().any(|(name, ty)|
+                    name == "re_pattern" && *ty == program_type))
+        });
+        if !compiled_regex {
+            return Err(self.reject(
+                "EXN-TYPE",
+                "regex matching requires a compiled Regex value",
+                &regex.span,
+            ));
+        }
+        Ok(TypedExpr {
+            id: format!("{}.program", regex.id),
+            span: regex.span.clone(),
+            ty: program_type,
+            kind: ExprKind::Project {
+                projection: Projection::StructField("re_pattern".into()),
+                value: Box::new(regex),
+            },
+        })
     }
 
     fn split_options(&self, options: &TypedExpr) -> Result<(Option<usize>, bool), Diagnostic> {

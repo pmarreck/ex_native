@@ -57,6 +57,22 @@ impl Drop for RegexCompileContext {
 
 struct RegexMatchData(NonNull<c_void>);
 
+impl RegexMatchData {
+    fn new(pattern: &RegexProgram) -> Result<Self, RuntimeError> {
+        // Match data sized from the live pattern can hold every capture.
+        let allocated = unsafe {
+            pcre2_match_data_create_from_pattern_8(pattern.0.pointer.as_ptr(), null_mut())
+        };
+        Ok(Self(NonNull::new(allocated).ok_or(RuntimeError::SystemLimit)?))
+    }
+
+    fn offsets(&self, count: usize) -> &[usize] {
+        // A successful match initializes two offsets per reported capture.
+        let pointer = unsafe { pcre2_get_ovector_pointer_8(self.0.as_ptr()) };
+        unsafe { std::slice::from_raw_parts(pointer, 2 * count) }
+    }
+}
+
 impl Drop for RegexMatchData {
     fn drop(&mut self) {
         // The match call has completed and no capture pointers escape.
@@ -73,18 +89,13 @@ impl RegexMatch {
     pub(super) fn capture_ranges(
         &self,
     ) -> impl ExactSizeIterator<Item = Option<Range<usize>>> + DoubleEndedIterator + '_ {
-        // The match data owns two initialized offsets per reported capture.
-        // The iterator borrows the data until it finishes reading them.
-        let offsets = unsafe {
-            let pointer = pcre2_get_ovector_pointer_8(self.data.0.as_ptr());
-            std::slice::from_raw_parts(pointer, 2 * self.count)
-        };
-        offsets.chunks_exact(2).map(|pair| {
-            const UNSET: usize = usize::MAX;
-            let (start, end) = (pair[0], pair[1]);
-            (start != UNSET).then_some(start..end)
-        })
+        self.data.offsets(self.count).chunks_exact(2).map(capture_range)
     }
+}
+
+fn capture_range(pair: &[usize]) -> Option<Range<usize>> {
+    let (start, end) = (pair[0], pair[1]);
+    (start != usize::MAX).then_some(start..end)
 }
 
 struct RegexCode {
@@ -186,18 +197,26 @@ impl RegexProgram {
         subject: &[u8],
         start: usize,
     ) -> Result<Option<RegexMatch>, RuntimeError> {
-        let pattern = self.0.pointer.as_ptr();
-        // PCRE2 derives an appropriately sized match allocation from the live pattern.
-        let allocated = unsafe { pcre2_match_data_create_from_pattern_8(pattern, null_mut()) };
-        let data = RegexMatchData(NonNull::new(allocated).ok_or(RuntimeError::SystemLimit)?);
+        let mut data = RegexMatchData::new(self)?;
+        let count = self.match_count(subject, start, 0, &mut data)?;
+        Ok(count.map(|count| RegexMatch { data, count }))
+    }
+
+    fn match_count(
+        &self,
+        subject: &[u8],
+        start: usize,
+        options: u32,
+        data: &mut RegexMatchData,
+    ) -> Result<Option<usize>, RuntimeError> {
         // The pattern, subject, and match data stay live through the call.
         let result = unsafe {
             pcre2_match_8(
-                pattern,
+                self.0.pointer.as_ptr(),
                 subject.as_ptr(),
                 subject.len(),
                 start,
-                0,
+                options,
                 data.0.as_ptr(),
                 null_mut(),
             )
@@ -211,11 +230,7 @@ impl RegexProgram {
         {
             return Err(RuntimeError::InvalidChardata);
         }
-        // Match data sized from the pattern has space for every capture.
-        Ok((result > 0).then(|| RegexMatch {
-            data,
-            count: result as usize,
-        }))
+        Ok((result > 0).then_some(result as usize))
     }
 
     pub(super) fn same_pattern(&self, other: &Self) -> bool {

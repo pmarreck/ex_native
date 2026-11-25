@@ -267,6 +267,7 @@ impl Proof<'_> {
             | ExprKind::Join { .. }
             | ExprKind::Regex { .. }
             | ExprKind::RegexCompile { .. }
+            | ExprKind::RegexReplace { .. }
             | ExprKind::Cond(_)
             | ExprKind::ShortBoolean(_, _, _)
             | ExprKind::TryHandle { .. }

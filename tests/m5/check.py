@@ -483,6 +483,44 @@ def check_float_text(source, paths, root, env):
             assert native.stdout == oracle.stdout and native.stderr == b""
 
 
+def check_regex_replace(source, paths, root, env):
+    elixir = ["elixir", "-r", source, "-e", "NativeRegexReplace.main()", "--"]
+    native = [paths["regex-replace"]["executable"]] if paths else None
+    for args, expected in [
+        (("rpn", "1 2 \\ discard these\n3 +\n\\ another\n4\n\\ trailing"), b"1 2 \n3 +\n\n4\n\\ trailing\n"),
+        (("rpn", "1 2 +\n"), b"1 2 +\n\n"),
+        (("rpn", ""), b"\n"),
+        (("plain", "(a)?b", "b ab b", r"[\1|\g{0}|\99]"), b"[|b|] [a|ab|] [|b|]\n"),
+        (("plain", "(a)", "a_a", r"\\\g{1}\x"), b"\\a\\x_\\a\\x\n"),
+        (("plain", "a*", "baab", "X"), b"XbXXbX\n"),
+        (("plain", "(?:|a)", "ab", "X"), b"XXXbX\n"),
+        (("plain", r"\b|a", "xa ay a", "x"), b"xxxx xxyx xxx\n"),
+        (("plain", "^|$", "", "X"), b"X\n"),
+        (("plain", "(?=z)", "abczz", "!"), b"abc!z!z\n"),
+        (("plain", "(*CRLF)a*", "\r\nb\r\n", "X"), b"X\r\nXbX\r\nX\n"),
+        (("unicode", "", "café🙂", "|"), "|c|a|f|é|🙂|\n".encode()),
+        (("unicode", "(?=é)|é", "xééy", "?"), b"x????y\n"),
+        (("plain", "q", "abc", r"\g{broken}"), b"abc\n"),
+        (("plain", "a", "abc", r"\g{"), b"\\g{bc\n"),
+    ]:
+        oracle = run(*elixir, *args, root=root, env=env)
+        assert oracle.stdout == expected and oracle.stderr == b"", (args, oracle)
+        if native:
+            actual = run(*native, *args, root=root, env=env)
+            assert actual.stdout == expected and actual.stderr == b"", (args, actual)
+
+    match_error = b"** (MatchError) no match of right hand side value:\n\n    "
+    commands = [elixir, native] if native else [elixir]
+    for replacement, message in [
+        (r"\g{broken}", match_error + b'{[], "broken}"}\n\n'),
+        (r"\g{12broken}", match_error + b'{~c"12", "broken}"}\n\n'),
+        (r"\g{}", b"** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a textual representation of an integer\n"),
+    ]:
+        for command in commands:
+            failed = run(*command, "plain", "a", "abc", replacement, root=root, env=env, status=1)
+            assert failed.stdout == b"" and failed.stderr.startswith(message), failed.stderr
+
+
 def check_graphs(paths):
     for name, app in paths.items():
         if name == "small-codec":
@@ -502,7 +540,8 @@ def check_graphs(paths):
         assert ("regex" in report["capabilities"]) == name.startswith("regex")
         assert ("regex-captures" in report["capabilities"]) == name.startswith(("regex-captures", "regex-options"))
         assert ("regex-run-options" in report["capabilities"]) == name.startswith("regex-options")
-        assert ("regex-compile" in report["capabilities"]) == name.startswith("regex-dynamic")
+        assert ("regex-compile" in report["capabilities"]) == (name.startswith("regex-dynamic") or name == "regex-replace")
+        assert ("regex-replace" in report["capabilities"]) == (name == "regex-replace")
         assert ("binary-part" in report["capabilities"]) == (name.startswith("binary-part") or name in {"grapheme-clip", "construction"})
         assert ("bit-segments" in report["capabilities"]) == (name in {"regex-captures", "regex-dynamic", "regex-dynamic-values", "regex-dynamic-floats"} or (name not in {"invalid-text", "grapheme-big", "grapheme-clip", "calendar", "binary-search", "binary-part-errors", "trim-empty-pattern"} and not name.startswith(("chardata", "regex")))), name
         assert ("binary-slices" in report["capabilities"]) == (name in {"binary-codec", "slices", "slice-large", "slice-expressions", "pinned-prefixes", "bit-slices", "bit-order", "construction", "grapheme-slices", "regex-captures", "binary-part", "word-sigil", "trim-edges"})
@@ -545,6 +584,7 @@ if __name__ == "__main__":
         check_trim(fixtures / "chardata.ex", paths, root, env)
         check_graphemes(fixtures / "graphemes.ex", paths, root, env)
         check_regex(fixtures / "regex.ex", paths, root, env)
+        check_regex_replace(fixtures / "regex-replace.ex", paths, root, env)
         check_float_text(fixtures / "float-text.ex", paths, root, env)
     if paths:
         check_graphs(paths)
