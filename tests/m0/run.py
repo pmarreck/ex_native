@@ -41,12 +41,32 @@ def run(*command, cwd, env, succeeds=True):
     return result.stdout if succeeds else result.stderr
 
 
-def check_release_guard():
+def check_release_guard(scratch):
     rows = check_matrix(ROOT)
     # Exercise the incomplete and complete cases using the same set of required IDs.
     incomplete_rows = rows | {"R12": "implemented"}
     require("R12" in incomplete(incomplete_rows), "release guard accepted unverified R12")
     require(not incomplete(dict.fromkeys(rows, "verified")), "guard rejects a complete matrix")
+
+    fixture = scratch / "release-guard"
+    documentation = fixture / "docs"
+    documentation.mkdir(parents=True)
+    (documentation / "ExNative-SPEC.md").write_bytes((ROOT / "docs/ExNative-SPEC.md").read_bytes())
+    matrix = (ROOT / "docs/compatibility.md").read_text()
+    path = documentation / "compatibility.md"
+    target = next(line for line in matrix.splitlines() if line.startswith("| R12 |"))
+    for invalid in (
+        matrix.replace(target, ""),
+        matrix.replace(target, target + "\n" + target),
+        matrix.replace(target, target.replace(f"| {rows['R12']} |", f"|\n{rows['R12']} |")),
+    ):
+        path.write_text(invalid)
+        try:
+            check_matrix(fixture)
+        except ValueError as error:
+            require("one valid status" in str(error), str(error))
+        else:
+            raise RuntimeError("release guard accepted a malformed matrix")
 
 
 def check_frontend(scratch, env):
@@ -226,12 +246,12 @@ def check_packages(scratch, env, artifact_dir, vendor):
 
 
 def main(out, vendor):
-    check_release_guard()
     (out / "bin").mkdir(parents=True)
     evidence = out / "share/exnative-m0"
     evidence.mkdir(parents=True)
     with tempfile.TemporaryDirectory(prefix="exnative-m0-") as work:
         scratch = Path(work)
+        check_release_guard(scratch)
         private = scratch / "private"
         private.mkdir(mode=0o700)
         env = {

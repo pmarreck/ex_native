@@ -14,8 +14,8 @@ The matrix tracks full requirements and gates. The [M0 report](m0.md) records th
 | R06 | verified | G04–G05 cover the required patterns, guards, control flow, comprehensions, bit syntax, Unicode, and sigils for the documented static subset. |
 | R07 | verified | G06 covers native loops, explicit tail transfers, typed dispatchers, and sustained actor transfers with bounded retained memory. |
 | R08 | verified | Finite unions, typed dynamic-key maps, tuples, proper lists, and struct literals pass differential checks. Reached `@spec` contracts check arguments and returns for the admitted forms. |
-| R09 | implemented | Human and JSON diagnostics report Elixir source positions and reachable call paths. G01 verifies compiler warnings and compile failures. Runtime traces remain open. |
-| R10 | planned | G00–G11 through the complete `./test` and an Elixir differential oracle |
+| R09 | verified | Human compiler diagnostics show the original source line and underline the reported span. JSON diagnostics carry equivalent source coordinates and reachable call paths. G01 verifies compiler warnings, macro failures, and compile failures. Runtime traces cover the source exceptions documented under G09. |
+| R10 | verified | The complete `./test` runs differential checks against pinned Elixir and executes the required Nix checks. Release mode rejects unverified, missing, duplicate, or malformed matrix rows. |
 | R11 | verified | Linux amd64 builds run both native and Tokio-backed programs with only their executable mounted in an empty filesystem root. G08–G10 qualify the cooperative actor runtime on unmodified Tokio. |
 | R12 | verified | The M1 hello-world graph, selected features, build trace, generated Rust, and deployment tests pass. |
 

@@ -168,6 +168,10 @@ def tests(fixtures, paths, baseline, frontend, scratch):
         and "missing/0" in entry["message"]
         for entry in diagnostics
     ), diagnostics
+    human = compiler("check", invalid, "Broken.main/0", cwd=scratch, status=1)
+    assert b"3 |   def uncalled, do: missing()" in human.stderr, human.stderr
+    assert b"  |                     ^^^^^^^" in human.stderr, human.stderr
+    assert b"\x1b[" not in human.stderr, human.stderr
     deprecation = scratch / "deprecated-sigil.ex"
     deprecation.write_text(
         "defmodule DeprecatedSigil do\n  def main, do: :ok\n"

@@ -143,9 +143,13 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
     }
 
     let options = parse(args)?;
-    let definitions = capture(&options.source, json)?;
-    let program = analysis::analyze(&definitions, options.entry, options.target)
-        .map_err(|error| (if error.code == "EXN-INTERNAL" { 70 } else { 1 }, error))?;
+    let definitions = capture(&options.source, json)
+        .map_err(|(status, error)| (status, error.source_excerpt(&options.source, json)))?;
+    let program =
+        analysis::analyze(&definitions, options.entry, options.target).map_err(|error| {
+            let status = if error.code == "EXN-INTERNAL" { 70 } else { 1 };
+            (status, error.source_excerpt(&options.source, json))
+        })?;
     match options.action {
         Action::Check => {}
         Action::Explain => {
@@ -401,7 +405,7 @@ fn capture(source: &Path, json: bool) -> Result<Vec<wire::Function>, Failure> {
             diagnostics,
         } => {
             for diagnostic in diagnostics {
-                diagnostic.print(json);
+                diagnostic.source_excerpt(source, json).print(json);
             }
             Ok(functions)
         }
@@ -410,7 +414,7 @@ fn capture(source: &Path, json: bool) -> Result<Vec<wire::Function>, Failure> {
                 .pop()
                 .ok_or_else(|| internal("frontend rejected source without diagnostics"))?;
             for diagnostic in diagnostics {
-                diagnostic.print(json);
+                diagnostic.source_excerpt(source, json).print(json);
             }
             Err((1, last))
         }

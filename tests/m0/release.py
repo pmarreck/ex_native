@@ -4,7 +4,7 @@ import sys
 
 
 ROW = re.compile(r"^\|[ \t]*([RG]\d{2})(?=[ \t|])", re.MULTILINE)
-STATUS = re.compile(r"^\|\s*((?:R|G)\d{2})\s*\|\s*(planned|implemented|verified)\s*\|", re.MULTILINE)
+STATUS = re.compile(r"^\|[ \t]*([RG]\d{2})[ \t]*\|[ \t]*(planned|implemented|verified)[ \t]*\|", re.MULTILINE)
 
 
 def check_matrix(root):
