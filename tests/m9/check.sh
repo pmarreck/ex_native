@@ -321,10 +321,13 @@ check_same_line captured-same-line-frames "${logger}NativeActorFailures.captured
     launch_captured_same_line/2 same same same same
 
 line=$(source_line tuple-frames 'defp triple(') || die 'missing tuple closure line'
-printf -v output_text '%s\n' '-triple/1-fun-2-' "$line" '-triple/1-fun-1-' "$line" '-triple/1-fun-0-' "$line"
+printf -v direct_frames '%s\n' '-triple/1-fun-2-' "$line" '-triple/1-fun-1-' "$line" '-triple/1-fun-0-' "$line"
+line=$(source_line tuple-frames 'defp bound_triple(') || die 'missing bound tuple closure line'
+printf -v bound_frames '%s\n' '-bound_triple/1-fun-2-' "$line" '-bound_triple/1-fun-0-' "$line" '-bound_triple/1-fun-1-' "$line"
 for word in same café; do
     printf -v error '** (RuntimeError) %s\n' "$word" "$word" "$word"
-    exact tuple-frames tuple-frames "${logger}NativeTupleFrames.main()" "$output_text" "$error" "$word"
+    exact tuple-frames tuple-frames "${logger}NativeTupleFrames.main()" "$direct_frames" "$error" "$word"
+    exact tuple-frames tuple-frames "${logger}NativeTupleFrames.main()" "$bound_frames" "$error" bound "$word"
 done
 
 for selection in first second; do

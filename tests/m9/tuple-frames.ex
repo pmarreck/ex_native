@@ -1,13 +1,19 @@
 defmodule NativeTupleFrames do
   def main do
-    [word] = System.argv()
-    {first, second, third} = triple(word)
+    {word, {first, second, third}} =
+      case System.argv() do
+        [word] -> {word, triple(word)}
+        ["bound", word] -> {word, bound_triple(word)}
+      end
+
     report(first, word)
     report(second, word)
     report(third, word)
   end
 
   defp triple(word), do: {fn -> raise(word) end, fn -> raise(word) end, fn -> raise(word) end}
+
+  defp bound_triple(word), do: (a = fn -> raise(word) end; b = fn -> raise(word) end; c = fn -> raise(word) end; alias_a = a; {c, alias_a, b})
 
   defp report(callback, word) do
     {pid, ref} = spawn_monitor(callback)

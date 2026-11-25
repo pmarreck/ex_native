@@ -56,22 +56,50 @@ defmodule ExNative.Frontend.Closures do
     end)
   end
 
-  defp returned_tuple_slots(%{kind: "direct", body: %{node: %{kind: "tuple", items: items}}}) do
-    width = length(items)
+  defp returned_tuple_slots(%{kind: "direct", body: body}) do
+    closures = tuple_closures(body, %{})
+    width = length(closures)
 
-    with true <- width > 1,
-         true <- Enum.all?(items, &match?(%{node: %{kind: "closure"}}, &1)) do
-      items
-      |> Enum.with_index()
-      |> Map.new(fn {%{node: %{name: name, arity: arity, captures: captures}}, index} ->
-        {{name, arity + length(captures)}, {width, index}}
-      end)
+    if width > 1 and Enum.all?(closures, &is_tuple/1) and length(Enum.uniq(closures)) == width do
+      Map.new(Enum.with_index(closures), fn {identity, index} -> {identity, {width, index}} end)
     else
-      _ -> %{}
+      %{}
     end
   end
 
   defp returned_tuple_slots(_implementation), do: %{}
+
+  defp tuple_closures(%{node: %{kind: "tuple", items: items}}, bindings) do
+    Enum.map(items, &closure_identity(&1, bindings))
+  end
+
+  # Resolve straight-line variable assignments to their lifted functions.
+  # The matching BEAM proof independently identifies the actual return slots.
+  defp tuple_closures(%{node: %{kind: "block", items: items}}, bindings) do
+    with {assignments, [result]} <- Enum.split(items, -1),
+         bindings when is_map(bindings) <- Enum.reduce_while(assignments, bindings, &closure_binding/2) do
+      tuple_closures(result, bindings)
+    else
+      _ -> []
+    end
+  end
+
+  defp tuple_closures(_expr, _bindings), do: []
+
+  defp closure_binding(%{node: %{kind: "assignment", pattern: %{node: %{kind: "variable", version: version}}, value: value}}, bindings) do
+    case closure_identity(value, bindings) do
+      nil -> {:halt, :unknown}
+      identity -> {:cont, Map.put(bindings, version, identity)}
+    end
+  end
+
+  defp closure_binding(_expr, _bindings), do: {:halt, :unknown}
+
+  defp closure_identity(%{node: %{kind: "closure", name: name, arity: arity, captures: captures}}, _bindings),
+    do: {name, arity + length(captures)}
+
+  defp closure_identity(%{node: %{kind: "variable", version: version}}, bindings), do: Map.get(bindings, version)
+  defp closure_identity(_expr, _bindings), do: nil
 
   defp returned_origin(_origins, nil), do: nil
   defp returned_origin(origins, slot) do

@@ -521,6 +521,13 @@ A `cond` whose conditions are all falsy raises `CondClauseError`. Native rescues
 
 Two anonymous functions with the same line and arity can be distinguished when their bodies raise different literal messages and the pinned bytecode has the matching terminal sequence. The source and bytecode must each identify one function for the message at that location. The differential fixture checks both monitored reasons and names. For direct functions, the frontend can also distinguish closures that capture different parameters. It follows register moves and closure construction in straight-line pinned bytecode. The test uses both distinct and identical argument values. When a source function directly returns a tuple of anonymous functions, the frontend can read each position from the pinned bytecode registers used to construct the returned tuple. Three closures with identical source bodies and captures retain distinct names in monitor notifications. Same-line bodies without unique evidence still need additional origin information. [Failure fixture](../tests/m9/failures.ex)
 
+Straight-line assignments and aliases preserve the identities of anonymous
+functions returned in a tuple. The frontend pairs each source variable with
+its lifted function and matches the tuple positions against the pinned BEAM
+registers. The monitor probe returns three same-line closures in a different
+order from their assignments. It compares each function name and line with
+pinned Elixir for both ASCII and UTF-8 arguments. [Tuple closure fixture](../tests/m9/tuple-frames.ex)
+
 ## Supervisor trees
 
 `Supervisor.start_link/2` supports literal child specification maps with atom IDs and reached public start functions. Start arguments are evaluated once in the caller and reused to create each fresh child. The adapter accepts `:one_for_one`, `:one_for_all`, and `:rest_for_one`, with literal `:max_restarts` and `:max_seconds` options. A child can use `:permanent`, `:transient`, or `:temporary` restart policy and a shutdown timeout, `:infinity`, or `:brutal_kill`. Duplicate IDs are diagnosed before startup. A start function that returns `{:error, reason}` triggers reverse-order rollback during startup. [Supervision fixture](../tests/m10/strategies.ex)
