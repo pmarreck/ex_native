@@ -605,6 +605,10 @@
             inherit actorVendor;
           };
           rescue-map-key = applicationFor ./tests/m9 "map-key" "NativeMapKey.rescue_key/0" null;
+          monitor-cond = applicationTargetWith "actor" ./tests/m9 "cond-clause" "NativeCondClause.monitor_cond/0" {
+            inherit actorVendor;
+          };
+          rescue-cond = applicationFor ./tests/m9 "cond-clause" "NativeCondClause.rescue_cond/0" null;
           failures = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.main/0" {
             inherit actorVendor;
             cargoVendor = bigintVendor;
@@ -1030,6 +1034,11 @@
             ${./tests/ffi/shared.ex} ${sharedLibraries} ${./examples/actor-lifecycle.ex}
         '';
       };
+      applicationNotices = import ./nix/application-notices.nix {
+        inherit pkgs rust elixir regexPcre2 fastAllocator;
+        erlang = beam.erlang;
+        vendors = [ bigintVendor graphemeVendor smallAllocatorVendor actorVendor ];
+      };
       releaseCheck = pkgs.runCommand "exnative-release-completeness" {
         inherit src;
         nativeBuildInputs = [ pkgs.python3 ];
@@ -1047,6 +1056,7 @@
         hello = applications.hello;
         host-check = hostCheck;
         release-check = releaseCheck;
+        application-notices = applicationNotices;
       };
       checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream; };
     };

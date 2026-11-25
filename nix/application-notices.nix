@@ -1,0 +1,37 @@
+{ pkgs, rust, elixir, erlang, regexPcre2, fastAllocator, vendors }:
+let
+  unicodeLicense = pkgs.fetchurl {
+    url = "https://raw.githubusercontent.com/unicode-org/unicodetools/ecd26be2e82be37609090942c14e518e57e905d8/LICENSE";
+    hash = "sha256-/lxitUPih5gdsZjyrPoMpzLRJZGhAkU23I/YXazXcQQ=";
+  };
+  unicodeReadme = pkgs.fetchurl {
+    url = "https://www.unicode.org/Public/17.0.0/ucd/ReadMe.txt";
+    hash = "sha256-n+GpC9MmWdeVNhYoPcK/+qFlUYqums4CYEDELFWbpgY=";
+  };
+in
+pkgs.runCommand "exnative-application-notices" {
+  nativeBuildInputs = [ pkgs.python3 ];
+  allowedReferences = [ ];
+} ''
+  install -Dm644 ${rust}/share/doc/rust/COPYRIGHT-library.html "$out/rust/COPYRIGHT-library.html"
+  mkdir -p "$out/rust/licenses"
+  cp -L ${rust}/share/doc/rust/licenses/*.txt "$out/rust/licenses/"
+
+  mkdir -p "$out/musl" "$out/glibc" "$out/pcre2"
+  tar -xOf ${pkgs.musl.src} musl-${pkgs.musl.version}/COPYRIGHT > "$out/musl/COPYRIGHT"
+  glibc="glibc-${pkgs.glibc.version}"
+  tar -xf ${pkgs.glibc.src} "$glibc"/{COPYING.LESSERv2,COPYING.LIB,COPYINGv2,COPYINGv3,LICENSES}
+  cp -L "$glibc"/{COPYING.LESSERv2,COPYING.LIB,COPYINGv2,COPYINGv3,LICENSES} "$out/glibc/"
+  for file in LICENCE.md COPYING; do
+    tar -xOf ${regexPcre2.src} "pcre2-${regexPcre2.version}/$file" > "$out/pcre2/$file"
+  done
+
+  install -Dm644 ${fastAllocator.src}/LICENSE "$out/mimalloc/LICENSE"
+  install -Dm644 ${erlang.src}/erts/emulator/ryu/LICENSE-Boost "$out/otp-ryu/LICENSE-Boost"
+  install -Dm644 ${erlang.src}/erts/emulator/ryu/vendor.info "$out/otp-ryu/vendor.info"
+  install -Dm644 ${elixir.src}/LICENSE "$out/elixir/LICENSE"
+  install -Dm644 ${unicodeLicense} "$out/unicode-17.0/LICENSE"
+  install -Dm644 ${unicodeReadme} "$out/unicode-17.0/ReadMe.txt"
+
+  python3 -B ${./application-notices.py} "$out" ${pkgs.lib.escapeShellArgs vendors}
+''

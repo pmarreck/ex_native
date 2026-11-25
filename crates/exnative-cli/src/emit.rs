@@ -16,7 +16,7 @@ use crate::analysis::{
     ListDomain, ListEnd, ListFallback, ListOperation, ListPredicate, MatchStep, OutputChannel,
     Program, Projection, RadixOp, RaiseKind, RandomAlgorithm, RegexCapture, RegexRun,
     RescueMessage, SpawnSignal, StringCaseMode, StringMatch, Target, TransferKind, TrimOp, Type,
-    TypedExpr, actor_division_name, puts_types,
+    TypedExpr, actor_division_name, cond_failure_span, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -3434,7 +3434,17 @@ fn expression<'a>(
                     write!(rust, "; break 'exn_cond {result}; }} ").unwrap();
                 }
             }
-            rust.push_str("return Err(RuntimeError::CondClause); }");
+            let error = "RuntimeError::CondClause".to_owned();
+            let origin = representation
+                .actor_frames
+                .get(&actor_frames::site(expr))
+                .copied();
+            let error = if let Some(span) = cond_failure_span(&expr.kind, representation.shapes) {
+                sourced_error(error, origin, span, representation)
+            } else {
+                error
+            };
+            write!(rust, "return Err({error}); }}").unwrap();
         }
         ExprKind::ForCollect { .. } => {
             comprehension::collect(expr, indices, rust, line, mappings, representation)
@@ -4457,6 +4467,10 @@ fn expression<'a>(
                         RescueMessage::RegexCompile => {
                             rust.push_str("{ ");
                             "Binary::from_buffer(_try_error.regex_compile_message())"
+                        }
+                        RescueMessage::CondClause => {
+                            rust.push_str("{ ");
+                            ""
                         }
                         RescueMessage::MatchException(term)
                         | RescueMessage::KeyError(term)
@@ -5876,6 +5890,10 @@ fn emit_actor_failures(
     if let Some(layout) = &failures.arithmetic {
         let reason = coerce("reason", layout.reason, target, shapes);
         writeln!(rust, r#"        RuntimeError::ArithmeticCall(..) => {{ let reason = crate::ExnShared::new(("badarith", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
+    }
+    if let Some(layout) = failures.cond_clause {
+        let reason = coerce("reason", layout, target, shapes);
+        writeln!(rust, r#"        RuntimeError::CondClause => {{ let reason = crate::ExnShared::new(("cond_clause", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
     }
     if !failures.matched.is_empty() {
         rust.push_str("        RuntimeError::TypedMatchException { class, term, .. } => match (*class, term.as_ref()) {\n");

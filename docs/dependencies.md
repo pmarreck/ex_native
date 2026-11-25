@@ -37,6 +37,13 @@ in its evidence output. Inspect that graph and the linked native libraries
 when preparing the notices for a particular binary. User-supplied C archives
 and shared objects carry their own terms.
 
+Build the application notice bundle with `nix build .#application-notices`.
+It includes the pinned Rust and C runtime notices and the Cargo licenses from
+the four application lock sets. The manifest identifies each crate and
+`SHA256SUMS` covers every file in the bundle. The casing-table notice uses the
+Unicode 17.0 release source and its database readme.
+[Unicode 17.0 release](https://github.com/unicode-org/unicodetools/releases/tag/final-17.0-20250910)
+
 ## Compiler and test inputs
 
 - The compiler's [Cargo lockfile](../Cargo.lock) includes its build-time and

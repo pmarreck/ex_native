@@ -1162,6 +1162,7 @@ pub struct ActorFailures {
     pub matched: BTreeMap<(MatchException, Type), FailureLayout>,
     pub bad_boolean: BTreeMap<Type, FailureLayout>,
     pub arithmetic: Option<ArithmeticFailureLayout>,
+    pub cond_clause: Option<Type>,
 }
 
 pub struct ArithmeticFailureLayout {
@@ -1775,6 +1776,7 @@ pub enum RescueMessage {
     MatchException(Type),
     KeyError(Type),
     BadBoolean(Type),
+    CondClause,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -2695,6 +2697,7 @@ fn lower_functions<'a>(
                 if let Some(arithmetic) = &failures.arithmetic {
                     reasons.insert(arithmetic.reason);
                 }
+                reasons.extend(failures.cond_clause);
                 analyzer.actor_failures = Some(failures);
             }
             let refined = (!messages.is_empty()).then(|| analyzer.shapes.union(messages));
@@ -2834,6 +2837,7 @@ impl Analyzer<'_> {
         let mut matched = BTreeSet::new();
         let mut bad_boolean = BTreeSet::new();
         let mut has_arithmetic = false;
+        let mut has_cond_clause = false;
         while let Some(body) = pending.pop() {
             body.walk(&mut |expr| match &expr.kind {
                 ExprKind::Call(target, _) if checked.insert(target.clone()) => {
@@ -2856,6 +2860,7 @@ impl Analyzer<'_> {
                 }
                 kind => {
                     has_arithmetic |= actor_division_name(kind).is_some();
+                    has_cond_clause |= cond_failure_span(kind, &self.shapes).is_some();
                     if let Some((exception, ty)) = match_exception_term(kind)
                         && (exception == MatchException::Key
                             || matches!(kind, ExprKind::Case { failure, .. } if failure.actor_exception().is_some()))
@@ -2871,6 +2876,7 @@ impl Analyzer<'_> {
             && matched.is_empty()
             && bad_boolean.is_empty()
             && !has_arithmetic
+            && !has_cond_clause
         {
             return None;
         }
@@ -2888,6 +2894,7 @@ impl Analyzer<'_> {
             .shapes
             .tuple(vec![Type::Atom, Type::Atom, frame_argument, location]);
         let stack = self.shapes.list(Some(frame));
+        let cond_clause = has_cond_clause.then(|| self.shapes.tuple(vec![Type::Atom, stack]));
         let arithmetic = operands.map(|operands| ArithmeticFailureLayout {
             operands,
             reason: self.shapes.tuple(vec![Type::Atom, stack]),
@@ -2939,6 +2946,7 @@ impl Analyzer<'_> {
             matched,
             bad_boolean,
             arithmetic,
+            cond_clause,
         })
     }
 
@@ -4276,6 +4284,12 @@ impl Analyzer<'_> {
                             "rescue-regex-compile-error",
                             class,
                         ),
+                        Some([class]) if class == "CondClauseError" => (
+                            self.exception_fields_shape(class, []),
+                            RescueMessage::CondClause,
+                            "rescue-cond-clause-error",
+                            class,
+                        ),
                         Some([class]) if class == "BadBooleanError" => {
                             let Some(term) = self.caught_type(&body, bad_boolean_term)? else {
                                 continue;
@@ -4988,6 +5002,17 @@ impl Analyzer<'_> {
                 let Some(Shape::Struct { module, fields, .. }) = self.shapes.get(value.ty) else {
                     return Err(unsupported());
                 };
+                if module == "Elixir.CondClauseError" {
+                    let message = TypedExpr {
+                        id: format!("{}.message", value.id),
+                        span: value.span.clone(),
+                        ty: Type::Binary,
+                        kind: ExprKind::Binary(
+                            b"no cond clause evaluated to a truthy value".to_vec(),
+                        ),
+                    };
+                    return Ok((Type::Binary, ExprKind::Block(vec![value, message])));
+                }
                 let exception = module
                     .strip_prefix("Elixir.")
                     .and_then(MatchException::from_class);
@@ -8003,6 +8028,21 @@ pub fn actor_division_name(kind: &ExprKind) -> Option<&'static str> {
             }
         }
         _ => None,
+    }
+}
+
+pub fn cond_failure_span<'a>(kind: &'a ExprKind, shapes: &Shapes) -> Option<&'a Span> {
+    let ExprKind::Cond(clauses) = kind else {
+        return None;
+    };
+    let definitely_truthy = clauses.iter().any(|(condition, _)| {
+        !shapes.alternatives(&condition.ty).contains(&Type::Atom)
+            || matches!(&condition.kind, ExprKind::Atom(value) if !matches!(value.as_str(), "false" | "nil"))
+    });
+    if definitely_truthy {
+        None
+    } else {
+        clauses.last().map(|(condition, _)| &condition.span)
     }
 }
 

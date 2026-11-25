@@ -293,6 +293,33 @@ def check_map_key(source, paths, work, env):
                 assert banner(native.stderr) == stderr, native
 
 
+def check_cond_clause(source, paths, work, env):
+    definitions = source.read_text().splitlines()
+    origin = next(line for line, text in enumerate(definitions, 1) if 'value == "second"' in text)
+    caller = next(line for line, text in enumerate(definitions, 1) if "result = evaluate(value)" in text)
+    message = b"no cond clause evaluated to a truthy value"
+    for value in ("first", "second", "missing"):
+        oracle = run(["elixir", "-r", source, "-e", "NativeCondClause.rescue_cond()", "--"], (value,), work, env)
+        native = run([paths["rescue-cond"]["executable"]], (value,), work, env)
+        expected = b"%CondClauseError{}\n" + message + b"\n" if value == "missing" else (value + "\n").encode()
+        assert oracle.returncode == native.returncode == 0 and oracle.stderr == native.stderr == b"", (oracle, native)
+        assert oracle.stdout == native.stdout == expected, (oracle, native)
+    for mode in ("direct", "wrapped"):
+        for value in ("first", "missing"):
+            oracle = run(["elixir", "-r", source, "-e", "Logger.configure(level: :none); NativeCondClause.monitor_cond()",
+                          "--"], (mode, value), work, env)
+            native = run([paths["monitor-cond"]["executable"]], (mode, value), work, env)
+            if value == "missing":
+                expected = f"evaluate\n{origin}\n".encode()
+                if mode == "wrapped":
+                    expected += f"wrapped\n{caller}\n".encode()
+            else:
+                expected = b"first\nnormal\n" if mode == "wrapped" else b"normal\n"
+            assert oracle.returncode == native.returncode == 0 and oracle.stderr == b"", (oracle, native)
+            assert oracle.stdout == native.stdout == expected, (oracle, native)
+            assert banner(native.stderr) == (b"** (CondClauseError) " + message if value == "missing" else b""), native
+
+
 if __name__ == "__main__":
     source = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text())
@@ -311,6 +338,7 @@ if __name__ == "__main__":
         check_with_failures(source / "failures.ex", paths["with-failures"], work, env)
         check_bad_boolean(source / "bad-boolean.ex", paths, work, env)
         check_map_key(source / "map-key.ex", paths, work, env)
+        check_cond_clause(source / "cond-clause.ex", paths, work, env)
         check_arithmetic_failures(source / "failures.ex", paths["arithmetic-failures"], work, env)
         check_anonymous_frames(source / "failures.ex", paths["anonymous-frames"], work, env)
         check_same_line_frames(source / "failures.ex", paths["same-line-frames"], work, env)
