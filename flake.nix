@@ -260,6 +260,8 @@
         aliases = applicationFor patternFixtures "aliases" "NativePatternAliases.main/0" null;
         tuple-unions = applicationFor patternFixtures "tuple-unions" "NativeTupleUnions.main/0" null;
         bindings = applicationFor patternFixtures "bindings" "NativeBindings.main/0" null;
+        with-struct-patterns = applicationFor patternFixtures "with" "NativeWith.struct_patterns/0" null;
+        with-rescued-term = applicationFor patternFixtures "with" "NativeWith.rescued_term/0" null;
         binding-error = applicationFor patternFixtures "bindings" "NativeBindings.missing/0" null;
         nested-binding-error = applicationFor patternFixtures "bindings" "NativeBindings.nested_failure/0" null;
         case = applicationFor patternFixtures "case" "NativeCase.main/0" null;
@@ -616,11 +618,13 @@
         ${applicationFor upstreamFixtures "list" "NativeUpstreamList.main/0" null} > list.out
         ${applicationFor upstreamFixtures "string" "NativeUpstreamString.main/0" graphemeVendor} > string.out
         ${applicationFor upstreamFixtures "sigils" "NativeUpstreamSigils.main/0" null} > sigils.out
+        ${applicationFor upstreamFixtures "with" "NativeUpstreamWith.main/0" bigintVendor} > with.out
         diff -u ${upstreamFixtures}/bitwise.cases bitwise.out
         diff -u ${upstreamFixtures}/integer.cases integer.out
         diff -u ${upstreamFixtures}/list.cases list.out
         diff -u ${upstreamFixtures}/string.cases string.out
         diff -u ${upstreamFixtures}/sigils.cases sigils.out
+        diff -u ${upstreamFixtures}/with.cases with.out
         elixir -r ${./tests/upstream/sigils.ex} -e "NativeBuiltinSigils.main()" -- café > builtin-beam.out
         ${applicationWith ./tests/upstream "sigils" "NativeBuiltinSigils.main/0" { pcre2 = regexPcre2.out; }} café > builtin-native.out
         diff -u builtin-beam.out builtin-native.out
@@ -652,7 +656,7 @@
           echo "UTF-8 code point traversal unexpectedly linked grapheme segmentation" >&2
           exit 1
         fi
-        echo "Pinned Elixir Bitwise and selected Integer, List, String, and sigil tests passed as native programs"
+        echo "Pinned Elixir Bitwise and selected Integer, List, String, sigil, and with tests passed as native programs"
         touch "$out"
       '';
       etf = pkgs.runCommand "exnative-etf-check" {

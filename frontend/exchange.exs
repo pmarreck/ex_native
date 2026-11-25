@@ -47,13 +47,34 @@ defmodule ExNative.Frontend.Exchange do
           span: origin,
           specs: Map.get(contracts, key, []),
           anonymous_origins: Map.get(info.anonymous_origins, key, []),
-          implementation: implementation(clauses, id, file, origin)
+          implementation: implementation(prepare_struct_calls(clauses, modules), id, file, origin)
         }
       end
     end)
     |> EnumerableDelegates.add()
     |> Closures.lift()
     |> Enum.map(&%{&1 | implementation: Bindings.normalize(&1.implementation)})
+  end
+
+  defp prepare_struct_calls(clauses, modules) do
+    Enum.map(clauses, fn {meta, params, guards, body} ->
+      body =
+        Macro.prewalk(body, fn
+          {{:., _, [Kernel, :struct]}, meta, [module]} = call when is_atom(module) ->
+            case Capture.static_struct(module, modules) do
+              {:ok, fields, declared} ->
+                {:%, Keyword.put(meta, :exnative_struct_fields, declared), [module, {:%{}, [], fields}]}
+
+              :unavailable ->
+                call
+            end
+
+          node ->
+            node
+        end)
+
+      {meta, params, guards, body}
+    end)
   end
 
   defp specs(typespecs, file) do
@@ -355,7 +376,7 @@ defmodule ExNative.Frontend.Exchange do
     end
   end
 
-  defp node({:%, _, [module, {:%{}, _, fields}]}, id, file, origin) when is_atom(module) do
+  defp node({:%, meta, [module, {:%{}, _, fields}]}, id, file, origin) when is_atom(module) do
     if Keyword.keyword?(fields) do
       entries =
         Enum.with_index(fields, fn {key, value}, index ->
@@ -363,11 +384,14 @@ defmodule ExNative.Frontend.Exchange do
         end)
 
       declared =
-        if function_exported?(module, :__info__, 1) do
-          Enum.map(module.__info__(:struct) || [], &Atom.to_string(&1.field))
-        else
-          []
-        end
+        Keyword.get_lazy(meta, :exnative_struct_fields, fn ->
+          if function_exported?(module, :__info__, 1) do
+            Enum.map(module.__info__(:struct) || [], & &1.field)
+          else
+            []
+          end
+        end)
+        |> Enum.map(&Atom.to_string/1)
 
       %{kind: "struct", module: Atom.to_string(module), fields: entries, declared: declared}
     else
@@ -630,6 +654,14 @@ defmodule ExNative.Frontend.Exchange do
 
   defp pattern_node({:%, _, [module, {:%{}, _, fields}]}, id, file, origin) when is_atom(module),
     do: field_pattern([{:__struct__, module} | fields], id, file, origin)
+
+  defp pattern_node({:%, _, [module, {:%{}, _, fields}]}, id, file, origin) do
+    key = map_key_pattern(:__struct__, id <> ".tag", file, origin)
+    tag = pattern(module, id <> ".module", file, origin)
+    value = %{span: tag.span, node: %{kind: "atom_only", pattern: tag}}
+    fields = field_pattern(fields, id, file, origin)
+    %{fields | entries: [[key, value] | fields.entries]}
+  end
 
   defp pattern_node({left, right}, id, file, origin),
     do: tuple_pattern([left, right], id, file, origin)

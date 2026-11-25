@@ -155,6 +155,7 @@ pub enum Adapter {
     SupervisorStart,
     Puts,
     InspectBinary,
+    ExceptionMessage,
     Argv,
     Join { separator: bool },
     RangeNew { step: bool },
@@ -325,6 +326,7 @@ impl Adapter {
             ("ExNative.FFI", "with_handle", 4) => Some(Self::ForeignWithHandle),
             ("IO", "puts", 1) => Some(Self::Puts),
             ("Kernel", "inspect", 1) => Some(Self::InspectBinary),
+            ("Exception", "message", 1) => Some(Self::ExceptionMessage),
             ("System", "argv", 0) => Some(Self::Argv),
             ("erlang" | "Kernel", "self", 0) => Some(Self::ActorSelf),
             ("erlang" | "Kernel", "make_ref", 0) => Some(Self::ActorMakeRef),
@@ -531,6 +533,7 @@ impl Adapter {
         match self {
             Self::Puts => "IO.puts/1",
             Self::InspectBinary => "Kernel.inspect/1",
+            Self::ExceptionMessage => "Exception.message/1",
             Self::StringToCharlist => "String.to_charlist/1",
             Self::Grapheme(operation) => operation.name(),
             Self::GraphemeRange(operation) => operation.name(),
@@ -710,6 +713,7 @@ impl Adapter {
         match self {
             Self::Puts => "stdout",
             Self::InspectBinary => "binary-inspection",
+            Self::ExceptionMessage => "exception-message",
             Self::StringToCharlist | Self::ListToString | Self::ListToCharlist => "utf8-chardata",
             Self::Grapheme(GraphemeOp::Codepoints | GraphemeOp::NextCodepoint) => "utf8-codepoints",
             Self::Grapheme(_) | Self::GraphemeRange(_) => "unicode-grapheme",
@@ -1023,6 +1027,26 @@ impl Program {
         })
     }
 
+    pub fn with_clause_terms(&self) -> Vec<Type> {
+        if !self
+            .reachability
+            .capabilities
+            .contains_key("rescue-with-clause-error")
+        {
+            return Vec::new();
+        }
+        let mut terms = BTreeSet::new();
+        for function in self.functions.values() {
+            function.body.walk(&mut |expr| {
+                terms.extend(
+                    with_clause_term(&expr.kind)
+                        .filter(|&ty| can_retain_exception_term(&self.shapes, self.target, ty)),
+                );
+            });
+        }
+        terms.into_iter().collect()
+    }
+
     pub fn uses_bigint(&self) -> bool {
         self.reachability.capabilities.contains_key("bigint")
     }
@@ -1116,6 +1140,7 @@ impl TypedExpr {
                 reference: value, ..
             }
             | ExprKind::InspectBinary(value)
+            | ExprKind::WithClauseMessage(value)
             | ExprKind::IntegerUnary(_, value)
             | ExprKind::FloatUnary(_, value)
             | ExprKind::TypePredicate(_, value)
@@ -1529,6 +1554,7 @@ pub enum RescueMessage {
     Raised,
     Arithmetic,
     Argument,
+    WithClause(Type),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1896,6 +1922,7 @@ pub enum ExprKind {
     Call(FunctionId, Vec<TypedExpr>),
     Puts(Box<TypedExpr>),
     InspectBinary(Box<TypedExpr>),
+    WithClauseMessage(Box<TypedExpr>),
     Argv,
     LegacyRandomSeed(Box<TypedExpr>, Type),
     LegacyRandomUniform(Box<TypedExpr>),
@@ -3392,7 +3419,11 @@ impl Analyzer<'_> {
             .into_iter()
             .filter(|(_, clauses)| !clauses.is_empty())
         {
-            let Some(reason_type) = self.caught_reason_type(&body, transfer)? else {
+            let Some(reason_type) = self.caught_type(&body, |kind| match kind {
+                ExprKind::Transfer(kind, reason, _) if *kind == transfer => Some(reason.ty),
+                _ => None,
+            })?
+            else {
                 continue;
             };
             let id = format!("{}.caught.{}", body.id, caught.len());
@@ -3429,23 +3460,38 @@ impl Analyzer<'_> {
             let mut handlers = Vec::new();
             for rescue in rescues {
                 let binding = if let Some(version) = rescue.version {
-                    let (class, source, capability) = match rescue.classes.as_deref() {
+                    let (ty, source, capability, class) = match rescue.classes.as_deref() {
                         Some([class]) if class == "RuntimeError" => {
-                            (class, RescueMessage::Raised, "rescue-runtime-error")
+                            (self.exception_shape(class), RescueMessage::Raised, "rescue-runtime-error", class)
                         }
                         Some([class]) if class == "ArithmeticError" => {
-                            (class, RescueMessage::Arithmetic, "rescue-arithmetic-error")
+                            (self.exception_shape(class), RescueMessage::Arithmetic, "rescue-arithmetic-error", class)
                         }
                         Some([class]) if class == "ArgumentError" => {
-                            (class, RescueMessage::Argument, "rescue-argument-error")
+                            (self.exception_shape(class), RescueMessage::Argument, "rescue-argument-error", class)
+                        }
+                        Some([class]) if class == "WithClauseError" => {
+                            let Some(term) = self.caught_type(&body, with_clause_term)? else {
+                                continue;
+                            };
+                            if !can_retain_exception_term(&self.shapes, self.target, term) {
+                                return Err(self.reject("EXN-TYPE", "the with clause error term cannot cross this rescue boundary", &rescue.body.span));
+                            }
+                            let marker = "__exception__".to_owned();
+                            let field = "term".to_owned();
+                            let ty = self.shapes.struct_type(
+                                "Elixir.WithClauseError".into(),
+                                vec![(marker.clone(), Type::Atom), (field.clone(), term)],
+                                &[marker, field],
+                            );
+                            (ty, RescueMessage::WithClause(term), "rescue-with-clause-error", class)
                         }
                         _ => return Err(self.reject(
                             "EXN-UNSUPPORTED",
-                            "rescue bindings require a single RuntimeError, ArithmeticError, or ArgumentError class",
+                            "rescue bindings require a single RuntimeError, ArithmeticError, ArgumentError, or WithClauseError class",
                             &rescue.body.span,
                         )),
                     };
-                    let ty = self.exception_shape(class);
                     self.record_capability(capability, &format!("{class} rescue binding"));
                     Some(RescueBinding {
                         version,
@@ -3509,22 +3555,20 @@ impl Analyzer<'_> {
         ))
     }
 
-    fn caught_reason_type(
+    fn caught_type(
         &mut self,
         body: &TypedExpr,
-        transfer: TransferKind,
+        payload_type: impl Fn(&ExprKind) -> Option<Type>,
     ) -> Result<Option<Type>, Diagnostic> {
         let mut pending = vec![body];
         let mut visited = BTreeSet::new();
         let mut reasons = BTreeSet::new();
         while let Some(body) = pending.pop() {
             let mut unresolved = None;
-            body.walk(&mut |expr| match &expr.kind {
-                ExprKind::Transfer(kind, reason, _) if *kind == transfer => {
-                    reasons.insert(reason.ty);
-                }
-                ExprKind::Call(id, _) | ExprKind::TailCall { target: id, .. }
-                    if visited.insert(id.clone()) =>
+            body.walk(&mut |expr| {
+                reasons.extend(payload_type(&expr.kind));
+                if let ExprKind::Call(id, _) | ExprKind::TailCall { target: id, .. } = &expr.kind
+                    && visited.insert(id.clone())
                 {
                     if let Some(function) = self.lowered.get(id) {
                         pending.push(&function.body);
@@ -3532,7 +3576,6 @@ impl Analyzer<'_> {
                         unresolved = Some(expr.span.clone());
                     }
                 }
-                _ => {}
             });
             if let Some(span) = unresolved {
                 return Err(self.reject(
@@ -4039,6 +4082,50 @@ impl Analyzer<'_> {
                     ));
                 }
                 (Type::Binary, ExprKind::InspectBinary(Box::new(value)))
+            }
+            Adapter::ExceptionMessage => {
+                let value = args.next().expect("resolved Exception.message arity");
+                let unsupported = || {
+                    self.reject(
+                        "EXN-TYPE",
+                        "Exception.message/1 requires a supported exception struct",
+                        &value.span,
+                    )
+                };
+                let Some(Shape::Struct { module, fields, .. }) = self.shapes.get(value.ty) else {
+                    return Err(unsupported());
+                };
+                let field = match module.as_str() {
+                    "Elixir.WithClauseError" => "term",
+                    "Elixir.RuntimeError" | "Elixir.ArithmeticError" | "Elixir.ArgumentError" => {
+                        "message"
+                    }
+                    _ => return Err(unsupported()),
+                };
+                let (_, ty) = fields
+                    .iter()
+                    .find(|(name, _)| name == field)
+                    .ok_or_else(unsupported)?;
+                if field == "message" && *ty != Type::Binary {
+                    return Err(unsupported());
+                }
+                let projected = TypedExpr {
+                    id: format!("{}.exception-{field}", value.id),
+                    span: value.span.clone(),
+                    ty: *ty,
+                    kind: ExprKind::Project {
+                        value: Box::new(value),
+                        projection: Projection::StructField(field.into()),
+                    },
+                };
+                if field == "term" {
+                    (
+                        Type::Binary,
+                        ExprKind::WithClauseMessage(Box::new(projected)),
+                    )
+                } else {
+                    (*ty, projected.kind)
+                }
             }
             Adapter::StringToCharlist => {
                 let value = args.next().expect("resolved String.to_charlist arity");
@@ -6408,6 +6495,22 @@ impl Analyzer<'_> {
             },
         ))
     }
+}
+
+fn with_clause_term(kind: &ExprKind) -> Option<Type> {
+    match kind {
+        ExprKind::Case {
+            subjects,
+            exhaustive: false,
+            failure: MatchFailure::WithElse,
+            ..
+        } => Some(subjects[0].ty),
+        _ => None,
+    }
+}
+
+fn can_retain_exception_term(shapes: &Shapes, target: Target, ty: Type) -> bool {
+    !shapes.contains_foreign_handle(ty) && (target == Target::Native || shapes.is_sendable(ty))
 }
 
 fn flattened_elements(shapes: &Shapes, root: Type) -> BTreeSet<Type> {

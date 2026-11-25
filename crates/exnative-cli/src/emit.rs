@@ -69,6 +69,7 @@ struct Representation<'a> {
     integer_runtime: bool,
     shapes: &'a Shapes,
     transfer_type: Type,
+    with_clause_terms: &'a [Type],
     suspending: &'a BTreeSet<FunctionId>,
     boxed_futures: &'a BTreeSet<FunctionId>,
     asynchronous_push: bool,
@@ -253,6 +254,11 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         .reachability
         .capabilities
         .contains_key("binary-inspection");
+    let exception_message = program
+        .reachability
+        .capabilities
+        .contains_key("exception-message");
+    let with_clause_terms = program.with_clause_terms();
     let actor_frames = actor_frames::collect(program);
     let persistent_maps = program.updates_maps();
     let representation = Representation {
@@ -267,6 +273,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
                 .capabilities
                 .contains_key("etf-owned-binary")
             || binary_inspection
+            || exception_message
             || split_words
             || replace_prefix
             || split_pattern
@@ -313,6 +320,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
                 .contains_key("integer-arithmetic"),
         shapes: &program.shapes,
         transfer_type: program.transfer_type,
+        with_clause_terms: &with_clause_terms,
         suspending: &program.suspending,
         boxed_futures: &program.boxed_futures,
         asynchronous_push: false,
@@ -369,6 +377,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         || actor_context
         || !program.suspending.is_empty()
         || binary_inspection
+        || exception_message
         || binary_part
         || binary_copy
         || trim_pattern
@@ -535,6 +544,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
     }
     if runtime_errors {
         rust.push_str(include_str!("runtime/int_error.rs"));
+        emit_with_clause_terms(&mut rust, representation);
         let ty = program.transfer_type;
         let type_text = type_name(ty, representation);
         let text = case::value_text("&self.0", ty, representation);
@@ -3588,6 +3598,12 @@ fn expression<'a>(
                             rust.push_str("{ ");
                             "Binary::from_buffer(_try_error.argument_message())"
                         }
+                        RescueMessage::WithClause(term) => {
+                            rust.push_str("{ let RuntimeError::TypedWithClause(_term) = _try_error.source_error() else { return Err(_try_error); }; ");
+                            let value = with_clause_value(term, representation);
+                            write!(rust, "let _term = {value}; ").unwrap();
+                            "_term"
+                        }
                     };
                     write!(
                         rust,
@@ -3675,6 +3691,16 @@ fn expression<'a>(
             rust.push_str("Binary::from_buffer(inspect_binary((");
             expression(value, indices, rust, line, mappings, representation);
             rust.push_str(").as_bytes()).into_bytes())");
+        }
+        ExprKind::WithClauseMessage(value) => {
+            rust.push_str("{ let _term = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let text = case::value_text("&_term", value.ty, representation);
+            write!(
+                rust,
+                "; Binary::from_buffer(with_clause_message(&({text})).into_bytes()) }}"
+            )
+            .unwrap();
         }
         ExprKind::Puts(value) => {
             if let (Type::Shape(id), Some(Shape::Union(members))) =
@@ -4852,6 +4878,41 @@ fn tuple_exit_status(
         ),
         _ => "Some(0)".into(),
     }
+}
+
+fn emit_with_clause_terms(rust: &mut String, representation: Representation<'_>) {
+    rust.push_str("\nenum WithClauseTerm {\n");
+    for (member, &ty) in representation.with_clause_terms.iter().enumerate() {
+        writeln!(rust, "    V{member}({}),", type_name(ty, representation)).unwrap();
+    }
+    rust.push_str("}\n\nimpl std::fmt::Debug for WithClauseTerm {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {\n        match *self {\n");
+    for (member, &ty) in representation.with_clause_terms.iter().enumerate() {
+        let text = case::value_text("_term", ty, representation);
+        writeln!(
+            rust,
+            "            Self::V{member}(ref _term) => f.write_str(&({text})),"
+        )
+        .unwrap();
+    }
+    rust.push_str("        }\n    }\n}\n");
+}
+
+fn with_clause_value(ty: Type, representation: Representation<'_>) -> String {
+    let shapes = representation.shapes;
+    let allowed = shapes.alternatives(&ty);
+    let mut value = String::from("match _term.as_ref() { ");
+    for (member, &source) in representation.with_clause_terms.iter().enumerate() {
+        if shapes
+            .alternatives(&source)
+            .iter()
+            .all(|ty| allowed.contains(ty))
+        {
+            let term = coerce("_term.clone()", source, ty, shapes);
+            write!(value, "WithClauseTerm::V{member}(_term) => {term}, ").unwrap();
+        }
+    }
+    value.push_str("_ => return Err(_try_error), }");
+    value
 }
 
 fn caught_value(ty: Type, representation: Representation<'_>) -> String {

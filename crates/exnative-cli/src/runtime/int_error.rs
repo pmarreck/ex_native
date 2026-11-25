@@ -42,6 +42,7 @@ enum RuntimeError {
     Key(String),
     Match(String),
     WithClause(String),
+    TypedWithClause(Box<WithClauseTerm>),
     TryClause(String),
     CondClause,
     InvalidBoolean,
@@ -150,7 +151,7 @@ impl RuntimeError {
             Self::BadArity { .. } => "BadArityError",
             Self::Key(_) => "KeyError",
             Self::Match(_) => "MatchError",
-            Self::WithClause(_) => "WithClauseError",
+            Self::WithClause(_) | Self::TypedWithClause(_) => "WithClauseError",
             Self::TryClause(_) => "TryClauseError",
             Self::CondClause => "CondClauseError",
             Self::BadBoolean(..) => "BadBooleanError",
@@ -247,7 +248,8 @@ impl std::fmt::Display for RuntimeError {
             ),
             Self::Key(key) => write!(formatter, "** (KeyError) key {key} not found"),
             Self::Match(value) => write!(formatter, "** (MatchError) no match of right hand side value:\n\n    {value}\n"),
-            Self::WithClause(value) => write!(formatter, "** (WithClauseError) no with clause matching:\n\n    {value}\n"),
+            Self::WithClause(value) => write!(formatter, "** (WithClauseError) {}", with_clause_message(value)),
+            Self::TypedWithClause(value) => write!(formatter, "** (WithClauseError) {}", with_clause_message(&format!("{value:?}"))),
             Self::TryClause(value) => write!(formatter, "** (TryClauseError) no try clause matching:\n\n    {value}\n"),
             Self::CondClause => formatter.write_str("** (CondClauseError) no cond clause evaluated to a truthy value"),
             Self::InvalidBoolean => formatter.write_str("** (ArgumentError) argument error"),
@@ -277,6 +279,10 @@ impl std::fmt::Display for RuntimeError {
             }
         }
     }
+}
+
+fn with_clause_message(term: &str) -> String {
+    format!("no with clause matching:\n\n    {term}\n")
 }
 
 fn inspect_sequence(

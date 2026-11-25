@@ -23,6 +23,30 @@ defmodule ExNative.Frontend.Capture do
     end
   end
 
+  def static_struct(module, modules) do
+    with %{struct: declared, definitions: definitions} when is_list(declared) <-
+           Map.get_lazy(modules, module, fn -> installed_debug_info(module) end),
+         {{:__struct__, 0}, :def, meta, [{_, [], [], {:%{}, _, entries}}]} <-
+           List.keyfind(definitions, {:__struct__, 0}, 0),
+         Kernel <- meta[:context],
+         true <- Keyword.keyword?(entries),
+         {^module, fields} <- Keyword.pop(entries, :__struct__) do
+      {:ok, fields, Enum.map(declared, & &1.field)}
+    else
+      _ -> :unavailable
+    end
+  end
+
+  defp installed_debug_info(module) do
+    with path when is_list(path) <- :code.which(module),
+         {:ok, {^module, [debug_info: {:debug_info_v1, :elixir_erl, {:elixir_v1, info, _}}]}} <-
+           :beam_lib.chunks(path, [:debug_info]) do
+      info
+    else
+      _ -> nil
+    end
+  end
+
   # The Elixir-version-specific boundary. Keep BEAM debug metadata inside this
   # process until it can be normalized into the frontend exchange format.
   defp debug_info!({module, bytecode}) do

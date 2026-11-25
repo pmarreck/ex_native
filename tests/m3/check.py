@@ -164,6 +164,42 @@ def check_map_patterns(source, paths, root, env):
 
 
 def check_with(source, paths, root, env):
+    for argument, expected in [
+        ("uri", b"pinned\n"),
+        ("record", b"Elixir.NativeWithRecord\n"),
+        ("map", b"custom\n"),
+        ("tag", b"tag_only\n"),
+        ("nonatom", b"ordinary_map\n"),
+        ("plain", b"ordinary_map\n"),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", "NativeWith.struct_patterns()", "--", argument,
+                     root=root, env=env)
+        assert oracle.stdout == expected, (argument, oracle.stdout)
+        if paths:
+            native = run(paths["with-struct-patterns"]["executable"], argument, root=root, env=env)
+            assert native.stdout == oracle.stdout and native.stderr == b"", (argument, native)
+
+    for argument, checks, term in [
+        ("atom", b"true\nfalse", b":denied"),
+        ("payload", b"false\ntrue", b'{:denied, "payload"}'),
+    ]:
+        expected = checks + b"\nno with clause matching:\n\n    " + term + b"\n\n"
+        oracle = run("elixir", "-r", source, "-e", "NativeWith.rescued_term()", "--", argument,
+                     root=root, env=env)
+        assert oracle.stdout == expected, (argument, oracle.stdout)
+        if paths:
+            native = run(paths["with-rescued-term"]["executable"], argument, root=root, env=env)
+            assert native.stdout == oracle.stdout and native.stderr == b"", (argument, native)
+
+    expected = b"** (WithClauseError) no with clause matching:\n\n    46\n\n"
+    oracle = run("elixir", "-r", source, "-e", "NativeWith.rescued_term()", "--", "unhandled",
+                 root=root, env=env, status=1)
+    assert oracle.stdout == b"" and oracle.stderr.startswith(expected), oracle
+    if paths:
+        native = run(paths["with-rescued-term"]["executable"], "unhandled",
+                     root=root, env=env, status=1)
+        assert native.stdout == b"" and native.stderr == expected, native
+
     cases = [
         ((), b"after read\nafter assignment\n7\nfalse\n"),
         (("low",), b"after read\nafter assignment\nguard failed\nfalse\n"),

@@ -407,6 +407,13 @@ impl Analyzer<'_> {
     ) -> Result<bool, Diagnostic> {
         let span = &pattern.span;
         match &pattern.node {
+            PatternNode::AtomOnly { pattern } => {
+                let Some(atom) = self.narrow_subject(subject, plan, span, |ty, _| ty == Type::Atom)
+                else {
+                    return Ok(false);
+                };
+                return self.pattern(pattern, &atom, plan, caller, outer);
+            }
             PatternNode::Alias { left, right } => {
                 let Some(subject) = self.narrow_subject(subject, plan, span, |ty, shapes| {
                     alias_layout(left, ty, shapes) && alias_layout(right, ty, shapes)

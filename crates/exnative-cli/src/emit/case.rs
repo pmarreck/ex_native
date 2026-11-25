@@ -405,6 +405,12 @@ fn emit_case<'a>(
     } else if !exhaustive {
         let error = if let MatchFailure::Function(id) = failure {
             format!("FunctionClause({:?})", id.to_string())
+        } else if matches!(failure, MatchFailure::WithElse)
+            && let Ok(member) = representation
+                .with_clause_terms
+                .binary_search(&subjects[0].ty)
+        {
+            format!("TypedWithClause(Box::new(WithClauseTerm::V{member}(_case_subject0.clone())))")
         } else {
             let variant = match failure {
                 MatchFailure::Case => "CaseClause",

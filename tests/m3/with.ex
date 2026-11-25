@@ -1,3 +1,8 @@
+defmodule NativeWithRecord do
+  @enforce_keys [:host]
+  defstruct host: nil, data: %{value: 42}
+end
+
 defmodule NativeWith do
   def main do
     IO.puts(work(List.first(System.argv(), "ok"), :denied))
@@ -55,6 +60,65 @@ defmodule NativeWith do
       "unexpected success"
     else
       _ -> "unexpected else"
+    end
+  end
+
+  def struct_patterns do
+    record = struct(NativeWithRecord)
+    %NativeWithRecord{host: nil, data: %{value: 42}} = record
+    expected = URI
+
+    value =
+      case List.first(System.argv(), "uri") do
+        "uri" -> struct(URI)
+        "record" -> record
+        "map" -> %{__struct__: :custom, host: "site"}
+        "tag" -> %{__struct__: :custom}
+        "nonatom" -> %{__struct__: "custom", host: "site"}
+        _ -> %{host: "site"}
+      end
+
+    output =
+      with %module{host: _} = tagged <- value do
+        case tagged do
+          %^expected{} -> :pinned
+          %_{} -> module
+        end
+      else
+        %_{} -> :tag_only
+        _ -> :ordinary_map
+      end
+
+    IO.puts(output)
+  end
+
+  def rescued_term do
+    argument = List.first(System.argv(), "atom")
+
+    if argument == "unhandled" do
+      require_true(46)
+    else
+      try do
+        term = case argument do
+          "atom" -> :denied
+          _ -> {:denied, argument}
+        end
+        require_true(term)
+      rescue
+        error in WithClauseError ->
+          %WithClauseError{term: value} = error
+          IO.puts(value === :denied)
+          IO.puts(value === {:denied, argument})
+          IO.puts(Exception.message(error))
+      end
+    end
+  end
+
+  defp require_true(term) do
+    with true <- term do
+      :ok
+    else
+      false -> :false_value
     end
   end
 

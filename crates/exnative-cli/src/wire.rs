@@ -377,6 +377,9 @@ pub enum PatternNode {
         version: Option<u32>,
     },
     Wildcard,
+    AtomOnly {
+        pattern: Box<Pattern>,
+    },
     Pin {
         version: Option<u32>,
     },

@@ -53,6 +53,21 @@ defmodule NativeUpstreamExtract do
              "sigil c",
              "sigil C",
              "sigils matching"
+           ]},
+          {"kernel/with", NativeUpstreamWith,
+           [
+             "basic with",
+             "matching with",
+             "with guards",
+             "pin matching with",
+             "pin matching with multiple else",
+             "two levels with",
+             "binding inside with",
+             "does not leak variables to else",
+             "with shadowing",
+             "with extra guards",
+             "else conditions",
+             "else conditions with match error"
            ]}
         ] do
       path = Path.join(test_root, file <> "_test.exs")
@@ -67,7 +82,9 @@ defmodule NativeUpstreamExtract do
       tests = if cases == :all, do: all_tests, else: Enum.map(cases, &List.keyfind!(all_tests, &1, 0))
 
       declarations =
-        Enum.filter(forms, fn {form, _, _} -> form in [:import, :require, :def, :defp] end)
+        forms
+        |> Enum.filter(fn {form, _, _} -> form in [:import, :require, :def, :defp] end)
+        |> native_declarations(file)
 
       functions =
         Enum.with_index(tests, fn {name, body}, index ->
@@ -121,7 +138,7 @@ defmodule NativeUpstreamExtract do
                     unquote(assertion).()
                     false
                   rescue
-                    error in [unquote(type)] -> error.message == unquote(message)
+                    error in [unquote(type)] -> Exception.message(error) == unquote(message)
                   end
 
                 assert(result)
@@ -154,6 +171,17 @@ defmodule NativeUpstreamExtract do
 
     %{failures: 0} = ExUnit.run()
   end
+
+  # The WithTest helpers always read the default value. Other than removing the
+  # process dictionary reads, the selected declarations and assertions are exact.
+  defp native_declarations(forms, "kernel/with") do
+    Macro.prewalk(forms, fn
+      {{:., _, [{:__aliases__, _, [:Process]}, :get]}, _, [:unused, default]} -> default
+      node -> node
+    end)
+  end
+
+  defp native_declarations(forms, _file), do: forms
 end
 
 [test_root, output] = System.argv()

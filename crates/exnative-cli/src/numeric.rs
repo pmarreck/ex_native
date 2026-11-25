@@ -327,6 +327,7 @@ impl Proof<'_> {
             }
             ExprKind::Puts(value)
             | ExprKind::InspectBinary(value)
+            | ExprKind::WithClauseMessage(value)
             | ExprKind::Raise(_, value, _)
             | ExprKind::Transfer(_, value, _) => {
                 self.expression(value, bindings)?;
