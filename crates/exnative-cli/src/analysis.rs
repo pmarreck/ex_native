@@ -193,6 +193,7 @@ pub enum Adapter {
     CompileRegex { raising: bool, options: bool },
     BinaryContains,
     StringChars,
+    AtomToBinary,
     FloatParse,
     Round,
     FloatToString { erlang: bool },
@@ -463,6 +464,7 @@ impl Adapter {
             ("erlang" | "Kernel", "hd", 1) => Some(Self::ListAccess(ListAccess::Head)),
             ("erlang" | "Kernel", "tl", 1) => Some(Self::ListAccess(ListAccess::Tail)),
             ("String.Chars", "to_string", 1) => Some(Self::StringChars),
+            ("Atom", "to_string", 1) | ("erlang", "atom_to_binary", 1) => Some(Self::AtomToBinary),
             ("Float", "parse", 1) => Some(Self::FloatParse),
             ("erlang" | "Kernel", "round", 1) => Some(Self::Round),
             ("Float", "to_string", 1) => Some(Self::FloatToString { erlang: false }),
@@ -620,6 +622,7 @@ impl Adapter {
                 (true, true) => "Regex.compile!/2",
             },
             Self::StringChars => "String.Chars.to_string/1",
+            Self::AtomToBinary => "erlang.atom_to_binary/1",
             Self::FloatParse => "Float.parse/1",
             Self::Round => "Kernel.round/1",
             Self::FloatToString { erlang: false } => "Float.to_string/1",
@@ -830,6 +833,7 @@ impl Adapter {
             Self::RegexEscape => "regex-escape",
             Self::CompileRegex { .. } => "regex-compile",
             Self::StringChars => "string-interpolation",
+            Self::AtomToBinary => "atom-to-binary",
             Self::FloatParse => "float-parsing",
             Self::Round => "round",
             Self::FloatToString { .. } => "float-formatting",
@@ -1163,10 +1167,16 @@ pub struct ActorFailures {
     pub bad_boolean: BTreeMap<Type, FailureLayout>,
     pub arithmetic: Option<ArithmeticFailureLayout>,
     pub cond_clause: Option<Type>,
+    pub function_clause: Option<FunctionClauseFailureLayout>,
 }
 
 pub struct ArithmeticFailureLayout {
     pub operands: Type,
+    pub reason: Type,
+}
+
+pub struct FunctionClauseFailureLayout {
+    pub arguments: BTreeSet<Type>,
     pub reason: Type,
 }
 
@@ -1191,6 +1201,9 @@ impl Program {
         if let Some(failures) = &self.actor_failures {
             terms.extend(failures.matched.keys().map(|(_, ty)| *ty));
             terms.extend(failures.bad_boolean.keys().copied());
+            if let Some(layout) = &failures.function_clause {
+                terms.extend(&layout.arguments);
+            }
         }
         for function in self.functions.values() {
             function.body.walk(&mut |expr| {
@@ -1362,6 +1375,7 @@ impl TypedExpr {
             | ExprKind::StringCase { value, .. }
             | ExprKind::ListAccess(_, value)
             | ExprKind::StringChars(value)
+            | ExprKind::AtomToBinary(value)
             | ExprKind::FloatParse { value, .. }
             | ExprKind::RoundFloat(value)
             | ExprKind::Grapheme(_, value)
@@ -1994,6 +2008,7 @@ pub enum ExprKind {
     TrimPattern(TrimOp, Box<TypedExpr>, Box<TypedExpr>),
     ListAccess(ListAccess, Box<TypedExpr>),
     StringChars(Box<TypedExpr>),
+    AtomToBinary(Box<TypedExpr>),
     FloatParse {
         value: Box<TypedExpr>,
         parsed: Type,
@@ -2701,6 +2716,9 @@ fn lower_functions<'a>(
                     reasons.insert(arithmetic.reason);
                 }
                 reasons.extend(failures.cond_clause);
+                if let Some(layout) = &failures.function_clause {
+                    reasons.insert(layout.reason);
+                }
                 analyzer.actor_failures = Some(failures);
             }
             let refined = (!messages.is_empty()).then(|| analyzer.shapes.union(messages));
@@ -2841,6 +2859,7 @@ impl Analyzer<'_> {
         let mut bad_boolean = BTreeSet::new();
         let mut has_arithmetic = false;
         let mut has_cond_clause = false;
+        let mut function_arguments = BTreeSet::new();
         while let Some(body) = pending.pop() {
             body.walk(&mut |expr| match &expr.kind {
                 ExprKind::Call(target, _) if checked.insert(target.clone()) => {
@@ -2861,6 +2880,13 @@ impl Analyzer<'_> {
                 } if self.shapes.is_sendable(value.ty) => {
                     bad_boolean.insert(value.ty);
                 }
+                ExprKind::Case {
+                    failure: MatchFailure::Function(_, Some(arguments)),
+                    exhaustive: false,
+                    ..
+                } => {
+                    function_arguments.insert(*arguments);
+                }
                 kind => {
                     has_arithmetic |= actor_division_name(kind).is_some();
                     has_cond_clause |= cond_failure_span(kind, &self.shapes).is_some();
@@ -2880,6 +2906,7 @@ impl Analyzer<'_> {
             && bad_boolean.is_empty()
             && !has_arithmetic
             && !has_cond_clause
+            && function_arguments.is_empty()
         {
             return None;
         }
@@ -2890,9 +2917,12 @@ impl Analyzer<'_> {
         let property = self.shapes.tuple(vec![Type::Atom, location_value]);
         let location = self.shapes.list(Some(property));
         let operands = has_arithmetic.then(|| self.shapes.list(Some(Type::Integer)));
-        let frame_argument = self
-            .shapes
-            .union([Type::Integer].into_iter().chain(operands));
+        let frame_argument = self.shapes.union(
+            [Type::Integer]
+                .into_iter()
+                .chain(operands)
+                .chain(function_arguments.iter().copied()),
+        );
         let frame = self
             .shapes
             .tuple(vec![Type::Atom, Type::Atom, frame_argument, location]);
@@ -2902,6 +2932,11 @@ impl Analyzer<'_> {
             operands,
             reason: self.shapes.tuple(vec![Type::Atom, stack]),
         });
+        let function_clause =
+            (!function_arguments.is_empty()).then(|| FunctionClauseFailureLayout {
+                arguments: function_arguments,
+                reason: self.shapes.tuple(vec![Type::Atom, stack]),
+            });
         let raised = raised
             .into_iter()
             .map(|kind| {
@@ -2950,6 +2985,7 @@ impl Analyzer<'_> {
             bad_boolean,
             arithmetic,
             cond_clause,
+            function_clause,
         })
     }
 
@@ -3230,12 +3266,22 @@ impl Analyzer<'_> {
                 {
                     folded
                 } else {
+                    let arguments = (self.target == Target::Actor
+                        && !function.lifted
+                        && subjects
+                            .iter()
+                            .all(|subject| self.shapes.is_sendable(subject.ty)))
+                    .then(|| {
+                        let element = (!subjects.is_empty())
+                            .then(|| self.shapes.union(subjects.iter().map(|subject| subject.ty)));
+                        self.shapes.list(element)
+                    });
                     self.match_clauses(
                         subjects,
                         clauses,
                         id,
                         &params[..captures.len()],
-                        MatchFailure::Function(source),
+                        MatchFailure::Function(source, arguments),
                     )?
                 };
                 (
@@ -5052,6 +5098,13 @@ impl Analyzer<'_> {
                 } else {
                     (*ty, projected.kind)
                 }
+            }
+            Adapter::AtomToBinary => {
+                let value = args.next().expect("resolved Atom.to_string arity");
+                if value.ty != Type::Atom {
+                    self.record_capability("atom-to-binary-type-check", adapter.name());
+                }
+                (Type::Binary, ExprKind::AtomToBinary(Box::new(value)))
             }
             Adapter::StringToCharlist => {
                 let value = args.next().expect("resolved String.to_charlist arity");

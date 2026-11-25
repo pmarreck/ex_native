@@ -28,6 +28,15 @@ defmodule ExNative.Frontend.Exchange do
   end
 
   defp definitions(modules, file) do
+    source = module_definitions(modules, file)
+
+    (source ++ map_update_definition(source, modules))
+    |> EnumerableDelegates.add()
+    |> Closures.lift()
+    |> Enum.map(&%{&1 | implementation: Bindings.normalize(&1.implementation)})
+  end
+
+  defp module_definitions(modules, file) do
     Enum.flat_map(Enum.sort(modules), fn {module, info} ->
       contracts = specs(info.typespecs, file)
       module_atom = Atom.to_string(module)
@@ -55,10 +64,23 @@ defmodule ExNative.Frontend.Exchange do
         }
       end
     end)
-    |> EnumerableDelegates.add()
-    |> Closures.lift()
-    |> Enum.map(&%{&1 | implementation: Bindings.normalize(&1.implementation)})
   end
+
+  defp map_update_definition(source, modules) do
+    with false <- Map.has_key?(modules, Map),
+         true <- Enum.any?(source, &map_update_reference?(&1.implementation)),
+         {:ok, file, info} <- Capture.installed_function(Map, {:update, 4}) do
+      module_definitions(%{Map => info}, file)
+    else
+      _ -> []
+    end
+  end
+
+  defp map_update_reference?(%{kind: "call", module: "Map", name: "update", args: [_, _, _, _]}), do: true
+  defp map_update_reference?(%{kind: "function_ref", module: "Map", name: "update", arity: 4}), do: true
+  defp map_update_reference?(value) when is_map(value), do: value |> Map.values() |> map_update_reference?()
+  defp map_update_reference?(value) when is_list(value), do: Enum.any?(value, &map_update_reference?/1)
+  defp map_update_reference?(_value), do: false
 
   defp annotate_with_frames(body, []), do: {body, MapSet.new()}
 

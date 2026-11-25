@@ -37,6 +37,15 @@ defmodule ExNative.Frontend.Capture do
     end
   end
 
+  def installed_function(module, key) do
+    with %{definitions: definitions, relative_file: file} <- installed_debug_info(module),
+         {^key, :def, _, _} = definition <- List.keyfind(definitions, key, 0) do
+      {:ok, file, %{definitions: [definition], typespecs: [], with_frames: %{}, anonymous_origins: %{}}}
+    else
+      _ -> :unavailable
+    end
+  end
+
   defp installed_debug_info(module) do
     with path when is_list(path) <- :code.which(module),
          {:ok, {^module, [debug_info: {:debug_info_v1, :elixir_erl, {:elixir_v1, info, _}}]}} <-

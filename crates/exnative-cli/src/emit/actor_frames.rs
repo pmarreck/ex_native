@@ -39,7 +39,8 @@ fn collect_calls<'a>(
             }
         )
         || matches!(&expression.kind, ExprKind::Case { exhaustive: false, failure, .. }
-            if failure.actor_exception().is_some() && !matches!(failure, crate::analysis::MatchFailure::WithElse(_)))
+            if matches!(failure, crate::analysis::MatchFailure::Function(_, Some(_)))
+                || (failure.actor_exception().is_some() && !matches!(failure, crate::analysis::MatchFailure::WithElse(_))))
     {
         frames.insert(site(expression), origin);
     }

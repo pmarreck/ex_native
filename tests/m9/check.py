@@ -320,6 +320,29 @@ def check_cond_clause(source, paths, work, env):
             assert banner(native.stderr) == (b"** (CondClauseError) " + message if value == "missing" else b""), native
 
 
+def check_function_clause(source, paths, work, env):
+    definitions = source.read_text().splitlines()
+    origin = next(line for line, text in enumerate(definitions, 1) if 'def choose("known"' in text)
+    caller = next(line for line, text in enumerate(definitions, 1) if "result = choose(value" in text)
+    command = ["elixir", "-r", source, "-e",
+               "Logger.configure(level: :none); NativeFunctionClause.monitor_clause()", "--"]
+    for mode in ("direct", "wrapped"):
+        for value, result in [("missing", None), ("known", b"found\n"), ("xy", b"two\n")]:
+            oracle = run(command, (mode, value), work, env)
+            native = run([paths["monitor-function-clause"]["executable"]], (mode, value), work, env)
+            if result is None:
+                expected = f"choose\n{origin}\n".encode()
+                if mode == "wrapped":
+                    expected += f"wrapped\n{caller}\n".encode()
+                error = b"** (FunctionClauseError) no function clause matching in NativeFunctionClause.choose/2"
+            else:
+                expected = result + b"normal\n" if mode == "wrapped" else b"normal\n"
+                error = b""
+            assert oracle.returncode == native.returncode == 0 and oracle.stderr == b"", (oracle, native)
+            assert oracle.stdout == native.stdout == expected, (oracle, native)
+            assert banner(native.stderr) == error, native
+
+
 if __name__ == "__main__":
     source = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text())
@@ -339,6 +362,7 @@ if __name__ == "__main__":
         check_bad_boolean(source / "bad-boolean.ex", paths, work, env)
         check_map_key(source / "map-key.ex", paths, work, env)
         check_cond_clause(source / "cond-clause.ex", paths, work, env)
+        check_function_clause(source / "function-clause.ex", paths, work, env)
         check_arithmetic_failures(source / "failures.ex", paths["arithmetic-failures"], work, env)
         check_anonymous_frames(source / "failures.ex", paths["anonymous-frames"], work, env)
         check_same_line_frames(source / "failures.ex", paths["same-line-frames"], work, env)

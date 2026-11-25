@@ -484,8 +484,38 @@ fn emit_case<'a>(
     } else if !exhaustive && matches!(failure, MatchFailure::TryCatch) {
         rust.push_str("return Err(_try_error); ");
     } else if !exhaustive {
-        let error = if let MatchFailure::Function(id) = failure {
-            format!("FunctionClause({:?})", id.to_string())
+        let error = if let MatchFailure::Function(id, arguments) = failure {
+            let function = id.to_string();
+            if let Some(ty) = arguments
+                && representation.actor_failures.is_some_and(|failures| {
+                    failures
+                        .function_clause
+                        .as_ref()
+                        .is_some_and(|layout| layout.arguments.contains(ty))
+                })
+            {
+                let member = representation
+                    .match_exception_terms
+                    .binary_search(ty)
+                    .expect("actor function arguments retained");
+                let mut items = Vec::with_capacity(subjects.len());
+                if let Some(element) = representation.shapes.list_element(*ty).flatten() {
+                    items.extend(subjects.iter().enumerate().map(|(index, subject)| {
+                        coerce(
+                            &format!("(*_case_subject{index}).clone()"),
+                            subject.ty,
+                            element,
+                            representation.shapes,
+                        )
+                    }));
+                }
+                format!(
+                    "TypedFunctionClause {{ function: {function:?}, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{}]))) }}",
+                    items.join(", ")
+                )
+            } else {
+                format!("FunctionClause({function:?})")
+            }
         } else {
             let exception = failure
                 .exception()

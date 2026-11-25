@@ -142,6 +142,50 @@ defmodule NativeUpstreamExtract do
              "else conditions",
              "else conditions with match error"
            ]},
+          {"kernel/comprehension", NativeUpstreamComprehension,
+           [
+             "for comprehensions",
+             "for comprehensions with matching",
+             "for comprehensions with pin matching",
+             "for comprehensions with guards",
+             "for comprehensions with guards and filters",
+             "for comprehensions with map key matching",
+             "for comprehensions with filters",
+             "nested for comprehensions with unique values",
+             "for comprehensions with nilly filters",
+             "for comprehensions with errors on filters",
+             "for comprehensions with variables in filters",
+             "for comprehensions with two enum generators",
+             "for comprehensions with two enum generators and filters",
+             "for comprehensions generators precedence",
+             "for comprehensions with shadowing",
+             "for comprehensions with binary, enum generators and filters",
+             "for comprehensions into list",
+             "for comprehensions into binary",
+             "for comprehensions into dynamic binary",
+             "for comprehensions of map into map",
+             "for comprehensions with reduce, generators and filters",
+             "for comprehensions with matched reduce",
+             "list for comprehensions",
+             "list for comprehensions with matching",
+             "list for comprehensions with filters",
+             "list for comprehensions with nilly filters",
+             "list for comprehensions with variables in filters",
+             "list for comprehensions into list",
+             "list for comprehensions into binary",
+             "list for comprehensions into dynamic binary",
+             "list for comprehensions with reduce, generators and filters",
+             "binary for comprehensions",
+             "binary for comprehensions with inner binary",
+             "binary for comprehensions with two generators",
+             "binary for comprehensions into list",
+             "binary for comprehensions into binary",
+             "binary for comprehensions into dynamic binary",
+             "binary for comprehensions with literal matches",
+             "binary for comprehensions with variable size",
+             "binary for comprehensions with chunk matching",
+             "binary for comprehensions with reduce, generators and filters"
+           ]},
           {"inspect", NativeUpstreamInspect,
            [
              "basic",
@@ -333,6 +377,7 @@ defmodule NativeUpstreamExtract do
   # The WithTest helpers always read the default value. Other than removing the
   # process dictionary reads, the selected declarations and assertions are exact.
   defp native_declarations(forms, "kernel/with"), do: substitute_process_defaults(forms)
+  defp native_declarations(forms, "kernel/comprehension"), do: Enum.reject(forms, &match?({:import, _, _}, &1))
   defp native_declarations(forms, _file), do: forms
 
   defp native_test_body(body, "kernel", name) when name in ["and/2", "or/2", "hd/1", "tl/1"],

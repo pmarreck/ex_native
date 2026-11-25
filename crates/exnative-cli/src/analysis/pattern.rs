@@ -225,7 +225,7 @@ impl BitWidth {
 pub enum MatchFailure {
     Receive,
     Case,
-    Function(FunctionId),
+    Function(FunctionId, Option<Type>),
     Assignment,
     WithElse(Option<Box<WithActorFrames>>),
     TryElse,
@@ -421,7 +421,7 @@ impl Analyzer<'_> {
         let mut exhaustive = false;
         match &failure {
             MatchFailure::Case => self.record_capability("ordered-case", "case"),
-            MatchFailure::Function(id) => {
+            MatchFailure::Function(id, _) => {
                 self.record_capability("function-clauses", &id.to_string())
             }
             MatchFailure::Assignment | MatchFailure::WithElse(_) => {
@@ -452,13 +452,13 @@ impl Analyzer<'_> {
             }
             let scope = plan.scope(outer);
             let guards = self.collection_items(&clause.guards, caller, &scope)?;
-            if let MatchFailure::Function(id) = &failure
+            if let MatchFailure::Function(id, _) = &failure
                 && let Some(hint) = self.return_hint(&clause.body, &caller.module, &scope)
             {
                 self.seed_return(id, hint);
             }
             let body = self.expression(&clause.body, caller, &scope)?;
-            if let MatchFailure::Function(id) = &failure
+            if let MatchFailure::Function(id, _) = &failure
                 && !body.diverges()
             {
                 self.seed_return(id, body.ty);

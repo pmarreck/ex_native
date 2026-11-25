@@ -457,6 +457,7 @@ impl Proof<'_> {
             | ExprKind::TrimPattern(..)
             | ExprKind::ListAccess(..)
             | ExprKind::StringChars(_)
+            | ExprKind::AtomToBinary(_)
             | ExprKind::Grapheme(..)
             | ExprKind::StringMyersDifference(..)
             | ExprKind::GraphemeRange { .. }

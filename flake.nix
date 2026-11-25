@@ -616,6 +616,9 @@
             inherit actorVendor;
           };
           rescue-cond = applicationFor ./tests/m9 "cond-clause" "NativeCondClause.rescue_cond/0" null;
+          monitor-function-clause = applicationTargetWith "actor" ./tests/m9 "function-clause" "NativeFunctionClause.monitor_clause/0" {
+            inherit actorVendor;
+          };
           failures = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.main/0" {
             inherit actorVendor;
             cargoVendor = bigintVendor;
@@ -658,6 +661,7 @@
         ${applicationFor upstreamFixtures "string" "NativeUpstreamString.main/0" graphemeVendor} > string.out
         ${applicationFor upstreamFixtures "sigils" "NativeUpstreamSigils.main/0" null} > sigils.out
         ${applicationFor upstreamFixtures "with" "NativeUpstreamWith.main/0" bigintVendor} > with.out
+        ${applicationFor upstreamFixtures "comprehension" "NativeUpstreamComprehension.main/0" bigintVendor} > comprehension.out
         ${applicationWith upstreamFixtures "inspect" "NativeUpstreamInspect.main/0" { pcre2 = regexPcre2.out; ryu = floatShort; }} > inspect.out
         diff -u ${upstreamFixtures}/bitwise.cases bitwise.out
         diff -u ${upstreamFixtures}/range.cases range.out
@@ -710,6 +714,17 @@
         done
         diff -u ${upstreamFixtures}/sigils.cases sigils.out
         diff -u ${upstreamFixtures}/with.cases with.out
+        diff -u ${upstreamFixtures}/comprehension.cases comprehension.out
+        for atom in nil false module unicode nonatom; do
+          elixir -r ${./tests/upstream/atom-binary.ex} -e "NativeAtomBinary.main()" -- "$atom" > atom-binary-beam.out
+          ${applicationFor ./tests/upstream "atom-binary" "NativeAtomBinary.main/0" null} "$atom" > atom-binary-native.out
+          diff -u atom-binary-beam.out atom-binary-native.out
+        done
+        for map in present nil absent; do
+          elixir -r ${./tests/upstream/map-library.ex} -e "NativeMapLibrary.main()" -- "$map" > map-library-beam.out
+          ${applicationFor ./tests/upstream "map-library" "NativeMapLibrary.main/0" null} "$map" > map-library-native.out
+          diff -u map-library-beam.out map-library-native.out
+        done
         diff -u ${upstreamFixtures}/inspect.cases inspect.out
         for pattern in abc "a\\/b" "é🍊long pattern"; do
           elixir -r ${./tests/upstream/regex-effects.ex} -e "NativeRegexEffects.inspection()" -- "$pattern" > inspect-regex-beam.out

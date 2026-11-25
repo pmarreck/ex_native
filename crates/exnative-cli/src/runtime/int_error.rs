@@ -37,6 +37,10 @@ enum RuntimeError {
     DuplicateRegexNames,
     CaseClause(String),
     FunctionClause(&'static str),
+    TypedFunctionClause {
+        function: &'static str,
+        arguments: Box<MatchExceptionTerm>,
+    },
     BadFunction(String),
     BadArity {
         function: &'static str,
@@ -179,7 +183,7 @@ impl RuntimeError {
             Self::Raised(_) => "RuntimeError",
             Self::RegexCompile(..) | Self::RegexPattern(..) => "Regex.CompileError",
             Self::CaseClause(_) => "CaseClauseError",
-            Self::FunctionClause(_) => "FunctionClauseError",
+            Self::FunctionClause(_) | Self::TypedFunctionClause { .. } => "FunctionClauseError",
             Self::BadFunction(_) => "BadFunctionError",
             Self::BadArity { .. } => "BadArityError",
             Self::Key(_) => "KeyError",
@@ -289,7 +293,7 @@ impl std::fmt::Display for RuntimeError {
             Self::RegexLimit(pattern, limit) => write!(formatter, "** (SystemLimitError) regex {pattern} could not complete the match because it reached :{limit}, see the \"Match limits\" section in the Regex docs"),
             Self::DuplicateRegexNames => formatter.write_str("** (ArgumentError) native named capture selection requires distinct group names"),
             Self::CaseClause(value) => write!(formatter, "** (CaseClauseError) no case clause matching:\n\n    {value}\n"),
-            Self::FunctionClause(function) => write!(
+            Self::FunctionClause(function) | Self::TypedFunctionClause { function, .. } => write!(
                 formatter,
                 "** (FunctionClauseError) no function clause matching in {function}"
             ),

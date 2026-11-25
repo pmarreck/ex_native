@@ -419,6 +419,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         "bad-function",
         "function-arity-test",
         "range-step",
+        "atom-to-binary-type-check",
         "grapheme-range",
         "list-enumeration",
         "improper-list-test",
@@ -2866,6 +2867,21 @@ fn expression<'a>(
             expression(value, indices, rust, line, mappings, representation);
             let formatted = string_chars("_item", value.ty, representation);
             write!(rust, "; {formatted} }}").unwrap();
+        }
+        ExprKind::AtomToBinary(value) => {
+            rust.push_str("{ let _value = ");
+            expression(value, indices, rust, line, mappings, representation);
+            if value.ty != Type::Atom {
+                let atom = typed_operand("_value", value.ty, Type::Atom, representation);
+                let message =
+                    "errors were found at the given arguments:\n\n  * 1st argument: not an atom\n";
+                write!(rust, "; let _value = ({atom}).ok_or_else(|| RuntimeError::RaisedArgument({message:?}.as_bytes().to_vec()))?").unwrap();
+            }
+            rust.push_str(if representation.owned_binary {
+                "; Binary::Literal(_value.as_bytes()) }"
+            } else {
+                "; _value.as_bytes() }"
+            });
         }
         ExprKind::FloatParse { value, parsed } => {
             rust.push_str("{ let _source = ");
@@ -5872,7 +5888,22 @@ fn emit_actor_failures(
 "#
             )
         });
-    writeln!(rust, "fn actor_source_stack(failure: &SourceFailure, exception_info: bool) -> {stack} {{\n    let mut frames = Vec::with_capacity(1 + failure.callers.len());{builtin_frame}\n    for (depth, origin) in std::iter::once(&failure.origin).chain(&failure.callers).enumerate() {{\n        let file = List::from_values(origin.file.chars().map(|point| {point}).collect::<Vec<_>>().into_iter());\n        let mut properties = vec![crate::ExnShared::new((\"file\", {file})), crate::ExnShared::new((\"line\", {line}))];\n        if depth == 0 && exception_info {{ let error_info = crate::ExnShared::new(NativeMap::from([(\"module\", \"Elixir.Exception\")])); properties.push(crate::ExnShared::new((\"error_info\", {error_info}))); }}\n        frames.push(crate::ExnShared::new((origin.module, origin.function, {arity}, List::from_values(properties.into_iter()))));\n    }}\n    List::from_values(frames.into_iter())\n}}").unwrap();
+    let source_argument = failures.function_clause.as_ref().map_or_else(
+        || arity.clone(),
+        |layout| {
+            let mut cases = String::new();
+            for ty in &layout.arguments {
+                let member = representation.match_exception_terms.binary_search(ty)
+                    .expect("actor function arguments retained");
+                let argument = coerce("(*arguments).clone()", *ty, failures.frame_argument, shapes);
+                write!(cases, "MatchExceptionTerm::V{member}(arguments) => {argument}, ").unwrap();
+            }
+            format!(
+                "if depth == 0 {{ match &failure.cause {{ RuntimeError::TypedFunctionClause {{ arguments, .. }} => match arguments.as_ref() {{ {cases} _ => {arity}, }}, _ => {arity}, }} }} else {{ {arity} }}"
+            )
+        },
+    );
+    writeln!(rust, "fn actor_source_stack(failure: &SourceFailure, exception_info: bool) -> {stack} {{\n    let mut frames = Vec::with_capacity(1 + failure.callers.len());{builtin_frame}\n    for (depth, origin) in std::iter::once(&failure.origin).chain(&failure.callers).enumerate() {{\n        let file = List::from_values(origin.file.chars().map(|point| {point}).collect::<Vec<_>>().into_iter());\n        let mut properties = vec![crate::ExnShared::new((\"file\", {file})), crate::ExnShared::new((\"line\", {line}))];\n        if depth == 0 && exception_info {{ let error_info = crate::ExnShared::new(NativeMap::from([(\"module\", \"Elixir.Exception\")])); properties.push(crate::ExnShared::new((\"error_info\", {error_info}))); }}\n        frames.push(crate::ExnShared::new((origin.module, origin.function, {source_argument}, List::from_values(properties.into_iter()))));\n    }}\n    List::from_values(frames.into_iter())\n}}").unwrap();
 
     let target = representation.actor_exit;
     let generic = actor_exit_reason(
@@ -5900,6 +5931,10 @@ fn emit_actor_failures(
     if let Some(layout) = failures.cond_clause {
         let reason = coerce("reason", layout, target, shapes);
         writeln!(rust, r#"        RuntimeError::CondClause => {{ let reason = crate::ExnShared::new(("cond_clause", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
+    }
+    if let Some(layout) = &failures.function_clause {
+        let reason = coerce("reason", layout.reason, target, shapes);
+        writeln!(rust, r#"        RuntimeError::TypedFunctionClause {{ .. }} => {{ let reason = crate::ExnShared::new(("function_clause", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
     }
     if !failures.matched.is_empty() {
         rust.push_str("        RuntimeError::TypedMatchException { class, term, .. } => match (*class, term.as_ref()) {\n");
