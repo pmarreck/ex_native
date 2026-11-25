@@ -1,7 +1,7 @@
 defmodule ExNativeActorLifecycle do
   def main do
     owner = self()
-    worker = spawn(fn -> server(owner) end)
+    worker = spawn(__MODULE__, :server, [owner])
 
     receive do
       {:ready, ^worker} -> IO.puts("worker ready")
@@ -20,7 +20,7 @@ defmodule ExNativeActorLifecycle do
     end
   end
 
-  defp server(owner) do
+  def server(owner) do
     send(owner, {:ready, self()})
     serve(owner)
   end

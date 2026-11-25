@@ -82,6 +82,7 @@ pub enum Iteration {
 pub enum Adapter {
     ActorSelf,
     ActorSpawn,
+    ActorSpawnMfa,
     ActorSend,
     Puts,
     InspectBinary,
@@ -219,6 +220,7 @@ impl Adapter {
             ("System", "argv", 0) => Some(Self::Argv),
             ("erlang" | "Kernel", "self", 0) => Some(Self::ActorSelf),
             ("erlang" | "Kernel", "spawn", 1) => Some(Self::ActorSpawn),
+            ("erlang" | "Kernel", "spawn", 3) => Some(Self::ActorSpawnMfa),
             ("erlang" | "Kernel", "send", 2) => Some(Self::ActorSend),
             ("Enum", "join", 1) => Some(Self::Join { separator: false }),
             ("Enum", "join", 2) => Some(Self::Join { separator: true }),
@@ -439,6 +441,7 @@ impl Adapter {
             Self::Argv => "System.argv/0",
             Self::ActorSelf => "erlang.self/0",
             Self::ActorSpawn => "erlang.spawn/1",
+            Self::ActorSpawnMfa => "erlang.spawn/3",
             Self::ActorSend => "erlang.send/2",
             Self::Join { separator: false } => "Enum.join/1",
             Self::Join { separator: true } => "Enum.join/2",
@@ -534,7 +537,9 @@ impl Adapter {
             Self::ListAccess(_) => "list-access",
             Self::BinaryContains => "binary-search",
             Self::Argv => "argv",
-            Self::ActorSelf | Self::ActorSpawn | Self::ActorSend => "actor-context",
+            Self::ActorSelf | Self::ActorSpawn | Self::ActorSpawnMfa | Self::ActorSend => {
+                "actor-context"
+            }
             Self::Join { .. } => "binary-assembly",
             Self::RangeNew => "range-construction",
             Self::IntegerUnary(_) | Self::IntegerBinary(_) => "integer-arithmetic",
@@ -3678,28 +3683,45 @@ impl Analyzer<'_> {
             Adapter::ActorSelf => (self.shapes.actor_pid(), ExprKind::ActorSelf),
             Adapter::ActorSpawn => {
                 let callback = args.next().expect("resolved spawn arity");
-                self.require_sendable(&callback)?;
-                let callback_value = TypedExpr {
-                    id: format!("{}.task", callback.id),
-                    span: callback.span.clone(),
-                    ty: callback.ty,
-                    kind: ExprKind::ActorCallback,
+                self.spawn_actor_callback(callback, span)?
+            }
+            Adapter::ActorSpawnMfa => {
+                let module = args.next().expect("resolved spawn module");
+                let function = args.next().expect("resolved spawn function");
+                let inputs = args.next().expect("resolved spawn arguments");
+                let (
+                    ExprKind::Atom(module),
+                    ExprKind::Atom(function),
+                    ExprKind::List { items, tail: None },
+                ) = (module.kind, function.kind, inputs.kind)
+                else {
+                    return Err(self.reject(
+                        "EXN-CALL",
+                        "spawn/3 requires a literal module, function, and proper argument list",
+                        span,
+                    ));
                 };
-                let (ty, kind) =
-                    self.invoke_values(&callback.id, span, callback_value, Vec::new())?;
-                let body = TypedExpr {
-                    id: format!("{}.spawned", callback.id),
-                    span: span.clone(),
-                    ty,
-                    kind,
+                let module = module.strip_prefix("Elixir.").unwrap_or(&module);
+                let target = FunctionId::new(module, &function, items.len());
+                self.resolve_call(&target, true, span)?;
+                let (ty, kind) = if items.is_empty() {
+                    (self.shapes.function(target, true), ExprKind::FunctionRef)
+                } else {
+                    let captures = items.iter().map(|item| item.ty).collect();
+                    (
+                        self.shapes.closure(target, captures),
+                        ExprKind::Tuple(items),
+                    )
                 };
-                (
-                    self.shapes.actor_pid(),
-                    ExprKind::ActorSpawn {
-                        callback: Box::new(callback),
-                        body: Box::new(body),
+                self.spawn_actor_callback(
+                    TypedExpr {
+                        id: inputs.id,
+                        span: inputs.span,
+                        ty,
+                        kind,
                     },
-                )
+                    span,
+                )?
             }
             Adapter::ActorSend => {
                 let pid = args.next().expect("resolved send destination");
@@ -4674,6 +4696,33 @@ impl Analyzer<'_> {
                 &value.span,
             ))
         }
+    }
+    fn spawn_actor_callback(
+        &mut self,
+        callback: TypedExpr,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        self.require_sendable(&callback)?;
+        let callback_value = TypedExpr {
+            id: format!("{}.task", callback.id),
+            span: callback.span.clone(),
+            ty: callback.ty,
+            kind: ExprKind::ActorCallback,
+        };
+        let (ty, kind) = self.invoke_values(&callback.id, span, callback_value, Vec::new())?;
+        let body = TypedExpr {
+            id: format!("{}.spawned", callback.id),
+            span: span.clone(),
+            ty,
+            kind,
+        };
+        Ok((
+            self.shapes.actor_pid(),
+            ExprKind::ActorSpawn {
+                callback: Box::new(callback),
+                body: Box::new(body),
+            },
+        ))
     }
 }
 

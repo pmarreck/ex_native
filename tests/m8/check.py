@@ -103,7 +103,8 @@ def check_processes(sources, lifecycle, paths, work):
         graph = json.loads((Path(paths[key]["evidence"]) / "reachability.json").read_text())
         assert "tokio" in graph["dependencies"] and "erlang.self/0" in graph["adapters"], graph
         if key != "pid":
-            assert {"erlang.spawn/1", "erlang.send/2"} <= graph["adapters"].keys(), graph
+            spawn = "erlang.spawn/3" if key == "lifecycle" else "erlang.spawn/1"
+            assert {spawn, "erlang.send/2"} <= graph["adapters"].keys(), graph
         if key in {"selective", "lifecycle"}:
             assert "selective-receive" in graph["capabilities"], graph
 
