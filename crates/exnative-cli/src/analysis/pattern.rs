@@ -266,6 +266,7 @@ pub enum MatchException {
     Assignment,
     With,
     Try,
+    Key,
 }
 
 impl MatchException {
@@ -275,6 +276,7 @@ impl MatchException {
             "MatchError" => Self::Assignment,
             "WithClauseError" => Self::With,
             "TryClauseError" => Self::Try,
+            "KeyError" => Self::Key,
             _ => return None,
         })
     }
@@ -285,6 +287,7 @@ impl MatchException {
             Self::Assignment => "MatchError",
             Self::With => "WithClauseError",
             Self::Try => "TryClauseError",
+            Self::Key => "KeyError",
         }
     }
 
@@ -294,6 +297,7 @@ impl MatchException {
             Self::Assignment => "rescue-match-error",
             Self::With => "rescue-with-clause-error",
             Self::Try => "rescue-try-clause-error",
+            Self::Key => "rescue-key-error",
         }
     }
 
@@ -303,16 +307,18 @@ impl MatchException {
             Self::Assignment => "badmatch",
             Self::Try => "try_clause",
             Self::With => "else_clause",
+            Self::Key => "badkey",
         })
     }
 
-    pub fn description(self) -> &'static str {
-        match self {
+    pub fn description(self) -> Option<&'static str> {
+        Some(match self {
             Self::Case => "no case clause matching:",
             Self::Assignment => "no match of right hand side value:",
             Self::With => "no with clause matching:",
             Self::Try => "no try clause matching:",
-        }
+            Self::Key => return None,
+        })
     }
 }
 

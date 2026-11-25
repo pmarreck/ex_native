@@ -1585,7 +1585,9 @@ impl TypedExpr {
                 &[],
                 callback.as_ref().map(|(_, body)| body.as_ref()),
             ),
-            ExprKind::MapGet { map, key, default } => (
+            ExprKind::MapGet {
+                map, key, default, ..
+            } => (
                 from_ref(map.as_ref()),
                 from_ref(key.as_ref()),
                 default.as_deref(),
@@ -1767,6 +1769,7 @@ pub enum RescueMessage {
     Argument,
     RegexCompile,
     MatchException(Type),
+    KeyError(Type),
     BadBoolean(Type),
 }
 
@@ -2092,6 +2095,7 @@ pub enum ExprKind {
         map: Box<TypedExpr>,
         key: Box<TypedExpr>,
         default: Option<Box<TypedExpr>>,
+        known: Option<MapFieldAccess>,
     },
     KeywordGet {
         list: Box<TypedExpr>,
@@ -2830,9 +2834,9 @@ impl Analyzer<'_> {
                 }
                 kind => {
                     has_arithmetic |= actor_division_name(kind).is_some();
-                    if let ExprKind::Case { failure, .. } = kind
-                        && failure.actor_exception().is_some()
-                        && let Some((exception, ty)) = match_exception_term(kind)
+                    if let Some((exception, ty)) = match_exception_term(kind)
+                        && (exception == MatchException::Key
+                            || matches!(kind, ExprKind::Case { failure, .. } if failure.actor_exception().is_some()))
                         && self.shapes.is_sendable(ty)
                     {
                         matched.insert((exception, ty));
@@ -4290,13 +4294,25 @@ impl Analyzer<'_> {
                                     &rescue.body.span,
                                 ));
                             }
-                            let ty = self.exception_field_shape(class, "term", term);
-                            (
-                                ty,
-                                RescueMessage::MatchException(term),
-                                exception.binding_capability(),
-                                class,
-                            )
+                            let (ty, message) = if exception == MatchException::Key {
+                                (
+                                    self.exception_fields_shape(
+                                        class,
+                                        [
+                                            ("key", term),
+                                            ("term", Type::Atom),
+                                            ("message", Type::Atom),
+                                        ],
+                                    ),
+                                    RescueMessage::KeyError(term),
+                                )
+                            } else {
+                                (
+                                    self.exception_field_shape(class, "term", term),
+                                    RescueMessage::MatchException(term),
+                                )
+                            };
+                            (ty, message, exception.binding_capability(), class)
                         }
                         _ => {
                             return Err(self.reject(
@@ -4932,6 +4948,7 @@ impl Analyzer<'_> {
                     .strip_prefix("Elixir.")
                     .and_then(MatchException::from_class);
                 let field = match module.as_str() {
+                    _ if exception == Some(MatchException::Key) => "key",
                     _ if exception.is_some() => "term",
                     "Elixir.RuntimeError"
                     | "Elixir.ArithmeticError"
@@ -6431,6 +6448,25 @@ impl Analyzer<'_> {
                 }
                 let entries = self.map_members(&map)?;
                 self.require_map_key(key.ty, "map lookup keys", &key.span)?;
+                if let (ExprKind::Atom(name), [Some((domain, storage))]) =
+                    (&key.kind, entries.as_slice())
+                    && let Some(field) = self.known_map_field(&map, name)
+                {
+                    self.record_capability("known-map-field", adapter.name());
+                    return Ok((
+                        field,
+                        ExprKind::MapGet {
+                            map: Box::new(map),
+                            key: Box::new(key),
+                            default,
+                            known: Some(MapFieldAccess::Map {
+                                domain: *domain,
+                                storage: *storage,
+                                field,
+                            }),
+                        },
+                    ));
+                }
                 let fallback = default.as_ref().map_or(Type::Atom, |value| value.ty);
                 let values: Vec<_> = entries
                     .into_iter()
@@ -6447,6 +6483,7 @@ impl Analyzer<'_> {
                         map: Box::new(map),
                         key: Box::new(key),
                         default,
+                        known: None,
                     },
                 )
             }
@@ -7347,6 +7384,36 @@ impl Analyzer<'_> {
             .ok_or_else(|| self.reject("EXN-TYPE", "expected a typed map", &value.span))
     }
 
+    fn known_map_field(&self, expression: &TypedExpr, name: &str) -> Option<Type> {
+        let mut expression = expression;
+        let mut visited = BTreeSet::new();
+        loop {
+            if let Some(Shape::Map(_, Some(fields))) = self.shapes.get(expression.ty)
+                && let Some(&field) = fields.get(name)
+            {
+                return Some(field);
+            }
+            match &expression.kind {
+                ExprKind::Block(items) => expression = items.last()?,
+                ExprKind::Call(target, _) if visited.insert(target) => {
+                    expression = &self.lowered.get(target)?.body;
+                }
+                ExprKind::Map(entries) => {
+                    for (key, value) in entries.iter().rev() {
+                        match &key.kind {
+                            ExprKind::Atom(atom) if atom == name => return Some(value.ty),
+                            ExprKind::Atom(_) => {}
+                            _ if self.shapes.overlaps(key.ty, Type::Atom) => return None,
+                            _ => {}
+                        }
+                    }
+                    return None;
+                }
+                _ => return None,
+            }
+        }
+    }
+
     fn map_layouts(&self, ty: Type) -> Option<Vec<Option<(Type, Type)>>> {
         self.shapes
             .alternatives(&ty)
@@ -7903,6 +7970,14 @@ fn bad_boolean_term(kind: &ExprKind) -> Option<Type> {
 }
 
 fn match_exception_term(kind: &ExprKind) -> Option<(MatchException, Type)> {
+    if let ExprKind::MapPut {
+        key,
+        require_present: true,
+        ..
+    } = kind
+    {
+        return Some((MatchException::Key, key.ty));
+    }
     let ExprKind::Case {
         subjects,
         exhaustive: false,

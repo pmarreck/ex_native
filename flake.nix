@@ -601,6 +601,10 @@
             inherit actorVendor;
           };
           rescue-bad-boolean = applicationFor ./tests/m9 "bad-boolean" "NativeBadBoolean.rescue_bindings/0" null;
+          monitor-map-key = applicationTargetWith "actor" ./tests/m9 "map-key" "NativeMapKey.monitor_key/0" {
+            inherit actorVendor;
+          };
+          rescue-map-key = applicationFor ./tests/m9 "map-key" "NativeMapKey.rescue_key/0" null;
           failures = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.main/0" {
             inherit actorVendor;
             cargoVendor = bigintVendor;
@@ -904,6 +908,13 @@
         deep_values = applicationFor snippetFixtures "find-deep-values" "NativeDeepValues.main/0" null;
         flat_map_effects = applicationFor snippetFixtures "find-deep-values" "NativeDeepValues.effects/0" null;
         side_by_side = applicationFor snippetFixtures "side-by-side" "NativeSideBySide.main/0" null;
+        closure_pin = applicationFor snippetFixtures "closure-pin" "NativeClosurePin.main/0" null;
+        sparkline_idea = applicationWith snippetFixtures "sparkline-idea" "NativeSparklineIdea.main/0" {
+          pcre2 = regexPcre2.out;
+          cargoVendor = bigintVendor;
+          ryu = floatShort;
+        };
+        map_field = applicationFor snippetFixtures "sparkline-idea" "NativeMapFieldProof.main/0" null;
         myers_apply = applicationFor snippetFixtures "myers-diff-apply" "NativeMyersApply.main/0" bigintGraphemeVendor;
         do_block = applicationFor snippetFixtures "do-block" "OriginalDoWhat.main/0" null;
         keyword_lookup = applicationFor snippetFixtures "do-block" "NativeKeywordLookup.main/0" null;

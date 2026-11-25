@@ -3681,6 +3681,16 @@ fn expression<'a>(
                 rust.push_str("; ");
             }
             let shapes = representation.shapes;
+            let missing_key = require_present.then(|| {
+                if let Ok(member) = representation.match_exception_terms.binary_search(&key.ty) {
+                    let error = format!("RuntimeError::TypedMatchException {{ class: \"KeyError\", description: None, term: Box::new(MatchExceptionTerm::V{member}(_key.clone())) }}");
+                    let origin = representation.actor_frames.get(&actor_frames::site(expr)).copied();
+                    sourced_error(error, origin, &expr.span, representation)
+                } else {
+                    let inspected = case::value_text("&_key", key.ty, representation);
+                    format!("RuntimeError::Key({inspected})")
+                }
+            });
             if let (Type::Shape(id), Some(Shape::Union(members))) = (map.ty, shapes.get(map.ty)) {
                 rust.push_str("match _map { ");
                 for (index, &member) in members.iter().enumerate() {
@@ -3691,7 +3701,7 @@ fn expression<'a>(
                         key.ty,
                         value.ty,
                         expr.ty,
-                        *require_present,
+                        missing_key.as_deref(),
                         representation,
                     );
                     rust.push_str(" }, ");
@@ -3704,7 +3714,7 @@ fn expression<'a>(
                     key.ty,
                     value.ty,
                     expr.ty,
-                    *require_present,
+                    missing_key.as_deref(),
                     representation,
                 );
             }
@@ -3761,7 +3771,12 @@ fn expression<'a>(
             let fallback = coerce("_fallback", fallback, expr.ty, representation.shapes);
             write!(rust, "{fallback} }} }}").unwrap();
         }
-        ExprKind::MapGet { map, key, default } => {
+        ExprKind::MapGet {
+            map,
+            key,
+            default,
+            known,
+        } => {
             let shapes = representation.shapes;
             let union = match (map.ty, shapes.get(map.ty)) {
                 (Type::Shape(id), Some(Shape::Union(members))) => Some((id, members)),
@@ -3806,6 +3821,15 @@ fn expression<'a>(
                 expression(value, indices, rust, line, mappings, representation);
             } else {
                 rust.push_str("\"nil\"");
+            }
+            if let Some(access) = known {
+                let read = case::field_lookup(access, "_map", key.ty, expr.ty, representation);
+                write!(
+                    rust,
+                    "; ({read}).expect(\"proven map field is present\") }}"
+                )
+                .unwrap();
+                return;
             }
             let fallback = coerce("_fallback", fallback_type, expr.ty, shapes);
             if let Some((id, members)) = union {
@@ -4396,11 +4420,17 @@ fn expression<'a>(
                             rust.push_str("{ ");
                             "Binary::from_buffer(_try_error.regex_compile_message())"
                         }
-                        RescueMessage::MatchException(term) | RescueMessage::BadBoolean(term) => {
+                        RescueMessage::MatchException(term)
+                        | RescueMessage::KeyError(term)
+                        | RescueMessage::BadBoolean(term) => {
                             let (pattern, fields) = match binding.message {
                                 RescueMessage::BadBoolean(_) => {
                                     ("TypedBadBoolean(_operator, _term)", "*_operator, _term")
                                 }
+                                RescueMessage::KeyError(_) => (
+                                    "TypedMatchException { term: _term, .. }",
+                                    "_term, \"nil\", \"nil\"",
+                                ),
                                 _ => ("TypedMatchException { term: _term, .. }", "_term"),
                             };
                             write!(rust, "{{ let RuntimeError::{pattern} = _try_error.source_error() else {{ return Err(_try_error); }}; ").unwrap();
@@ -4513,12 +4543,11 @@ fn expression<'a>(
             rust.push_str("{ let _term = ");
             expression(value, indices, rust, line, mappings, representation);
             let text = case::value_text("&_term", value.ty, representation);
-            let description = exception.description();
-            write!(
-                rust,
-                "; Binary::from_buffer(match_exception_message({description:?}, &({text})).into_bytes()) }}"
-            )
-            .unwrap();
+            let message = match exception.description() {
+                Some(description) => format!("match_exception_message({description:?}, &({text}))"),
+                None => format!("key_error_message(&({text}))"),
+            };
+            write!(rust, "; Binary::from_buffer({message}.into_bytes()) }}").unwrap();
         }
         ExprKind::Puts(value) => {
             if let (Type::Shape(id), Some(Shape::Union(members))) =
@@ -4933,7 +4962,7 @@ fn emit_map_insertion(
     key: Type,
     value: Type,
     destination: Type,
-    require_present: bool,
+    missing_key: Option<&str>,
     representation: Representation<'_>,
 ) {
     let shapes = representation.shapes;
@@ -4943,10 +4972,9 @@ fn emit_map_insertion(
     let same_layout = fields == Some((key_type, value_type));
     let inserted_key = coerce("_key", key, key_type, shapes);
     let inserted_value = coerce("_value", value, value_type, shapes);
-    if require_present {
-        let inspected = case::value_text("&_key", key, representation);
+    if let Some(missing_key) = missing_key {
         if same_layout && key == key_type {
-            write!(rust, "let mut _map = _map; let _entry = crate::ExnShared::make_mut(&mut _map).get_mut(&_key).ok_or_else(|| RuntimeError::Key({inspected}))?; *_entry = {inserted_value}; _map").unwrap();
+            write!(rust, "let mut _map = _map; let _entry = crate::ExnShared::make_mut(&mut _map).get_mut(&_key).ok_or_else(|| {missing_key})?; *_entry = {inserted_value}; _map").unwrap();
             return;
         }
         let absent = match fields {
@@ -4956,11 +4984,7 @@ fn emit_map_insertion(
             }
             _ => "true".into(),
         };
-        write!(
-            rust,
-            "if {absent} {{ Err(RuntimeError::Key({inspected}))?; }} "
-        )
-        .unwrap();
+        write!(rust, "if {absent} {{ Err({missing_key})?; }} ").unwrap();
     }
     if same_layout {
         write!(rust, "let mut _map = _map; crate::ExnShared::make_mut(&mut _map).insert({inserted_key}, {inserted_value}); _map").unwrap();

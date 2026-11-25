@@ -266,6 +266,33 @@ def check_failures(source, application, work, env):
     assert "spawn_monitor(fn -> raise(message) end)" in definitions[int(line) - 1], line
 
 
+def check_map_key(source, paths, work, env):
+    definitions = source.read_text().splitlines()
+    for mode, expression in [("binary", "word"), ("tuple", "{:entry, word}")]:
+        line = next(index for index, definition in enumerate(definitions, 1)
+                    if f"%{{map | {expression} => 2}}" in definition)
+        for word in ("present", "café 🍊"):
+            key = json.dumps(word, ensure_ascii=False)
+            if mode == "tuple":
+                key = f"{{:entry, {key}}}"
+            message = f"key {key} not found"
+            expected = {
+                "monitor": f"{key}\n{line}\n",
+                "rescue": f"%KeyError{{key: {key}, term: nil, message: nil}}\n{message}\n",
+            }
+            for kind in ("monitor", "rescue"):
+                oracle = run(["elixir", "-r", source, "-e",
+                              f"Logger.configure(level: :none); NativeMapKey.{kind}_key()", "--"],
+                             (mode, word), work, env)
+                native = run([paths[f"{kind}-map-key"]["executable"]], (mode, word), work, env)
+                assert oracle.returncode == native.returncode == 0 and oracle.stderr == b"", (oracle, native)
+                stdout = b"updated\n" if word == "present" else expected[kind].encode()
+                assert native.stdout == oracle.stdout == stdout, (oracle, native)
+                stderr = (f"** (KeyError) {message}".encode()
+                          if kind == "monitor" and word != "present" else b"")
+                assert banner(native.stderr) == stderr, native
+
+
 if __name__ == "__main__":
     source = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text())
@@ -283,6 +310,7 @@ if __name__ == "__main__":
         check_match_failures(source / "failures.ex", paths["match-failures"], work, env)
         check_with_failures(source / "failures.ex", paths["with-failures"], work, env)
         check_bad_boolean(source / "bad-boolean.ex", paths, work, env)
+        check_map_key(source / "map-key.ex", paths, work, env)
         check_arithmetic_failures(source / "failures.ex", paths["arithmetic-failures"], work, env)
         check_anonymous_frames(source / "failures.ex", paths["anonymous-frames"], work, env)
         check_same_line_frames(source / "failures.ex", paths["same-line-frames"], work, env)

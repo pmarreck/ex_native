@@ -49,7 +49,7 @@ enum RuntimeError {
     WithClause(String),
     TypedMatchException {
         class: &'static str,
-        description: &'static str,
+        description: Option<&'static str>,
         term: Box<MatchExceptionTerm>,
     },
     TryClause(String),
@@ -286,11 +286,16 @@ impl std::fmt::Display for RuntimeError {
                 formatter,
                 "** (FunctionClauseError) no function clause matching in {function}"
             ),
-            Self::Key(key) => write!(formatter, "** (KeyError) key {key} not found"),
+            Self::Key(key) => write!(formatter, "** (KeyError) {}", key_error_message(key)),
             Self::Match(value) => write!(formatter, "** (MatchError) no match of right hand side value:\n\n    {value}\n"),
             Self::WithClause(value) => write!(formatter, "** (WithClauseError) {}", match_exception_message("no with clause matching:", value)),
             Self::TypedMatchException { class, description, term } => {
-                write!(formatter, "** ({class}) {}", match_exception_message(description, &format!("{term:?}")))
+                let term = format!("{term:?}");
+                let message = match description {
+                    Some(description) => match_exception_message(description, &term),
+                    None => key_error_message(&term),
+                };
+                write!(formatter, "** ({class}) {message}")
             }
             Self::TryClause(value) => write!(formatter, "** (TryClauseError) no try clause matching:\n\n    {value}\n"),
             Self::CondClause => formatter.write_str("** (CondClauseError) no cond clause evaluated to a truthy value"),
@@ -325,6 +330,10 @@ impl std::fmt::Display for RuntimeError {
             }
         }
     }
+}
+
+fn key_error_message(key: &str) -> String {
+    format!("key {key} not found")
 }
 
 fn match_exception_message(description: &str, term: &str) -> String {

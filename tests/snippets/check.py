@@ -926,6 +926,23 @@ def check_gambling(source, paths, root, env):
             assert native.stdout == oracle.stdout and native.stderr == b"", native
 
 
+def check_sparkline_idea(source, paths, root, env):
+    args = ("1 2.5 3 5, 3 1", "1 2 3, 5 2 1", "10 20 30")
+    expected = lines(["true", "true", "▁▄▅█▅▁", "▁▃▅█▃▁", "▁▅█"])
+    programs = {"main": paths["sparkline_idea"]} if paths else None
+    compare(source, programs, root, env, "main", args, expected, module="NativeSparklineIdea")
+
+    programs = {"main": paths["map_field"]} if paths else None
+    expected = lines(["evaluated fallback", "true", "true", "evaluated fallback", "true",
+                      "evaluated fallback", "true"])
+    compare(source, programs, root, env, "main", (), expected, module="NativeMapFieldProof")
+
+
+def check_closure_pin(source, paths, root, env):
+    programs = {"main": paths["closure_pin"]} if paths else None
+    compare(source, programs, root, env, "main", (), b"18\n19\n", module="NativeClosurePin")
+
+
 if __name__ == "__main__":
     source = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -950,6 +967,8 @@ if __name__ == "__main__":
         check_numbers_to_words(source.with_name("numbers-to-words.ex"), paths, root, env)
         check_printable(source.with_name("printable.ex"), paths, root, env)
         check_sparkline(source.with_name("sparkline.ex"), paths, root, env)
+        check_sparkline_idea(source.with_name("sparkline-idea.ex"), paths, root, env)
+        check_closure_pin(source.with_name("closure-pin.ex"), paths, root, env)
         check_stream_iterate(source.with_name("stream.ex"), paths, root, env)
         check_stream_unfold(source.with_name("stream.ex"), paths, root, env)
         check_resource_stream(source.with_name("resource.ex"), paths, root, env)

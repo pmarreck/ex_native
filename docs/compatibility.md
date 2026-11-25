@@ -379,6 +379,19 @@ Native `String.upcase/1,2` and `String.downcase/1,2` use casing data derived fro
 
 The original numbers-to-words implementation, including its integer-power dependency, compiles with a recursive list layout for nested groups of binary words. The differential fixture compares negative and zero inputs, large groups up to decillions, and the source error beyond its range. It exercises exact and loose nested equality, list length, and flattening with a suffix that retains nested values. The nested-list layout covers direct self recursion that returns a proper list with scalar leaves. [Numbers-to-words fixture](../tests/snippets/numbers-to-words.ex)
 
+The original Sparkline specification example from sibling commit `c159765` matches its two stored expected results and a third runtime input. The compiler follows the source function returning the specification map and infers the exact layout of its `:draw` field. Lookup still evaluates its explicit default. Tests cover a heterogeneous map, missing fields, and a runtime key that can overwrite a literal entry. The closure-pin excerpt from `fn_match.exs` also matches Elixir. [Sparkline specification fixture](../tests/snippets/sparkline-idea.ex) · [Closure pin fixture](../tests/snippets/closure-pin.ex)
+
+The table records the remaining source boundaries from the 57-file survey.
+
+| Snippets | Reached feature outside current native coverage |
+| --- | --- |
+| `ets_omg_mutable.exs`, `maze_generator_using_process_dict.exs`, `pooled_concurrency_demo.exs` | ETS, the process dictionary, and distributed nodes |
+| `example of using ExCrypto.exs`, `how to hash some data.exs`, `how to update a changeset value on the fly.exs`, `scraper.exs` | External crypto, Ecto, and scraping libraries or OTP services |
+| `single_file_app_logger.exs`, `json_parser_pattern_matching.exs` | Logger and application environment state. The JSON parser also evaluates generated Elixir source with `Code.eval_string/1`. |
+| `png_parser.ex`, `spawns.exs` | OTP zlib streams and the `:timer.tc/1` benchmark wrapper |
+| `example of "for" syntax.exs`, `fn_match.exs`, `rpn_forth_thing.exs` | Optional line streaming, BEAM function metadata, and the complete interpreter dictionary. The comprehension, closure-pin, and regex cleanup excerpts have differential coverage. |
+
+
 ## M7 reachability and pruning
 
 The [M7 check](../tests/m7/check.py) builds the same filtering entry with and without an extra module that defines a second `Enumerable` implementation, an unused recursive function, and a pipeline that reaches regex, grapheme segmentation, and arbitrary-precision integers. The two builds produce identical emitted Rust, Cargo manifests and lockfiles, and executable bytes. The expanded build still matches Elixir output and reports the original closure and enumerable paths. Selecting the extra pipeline as the entry makes its enumerable path and all three dependencies appear in the reachability report.
@@ -441,6 +454,8 @@ An unwinding Rust panic in an actor stops that actor with reason `:exnative_pani
 The host check builds the public actor lifecycle example with `exn build` and verifies the executable has no Nix store references. It mounts only that executable in an empty filesystem root and matches the request, reply, and shutdown output from pinned Elixir. [Host deployment check](../tests/m1/host.py)
 
 A strict boolean failure retains its original typed term and operator. Rescue binds `%BadBooleanError{term: term, operator: operator}` with Elixir's field order for default inspection. Actors report `{{:badbool, operator, term}, stack}` to monitors when the error term is sendable. The differential fixture compares both operators, successful boolean operands, the original tuple with a UTF-8 value, and the named failure frame. [Strict boolean fixture](../tests/m9/bad-boolean.ex)
+
+A missing key in `%{map | key => value}` retains the original typed key. A rescue binds `%KeyError{key: key, term: nil, message: nil}` and `Exception.message/1` produces the pinned message. Monitors receive `{{:badkey, key}, frames}` with the map-update source frame. The tests cover binary and tuple keys and successful updates. [Map-key error fixture](../tests/m9/map-key.ex)
 
 Two anonymous functions with the same line and arity can be distinguished when their bodies raise different literal messages and the pinned bytecode has the matching terminal sequence. The source and bytecode must each identify one function for the message at that location. The differential fixture checks both monitored reasons and names. For direct functions, the frontend can also distinguish closures that capture different parameters. It follows register moves and closure construction in straight-line pinned bytecode. The test uses both distinct and identical argument values. Same-line bodies without unique evidence still need additional origin information. [Failure fixture](../tests/m9/failures.ex)
 

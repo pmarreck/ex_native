@@ -554,7 +554,7 @@ fn emit_bindings<'a>(
     }
 }
 
-fn field_lookup(
+pub(super) fn field_lookup(
     access: &MapFieldAccess,
     subject: &str,
     key: Type,
