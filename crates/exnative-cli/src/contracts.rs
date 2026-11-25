@@ -519,6 +519,7 @@ fn native_name(ty: Type, shapes: &Shapes) -> &'static str {
         Type::Shape(_) => match shapes.get(ty).expect("interned native type") {
             Shape::List(_) | Shape::ListPrefix { .. } => "a proper list",
             Shape::RecursiveList(_) => "a recursive proper list",
+            Shape::ImproperCons { .. } => "an improper list",
             Shape::Tuple(_) => "a fixed-shape tuple",
             Shape::Map(..) => "a typed map",
             Shape::Struct { .. } => "a struct",

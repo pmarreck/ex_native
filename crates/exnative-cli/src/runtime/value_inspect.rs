@@ -33,6 +33,27 @@ impl ValueInspection {
         self.text.push_str(close);
     }
 
+    fn cons(
+        &mut self,
+        heads: usize,
+        mut render_head: impl FnMut(&mut Self, usize),
+        render_tail: impl FnOnce(&mut Self),
+    ) {
+        let mut visited = 0;
+        self.sequence("[", "", 0..heads, |output, index| {
+            render_head(output, index);
+            visited += 1;
+        });
+        if visited == heads {
+            self.text.push_str(" | ");
+            let remaining = self.remaining;
+            self.remaining = remaining.saturating_sub(1);
+            render_tail(self);
+            self.remaining = remaining;
+        }
+        self.text.push(']');
+    }
+
     fn ascii_list<T>(
         &mut self,
         items: impl Iterator<Item = T>,

@@ -24,6 +24,7 @@ defmodule NativeUpstreamExtract do
            [
              "cons cell precedence",
              "wrap/1",
+             "improper?/1",
              "flatten/1",
              "flatten/2",
              "duplicate/2",
@@ -172,6 +173,12 @@ defmodule NativeUpstreamExtract do
             defmacro assert(value) do
               quote do
                 if unquote(value), do: :ok, else: raise("pinned assertion failed")
+              end
+            end
+
+            defmacro refute(value) do
+              quote do
+                assert(!unquote(value))
               end
             end
 

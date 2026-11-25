@@ -396,6 +396,8 @@ impl Proof<'_> {
             | ExprKind::HasFunctionArity(..)
             | ExprKind::ListMember(..)
             | ExprKind::ListWrap { .. }
+            | ExprKind::ListImproper(_)
+            | ExprKind::ConsVariants { .. }
             | ExprKind::ForeignScope { .. }
             | ExprKind::ForeignCallback
             | ExprKind::ForeignResource
@@ -450,7 +452,8 @@ impl Proof<'_> {
             | ExprKind::MapFetch { .. }
             | ExprKind::MapPut { .. }
             | ExprKind::MapHasKey { .. }
-            | ExprKind::Length(_)
+            | ExprKind::MapSize(_)
+            | ExprKind::ListLength(_)
             | ExprKind::Tuple(_)
             | ExprKind::List { .. }
             | ExprKind::ListAppend(..)

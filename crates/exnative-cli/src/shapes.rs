@@ -7,6 +7,10 @@ pub enum Shape {
     Tuple(Vec<Type>),
     List(Option<Type>),
     RecursiveList(Type),
+    ImproperCons {
+        head: Type,
+        tail: Type,
+    },
     ListPrefix {
         element: Type,
         facts: ListFacts,
@@ -84,6 +88,9 @@ impl Shapes {
     pub fn contains_foreign_handle(&self, ty: Type) -> bool {
         match self.get(ty) {
             Some(Shape::ForeignHandle(_)) => true,
+            Some(Shape::ImproperCons { head, tail }) => {
+                self.contains_foreign_handle(*head) || self.contains_foreign_handle(*tail)
+            }
             Some(
                 Shape::Union(fields)
                 | Shape::Tuple(fields)
@@ -161,6 +168,13 @@ impl Shapes {
                 | Shape::ListPrefix { element, .. }
                 | Shape::RecursiveList(element),
             ) => self.inspect_layouts(*element, layouts),
+            Some(Shape::ImproperCons { .. }) => {
+                let (heads, tail) = self.cons_prefix(ty);
+                heads
+                    .into_iter()
+                    .chain([tail])
+                    .all(|field| self.inspect_layouts(field, layouts))
+            }
             Some(Shape::List(None)) => true,
             None if ty == Type::BinaryList => self.inspect_layouts(Type::Binary, layouts),
             _ => ty.comparison_rank().is_some(),
@@ -212,7 +226,7 @@ impl Shapes {
             }
             Some(Shape::List(field)) => field.is_none_or(|field| self.has_exact_hash(field)),
             Some(Shape::ListPrefix { element, .. }) => self.has_exact_hash(*element),
-            Some(Shape::RecursiveList(_)) => false,
+            Some(Shape::RecursiveList(_) | Shape::ImproperCons { .. }) => false,
             Some(Shape::Map(..)) => false,
             Some(Shape::Closure { .. }) => false,
             Some(
@@ -243,6 +257,9 @@ impl Shapes {
             Some(Shape::List(inner)) => inner.is_none_or(|ty| self.is_sendable(ty)),
             Some(Shape::ListPrefix { element, .. }) => self.is_sendable(*element),
             Some(Shape::RecursiveList(element)) => self.is_sendable(*element),
+            Some(Shape::ImproperCons { head, tail }) => {
+                self.is_sendable(*head) && self.is_sendable(*tail)
+            }
             Some(Shape::Map(fields, _)) => {
                 fields.is_none_or(|(key, value)| self.is_sendable(key) && self.is_sendable(value))
             }
@@ -324,6 +341,29 @@ impl Shapes {
 
     pub fn list(&mut self, element: Option<Type>) -> Type {
         self.intern(Shape::List(element))
+    }
+
+    pub fn cons_prefix(&self, mut ty: Type) -> (Vec<Type>, Type) {
+        let mut heads = Vec::new();
+        while let Some(Shape::ImproperCons { head, tail }) = self.get(ty) {
+            heads.push(*head);
+            ty = *tail;
+        }
+        (heads, ty)
+    }
+
+    pub fn improper_cons(&mut self, head: Type, tail: Type) -> Type {
+        self.intern(Shape::ImproperCons { head, tail })
+    }
+
+    pub fn is_elixir_list(&self, ty: Type) -> bool {
+        self.alternatives(&ty).iter().all(|&member| {
+            self.list_element(member).is_some()
+                || matches!(
+                    self.get(member),
+                    Some(Shape::RecursiveList(_) | Shape::ImproperCons { .. })
+                )
+        })
     }
 
     pub fn recursive_list(&mut self, leaf: Type) -> Type {

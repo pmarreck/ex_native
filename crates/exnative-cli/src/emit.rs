@@ -403,6 +403,8 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         "range-step",
         "grapheme-range",
         "list-enumeration",
+        "improper-list-test",
+        "invalid-list-length",
         "stream-consumption",
         "resource-consumption",
     ]
@@ -1161,6 +1163,9 @@ fn emit_shape(rust: &mut String, id: usize, shape: &Shape, representation: Repre
         Shape::Tuple(fields) => {
             emit_product(rust, representation, id, fields.iter().copied());
         }
+        Shape::ImproperCons { head, tail } => {
+            emit_product(rust, representation, id, [*head, *tail].into_iter());
+        }
         Shape::Struct { fields, .. } => {
             emit_product(rust, representation, id, fields.iter().map(|(_, ty)| *ty));
         }
@@ -1434,6 +1439,13 @@ fn list_access(
         access.push('}');
         return access;
     }
+    if let Some(Shape::ImproperCons { head, tail }) = shapes.get(source) {
+        let (index, ty) = match operation {
+            ListAccess::Head => (0, *head),
+            ListAccess::Tail => (1, *tail),
+        };
+        return coerce(&format!("{value}.{index}.clone()"), ty, result, shapes);
+    }
     let Some(element) = shapes.list_element(source).flatten() else {
         return "return Err(RuntimeError::NonemptyList)".into();
     };
@@ -1467,6 +1479,17 @@ fn list_endpoint(
         }
         dispatch.push('}');
         return dispatch;
+    }
+    if let Some(Shape::ImproperCons { head, .. }) = shapes.get(source) {
+        if end == ListEnd::First {
+            return coerce(&format!("{value}.0.clone()"), *head, result, shapes);
+        }
+        let function = if empty == ListFallback::Raise {
+            "List.last!/1"
+        } else {
+            "List.last/2"
+        };
+        return format!("return Err(RuntimeError::FunctionClause({function:?}))");
     }
     match shapes.list_element(source) {
         None => {
@@ -2718,6 +2741,12 @@ fn expression<'a>(
             }
             rust.push_str("_ => return Err(RuntimeError::AtomWordInvariant), } }");
         }
+        ExprKind::ListImproper(value) => {
+            rust.push_str("{ let _list = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let outcome = improper_test("_list", value.ty, representation.shapes);
+            write!(rust, "; {outcome} }}").unwrap();
+        }
         ExprKind::ListWrap { value, results } => {
             rust.push_str("{ let _wrap = ");
             expression(value, indices, rust, line, mappings, representation);
@@ -3528,7 +3557,16 @@ fn expression<'a>(
                 _ => rust.push_str("\"false\" }"),
             }
         }
-        ExprKind::Length(value) => {
+        ExprKind::MapSize(value) | ExprKind::ListLength(value) => {
+            if matches!(expr.kind, ExprKind::ListLength(_))
+                && !representation.shapes.is_flattenable_list(value.ty)
+            {
+                rust.push_str("{ let _list = ");
+                expression(value, indices, rust, line, mappings, representation);
+                let outcome = list_length("_list", value.ty, representation);
+                write!(rust, "; {outcome} }}").unwrap();
+                return;
+            }
             if representation.bigint {
                 rust.push_str("Integer::Small((");
             } else {
@@ -3565,6 +3603,34 @@ fn expression<'a>(
                 write!(rust, "_field{index}, ").unwrap();
             }
             rust.push_str(")) }");
+        }
+        ExprKind::ConsVariants {
+            items,
+            tail,
+            layouts,
+        } => {
+            rust.push_str("{ ");
+            for (index, item) in items.iter().enumerate() {
+                write!(rust, "let _head{index} = ").unwrap();
+                expression(item, indices, rust, line, mappings, representation);
+                rust.push_str("; ");
+            }
+            rust.push_str("let _tail = ");
+            expression(tail, indices, rust, line, mappings, representation);
+            rust.push_str("; ");
+            let shapes = representation.shapes;
+            if let (Type::Shape(id), Some(Shape::Union(members))) = (tail.ty, shapes.get(tail.ty)) {
+                rust.push_str("match _tail { ");
+                for (index, (&member, &layout)) in members.iter().zip(layouts).enumerate() {
+                    let value = prepend_cons(items, member, layout, shapes);
+                    let result = coerce(&value, layout, expr.ty, shapes);
+                    write!(rust, "Shape{id}::V{index}(_tail) => {{ {result} }}, ").unwrap();
+                }
+                rust.push('}');
+            } else {
+                rust.push_str(&prepend_cons(items, tail.ty, expr.ty, shapes));
+            }
+            rust.push_str(" }");
         }
         ExprKind::List { items, tail } => {
             let shapes = representation.shapes;
@@ -4553,6 +4619,65 @@ fn signed_offset(bigint: bool) -> &'static str {
     } else {
         "; let (_negative, _offset) = (_number < 0, usize::try_from(_number.unsigned_abs())); "
     }
+}
+
+fn improper_test(value: &str, ty: Type, shapes: &Shapes) -> String {
+    if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, shapes.get(ty)) {
+        let mut result = format!("match {value} {{ ");
+        for (index, &member) in members.iter().enumerate() {
+            let test = improper_test("_member", member, shapes);
+            write!(result, "Shape{id}::V{index}(_member) => {test}, ").unwrap();
+        }
+        result.push('}');
+        return result;
+    }
+    match shapes.get(ty) {
+        Some(Shape::ImproperCons { .. }) => "\"true\"".into(),
+        _ if shapes.is_flattenable_list(ty) => "\"false\"".into(),
+        _ => "return Err(RuntimeError::FunctionClause(\"List.improper?/1\"))".into(),
+    }
+}
+
+fn list_length(value: &str, ty: Type, representation: Representation<'_>) -> String {
+    let shapes = representation.shapes;
+    if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, shapes.get(ty)) {
+        let mut result = format!("match {value} {{ ");
+        for (index, &member) in members.iter().enumerate() {
+            let length = list_length("_member", member, representation);
+            write!(result, "Shape{id}::V{index}(_member) => {length}, ").unwrap();
+        }
+        result.push('}');
+        return result;
+    }
+    if !shapes.is_flattenable_list(ty) {
+        return "return Err(RuntimeError::InvalidListLength)".into();
+    }
+    let length = format!("{value}.len() as i64");
+    if representation.bigint {
+        format!("Integer::Small({length})")
+    } else {
+        length
+    }
+}
+
+fn prepend_cons(items: &[TypedExpr], tail: Type, result: Type, shapes: &Shapes) -> String {
+    if let Some(element) = shapes.list_element(result).flatten() {
+        let mut result_text = String::from("{ let items = [");
+        for (index, item) in items.iter().enumerate() {
+            let field = coerce(&format!("_head{index}"), item.ty, element, shapes);
+            write!(result_text, "{field}, ").unwrap();
+        }
+        let list = list_prepend("_tail", tail, result, shapes);
+        write!(result_text, "]; {list} }}").unwrap();
+        return result_text;
+    }
+    items
+        .iter()
+        .enumerate()
+        .rev()
+        .fold("_tail".to_owned(), |tail, (index, _)| {
+            format!("crate::ExnShared::new((_head{index}, {tail}))")
+        })
 }
 
 fn list_wrap(value: &str, source: Type, target: Type) -> String {

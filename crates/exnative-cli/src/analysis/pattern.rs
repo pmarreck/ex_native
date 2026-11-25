@@ -39,7 +39,9 @@ fn alias_layout(pattern: &Pattern, ty: Type, shapes: &Shapes) -> bool {
             }
             _ => false,
         },
-        PatternNode::List { .. } => shapes.is_flattenable_list(ty),
+        PatternNode::List { tail, .. } => {
+            shapes.is_flattenable_list(ty) || (tail.is_some() && shapes.is_elixir_list(ty))
+        }
         PatternNode::Segments { .. } => ty.is_bit_sequence(),
         _ => true,
     }
@@ -84,6 +86,12 @@ pub enum MatchCheck {
         len: usize,
         exact: bool,
     },
+    ConsFields {
+        value: TypedExpr,
+        members: Vec<ConsPatternMember>,
+        output: Vec<Type>,
+        id: usize,
+    },
     MapField {
         value: TypedExpr,
         key: TypedExpr,
@@ -122,6 +130,7 @@ impl MatchCheck {
             Self::Predicate(value)
             | Self::ListPrefix { value, .. }
             | Self::ListFields { value, .. }
+            | Self::ConsFields { value, .. }
             | Self::TupleFields { value, .. }
             | Self::BitDecode { value, .. }
             | Self::Variant { value, .. }
@@ -145,6 +154,13 @@ impl MatchCheck {
             _ => &[],
         }
     }
+}
+
+pub struct ConsPatternMember {
+    pub index: usize,
+    pub layout: Type,
+    pub heads: Vec<Type>,
+    pub tail: Type,
 }
 
 pub enum MapFieldAccess {
@@ -930,6 +946,15 @@ impl Analyzer<'_> {
         caller: &FunctionId,
         outer: &[(u32, Type)],
     ) -> Result<bool, Diagnostic> {
+        if let Some(tail) = tail
+            && self
+                .shapes
+                .alternatives(&subject.ty)
+                .iter()
+                .any(|&member| matches!(self.shapes.get(member), Some(Shape::ImproperCons { .. })))
+        {
+            return self.cons_pattern(items, tail, span, subject, plan, caller, outer);
+        }
         let members: Vec<_> = self
             .shapes
             .alternatives(&subject.ty)
@@ -1023,6 +1048,86 @@ impl Analyzer<'_> {
                 steps: vec![MatchStep::ListTail { prefix }],
             };
             return self.pattern(tail, &rest, plan, caller, outer);
+        }
+        Ok(true)
+    }
+
+    fn cons_pattern(
+        &mut self,
+        items: &[Pattern],
+        tail_pattern: &Pattern,
+        span: &Span,
+        subject: &Subject,
+        plan: &mut PatternPlan,
+        caller: &FunctionId,
+        outer: &[(u32, Type)],
+    ) -> Result<bool, Diagnostic> {
+        let count = items.len();
+        let alternatives = self.shapes.alternatives(&subject.ty).to_vec();
+        let mut members = Vec::new();
+        for (index, layout) in alternatives.into_iter().enumerate() {
+            let (heads, tail) = if let Some(element) = self.shapes.list_element(layout).flatten() {
+                let tail = if let Some(Shape::ListPrefix { facts, .. }) = self.shapes.get(layout) {
+                    let remaining = facts.after(count);
+                    if facts.field(count - 1).is_none() {
+                        continue;
+                    }
+                    self.shapes.list_layout(element, remaining)
+                } else {
+                    layout
+                };
+                (vec![element; count], tail)
+            } else {
+                let mut tail = layout;
+                let mut heads = Vec::new();
+                while heads.len() < count {
+                    let Some(Shape::ImproperCons { head, tail: next }) = self.shapes.get(tail)
+                    else {
+                        break;
+                    };
+                    heads.push(*head);
+                    tail = *next;
+                }
+                if heads.len() != count {
+                    continue;
+                }
+                (heads, tail)
+            };
+            members.push(ConsPatternMember {
+                index,
+                layout,
+                heads,
+                tail,
+            });
+        }
+        if members.is_empty() {
+            return Ok(false);
+        }
+
+        let mut output: Vec<_> = (0..count)
+            .map(|index| {
+                self.shapes
+                    .union(members.iter().map(|member| member.heads[index]))
+            })
+            .collect();
+        output.push(self.shapes.union(members.iter().map(|member| member.tail)));
+        let id = plan.slot();
+        plan.checks.push(MatchCheck::ConsFields {
+            value: subject.expression("cons-pattern-prefix", span),
+            members,
+            output: output.clone(),
+            id,
+        });
+
+        for (index, (pattern, ty)) in items.iter().chain([tail_pattern]).zip(output).enumerate() {
+            let field = Subject {
+                index: subject.index,
+                ty,
+                steps: vec![MatchStep::TupleFields(id), MatchStep::Field(index)],
+            };
+            if !self.pattern(pattern, &field, plan, caller, outer)? {
+                return Ok(false);
+            }
         }
         Ok(true)
     }

@@ -99,6 +99,20 @@ impl Equality {
             );
         }
         match (shapes.get(left), shapes.get(right)) {
+            (
+                Some(Shape::ImproperCons {
+                    head: left_head,
+                    tail: left_tail,
+                }),
+                Some(Shape::ImproperCons {
+                    head: right_head,
+                    tail: right_tail,
+                }),
+            ) => self.product(
+                exact,
+                [(*left_head, *right_head), (*left_tail, *right_tail)].into_iter(),
+                representation,
+            ),
             (Some(Shape::RecursiveList(leaf)), _) => {
                 self.recursive_list(exact, *leaf, right, "_left", "_right", representation)
             }

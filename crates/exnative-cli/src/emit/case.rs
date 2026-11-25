@@ -164,6 +164,66 @@ fn emit_case<'a>(
                         let value = match_subject(value, line, mappings, representation);
                         write!(rust, "let Some((_list_items{id}, _list_tail{id})) = ({value}).match_prefix::<{len}>({exact})").unwrap();
                     }
+                    MatchCheck::ConsFields {
+                        value,
+                        members,
+                        output,
+                        id,
+                    } => {
+                        let expression = match_subject(value, line, mappings, representation);
+                        let union = match (value.ty, representation.shapes.get(value.ty)) {
+                            (Type::Shape(shape), Some(Shape::Union(_))) => Some(shape),
+                            _ => None,
+                        };
+                        write!(rust, "let Some(_tuple{id}) = {{ match &({expression}) {{ ")
+                            .unwrap();
+                        for member in members {
+                            if let Some(shape) = union {
+                                write!(rust, "Shape{shape}::V{}(_list) => ", member.index).unwrap();
+                            } else {
+                                rust.push_str("_list => ");
+                            }
+                            let count = member.heads.len();
+                            let proper =
+                                representation.shapes.list_element(member.layout).is_some();
+                            if proper {
+                                write!(
+                                    rust,
+                                    "_list.match_prefix::<{count}>(false).map(|(_items, _rest)| ("
+                                )
+                                .unwrap();
+                            } else {
+                                rust.push_str("Some((");
+                            }
+                            for (index, (&head, &target)) in
+                                member.heads.iter().zip(output).enumerate()
+                            {
+                                let field = if proper {
+                                    format!("(*_items[{index}]).clone()")
+                                } else {
+                                    format!("_list{}.0.clone()", ".1".repeat(index))
+                                };
+                                write!(
+                                    rust,
+                                    "{}, ",
+                                    coerce(&field, head, target, representation.shapes)
+                                )
+                                .unwrap();
+                            }
+                            let tail = if proper {
+                                "_rest".into()
+                            } else {
+                                format!("_list{}.clone()", ".1".repeat(count))
+                            };
+                            let result =
+                                coerce(&tail, member.tail, output[count], representation.shapes);
+                            write!(rust, "{result}, )), ").unwrap();
+                        }
+                        if union.is_some() {
+                            rust.push_str("_ => None, ");
+                        }
+                        rust.push_str("} }");
+                    }
                     MatchCheck::ListFields {
                         value,
                         members,
@@ -622,6 +682,21 @@ pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'
             Shape::List(Some(element)) => list_text(value, *element, representation),
             Shape::ListPrefix { element, .. } => list_text(value, *element, representation),
             Shape::List(None) => "\"[]\".to_owned()".into(),
+            Shape::ImproperCons { .. } => {
+                let (heads, tail) = representation.shapes.cons_prefix(ty);
+                let tail_ref = format!("&({value}){}", ".1".repeat(heads.len()));
+                let tail = value_text(&tail_ref, tail, representation);
+                let fields = heads
+                    .iter()
+                    .enumerate()
+                    .map(|(index, &head)| {
+                        let field = format!("&({value}){}.0", ".1".repeat(index));
+                        value_text(&field, head, representation)
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(r#"format!("[{{}} | {{}}]", [{fields}].join(", "), {tail})"#)
+            }
             Shape::RecursiveList(leaf) => {
                 let leaf = value_text("_leaf", *leaf, representation);
                 format!("inspect_recursive_list({value}, &|_leaf| {leaf})")

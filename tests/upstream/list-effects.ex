@@ -56,6 +56,77 @@ defmodule NativeListEffects do
     IO.puts(result === argv)
   end
 
+  def improper do
+    mode = List.first(System.argv())
+
+    tail =
+      case mode do
+        "proper" -> [2, 3]
+        "cons" -> [2 | :last]
+        _ -> :tail
+      end
+
+    list = [mark("head evaluated", 1) | mark("tail evaluated", tail)]
+    IO.puts(inspect(list))
+    IO.puts(is_list(list))
+    IO.puts(List.improper?(list))
+    IO.puts(List.wrap(list) === list)
+    IO.puts(inspect(hd(list)))
+    IO.puts(inspect(tl(list)))
+    map = %{payload: mode}
+    IO.puts(map_size(map))
+
+    try do
+      IO.puts(length(map))
+    rescue
+      error in ArgumentError -> IO.puts(Exception.message(error))
+    end
+    IO.puts(List.first(list, mark("default evaluated", 0)))
+    IO.puts(List.first!(list))
+
+    try do
+      IO.puts(List.last(list))
+    rescue
+      FunctionClauseError -> IO.puts("last fails")
+    end
+    IO.puts(list == [1.0, 2 | :last])
+    IO.puts(list === [1.0, 2 | :last])
+    IO.puts(list === [1, 2 | :last])
+
+    case list do
+      [x, 2 | rest] ->
+        IO.puts(x)
+        IO.puts(inspect(rest))
+
+      [x | rest] ->
+        IO.puts(x)
+        IO.puts(inspect(rest))
+    end
+
+    case list do
+      [1, 2, 3] -> IO.puts("proper literal")
+      [_ | :tail] -> IO.puts("ends with tail atom")
+      [_ | [_ | :last]] -> IO.puts("nested cons pattern")
+    end
+
+    case list do
+      input when length(input) >= 0 -> IO.puts("proper length")
+      _ -> IO.puts("no length")
+    end
+
+    try do
+      IO.puts(length(list))
+    rescue
+      error in ArgumentError -> IO.puts(Exception.message(error))
+    end
+
+    try do
+      List.improper?(:bad)
+    rescue
+      FunctionClauseError -> IO.puts("bad argument")
+    end
+  end
+
   defp mark(label, value) do
     IO.puts(label)
     value

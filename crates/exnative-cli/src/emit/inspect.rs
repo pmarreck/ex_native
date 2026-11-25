@@ -62,6 +62,19 @@ fn render(ty: Type, representation: Representation<'_>) -> String {
                 list(*element, representation)
             }
             Shape::List(None) => "out.text.push_str(\"[]\");".into(),
+            Shape::ImproperCons { .. } => {
+                let (heads, tail) = representation.shapes.cons_prefix(ty);
+                let tail_fn = function(tail);
+                let tail_access = ".1".repeat(heads.len());
+                let mut body = format!("out.cons({}, |out, index| match index {{ ", heads.len());
+                for (index, head) in heads.into_iter().enumerate() {
+                    let nested = function(head);
+                    let access = ".1".repeat(index);
+                    write!(body, "{index} => {nested}(out, &value{access}.0), ").unwrap();
+                }
+                write!(body, r#"_ => unreachable!("cons cell index"), }}, |out| {tail_fn}(out, &value{tail_access}));"#).unwrap();
+                body
+            }
             Shape::RecursiveList(element) => {
                 let nested = function(*element);
                 let current = function(ty);

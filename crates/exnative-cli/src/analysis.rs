@@ -192,6 +192,7 @@ pub enum Adapter {
     ListPredicate(ListPredicate),
     ListMember,
     ListWrap,
+    ListImproper,
     Transfer(TransferKind),
     IntegerUnary(Unary),
     IntegerBinary(BinaryOp),
@@ -411,6 +412,7 @@ impl Adapter {
             ("Map", "new", 2) => Some(Self::Iterate(Iteration::MapNew)),
             ("lists", "member", 2) => Some(Self::ListMember),
             ("List", "wrap", 1) => Some(Self::ListWrap),
+            ("List", "improper?", 1) => Some(Self::ListImproper),
             ("Enum", "find_index", 2) => Some(Self::ListPredicate(ListPredicate::FindIndex)),
             ("Enum", "split_with", 2) => Some(Self::ListPredicate(ListPredicate::SplitWith)),
             ("Enum", "reduce", 3) => Some(Self::EnumReduce),
@@ -603,6 +605,7 @@ impl Adapter {
             Self::ListPredicate(ListPredicate::FindIndex) => "Enum.find_index/2",
             Self::ListMember => ":lists.member/2",
             Self::ListWrap => "List.wrap/1",
+            Self::ListImproper => "List.improper?/1",
             Self::ListPredicate(ListPredicate::SplitWith) => "Enum.split_with/2",
             Self::Transfer(TransferKind::Throw) => "Kernel.throw/1",
             Self::Transfer(TransferKind::Exit) => "Kernel.exit/1",
@@ -790,6 +793,7 @@ impl Adapter {
             Self::ListPredicate(ListPredicate::FindIndex) => "enum-find-index",
             Self::ListMember => "list-membership",
             Self::ListWrap => "typed-list",
+            Self::ListImproper => "improper-list-test",
             Self::ListPredicate(ListPredicate::SplitWith) => "enum-split-with",
             Self::Transfer(TransferKind::Throw) => "throw",
             Self::Transfer(TransferKind::Exit) => "exit",
@@ -1155,6 +1159,7 @@ impl TypedExpr {
                 ..
             } => (arguments, from_ref(callback.as_ref()), Some(body.as_ref())),
             ExprKind::List { items, tail } => (items, &[], tail.as_deref()),
+            ExprKind::ConsVariants { items, tail, .. } => (items, &[], Some(tail.as_ref())),
             ExprKind::Puts(value)
             | ExprKind::ActorAlive(value)
             | ExprKind::ActorUnregister(value)
@@ -1172,7 +1177,8 @@ impl TypedExpr {
             | ExprKind::IntegerUnary(_, value)
             | ExprKind::FloatUnary(_, value)
             | ExprKind::TypePredicate(_, value)
-            | ExprKind::Length(value)
+            | ExprKind::MapSize(value)
+            | ExprKind::ListLength(value)
             | ExprKind::BitLengthCheck { value, .. }
             | ExprKind::BitLiteralCheck { value, .. }
             | ExprKind::BitSize { value, .. }
@@ -1180,6 +1186,7 @@ impl TypedExpr {
             | ExprKind::StringToCharlist(value)
             | ExprKind::SplitWords(value)
             | ExprKind::ListWrap { value, .. }
+            | ExprKind::ListImproper(value)
             | ExprKind::AtomWords(value)
             | ExprKind::TrimWhitespace(_, value)
             | ExprKind::ListAccess(_, value)
@@ -1696,6 +1703,7 @@ pub enum ExprKind {
     },
     BadFunction(Box<TypedExpr>),
     ListMember(Box<TypedExpr>, Box<TypedExpr>),
+    ListImproper(Box<TypedExpr>),
     ListWrap {
         value: Box<TypedExpr>,
         results: Vec<Type>,
@@ -1911,7 +1919,8 @@ pub enum ExprKind {
         key: Box<TypedExpr>,
         key_first: bool,
     },
-    Length(Box<TypedExpr>),
+    MapSize(Box<TypedExpr>),
+    ListLength(Box<TypedExpr>),
     Tuple(Vec<TypedExpr>),
     List {
         items: Vec<TypedExpr>,
@@ -1971,6 +1980,11 @@ pub enum ExprKind {
     Block(Vec<TypedExpr>),
     Call(FunctionId, Vec<TypedExpr>),
     Puts(Box<TypedExpr>),
+    ConsVariants {
+        items: Vec<TypedExpr>,
+        tail: Box<TypedExpr>,
+        layouts: Vec<Type>,
+    },
     InspectScalar(Box<TypedExpr>),
     InspectValue(Box<TypedExpr>),
     RecursiveList(Box<TypedExpr>),
@@ -3194,28 +3208,69 @@ impl Analyzer<'_> {
                     .as_deref()
                     .map(|value| self.expression(value, caller, params).map(Box::new))
                     .transpose()?;
-                let mut elements: Vec<_> = items.iter().map(|item| item.ty).collect();
-                if let Some(tail) = &tail {
-                    for &member in self.shapes.alternatives(&tail.ty) {
-                        let Some(element) = self.shapes.list_element(member) else {
-                            return Err(self.reject(
-                                "EXN-UNSUPPORTED",
-                                "improper list has no native lowering in this milestone",
-                                &expr.span,
-                            ));
-                        };
-                        elements.extend(element);
-                    }
-                }
-                let element = (!elements.is_empty()).then(|| self.shapes.union(elements));
                 self.record_capability("typed-list", "list literal");
-                let layout = if let Some(tail) = &tail {
-                    self.shapes
-                        .cons_list(element, items.iter().map(|item| item.ty), tail.ty)
+                if tail
+                    .as_ref()
+                    .is_some_and(|tail| !self.shapes.is_list_domain(tail.ty))
+                {
+                    let tail = tail.expect("explicit cons tail");
+                    let members = self.shapes.alternatives(&tail.ty).to_vec();
+                    if members
+                        .iter()
+                        .any(|&ty| matches!(self.shapes.get(ty), Some(Shape::RecursiveList(_))))
+                    {
+                        return Err(self.reject(
+                            "EXN-UNSUPPORTED",
+                            "prepending to a recursive list requires a recursive item layout",
+                            &tail.span,
+                        ));
+                    }
+                    let layouts: Vec<_> = members
+                        .iter()
+                        .map(|&member| {
+                            if let Some(element) = self.shapes.list_element(member) {
+                                let output = self
+                                    .shapes
+                                    .union(items.iter().map(|item| item.ty).chain(element));
+                                self.shapes.cons_list(
+                                    Some(output),
+                                    items.iter().map(|item| item.ty),
+                                    member,
+                                )
+                            } else {
+                                items.iter().rev().fold(member, |tail, item| {
+                                    self.shapes.improper_cons(item.ty, tail)
+                                })
+                            }
+                        })
+                        .collect();
+                    let ty = self.shapes.union(layouts.iter().copied());
+                    (
+                        ty,
+                        ExprKind::ConsVariants {
+                            items,
+                            tail,
+                            layouts,
+                        },
+                    )
                 } else {
-                    self.shapes.list(element)
-                };
-                (layout, ExprKind::List { items, tail })
+                    let mut elements: Vec<_> = items.iter().map(|item| item.ty).collect();
+                    if let Some(tail) = &tail {
+                        for &member in self.shapes.alternatives(&tail.ty) {
+                            elements.extend(
+                                self.shapes.list_element(member).expect("typed proper list"),
+                            );
+                        }
+                    }
+                    let element = (!elements.is_empty()).then(|| self.shapes.union(elements));
+                    let layout = if let Some(tail) = &tail {
+                        self.shapes
+                            .cons_list(element, items.iter().map(|item| item.ty), tail.ty)
+                    } else {
+                        self.shapes.list(element)
+                    };
+                    (layout, ExprKind::List { items, tail })
+                }
             }
             Node::Tuple { items } => {
                 let items = self.collection_items(items, caller, params)?;
@@ -4773,13 +4828,19 @@ impl Analyzer<'_> {
                     ExprKind::ListMember(Box::new(value), Box::new(list)),
                 )
             }
+            Adapter::ListImproper => (
+                Type::Atom,
+                ExprKind::ListImproper(Box::new(
+                    args.next().expect("resolved List.improper? arity"),
+                )),
+            ),
             Adapter::ListWrap => {
                 let value = args.next().expect("resolved List.wrap arity");
                 let members = self.shapes.alternatives(&value.ty).to_vec();
                 let results: Vec<_> = members
                     .into_iter()
                     .map(|member| {
-                        if self.shapes.is_flattenable_list(member) {
+                        if self.shapes.is_elixir_list(member) {
                             member
                         } else {
                             self.shapes.list(Some(member))
@@ -4813,6 +4874,12 @@ impl Analyzer<'_> {
                     .alternatives(&value.ty)
                     .iter()
                     .filter_map(|&member| {
+                        if let Some(Shape::ImproperCons { head, tail }) = self.shapes.get(member) {
+                            return Some(match operation {
+                                ListAccess::Head => *head,
+                                ListAccess::Tail => *tail,
+                            });
+                        }
                         let element = self.shapes.list_element(member).flatten()?;
                         Some(match operation {
                             ListAccess::Head => element,
@@ -5672,7 +5739,7 @@ impl Analyzer<'_> {
             Adapter::MapSize => {
                 let map = args.next().expect("resolved map_size arity");
                 self.require_map(&map)?;
-                (Type::Integer, ExprKind::Length(Box::new(map)))
+                (Type::Integer, ExprKind::MapSize(Box::new(map)))
             }
             Adapter::BitSize | Adapter::ByteSize => {
                 let value = args.next().expect("resolved bitstring adapter arity");
@@ -5886,9 +5953,9 @@ impl Analyzer<'_> {
             Adapter::ListLength => {
                 let list = args.next().expect("resolved list arity");
                 if !self.shapes.is_flattenable_list(list.ty) {
-                    return Err(self.reject("EXN-TYPE", "expected a proper list", &list.span));
+                    self.record_capability("invalid-list-length", adapter.name());
                 }
-                (Type::Integer, ExprKind::Length(Box::new(list)))
+                (Type::Integer, ExprKind::ListLength(Box::new(list)))
             }
             Adapter::ListEndpoint(end, empty) => {
                 let list = args.next().expect("resolved list endpoint arity");
@@ -5897,7 +5964,15 @@ impl Analyzer<'_> {
                     .shapes
                     .alternatives(&list.ty)
                     .iter()
-                    .filter_map(|&ty| self.shapes.list_element(ty).flatten())
+                    .filter_map(|&ty| {
+                        if end == ListEnd::First
+                            && let Some(Shape::ImproperCons { head, .. }) = self.shapes.get(ty)
+                        {
+                            Some(*head)
+                        } else {
+                            self.shapes.list_element(ty).flatten()
+                        }
+                    })
                     .collect();
                 match empty {
                     ListFallback::Nil => values.push(Type::Atom),

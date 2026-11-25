@@ -148,8 +148,15 @@ def tests(fixtures, paths, baseline, frontend, scratch):
     assert diagnostic["path"][-1] == "actors"
     assert diagnostic["span"]["line"] == 3 and diagnostic["span"]["column"] > 1, diagnostic
 
-    unsupported = compiler("check", fixtures / "unsupported.ex", "Unsupported.main/0", cwd=scratch, status=1)
-    assert b"EXN-UNSUPPORTED" in unsupported.stderr and b"improper list" in unsupported.stderr, unsupported.stderr
+    compiler("check", fixtures / "unsupported.ex", "Unsupported.finite_list/0", cwd=scratch)
+    unsupported = compiler(
+        "check", fixtures / "unsupported.ex", "Unsupported.main/0", "--diagnostics", "json",
+        cwd=scratch, status=1,
+    )
+    diagnostic = json.loads(unsupported.stderr)
+    assert diagnostic["code"] == "EXN-UNSUPPORTED", diagnostic
+    assert "prepending to a recursive list" in diagnostic["message"], diagnostic
+    assert diagnostic["span"]["line"] == 6 and diagnostic["path"] == ["Unsupported.main/0"], diagnostic
     invalid = scratch / "invalid.ex"
     invalid.write_text("defmodule Broken do\n  def main, do: :ok\n  def uncalled, do: missing()\nend\n")
     failure = compiler("check", invalid, "Broken.main/0", "--diagnostics", "json", cwd=scratch, status=1)

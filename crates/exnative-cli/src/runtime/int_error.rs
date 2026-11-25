@@ -8,6 +8,7 @@ enum RuntimeError {
     InvalidChardata,
     EmptyTrimPattern,
     NonemptyList,
+    InvalidListLength,
     EmptyEnumeration,
     EnumerableAtom(&'static str),
     InvalidBinaryPart,
@@ -133,6 +134,7 @@ impl RuntimeError {
             | Self::EmptyTrimPattern
             | Self::RaisedArgument(_)
             | Self::NonemptyList
+            | Self::InvalidListLength
             | Self::InvalidBinaryPart
             | Self::BinaryCopyCount
             | Self::BinaryPartType
@@ -210,6 +212,7 @@ impl std::fmt::Display for RuntimeError {
             Self::InvalidChardata | Self::InvalidBinaryPart | Self::BinaryCopyCount => formatter.write_str("** (ArgumentError) argument error"),
             Self::EmptyTrimPattern => formatter.write_str("** (ArgumentError) cannot use an empty string as the match to replace"),
             Self::NonemptyList => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n"),
+            Self::InvalidListLength => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a list\n"),
             Self::EmptyEnumeration => formatter.write_str("** (Enum.EmptyError) empty error"),
             Self::EnumerableAtom(value) => write!(formatter,
                 "** (Protocol.UndefinedError) protocol Enumerable not implemented for Atom\n\nGot value:\n\n    {}\n",
