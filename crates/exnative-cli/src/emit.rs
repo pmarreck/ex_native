@@ -1469,6 +1469,27 @@ fn expression<'a>(
             expression(pid, indices, rust, line, mappings, representation);
             rust.push_str(") { \"true\" } else { \"false\" }");
         }
+        ExprKind::ActorRegister { pid, name } => {
+            rust.push_str("{ let _pid = ");
+            expression(pid, indices, rust, line, mappings, representation);
+            rust.push_str("; let _name = ");
+            expression(name, indices, rust, line, mappings, representation);
+            rust.push_str("; match _actor.register(_pid, _name) { Ok(()) => \"true\", Err(actor_runtime::RegisterError::Reserved) => return Err(RuntimeError::FunctionClause(\"Process.register/2\")), Err(actor_runtime::RegisterError::Unavailable) => return Err(RuntimeError::ProcessRegistration(_pid.to_string(), _name)), } }");
+        }
+        ExprKind::ActorUnregister(name) => {
+            rust.push_str("if _actor.unregister(");
+            expression(name, indices, rust, line, mappings, representation);
+            rust.push_str(
+                ") { \"true\" } else { return Err(RuntimeError::ProcessArgument(\"not a pid\")); }",
+            );
+        }
+        ExprKind::ActorWhereis(name, pid) => {
+            rust.push_str("match _actor.whereis(");
+            expression(name, indices, rust, line, mappings, representation);
+            let found = coerce("_pid", *pid, expr.ty, representation.shapes);
+            let missing = coerce("\"nil\"", Type::Atom, expr.ty, representation.shapes);
+            write!(rust, ") {{ Some(_pid) => {found}, None => {missing} }}").unwrap();
+        }
         ExprKind::ActorMessage => rust.push_str("(*_actor_message).clone()"),
         ExprKind::ActorCallback => {
             rust.push_str("_actor_callback");
@@ -1497,9 +1518,10 @@ fn expression<'a>(
                     .expect("an emitted send contributes to the message layout"),
                 representation.shapes,
             );
+            let recipient = actor_recipient("_recipient", pid.ty, representation.shapes);
             write!(
                 rust,
-                "; _actor.post(_recipient, ActorMessage({message})); _message }}"
+                "; _actor.post({recipient}, ActorMessage({message})); _message }}"
             )
             .unwrap();
         }
@@ -3348,6 +3370,24 @@ fn actor_delay(value: &str, ty: Type, representation: Representation<'_>) -> Str
             }
         }
         _ => invalid.into(),
+    }
+}
+
+fn actor_recipient(value: &str, ty: Type, shapes: &Shapes) -> String {
+    if ty == Type::Atom {
+        format!(
+            "_actor.whereis({value}).ok_or(RuntimeError::ProcessArgument(\"invalid destination\"))?"
+        )
+    } else if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, shapes.get(ty)) {
+        let mut code = format!("match {value} {{ ");
+        for (index, member) in members.iter().enumerate() {
+            let recipient = actor_recipient("_member", *member, shapes);
+            write!(code, "Shape{id}::V{index}(_member) => {recipient}, ").unwrap();
+        }
+        code.push('}');
+        code
+    } else {
+        value.into()
     }
 }
 

@@ -42,3 +42,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [M8] Lower the actor entry and cooperative process primitives, then qualify selective receive, timeouts, and root shutdown. Verified through 397fc88.
 - [x] [BEAM interoperability] Qualify a BEAM-supervised ExNative worker using framed ETF requests and replies with typed payloads. Verified with the signed 64-bit worker and supervisor restart fixture.
 - [x] [BEAM interoperability] Round-trip BEAM PIDs and closures as opaque ETF values alongside transformed native data, including nested fields and verification on the originating BEAM.
+- [x] [M9] Implement local references, PID liveness, process registration, and registered sends with differential and concurrent-claim tests.

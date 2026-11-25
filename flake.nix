@@ -537,13 +537,17 @@
         cp ${actorTransferCheck false} "$out/debug"
         cp ${actorTransferCheck true} "$out/release"
       '';
-      actorReferences = applicationTargetWith "actor" ./tests/m9 "references" "NativeActorReferences.main/0" {
-        inherit actorVendor;
-      };
-      m9References = pkgs.runCommand "exnative-m9-references-check" {
+      m9Processes = pkgs.runCommand "exnative-m9-processes-check" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.python3 ];
       } ''
-        python3 -B ${./tests/m9/check.py} ${./tests/m9/references.ex} ${actorReferences} ${actorReferences.evidence}
+        python3 -B ${./tests/m9/check.py} ${./tests/m9} ${applicationPaths "m9-processes" {
+          references = applicationTargetWith "actor" ./tests/m9 "references" "NativeActorReferences.main/0" {
+            inherit actorVendor;
+          };
+          registry = applicationTargetWith "actor" ./tests/m9 "registry" "NativeActorRegistry.main/0" {
+            inherit actorVendor;
+          };
+        }}
         touch "$out"
       '';
       etfWorker = applicationFor ./examples "etf-worker" "ExNativeEtfWorker.main/0" bigintVendor;
@@ -623,6 +627,6 @@
         host-check = hostCheck;
         release-check = releaseCheck;
       };
-      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9References etf snippets; };
+      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes etf snippets; };
     };
 }

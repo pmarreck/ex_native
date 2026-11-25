@@ -380,8 +380,15 @@ impl Proof<'_> {
             | ExprKind::CollectorValue(_)
             | ExprKind::BitOffset(_)
             | ExprKind::Argv => Ok(None),
-            ExprKind::ActorAlive(pid) => {
+            ExprKind::ActorAlive(value)
+            | ExprKind::ActorUnregister(value)
+            | ExprKind::ActorWhereis(value, _) => {
+                self.expression(value, bindings)?;
+                Ok(None)
+            }
+            ExprKind::ActorRegister { pid, name } => {
                 self.expression(pid, bindings)?;
+                self.expression(name, bindings)?;
                 Ok(None)
             }
             ExprKind::ActorSelf

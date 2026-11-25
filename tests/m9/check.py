@@ -1,29 +1,66 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 
 
-def check(source, executable, evidence, work):
-    env = {
-        "PATH": os.environ["PATH"], "HOME": work, "LANG": "C.UTF-8",
-        "ERL_FLAGS": "+S 2:2", "TOKIO_WORKER_THREADS": "2",
-    }
-    oracle = subprocess.run(
-        ["elixir", "-r", source, "-e", "NativeActorReferences.main()"],
-        cwd=work, env=env, capture_output=True, timeout=20,
+def run(command, args, work, env):
+    return subprocess.run(
+        [*command, *args], cwd=work, env=env, capture_output=True, timeout=20,
     )
-    native = subprocess.run([executable], cwd=work, env=env, capture_output=True, timeout=20)
+
+
+def banner(message):
+    match = re.search(rb"(?m)^\*\* \(", message)
+    if match is None:
+        return b""
+    message = message[match.start():].split(b"\n    ", 1)[0].strip()
+    return re.sub(rb"#PID<[^>]+>", b"#PID", message)
+
+
+def check_references(source, application, work, env):
+    oracle = run(["elixir", "-r", source, "-e", "NativeActorReferences.main()"], (), work, env)
+    native = run([application["executable"]], (), work, env)
     assert oracle.returncode == 0 and oracle.stdout == b"true\ntrue\ntrue\ntrue\ntrue\nmatched reference\n", oracle
     assert native.returncode == 0 and native.stdout == oracle.stdout, native
-    graph = json.loads((evidence / "reachability.json").read_text())
+    graph = json.loads((Path(application["evidence"]) / "reachability.json").read_text())
     assert {"erlang.make_ref/0", "Process.alive?/1", "Kernel.is_reference/1"} <= graph["adapters"].keys(), graph
 
 
+def check_registry(source, application, work, env):
+    oracle = ["elixir", "-r", source, "-e", "NativeActorRegistry.main()", "--"]
+    native = [application["executable"]]
+    beam = run(oracle, (), work, env)
+    built = run(native, (), work, env)
+    assert beam.returncode == 0 and beam.stdout == b"true\ntrue\ntrue\nfound by name\ntrue\ntrue\n", beam
+    assert built.returncode == 0 and built.stdout == beam.stdout, built
+    expected = {
+        "missing": b"** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: invalid destination",
+        "unregister": b"** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a pid",
+        "reserved": b"** (FunctionClauseError) no function clause matching in Process.register/2",
+        "duplicate": b"** (ArgumentError) could not register #PID with name :second because it is not alive, "
+                     b"the name is already taken, or it has already been given another name",
+    }
+    for argument, message in expected.items():
+        beam = run(oracle, (argument,), work, env)
+        built = run(native, (argument,), work, env)
+        assert beam.returncode == built.returncode == 1 and beam.stdout == built.stdout == b"", (beam, built)
+        assert banner(beam.stderr) == banner(built.stderr) == message, (beam.stderr, built.stderr)
+    graph = json.loads((Path(application["evidence"]) / "reachability.json").read_text())
+    assert {"Process.register/2", "Process.whereis/1", "Process.unregister/1"} <= graph["adapters"].keys(), graph
+
+
 if __name__ == "__main__":
-    source, executable, evidence = (Path(value).resolve() for value in sys.argv[1:])
-    with tempfile.TemporaryDirectory(prefix="exnative-references-") as work:
-        check(source, executable, evidence, work)
-    print("Local actor reference identity, mailbox pins, and liveness passed")
+    source = Path(sys.argv[1]).resolve()
+    paths = json.loads(Path(sys.argv[2]).read_text())
+    with tempfile.TemporaryDirectory(prefix="exnative-local-processes-") as work:
+        env = {
+            "PATH": os.environ["PATH"], "HOME": work, "LANG": "C.UTF-8",
+            "ERL_FLAGS": "+S 2:2", "TOKIO_WORKER_THREADS": "2",
+        }
+        check_references(source / "references.ex", paths["references"], work, env)
+        check_registry(source / "registry.ex", paths["registry"], work, env)
+    print("Local actor references, liveness, registered sends, and registry errors passed")

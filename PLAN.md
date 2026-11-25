@@ -32,12 +32,9 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 - [ ] Extend fixed-point pruning qualification to additional dispatch and typed runtime layouts, and verify binary size and startup time on representative workloads.
 
-## M8
-
-
 ## M9
 
-- [ ] Implement local references, process registration, links, monitors, exit signals, and trapped exits.
+- [ ] Implement actor links, monitors, exit signals, and trapped exits.
 - [ ] Verify actor failure isolation and lifecycle races against Elixir under G09.
 
 ## M10

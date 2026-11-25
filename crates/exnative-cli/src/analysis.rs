@@ -84,6 +84,9 @@ pub enum Adapter {
     ActorSelf,
     ActorMakeRef,
     ActorAlive,
+    ActorRegister,
+    ActorUnregister,
+    ActorWhereis,
     ActorSpawn,
     ActorSpawnMfa,
     ActorSend,
@@ -225,6 +228,9 @@ impl Adapter {
             ("erlang" | "Kernel", "self", 0) => Some(Self::ActorSelf),
             ("erlang" | "Kernel", "make_ref", 0) => Some(Self::ActorMakeRef),
             ("erlang", "is_process_alive", 1) | ("Process", "alive?", 1) => Some(Self::ActorAlive),
+            ("Process", "register", 2) => Some(Self::ActorRegister),
+            ("Process" | "erlang", "unregister", 1) => Some(Self::ActorUnregister),
+            ("Process", "whereis", 1) => Some(Self::ActorWhereis),
             ("erlang" | "Kernel", "spawn", 1) => Some(Self::ActorSpawn),
             ("erlang" | "Kernel", "spawn", 3) => Some(Self::ActorSpawnMfa),
             ("erlang" | "Kernel", "send", 2) => Some(Self::ActorSend),
@@ -449,6 +455,9 @@ impl Adapter {
             Self::ActorSelf => "erlang.self/0",
             Self::ActorMakeRef => "erlang.make_ref/0",
             Self::ActorAlive => "Process.alive?/1",
+            Self::ActorRegister => "Process.register/2",
+            Self::ActorUnregister => "Process.unregister/1",
+            Self::ActorWhereis => "Process.whereis/1",
             Self::ActorSpawn => "erlang.spawn/1",
             Self::ActorSpawnMfa => "erlang.spawn/3",
             Self::ActorSend => "erlang.send/2",
@@ -552,7 +561,10 @@ impl Adapter {
             | Self::ActorSpawnMfa
             | Self::ActorSend
             | Self::ActorMakeRef
-            | Self::ActorAlive => "actor-context",
+            | Self::ActorAlive
+            | Self::ActorRegister
+            | Self::ActorUnregister
+            | Self::ActorWhereis => "actor-context",
             Self::Join { .. } => "binary-assembly",
             Self::RangeNew => "range-construction",
             Self::IntegerUnary(_) | Self::IntegerBinary(_) => "integer-arithmetic",
@@ -841,6 +853,8 @@ impl TypedExpr {
             ExprKind::List { items, tail } => (items, &[], tail.as_deref()),
             ExprKind::Puts(value)
             | ExprKind::ActorAlive(value)
+            | ExprKind::ActorUnregister(value)
+            | ExprKind::ActorWhereis(value, _)
             | ExprKind::InspectBinary(value)
             | ExprKind::IntegerUnary(_, value)
             | ExprKind::FloatUnary(_, value)
@@ -968,6 +982,10 @@ impl TypedExpr {
             | ExprKind::ActorSend {
                 pid: left,
                 value: right,
+            }
+            | ExprKind::ActorRegister {
+                pid: left,
+                name: right,
             }
             | ExprKind::ForFilter {
                 condition: left,
@@ -1229,6 +1247,12 @@ pub enum ExprKind {
     ActorSelf,
     ActorMakeRef,
     ActorAlive(Box<TypedExpr>),
+    ActorRegister {
+        pid: Box<TypedExpr>,
+        name: Box<TypedExpr>,
+    },
+    ActorUnregister(Box<TypedExpr>),
+    ActorWhereis(Box<TypedExpr>, Type),
     ActorCallback,
     ActorMessage,
     ActorReceive {
@@ -3781,6 +3805,36 @@ impl Analyzer<'_> {
                 }
                 (Type::Atom, ExprKind::ActorAlive(Box::new(pid)))
             }
+            Adapter::ActorRegister => {
+                let pid = args.next().expect("resolved process registration PID");
+                let name = args.next().expect("resolved process registration name");
+                if !matches!(self.shapes.get(pid.ty), Some(Shape::ActorPid)) {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "Process.register/2 requires a local PID",
+                        &pid.span,
+                    ));
+                }
+                self.require_process_name(&name)?;
+                (
+                    Type::Atom,
+                    ExprKind::ActorRegister {
+                        pid: Box::new(pid),
+                        name: Box::new(name),
+                    },
+                )
+            }
+            Adapter::ActorUnregister | Adapter::ActorWhereis => {
+                let name = args.next().expect("resolved process name arity");
+                self.require_process_name(&name)?;
+                if adapter == Adapter::ActorUnregister {
+                    (Type::Atom, ExprKind::ActorUnregister(Box::new(name)))
+                } else {
+                    let pid = self.shapes.actor_pid();
+                    let result = self.shapes.union([Type::Atom, pid]);
+                    (result, ExprKind::ActorWhereis(Box::new(name), pid))
+                }
+            }
             Adapter::ActorSpawn => {
                 let callback = args.next().expect("resolved spawn arity");
                 self.spawn_actor_callback(callback, span)?
@@ -3826,10 +3880,12 @@ impl Analyzer<'_> {
             Adapter::ActorSend => {
                 let pid = args.next().expect("resolved send destination");
                 let value = args.next().expect("resolved send message");
-                if !matches!(self.shapes.get(pid.ty), Some(Shape::ActorPid)) {
+                if !self.shapes.alternatives(&pid.ty).iter().all(|&ty| {
+                    ty == Type::Atom || matches!(self.shapes.get(ty), Some(Shape::ActorPid))
+                }) {
                     return Err(self.reject(
                         "EXN-TYPE",
-                        "send destination must be a local actor PID",
+                        "send destination must be a local actor PID or registered name",
                         &pid.span,
                     ));
                 }
@@ -4797,6 +4853,14 @@ impl Analyzer<'_> {
             ))
         }
     }
+
+    fn require_process_name(&self, value: &TypedExpr) -> Result<(), Diagnostic> {
+        if value.ty == Type::Atom {
+            Ok(())
+        } else {
+            Err(self.reject("EXN-TYPE", "process names must be atoms", &value.span))
+        }
+    }
     fn spawn_actor_callback(
         &mut self,
         callback: TypedExpr,
@@ -4859,6 +4923,7 @@ fn is_actor_operation(id: &FunctionId) -> bool {
                 | "self"
                 | "make_ref"
                 | "is_process_alive"
+                | "unregister"
         ),
         "Process" | "Supervisor" => true,
         _ => false,

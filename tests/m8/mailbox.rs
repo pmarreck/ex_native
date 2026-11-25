@@ -101,6 +101,53 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_name_claims_have_one_winner_and_exit_releases_the_name() {
+        run_actors(|root| async move {
+            let parent = root.pid();
+            let gate = Arc::new(tokio::sync::Barrier::new(3));
+            let children = std::array::from_fn::<_, 2, _>(|_| {
+                let gate = gate.clone();
+                root.spawn(move |child| async move {
+                    gate.wait().await;
+                    let registered = child.register(child.pid(), "contested").is_ok();
+                    child.post(parent, registered);
+                    child
+                        .receive(Deadline::Infinite, |message| Some(*message))
+                        .await;
+                })
+                .unwrap()
+            });
+            gate.wait().await;
+            let mut successful = 0;
+            for _ in children {
+                let accepted = root
+                    .receive(
+                        Deadline::At(Instant::now() + Duration::from_secs(3)),
+                        |message| Some(*message),
+                    )
+                    .await
+                    .unwrap();
+                successful += u8::from(accepted);
+            }
+            assert_eq!(successful, 1);
+            let winner = root.whereis("contested").unwrap();
+            let remaining = children.into_iter().find(|id| *id != winner).unwrap();
+            root.post(winner, true);
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while root.is_alive(winner) {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(root.whereis("contested"), None);
+            assert!(root.register(remaining, "contested").is_ok());
+            assert_eq!(root.whereis("contested"), Some(remaining));
+        })
+        .unwrap();
+    }
+
+    #[test]
     fn actor_wait_uses_monotonic_time_and_keeps_an_infinite_wait_pending() {
         run(async {
             let mut immediate = pin!(wait(Some(0)));

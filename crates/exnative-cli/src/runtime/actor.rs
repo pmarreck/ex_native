@@ -26,6 +26,7 @@ where
             closing: false,
             active: BTreeMap::new(),
             endpoints: BTreeMap::new(),
+            names: BTreeMap::new(),
         }),
         completed: Notify::new(),
     });
@@ -35,7 +36,7 @@ where
         .lock()
         .unwrap()
         .endpoints
-        .insert(root.pid().process, root.endpoint.clone());
+        .insert(root.pid().process, root.record());
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_time()
         .build()?;
@@ -71,7 +72,13 @@ struct ActorSystem<M> {
 struct ActorTasks<M> {
     closing: bool,
     active: BTreeMap<u64, AbortHandle>,
-    endpoints: BTreeMap<u64, Pid<M>>,
+    endpoints: BTreeMap<u64, ProcessRecord<M>>,
+    names: BTreeMap<&'static str, ActorId>,
+}
+
+struct ProcessRecord<M> {
+    endpoint: Pid<M>,
+    name: Option<&'static str>,
 }
 
 impl<M> ActorSystem<M> {
@@ -134,6 +141,13 @@ impl<M> Actor<M> {
         self.endpoint.id()
     }
 
+    fn record(&self) -> ProcessRecord<M> {
+        ProcessRecord {
+            endpoint: self.endpoint.clone(),
+            name: None,
+        }
+    }
+
     pub fn make_ref(&self) -> io::Result<ActorReference> {
         Ok(ActorReference {
             runtime: self.system.identity,
@@ -152,6 +166,46 @@ impl<M> Actor<M> {
                 .contains_key(&pid.process)
     }
 
+    pub fn register(&self, pid: ActorId, name: &'static str) -> Result<(), RegisterError> {
+        if matches!(name, "undefined" | "nil" | "true" | "false") {
+            return Err(RegisterError::Reserved);
+        }
+        if pid.runtime != self.system.identity {
+            return Err(RegisterError::Unavailable);
+        }
+        let mut tasks = self.system.tasks.lock().unwrap();
+        if tasks.names.contains_key(name) {
+            return Err(RegisterError::Unavailable);
+        }
+        let process = tasks
+            .endpoints
+            .get_mut(&pid.process)
+            .ok_or(RegisterError::Unavailable)?;
+        if process.name.is_some() {
+            return Err(RegisterError::Unavailable);
+        }
+        process.name = Some(name);
+        tasks.names.insert(name, pid);
+        Ok(())
+    }
+
+    pub fn whereis(&self, name: &str) -> Option<ActorId> {
+        self.system.tasks.lock().unwrap().names.get(name).copied()
+    }
+
+    pub fn unregister(&self, name: &str) -> bool {
+        let mut tasks = self.system.tasks.lock().unwrap();
+        let Some(pid) = tasks.names.remove(name) else {
+            return false;
+        };
+        tasks
+            .endpoints
+            .get_mut(&pid.process)
+            .expect("registered process record")
+            .name = None;
+        true
+    }
+
     pub fn post(&self, recipient: ActorId, value: M) {
         if recipient.runtime != self.system.identity {
             return;
@@ -163,7 +217,7 @@ impl<M> Actor<M> {
             .unwrap()
             .endpoints
             .get(&recipient.process)
-            .cloned();
+            .map(|record| record.endpoint.clone());
         if let Some(endpoint) = endpoint {
             endpoint.post(value);
         }
@@ -183,12 +237,12 @@ impl<M> Actor<M> {
 
 impl<M> Drop for Actor<M> {
     fn drop(&mut self) {
-        self.system
-            .tasks
-            .lock()
-            .unwrap()
-            .endpoints
-            .remove(&self.pid().process);
+        let mut tasks = self.system.tasks.lock().unwrap();
+        if let Some(process) = tasks.endpoints.remove(&self.pid().process)
+            && let Some(name) = process.name
+        {
+            tasks.names.remove(name);
+        }
     }
 }
 
@@ -211,7 +265,7 @@ impl<M: Send + 'static> Actor<M> {
             system: self.system.clone(),
             process: pid.process,
         };
-        tasks.endpoints.insert(pid.process, child.endpoint.clone());
+        tasks.endpoints.insert(pid.process, child.record());
         let task = tokio::spawn(async move {
             let _completion = completion;
             if ready.await.is_ok() {
@@ -237,6 +291,17 @@ pub async fn wait(milliseconds: Option<u64>) {
 pub struct ActorId {
     pub runtime: u64,
     pub process: u64,
+}
+
+impl std::fmt::Display for ActorId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "#PID<0.{}.0>", self.process)
+    }
+}
+
+pub enum RegisterError {
+    Reserved,
+    Unavailable,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

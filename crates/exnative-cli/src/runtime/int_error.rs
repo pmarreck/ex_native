@@ -36,6 +36,8 @@ enum RuntimeError {
     CondClause,
     InvalidBoolean,
     InvalidTimeout,
+    ProcessArgument(&'static str),
+    ProcessRegistration(String, &'static str),
     BadBoolean(&'static str, String),
     IntegerInvariant,
 }
@@ -70,6 +72,7 @@ impl RuntimeError {
             | Self::BitConstruction(..)
             | Self::ZeroWidthGenerator
             | Self::InvalidBoolean => "ArgumentError",
+            Self::ProcessArgument(_) | Self::ProcessRegistration(..) => "ArgumentError",
             Self::UnicodeConversion(_) => "UnicodeConversionError",
             Self::EmptyEnumeration => "Enum.EmptyError",
             Self::EnumerableAtom(_) => "Protocol.UndefinedError",
@@ -172,6 +175,12 @@ impl std::fmt::Display for RuntimeError {
             Self::CondClause => formatter.write_str("** (CondClauseError) no cond clause evaluated to a truthy value"),
             Self::InvalidBoolean => formatter.write_str("** (ArgumentError) argument error"),
             Self::InvalidTimeout => formatter.write_str("** (ErlangError) Erlang error: :timeout_value"),
+            Self::ProcessArgument(detail) => write!(formatter, "** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: {detail}\n"),
+            Self::ProcessRegistration(pid, name) => write!(
+                formatter,
+                "** (ArgumentError) could not register {pid} with name {} because it is not alive, the name is already taken, or it has already been given another name",
+                inspect_atom(name),
+            ),
             Self::BadBoolean(operation, value) => write!(formatter, "** (BadBooleanError) expected a boolean on left-side of {operation:?}, got:\n\n    {value}\n"),
             Self::IntegerInvariant => {
                 formatter.write_str("error[EXN-INTERNAL]: invalid integer constant or range proof")
