@@ -873,6 +873,13 @@
         keyword_lookup = applicationFor snippetFixtures "do-block" "NativeKeywordLookup.main/0" null;
         upto100 = applicationFor snippetFixtures "upto100" "Upto100.go/0" bigintVendor;
         streaming_fizzbuzz = applicationFor snippetFixtures "streaming-fizzbuzz" "OriginalStreamingFizzBuzz.main/0" bigintVendor;
+        xml_parser = applicationWith snippetFixtures "xml-parser" "NativeXmlInspect.main/0" {
+          pcre2 = regexPcre2.out;
+        };
+        xml_error = applicationWith snippetFixtures "xml-parser" "NativeXmlChecks.uncaught/0" {
+          pcre2 = regexPcre2.out;
+        };
+        iodata = applicationFor snippetFixtures "xml-parser" "NativeXmlChecks.raw_bytes/0" null;
         string_myers = applicationFor snippetFixtures "myers-diff-apply" "NativeStringMyers.main/0" graphemeVendor;
         tails = applicationFor snippetFixtures "more-samples" "NativeAdditionalSamples.tails/0" null;
         halton = applicationFor snippetFixtures "more-samples" "NativeAdditionalSamples.halton/0" bigintVendor;

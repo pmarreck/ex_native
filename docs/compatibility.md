@@ -131,7 +131,7 @@ List construction with `[head | tail]` shares a persistent tail when all new ele
 
 Native `hd/1` and `tl/1` read typed nonempty lists and argv. The tests select between list layouts and a nonlist value at runtime, compare the argument error for an empty list, and verify guard fallthrough. A bitstring construction also computes its segment width through `hd/1`.
 
-Recursive calls can infer a finite map result from a later base clause containing local tuple bindings, literal lists, and a literal map. A checked map return contract can also seed a recursive call when it specifies native key and value types. The differential fixture verifies both paths with runtime depth, typed lookups, and a tuple containing a returned map. Arbitrarily nested recursive map values still need a cyclic layout. [Recursive map fixture](../tests/m3/recursive-maps.ex)
+Recursive calls can infer a finite map result from a later base clause containing local tuple bindings, literal lists, and a literal map. A checked map return contract can also seed a recursive call when it specifies native key and value types. The differential fixture verifies both paths with runtime depth, typed lookups, and a tuple containing a returned map. A recursive map stored in one field of a result tuple can use a nominal layout when the other fields resolve independently. [Recursive map fixture](../tests/m3/recursive-maps.ex)
 
 ## Guard narrowing
 
@@ -362,11 +362,11 @@ Three more modules from sibling commit `5f9a5e3` run natively. The do-block demo
 
 The original deep-value search from sibling commit `5f9a5e3` runs natively with `Enum.flat_map/2` over typed maps. The differential fixture checks a nested match, a top-level match, and an absent value. The adapter traverses each mapper result before invoking the mapper again. The tests cover mapper effects, empty lists, one-level flattening that retains nested lists, and integer ranges. [Deep-value fixture](../tests/snippets/find-deep-values.ex)
 
-| Snippet | First observed blocker |
-| --- | --- |
-| XML | Recursive return layout inference in `Xml.element/2` after lowering prefix tests and replacement |
+The original XML parser from sibling commit `5f9a5e3` runs natively. Its result has a typed cyclic map layout, while each actual parsed tree is finite. The compiler uses the contents function's base clause to determine the remaining input field, then checks the map layout when the recursive element body finishes. The differential fixtures cover the seven original cases, Unicode attribute values, malformed input, 64 levels of nesting, and 32 siblings. They also compare an uncaught error that prints a recursively typed parsed value. The native recursion rule applies to a single-clause function returning a tuple with one recursively typed map field. Recursive ETF output currently receives a compiler diagnostic. [XML parser fixture](../tests/snippets/xml-parser.ex)
 
-The original numbers-to-words implementation, including its integer-power dependency, compiles with a recursive list layout for nested groups of binary words. The differential fixture compares negative and zero inputs, large groups up to decillions, and the source error beyond its range. It exercises exact and loose nested equality, list length, and flattening with a suffix that retains nested values. Recursive layouts currently cover direct self recursion that returns a proper list with scalar leaves. [Numbers-to-words fixture](../tests/snippets/numbers-to-words.ex)
+`IO.iodata_to_binary/1` compiles for a binary or a typed proper list containing only binaries. The native path joins raw bytes and preserves malformed UTF-8. The fixture verifies embedded NUL, malformed bytes, an empty list, and omission of regex or recursive-map support from the standalone byte program. Nested and integer iodata layouts remain open.
+
+The original numbers-to-words implementation, including its integer-power dependency, compiles with a recursive list layout for nested groups of binary words. The differential fixture compares negative and zero inputs, large groups up to decillions, and the source error beyond its range. It exercises exact and loose nested equality, list length, and flattening with a suffix that retains nested values. The nested-list layout covers direct self recursion that returns a proper list with scalar leaves. [Numbers-to-words fixture](../tests/snippets/numbers-to-words.ex)
 
 ## M7 reachability and pruning
 

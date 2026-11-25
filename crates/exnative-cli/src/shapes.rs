@@ -76,6 +76,7 @@ impl ListFacts {
 pub struct Shapes {
     shapes: Vec<ShapeLayout>,
     ids: BTreeMap<ShapeLayout, usize>,
+    recursive_maps: BTreeMap<Type, Type>,
     struct_inspections: BTreeMap<String, StructInspection>,
 }
 
@@ -85,14 +86,80 @@ struct ShapeLayout {
     // A union alternative may have a known set of first tuple elements.
     // These facts constrain the alternative without changing its storage.
     tuple_tags: BTreeMap<Type, BTreeSet<String>>,
+    recursive_map: Option<Box<RecursiveMapKey>>,
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct RecursiveMapKey {
+    source: FunctionId,
+    arguments: Vec<Type>,
+    field: usize,
 }
 
 impl Shapes {
     pub fn get(&self, ty: Type) -> Option<&Shape> {
         match ty {
-            Type::Shape(id) => Some(&self.shapes[id].shape),
+            Type::Shape(id) => {
+                let layout = &self.shapes[id];
+                if layout.recursive_map.is_some() {
+                    return self
+                        .recursive_maps
+                        .get(&ty)
+                        .and_then(|&body| self.get(body));
+                }
+                Some(&layout.shape)
+            }
             _ => None,
         }
+    }
+
+    pub fn reserve_recursive_map(
+        &mut self,
+        source: FunctionId,
+        arguments: Vec<Type>,
+        field: usize,
+    ) -> Type {
+        self.intern_layout(ShapeLayout {
+            shape: Shape::Map(None, None),
+            tuple_tags: BTreeMap::new(),
+            recursive_map: Some(Box::new(RecursiveMapKey {
+                source,
+                arguments,
+                field,
+            })),
+        })
+    }
+
+    pub fn bind_recursive_map(&mut self, variable: Type, body: Type) -> bool {
+        if variable == body
+            || self.recursive_maps.contains_key(&body)
+            || !matches!(self.get(body), Some(Shape::Map(..)))
+        {
+            return false;
+        }
+        self.recursive_maps.insert(variable, body);
+        true
+    }
+
+    pub fn clear_recursive_maps(&mut self) {
+        self.recursive_maps.clear();
+    }
+
+    pub fn recursive_map_body(&self, variable: Type) -> Option<Type> {
+        self.recursive_maps.get(&variable).copied()
+    }
+
+    pub fn has_recursive_map_slots(&self) -> bool {
+        self.shapes
+            .iter()
+            .any(|layout| layout.recursive_map.is_some())
+    }
+
+    pub fn reaches_unbound_recursive_map(&self, ty: Type) -> bool {
+        self.layout_reaches(ty, |ty| {
+            matches!(ty, Type::Shape(id) if self.shapes[id].recursive_map.is_some())
+                && !self.recursive_maps.contains_key(&ty)
+        })
     }
 
     pub fn foreign_handle(&mut self, tag: &str) -> Type {
@@ -100,51 +167,67 @@ impl Shapes {
     }
 
     pub fn contains_foreign_handle(&self, ty: Type) -> bool {
-        match self.get(ty) {
-            Some(Shape::ForeignHandle(_)) => true,
-            Some(
-                Shape::ImproperCons { head, tail }
-                | Shape::ImproperList {
-                    item: head,
-                    terminal: tail,
-                },
-            ) => self.contains_foreign_handle(*head) || self.contains_foreign_handle(*tail),
-            Some(
-                Shape::Union(fields)
-                | Shape::Tuple(fields)
-                | Shape::Closure {
-                    captures: fields, ..
-                },
-            ) => fields
-                .iter()
-                .any(|&field| self.contains_foreign_handle(field)),
-            Some(Shape::Struct { fields, .. }) => fields
-                .iter()
-                .any(|&(_, field)| self.contains_foreign_handle(field)),
-            Some(Shape::Map(Some((key, value)), _)) => {
-                self.contains_foreign_handle(*key) || self.contains_foreign_handle(*value)
+        self.layout_reaches(ty, |ty| {
+            matches!(self.get(ty), Some(Shape::ForeignHandle(_)))
+        })
+    }
+
+    fn layout_reaches(&self, root: Type, mut predicate: impl FnMut(Type) -> bool) -> bool {
+        let mut pending = vec![root];
+        let mut visited = BTreeSet::new();
+        while let Some(ty) = pending.pop() {
+            if !visited.insert(ty) {
+                continue;
             }
-            Some(
-                Shape::List(Some(value))
-                | Shape::ListPrefix { element: value, .. }
-                | Shape::RecursiveList(value),
-            ) => self.contains_foreign_handle(*value),
-            Some(
-                Shape::StreamIterate { initial, next } | Shape::StreamUnfold { initial, next },
-            ) => self.contains_foreign_handle(*initial) || self.contains_foreign_handle(*next),
-            Some(Shape::StreamResource { start, next, after }) => [*start, *next, *after]
-                .into_iter()
-                .any(|value| self.contains_foreign_handle(value)),
-            Some(
-                Shape::ActorPid
-                | Shape::ActorReference
-                | Shape::Function { .. }
-                | Shape::List(None)
-                | Shape::Map(None, _)
-                | Shape::RegexProgram,
-            )
-            | None => false,
+            if predicate(ty) {
+                return true;
+            }
+            match self.get(ty) {
+                Some(
+                    Shape::Union(fields)
+                    | Shape::Tuple(fields)
+                    | Shape::Closure {
+                        captures: fields, ..
+                    },
+                ) => pending.extend(fields),
+                Some(Shape::Struct { fields, .. }) => {
+                    pending.extend(fields.iter().map(|(_, ty)| ty))
+                }
+                Some(
+                    Shape::Map(Some((key, value)), _)
+                    | Shape::ImproperCons {
+                        head: key,
+                        tail: value,
+                    }
+                    | Shape::ImproperList {
+                        item: key,
+                        terminal: value,
+                    },
+                ) => pending.extend([*key, *value]),
+                Some(
+                    Shape::List(Some(element))
+                    | Shape::ListPrefix { element, .. }
+                    | Shape::RecursiveList(element),
+                ) => pending.push(*element),
+                Some(
+                    Shape::StreamIterate { initial, next } | Shape::StreamUnfold { initial, next },
+                ) => pending.extend([*initial, *next]),
+                Some(Shape::StreamResource { start, next, after }) => {
+                    pending.extend([*start, *next, *after])
+                }
+                Some(
+                    Shape::ActorPid
+                    | Shape::ActorReference
+                    | Shape::Function { .. }
+                    | Shape::List(None)
+                    | Shape::Map(None, _)
+                    | Shape::RegexProgram
+                    | Shape::ForeignHandle(_),
+                )
+                | None => {}
+            }
         }
+        false
     }
 
     pub fn alternatives<'a>(&'a self, ty: &'a Type) -> &'a [Type] {
@@ -421,6 +504,7 @@ impl Shapes {
                     .into_iter()
                     .filter_map(|(ty, tags)| tags.map(|tags| (ty, tags)))
                     .collect(),
+                recursive_map: None,
             }),
         }
     }
@@ -605,6 +689,7 @@ impl Shapes {
         self.intern_layout(ShapeLayout {
             shape,
             tuple_tags: BTreeMap::new(),
+            recursive_map: None,
         })
     }
 

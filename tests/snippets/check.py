@@ -772,7 +772,7 @@ def check_do_block(source, paths, root, env):
         ("empty", ":fallback", "nil"),
     ]:
         expected = lines(["list", "key", "default", matched, "true", name,
-                          '%{"' + option + '" => :single}', "entry", '"once"'])
+                          '%{"' + option + '" => :single}', "entry", '"once"', ":こんにちは世界"])
         compare(source, programs, root, env, "main", (option,), expected, module="NativeKeywordLookup")
 
 
@@ -799,6 +799,58 @@ def check_streaming_fizzbuzz(source, paths, root, env):
                 module="OriginalStreamingFizzBuzz")
 
 
+def check_xml(source, paths, root, env):
+    depth = 64
+    count = 32
+    children = "".join(f"<b>{index}</b>" for index in range(count))
+    reversed_children = ", ".join(f'%{{"b" => "{index}"}}' for index in reversed(range(count)))
+
+    cases = [
+        ("<root>value</root>", '%{"root" => "value"}'),
+        ("<a></a>", '%{"a" => ""}'),
+        ("<a><b>c</b></a>", '%{"a" => %{"b" => "c"}}'),
+        ("<a><b>foo</b><b>bar</b></a>", '%{"a" => [%{"b" => "bar"}, %{"b" => "foo"}]}'),
+        ('<a href="http">b</a>', '%{"a" => %{attribs: %{"href" => "http"}, vals: "b"}}'),
+        ('<a href="http"><b id="1">foo</b><b>bar</b>text</a>',
+         '%{"a" => %{attribs: %{"href" => "http"}, vals: [%{"b" => %{attribs: %{}, vals: ["bar"]}}, '
+         '%{"b" => %{attribs: %{"id" => "1"}, vals: ["foo"]}}]}}'),
+        ('<a title="é" b="🍊"><x>漢字</x></a>',
+         '%{"a" => %{attribs: %{"b" => "🍊", "title" => "é"}, '
+         'vals: [%{"x" => %{attribs: %{}, vals: ["漢字"]}}]}}'),
+        ("<root>value</rot>", "match error"),
+        ("<a><b>nested</b></a>trailing", "match error"),
+        ("", "clause error"),
+        ("<a>" * depth + "node" + "</a>" * depth, '%{"a" => ' * depth + '"node"' + "}" * depth),
+        ("<a>" + children + "</a>", '%{"a" => [' + reversed_children + "]}"),
+    ]
+    programs = {"main": paths["xml_parser"]} if paths else None
+    for xml, expected in cases:
+        compare(source, programs, root, env, "main", (xml,), lines([expected]), module="NativeXmlInspect")
+
+    programs = {"raw_bytes": paths["iodata"]} if paths else None
+    for text in ("", "café🍊"):
+        compare(source, programs, root, env, "raw_bytes", (text,), b"true\n" * 3, module="NativeXmlChecks")
+
+    input_xml = "<a><b>nested</b></a>trailing"
+    error = b'** (MatchError) no match of right hand side value:\n\n    {%{"a" => %{"b" => "nested"}}, "trailing"}\n\n'
+    oracle = subprocess.run(["elixir", "-r", source, "-e", "NativeXmlChecks.uncaught()", "--", input_xml],
+                            cwd=root, env=env, capture_output=True, timeout=30)
+    assert oracle.returncode == 1 and oracle.stdout == b"" and oracle.stderr.startswith(error), oracle
+    if paths:
+        native = subprocess.run([paths["xml_error"]["executable"], input_xml], cwd=root, env=env,
+                                capture_output=True, timeout=30)
+        assert native.returncode == 1 and native.stdout == b"" and native.stderr == error, native
+        report = json.loads((Path(paths["xml_parser"]["evidence"]) / "reachability.json").read_text())
+        assert "recursive-map-return" in report["capabilities"]
+        assert "IO.iodata_to_binary/1" in report["adapters"]
+        assert {"Xml.parse/1", "Xml.element/2", "Xml.contents/5"} <= report["functions"].keys()
+        raw = json.loads((Path(paths["iodata"]["evidence"]) / "reachability.json").read_text())
+        assert raw["dependencies"] == [] and "recursive-map-return" not in raw["capabilities"], raw
+        rejected = subprocess.run(["exn", "check", source, "--native", "--entry", "NativeXmlChecks.etf/0"],
+                                  cwd=root, env=env, capture_output=True, timeout=30)
+        assert rejected.returncode == 1 and b"ETF worker handler must return a typed ETF term" in rejected.stderr, rejected
+
+
 if __name__ == "__main__":
     source = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -815,6 +867,7 @@ if __name__ == "__main__":
         check_do_block(source.with_name("do-block.ex"), paths, root, env)
         check_upto100(source.with_name("upto100.ex"), paths, root, env)
         check_streaming_fizzbuzz(source.with_name("streaming-fizzbuzz.ex"), paths, root, env)
+        check_xml(source.with_name("xml-parser.ex"), paths, root, env)
         check_recursive_layouts(source.with_name("recursive_layouts.ex"), paths, root, env)
         check_numbers_to_words(source.with_name("numbers-to-words.ex"), paths, root, env)
         check_printable(source.with_name("printable.ex"), paths, root, env)

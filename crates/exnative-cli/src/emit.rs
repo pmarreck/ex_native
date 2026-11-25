@@ -978,6 +978,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         )
         .unwrap();
     }
+    if runtime_errors {
+        case::emit_recursive_map_text(&mut rust, representation);
+    }
     let declarations = reachable_declarations(&rust, representation);
     let added_lines = declarations.lines().count();
     rust.insert_str(declarations_at, &declarations);
@@ -1138,6 +1141,22 @@ fn reachable_declarations(source: &str, representation: Representation<'_>) -> S
 }
 
 fn emit_shape(rust: &mut String, id: usize, shape: &Shape, representation: Representation<'_>) {
+    if let Some(map) = representation.shapes.recursive_map_body(Type::Shape(id)) {
+        let map = type_name(map, representation);
+        writeln!(
+            rust,
+            r#"#[derive(Clone)]
+struct Shape{id}({map});
+
+impl std::ops::Deref for Shape{id} {{
+    type Target = {map};
+    fn deref(&self) -> &Self::Target {{ &self.0 }}
+}}
+"#
+        )
+        .unwrap();
+        return;
+    }
     match shape {
         Shape::Map(fields, _) => {
             let (key, value) = fields.map_or_else(
@@ -2795,6 +2814,23 @@ fn expression<'a>(
                 expression(value, indices, rust, line, mappings, representation);
                 rust.push(')');
             }
+        }
+        ExprKind::RecursiveMapReturn { value, field } => {
+            rust.push_str("{ let _recursive_result = ");
+            expression(value, indices, rust, line, mappings, representation);
+            rust.push_str("; crate::ExnShared::new((");
+            let Some(Shape::Tuple(fields)) = representation.shapes.get(expr.ty) else {
+                unreachable!("recursive map result retains its tuple layout");
+            };
+            for (index, &ty) in fields.iter().enumerate() {
+                if index == *field {
+                    let name = type_name(ty, representation);
+                    write!(rust, "{name}(_recursive_result.{index}.clone()), ").unwrap();
+                } else {
+                    write!(rust, "_recursive_result.{index}.clone(), ").unwrap();
+                }
+            }
+            rust.push_str(")) }");
         }
         ExprKind::StringMatch(operation, subject, patterns) => {
             rust.push_str("{ let _subject = ");

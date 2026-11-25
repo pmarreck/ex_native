@@ -95,6 +95,9 @@ impl Analyzer<'_> {
     }
 
     pub(super) fn etf_output_type(&self, ty: Type) -> bool {
+        if self.shapes.recursive_map_body(ty).is_some() {
+            return false;
+        }
         if let Some(element) = self.shapes.list_element(ty) {
             return element.is_none_or(|element| self.etf_output_type(element));
         }

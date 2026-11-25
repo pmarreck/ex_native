@@ -31,6 +31,7 @@ defmodule NativeKeywordLookup do
     IO.inspect(opts[:name])
     IO.inspect(%{input => :single})
     IO.inspect(Keyword.get([name: mark("once", "entry")], :name))
+    IO.inspect(:こんにちは世界)
   end
 
   defp mark(value, name) do

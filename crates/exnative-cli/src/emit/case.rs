@@ -685,6 +685,12 @@ fn guard_test(ty: Type, representation: Representation<'_>) -> String {
 }
 
 pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'_>) -> String {
+    if let Type::Shape(id) = ty
+        && representation.shapes.recursive_map_body(ty).is_some()
+    {
+        return format!("inspect_recursive_map_{id}({value})");
+    }
+
     match ty {
         Type::Atom => format!("inspect_atom(*({value}))"),
         Type::Integer => format!("({value}).to_string()"),
@@ -793,6 +799,37 @@ fn list_text(value: &str, element: Type, representation: Representation<'_>) -> 
         "u8::try_from(*_item).ok()"
     };
     format!("inspect_charlist(({value}).iter().map(|_item| {ascii})).unwrap_or_else(|| {list})")
+}
+
+pub(super) fn emit_recursive_map_text(rust: &mut String, representation: Representation<'_>) {
+    fn references(source: &str) -> impl Iterator<Item = usize> {
+        super::rust_identifiers(source)
+            .filter_map(|name| name.strip_prefix("inspect_recursive_map_")?.parse().ok())
+    }
+
+    let mut pending: Vec<_> = references(rust).collect();
+    let mut emitted = std::collections::BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        let Some(map) = representation.shapes.recursive_map_body(Type::Shape(id)) else {
+            continue;
+        };
+        if !emitted.insert(id) {
+            continue;
+        }
+        let Some(Shape::Map(fields, _)) = representation.shapes.get(map) else {
+            unreachable!("a resolved map variable references a map");
+        };
+        let document = fields.map_or_else(
+            || "\"%{}\".to_owned()".into(),
+            |(key, value)| map_text("map", key, value, representation),
+        );
+        pending.extend(references(&document));
+        writeln!(
+            rust,
+            "fn inspect_recursive_map_{id}(map: &Shape{id}) -> String {{ {document} }}"
+        )
+        .unwrap();
+    }
 }
 
 fn map_text(value: &str, key: Type, item: Type, representation: Representation<'_>) -> String {

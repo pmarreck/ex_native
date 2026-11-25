@@ -167,6 +167,7 @@ pub enum Adapter {
     ExceptionMessage,
     Argv,
     Join { separator: bool },
+    IodataToBinary,
     RangeNew { step: bool },
     SplitWords,
     StringMatch(StringMatch),
@@ -378,6 +379,9 @@ impl Adapter {
             ("erlang" | "Kernel", "send", 2) => Some(Self::ActorSend),
             ("Enum", "join", 1) => Some(Self::Join { separator: false }),
             ("Enum", "join", 2) => Some(Self::Join { separator: true }),
+            ("erlang", "iolist_to_binary", 1) | ("IO", "iodata_to_binary", 1) => {
+                Some(Self::IodataToBinary)
+            }
             ("Range", "new", 2) => Some(Self::RangeNew { step: false }),
             ("Range", "new", 3) => Some(Self::RangeNew { step: true }),
             ("String", "to_charlist", 1) => Some(Self::StringToCharlist),
@@ -703,6 +707,7 @@ impl Adapter {
             Self::SupervisorStart => "Supervisor.start_link/2",
             Self::Join { separator: false } => "Enum.join/1",
             Self::Join { separator: true } => "Enum.join/2",
+            Self::IodataToBinary => "IO.iodata_to_binary/1",
             Self::RangeNew { step: false } => "Range.new/2",
             Self::RangeNew { step: true } => "Range.new/3",
             Self::ParseInteger => "String.to_integer/1",
@@ -837,7 +842,7 @@ impl Adapter {
             | Self::ActorMonitor { .. }
             | Self::ActorDemonitor { .. }
             | Self::SupervisorStart => "actor-context",
-            Self::Join { .. } => "binary-assembly",
+            Self::Join { .. } | Self::IodataToBinary => "binary-assembly",
             Self::RangeNew { step: false } => "range-construction",
             Self::RangeNew { step: true } => "range-step",
             Self::IntegerUnary(_) | Self::IntegerBinary(_) => "integer-arithmetic",
@@ -1296,6 +1301,7 @@ impl TypedExpr {
             | ExprKind::InspectScalar(value)
             | ExprKind::InspectValue { value, .. }
             | ExprKind::RecursiveList(value)
+            | ExprKind::RecursiveMapReturn { value, .. }
             | ExprKind::MatchExceptionMessage(_, value)
             | ExprKind::IntegerUnary(_, value)
             | ExprKind::FloatUnary(_, value)
@@ -2152,6 +2158,10 @@ pub enum ExprKind {
         sorted_maps: bool,
     },
     RecursiveList(Box<TypedExpr>),
+    RecursiveMapReturn {
+        value: Box<TypedExpr>,
+        field: usize,
+    },
     MatchExceptionMessage(MatchException, Box<TypedExpr>),
     Argv,
     LegacyRandomSeed(Box<TypedExpr>, Type),
@@ -2261,6 +2271,7 @@ pub fn analyze(
             Diagnostic::error("EXN-ENTRY", format!("public entry {entry} is missing"))
         })?;
     let mut analyzer = lower_functions(&functions, &entry, &function.span, target)?;
+    analyzer.validate_recursive_maps()?;
     if analyzer.reachability.adapters.contains_key("rand.seed/2") {
         for function in analyzer.lowered.values() {
             let mut discarded = BTreeSet::new();
@@ -2327,8 +2338,8 @@ pub fn analyze(
     let mut atom_inspections = BTreeMap::new();
     if analyzer
         .reachability
-        .adapters
-        .contains_key("Kernel.inspect/1")
+        .capabilities
+        .contains_key("scalar-inspection")
     {
         for function in analyzer.lowered.values() {
             function.body.walk(&mut |expr| {
@@ -2527,6 +2538,7 @@ fn lower_functions<'a>(
     // Bound refinement before those layouts reach native code generation.
     let mut remaining = 16;
     loop {
+        shapes.clear_recursive_maps();
         let mut analyzer = Analyzer {
             target,
             definitions,
@@ -2534,6 +2546,7 @@ fn lower_functions<'a>(
             instances: BTreeMap::new(),
             next_instance: 0,
             active: BTreeMap::new(),
+            pending_recursive_maps: BTreeMap::new(),
             recursive: BTreeSet::new(),
             stack: Vec::new(),
             shapes,
@@ -2685,6 +2698,12 @@ fn lower_functions<'a>(
     }
 }
 
+struct RecursiveMapReturn {
+    layout: Type,
+    field: usize,
+    variable: Type,
+}
+
 struct CallFrame {
     source: FunctionId,
     instance: FunctionId,
@@ -2706,6 +2725,7 @@ struct Analyzer<'a> {
     instances: BTreeMap<FunctionId, BTreeMap<Vec<Type>, FunctionId>>,
     next_instance: usize,
     active: BTreeMap<FunctionId, Vec<Type>>,
+    pending_recursive_maps: BTreeMap<FunctionId, RecursiveMapReturn>,
     recursive: BTreeSet<FunctionId>,
     stack: Vec<CallFrame>,
     reachability: Reachability,
@@ -2864,6 +2884,33 @@ impl Analyzer<'_> {
         Some(FunctionId::new(module, name, arity))
     }
 
+    fn validate_recursive_maps(&self) -> Result<(), Diagnostic> {
+        if !self.shapes.has_recursive_map_slots() {
+            return Ok(());
+        }
+        let unresolved = |ty| self.shapes.reaches_unbound_recursive_map(ty);
+        for function in self.lowered.values() {
+            let mut span = function
+                .params
+                .iter()
+                .any(|(_, ty)| unresolved(*ty))
+                .then_some(&function.span);
+            function.body.walk(&mut |expression| {
+                if span.is_none() && unresolved(expression.ty) {
+                    span = Some(&expression.span);
+                }
+            });
+            if let Some(span) = span {
+                return Err(Diagnostic::error(
+                    "EXN-TYPE-UNRESOLVED",
+                    "unresolved recursive map layout",
+                )
+                .at(span));
+            }
+        }
+        Ok(())
+    }
+
     fn retain_reached_functions(&mut self, entry: &FunctionId) {
         let mut reached = BTreeSet::new();
         let mut pending = vec![entry.clone()];
@@ -3002,6 +3049,16 @@ impl Analyzer<'_> {
             }
             let result = declared
                 .or_else(|| (!inferred.is_empty()).then(|| self.shapes.union(inferred)))
+                .or_else(|| {
+                    if let Some(pending) = self.pending_recursive_maps.get(&instance) {
+                        return Some(pending.layout);
+                    }
+                    let pending = self.hint_recursive_map_return(id, &args)?;
+                    let result = pending.layout;
+                    self.pending_recursive_maps
+                        .insert(instance.clone(), pending);
+                    Some(result)
+                })
                 .ok_or_else(|| {
                     self.reject(
                         "EXN-TYPE-UNRESOLVED",
@@ -3130,6 +3187,9 @@ impl Analyzer<'_> {
                 kind: ExprKind::RecursiveList(Box::new(body)),
             };
         }
+        if let Some(recursive) = self.pending_recursive_maps.remove(&instance) {
+            body = self.bind_recursive_map_return(body, recursive)?;
+        }
         let ty = body.ty;
         let origin = self.source_origin();
         if let Some(contract) = &contract {
@@ -3210,16 +3270,9 @@ impl Analyzer<'_> {
             Node::Variable { version } => scope
                 .iter()
                 .find_map(|(binding, ty)| (*binding == *version).then_some(*ty)),
-            Node::Block { items } => {
-                let (result, bindings) = items.split_last()?;
+            Node::Block { .. } => {
                 let mut scope = scope.to_vec();
-                for item in bindings {
-                    if let Node::Assignment { pattern, value } = &item.node
-                        && let Some(ty) = self.return_hint(value, module, &scope)
-                    {
-                        self.return_hint_bindings(pattern, ty, &mut scope);
-                    }
-                }
+                let result = self.return_hint_site(expr, module, &mut scope)?;
                 self.return_hint(result, module, &scope)
             }
             Node::Assignment { value, .. } => self.return_hint(value, module, scope),
@@ -3267,6 +3320,128 @@ impl Analyzer<'_> {
             }
             _ => None,
         }
+    }
+
+    fn return_hint_site<'expr>(
+        &mut self,
+        expr: &'expr Expr,
+        module: &str,
+        scope: &mut Vec<(u32, Type)>,
+    ) -> Option<&'expr Expr> {
+        if let Node::Block { items } = &expr.node {
+            let (result, bindings) = items.split_last()?;
+            for item in bindings {
+                if let Node::Assignment { pattern, value } = &item.node
+                    && let Some(ty) = self.return_hint(value, module, scope)
+                {
+                    self.return_hint_bindings(pattern, ty, scope);
+                }
+            }
+            self.return_hint_site(result, module, scope)
+        } else {
+            Some(expr)
+        }
+    }
+
+    fn hint_recursive_map_return(
+        &mut self,
+        id: &FunctionId,
+        arguments: &[Type],
+    ) -> Option<RecursiveMapReturn> {
+        if self.target != Target::Native {
+            return None;
+        }
+        let definition = self.definitions[id];
+        let mut scope = Vec::new();
+        let body = match definition.implementation.as_ref()? {
+            Implementation::Direct { params, body } => {
+                scope.extend(params.iter().copied().zip(arguments.iter().copied()));
+                body
+            }
+            Implementation::Clauses { captures, clauses } if captures.is_empty() => {
+                let [clause] = clauses.as_slice() else {
+                    return None;
+                };
+                for (pattern, &ty) in clause.patterns.iter().zip(arguments) {
+                    self.return_hint_bindings(pattern, ty, &mut scope);
+                }
+                &clause.body
+            }
+            _ => return None,
+        };
+        let result = self.return_hint_site(body, &id.module, &mut scope)?;
+        let Node::Tuple { items } = &result.node else {
+            return None;
+        };
+        let mut layouts = Vec::with_capacity(items.len());
+        let mut map = None;
+        for (field, item) in items.iter().enumerate() {
+            if let Some(ty) = self.return_hint(item, &id.module, &scope) {
+                layouts.push(Some(ty));
+            } else if matches!(item.node, Node::Map { .. }) && map.is_none() {
+                map = Some(field);
+                layouts.push(None);
+            } else {
+                return None;
+            }
+        }
+        let field = map?;
+        let variable = self
+            .shapes
+            .reserve_recursive_map(id.clone(), arguments.to_vec(), field);
+        let layout = self.shapes.tuple(
+            layouts
+                .into_iter()
+                .map(|layout| layout.unwrap_or(variable))
+                .collect(),
+        );
+        Some(RecursiveMapReturn {
+            layout,
+            field,
+            variable,
+        })
+    }
+
+    fn bind_recursive_map_return(
+        &mut self,
+        value: TypedExpr,
+        recursive: RecursiveMapReturn,
+    ) -> Result<TypedExpr, Diagnostic> {
+        let compatible = match (self.shapes.get(value.ty), self.shapes.get(recursive.layout)) {
+            (Some(Shape::Tuple(actual)), Some(Shape::Tuple(expected)))
+                if actual.len() == expected.len() =>
+            {
+                actual
+                    .iter()
+                    .zip(expected)
+                    .enumerate()
+                    .all(|(index, (actual, expected))| {
+                        index == recursive.field || actual == expected
+                    })
+                    .then_some(actual[recursive.field])
+            }
+            _ => None,
+        };
+        if compatible.is_none_or(|map| {
+            self.shapes.contains_foreign_handle(map)
+                || !self.shapes.bind_recursive_map(recursive.variable, map)
+        }) {
+            return Err(self.reject(
+                "EXN-TYPE-UNRESOLVED",
+                "recursive map result did not match its inferred tuple layout",
+                &value.span,
+            ));
+        }
+        self.record_capability("recursive-map-return", "typed recursive map result");
+        Ok(TypedExpr {
+            id: format!("{}.recursive-map", value.id),
+            span: value.span.clone(),
+            ty: recursive.layout,
+            kind: ExprKind::RecursiveMapReturn {
+                value: Box::new(value),
+                field: recursive.field,
+            },
+        })
     }
 
     fn return_hint_bindings(&self, pattern: &Pattern, layout: Type, scope: &mut Vec<(u32, Type)>) {
@@ -5942,8 +6117,11 @@ impl Analyzer<'_> {
                     },
                 )
             }
-            Adapter::Join { .. } => {
-                let items = args.next().expect("resolved Enum.join arity");
+            Adapter::Join { .. } | Adapter::IodataToBinary => {
+                let items = args.next().expect("resolved binary assembly input");
+                if adapter == Adapter::IodataToBinary && items.ty == Type::Binary {
+                    return Ok((Type::Binary, items.kind));
+                }
                 let separator = args.next().unwrap_or_else(|| TypedExpr {
                     id: format!("{}.separator", items.id),
                     span: span.clone(),
@@ -5965,6 +6143,13 @@ impl Analyzer<'_> {
                     ));
                 }
                 let conversion = if let Some(element) = element.filter(|ty| *ty != Type::Binary) {
+                    if adapter == Adapter::IodataToBinary {
+                        return Err(self.reject(
+                            "EXN-TYPE",
+                            "IO.iodata_to_binary/1 currently requires a binary or a proper list of binaries",
+                            &items.span,
+                        ));
+                    }
                     let id = format!("{}.join-item", items.id);
                     let (ty, kind) = self.string_chars(TypedExpr {
                         id: id.clone(),
