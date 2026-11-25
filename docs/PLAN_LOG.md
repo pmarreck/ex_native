@@ -83,3 +83,5 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [M6] Stabilize recursive result layouts in `Xml.element/2` and qualify the original XML parser. (done 2026-11-25 06:48 EST, commit fca3117)
 - [x] [M6] Survey the remaining Elixir snippets and add differential coverage for compilable workloads. The 57-file survey and its last differential fixtures are recorded in the compatibility report at `8a87bf7`.
 - [x] [Test and build tooling] Replace all Python test runners and build helpers, use Bash for CLI checks, and verify the complete Nix suite with no direct Python dependency (done 2026-11-25 11:59 EST; commit b6d0d01).
+- [x] [Script entry points] Infer a unique public `main/0`, support a trailing static script entry call, and document the `.exs` and `.exn` source conventions (done 2026-11-25 12:15 EST; commit e8f68a4).
+- [x] [Benchmarking] Add `./bm` for median time to first output and warmed math, binary and string, and actor comparisons against pinned Elixir (done 2026-11-25 12:18 EST; commit e8f68a4).

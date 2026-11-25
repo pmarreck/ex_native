@@ -24,13 +24,8 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 - [ ] Make the shipped `exn` compiler, application build pipeline, and generated executables independent of Nix and its store.
 
-## Script entry points
-
-- [ ] Infer a unique public `main/0`, support a trailing static script entry call, and document the `.exs` and `.exn` source conventions.
-
 ## Benchmarking
 
-- [ ] Add `./bm` for median time to first output and warmed math, binary and string, and actor comparisons against pinned Elixir.
 - [ ] Qualify an ExNative HTTP workload and compare it with an equivalent Phoenix endpoint under the same client and server limits.
 
 ## Platform delivery

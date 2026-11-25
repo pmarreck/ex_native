@@ -39,3 +39,27 @@ process gives native code a memory isolation and restart boundary.
 
 The HTTP comparison with Phoenix is pending an ExNative HTTP endpoint.
 The current actor target rejects `:gen_tcp.listen/2`.
+
+## Reference run
+
+These are medians from five fresh launches per runtime on linux-amd64
+with an AMD Ryzen Threadripper 3990X. The run used ExNative
+`r256-e8f68a` with `--fast`, Elixir 1.20.5, and OTP 28.5.0.8.
+Each pair is ExNative / Elixir in milliseconds.
+
+| Workload | CPUs | First output | Warmed |
+| --- | ---: | ---: | ---: |
+| Prime counting | 1 | 5.198 / 407.151 | 47.287 / 25.451 |
+| Prime counting | 12 | 5.185 / 391.203 | 48.011 / 25.170 |
+| UTF-8 split and join | 1 | 6.397 / 407.466 | 48.338 / 66.310 |
+| UTF-8 split and join | 12 | 7.744 / 392.480 | 48.758 / 67.507 |
+| Binary record decoding | 1 | 6.876 / 405.562 | 5.201 / 0.320 |
+| Binary record decoding | 12 | 5.267 / 394.062 | 4.998 / 0.307 |
+| Mailbox round trips | 1 | 8.323 / 392.832 | 336.920 / 19.934 |
+| Mailbox round trips | 12 | 8.425 / 378.664 | 489.228 / 25.654 |
+| Actor Mandelbrot | 1 | 7.443 / 406.659 | 272.838 / 781.040 |
+| Actor Mandelbrot | 12 | 13.322 / 384.623 | 29.208 / 87.764 |
+
+A separate five-launch run at 128 logical CPUs measured the Mandelbrot
+workload at 15.440 / 519.802 ms to first output and 16.708 / 29.957 ms warmed.
+Its matching single-CPU warmed medians were 278.367 / 784.040 ms.
