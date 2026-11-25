@@ -262,7 +262,13 @@ impl RuntimeError {
         if let Self::Exited(reason) = self
             && let Some(status) = reason.exit_status()
         {
-            return std::process::ExitCode::from(status);
+            return match status {
+                Ok(status) => std::process::ExitCode::from(status),
+                Err(status) => {
+                    eprintln!("** (ArgumentError) shutdown exit status must be nonnegative, got {status}");
+                    std::process::ExitCode::FAILURE
+                }
+            };
         }
         eprintln!("{self}");
         if let Self::Source(failure) = self

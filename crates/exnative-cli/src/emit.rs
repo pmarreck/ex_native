@@ -662,7 +662,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         let type_text = type_name(ty, representation);
         let text = case::value_text("&self.0", ty, representation);
         let status = exit_status("&self.0", ty, representation);
-        writeln!(rust, "\nstruct TransferReason({type_text});\nimpl TransferReason {{\n    fn exit_status(&self) -> Option<u8> {{ {status} }}\n}}\nimpl std::fmt::Debug for TransferReason {{\n    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{\n        formatter.write_str(&({text}))\n    }}\n}}\n").unwrap();
+        writeln!(rust, "\nstruct TransferReason({type_text});\nimpl TransferReason {{\n    fn exit_status(&self) -> Option<Result<u8, String>> {{ {status} }}\n}}\nimpl std::fmt::Debug for TransferReason {{\n    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{\n        formatter.write_str(&({text}))\n    }}\n}}\n").unwrap();
     }
     if scalar_inspection {
         rust.push_str("\nfn inspect_atom_value(atom: &str) -> Binary {\n    match atom {\n");
@@ -6719,7 +6719,9 @@ fn string_chars(value: &str, ty: Type, representation: Representation<'_>) -> St
 
 fn exit_status(value: &str, ty: Type, representation: Representation<'_>) -> String {
     match (ty, representation.shapes.get(ty)) {
-        (Type::Atom, _) => format!("matches!(*({value}), \"normal\" | \"shutdown\").then_some(0)"),
+        (Type::Atom, _) => {
+            format!("matches!(*({value}), \"normal\" | \"shutdown\").then_some(Ok(0))")
+        }
         (Type::Shape(id), Some(Shape::Union(members))) => {
             let mut status = format!("match {value} {{ ");
             for (index, member) in members.iter().enumerate() {
@@ -6762,11 +6764,13 @@ fn tuple_exit_status(
         };
     }
     match (ty, representation.bigint) {
-        (Type::Integer, false) => format!("(*({value}) >= 0).then_some(*({value}) as u8)"),
-        (Type::Integer, true) => format!(
-            "match {value} {{ Integer::Small(number) => (*number >= 0).then_some(*number as u8), Integer::Big(number) => (number.as_ref() >= &IBig::from(0)).then(|| number.as_ref().unsigned_abs().to_le_bytes()[0]), }}"
+        (Type::Integer, false) => format!(
+            "Some(if *({value}) >= 0 {{ Ok(*({value}) as u8) }} else {{ Err(({value}).to_string()) }})"
         ),
-        _ => "Some(0)".into(),
+        (Type::Integer, true) => format!(
+            "Some(match {value} {{ Integer::Small(number) if *number >= 0 => Ok(*number as u8), Integer::Big(number) if number.as_ref() >= &IBig::from(0) => Ok(number.as_ref().unsigned_abs().to_le_bytes()[0]), number => Err(number.to_string()), }})"
+        ),
+        _ => "Some(Ok(0))".into(),
     }
 }
 

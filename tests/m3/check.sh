@@ -312,6 +312,17 @@ exit_case terminate-exit terminates 5 '' '' 4294967301
 exit_case terminate-exit terminates 251 '' '' 9999999999999999999999999995
 exit_case terminate-exit terminates 1 '' $'** (exit) time out\n' timeout
 exit_case terminate-exit terminates 1 '' $'** (exit) <<0, 255, 3::size(2)>>\n' unexpected
+test_env+=(ERL_CRASH_DUMP_SECONDS=0)
+terminate=$(artifact terminate-exit executable) || exit
+for status in -1 -1267650600228229401496703205376; do
+    run 1 elixir -r "$sources/cleanup.ex" -e 'NativeCleanup.terminates()' -- "$status"
+    grep -Fq -- "erlang,halt,[$status]" "$stdout" || die 'missing reference shutdown failure term'
+    grep -Fq -- "erlang,halt,[$status]" "$stderr" || die 'missing reference invalid shutdown status'
+    [[ ! -e erl_crash.dump ]] || die 'unexpected Erlang crash dump'
+    run 1 "$terminate" "$status"
+    expect_bytes "$stdout" ''
+    expect_bytes "$stderr" "** (ArgumentError) shutdown exit status must be nonnegative, got $status"$'\n'
+done
 
 check_clean argument-error cleanup NativeCleanup.argument_error \
     $'keyword message\nkeyword message\nargument error\nbinary message\ncaught error\n'
