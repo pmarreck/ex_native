@@ -32,6 +32,13 @@ PCRE2, OTP float formatting, and a C archive against the native C oracle.
 The fixture links to pinned Nix development inputs for its tools and libraries.
 The distributable SDK and the portable dynamic target still need qualification.
 
+The development check selects `wasm32-wasip1` and `aarch64-unknown-linux-musl`
+in the fixture manifest. Wasmtime and QEMU run the generated applications.
+Both match pinned Elixir's output for CLI argument forwarding, byte order,
+binary slicing, and UTF-8. Nix verifies that the artifacts have no store
+references. Broader WASI features, an arm64 host run, and compiler builds for
+these targets remain open. [Rust WASI target](https://doc.rust-lang.org/rustc/platform-support/wasm32-wasip1.html)
+
 Delivery qualification requires building and running applications with the
 compiler and SDK in an environment without Nix or its store. Each application
 target needs a run with its normal loader and evidence for its dependencies

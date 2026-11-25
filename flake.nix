@@ -210,6 +210,48 @@
           ${./tests/m1/fixtures/hello.ex} ${./examples/actor-lifecycle.ex} ${./tests/ffi/scalars.ex} ${cFixtures}
         touch "$out"
       '';
+      crossRust = pkgs.rust-bin.fromRustupToolchain (rustSpec // {
+        targets = rustSpec.targets ++ [ "wasm32-wasip1" "aarch64-unknown-linux-musl" ];
+      });
+      crossApplications = pkgs.runCommand "exnative-cross-application-check" {
+        nativeBuildInputs = [ beam.erlang pkgs.binutils pkgs.jq pkgs.qemu-user pkgs.wasmtime ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+        allowedReferences = [ ];
+      } ''
+        test -z "$(command -v nix || true)"
+        export HOME="$TMPDIR/home" XDG_CACHE_HOME="$TMPDIR/cache"
+        mkdir -p "$HOME" "$XDG_CACHE_HOME"
+        mkdir -p sdk/bin sdk/lib/exnative
+        install -m755 ${sdkFixture}/bin/exn sdk/bin/exn
+        for input in frontend elixir erlang vendor; do
+          cp -P -- "${sdkFixture}/lib/exnative/$input" "sdk/lib/exnative/$input"
+        done
+        ln -s ${crossRust} sdk/lib/exnative/rust
+        build_target() {
+          jq --arg triple "$1" --argjson flags "$2" '.native = {triple: $triple, rustflags: $flags}' \
+            ${sdkFixture}/lib/exnative/toolchain.json > sdk/lib/exnative/toolchain.json
+          sdk/bin/exn build ${./tests/m1/cross-target.ex} --native --release --out "$3"
+        }
+        build_target wasm32-wasip1 '[]' application.wasm
+        build_target aarch64-unknown-linux-musl '["-Clinker=rust-lld","-Clinker-flavor=ld.lld","-Clink-self-contained=yes"]' application-linux-arm64
+        test "$(od -An -tx1 -N8 application.wasm)" = ' 00 61 73 6d 01 00 00 00'
+        readelf -h application-linux-arm64 | grep -Eq 'Machine:[[:space:]]+AArch64'
+        if readelf -l application-linux-arm64 | grep -q INTERP; then
+          printf 'Unexpected dynamic interpreter in Linux arm64 fixture\n' >&2
+          exit 1
+        fi
+        ${elixir}/bin/elixir -r ${./tests/m1/cross-target.ex} -e 'NativeCrossTarget.main()' -- --probe > beam.out
+        printf '%s\n' '--probe says café' '239' 'abc' > expected.out
+        diff -u expected.out beam.out
+        wasmtime run application.wasm --probe > wasm.out
+        diff -u expected.out wasm.out
+        qemu-aarch64 application-linux-arm64 --probe > arm64.out
+        diff -u expected.out arm64.out
+        printf 'WASI and Linux arm64 applications matched pinned Elixir stdout and CLI arguments\n'
+        mkdir -p "$out"
+        cp -- application.wasm application-linux-arm64 "$out/"
+      '';
       fixtures = ./tests/m1/fixtures;
       # Build compiler-produced application sources via the same function that
       # the public build command invokes. Nix builds this graph without nesting.
@@ -1282,8 +1324,9 @@
         host-check = hostCheck;
         bench = benchmark;
         release-check = releaseCheck;
+        cross-application-probes = crossApplications;
         application-notices = applicationNotices;
       };
-      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds; };
+      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications; };
     };
 }

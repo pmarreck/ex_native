@@ -63,6 +63,10 @@ Unicode 17.0 release source and its database readme.
 - The upstream differential extractor retains the SPDX headers from the
   Apache-2.0 Elixir test sources. The separately retained snippets use their
   [BSD 3-Clause license](../tests/snippets/LICENSE).
+- Wasmtime 50.0.1 runs the WASI application fixture during qualification. It
+  uses Apache-2.0 with the LLVM exception and is a development test input.
+- QEMU 11.1.2 runs the Linux arm64 application fixture during qualification.
+  The pinned user-mode package is a development test input under GPL-2.0-or-later.
 - The [Nix pins](../flake.lock), [Rust toolchain](../rust-toolchain.toml),
   [C runtime builder](../nix/c-runtime.nix), and
   [application builder](../nix/application.nix) identify the canonical sources.
