@@ -409,6 +409,7 @@
         into = applicationFor comprehensionFixtures "options" "NativeCollectionOptions.into/0" null;
         custom-collectable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.main/0" null;
         custom-empty = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.empty/0" null;
+        mixed-enumerable = applicationFor comprehensionFixtures "mixed-enumerable" "NativeMixedEnumerable.main/0" bigintVendor;
         custom-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.enumerable/0" null;
         delegated-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.delegated_enum/0" null;
         guarded-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.guarded_enum/0" null;
@@ -578,6 +579,9 @@
             inherit actorVendor;
           };
           same-line-frames = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.same_line_frames/0" {
+            inherit actorVendor;
+          };
+          captured-same-line-frames = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.captured_same_line_frames/0" {
             inherit actorVendor;
           };
           match-failures = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.matched/0" {
@@ -880,6 +884,11 @@
           pcre2 = regexPcre2.out;
         };
         iodata = applicationFor snippetFixtures "xml-parser" "NativeXmlChecks.raw_bytes/0" null;
+        mandelbrot = applicationFor snippetFixtures "mandelbrot" "Mandelbrot.set/0" bigintVendor;
+        parallel = applicationTargetWith "actor" snippetFixtures "parallel" "NativeParallelMap.main/0" {
+          inherit actorVendor;
+          cargoVendor = bigintVendor;
+        };
         string_myers = applicationFor snippetFixtures "myers-diff-apply" "NativeStringMyers.main/0" graphemeVendor;
         tails = applicationFor snippetFixtures "more-samples" "NativeAdditionalSamples.tails/0" null;
         halton = applicationFor snippetFixtures "more-samples" "NativeAdditionalSamples.halton/0" bigintVendor;

@@ -11,11 +11,12 @@ mod tail;
 
 use crate::analysis::atom_words::{self, Domains, WordError};
 use crate::analysis::{
-    ActorFailures, Adapter, BitPosition, BooleanOp, CollectorValue, EtfPayload, ExprKind,
-    ForDomain, FunctionId, FunctionTail, GraphemeOp, GraphemeRange, ListAccess, ListDomain,
-    ListEnd, ListFallback, ListOperation, ListPredicate, MatchStep, Program, Projection, RadixOp,
-    RaiseKind, RandomAlgorithm, RegexCapture, RegexRun, RescueMessage, SpawnSignal, StringMatch,
-    Target, TransferKind, TrimOp, Type, TypedExpr, actor_division_name, puts_types,
+    ActorFailures, Adapter, BitPosition, BooleanOp, CollectionArm, CollectorValue, EtfPayload,
+    ExprKind, ForDomain, FunctionId, FunctionTail, GraphemeOp, GraphemeRange, ListAccess,
+    ListDomain, ListEnd, ListFallback, ListOperation, ListPredicate, MatchStep, Program,
+    Projection, RadixOp, RaiseKind, RandomAlgorithm, RegexCapture, RegexRun, RescueMessage,
+    SpawnSignal, StringMatch, Target, TransferKind, TrimOp, Type, TypedExpr, actor_division_name,
+    puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -1376,6 +1377,50 @@ fn list_iteration(rust: &mut String, source: Type, domain: &ListDomain, shapes: 
             rust.push_str(" }");
         }
     }
+}
+
+fn range_iteration(source: &str, [first, last, step]: [usize; 3], bigint: bool) -> String {
+    if bigint {
+        format!("integer_range(&{source}.{first}, &{source}.{last}, &{source}.{step})")
+    } else {
+        format!(
+            "for_range({source}.{first}, {source}.{last}, {source}.{step}, 0i64, |current, step| current.checked_add(*step))"
+        )
+    }
+}
+
+fn mixed_iteration(
+    rust: &mut String,
+    source: Type,
+    members: &[(usize, CollectionArm)],
+    element: Type,
+    representation: Representation<'_>,
+) {
+    let Type::Shape(id) = source else {
+        unreachable!("mixed generator uses a union");
+    };
+    rust.push_str("{ ");
+    let mut chains = Vec::with_capacity(members.len());
+    for (index, arm) in members {
+        let (iterator, item) = match arm {
+            CollectionArm::List(item) => ("value.iter().cloned()".into(), *item),
+            CollectionArm::Range(fields) => (
+                range_iteration("value", *fields, representation.bigint),
+                Type::Integer,
+            ),
+        };
+        let value = coerce("item", item, element, representation.shapes);
+        write!(rust, "let _items_{index} = if let Shape{id}::V{index}(value) = &_source {{ Some({iterator}.map(|item| {value})) }} else {{ None }}; ").unwrap();
+        chains.push(format!("_items_{index}.into_iter().flatten()"));
+    }
+    let (first, rest) = chains
+        .split_first()
+        .expect("a mixed generator has an iterable branch");
+    rust.push_str(first);
+    for chain in rest {
+        write!(rust, ".chain({chain})").unwrap();
+    }
+    rust.push_str(" }");
 }
 
 fn collect_list_items(
@@ -3422,12 +3467,10 @@ fn expression<'a>(
             }
             match domain {
                 ForDomain::List(list) => list_iteration(rust, source.ty, list, representation.shapes),
+                ForDomain::ListOrRange { members, element } => mixed_iteration(rust, source.ty, members, *element, representation),
                 ForDomain::Map => rust.push_str("_source.iter().map(|(key, value)| crate::ExnShared::new((key.clone(), value.clone())))"),
-                ForDomain::Range { first, last, step } if representation.bigint => {
-                    write!(rust, "integer_range(&_source.{first}, &_source.{last}, &_source.{step})").unwrap();
-                }
                 ForDomain::Range { first, last, step } => {
-                    write!(rust, "for_range(_source.{first}, _source.{last}, _source.{step}, 0i64, |current, step| current.checked_add(*step))").unwrap();
+                    rust.push_str(&range_iteration("_source", [*first, *last, *step], representation.bigint));
                 }
                 ForDomain::Bits { width } => {
                     write!(rust, "{{ let _view = _source.bit_view(); (0..(_view.bits / {width})).map(move |index| _view.frame(index * {width}, {width})) }}").unwrap();

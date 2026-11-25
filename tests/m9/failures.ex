@@ -135,6 +135,15 @@ defmodule NativeActorFailures do
 
   defp launch_same_line, do: {spawn_monitor(fn -> raise("same-line first") end), spawn_monitor(fn -> raise("same-line second") end)}
 
+  def captured_same_line_frames do
+    [first, second] = System.argv()
+    {left, right} = launch_captured_same_line(first, second)
+    observe_failure(left)
+    observe_failure(right)
+  end
+
+  defp launch_captured_same_line(first, second), do: {spawn_monitor(fn -> raise(first) end), spawn_monitor(fn -> raise(second) end)}
+
   defp observe_failure({pid, reference}) do
     receive do
       {:DOWN, ^reference, :process, ^pid, {%RuntimeError{message: message}, [frame]}} ->

@@ -2,8 +2,8 @@ use super::{
     Analyzer, CaseClause, ExprKind, FunctionId, MatchFailure, PatternPlan, Subject, Type, TypedExpr,
 };
 use crate::analysis::{
-    Adapter, CollectorValue, CustomCollector, ForCollection, ForDomain, Iteration, ListDomain,
-    ListPredicate, ResourceMode, StreamOperation,
+    Adapter, CollectionArm, CollectorValue, CustomCollector, ForCollection, ForDomain, Iteration,
+    ListDomain, ListPredicate, ResourceMode, StreamOperation,
 };
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
@@ -1344,12 +1344,7 @@ impl Analyzer<'_> {
                 completion: Some((prepared, TypedExpr { id, span, ty, kind }, mode)),
             };
         }
-        let correct_domain = match domain {
-            EnumerableSource::List => self.shapes.is_list_domain(iteration.source.ty),
-            EnumerableSource::Range => matches!(self.shapes.get(iteration.source.ty),
-                Some(Shape::Struct { module, .. }) if module == "Elixir.Range"),
-        };
-        if !correct_domain {
+        if !self.supports_enumerable_domain(iteration.source.ty, domain) {
             return Err(self.reject(
                 "EXN-PROTOCOL",
                 format!("{original} delegates with an incompatible source type"),
@@ -1400,22 +1395,72 @@ impl Analyzer<'_> {
             let item = entries.map(|(key, value)| self.shapes.tuple(vec![key, value]));
             return Ok((ForDomain::Map, item));
         }
-        if let Some(Shape::Struct { module, fields, .. }) = self.shapes.get(source.ty)
-            && module == "Elixir.Range"
-            && let [Some(first), Some(last), Some(step)] = ["first", "last", "step"].map(|field| {
-                fields
-                    .iter()
-                    .position(|(name, ty)| name == field && *ty == Type::Integer)
-            })
-        {
+        if let Some([first, last, step]) = self.enumerable_range(source.ty) {
             self.record_capability("for-range", "range generator");
             return Ok((ForDomain::Range { first, last, step }, Some(Type::Integer)));
+        }
+        if let Some((members, element)) = self.mixed_collection(source.ty) {
+            self.record_capability("for-range", "range generator");
+            self.record_capability("list-or-range-enumerable", "list or range generator");
+            return Ok((ForDomain::ListOrRange { members, element }, Some(element)));
         }
         Err(self.reject(
             "EXN-TYPE",
             "comprehension requires a proper list, typed map, or integer range",
             &source.span,
         ))
+    }
+
+    pub(in crate::analysis) fn supports_enumerable_domain(
+        &self,
+        ty: Type,
+        domain: EnumerableSource,
+    ) -> bool {
+        match domain {
+            EnumerableSource::List => self.shapes.is_list_domain(ty),
+            EnumerableSource::Range => self.enumerable_range(ty).is_some(),
+            EnumerableSource::ListOrRange => self.shapes.alternatives(&ty).iter().all(|&member| {
+                self.shapes.list_element(member).is_some()
+                    || self.enumerable_range(member).is_some()
+            }),
+        }
+    }
+
+    fn enumerable_range(&self, ty: Type) -> Option<[usize; 3]> {
+        let Some(Shape::Struct { module, fields, .. }) = self.shapes.get(ty) else {
+            return None;
+        };
+        if module != "Elixir.Range" {
+            return None;
+        }
+        let [first, last, step] = ["first", "last", "step"].map(|field| {
+            fields
+                .iter()
+                .position(|(name, ty)| name == field && *ty == Type::Integer)
+        });
+        Some([first?, last?, step?])
+    }
+
+    fn mixed_collection(&mut self, ty: Type) -> Option<(Vec<(usize, CollectionArm)>, Type)> {
+        let Some(Shape::Union(members)) = self.shapes.get(ty) else {
+            return None;
+        };
+        let mut arms = Vec::new();
+        let mut elements = Vec::new();
+        for (index, &member) in members.iter().enumerate() {
+            match self.shapes.list_element(member) {
+                Some(Some(element)) => {
+                    arms.push((index, CollectionArm::List(element)));
+                    elements.push(element);
+                }
+                Some(None) => {}
+                None => {
+                    arms.push((index, CollectionArm::Range(self.enumerable_range(member)?)));
+                    elements.push(Type::Integer);
+                }
+            }
+        }
+        Some((arms, self.shapes.union(elements)))
     }
 
     fn source_is_plain_map(&self, source: &TypedExpr) -> bool {

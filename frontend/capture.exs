@@ -85,7 +85,7 @@ defmodule ExNative.Frontend.Capture do
     if Enum.any?(origins, fn {_parent, frames} ->
          length(frames) > length(Enum.uniq_by(frames, & &1.arity))
        end) do
-      facts = function_facts(bytecode)
+      facts = function_facts(bytecode, origins |> Map.keys() |> MapSet.new())
 
       Map.new(origins, fn {parent, frames} ->
         {parent, Enum.map(frames, fn frame ->
@@ -97,17 +97,99 @@ defmodule ExNative.Frontend.Capture do
     end
   end
 
-  defp function_facts(bytecode) do
+  defp function_facts(bytecode, parents) do
     with {:ok, _module, code, lines} <- beam_locations(bytecode) do
+      captures =
+        for {:function, name, arity, _, instructions} <- code,
+            MapSet.member?(parents, {name, arity}),
+            entry <- parameter_captures(instructions, arity),
+            reduce: %{} do
+          facts ->
+            {target, signature} = entry
+            Map.update(facts, target, [signature], &[signature | &1])
+        end
+
       for {:function, name, arity, _, [{:line, index} | _] = instructions} <- code,
           {:ok, location} <- [Map.fetch(lines, index)],
           into: %{},
           do: {{Atom.to_string(name), arity},
-            %{location: location, literal_raise: literal_raise(instructions)}}
+            %{location: location, literal_raise: literal_raise(instructions),
+              captured_parameters: unique_capture(captures[{name, arity}])}}
     else
       _ -> %{}
     end
   end
+
+  # Follow parameters through the pinned BEAM's straight-line closure creation.
+  # Reject the whole proof on unknown instructions or control-flow edges.
+  defp parameter_captures([{:line, _}, {:label, _}, {:func_info, _, _, arity}, {:label, _} | instructions], arity) do
+    arguments = Map.new(0..(arity - 1)//1, &{{:x, &1}, &1})
+
+    case Enum.reduce_while(instructions, {arguments, []}, fn instruction, state ->
+           case capture_step(instruction, state) do
+             :unknown -> {:halt, :unknown}
+             proven -> {:cont, proven}
+           end
+         end) do
+      :unknown -> []
+      {_registers, captures} -> captures
+    end
+  end
+
+  defp parameter_captures(_instructions, _arity), do: []
+
+  defp unique_capture(captures) do
+    case Enum.uniq(captures || []) do
+      [signature] -> signature
+      _ -> nil
+    end
+  end
+
+  defp capture_step({:make_fun3, {_, name, arity}, _, _, destination, {:list, inputs}}, {registers, captures}) do
+    signature = Enum.map(inputs, &Map.get(registers, &1))
+    captures =
+      if signature != [] and Enum.all?(signature, &is_integer/1),
+        do: [{{name, arity}, Enum.sort(signature)} | captures],
+        else: [{{name, arity}, nil} | captures]
+    {Map.delete(registers, destination), captures}
+  end
+
+  defp capture_step({:move, source, destination}, {registers, captures}) do
+    registers =
+      case Map.fetch(registers, source) do
+        {:ok, parameter} -> Map.put(registers, destination, parameter)
+        :error -> Map.delete(registers, destination)
+      end
+    {registers, captures}
+  end
+
+  defp capture_step({:put_tuple2, destination, {:list, _}}, {registers, captures}),
+    do: {Map.delete(registers, destination), captures}
+
+  defp capture_step({:init_yregs, {:list, initialized}}, {registers, captures}),
+    do: {Map.drop(registers, initialized), captures}
+
+  defp capture_step({operation, _, _}, {registers, captures}) when operation in [:call_ext, :call],
+    do: {Map.reject(registers, fn {{bank, _}, _} -> bank == :x end), captures}
+
+  defp capture_step({:test_heap, _, live}, {registers, captures}),
+    do: {Map.reject(registers, fn {{bank, index}, _} -> bank == :x and index >= live end), captures}
+
+  defp capture_step({operation, _, live}, {registers, captures}) when operation == :allocate,
+    do: reset_frame(registers, captures, live)
+
+  defp capture_step({:allocate_heap, _, _, live}, {registers, captures}),
+    do: reset_frame(registers, captures, live)
+
+  defp capture_step({:deallocate, _}, {registers, captures}),
+    do: {Map.reject(registers, fn {{bank, _}, _} -> bank == :y end), captures}
+
+  defp capture_step({:line, _}, state), do: state
+  defp capture_step(:return, state), do: state
+  defp capture_step(_instruction, _state), do: :unknown
+
+  defp reset_frame(registers, captures, live),
+    do: {Map.reject(registers, fn {{bank, index}, _} -> bank != :x or index >= live end), captures}
 
   # Match the full terminal instruction sequence of a literal RuntimeError in
   # the pinned compiler. A string appearing elsewhere is insufficient.

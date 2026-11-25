@@ -851,6 +851,31 @@ def check_xml(source, paths, root, env):
         assert rejected.returncode == 1 and b"ETF worker handler must return a typed ETF term" in rejected.stderr, rejected
 
 
+def check_mandelbrot(source, paths, root, env):
+    def pixel(re, im):
+        zr, zi, squared = re, im, re * re + im * im
+        count = 0
+        while count < 30 and squared <= 4.0:
+            a, b = zr * zr, zi * zi
+            zr, zi, squared = a - b + re, 2 * zr * zi + im, a + b
+            count += 1
+        return chr(62 - (count if count == 30 else count - 1))
+
+    rows = [
+        "".join(pixel(-2.0 + (3.0 / 59) * x, -1.0 + (2.0 / 21) * y) for x in range(60))
+        for y in range(22)
+    ]
+    programs = {"set": paths["mandelbrot"]} if paths else None
+    compare(source, programs, root, env, "set", (), lines(rows), module="Mandelbrot")
+
+
+def check_parallel_map(source, paths, root, env):
+    programs = {"main": paths["parallel"]} if paths else None
+    for count in (1, 50, 256):
+        compare(source, programs, root, {**env, "TOKIO_WORKER_THREADS": "2"}, "main", (str(count),),
+                lines(item * item for item in range(1, count + 1)), module="NativeParallelMap")
+
+
 if __name__ == "__main__":
     source = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -868,6 +893,8 @@ if __name__ == "__main__":
         check_upto100(source.with_name("upto100.ex"), paths, root, env)
         check_streaming_fizzbuzz(source.with_name("streaming-fizzbuzz.ex"), paths, root, env)
         check_xml(source.with_name("xml-parser.ex"), paths, root, env)
+        check_mandelbrot(source.with_name("mandelbrot.ex"), paths, root, env)
+        check_parallel_map(source.with_name("parallel.ex"), paths, root, env)
         check_recursive_layouts(source.with_name("recursive_layouts.ex"), paths, root, env)
         check_numbers_to_words(source.with_name("numbers-to-words.ex"), paths, root, env)
         check_printable(source.with_name("printable.ex"), paths, root, env)

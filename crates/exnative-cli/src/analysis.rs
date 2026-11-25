@@ -2204,8 +2204,17 @@ pub enum ListDomain {
     Union(Type),
 }
 
+pub enum CollectionArm {
+    List(Type),
+    Range([usize; 3]),
+}
+
 pub enum ForDomain {
     List(ListDomain),
+    ListOrRange {
+        members: Vec<(usize, CollectionArm)>,
+        element: Type,
+    },
     Map,
     Range {
         first: usize,
@@ -3624,6 +3633,17 @@ impl Analyzer<'_> {
                     Type::Atom,
                     ExprKind::Raise(RaiseKind::Runtime, Box::new(message), self.source_origin()),
                 )
+            }
+            Node::EnumerableDelegate { source, domain } => {
+                let source = self.expression(source, caller, params)?;
+                if !self.supports_enumerable_domain(source.ty, *domain) {
+                    return Err(self.reject(
+                        "EXN-PROTOCOL",
+                        "delegated Enumerable reducer received an incompatible source type",
+                        &source.span,
+                    ));
+                }
+                (source.ty, source.kind)
             }
             Node::For { steps, result } => self.comprehension(steps, result, caller, params)?,
             Node::Call { module, name, args } => {

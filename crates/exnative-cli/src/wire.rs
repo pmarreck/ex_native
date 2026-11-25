@@ -70,6 +70,7 @@ pub struct WithFailureFrame {
 pub enum EnumerableSource {
     List,
     Range,
+    ListOrRange,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -192,6 +193,10 @@ pub enum Node {
     },
     Block {
         items: Vec<Expr>,
+    },
+    EnumerableDelegate {
+        source: Box<Expr>,
+        domain: EnumerableSource,
     },
     Assignment {
         pattern: Box<Pattern>,

@@ -146,8 +146,13 @@ defmodule ExNative.Frontend.EnumerableDelegates do
   defp project_clause(_clause, _targets), do: nil
 
   defp project_branches(branches, project) do
-    with [{_, domain, completion} | _] = projected <- Enum.map(branches, project),
-         true <- Enum.all?(projected, &match?({_, ^domain, ^completion}, &1)) do
+    with [{_, _, completion} | _] = projected <- Enum.map(branches, project),
+         true <- Enum.all?(projected, &match?({_, _, ^completion}, &1)) do
+      domain =
+        case Enum.uniq_by(projected, &elem(&1, 1)) do
+          [{_, one, _}] -> one
+          _ -> "list_or_range"
+        end
       {Enum.map(projected, &elem(&1, 0)), domain, completion}
     else
       _ -> nil
@@ -234,7 +239,9 @@ defmodule ExNative.Frontend.EnumerableDelegates do
        ) do
     if not reads_control?(source, [state, callback]) do
       case Map.get(targets, {module || owner, name, 3}) do
-        {:builtin, domain} -> {source, domain, nil}
+        {:builtin, domain} ->
+          checked = %{source | id: source.id <> ".delegate", node: %{kind: "enumerable_delegate", source: source, domain: domain}}
+          {checked, domain, nil}
         {name, domain, completion} -> {%{body | node: %{call | name: name, args: [source]}}, domain, completion}
         nil -> nil
       end

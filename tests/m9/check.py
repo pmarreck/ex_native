@@ -161,6 +161,19 @@ def check_same_line_frames(source, application, work, env):
     assert "defp launch_same_line" in source.read_text().splitlines()[int(first_line) - 1]
 
 
+def check_same_line_captures(source, application, work, env):
+    oracle = ["elixir", "-r", source, "-e", "Logger.configure(level: :none); NativeActorFailures.captured_same_line_frames()", "--"]
+    for args in [("α", "β"), ("same", "same")]:
+        beam = run(oracle, args, work, env)
+        native = run([application["executable"]], args, work, env)
+        assert beam.returncode == native.returncode == 0 and beam.stderr == b"", (beam, native)
+        assert beam.stdout == native.stdout, (beam, native)
+        left, left_name, left_file, left_line, right, right_name, right_file, right_line = beam.stdout.decode().splitlines()
+        assert (left, right) == args
+        assert (left_name, right_name) == ("-launch_captured_same_line/2-fun-1-", "-launch_captured_same_line/2-fun-0-")
+        assert Path(left_file) == Path(right_file) == source and left_line == right_line
+
+
 def check_match_failures(source, application, work, env):
     oracle = ["elixir", "-r", source, "-e", "Logger.configure(level: :none); NativeActorFailures.matched()"]
     for argument, tag, function in [
@@ -273,6 +286,7 @@ if __name__ == "__main__":
         check_arithmetic_failures(source / "failures.ex", paths["arithmetic-failures"], work, env)
         check_anonymous_frames(source / "failures.ex", paths["anonymous-frames"], work, env)
         check_same_line_frames(source / "failures.ex", paths["same-line-frames"], work, env)
+        check_same_line_captures(source / "failures.ex", paths["captured-same-line-frames"], work, env)
         check_races(source / "races.ex", paths["races"], work, env)
         check_isolation(source / "isolation.ex", paths["isolation"], work, env)
     print("Local actor references, name registration, monitors, and typed exit signals passed")

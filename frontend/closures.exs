@@ -10,17 +10,19 @@ defmodule ExNative.Frontend.Closures do
         {implementation, state} =
           lower(function.implementation, {function.module, function.module_atom}, %{state | lifted: []})
 
-        lifted = assign_origins(state.lifted, origins)
+        lifted = assign_origins(state.lifted, origins, function.implementation)
         {%{function | implementation: implementation}, %{state | lifted: lifted ++ previous}}
       end)
 
     functions ++ Enum.reverse(state.lifted)
   end
 
-  defp assign_origins(lifted, origins) do
+  defp assign_origins(lifted, origins, implementation) do
+    parameters = parameter_indices(implementation)
     source_arities = Enum.frequencies_by(lifted, & &1.arity)
     source_locations = Enum.frequencies_by(lifted, &{&1.arity, location(&1)})
     source_raises = Enum.frequencies_by(lifted, &{&1.arity, location(&1), literal_raise(&1)})
+    source_captures = Enum.frequencies_by(lifted, &{&1.arity, location(&1), captured_parameters(&1, parameters)})
     beam_origins = Enum.group_by(origins, & &1.arity)
 
     Enum.map(lifted, fn function ->
@@ -38,7 +40,10 @@ defmodule ExNative.Frontend.Closures do
 
             case {source_locations[{arity, location}], positions} do
               {1, [origin]} -> origin
-              _ -> choose_literal_raise(function, location, positions, source_raises)
+              _ ->
+                choose_origin(function, location, positions, literal_raise(function), source_raises, :literal_raise) ||
+                  choose_origin(function, location, positions, captured_parameters(function, parameters),
+                                source_captures, :captured_parameters)
             end
         end
 
@@ -46,16 +51,22 @@ defmodule ExNative.Frontend.Closures do
     end)
   end
 
-  defp choose_literal_raise(function, location, positions, source_raises) do
-    message = literal_raise(function)
-
-    with true <- is_binary(message),
-         1 <- source_raises[{function.arity, location, message}],
-         [origin] <- Enum.filter(positions, &(Map.get(&1, :literal_raise) == message)) do
+  defp choose_origin(function, location, positions, signature, source_facts, fact) do
+    with false <- is_nil(signature),
+         1 <- source_facts[{function.arity, location, signature}],
+         [origin] <- Enum.filter(positions, &(Map.get(&1, fact) == signature)) do
       origin
     else
       _ -> nil
     end
+  end
+
+  defp parameter_indices(%{kind: "direct", params: versions}), do: Map.new(Enum.with_index(versions))
+  defp parameter_indices(_implementation), do: %{}
+
+  defp captured_parameters(%{implementation: %{captures: captures}}, parameters) do
+    signature = Enum.map(captures, &Map.get(parameters, &1))
+    if signature != [] and Enum.all?(signature, &is_integer/1), do: Enum.sort(signature), else: nil
   end
 
   defp literal_raise(%{implementation: %{clauses: [

@@ -493,7 +493,7 @@ def check_graphs(paths):
             report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
             bigint = {
                 "wide-ranges", "reductions", "map-generators", "event-index", "external-width", "list-layouts",
-                "enumerable-completion",
+                "enumerable-completion", "mixed-enumerable",
             }
             expected = ["ibig"] if name in bigint else []
             if name == "enum-string-join":
@@ -521,6 +521,8 @@ def check_graphs(paths):
                 assert {"custom-enumerable", "for-list"} <= report["capabilities"].keys()
             elif name == "enumerable-completion":
                 assert {"custom-enumerable", "enumerable-completion", "for-list"} <= report["capabilities"].keys()
+            elif name == "mixed-enumerable":
+                assert {"custom-enumerable", "enumerable-cleanup", "list-or-range-enumerable"} <= report["capabilities"].keys()
             elif name == "enumerable-cleanup":
                 assert {"enumerable-cleanup", "custom-enumerable", "custom-collectable"} <= report["capabilities"].keys()
             elif name == "delegated-enumerable":
@@ -583,6 +585,36 @@ def check_graphs(paths):
                 assert {"for-list", generator} <= report["capabilities"].keys()
 
 
+def check_mixed_enumerable(source, paths, root, env):
+    for mode, start, document, count in [
+        ("range", b"range source\n", b"[9, 7, 5]\n", 3),
+        ("list", b"list source\n", '["café", "last"]\n'.encode(), 2),
+        ("empty", b"empty list\n", b"[]\n", 0),
+    ]:
+        for word in ("café", "fail"):
+            rendered = document.replace("café".encode(), word.encode()) if mode == "list" else document
+            one = start + b"item\n" * count + b"cleanup\n" + rendered
+            failed = word == "fail" and count > 0
+            final = start + (b"" if failed else b"item\n" * count) + b"cleanup\n"
+            final += b":failed\n" if failed else f"{count}\n".encode()
+            expected = one * 2 + final
+            args = (mode, word)
+            oracle = run("elixir", "-r", source, "-e", "NativeMixedEnumerable.main()", "--", *args, root=root, env=env)
+            assert oracle == expected, (args, oracle)
+            if paths:
+                native = run(paths["mixed-enumerable"]["executable"], *args, root=root, env=env)
+                assert native == expected, (args, native)
+    if paths:
+        invalid = subprocess.run(
+            ["exn", "check", source.with_name("invalid-delegate.ex"), "--native",
+             "--entry", "NativeInvalidDelegate.main/0", "--diagnostics", "json"],
+            cwd=root, env=env, capture_output=True, timeout=30,
+        )
+        assert invalid.returncode == 1, invalid
+        diagnostic = json.loads(invalid.stderr.splitlines()[-1])
+        assert "delegated Enumerable reducer received an incompatible source type" in diagnostic["message"], diagnostic
+
+
 if __name__ == "__main__":
     fixtures = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -613,6 +645,7 @@ if __name__ == "__main__":
         check_unique(fixtures / "options.ex", paths, root, env)
         check_into(fixtures / "options.ex", paths, root, env)
         check_custom_collectable(fixtures / "collectable.ex", paths, root, env)
+        check_mixed_enumerable(fixtures / "mixed-enumerable.ex", paths, root, env)
         check_filter_bindings(fixtures / "filters.ex", paths, root, env)
     check_graphs(paths)
     print("Comprehension generators, reductions, and exact uniqueness passed")
