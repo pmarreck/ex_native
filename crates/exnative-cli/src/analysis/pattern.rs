@@ -349,6 +349,11 @@ impl Analyzer<'_> {
             }
             let scope = plan.scope(outer);
             let guards = self.collection_items(&clause.guards, caller, &scope)?;
+            if let MatchFailure::Function(id) = &failure
+                && let Some(hint) = self.return_hint(&clause.body, &caller.module, &scope)
+            {
+                self.seed_return(id, hint);
+            }
             let body = self.expression(&clause.body, caller, &scope)?;
             if let MatchFailure::Function(id) = &failure
                 && !body.diverges()

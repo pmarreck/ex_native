@@ -120,7 +120,22 @@ pub enum EtfSchema {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RandomOp {
+    LegacySeed,
+    LegacyUniform,
+    Seed,
+    Shuffle,
+}
+
+#[derive(Clone, Copy)]
+pub enum RandomAlgorithm {
+    Exs64,
+    Exsss,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Adapter {
+    Random(RandomOp),
     ForeignCall,
     EtfServe(EtfPayload),
     ActorSelf,
@@ -179,6 +194,7 @@ pub enum Adapter {
     FormatInteger,
     FormatIntegerRadix,
     Compare(Comparison),
+    Extremum { max: bool },
     TypePredicate(TypePredicate),
     ShortBoolean(BooleanOp),
     MapGet,
@@ -288,6 +304,12 @@ impl Adapter {
             ("ExNative.ETF", "serve_atom", 2) => Some(Self::EtfServe(EtfPayload::Atom)),
             ("ExNative.ETF", "serve_term", 2) => Some(Self::EtfServe(EtfPayload::Term)),
             ("Supervisor", "start_link", 2) => Some(Self::SupervisorStart),
+            ("random", "seed", 1) => Some(Self::Random(RandomOp::LegacySeed)),
+            ("random", "uniform", 1) => Some(Self::Random(RandomOp::LegacyUniform)),
+            ("rand", "seed", 2) => Some(Self::Random(RandomOp::Seed)),
+            ("Enum", "shuffle", 1) => Some(Self::Random(RandomOp::Shuffle)),
+            ("erlang" | "Kernel", "max", 2) => Some(Self::Extremum { max: true }),
+            ("erlang" | "Kernel", "min", 2) => Some(Self::Extremum { max: false }),
             ("ExNative.FFI", "call", 2) => Some(Self::ForeignCall),
             ("IO", "puts", 1) => Some(Self::Puts),
             ("Kernel", "inspect", 1) => Some(Self::InspectBinary),
@@ -554,6 +576,12 @@ impl Adapter {
             Self::EtfServe(EtfPayload::Binary) => "ExNative.ETF.serve_binary/1",
             Self::EtfServe(EtfPayload::Atom) => "ExNative.ETF.serve_atom/2",
             Self::EtfServe(EtfPayload::Term) => "ExNative.ETF.serve_term/2",
+            Self::Random(RandomOp::LegacySeed) => "random.seed/1",
+            Self::Random(RandomOp::LegacyUniform) => "random.uniform/1",
+            Self::Random(RandomOp::Seed) => "rand.seed/2",
+            Self::Random(RandomOp::Shuffle) => "Enum.shuffle/1",
+            Self::Extremum { max: true } => "Kernel.max/2",
+            Self::Extremum { max: false } => "Kernel.min/2",
             Self::ForeignCall => "ExNative.FFI.call/2",
             Self::ActorSelf => "erlang.self/0",
             Self::ActorMakeRef => "erlang.make_ref/0",
@@ -682,6 +710,8 @@ impl Adapter {
             Self::BinaryContains => "binary-search",
             Self::Argv => "argv",
             Self::EtfServe(_) => "etf-worker",
+            Self::Random(_) => "random",
+            Self::Extremum { .. } => "comparison",
             Self::ForeignCall => "c-ffi",
             Self::ActorSelf
             | Self::ActorSpawn { .. }
@@ -1052,6 +1082,10 @@ impl TypedExpr {
             | ExprKind::FloatParse { value, .. }
             | ExprKind::RoundFloat(value)
             | ExprKind::Grapheme(_, value)
+            | ExprKind::LegacyRandomSeed(value, _)
+            | ExprKind::LegacyRandomUniform(value)
+            | ExprKind::SeedRandom(_, value)
+            | ExprKind::Shuffle(value)
             | ExprKind::ChardataToBinary { value, .. }
             | ExprKind::BooleanNot(value)
             | ExprKind::FunctionArity(value, _)
@@ -1142,6 +1176,7 @@ impl TypedExpr {
             ExprKind::IntegerBinary(_, left, right)
             | ExprKind::FloatBinary(_, left, right)
             | ExprKind::Compare(_, left, right)
+            | ExprKind::Extremum(_, left, right)
             | ExprKind::BinaryContains(left, right)
             | ExprKind::Regex { left, right, .. }
             | ExprKind::RegexCompile {
@@ -1641,6 +1676,7 @@ pub enum ExprKind {
         radix: Option<Box<TypedExpr>>,
     },
     Compare(Comparison, Box<TypedExpr>, Box<TypedExpr>),
+    Extremum(Comparison, Box<TypedExpr>, Box<TypedExpr>),
     TypePredicate(TypePredicate, Box<TypedExpr>),
     ShortBoolean(BooleanOp, Box<TypedExpr>, Box<TypedExpr>),
     BooleanNot(Box<TypedExpr>),
@@ -1795,6 +1831,10 @@ pub enum ExprKind {
     Puts(Box<TypedExpr>),
     InspectBinary(Box<TypedExpr>),
     Argv,
+    LegacyRandomSeed(Box<TypedExpr>, Type),
+    LegacyRandomUniform(Box<TypedExpr>),
+    SeedRandom(RandomAlgorithm, Box<TypedExpr>),
+    Shuffle(Box<TypedExpr>),
     Join {
         items: Box<TypedExpr>,
         separator: Box<TypedExpr>,
@@ -1898,6 +1938,30 @@ pub fn analyze(
             Diagnostic::error("EXN-ENTRY", format!("public entry {entry} is missing"))
         })?;
     let mut analyzer = lower_functions(&functions, &entry, &function.span, target)?;
+    if analyzer.reachability.adapters.contains_key("rand.seed/2") {
+        for function in analyzer.lowered.values() {
+            let mut discarded = BTreeSet::new();
+            function.body.walk(&mut |expr| {
+                if let ExprKind::Block(items) = &expr.kind
+                    && let Some((_, earlier)) = items.split_last()
+                {
+                    discarded.extend(earlier.iter().map(|item| &item.id));
+                }
+            });
+            let mut used = None;
+            function.body.walk(&mut |expr| {
+                if matches!(expr.kind, ExprKind::SeedRandom(..)) && !discarded.contains(&expr.id) {
+                    used.get_or_insert(&expr.span);
+                }
+            });
+            if let Some(span) = used {
+                return Err(Diagnostic::error(
+                    "EXN-UNSUPPORTED",
+                    "the native rand.seed/2 adapter requires discarding its returned generator state",
+                ).at(span));
+            }
+        }
+    }
     analyzer.reachability.excluded_functions = functions
         .iter()
         .filter(|(id, function)| {
@@ -2593,6 +2657,20 @@ impl Analyzer<'_> {
             Node::Binary { .. } => Some(Type::Binary),
             Node::Bitstring { .. } => Some(Type::Bitstring),
             Node::List { items, tail: None } if items.is_empty() => Some(self.shapes.list(None)),
+            Node::Tuple { items } => {
+                let fields = items
+                    .iter()
+                    .map(|item| self.return_hint(item, module, scope))
+                    .collect::<Option<Vec<_>>>()?;
+                Some(self.shapes.tuple(fields))
+            }
+            Node::MapUpdate { map, key, value } => {
+                let map = self.return_hint(map, module, scope)?;
+                let key = self.return_hint(key, module, scope)?;
+                let value = self.return_hint(value, module, scope)?;
+                let entries = self.map_layouts(map)?;
+                Some(self.map_insert_layout(entries, key, value))
+            }
             Node::Variable { version } => scope
                 .iter()
                 .find_map(|(binding, ty)| (*binding == *version).then_some(*ty)),
@@ -2625,6 +2703,12 @@ impl Analyzer<'_> {
                 args,
             } => {
                 let id = FunctionId::new(target.as_deref().unwrap_or(module), name, args.len());
+                if let ("Enum", "reduce", [_, seed, _]) =
+                    (id.module.as_str(), id.name.as_str(), args.as_slice())
+                    && !self.definitions.contains_key(&id)
+                {
+                    return self.return_hint(seed, module, scope);
+                }
                 // A forwarding body can inherit a result discovered at its
                 // callee's base clause. Tail lowering checks the final cycle.
                 let hints: Vec<_> = self
@@ -4425,6 +4509,76 @@ impl Analyzer<'_> {
                 )
             }
             Adapter::Argv => (Type::BinaryList, ExprKind::Argv),
+            Adapter::Random(operation) => {
+                if self.target == Target::Actor {
+                    return Err(self.actor_error(adapter.name(), span));
+                }
+                let algorithm = if operation == RandomOp::Seed {
+                    let choice = args.next().expect("resolved RNG algorithm");
+                    let algorithm =
+                        match &choice.kind {
+                            ExprKind::Atom(name) if name == "exs64" => RandomAlgorithm::Exs64,
+                            ExprKind::Atom(name) if name == "exsss" => RandomAlgorithm::Exsss,
+                            _ => return Err(self.reject(
+                                "EXN-UNSUPPORTED",
+                                "native rand.seed/2 supports literal :exs64 and :exsss algorithms",
+                                &choice.span,
+                            )),
+                        };
+                    Some(algorithm)
+                } else {
+                    None
+                };
+                let input = args.next().expect("resolved random input");
+                match operation {
+                    RandomOp::LegacySeed | RandomOp::Seed => {
+                        if !matches!(self.shapes.get(input.ty), Some(Shape::Tuple(fields)) if fields == &[Type::Integer; 3])
+                        {
+                            return Err(self.reject(
+                                "EXN-TYPE",
+                                "native random seeds require a three-integer tuple",
+                                &input.span,
+                            ));
+                        }
+                        if let Some(algorithm) = algorithm {
+                            (Type::Atom, ExprKind::SeedRandom(algorithm, Box::new(input)))
+                        } else {
+                            let previous = input.ty;
+                            let ty = self.shapes.union([Type::Atom, previous]);
+                            (ty, ExprKind::LegacyRandomSeed(Box::new(input), previous))
+                        }
+                    }
+                    RandomOp::LegacyUniform => {
+                        self.require_integer(adapter, &input)?;
+                        self.record_capability("legacy-random-uniform", adapter.name());
+                        self.record_capability("float-arithmetic", adapter.name());
+                        (
+                            Type::Integer,
+                            ExprKind::LegacyRandomUniform(Box::new(input)),
+                        )
+                    }
+                    RandomOp::Shuffle => {
+                        if !self.shapes.is_list_domain(input.ty) {
+                            return Err(self.reject(
+                                "EXN-TYPE",
+                                "native Enum.shuffle/1 requires a typed proper list",
+                                &input.span,
+                            ));
+                        }
+                        let items: Vec<_> = self
+                            .shapes
+                            .alternatives(&input.ty)
+                            .iter()
+                            .filter_map(|&ty| self.shapes.list_element(ty).flatten())
+                            .collect();
+                        let element = (!items.is_empty()).then(|| self.shapes.union(items));
+                        (
+                            self.shapes.list(element),
+                            ExprKind::Shuffle(Box::new(input)),
+                        )
+                    }
+                }
+            }
             Adapter::ForeignCall => {
                 let prototype = args.next().expect("resolved C declaration");
                 let arguments = args.next().expect("resolved C arguments");
@@ -4889,6 +5043,21 @@ impl Analyzer<'_> {
                     ExprKind::Compare(operation, Box::new(left), Box::new(right)),
                 )
             }
+            Adapter::Extremum { max } => {
+                let left = args.next().expect("resolved extremum left operand");
+                let right = args.next().expect("resolved extremum right operand");
+                self.require_scalar_domain(left.ty, "extremum operands", &left.span)?;
+                self.require_scalar_domain(right.ty, "extremum operands", &right.span)?;
+                let op = if max {
+                    Comparison::GreaterEqual
+                } else {
+                    Comparison::LessEqual
+                };
+                (
+                    self.shapes.union([left.ty, right.ty]),
+                    ExprKind::Extremum(op, Box::new(left), Box::new(right)),
+                )
+            }
             Adapter::TypePredicate(predicate) => {
                 let value = args.next().expect("resolved type predicate arity");
                 (
@@ -4915,16 +5084,19 @@ impl Analyzer<'_> {
             Adapter::MapGet | Adapter::MapGetDefault | Adapter::AccessGet { .. } => {
                 let map = args.next().expect("resolved map arity");
                 let key = args.next().expect("resolved map arity");
-                let entries = self.require_map(&map)?;
+                let entries = self.map_members(&map)?;
                 self.require_map_key(key.ty, "map lookup keys", &key.span)?;
                 let default = args.next().map(Box::new);
                 let fallback = default.as_ref().map_or(Type::Atom, |value| value.ty);
-                let result = match entries {
-                    Some((domain, value)) if self.shapes.overlaps(domain, key.ty) => {
-                        self.shapes.union([value, fallback])
-                    }
-                    _ => fallback,
-                };
+                let values: Vec<_> = entries
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(domain, value)| {
+                        self.shapes.overlaps(domain, key.ty).then_some(value)
+                    })
+                    .chain(std::iter::once(fallback))
+                    .collect();
+                let result = self.shapes.union(values);
                 (
                     result,
                     ExprKind::MapGet {
@@ -5643,17 +5815,11 @@ impl Analyzer<'_> {
         map_first: bool,
         require_present: bool,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        let entries = self.require_map(&map)?;
         self.require_map_key(key.ty, "map insertion keys", &key.span)?;
-        let fields = match entries {
-            Some((old_key, old_value)) => (
-                self.shapes.union([key.ty, old_key]),
-                self.shapes.union([value.ty, old_value]),
-            ),
-            None => (key.ty, value.ty),
-        };
+        let entries = self.map_members(&map)?;
+        let result = self.map_insert_layout(entries, key.ty, value.ty);
         Ok((
-            self.shapes.map(Some(fields)),
+            result,
             ExprKind::MapPut {
                 map: Box::new(map),
                 key: Box::new(key),
@@ -5669,6 +5835,38 @@ impl Analyzer<'_> {
             Some(Shape::Map(entries, _)) => Ok(*entries),
             _ => Err(self.reject("EXN-TYPE", "expected a typed map", &value.span)),
         }
+    }
+
+    fn map_members(&self, value: &TypedExpr) -> Result<Vec<Option<(Type, Type)>>, Diagnostic> {
+        self.map_layouts(value.ty)
+            .ok_or_else(|| self.reject("EXN-TYPE", "expected a typed map", &value.span))
+    }
+
+    fn map_layouts(&self, ty: Type) -> Option<Vec<Option<(Type, Type)>>> {
+        self.shapes
+            .alternatives(&ty)
+            .iter()
+            .map(|&member| match self.shapes.get(member) {
+                Some(Shape::Map(fields, _)) => Some(*fields),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn map_insert_layout(
+        &mut self,
+        entries: Vec<Option<(Type, Type)>>,
+        key: Type,
+        value: Type,
+    ) -> Type {
+        let mut keys = vec![key];
+        let mut values = vec![value];
+        for (key, value) in entries.into_iter().flatten() {
+            keys.push(key);
+            values.push(value);
+        }
+        let fields = (self.shapes.union(keys), self.shapes.union(values));
+        self.shapes.map(Some(fields))
     }
 
     fn require_integer(&self, adapter: Adapter, argument: &TypedExpr) -> Result<(), Diagnostic> {

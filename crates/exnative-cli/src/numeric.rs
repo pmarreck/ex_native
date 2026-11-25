@@ -333,6 +333,7 @@ impl Proof<'_> {
                 Ok(None)
             }
             ExprKind::Compare(_, left, right)
+            | ExprKind::Extremum(_, left, right)
             | ExprKind::BinaryContains(left, right)
             | ExprKind::StartsWith(left, right) => {
                 self.expression(left, bindings)?;
@@ -385,6 +386,10 @@ impl Proof<'_> {
             | ExprKind::StringChars(_)
             | ExprKind::Grapheme(..)
             | ExprKind::GraphemeRange { .. }
+            | ExprKind::LegacyRandomSeed(..)
+            | ExprKind::LegacyRandomUniform(..)
+            | ExprKind::SeedRandom(..)
+            | ExprKind::Shuffle(..)
             | ExprKind::ChardataToBinary { .. }
             | ExprKind::FloatUnary(_, _)
             | ExprKind::TypePredicate(_, _)

@@ -19,11 +19,11 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 - [ ] Stabilize recursive nested list results and qualify numbers-to-words.
 - [ ] Stabilize recursive result layouts in `Xml.element/2` and qualify the original XML parser.
 - [ ] Support typed improper lists.
-- [ ] Compile the original map-based maze and verify seeded output, topology, startup, and traversal time.
 - [ ] Survey the remaining Elixir snippets and add differential coverage for compilable workloads.
 
 ## M7
 
+- [ ] Reduce large shared-map update costs and remeasure the original seeded maze against Elixir.
 - [ ] Extend fixed-point pruning qualification to additional dispatch and typed runtime layouts, and verify binary size and startup time on representative workloads.
 
 ## M9

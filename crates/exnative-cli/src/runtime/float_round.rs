@@ -1,5 +1,8 @@
 fn round_float(value: Float) -> Integer {
-    let whole = f64::from_bits(value.0).round();
+    integer_from_whole_float(f64::from_bits(value.0).round())
+}
+
+fn integer_from_whole_float(whole: f64) -> Integer {
     const SMALL_LIMIT: f64 = 9_223_372_036_854_775_808.0;
     if (-SMALL_LIMIT..SMALL_LIMIT).contains(&whole) {
         return Integer::Small(whole as i64);

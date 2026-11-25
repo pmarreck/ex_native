@@ -685,6 +685,9 @@
         functional_fizzbuzz = applicationFor snippetFixtures "functional-fizzbuzz" "NativeFunctionalFizzbuzz.main/0" bigintVendor;
         rle = applicationFor snippetFixtures "rle" "NativeRle.main/0" bigintVendor;
         regex_exercise = applicationFor snippetFixtures "regex-exercise" "NativeRegexExercise.main/0" null;
+        random = applicationFor snippetFixtures "random" "NativeRandomFixture.main/0" bigintVendor;
+        maze_generation = applicationFor snippetFixtures "maze-generation" "NativeMazeGeneration.main/0" bigintVendor;
+        maze_benchmark = applicationFor snippetFixtures "maze-generation" "NativeMazeGeneration.benchmark/0" bigintVendor;
         factorial = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.factorial/0" bigintVendor;
         plain_factorial = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.plain_factorial/0" bigintVendor;
         fixed_factorial = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.fixed_factorial/0" bigintVendor;

@@ -283,6 +283,96 @@ def check_regex_exercise(source, paths, root, env):
             assert banners == [b"** (RuntimeError) " + message], (pattern, result)
 
 
+def check_random(source, paths, root, env):
+    oracle = ["elixir", "-r", source, "-e", "NativeRandomFixture.main()", "--"]
+    native = [paths["random"]["executable"]] if paths else None
+    for seed in [
+        (11, 22, 33, 87),
+        (0, 0, 0, 1),
+        (-11, 2**95 + 2, -(2**123) + 5, 2**90 + 4),
+        (2**31, -1, 2**32 - 1, 24),
+    ]:
+        arguments = list(map(str, seed))
+        beam = run([*oracle, *arguments], root, env)
+        if seed == (11, 22, 33, 87):
+            assert beam.stdout == (
+                b"undefined\n34\n39\n61\n12\n46\n19339,8700,18080\n"
+                b"3,2,4,1,0,6,7,5\n2,0,4,1,6,7,5,3\n1,4,7,5,0,3,6,2\n6,1,4,0,2,5,7,3\n"
+            ), beam
+        if native:
+            built = run([*native, *arguments], root, env)
+            assert built.stdout == beam.stdout and built.stderr == b"", (seed, beam, built)
+    for command in [oracle, native] if native else [oracle]:
+        raw = run([*command, "unseeded"], root, env).stdout.strip()
+        assert sorted(map(int, raw.split(b","))) == list(range(8)), raw
+        assert run([*command, "extrema"], root, env).stdout == b"true\n" * 5
+        for upper, banner in [
+            (0, b"** (FunctionClauseError) no function clause matching in :random.uniform/1"),
+            (2**1200, b"** (ArithmeticError) bad argument in arithmetic expression"),
+        ]:
+            result = subprocess.run(
+                [*command, "11", "22", "33", str(upper)], cwd=root, env=env,
+                capture_output=True, timeout=30,
+            )
+            assert result.returncode == 1 and result.stdout == b"undefined\n", result
+            assert [line.rstrip() for line in result.stderr.splitlines() if line.startswith(b"** ")] == [banner], result.stderr
+    if native:
+        result = subprocess.run(
+            ["exn", "check", source, "--entry", "NativeRandomFixture.returned_state/0", "--native", "--diagnostics", "json"],
+            cwd=root, env=env, capture_output=True, timeout=30,
+        )
+        assert result.returncode == 1, result
+        diagnostic = json.loads(result.stderr.splitlines()[-1])
+        assert diagnostic["code"] == "EXN-UNSUPPORTED" and "discarding" in diagnostic["message"], diagnostic
+
+
+def check_maze_generation(source, paths, root, env):
+    oracle = ["elixir", "-r", source, "-e", "NativeMazeGeneration.main()", "--"]
+    native = [paths["maze_generation"]["executable"]] if paths else None
+    for width, height, seed in [
+        (1, 1, (1454, 367294, 550155)),
+        (2, 7, (1454, 367294, 550155)),
+        (5, 5, (1454, 367294, 550155)),
+        (7, 4, (-1, 0, 99)),
+        (20, 20, (2**100, -(2**93), 99)),
+    ]:
+        arguments = list(map(str, (width, height, *seed)))
+        beam = run([*oracle, *arguments], root, env)
+        if native:
+            built = run([*native, *arguments], root, env)
+            assert built.stdout == beam.stdout and built.stderr == b"", (arguments, beam, built)
+        rows = beam.stdout.splitlines()
+        assert len(rows) == height * 2 + 1
+        assert all(len(row) == width * 4 + 1 for row in rows)
+        assert rows[0] == rows[-1] == b"+---" * width + b"+"
+        assert all(row.startswith(b"|") and row.endswith(b"|") for row in rows[1::2])
+        neighbors = {(x, y): set() for y in range(height) for x in range(width)}
+        def connect(first, second):
+            neighbors[first].add(second)
+            neighbors[second].add(first)
+        for x, y in neighbors:
+            if x + 1 < width and rows[2 * y + 1][4 * x + 4] == ord(" "):
+                connect((x, y), (x + 1, y))
+            if y + 1 < height and rows[2 * y + 2][4 * x + 1] == ord(" "):
+                connect((x, y), (x, y + 1))
+        assert sum(map(len, neighbors.values())) == (width * height - 1) * 2
+        pending = [(0, 0)]
+        visited = set()
+        while pending:
+            current = pending.pop()
+            if current not in visited:
+                visited.add(current)
+                pending.extend(neighbors[current] - visited)
+        assert visited == neighbors.keys(), arguments
+    if paths:
+        beam = ["elixir", "-r", source, "-e", "NativeMazeGeneration.benchmark()", "--"]
+        native = [paths["maze_benchmark"]["executable"]]
+        for count in ("0", "1", "3"):
+            expected = run([*beam, count], root, env)
+            actual = run([*native, count], root, env)
+            assert actual.stdout == expected.stdout and actual.stderr == b"", (count, expected, actual)
+
+
 def check_resource_stream(source, paths, root, env):
     elixir = ["elixir", "-r", source, "-e", "NativeResourceStream.main()", "--"]
     native = [paths["stream_resource"]["executable"]] if paths else None
@@ -510,4 +600,6 @@ if __name__ == "__main__":
         check_functional_fizzbuzz(source.with_name("functional-fizzbuzz.ex"), paths, root, env)
         check_rle(source.with_name("rle.ex"), paths, root, env)
         check_regex_exercise(source.with_name("regex-exercise.ex"), paths, root, env)
+        check_random(source.with_name("random.ex"), paths, root, env)
+        check_maze_generation(source.with_name("maze-generation.ex"), paths, root, env)
     print("Original Elixir snippets matched the native executables" if paths else "Elixir snippet outputs verified")

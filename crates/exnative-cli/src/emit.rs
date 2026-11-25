@@ -12,8 +12,8 @@ use crate::analysis::{
     ActorFailures, Adapter, BitPosition, BooleanOp, CollectorValue, EtfPayload, ExprKind,
     ForDomain, FunctionId, FunctionTail, GraphemeOp, GraphemeRange, ListAccess, ListDomain,
     ListEnd, ListFallback, ListOperation, ListPredicate, MatchStep, Program, Projection, RadixOp,
-    RaiseKind, RegexCapture, RegexRun, RescueMessage, SpawnSignal, Target, TransferKind, TrimOp,
-    Type, TypedExpr, puts_types,
+    RaiseKind, RandomAlgorithm, RegexCapture, RegexRun, RescueMessage, SpawnSignal, Target,
+    TransferKind, TrimOp, Type, TypedExpr, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -161,6 +161,11 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .contains_key("trim-pattern");
     let regex = program.uses_regex();
     let etf_worker = program.reachability.capabilities.contains_key("etf-worker");
+    let random = program.reachability.capabilities.contains_key("random");
+    let random_integer = program
+        .reachability
+        .capabilities
+        .contains_key("legacy-random-uniform");
     let regex_replace = program
         .reachability
         .capabilities
@@ -342,6 +347,11 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     if etf_worker {
         rust.push_str("\nmod etf_runtime {\n");
         rust.push_str(include_str!("runtime/etf.rs"));
+        rust.push_str("\n}\n");
+    }
+    if random {
+        rust.push_str("\nmod random_runtime {\n");
+        rust.push_str(include_str!("runtime/random.rs"));
         rust.push_str("\n}\n");
     }
     if split_words || trim_whitespace {
@@ -539,7 +549,7 @@ fn narrow_binary_length(length: &Integer) -> Option<i64> {
     if float_parsing {
         rust.push_str(include_str!("runtime/float_parse.rs"));
     }
-    if float_round {
+    if float_round || (bigint && random_integer) {
         rust.push_str(include_str!("runtime/float_round.rs"));
     }
     if representation.integer_runtime {
@@ -585,6 +595,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         }
     }
     if float_parsing
+        || (bigint && random_integer)
         || program
             .functions
             .values()
@@ -1326,6 +1337,7 @@ fn has_mixed_numeric_comparison(program: &Program) -> bool {
                 ExprKind::Compare(operation, left, right) if !operation.exact() => {
                     (left.ty, right.ty)
                 }
+                ExprKind::Extremum(_, left, right) => (left.ty, right.ty),
                 ExprKind::ListSequence {
                     operation: ListOperation::Min | ListOperation::Max,
                     element: Some(ty),
@@ -2442,6 +2454,16 @@ fn expression<'a>(
             let test = type_test(*predicate, value.ty, representation.shapes);
             write!(rust, "; if {test} {{ \"true\" }} else {{ \"false\" }} }}").unwrap();
         }
+        ExprKind::Extremum(operation, left, right) => {
+            rust.push_str("{ let _left = ");
+            expression(left, indices, rust, line, mappings, representation);
+            rust.push_str("; let _right = ");
+            expression(right, indices, rust, line, mappings, representation);
+            let test = scalar_test(*operation, left.ty, right.ty, representation);
+            let left = coerce("_left", left.ty, expr.ty, representation.shapes);
+            let right = coerce("_right", right.ty, expr.ty, representation.shapes);
+            write!(rust, "; if {{ let (_left, _right) = (&_left, &_right); {test} }} {{ {left} }} else {{ {right} }} }}").unwrap();
+        }
         ExprKind::ShortBoolean(operation, left, right) => {
             let (short, evaluate) = match operation {
                 BooleanOp::And => ("false", "true"),
@@ -2771,51 +2793,45 @@ fn expression<'a>(
                 rust.push_str("; ");
             }
             let shapes = representation.shapes;
-            let (key_type, value_type) =
-                map_fields(expr.ty, shapes).expect("map insertion has entries");
-            let inserted_key = coerce("_key", key.ty, key_type, shapes);
-            let inserted_value = coerce("_value", value.ty, value_type, shapes);
-            if *require_present {
-                let inspected = case::value_text("&_key", key.ty, representation);
-                if map.ty == expr.ty && key.ty == key_type {
-                    write!(
+            if let (Type::Shape(id), Some(Shape::Union(members))) = (map.ty, shapes.get(map.ty)) {
+                rust.push_str("match _map { ");
+                for (index, &member) in members.iter().enumerate() {
+                    write!(rust, "Shape{id}::V{index}(_map) => {{ ").unwrap();
+                    emit_map_insertion(
                         rust,
-                        "let mut _map = _map; let _entry = crate::ExnShared::make_mut(&mut _map).get_mut(&_key).ok_or_else(|| RuntimeError::Key({inspected}))?; *_entry = {inserted_value}; _map }}"
-                    )
-                    .unwrap();
-                    return;
+                        member,
+                        key.ty,
+                        value.ty,
+                        expr.ty,
+                        *require_present,
+                        representation,
+                    );
+                    rust.push_str(" }, ");
                 }
-                let absent = match map_fields(map.ty, shapes) {
-                    Some((domain, _)) if shapes.overlaps(domain, key.ty) => {
-                        let found = map_lookup("_map", "&_key", key.ty, domain, representation);
-                        format!("({found}).is_none()")
-                    }
-                    _ => "true".into(),
-                };
-                write!(
-                    rust,
-                    "if {absent} {{ Err(RuntimeError::Key({inspected}))?; }} "
-                )
-                .unwrap();
-            }
-            if map.ty == expr.ty {
-                write!(rust, "let mut _map = _map; crate::ExnShared::make_mut(&mut _map).insert({inserted_key}, {inserted_value}); _map }}").unwrap();
+                rust.push('}');
             } else {
-                rust.push_str(
-                    "let mut _entries = std::collections::HashMap::with_capacity(_map.len() + 1); ",
+                emit_map_insertion(
+                    rust,
+                    map.ty,
+                    key.ty,
+                    value.ty,
+                    expr.ty,
+                    *require_present,
+                    representation,
                 );
-                if let Some((old_key, old_value)) = map_fields(map.ty, shapes) {
-                    let widened_key = coerce("(*_old_key).clone()", old_key, key_type, shapes);
-                    let widened_value =
-                        coerce("(*_old_value).clone()", old_value, value_type, shapes);
-                    write!(rust, "for (_old_key, _old_value) in _map.iter() {{ _entries.insert({widened_key}, {widened_value}); }} ").unwrap();
-                }
-                write!(rust, "_entries.insert({inserted_key}, {inserted_value}); crate::ExnShared::new(_entries) }}").unwrap();
             }
+            rust.push('}');
         }
         ExprKind::MapGet { map, key, default } => {
             let shapes = representation.shapes;
-            let fields = map_fields(map.ty, shapes);
+            let union = match (map.ty, shapes.get(map.ty)) {
+                (Type::Shape(id), Some(Shape::Union(members))) => Some((id, members)),
+                _ => None,
+            };
+            let fields = union
+                .is_none()
+                .then(|| map_fields(map.ty, shapes))
+                .flatten();
             let tuple = match (&key.kind, fields) {
                 (ExprKind::Tuple(items), Some((domain, _))) if domain == key.ty => Some(items),
                 _ => None,
@@ -2853,6 +2869,26 @@ fn expression<'a>(
                 rust.push_str("\"nil\"");
             }
             let fallback = coerce("_fallback", fallback_type, expr.ty, shapes);
+            if let Some((id, members)) = union {
+                rust.push_str("; match _map { ");
+                for (index, &member) in members.iter().enumerate() {
+                    let field = map_fields(member, shapes);
+                    let read = match field {
+                        Some((domain, value)) if shapes.overlaps(domain, key.ty) => {
+                            let search =
+                                map_lookup("_map", "&_key", key.ty, domain, representation);
+                            let found = coerce("(*value).clone()", value, expr.ty, shapes);
+                            format!(
+                                "match ({search}) {{ Some(value) => {found}, None => {fallback} }}"
+                            )
+                        }
+                        _ => fallback.to_string(),
+                    };
+                    write!(rust, "Shape{id}::V{index}(_map) => {read}, ").unwrap();
+                }
+                rust.push_str("} }");
+                return;
+            }
             match fields {
                 Some((domain, value)) if shapes.overlaps(domain, key.ty) => {
                     let search = if scan_small_map {
@@ -3451,6 +3487,76 @@ fn expression<'a>(
             }
         }
         ExprKind::Argv => rust.push_str("system_argv()"),
+        ExprKind::LegacyRandomSeed(seed, previous) => {
+            rust.push_str("{ let _seed = ");
+            expression(seed, indices, rust, line, mappings, representation);
+            let fields = [30_268, 30_306, 30_322]
+                .into_iter()
+                .enumerate()
+                .map(|(index, modulus)| random_seed_component(index, Some(modulus), representation))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let values: Vec<_> = (0..3)
+                .map(|index| {
+                    let small = format!("i64::from(values[{index}])");
+                    if representation.bigint {
+                        format!("Integer::Small({small})")
+                    } else {
+                        small
+                    }
+                })
+                .collect();
+            let tuple = format!(
+                "crate::ExnShared::new(({}, {}, {}))",
+                values[0], values[1], values[2]
+            );
+            let some = coerce(&tuple, *previous, expr.ty, representation.shapes);
+            let none = coerce("\"undefined\"", Type::Atom, expr.ty, representation.shapes);
+            write!(rust, "; match random_runtime::legacy_seed([{fields}]) {{ Some(values) => {some}, None => {none} }} }}").unwrap();
+        }
+        ExprKind::LegacyRandomUniform(range) => {
+            rust.push_str("{ let _range = ");
+            expression(range, indices, rust, line, mappings, representation);
+            let mut positive = "_range > 0";
+            if representation.bigint {
+                positive = "match &_range { Integer::Small(value) => *value > 0, Integer::Big(value) => value.as_ref() > &IBig::from(0) }";
+            }
+            write!(rust, "; if !({positive}) {{ return Err(RuntimeError::FunctionClause(\":random.uniform/1\")); }} let _unit = random_runtime::legacy_uniform(); ").unwrap();
+            if representation.bigint {
+                rust.push_str("let _product = checked_float(_unit * integer_float(&_range)?)?; integer_binary(BinaryOp::Add, integer_from_whole_float(_product.trunc()), Integer::Small(1))? }");
+            } else {
+                rust.push_str("(_unit * (_range as f64)).trunc() as i64 + 1 }");
+            }
+        }
+        ExprKind::SeedRandom(algorithm, seed) => {
+            rust.push_str("{ let _seed = ");
+            expression(seed, indices, rust, line, mappings, representation);
+            let fields = (0..3)
+                .map(|index| random_seed_component(index, None, representation))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let name = match algorithm {
+                RandomAlgorithm::Exs64 => "seed_exs64",
+                RandomAlgorithm::Exsss => "seed_exsss",
+            };
+            write!(rust, "; random_runtime::{name}([{fields}]); \"nil\" }}").unwrap();
+        }
+        ExprKind::Shuffle(list) => {
+            rust.push_str("{ let _list = ");
+            expression(list, indices, rust, line, mappings, representation);
+            rust.push_str("; let mut _items = Vec::new(); ");
+            if let Some(element) = list_element(expr.ty, representation.shapes) {
+                collect_list_items(
+                    rust,
+                    "&_list",
+                    list.ty,
+                    element,
+                    false,
+                    representation.shapes,
+                );
+            }
+            rust.push_str("List::from_values(random_runtime::shuffle(_items).into_iter()) }");
+        }
         ExprKind::Join {
             items,
             separator,
@@ -3557,6 +3663,89 @@ fn emit_foreign_call(rust: &mut String, prototype: &Prototype, representation: R
         Scalar::Void => "\"nil\"",
     };
     write!(rust, "{result} }}").unwrap();
+}
+
+fn emit_map_insertion(
+    rust: &mut String,
+    source: Type,
+    key: Type,
+    value: Type,
+    destination: Type,
+    require_present: bool,
+    representation: Representation<'_>,
+) {
+    let shapes = representation.shapes;
+    let fields = map_fields(source, shapes);
+    let (key_type, value_type) =
+        map_fields(destination, shapes).expect("map insertion has entries");
+    let same_layout = fields == Some((key_type, value_type));
+    let inserted_key = coerce("_key", key, key_type, shapes);
+    let inserted_value = coerce("_value", value, value_type, shapes);
+    if require_present {
+        let inspected = case::value_text("&_key", key, representation);
+        if same_layout && key == key_type {
+            write!(rust, "let mut _map = _map; let _entry = crate::ExnShared::make_mut(&mut _map).get_mut(&_key).ok_or_else(|| RuntimeError::Key({inspected}))?; *_entry = {inserted_value}; _map").unwrap();
+            return;
+        }
+        let absent = match fields {
+            Some((domain, _)) if shapes.overlaps(domain, key) => {
+                let found = map_lookup("_map", "&_key", key, domain, representation);
+                format!("({found}).is_none()")
+            }
+            _ => "true".into(),
+        };
+        write!(
+            rust,
+            "if {absent} {{ Err(RuntimeError::Key({inspected}))?; }} "
+        )
+        .unwrap();
+    }
+    if same_layout {
+        write!(rust, "let mut _map = _map; crate::ExnShared::make_mut(&mut _map).insert({inserted_key}, {inserted_value}); _map").unwrap();
+    } else {
+        rust.push_str(
+            "let mut _entries = std::collections::HashMap::with_capacity(_map.len() + 1); ",
+        );
+        if let Some((old_key, old_value)) = fields {
+            let widened_key = coerce("(*_old_key).clone()", old_key, key_type, shapes);
+            let widened_value = coerce("(*_old_value).clone()", old_value, value_type, shapes);
+            write!(rust, "for (_old_key, _old_value) in _map.iter() {{ _entries.insert({widened_key}, {widened_value}); }} ").unwrap();
+        }
+        write!(
+            rust,
+            "_entries.insert({inserted_key}, {inserted_value}); crate::ExnShared::new(_entries)"
+        )
+        .unwrap();
+    }
+}
+
+fn random_seed_component(
+    index: usize,
+    modulus: Option<u32>,
+    representation: Representation<'_>,
+) -> String {
+    let (small, wide) = if let Some(modulus) = modulus {
+        (
+            format!("(number.unsigned_abs() % {modulus}u64) as u32 + 1"),
+            format!(
+                "u32::try_from(number.as_ref().unsigned_abs() % ibig::UBig::from({modulus}u32)).expect(\"seed reduced to u32\") + 1"
+            ),
+        )
+    } else {
+        (
+            "number as u64".to_owned(),
+            "u64::try_from(number.as_ref() & &IBig::from(u64::MAX)).expect(\"seed masked to u64\")"
+                .to_owned(),
+        )
+    };
+    if representation.bigint {
+        let small = small.replace("number as u64", "*number as u64");
+        format!(
+            "match &_seed.{index} {{ Integer::Small(number) => {small}, Integer::Big(number) => {wide} }}"
+        )
+    } else {
+        format!("{{ let number = _seed.{index}; {small} }}")
+    }
 }
 
 fn emit_explicit_range_step(
