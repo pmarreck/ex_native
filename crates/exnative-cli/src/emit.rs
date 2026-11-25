@@ -273,6 +273,9 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         "throw",
         "exit",
         "list-access",
+        "function-apply",
+        "bad-function",
+        "range-step",
         "list-enumeration",
         "stream-consumption",
         "resource-consumption",
@@ -1332,13 +1335,21 @@ fn integer_operand(name: &str, ty: Type, shapes: &Shapes) -> Option<String> {
     if ty == Type::Integer {
         return Some(name.into());
     }
+    let pattern = integer_pattern("value", ty, shapes)?;
+    Some(format!(
+        "match {name} {{ {pattern} => value, _ => return Err(RuntimeError::Arithmetic) }}"
+    ))
+}
+
+fn integer_pattern(name: &str, ty: Type, shapes: &Shapes) -> Option<String> {
+    if ty == Type::Integer {
+        return Some(name.into());
+    }
     let (Type::Shape(id), Some(Shape::Union(members))) = (ty, shapes.get(ty)) else {
         return None;
     };
     let index = members.iter().position(|member| *member == Type::Integer)?;
-    Some(format!(
-        "match {name} {{ Shape{id}::V{index}(value) => value, _ => return Err(RuntimeError::Arithmetic) }}"
-    ))
+    Some(format!("Shape{id}::V{index}({name})"))
 }
 
 fn float_operand(variable: &str, ty: Type, bigint: bool) -> String {
@@ -1500,6 +1511,27 @@ fn expression<'a>(
             rust.push_str("})?; \"ok\" }");
         }
         ExprKind::ActorSelf => rust.push_str("_actor.pid()"),
+        ExprKind::BadFunction(value) => {
+            rust.push_str("{ let _invalid = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let text = case::value_text("&_invalid", value.ty, representation);
+            write!(rust, "; return Err(RuntimeError::BadFunction({text})); }}").unwrap();
+        }
+        ExprKind::BadArity {
+            function,
+            arity,
+            arguments,
+        } => {
+            rust.push_str("{ let _arguments = ");
+            expression(arguments, indices, rust, line, mappings, representation);
+            let details = if let Some(element) = list_element(arguments.ty, representation.shapes) {
+                let text = case::value_text("item", element, representation);
+                format!("_arguments.iter().map(|item| {text}).collect::<Vec<_>>().join(\", \")")
+            } else {
+                "String::new()".to_owned()
+            };
+            write!(rust, "; return Err(RuntimeError::BadArity {{ function: {function:?}, arity: {arity}, count: _arguments.len(), arguments: {details} }}); }}").unwrap();
+        }
         ExprKind::ActorMakeRef => rust.push_str("_actor.make_ref()?"),
         ExprKind::ActorAlive(pid) => {
             rust.push_str("if _actor.is_alive(");
@@ -3219,11 +3251,17 @@ fn expression<'a>(
                 write!(rust, "; {} }}", join_list(items.ty, representation.shapes)).unwrap();
             }
         }
-        ExprKind::RangeNew { first, last } => {
+        ExprKind::RangeNew { first, last, step } => {
             rust.push_str("{ let _first = ");
             expression(first, indices, rust, line, mappings, representation);
             rust.push_str("; let _last = ");
             expression(last, indices, rust, line, mappings, representation);
+            if let Some(step) = step {
+                rust.push_str("; let _step = ");
+                expression(step, indices, rust, line, mappings, representation);
+                emit_explicit_range_step(rust, [first.ty, last.ty, step.ty], representation);
+                return;
+            }
             let order = scalar_order(
                 Comparison::LessEqual,
                 Type::Integer,
@@ -3237,6 +3275,36 @@ fn expression<'a>(
             };
             write!(rust, "; let (_left, _right) = (&_first, &_last); let _step = if ({order}).is_le() {{ {up} }} else {{ warn_descending_range(); {down} }}; crate::ExnShared::new((_first, _last, _step)) }}").unwrap();
         }
+    }
+}
+
+fn emit_explicit_range_step(
+    rust: &mut String,
+    arguments: [Type; 3],
+    representation: Representation<'_>,
+) {
+    let values = ["&_first", "&_last", "&_step"];
+    let [first_text, last_text, step_text] = std::array::from_fn(|index| {
+        case::value_text(values[index], arguments[index], representation)
+    });
+    let error = format!(
+        "return Err(RuntimeError::RaisedArgument(format!(\"ranges (first..last//step) expect both sides to be integers and the step to be a non-zero integer, got: {{}}..{{}}//{{}}\", {first_text}, {last_text}, {step_text}).into_bytes()))"
+    );
+    let [first, last, step] = arguments;
+    let shapes = representation.shapes;
+    if let (Some(first), Some(last), Some(step)) = (
+        integer_pattern("_start", first, shapes),
+        integer_pattern("_end", last, shapes),
+        integer_pattern("_stride", step, shapes),
+    ) {
+        let nonzero = if representation.bigint {
+            "!_stride.is_zero()"
+        } else {
+            "*_stride != 0"
+        };
+        write!(rust, "; match (&_first, &_last, &_step) {{ ({first}, {last}, {step}) if {nonzero} => crate::ExnShared::new((_start.clone(), _end.clone(), _stride.clone())), _ => {error}, }} }}").unwrap();
+    } else {
+        write!(rust, "; {error}; }}").unwrap();
     }
 }
 

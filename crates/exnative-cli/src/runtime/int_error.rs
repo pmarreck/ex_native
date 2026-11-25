@@ -29,6 +29,13 @@ enum RuntimeError {
     DuplicateRegexNames,
     CaseClause(String),
     FunctionClause(&'static str),
+    BadFunction(String),
+    BadArity {
+        function: &'static str,
+        arity: usize,
+        count: usize,
+        arguments: String,
+    },
     Key(String),
     Match(String),
     WithClause(String),
@@ -86,6 +93,8 @@ impl RuntimeError {
             Self::RegexCompile(..) | Self::RegexPattern(..) => "Regex.CompileError",
             Self::CaseClause(_) => "CaseClauseError",
             Self::FunctionClause(_) => "FunctionClauseError",
+            Self::BadFunction(_) => "BadFunctionError",
+            Self::BadArity { .. } => "BadArityError",
             Self::Key(_) => "KeyError",
             Self::Match(_) => "MatchError",
             Self::WithClause(_) => "WithClauseError",
@@ -191,6 +200,15 @@ impl std::fmt::Display for RuntimeError {
             Self::InvalidTrapExit => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 2nd argument: invalid value for this process flag\n"),
             Self::ActorTerminated(reason) => write!(formatter, "** (exit) {reason}"),
             Self::ActorPanicked => formatter.write_str("actor application root panicked"),
+            Self::BadFunction(value) => write!(formatter, "** (BadFunctionError) expected a function, got: {value}"),
+            Self::BadArity { function, arity, count, arguments } => {
+                write!(formatter, "** (BadArityError) {function} with arity {arity} called with ")?;
+                match count {
+                    0 => formatter.write_str("no arguments"),
+                    1 => write!(formatter, "1 argument ({arguments})"),
+                    count => write!(formatter, "{count} arguments ({arguments})"),
+                }
+            }
             Self::ProcessRegistration(pid, name) => write!(
                 formatter,
                 "** (ArgumentError) could not register {pid} with name {} because it is not alive, the name is already taken, or it has already been given another name",

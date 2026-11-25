@@ -203,6 +203,22 @@ def check_additional(source, paths, root, env):
                   b"true\ntrue\nfalse\nfalse\nfalse\nfalse\n")
 
 
+def check_functional_fizzbuzz(source, paths, root, env):
+    oracle = ["elixir", "-r", source, "-e", "NativeFunctionalFizzbuzz.main()", "--"]
+    native = [paths["functional_fizzbuzz"]["executable"]] if paths else None
+    for args, limit in [((), 15), (("0",), 0), (("1",), 1), (("5",), 5), (("300",), 300)]:
+        words = []
+        for value in range(1, limit + 1):
+            word = ("Fizz" if value % 3 == 0 else "") + ("Buzz" if value % 5 == 0 else "")
+            words.append(word or str(value))
+        expected = lines(words) + b"\n"
+        beam = run([*oracle, *args], root, env)
+        assert beam.stdout == expected, (args, beam)
+        if native:
+            built = run([*native, *args], root, env)
+            assert built.stdout == beam.stdout and built.stderr == beam.stderr, (args, built)
+
+
 def check_resource_stream(source, paths, root, env):
     elixir = ["elixir", "-r", source, "-e", "NativeResourceStream.main()", "--"]
     native = [paths["stream_resource"]["executable"]] if paths else None
@@ -427,4 +443,5 @@ if __name__ == "__main__":
         check_sparkline(source.with_name("sparkline.ex"), paths, root, env)
         check_stream_iterate(source.with_name("stream.ex"), paths, root, env)
         check_resource_stream(source.with_name("resource.ex"), paths, root, env)
+        check_functional_fizzbuzz(source.with_name("functional-fizzbuzz.ex"), paths, root, env)
     print("Original Elixir snippets matched the native executables" if paths else "Elixir snippet outputs verified")

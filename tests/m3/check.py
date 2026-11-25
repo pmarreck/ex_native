@@ -538,6 +538,38 @@ def check_list_unions(source, paths, root, env):
         assert "list-pattern-union" in report["capabilities"] and report["dependencies"] == []
 
 
+def check_apply(source, paths, root, env):
+    oracle = ("elixir", "-r", source, "-e", "NativeApplyProbe.main()", "--")
+    for args, expected in [
+        ((), b"empty\n13\n27\n5\n"),
+        (("candidate",), b"empty\n"),
+        (("one",), b"5\n"), (("two",), b"11\n"),
+        (("text",), b"text\n"), (("number",), b"12\n"),
+        (("range",), b"4,2,0\n"),
+        (("bytes",), b"bytes!\n"),
+    ]:
+        beam = run(*oracle, *args, root=root, env=env)
+        assert beam.stdout == expected, (args, beam)
+        if paths:
+            native = run(paths["apply"]["executable"], *args, root=root, env=env)
+            assert native.stdout == beam.stdout and native.stderr == b"", (args, native)
+
+    range_error = b"** (ArgumentError) ranges (first..last//step) expect both sides to be integers and the step to be a non-zero integer, got: "
+    for arg, message in [
+        ("missing", b"** (BadArityError) &:erlang.integer_to_binary/1 with arity 1 called with no arguments"),
+        ("extra", b"** (BadArityError) &:erlang.integer_to_binary/1 with arity 1 called with 2 arguments (3, 21)"),
+        ("invalid", b'** (BadFunctionError) expected a function, got: "not callable"'),
+        ("zero-step", range_error + b"2..5//0"),
+        ("float-step", range_error + b"2..5//1.5"),
+        ("nonbinary", b"** (ArgumentError) construction of binary failed: segment 1 of type 'binary': expected a binary but got: :nonbinary"),
+    ]:
+        beam = run(*oracle, arg, root=root, env=env, status=1)
+        assert beam.stdout == b"" and message in beam.stderr.splitlines(), (arg, beam)
+        if paths:
+            native = run(paths["apply"]["executable"], arg, root=root, env=env, status=1)
+            assert native.stdout == b"" and native.stderr == message + b"\n", (arg, native)
+
+
 if __name__ == "__main__":
     fixtures = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -556,6 +588,7 @@ if __name__ == "__main__":
         check_conditionals(fixtures / "conditionals.ex", paths, root, env)
         check_bindings(fixtures / "bindings.ex", paths, root, env)
         check_captures(fixtures / "captures.ex", paths, root, env)
+        check_apply(fixtures / "apply.ex", paths, root, env)
         check_capture_arity(fixtures / "captures.ex", paths, root, env)
         check_aliases(fixtures / "aliases.ex", paths, root, env)
         check_strict_booleans(fixtures / "strict-booleans.ex", paths, root, env)

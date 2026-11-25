@@ -307,13 +307,17 @@ impl Proof<'_> {
             }
             ExprKind::Compare(_, left, right)
             | ExprKind::BinaryContains(left, right)
-            | ExprKind::StartsWith(left, right)
-            | ExprKind::RangeNew {
-                first: left,
-                last: right,
-            } => {
+            | ExprKind::StartsWith(left, right) => {
                 self.expression(left, bindings)?;
                 self.expression(right, bindings)?;
+                Ok(None)
+            }
+            ExprKind::RangeNew { first, last, step } => {
+                self.expression(first, bindings)?;
+                self.expression(last, bindings)?;
+                if let Some(step) = step {
+                    self.expression(step, bindings)?;
+                }
                 Ok(None)
             }
             ExprKind::Map(_)
@@ -395,7 +399,11 @@ impl Proof<'_> {
             | ExprKind::CollectorValue(_)
             | ExprKind::BitOffset(_)
             | ExprKind::Argv => Ok(None),
-            ExprKind::ActorAlive(value)
+            ExprKind::BadArity {
+                arguments: value, ..
+            }
+            | ExprKind::BadFunction(value)
+            | ExprKind::ActorAlive(value)
             | ExprKind::ActorUnregister(value)
             | ExprKind::ActorWhereis(value, _)
             | ExprKind::ActorMonitor { pid: value, .. }

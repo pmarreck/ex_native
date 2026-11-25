@@ -97,7 +97,7 @@ pub(super) fn build<'a>(
                 write!(rust, "_writer.{name}({args})?; ").unwrap();
             }
             BitPartKind::Slice(width) => {
-                rust.push_str("let _view = _bit_value.bit_view(); ");
+                emit_slice_view(rust, part.value.ty, segment, name, representation);
                 let value = case::value_text("&_bit_value", part.value.ty, representation);
                 match width {
                     BitWidth::Remaining(1) => rust.push_str("let _width = _view.bits; "),
@@ -118,6 +118,34 @@ pub(super) fn build<'a>(
         finish_bit_writer("_writer", expr.ty, representation)
     )
     .unwrap();
+}
+
+fn emit_slice_view(
+    rust: &mut String,
+    ty: Type,
+    segment: usize,
+    name: &str,
+    representation: Representation<'_>,
+) {
+    let members = representation.shapes.alternatives(&ty);
+    if members.iter().all(|member| member.is_bit_sequence()) {
+        rust.push_str("let _view = _bit_value.bit_view(); ");
+        return;
+    }
+    let Type::Shape(id) = ty else {
+        unreachable!("a mixed slice value uses a union layout");
+    };
+    rust.push_str("let _view = match &_bit_value { ");
+    for (index, member) in members.iter().copied().enumerate() {
+        write!(rust, "Shape{id}::V{index}(value) => ").unwrap();
+        if member.is_bit_sequence() {
+            rust.push_str("value.bit_view(), ");
+        } else {
+            let text = case::value_text("value", member, representation);
+            write!(rust, "return Err(RuntimeError::BitConstruction({segment}, {name:?}, format!(\"expected a binary but got: {{}}\", {text}))), ").unwrap();
+        }
+    }
+    rust.push_str("}; ");
 }
 
 fn float_input(

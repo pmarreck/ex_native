@@ -102,7 +102,7 @@ impl Analyzer<'_> {
                         .shapes
                         .alternatives(&value.ty)
                         .iter()
-                        .all(|ty| ty.is_bit_sequence())
+                        .any(|ty| ty.is_bit_sequence())
                     {
                         return Err(self.reject(
                             "EXN-TYPE-UNRESOLVED",
@@ -131,7 +131,11 @@ impl Analyzer<'_> {
                 BitPartKind::Integer(BitWidth::Sized { unit, .. }, _)
                 | BitPartKind::Slice(BitWidth::Sized { unit, .. }) => (unit % 8 == 0).then_some(0),
                 BitPartKind::Slice(BitWidth::Remaining(unit))
-                    if unit % 8 == 0 || value.ty == Type::Binary =>
+                    if unit % 8 == 0
+                        || !self
+                            .shapes
+                            .alternatives(&value.ty)
+                            .contains(&Type::Bitstring) =>
                 {
                     Some(0)
                 }

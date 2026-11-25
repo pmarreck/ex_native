@@ -250,6 +250,7 @@
         nested-binding-error = applicationFor patternFixtures "bindings" "NativeBindings.nested_failure/0" null;
         case = applicationFor patternFixtures "case" "NativeCase.main/0" null;
         captures = applicationFor patternFixtures "captures" "NativeCaptures.main/0" null;
+        apply = applicationFor patternFixtures "apply" "NativeApplyProbe.main/0" bigintVendor;
         capture-arity = applicationFor patternFixtures "captures" "NativeCaptures.arity/0" null;
         compound-failure = applicationFor patternFixtures "case" "NativeCase.compound_failure/0" null;
         map-failure = applicationFor patternFixtures "case" "NativeCase.map_failure/0" null;
@@ -606,6 +607,7 @@
         maze-render-benchmark = applicationFor snippetFixtures "maze" "Maze.benchmark/0" bigintVendor;
         duplicate = applicationFor snippetFixtures "maze" "Maze.repeat_fixture/0" bigintVendor;
         fizzbuzz = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.fizzbuzz/0" bigintVendor;
+        functional_fizzbuzz = applicationFor snippetFixtures "functional-fizzbuzz" "NativeFunctionalFizzbuzz.main/0" bigintVendor;
         factorial = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.factorial/0" bigintVendor;
         plain_factorial = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.plain_factorial/0" bigintVendor;
         fixed_factorial = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.fixed_factorial/0" bigintVendor;

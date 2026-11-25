@@ -120,7 +120,7 @@ pub enum Adapter {
     InspectBinary,
     Argv,
     Join { separator: bool },
-    RangeNew,
+    RangeNew { step: bool },
     SplitWords,
     StartsWith,
     ReplacePrefix,
@@ -145,6 +145,7 @@ pub enum Adapter {
     ErlangError,
     ArgumentException,
     FunctionArity,
+    FunctionApply,
     ListPredicate(ListPredicate),
     Transfer(TransferKind),
     IntegerUnary(Unary),
@@ -280,7 +281,8 @@ impl Adapter {
             ("erlang" | "Kernel", "send", 2) => Some(Self::ActorSend),
             ("Enum", "join", 1) => Some(Self::Join { separator: false }),
             ("Enum", "join", 2) => Some(Self::Join { separator: true }),
-            ("Range", "new", 2) => Some(Self::RangeNew),
+            ("Range", "new", 2) => Some(Self::RangeNew { step: false }),
+            ("Range", "new", 3) => Some(Self::RangeNew { step: true }),
             ("String", "to_charlist", 1) => Some(Self::StringToCharlist),
             ("String", "length", 1) => Some(Self::Grapheme(GraphemeOp::Length)),
             ("String", "graphemes", 1) => Some(Self::Grapheme(GraphemeOp::Split)),
@@ -338,6 +340,7 @@ impl Adapter {
             ("erlang", "error", 1) => Some(Self::ErlangError),
             ("ArgumentError", "exception", 1) => Some(Self::ArgumentException),
             ("erlang", "fun_info", 2) => Some(Self::FunctionArity),
+            ("erlang" | "Kernel", "apply", 2) => Some(Self::FunctionApply),
             ("erlang" | "Kernel", "throw", 1) => Some(Self::Transfer(TransferKind::Throw)),
             ("erlang" | "Kernel", "exit", 1) => Some(Self::Transfer(TransferKind::Exit)),
             ("String", "to_integer", 1) | ("erlang", "binary_to_integer", 1) => {
@@ -490,6 +493,7 @@ impl Adapter {
             Self::ErlangError => "erlang.error/1",
             Self::ArgumentException => "ArgumentError.exception/1",
             Self::FunctionArity => "erlang.fun_info/2",
+            Self::FunctionApply => "Kernel.apply/2",
             Self::ListPredicate(ListPredicate::FindIndex) => "Enum.find_index/2",
             Self::ListPredicate(ListPredicate::SplitWith) => "Enum.split_with/2",
             Self::Transfer(TransferKind::Throw) => "Kernel.throw/1",
@@ -522,7 +526,8 @@ impl Adapter {
             Self::ActorSend => "erlang.send/2",
             Self::Join { separator: false } => "Enum.join/1",
             Self::Join { separator: true } => "Enum.join/2",
-            Self::RangeNew => "Range.new/2",
+            Self::RangeNew { step: false } => "Range.new/2",
+            Self::RangeNew { step: true } => "Range.new/3",
             Self::ParseInteger => "String.to_integer/1",
             Self::ParseIntegerRadix => "String.to_integer/2",
             Self::FormatInteger => "Integer.to_string/1",
@@ -629,7 +634,8 @@ impl Adapter {
             | Self::ActorMonitor { .. }
             | Self::ActorDemonitor { .. } => "actor-context",
             Self::Join { .. } => "binary-assembly",
-            Self::RangeNew => "range-construction",
+            Self::RangeNew { step: false } => "range-construction",
+            Self::RangeNew { step: true } => "range-step",
             Self::IntegerUnary(_) | Self::IntegerBinary(_) => "integer-arithmetic",
             Self::FloatUnary(_) | Self::FloatBinary(_) => "float-arithmetic",
             Self::ParseInteger | Self::ParseIntegerRadix => "integer-parsing",
@@ -639,6 +645,7 @@ impl Adapter {
             Self::ShortBoolean(_) | Self::BooleanNot | Self::ErlangError => "boolean-short-circuit",
             Self::ArgumentException => "typed-struct",
             Self::FunctionArity => "function-introspection",
+            Self::FunctionApply => "function-apply",
             Self::ListPredicate(ListPredicate::FindIndex) => "enum-find-index",
             Self::ListPredicate(ListPredicate::SplitWith) => "enum-split-with",
             Self::Transfer(TransferKind::Throw) => "throw",
@@ -947,6 +954,10 @@ impl TypedExpr {
             | ExprKind::ChardataToBinary { value, .. }
             | ExprKind::BooleanNot(value)
             | ExprKind::FunctionArity(value, _)
+            | ExprKind::BadArity {
+                arguments: value, ..
+            }
+            | ExprKind::BadFunction(value)
             | ExprKind::BadBoolean { value, .. }
             | ExprKind::Raise(_, value)
             | ExprKind::Transfer(_, value)
@@ -1085,11 +1096,18 @@ impl TypedExpr {
                 regex: right,
                 ..
             }
-            | ExprKind::StartsWith(left, right)
-            | ExprKind::RangeNew {
+            | ExprKind::StartsWith(left, right) => {
+                (from_ref(left.as_ref()), from_ref(right.as_ref()), None)
+            }
+            ExprKind::RangeNew {
                 first: left,
                 last: right,
-            } => (from_ref(left.as_ref()), from_ref(right.as_ref()), None),
+                step,
+            } => (
+                from_ref(left.as_ref()),
+                from_ref(right.as_ref()),
+                step.as_deref(),
+            ),
             ExprKind::Join {
                 items,
                 separator,
@@ -1255,6 +1273,8 @@ impl TypedExpr {
     pub fn diverges(&self) -> bool {
         match &self.kind {
             ExprKind::BadBoolean { .. }
+            | ExprKind::BadArity { .. }
+            | ExprKind::BadFunction(_)
             | ExprKind::TailCall { .. }
             | ExprKind::Raise(..)
             | ExprKind::Transfer(..) => true,
@@ -1378,6 +1398,12 @@ pub enum ExprKind {
     },
     FunctionRef,
     FunctionArity(Box<TypedExpr>, Vec<i64>),
+    BadArity {
+        function: String,
+        arity: usize,
+        arguments: Box<TypedExpr>,
+    },
+    BadFunction(Box<TypedExpr>),
     ListPredicate {
         operation: ListPredicate,
         source: Box<TypedExpr>,
@@ -1638,6 +1664,7 @@ pub enum ExprKind {
     RangeNew {
         first: Box<TypedExpr>,
         last: Box<TypedExpr>,
+        step: Option<Box<TypedExpr>>,
     },
 }
 
@@ -1976,6 +2003,7 @@ struct CallFrame {
     instance: FunctionId,
 }
 
+#[derive(Clone)]
 struct Callable {
     target: FunctionId,
     remote: bool,
@@ -3083,7 +3111,6 @@ impl Analyzer<'_> {
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let mut clauses = Vec::with_capacity(members.len());
         for (member, ty) in members.into_iter().enumerate() {
-            let callable = self.callable(ty, &callee.span)?;
             let arguments = args
                 .iter()
                 .enumerate()
@@ -3100,7 +3127,34 @@ impl Analyzer<'_> {
                     },
                 })
                 .collect();
-            let body = self.call_captured(id, span, callable, arguments, Some(member))?;
+            let body = match self.callable(ty, &callee.span) {
+                Ok(callable) => self.call_captured(id, span, callable, arguments, Some(member))?,
+                Err(error)
+                    if matches!(
+                        self.shapes.get(ty),
+                        Some(Shape::StreamIterate { .. } | Shape::StreamResource { .. })
+                    ) =>
+                {
+                    return Err(error);
+                }
+                Err(_) => {
+                    self.record_capability("bad-function", "call with a non-function alternative");
+                    TypedExpr {
+                        id: format!("{id}.badfunction.{member}"),
+                        span: span.clone(),
+                        ty: Type::Atom,
+                        kind: ExprKind::BadFunction(Box::new(TypedExpr {
+                            id: format!("{id}.invalid-callee.{member}"),
+                            span: callee.span.clone(),
+                            ty,
+                            kind: ExprKind::CaseValue {
+                                subject: 0,
+                                steps: vec![MatchStep::Variant(member)],
+                            },
+                        })),
+                    }
+                }
+            };
             let receiver = TypedExpr {
                 id: format!("{id}.receiver.{member}"),
                 span: callee.span.clone(),
@@ -3147,6 +3201,114 @@ impl Analyzer<'_> {
                 span,
             )),
         }
+    }
+
+    fn apply_values(
+        &mut self,
+        callee: TypedExpr,
+        arguments: TypedExpr,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let functions = self.shapes.alternatives(&callee.ty).to_vec();
+        let lists = self.shapes.alternatives(&arguments.ty).to_vec();
+        if !self.shapes.is_list_domain(arguments.ty) {
+            return Err(self.reject(
+                "EXN-TYPE",
+                "apply requires a proper list of arguments",
+                &arguments.span,
+            ));
+        }
+
+        let value = |subject, ty, steps| TypedExpr {
+            id: format!("{}.apply.{subject}", arguments.id),
+            span: span.clone(),
+            ty,
+            kind: ExprKind::CaseValue { subject, steps },
+        };
+        let mut clauses = Vec::new();
+        for (function_index, function) in functions.iter().copied().enumerate() {
+            let callable = self.callable(function, &callee.span)?;
+            let arity = callable.target.arity - callable.captures.len();
+            let name = if callable.target.name.starts_with("__exnative_fn_") {
+                "anonymous function".to_owned()
+            } else {
+                let module = if callable.target.module == "erlang" {
+                    ":erlang"
+                } else {
+                    &callable.target.module
+                };
+                format!("&{module}.{}/{arity}", callable.target.name)
+            };
+            let variant = (functions.len() > 1).then_some(function_index);
+            for (list_index, list) in lists.iter().copied().enumerate() {
+                let list_variant = (lists.len() > 1).then_some(functions.len() + list_index);
+                let list_steps: Vec<_> = list_variant.into_iter().map(MatchStep::Variant).collect();
+                let checks = || {
+                    let mut checks = Vec::new();
+                    if let Some(id) = variant {
+                        checks.push(MatchCheck::Variant {
+                            value: value(0, callee.ty, Vec::new()),
+                            member: function_index,
+                            id,
+                        });
+                    }
+                    if let Some(id) = list_variant {
+                        checks.push(MatchCheck::Variant {
+                            value: value(1, arguments.ty, Vec::new()),
+                            member: list_index,
+                            id,
+                        });
+                    }
+                    checks
+                };
+                let clause = |checks, body| CaseClause {
+                    checks,
+                    bindings: Vec::new(),
+                    guards: Vec::new(),
+                    body,
+                };
+                let element = self.shapes.list_element(list).expect("checked proper list");
+                if arity == 0 || element.is_some() {
+                    let prefix = functions.len() + lists.len();
+                    let mut matched = checks();
+                    matched.push(MatchCheck::ListPrefix {
+                        value: value(1, list, list_steps.clone()),
+                        id: prefix,
+                        len: arity,
+                        exact: true,
+                    });
+                    let inputs = (0..arity)
+                        .map(|index| {
+                            value(
+                                1,
+                                element.expect("nonempty argument list"),
+                                vec![MatchStep::ListItem { prefix, index }],
+                            )
+                        })
+                        .collect();
+                    let body =
+                        self.call_captured(&arguments.id, span, callable.clone(), inputs, variant)?;
+                    clauses.push(clause(matched, body));
+                }
+                let failure = TypedExpr {
+                    id: format!("{}.badarity.{function_index}.{list_index}", arguments.id),
+                    span: span.clone(),
+                    ty: Type::Atom,
+                    kind: ExprKind::BadArity {
+                        function: name.clone(),
+                        arity,
+                        arguments: Box::new(value(1, list, list_steps)),
+                    },
+                };
+                clauses.push(clause(checks(), failure));
+            }
+        }
+        Ok(self.case_expression(
+            vec![callee, arguments],
+            clauses,
+            false,
+            MatchFailure::Unreachable,
+        ))
     }
 
     fn call_captured(
@@ -3832,6 +3994,11 @@ impl Analyzer<'_> {
                     ExprKind::Tuple(vec![field, count]),
                 )
             }
+            Adapter::FunctionApply => {
+                let function = args.next().expect("resolved apply function");
+                let arguments = args.next().expect("resolved apply list");
+                self.apply_values(function, arguments, span)?
+            }
             Adapter::ArgumentException => {
                 let options = args.next().expect("resolved ArgumentError.exception arity");
                 self.argument_exception(options)?
@@ -4244,11 +4411,16 @@ impl Analyzer<'_> {
                     },
                 )
             }
-            Adapter::RangeNew => {
+            Adapter::RangeNew { step } => {
                 let first = args.next().expect("resolved Range.new arity");
                 let last = args.next().expect("resolved Range.new arity");
-                self.require_integer(adapter, &first)?;
-                self.require_integer(adapter, &last)?;
+                let step = if step {
+                    Some(Box::new(args.next().expect("resolved Range.new step")))
+                } else {
+                    self.require_integer(adapter, &first)?;
+                    self.require_integer(adapter, &last)?;
+                    None
+                };
                 let declared = ["first", "last", "step"].map(str::to_owned);
                 let fields = declared
                     .iter()
@@ -4260,6 +4432,7 @@ impl Analyzer<'_> {
                     ExprKind::RangeNew {
                         first: Box::new(first),
                         last: Box::new(last),
+                        step,
                     },
                 )
             }

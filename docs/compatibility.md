@@ -123,6 +123,8 @@ A named capture can be stored, returned, and passed to a function. The tests cov
 
 `:erlang.fun_info/2` with literal `:arity` reports the Elixir argument count for a supported function value. Tests cover captures, closures with lexical state, and a runtime choice between arities. Reading arity leaves an otherwise unreachable function body out of the executable.
 
+`apply/2` invokes reachable captures and closures using typed proper lists. The runtime picks the layout of the actual callable and checks the argument count before invoking it. The fixture compares empty and reversed argument lists, captured state, choices of arity and list layout, and `BadArityError` for a named capture. A direct invocation can also dispatch a union containing a function and another value. It raises `BadFunctionError` if the nonfunction value is selected. [Application fixture](../tests/m3/apply.ex)
+
 ## Grapheme segmentation
 
 The native grapheme operations use Unicode 16.0 data from `unicode-segmentation` 1.12.0. Elixir 1.20.5 delegates segmentation to `:unicode_util.gc/1`, and the pinned OTP 28 oracle reports Unicode 16.0 for that module. Tests cover `String.length/1`, `graphemes/1`, `first/1`, `last/1`, `next_grapheme/1`, and `next_grapheme_size/1`. Each malformed byte forms its own grapheme. Slice results share the original bytes, including views into unaligned input. The next-grapheme operations grow the scan window only while the first cluster might continue. Programs that reach these adapters link the segmentation package, including programs that also require arbitrary-precision integers. [Elixir implementation](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/lib/string.ex#L2020-L2158) and [unicode-segmentation version history](https://github.com/unicode-rs/unicode-segmentation/blob/master/README.md)
@@ -242,6 +244,8 @@ The `NativeSnippetWorkloads.population_benchmark/0` entry point at `r119-94cd31`
 The two-million-input run took about 5.1 times as long in native code. The difference between the zero-work and full-run medians is approximately 1,679 ms for native and 83 ms for Elixir.
 
 ### Additional snippet survey
+
+The functional FizzBuzz example from sibling commit `ca0fe36` runs natively using its recursive `curry/3` and `apply/2`. It also exercises `Range.new/3` with a runtime endpoint and binary concatenation across a union. The fixtures compare FizzBuzz output through 300, an empty range, range-step errors, and a nonbinary concatenation error against Elixir. [Functional FizzBuzz fixture](../tests/snippets/functional-fizzbuzz.ex)
 
 Pinned Elixir 1.20.5 parses all 57 tracked Elixir files after the repairs at `10cad0f` and `732b255` in the snippet repository. The repairs also cover a UUID guard that previously failed during module compilation and replace the old chunk and partition APIs in two benchmarks and examples. Bounded probes extract the original module declarations where a script includes top-level benchmarks, CLI I/O, or ExUnit tests.
 
