@@ -184,6 +184,7 @@ pub enum Adapter {
     ErlangError,
     ArgumentException,
     FunctionArity,
+    HasFunctionArity,
     FunctionApply,
     ListPredicate(ListPredicate),
     ListMember,
@@ -214,6 +215,7 @@ pub enum Adapter {
     ListDuplicate,
     ListSequence(ListOperation),
     StreamIterate,
+    StreamUnfold,
     StreamResource,
     BinaryCopy,
     TupleSize,
@@ -250,6 +252,12 @@ pub enum ListOperation {
 pub enum StreamOperation {
     Take,
     Fetch,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ResourceMode {
+    Resource,
+    Unfold,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -414,6 +422,7 @@ impl Adapter {
             ("erlang", "error", 1) => Some(Self::ErlangError),
             ("ArgumentError", "exception", 1) => Some(Self::ArgumentException),
             ("erlang", "fun_info", 2) => Some(Self::FunctionArity),
+            ("erlang" | "Kernel", "is_function", 2) => Some(Self::HasFunctionArity),
             ("erlang" | "Kernel", "apply", 2) => Some(Self::FunctionApply),
             ("erlang" | "Kernel", "throw", 1) => Some(Self::Transfer(TransferKind::Throw)),
             ("erlang" | "Kernel", "exit", 1) => Some(Self::Transfer(TransferKind::Exit)),
@@ -481,6 +490,7 @@ impl Adapter {
             ("Enum", "take", 2) => Some(Self::ListSequence(ListOperation::Take)),
             ("Enum", "fetch", 2) => Some(Self::ListSequence(ListOperation::Fetch)),
             ("Stream", "iterate", 2) => Some(Self::StreamIterate),
+            ("Stream", "unfold", 2) => Some(Self::StreamUnfold),
             ("Stream", "resource", 3) => Some(Self::StreamResource),
             ("String", "duplicate", 2) | ("binary", "copy", 2) => Some(Self::BinaryCopy),
             ("erlang" | "Kernel", "tuple_size", 1) => Some(Self::TupleSize),
@@ -575,6 +585,7 @@ impl Adapter {
             Self::ErlangError => "erlang.error/1",
             Self::ArgumentException => "ArgumentError.exception/1",
             Self::FunctionArity => "erlang.fun_info/2",
+            Self::HasFunctionArity => "Kernel.is_function/2",
             Self::FunctionApply => "Kernel.apply/2",
             Self::ListPredicate(ListPredicate::FindIndex) => "Enum.find_index/2",
             Self::ListMember => ":lists.member/2",
@@ -683,6 +694,7 @@ impl Adapter {
             Self::ListSequence(ListOperation::Take) => "Enum.take/2",
             Self::ListSequence(ListOperation::Fetch) => "Enum.fetch/2",
             Self::StreamIterate => "Stream.iterate/2",
+            Self::StreamUnfold => "Stream.unfold/2",
             Self::StreamResource => "Stream.resource/3",
             Self::BinaryCopy => "binary.copy/2",
             Self::TupleSize => "Kernel.tuple_size/1",
@@ -752,6 +764,7 @@ impl Adapter {
             Self::ShortBoolean(_) | Self::BooleanNot | Self::ErlangError => "boolean-short-circuit",
             Self::ArgumentException => "typed-struct",
             Self::FunctionArity => "function-introspection",
+            Self::HasFunctionArity => "function-arity-test",
             Self::FunctionApply => "function-apply",
             Self::ListPredicate(ListPredicate::FindIndex) => "enum-find-index",
             Self::ListMember => "list-membership",
@@ -771,6 +784,7 @@ impl Adapter {
             | Self::ListFlatten { .. } => "typed-list",
             Self::ListSequence(_) | Self::ListDuplicate => "list-enumeration",
             Self::StreamIterate => "stream-iterate",
+            Self::StreamUnfold => "stream-unfold",
             Self::StreamResource => "stream-resource",
             Self::BinaryCopy => "binary-copy",
             Self::TupleSize | Self::TupleElement => "typed-tuple",
@@ -1261,6 +1275,7 @@ impl TypedExpr {
                 regex: right,
                 ..
             }
+            | ExprKind::HasFunctionArity(left, right)
             | ExprKind::ListMember(left, right)
             | ExprKind::StartsWith(left, right) => {
                 (from_ref(left.as_ref()), from_ref(right.as_ref()), None)
@@ -1597,6 +1612,7 @@ pub enum ExprKind {
     },
     FunctionRef,
     FunctionArity(Box<TypedExpr>, Vec<i64>),
+    HasFunctionArity(Box<TypedExpr>, Box<TypedExpr>),
     BadArity {
         function: String,
         arity: usize,
@@ -1755,6 +1771,7 @@ pub enum ExprKind {
     },
     ResourceConsume {
         operation: StreamOperation,
+        mode: ResourceMode,
         stream: Box<TypedExpr>,
         bound: Box<TypedExpr>,
         state: Type,
@@ -3607,7 +3624,11 @@ impl Analyzer<'_> {
                 Err(error)
                     if matches!(
                         self.shapes.get(ty),
-                        Some(Shape::StreamIterate { .. } | Shape::StreamResource { .. })
+                        Some(
+                            Shape::StreamIterate { .. }
+                                | Shape::StreamUnfold { .. }
+                                | Shape::StreamResource { .. }
+                        )
                     ) =>
                 {
                     return Err(error);
@@ -4495,6 +4516,14 @@ impl Analyzer<'_> {
                 Type::Atom,
                 ExprKind::BooleanNot(Box::new(args.next().expect("resolved not arity"))),
             ),
+            Adapter::HasFunctionArity => {
+                let function = args.next().expect("resolved function value");
+                let arity = args.next().expect("resolved function arity");
+                (
+                    Type::Atom,
+                    ExprKind::HasFunctionArity(Box::new(function), Box::new(arity)),
+                )
+            }
             Adapter::FunctionArity => {
                 let function = args.next().expect("resolved fun_info arity");
                 let field = args.next().expect("resolved fun_info arity");
@@ -4510,16 +4539,18 @@ impl Analyzer<'_> {
                     .alternatives(&function.ty)
                     .iter()
                     .map(|&ty| {
-                        if matches!(
-                            self.shapes.get(ty),
-                            Some(Shape::StreamIterate { .. } | Shape::StreamResource { .. })
-                        ) {
-                            return Ok(2);
-                        }
-                        let callable = self.callable(ty, &function.span)?;
-                        Ok((callable.target.arity - callable.captures.len()) as i64)
+                        self.shapes
+                            .function_arity(ty)
+                            .map(|arity| arity as i64)
+                            .ok_or_else(|| {
+                                self.reject(
+                                    "EXN-CALL",
+                                    "invocation requires function values for all alternatives",
+                                    &function.span,
+                                )
+                            })
                     })
-                    .collect::<Result<_, Diagnostic>>()?;
+                    .collect::<Result<_, _>>()?;
                 let count = TypedExpr {
                     id: format!("{}.arity", function.id),
                     span: function.span.clone(),
@@ -5368,10 +5399,10 @@ impl Analyzer<'_> {
                     ExprKind::ListDuplicate(Box::new(item), Box::new(count)),
                 )
             }
-            Adapter::StreamIterate => {
-                let initial = args.next().expect("resolved Stream.iterate initial value");
-                let next = args.next().expect("resolved Stream.iterate callback");
-                return self.stream_iterate(initial, next);
+            Adapter::StreamIterate | Adapter::StreamUnfold => {
+                let initial = args.next().expect("resolved stream initial value");
+                let next = args.next().expect("resolved stream callback");
+                return self.stream_sequence(adapter, initial, next);
             }
             Adapter::StreamResource => {
                 let start = args
@@ -5388,7 +5419,11 @@ impl Analyzer<'_> {
                 if matches!(operation, ListOperation::Take | ListOperation::Fetch)
                     && matches!(
                         self.shapes.get(list.ty),
-                        Some(Shape::StreamIterate { .. } | Shape::StreamResource { .. })
+                        Some(
+                            Shape::StreamIterate { .. }
+                                | Shape::StreamUnfold { .. }
+                                | Shape::StreamResource { .. }
+                        )
                     )
                 {
                     let bound = args.next().expect("resolved stream bound");

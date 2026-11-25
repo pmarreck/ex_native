@@ -27,6 +27,10 @@ pub enum Shape {
         initial: Type,
         next: Type,
     },
+    StreamUnfold {
+        initial: Type,
+        next: Type,
+    },
     StreamResource {
         start: Type,
         next: Type,
@@ -97,9 +101,9 @@ impl Shapes {
             Some(Shape::List(Some(value)) | Shape::ListPrefix { element: value, .. }) => {
                 self.contains_foreign_handle(*value)
             }
-            Some(Shape::StreamIterate { initial, next }) => {
-                self.contains_foreign_handle(*initial) || self.contains_foreign_handle(*next)
-            }
+            Some(
+                Shape::StreamIterate { initial, next } | Shape::StreamUnfold { initial, next },
+            ) => self.contains_foreign_handle(*initial) || self.contains_foreign_handle(*next),
             Some(Shape::StreamResource { start, next, after }) => [*start, *next, *after]
                 .into_iter()
                 .any(|value| self.contains_foreign_handle(value)),
@@ -119,6 +123,19 @@ impl Shapes {
         match self.get(*ty) {
             Some(Shape::Union(types)) => types,
             _ => std::slice::from_ref(ty),
+        }
+    }
+
+    pub fn function_arity(&self, ty: Type) -> Option<usize> {
+        match self.get(ty) {
+            Some(Shape::Function { id, .. }) => Some(id.arity),
+            Some(Shape::Closure { id, captures }) => Some(id.arity - captures.len()),
+            Some(
+                Shape::StreamIterate { .. }
+                | Shape::StreamUnfold { .. }
+                | Shape::StreamResource { .. },
+            ) => Some(2),
+            _ => None,
         }
     }
 
@@ -176,7 +193,10 @@ impl Shapes {
             Some(Shape::Map(..)) => false,
             Some(Shape::Closure { .. }) => false,
             Some(
-                Shape::RegexProgram | Shape::StreamIterate { .. } | Shape::StreamResource { .. },
+                Shape::RegexProgram
+                | Shape::StreamIterate { .. }
+                | Shape::StreamUnfold { .. }
+                | Shape::StreamResource { .. },
             ) => false,
             Some(Shape::Function { .. }) => true,
             Some(Shape::ActorPid | Shape::ActorReference | Shape::ForeignHandle(_)) => false,
@@ -202,9 +222,9 @@ impl Shapes {
             Some(Shape::Map(fields, _)) => {
                 fields.is_none_or(|(key, value)| self.is_sendable(key) && self.is_sendable(value))
             }
-            Some(Shape::StreamIterate { initial, next }) => {
-                self.is_sendable(*initial) && self.is_sendable(*next)
-            }
+            Some(
+                Shape::StreamIterate { initial, next } | Shape::StreamUnfold { initial, next },
+            ) => self.is_sendable(*initial) && self.is_sendable(*next),
             Some(Shape::StreamResource { start, next, after }) => [*start, *next, *after]
                 .into_iter()
                 .all(|ty| self.is_sendable(ty)),
@@ -366,6 +386,10 @@ impl Shapes {
 
     pub fn stream_iterate(&mut self, initial: Type, next: Type) -> Type {
         self.intern(Shape::StreamIterate { initial, next })
+    }
+
+    pub fn stream_unfold(&mut self, initial: Type, next: Type) -> Type {
+        self.intern(Shape::StreamUnfold { initial, next })
     }
 
     pub fn stream_resource(&mut self, start: Type, next: Type, after: Type) -> Type {

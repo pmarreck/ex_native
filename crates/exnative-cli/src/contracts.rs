@@ -527,7 +527,9 @@ fn native_name(ty: Type, shapes: &Shapes) -> &'static str {
             Shape::ActorPid => "a local actor PID",
             Shape::ActorReference => "a local actor reference",
             Shape::ForeignHandle(_) => "a scoped C handle",
-            Shape::StreamIterate { .. } | Shape::StreamResource { .. } => "a lazy stream",
+            Shape::StreamIterate { .. }
+            | Shape::StreamUnfold { .. }
+            | Shape::StreamResource { .. } => "a lazy stream",
             Shape::Union(_) => "a finite union",
         },
     }

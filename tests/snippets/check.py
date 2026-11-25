@@ -442,6 +442,45 @@ def check_resource_stream(source, paths, root, env):
             assert result.stderr.startswith(error), (args, result.stderr)
 
 
+def check_stream_unfold(source, paths, root, env):
+    beam = ["elixir", "-r", source, "-e", "NativeStreamUnfold.main()", "--"]
+    native = [paths["stream_unfold"]["executable"]] if paths else None
+    counts = (0, 1, 8, 50, 100)
+    fib = lines(",".join(str(fibonacci(index)) for index in range(1, count + 1)) for count in counts)
+    setup = b"seed\ncallback\nconstructed\ntrue\n"
+    all_steps = b"0\n1\n2\n3\n"
+    for command, args, expected in [
+        ("fib", list(map(str, counts)), fib),
+        ("take", ["0"], setup + b"taken\n\n"),
+        ("take", ["2"], setup + b"0\n1\ntaken\n10,11\n"),
+        ("take", ["8"], setup + all_steps + b"taken\n10,11,12\n"),
+        ("take", ["-2"], setup + all_steps + b"taken\n11,12\n"),
+        ("take", [str(-(2**90))], setup + all_steps + b"taken\n10,11,12\n"),
+        ("fetch", ["1"], setup + b"0\n1\n11\n"),
+        ("fetch", ["3"], setup + all_steps + b"missing\n"),
+        ("fetch", ["-2"], setup + all_steps + b"11\n"),
+        ("fetch", ["-4"], setup + all_steps + b"missing\n"),
+        ("layouts", [], b"a,1,2\n"),
+        ("arity", ["1"], b"unmatched\nfalse\ntrue\nfalse\n"),
+        ("arity", ["2"], b"matched\ntrue\nfalse\nfalse\n"),
+        ("arity", [str(2**90)], b"unmatched\nfalse\nfalse\nfalse\n"),
+    ]:
+        oracle = run([*beam, command, *args], root, env)
+        assert oracle.stdout == expected and oracle.stderr == b"", (command, args, oracle)
+        if native:
+            actual = run([*native, command, *args], root, env)
+            assert actual.stdout == expected and actual.stderr == b"", (command, args, actual)
+    for command in [beam, native] if native else [beam]:
+        for args, output, error in [
+            (["invalid"], b"", b"** (CaseClauseError) no case clause matching:\n\n    {:invalid}"),
+            (["arity", "-1"], b"unmatched\n", b"** (ArgumentError) errors were found at the given arguments:\n\n  * 2nd argument: out of range"),
+            (["arity-type", "bad"], b"", b"** (ArgumentError) errors were found at the given arguments:\n\n  * 2nd argument: not an integer"),
+        ]:
+            result = subprocess.run([*command, *args], cwd=root, env=env, capture_output=True, timeout=30)
+            assert result.returncode == 1 and result.stdout == output, result
+            assert result.stderr.startswith(error), result.stderr
+
+
 def check_stream_iterate(source, paths, root, env):
     elixir = ["elixir", "-r", source, "-e", "NativeStreamIterate.main()", "--"]
     native = [paths["stream_iterate"]["executable"]] if paths else None
@@ -605,6 +644,7 @@ if __name__ == "__main__":
         check_printable(source.with_name("printable.ex"), paths, root, env)
         check_sparkline(source.with_name("sparkline.ex"), paths, root, env)
         check_stream_iterate(source.with_name("stream.ex"), paths, root, env)
+        check_stream_unfold(source.with_name("stream.ex"), paths, root, env)
         check_resource_stream(source.with_name("resource.ex"), paths, root, env)
         check_functional_fizzbuzz(source.with_name("functional-fizzbuzz.ex"), paths, root, env)
         check_rle(source.with_name("rle.ex"), paths, root, env)

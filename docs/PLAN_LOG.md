@@ -70,3 +70,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [M7] Extend fixed-point pruning qualification to additional dispatch and typed runtime layouts, and verify binary size and startup time on representative workloads.
 - [x] [M7] Beat pinned Elixir’s steady-state maze traversal time with an allocation-optimized native profile.
 - [x] [C interoperability] Extend C declarations to standalone borrowed arrays and owned handles with explicit cleanup.
+- [x] [M6] Lower lazy Stream.unfold/2 for typed states and qualify the original Fibonacci example.

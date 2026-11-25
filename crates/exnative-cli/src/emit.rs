@@ -354,6 +354,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         "list-access",
         "function-apply",
         "bad-function",
+        "function-arity-test",
         "range-step",
         "grapheme-range",
         "list-enumeration",
@@ -1083,7 +1084,7 @@ fn emit_shape(rust: &mut String, id: usize, shape: &Shape, representation: Repre
         Shape::ActorReference => {
             writeln!(rust, "type Shape{id} = actor_runtime::ActorReference;\n").unwrap()
         }
-        Shape::StreamIterate { initial, next } => {
+        Shape::StreamIterate { initial, next } | Shape::StreamUnfold { initial, next } => {
             writeln!(
                 rust,
                 "type Shape{id} = crate::ExnShared<({}, {})>;\n",
@@ -2068,6 +2069,42 @@ fn expression<'a>(
             rust.push_str(" } }");
         }
         ExprKind::FunctionRef => rust.push_str("()"),
+        ExprKind::HasFunctionArity(function, arity) => {
+            rust.push_str("{ let _function = ");
+            expression(function, indices, rust, line, mappings, representation);
+            rust.push_str("; let _arity = ");
+            expression(arity, indices, rust, line, mappings, representation);
+            let expected = typed_operand("_arity", arity.ty, Type::Integer, representation);
+            let noninteger =
+                "errors were found at the given arguments:\n\n  * 2nd argument: not an integer";
+            let negative =
+                "errors were found at the given arguments:\n\n  * 2nd argument: out of range";
+            write!(rust, "; let _requested = ({expected}).ok_or_else(|| RuntimeError::RaisedArgument({noninteger:?}.as_bytes().to_vec()))?; ").unwrap();
+            let count = if representation.bigint {
+                format!(
+                    "match _requested {{ Integer::Small(n) if n >= 0 => Some(n), Integer::Big(n) if n.as_ref() >= &IBig::from(0) => None, _ => return Err(RuntimeError::RaisedArgument({negative:?}.as_bytes().to_vec())), }}"
+                )
+            } else {
+                format!(
+                    "if _requested < 0 {{ return Err(RuntimeError::RaisedArgument({negative:?}.as_bytes().to_vec())); }} else {{ Some(_requested) }}"
+                )
+            };
+            write!(rust, "let _expected = {count}; let _actual: Option<i64> = ").unwrap();
+            let domain = representation.shapes;
+            if let (Type::Shape(id), Some(Shape::Union(members))) =
+                (function.ty, domain.get(function.ty))
+            {
+                rust.push_str("match _function { ");
+                for (index, &member) in members.iter().enumerate() {
+                    let actual = domain.function_arity(member);
+                    write!(rust, "Shape{id}::V{index}(_) => {actual:?}, ").unwrap();
+                }
+                rust.push('}');
+            } else {
+                write!(rust, "{:?}", domain.function_arity(function.ty)).unwrap();
+            }
+            rust.push_str("; if _expected.is_some() && _actual == _expected { \"true\" } else { \"false\" } }");
+        }
         ExprKind::FunctionArity(function, arities) => {
             rust.push_str("{ let _function = ");
             expression(function, indices, rust, line, mappings, representation);
@@ -4328,7 +4365,7 @@ fn grapheme_outcome(
     format!("match {width} {{ Some(width) => {found}, None => {nil} }}")
 }
 
-fn grapheme_operand(
+fn typed_operand(
     value: &str,
     source: Type,
     expected: Type,
@@ -4365,11 +4402,11 @@ fn grapheme_range(
             format!("{{ let number = {value}; {small} }}")
         }
     };
-    let text = grapheme_operand("_grapheme_text", text_type, Type::Binary, representation);
-    let index = grapheme_operand("_grapheme_index", index_type, Type::Integer, representation);
+    let text = typed_operand("_grapheme_text", text_type, Type::Binary, representation);
+    let index = typed_operand("_grapheme_index", index_type, Type::Integer, representation);
     let mut result_code = String::new();
     if let Some(count) = count_type {
-        let count = grapheme_operand("_grapheme_count", count, Type::Integer, representation);
+        let count = typed_operand("_grapheme_count", count, Type::Integer, representation);
         let size = coordinate("_length");
         write!(result_code, "let _length = ({count}).ok_or({error})?; let (_negative, _count) = {size}; if _negative {{ return Err({error}); }} if _count == 0 {{ Binary::Literal(&[]) }} else {{ ").unwrap();
     }

@@ -70,6 +70,7 @@ impl TypePredicate {
                     Shape::Function { .. }
                         | Shape::Closure { .. }
                         | Shape::StreamIterate { .. }
+                        | Shape::StreamUnfold { .. }
                         | Shape::StreamResource { .. }
                 )
             ),

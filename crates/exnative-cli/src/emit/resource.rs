@@ -1,5 +1,5 @@
-use super::{Mapping, Representation, coerce, expression, signed_offset, type_name};
-use crate::analysis::{ExprKind, FunctionId, StreamOperation, Type, TypedExpr};
+use super::{Mapping, Representation, case, coerce, expression, signed_offset, type_name};
+use crate::analysis::{ExprKind, FunctionId, ResourceMode, StreamOperation, Type, TypedExpr};
 use crate::shapes::Shape;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -14,6 +14,7 @@ pub(super) fn consume<'a>(
 ) {
     let ExprKind::ResourceConsume {
         operation,
+        mode,
         stream,
         bound,
         state,
@@ -83,6 +84,7 @@ pub(super) fn consume<'a>(
         emit_batch(
             rust,
             next.ty,
+            *mode,
             *state,
             *element,
             await_cleanup,
@@ -118,6 +120,7 @@ pub(super) fn consume<'a>(
 fn emit_batch(
     rust: &mut String,
     ty: Type,
+    mode: ResourceMode,
     state: Type,
     element: Option<Type>,
     await_cleanup: &str,
@@ -130,18 +133,40 @@ fn emit_batch(
             rust.push_str("match _batch { ");
             for (index, member) in members.iter().enumerate() {
                 write!(rust, "Shape{id}::V{index}(_batch) => {{ ").unwrap();
-                emit_batch(rust, *member, state, element, await_cleanup, representation);
+                emit_batch(
+                    rust,
+                    *member,
+                    mode,
+                    state,
+                    element,
+                    await_cleanup,
+                    representation,
+                );
                 rust.push_str("}, ");
             }
             rust.push_str("} ");
         }
-        Some(Shape::Tuple(fields)) => {
-            let [entries, step_state] = fields.as_slice() else {
-                unreachable!()
-            };
-            let next_state = coerce("_batch.1.clone()", *step_state, state, shapes);
-            write!(rust, "_state = {next_state}; let _entries = &_batch.0; ").unwrap();
-            emit_entries(rust, *entries, element, await_cleanup, representation);
+        Some(Shape::Tuple(fields)) if fields.len() == 2 => {
+            let next_state = coerce("_batch.1.clone()", fields[1], state, shapes);
+            write!(rust, "_state = {next_state}; ").unwrap();
+            match mode {
+                ResourceMode::Resource => {
+                    rust.push_str("let _entries = &_batch.0; ");
+                    emit_entries(rust, fields[0], element, await_cleanup, representation);
+                }
+                ResourceMode::Unfold => {
+                    let element = element.expect("the unfold step yields a value");
+                    let item = coerce("_batch.0.clone()", fields[0], element, shapes);
+                    write!(rust, "if _accept({item}) {{ break 'resource; }} ").unwrap();
+                }
+            }
+        }
+        _ if mode == ResourceMode::Unfold => {
+            if ty == Type::Atom {
+                rust.push_str("if _batch == \"nil\" { break 'resource; } ");
+            }
+            let value = case::value_text("&_batch", ty, representation);
+            write!(rust, "return Err(RuntimeError::CaseClause({value})); ").unwrap();
         }
         _ => unreachable!("resource next callback returns a pair"),
     }

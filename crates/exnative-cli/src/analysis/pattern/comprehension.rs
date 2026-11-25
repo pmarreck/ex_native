@@ -3,7 +3,7 @@ use super::{
 };
 use crate::analysis::{
     Adapter, CollectorValue, CustomCollector, ForCollection, ForDomain, Iteration, ListDomain,
-    ListPredicate, StreamOperation,
+    ListPredicate, ResourceMode, StreamOperation,
 };
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
@@ -25,14 +25,19 @@ enum ForTerminal<'a> {
 }
 
 impl Analyzer<'_> {
-    pub(in crate::analysis) fn stream_iterate(
+    pub(in crate::analysis) fn stream_sequence(
         &mut self,
+        adapter: Adapter,
         initial: TypedExpr,
         next: TypedExpr,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        self.iteration_callback(&next, Adapter::StreamIterate.name(), 1)?;
-        let layout = self.shapes.stream_iterate(initial.ty, next.ty);
-        Ok((layout, ExprKind::Tuple(vec![initial, next])))
+        self.iteration_callback(&next, adapter.name(), 1)?;
+        let type_id = if adapter == Adapter::StreamUnfold {
+            self.shapes.stream_unfold(initial.ty, next.ty)
+        } else {
+            self.shapes.stream_iterate(initial.ty, next.ty)
+        };
+        Ok((type_id, ExprKind::Tuple(vec![initial, next])))
     }
 
     pub(in crate::analysis) fn stream_resource(
@@ -65,7 +70,7 @@ impl Analyzer<'_> {
         }
         let (initial, callback) = match self.shapes.get(stream.ty) {
             Some(Shape::StreamIterate { initial, next }) => (*initial, *next),
-            Some(Shape::StreamResource { .. }) => {
+            Some(Shape::StreamResource { .. } | Shape::StreamUnfold { .. }) => {
                 return self.consume_resource(operation, stream, bound, span);
             }
             _ => unreachable!("stream consumer requires a stream"),
@@ -134,23 +139,49 @@ impl Analyzer<'_> {
         bound: TypedExpr,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        let Some(Shape::StreamResource { start, next, after }) = self.shapes.get(stream.ty) else {
-            unreachable!("resource enumeration requires resource callbacks");
+        let stage = |label: &str, ty, kind| TypedExpr {
+            id: format!("{}.stream.{label}", stream.id),
+            span: span.clone(),
+            ty,
+            kind,
         };
-        let (start, next, after) = (*start, *next, *after);
-        let start = self.call_stream_field(&stream, 0, start, None, span)?;
-        let (state, next) = self.stable_state(
-            start.ty,
-            span,
-            Adapter::StreamResource.name(),
-            |analyzer, state| {
-                let step = analyzer.call_stream_field(&stream, 1, next, Some(state), span)?;
-                let (successor, _) = analyzer.resource_layout(&step)?;
-                Ok((step, successor))
-            },
-        )?;
-        let after = self.call_stream_field(&stream, 2, after, Some(state), span)?;
-        let (_, element) = self.resource_layout(&next)?;
+        let (start, next, after, mode, name) = match self.shapes.get(stream.ty) {
+            Some(Shape::StreamResource { start, next, after }) => {
+                let (start, next, after) = (*start, *next, *after);
+                (
+                    self.call_stream_field(&stream, 0, start, None, span)?,
+                    next,
+                    Some(after),
+                    ResourceMode::Resource,
+                    Adapter::StreamResource.name(),
+                )
+            }
+            Some(Shape::StreamUnfold { initial, next }) => (
+                stage("initial", *initial, ExprKind::StreamField(0)),
+                *next,
+                None,
+                ResourceMode::Unfold,
+                Adapter::StreamUnfold.name(),
+            ),
+            _ => unreachable!("finite stream layout"),
+        };
+        let layout = |analyzer: &mut Self, step: &TypedExpr| {
+            if mode == ResourceMode::Unfold {
+                Ok(analyzer.unfold_layout(step))
+            } else {
+                analyzer.resource_layout(step)
+            }
+        };
+        let (state, next) = self.stable_state(start.ty, span, name, |analyzer, state| {
+            let step = analyzer.call_stream_field(&stream, 1, next, Some(state), span)?;
+            let (successor, _) = layout(analyzer, &step)?;
+            Ok((step, successor))
+        })?;
+        let after = match after {
+            Some(after) => self.call_stream_field(&stream, 2, after, Some(state), span)?,
+            None => stage("cleanup", Type::Atom, ExprKind::Atom("nil".into())),
+        };
+        let (_, element) = layout(self, &next)?;
         let hit = if operation == StreamOperation::Fetch {
             element.map(|element| self.shapes.tuple(vec![Type::Atom, element]))
         } else {
@@ -160,11 +191,12 @@ impl Analyzer<'_> {
             StreamOperation::Take => self.shapes.list(element),
             StreamOperation::Fetch => self.shapes.union(hit.into_iter().chain([Type::Atom])),
         };
-        self.record_capability("resource-consumption", Adapter::StreamResource.name());
+        self.record_capability("resource-consumption", name);
         Ok((
             ty,
             ExprKind::ResourceConsume {
                 operation,
+                mode,
                 stream: Box::new(stream),
                 bound: Box::new(bound),
                 state,
@@ -173,6 +205,22 @@ impl Analyzer<'_> {
                 callbacks: Box::new([start, next, after]),
             },
         ))
+    }
+
+    fn unfold_layout(&mut self, step: &TypedExpr) -> (Option<Type>, Option<Type>) {
+        let mut states = Vec::new();
+        let mut items = Vec::new();
+        for &ty in self.shapes.alternatives(&step.ty) {
+            if let Some(Shape::Tuple(fields)) = self.shapes.get(ty)
+                && let [element, state] = fields.as_slice()
+            {
+                items.push(*element);
+                states.push(*state);
+            }
+        }
+        let state = (!states.is_empty()).then(|| self.shapes.union(states));
+        let element = (!items.is_empty()).then(|| self.shapes.union(items));
+        (state, element)
     }
 
     fn resource_layout(

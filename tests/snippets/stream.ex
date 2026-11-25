@@ -71,3 +71,74 @@ defmodule NativeStreamIterate do
     end
   end
 end
+
+defmodule NativeStreamUnfold do
+  def main do
+    case System.argv() do
+      ["fib" | counts] ->
+        for count <- counts do
+          {1, 1}
+          |> Stream.unfold(fn {a, b} -> {a, {b, a + b}} end)
+          |> Enum.take(String.to_integer(count))
+          |> Enum.join(",")
+          |> IO.puts()
+        end
+
+      ["take", count] ->
+        result = Enum.take(finite(), String.to_integer(count))
+        IO.puts("taken")
+        IO.puts(Enum.join(result, ","))
+
+      ["fetch", index] ->
+        case Enum.fetch(finite(), String.to_integer(index)) do
+          {:ok, value} -> IO.puts(value)
+          :error -> IO.puts("missing")
+        end
+
+      ["layouts"] ->
+        IO.puts(Enum.join(Enum.take(Stream.unfold(:start, &advance/1), 10), ","))
+
+      ["arity", argument] ->
+        width = String.to_integer(argument)
+        stream = Stream.unfold(0, fn _ -> nil end)
+        IO.puts(arity_guard(stream, width))
+        IO.puts(is_function(stream, width))
+        IO.puts(is_function(&advance/1, width))
+        IO.puts(is_function(:atom, width))
+
+      ["arity-type", argument] ->
+        arity = if argument == "bad", do: :bad, else: String.to_integer(argument)
+        IO.puts(is_function(&advance/1, arity))
+
+      ["invalid"] ->
+        Enum.take(Stream.unfold(:start, fn _ -> {:invalid} end), 1)
+    end
+  end
+
+  defp finite do
+    stream = Stream.unfold(seed(), callback())
+    IO.puts("constructed")
+    IO.puts(is_function(stream, 2))
+    stream
+  end
+
+  defp seed do
+    IO.puts("seed")
+    0
+  end
+
+  defp callback do
+    IO.puts("callback")
+    fn number ->
+      IO.puts(number)
+      if number < 3, do: {10 + number, number + 1}, else: nil
+    end
+  end
+
+  defp arity_guard(value, width) when is_function(value, width), do: :matched
+  defp arity_guard(_, _), do: :unmatched
+
+  defp advance(:start), do: {"a", 1}
+  defp advance(number) when is_integer(number) and number < 3, do: {number, number + 1}
+  defp advance(_), do: nil
+end

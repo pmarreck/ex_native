@@ -352,6 +352,7 @@ impl Proof<'_> {
             | ExprKind::Join { .. }
             | ExprKind::Regex { .. }
             | ExprKind::RegexCompile { .. }
+            | ExprKind::HasFunctionArity(..)
             | ExprKind::ListMember(..)
             | ExprKind::ForeignScope { .. }
             | ExprKind::ForeignCallback
