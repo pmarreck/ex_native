@@ -15,7 +15,7 @@ def run(*command, cwd, env, status=0):
     return result
 
 
-def check(export, fixture, ffi_source, ffi_fixture, scratch):
+def check(export, fixture, ffi_source, ffi_fixture, shared_source, shared_libraries, scratch):
     local_bin = scratch / "bin"
     local_bin.mkdir()
     compiler = local_bin / "exn"
@@ -201,6 +201,16 @@ def check(export, fixture, ffi_source, ffi_fixture, scratch):
     rejected = run(compiler, "build", *arguments, invalid, "--out", "failed-foreign", cwd=scratch, env=env, status=1)
     assert b"expected a static archive" in rejected.stderr
     assert not (scratch / "failed-foreign").exists()
+
+    shared_arguments = (shared_source, "--entry", "NativeSharedLibrary.main/0", "--native", "--dynamic")
+    native = run(
+        compiler, "run", *shared_arguments, "--debug", "--",
+        shared_libraries / "library one.so", shared_libraries / "library two.so",
+        cwd=scratch, env=env,
+    )
+    assert native.stdout == b"library\nvalue\n31\n32\n211\n33\n2.5\n24\n54\n", native
+    rejected = run(compiler, "build", *shared_arguments, "--small", cwd=scratch, env=env, status=2)
+    assert b"--dynamic requires the release or debug profile" in rejected.stderr, rejected
 
 
 if __name__ == "__main__":

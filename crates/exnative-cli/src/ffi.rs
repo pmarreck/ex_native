@@ -93,6 +93,15 @@ pub struct Callback {
 }
 
 impl Callback {
+    pub fn bridge(&self) -> String {
+        let mut name = format!("exn_callback_{}", self.result.name());
+        for scalar in &self.args {
+            name.push('_');
+            name.push_str(scalar.name());
+        }
+        name
+    }
+
     pub fn rust(&self) -> String {
         let args = std::iter::once("*mut std::ffi::c_void")
             .chain(self.args.iter().map(|scalar| scalar.rust()))

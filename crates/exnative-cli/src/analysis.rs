@@ -138,6 +138,7 @@ pub enum RandomAlgorithm {
 pub enum Adapter {
     Random(RandomOp),
     ForeignCall,
+    ForeignSharedCall,
     ForeignWithHandle,
     EtfServe(EtfPayload),
     ActorSelf,
@@ -324,6 +325,7 @@ impl Adapter {
             ("erlang" | "Kernel", "max", 2) => Some(Self::Extremum { max: true }),
             ("erlang" | "Kernel", "min", 2) => Some(Self::Extremum { max: false }),
             ("ExNative.FFI", "call", 2) => Some(Self::ForeignCall),
+            ("ExNative.FFI", "call_shared", 3) => Some(Self::ForeignSharedCall),
             ("ExNative.FFI", "with_handle", 4) => Some(Self::ForeignWithHandle),
             ("IO", "puts", 1) => Some(Self::Puts),
             ("Kernel", "inspect", 1) => Some(Self::InspectScalar),
@@ -610,6 +612,7 @@ impl Adapter {
             Self::Extremum { max: true } => "Kernel.max/2",
             Self::Extremum { max: false } => "Kernel.min/2",
             Self::ForeignCall => "ExNative.FFI.call/2",
+            Self::ForeignSharedCall => "ExNative.FFI.call_shared/3",
             Self::ForeignWithHandle => "ExNative.FFI.with_handle/4",
             Self::ActorSelf => "erlang.self/0",
             Self::ActorMakeRef => "erlang.make_ref/0",
@@ -744,7 +747,7 @@ impl Adapter {
             Self::EtfServe(_) => "etf-worker",
             Self::Random(_) => "random",
             Self::Extremum { .. } => "comparison",
-            Self::ForeignCall | Self::ForeignWithHandle => "c-ffi",
+            Self::ForeignCall | Self::ForeignSharedCall | Self::ForeignWithHandle => "c-ffi",
             Self::ActorSelf
             | Self::ActorSpawn { .. }
             | Self::ActorLink { .. }
@@ -1002,6 +1005,7 @@ pub struct Program {
     pub actor_exit: Type,
     pub actor_failures: Option<ActorFailures>,
     pub foreign: BTreeMap<String, Prototype>,
+    pub shared_foreign: Vec<Prototype>,
     pub transfer_type: Type,
     pub atom_words: atom_words::Domains,
     pub atom_inspections: BTreeMap<String, String>,
@@ -1126,11 +1130,12 @@ impl TypedExpr {
             } => (items, &[], None),
             ExprKind::ForeignCall {
                 arguments,
+                library,
                 callback,
                 ..
             } => (
+                library.as_deref().map_or(&[], from_ref),
                 arguments,
-                &[],
                 callback.as_deref().map(|callback| &callback.body),
             ),
             ExprKind::ForeignScope {
@@ -1595,6 +1600,7 @@ pub struct ForeignInvocation {
 pub enum ExprKind {
     ForeignCall {
         prototype: Prototype,
+        library: Option<Box<TypedExpr>>,
         arguments: Vec<TypedExpr>,
         callback: Option<Box<ForeignInvocation>>,
     },
@@ -2140,6 +2146,7 @@ pub fn analyze(
         actor_exit: analyzer.actor_exit,
         actor_failures: analyzer.actor_failures,
         foreign: BTreeMap::new(),
+        shared_foreign: Vec::new(),
         shapes: analyzer.shapes,
         dispatchers: Vec::new(),
         suspending,
@@ -2212,31 +2219,40 @@ pub fn analyze(
             let mut conflict = None;
             function.body.walk(&mut |expr| {
                 let prototypes = match &expr.kind {
-                    ExprKind::ForeignCall { prototype, .. } => {
-                        if release_symbols.contains(prototype.symbol.as_str()) {
+                    ExprKind::ForeignCall { prototype, library, .. } => {
+                        let shared = library.is_some();
+                        if !shared && release_symbols.contains(prototype.symbol.as_str()) {
                             conflict.get_or_insert_with(|| Diagnostic::error(
                                 "EXN-FFI",
                                 "a scoped C release function can only be invoked by ExNative.FFI.with_handle/4",
                             ).at(&expr.span));
                         }
-                        [Some(prototype), None]
+                        [Some((prototype, shared)), None]
                     }
-                    ExprKind::ForeignScope { acquire, release, .. } => [Some(acquire), Some(release)],
+                    ExprKind::ForeignScope { acquire, release, .. } => [
+                        Some((acquire, false)), Some((release, false))
+                    ],
                     _ => [None, None],
                 };
-                for prototype in prototypes.into_iter().flatten() {
-                    let previous = program
-                        .foreign
-                        .entry(prototype.symbol.clone())
-                        .or_insert_with(|| prototype.clone());
-                    if previous != prototype {
-                        conflict.get_or_insert_with(|| {
-                            Diagnostic::error(
-                                "EXN-FFI",
-                                format!("conflicting C declarations for {}", prototype.symbol),
-                            )
-                            .at(&expr.span)
-                        });
+                for (prototype, shared) in prototypes.into_iter().flatten() {
+                    if shared {
+                        if !program.shared_foreign.contains(prototype) {
+                            program.shared_foreign.push(prototype.clone());
+                        }
+                    } else {
+                        let previous = program
+                            .foreign
+                            .entry(prototype.symbol.clone())
+                            .or_insert_with(|| prototype.clone());
+                        if previous != prototype {
+                            conflict.get_or_insert_with(|| {
+                                Diagnostic::error(
+                                    "EXN-FFI",
+                                    format!("conflicting C declarations for {}", prototype.symbol),
+                                )
+                                .at(&expr.span)
+                            });
+                        }
                     }
                     for record in prototype.records() {
                         let previous = records.entry(&record.tag).or_insert(record);
@@ -4897,7 +4913,20 @@ impl Analyzer<'_> {
             Adapter::ForeignCall => {
                 let prototype = args.next().expect("resolved C declaration");
                 let arguments = args.next().expect("resolved C arguments");
-                self.foreign_call(prototype, arguments, false)?
+                self.foreign_call(prototype, arguments, false, None)?
+            }
+            Adapter::ForeignSharedCall => {
+                let library = args.next().expect("resolved C library path");
+                if library.ty != Type::Binary {
+                    return Err(self.reject(
+                        "EXN-FFI",
+                        "a C shared library path must be a binary",
+                        &library.span,
+                    ));
+                }
+                let prototype = args.next().expect("resolved C function declaration");
+                let arguments = args.next().expect("resolved C argument list");
+                self.foreign_call(prototype, arguments, false, Some(library))?
             }
             Adapter::ForeignWithHandle => {
                 if self.target != Target::Native {
@@ -6263,6 +6292,7 @@ impl Analyzer<'_> {
         declaration: TypedExpr,
         arguments: TypedExpr,
         scoped: bool,
+        library: Option<TypedExpr>,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let ExprKind::Binary(source) = &declaration.kind else {
             return Err(self.reject(
@@ -6358,6 +6388,7 @@ impl Analyzer<'_> {
             prototype.result.elixir(&mut self.shapes),
             ExprKind::ForeignCall {
                 prototype,
+                library: library.map(Box::new),
                 arguments: items,
                 callback,
             },
@@ -6438,9 +6469,10 @@ impl Analyzer<'_> {
         callback: TypedExpr,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        let (handle_type, acquire) = self.foreign_call(acquisition, arguments, true)?;
+        let (handle_type, acquire) = self.foreign_call(acquisition, arguments, true, None)?;
         let ExprKind::ForeignCall {
             prototype: acquire,
+            library: None,
             arguments,
             callback: None,
         } = acquire

@@ -108,6 +108,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
     let records: BTreeMap<_, _> = program
         .foreign
         .values()
+        .chain(&program.shared_foreign)
         .flat_map(Prototype::records)
         .map(|record| (&record.tag, record))
         .collect();
@@ -143,17 +144,25 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
             .join(", ");
         writeln!(rust, "unsafe extern \"C\" {{\n    #[link_name = {:?}]\n    fn exn_c_{}({parameters}) -> {};\n}}\n",
             prototype.symbol, prototype.symbol, prototype.result.rust()).unwrap();
-        for parameter in &prototype.parameters {
-            if let Parameter::Callback(signature) = parameter {
-                emit_callback_bridge(&mut rust, &prototype.symbol, signature);
-            }
-        }
     }
     if program
         .reachability
         .capabilities
         .contains_key("scoped-c-callback")
     {
+        let bridges: BTreeMap<_, _> = program
+            .foreign
+            .values()
+            .chain(&program.shared_foreign)
+            .flat_map(|prototype| &prototype.parameters)
+            .filter_map(|parameter| match parameter {
+                Parameter::Callback(signature) => Some((signature.bridge(), signature)),
+                _ => None,
+            })
+            .collect();
+        for (bridge, signature) in bridges {
+            emit_callback_bridge(&mut rust, &bridge, signature);
+        }
         rust.push_str(include_str!("runtime/foreign_callback.rs"));
         rust.push('\n');
     }
@@ -163,6 +172,10 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         .contains_key("c-ffi-owned")
     {
         rust.push_str(include_str!("runtime/foreign_handle.rs"));
+        rust.push('\n');
+    }
+    if !program.shared_foreign.is_empty() {
+        rust.push_str(include_str!("runtime/shared_library.rs"));
         rust.push('\n');
     }
     let actor_context = program
@@ -396,6 +409,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
     let runtime_errors = regex
         || etf_worker
         || !program.foreign.is_empty()
+        || !program.shared_foreign.is_empty()
         || actor_context
         || !program.suspending.is_empty()
         || scalar_inspection
@@ -1795,10 +1809,16 @@ fn expression<'a>(
     match &expr.kind {
         ExprKind::ForeignCall {
             prototype,
+            library,
             arguments,
             callback,
         } => {
             rust.push_str("{ ");
+            if let Some(library) = library {
+                rust.push_str("let _ffi_library = ");
+                expression(library, indices, rust, line, mappings, representation);
+                rust.push_str("; ");
+            }
             for (index, argument) in arguments.iter().enumerate() {
                 write!(rust, "let _arg{index} = ").unwrap();
                 expression(argument, indices, rust, line, mappings, representation);
@@ -1844,9 +1864,9 @@ fn expression<'a>(
                         representation,
                     )
                 };
-                write!(rust, "; Ok({result}) }}); let (_ffi_trampoline, _ffi_context) = exn_callback_for_{}(&mut _ffi_scope); ", prototype.symbol).unwrap();
+                write!(rust, "; Ok({result}) }}); let (_ffi_trampoline, _ffi_context) = {}(&mut _ffi_scope); ", signature.bridge()).unwrap();
             }
-            emit_foreign_call(rust, prototype, representation);
+            emit_foreign_call(rust, prototype, library.is_some(), representation);
         }
         ExprKind::ForeignScope {
             acquire,
@@ -1864,7 +1884,7 @@ fn expression<'a>(
             rust.push_str("let _ffi_callback = ");
             expression(callback, indices, rust, line, mappings, representation);
             rust.push_str("; let _acquired = { ");
-            emit_foreign_call(rust, acquire, representation);
+            emit_foreign_call(rust, acquire, false, representation);
             let error = format!("C acquisition function {} returned null", acquire.symbol);
             write!(rust, "; let _pointer = std::ptr::NonNull::new(_acquired.0).ok_or_else(|| RuntimeError::Raised({error:?}.as_bytes().to_vec()))?; let _guard = ForeignHandleGuard {{ pointer: _pointer, release: exn_c_{} }}; let _ffi_resource = _guard.borrow_handle(); ", release.symbol).unwrap();
             expression(body, indices, rust, line, mappings, representation);
@@ -4062,7 +4082,7 @@ fn checked_scalar_to_c(
     }
 }
 
-fn emit_callback_bridge(rust: &mut String, symbol: &str, signature: &Callback) {
+fn emit_callback_bridge(rust: &mut String, bridge: &str, signature: &Callback) {
     let pointer_type = signature.rust();
     let result = signature.result.rust();
     let types = signature
@@ -4082,8 +4102,10 @@ fn emit_callback_bridge(rust: &mut String, symbol: &str, signature: &Callback) {
         .map(|index| format!("value{index}"))
         .collect::<Vec<_>>()
         .join(", ");
-    writeln!(rust, r#"
-fn exn_callback_for_{symbol}<F>(scope: &mut ScopedCallback<F>) -> ({pointer_type}, *mut std::ffi::c_void)
+    writeln!(
+        rust,
+        r#"
+fn {bridge}<F>(scope: &mut ScopedCallback<F>) -> ({pointer_type}, *mut std::ffi::c_void)
 where
     F: FnMut({types}) -> Result<{result}, RuntimeError>,
 {{
@@ -4096,7 +4118,9 @@ where
     }}
     (trampoline::<F>, std::ptr::from_mut(scope).cast())
 }}
-"#).unwrap();
+"#
+    )
+    .unwrap();
 }
 
 fn scalar_from_c(value: &str, scalar: Scalar, representation: Representation<'_>) -> String {
@@ -4111,7 +4135,12 @@ fn scalar_from_c(value: &str, scalar: Scalar, representation: Representation<'_>
     }
 }
 
-fn emit_foreign_call(rust: &mut String, prototype: &Prototype, representation: Representation<'_>) {
+fn emit_foreign_call(
+    rust: &mut String,
+    prototype: &Prototype,
+    shared: bool,
+    representation: Representation<'_>,
+) {
     let mut arguments = Vec::new();
     for (index, parameter) in prototype.parameters.iter().enumerate() {
         let argument = index + 1;
@@ -4178,12 +4207,37 @@ fn emit_foreign_call(rust: &mut String, prototype: &Prototype, representation: R
         arguments.push(format!("_native{index}"));
     }
     let arguments = arguments.join(", ");
-    write!(
-        rust,
-        "let _result = unsafe {{ exn_c_{}({arguments}) }}; ",
-        prototype.symbol
-    )
-    .unwrap();
+    if shared {
+        let types = prototype
+            .parameters
+            .iter()
+            .map(|parameter| match parameter {
+                Parameter::Value(value) => value.rust(),
+                Parameter::BorrowedBytes => "*const u8, usize".into(),
+                Parameter::BorrowedArray { scalar, .. } => format!("*const {}", scalar.rust()),
+                Parameter::Callback(signature) => {
+                    format!("{}, *mut std::ffi::c_void", signature.rust())
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let result = prototype.result.rust();
+        let mut symbol = prototype.symbol.as_bytes().to_vec();
+        symbol.push(0);
+        let path = if representation.owned_binary {
+            "_ffi_library.as_bytes()"
+        } else {
+            "_ffi_library"
+        };
+        write!(rust, "let _address = shared_library::symbol({path}, &{symbol:?})?; let _function: unsafe extern \"C\" fn({types}) -> {result} = unsafe {{ std::mem::transmute(_address) }}; let _result = unsafe {{ _function({arguments}) }}; ").unwrap();
+    } else {
+        write!(
+            rust,
+            "let _result = unsafe {{ exn_c_{}({arguments}) }}; ",
+            prototype.symbol
+        )
+        .unwrap();
+    }
     if prototype
         .parameters
         .iter()

@@ -25,7 +25,3 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 ## M11
 
 - [ ] Verify the full acceptance matrix on each claimed platform and prepare the release evidence, runnable examples, and license report.
-
-## C interoperability
-
-- [ ] Support declared shared libraries in a loader-enabled build profile and verify symbol resolution and loader errors.

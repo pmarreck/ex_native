@@ -1,9 +1,16 @@
 { pkgs, rust, allocatorSource }:
-{ src, release ? true, cargoVendor ? null, actorVendor ? null, pcre2 ? null, ryu ? null, smallSysroot ? null, fastAllocator ? null, smallAllocatorVendor ? null, cArchives ? [] }:
+{ src, release ? true, dynamic ? false, cargoVendor ? null, actorVendor ? null, pcre2 ? null, ryu ? null, smallSysroot ? null, fastAllocator ? null, smallAllocatorVendor ? null, cArchives ? [] }:
 assert smallSysroot == null || release;
 assert fastAllocator == null || (release && smallSysroot == null);
 assert smallAllocatorVendor == null || smallSysroot != null;
+assert !dynamic || (smallSysroot == null && fastAllocator == null);
 let
+  environment = if dynamic then pkgs.stdenv else pkgs.stdenvNoCC;
+  target = if dynamic then "x86_64-unknown-linux-gnu" else "x86_64-unknown-linux-musl";
+  targetEnv = if dynamic then "X86_64_UNKNOWN_LINUX_GNU" else "X86_64_UNKNOWN_LINUX_MUSL";
+  linkerFlags = if dynamic
+    then "-Clinker=cc -Ctarget-feature=-crt-static"
+    else "-Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes";
   vendors = builtins.filter (vendor: vendor != null) [ cargoVendor actorVendor smallAllocatorVendor ];
   vendor =
     if vendors == [ ] then null
@@ -13,7 +20,7 @@ let
       paths = vendors;
     };
 in
-pkgs.stdenvNoCC.mkDerivation {
+environment.mkDerivation {
   pname = "exnative-application";
   version = "0.0.0";
   inherit src;
@@ -38,15 +45,15 @@ pkgs.stdenvNoCC.mkDerivation {
     ${pkgs.lib.optionalString (fastAllocator != null) ''
       cat ${allocatorSource} >> src/main.rs
     ''}
-    export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes${pkgs.lib.optionalString (pcre2 != null) " -Lnative=${pcre2}/lib"}${pkgs.lib.optionalString (ryu != null) " -Lnative=${ryu}/lib"}${pkgs.lib.optionalString (smallSysroot != null) " --sysroot ${smallSysroot}"}${pkgs.lib.optionalString (vendor != null) " --remap-path-prefix=${vendor}=/exnative-vendor"}${pkgs.lib.optionalString (fastAllocator != null) " -Clink-arg=${fastAllocator}/lib/libmimalloc.a"}${pkgs.lib.concatMapStrings (archive: " -Clink-arg=${archive}") cArchives}"
+    export CARGO_TARGET_${targetEnv}_RUSTFLAGS="${linkerFlags}${pkgs.lib.optionalString (pcre2 != null) " -Lnative=${pcre2}/lib"}${pkgs.lib.optionalString (ryu != null) " -Lnative=${ryu}/lib"}${pkgs.lib.optionalString (smallSysroot != null) " --sysroot ${smallSysroot}"}${pkgs.lib.optionalString (vendor != null) " --remap-path-prefix=${vendor}=/exnative-vendor"}${pkgs.lib.optionalString (fastAllocator != null) " -Clink-arg=${fastAllocator}/lib/libmimalloc.a"}${pkgs.lib.concatMapStrings (archive: " -Clink-arg=${archive}") cArchives}"
     cargo ${pkgs.lib.optionalString (smallSysroot != null) "-Z panic-immediate-abort "}build --frozen ${if release then "--release" else ""} \
-      --target x86_64-unknown-linux-musl --message-format=json-render-diagnostics > cargo-build.jsonl
-    cargo ${pkgs.lib.optionalString (smallSysroot != null) "-Z panic-immediate-abort "}metadata --frozen --format-version=1 --filter-platform x86_64-unknown-linux-musl > cargo-metadata.json
+      --target ${target} --message-format=json-render-diagnostics > cargo-build.jsonl
+    cargo ${pkgs.lib.optionalString (smallSysroot != null) "-Z panic-immediate-abort "}metadata --frozen --format-version=1 --filter-platform ${target} > cargo-metadata.json
     runHook postBuild
   '';
   installPhase = ''
     runHook preInstall
-    install -m 755 target/x86_64-unknown-linux-musl/${if release then "release" else "debug"}/exnative-application "$out"
+    install -m 755 target/${target}/${if release then "release" else "debug"}/exnative-application "$out"
     mkdir -p "$evidence"
     cp Cargo.toml Cargo.lock cargo-build.jsonl cargo-metadata.json reachability.json source-map.json "$evidence/"
     cp src/main.rs "$evidence/main.rs"

@@ -58,61 +58,33 @@
         name = "exnative-bigint-grapheme-vendor";
         paths = [ bigintVendor graphemeVendor ];
       };
-      regexPcre2 = pkgs.pkgsMusl.pcre2.overrideAttrs (_: {
-        version = "10.47";
-        src = pkgs.fetchurl {
-          url = "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.47/pcre2-10.47.tar.bz2";
-          hash = "sha256-R/6MmUYSUNQviebo/a66naBXhV0G63/AjZygP9CNe8c=";
-        };
-        configureFlags = [ "--enable-static" "--disable-shared" "--disable-jit" ];
-      });
-      floatShort = pkgs.pkgsMusl.stdenv.mkDerivation {
-        pname = "exnative-otp-float-short";
-        inherit (beam.erlang) src version;
-        strictDeps = true;
-        dontConfigure = true;
-        buildPhase = ''
-          runHook preBuild
-          cat > float_short.c <<'EOF'
-          #include <stddef.h>
-          #include "ryu.h"
-
-          size_t exnative_float_short(double value, unsigned char *output, size_t capacity) {
-              if (capacity < 25) {
-                  return 0;
-              }
-              return (size_t)d2s_buffered_n(value, (char *)output);
-          }
-          EOF
-          "$CC" -O2 -Ierts/emulator/ryu -c erts/emulator/ryu/d2s.c -o d2s.o
-          "$CC" -O2 -Ierts/emulator/ryu -c float_short.c -o float_short.o
-          "$AR" rcs libexnative_float_short.a float_short.o d2s.o
-          runHook postBuild
-        '';
-        installPhase = ''
-          runHook preInstall
-          install -Dm644 libexnative_float_short.a "$out/lib/libexnative_float_short.a"
-          runHook postInstall
-        '';
-        meta.license = pkgs.lib.licenses.boost;
-      };
+      cRuntime = import ./nix/c-runtime.nix { inherit pkgs; erlang = beam.erlang; };
+      regexPcre2 = cRuntime.buildRegexPcre2 pkgs.pkgsMusl;
+      floatShort = cRuntime.buildFloatShort pkgs.pkgsMusl;
+      dynamicFloatShort = cRuntime.buildFloatShort pkgs;
       fastAllocator = pkgs.pkgsStatic.mimalloc.overrideAttrs (old: {
         cmakeFlags = (old.cmakeFlags or [ ]) ++ [ "-DMI_OVERRIDE=OFF" ];
       });
       appBuilder = pkgs.writeText "exnative-build.nix" ''
-        { srcDir, release, bigint, graphemes ? false, regex ? false, floatText ? false, actors ? false, small ? false, smallAllocator ? false, fast ? false, cArchivesJson ? "[]" }:
-        (import ${./nix/application.nix} {
+        { srcDir, release, bigint, graphemes ? false, regex ? false, floatText ? false, actors ? false, small ? false, smallAllocator ? false, fast ? false, dynamic ? false, cArchivesJson ? "[]" }:
+        let
           pkgs = import ${nixpkgs} { system = "${system}"; };
+          cRuntime = import ${./nix/c-runtime.nix} { inherit pkgs; erlang = pkgs.beam28Packages.erlang; };
+        in
+        (import ${./nix/application.nix} {
+          inherit pkgs;
           rust = builtins.storePath "${rust}";
           allocatorSource = ${allocatorSource};
         }) {
           src = builtins.path { path = /. + srcDir; name = "exnative-generated"; };
-          inherit release;
+          inherit release dynamic;
           fastAllocator = if fast then builtins.storePath "${fastAllocator}" else null;
           smallAllocatorVendor = if smallAllocator then builtins.storePath "${smallAllocatorVendor}" else null;
           smallSysroot = if small then builtins.storePath "${smallSysroot}" else null;
-          pcre2 = if regex then builtins.storePath "${regexPcre2.out}" else null;
-          ryu = if floatText then builtins.storePath "${floatShort}" else null;
+          pcre2 = if !regex then null else if dynamic then (cRuntime.buildRegexPcre2 pkgs).out
+            else builtins.storePath "${regexPcre2.out}";
+          ryu = if !floatText then null else if dynamic then cRuntime.buildFloatShort pkgs
+            else builtins.storePath "${floatShort}";
           actorVendor = if actors then builtins.storePath "${actorVendor}" else null;
           cArchives = map (archive: builtins.path {
             path = /. + archive;
@@ -716,12 +688,45 @@
         ryu = floatShort;
         cArchives = [ "${cFixtures}/libexnative-fixture.a" ];
       };
+      sharedLibraries = pkgs.stdenv.mkDerivation {
+        pname = "exnative-shared-fixtures";
+        version = "0";
+        dontUnpack = true;
+        buildPhase = ''
+          "$CC" -std=c11 -O2 -shared -fPIC -Dbase_increment=20 ${./tests/ffi/shared.c} -o "library one.so"
+          "$CC" -std=c11 -O2 -shared -fPIC -Dbase_increment=200 ${./tests/ffi/shared.c} -o "library two.so"
+        '';
+        installPhase = ''
+          mkdir -p "$out"
+          cp "library one.so" "library two.so" "$out/"
+        '';
+      };
+      sharedLibraryApplication = applicationWith ./tests/ffi "shared" "NativeSharedLibrary.main/0" {
+        dynamic = true;
+        cargoVendor = bigintVendor;
+        ryu = dynamicFloatShort;
+      };
       ffi = pkgs.runCommand "exnative-c-scalar-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
-        passthru = { inherit cFixtures; };
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 pkgs.binutils ];
+        passthru = { inherit cFixtures sharedLibraries; };
       } ''
         python3 -B ${./tests/ffi/check.py} ${compiler}/bin/exn ${./tests/ffi/scalars.ex} \
           ${cScalars} ${cScalars.evidence} ${cFixtures}/oracle ${./tests/ffi/callbacks.ex} ${cCallbacks}
+        readelf -l ${sharedLibraryApplication} | grep -F ld-linux-x86-64.so.2
+        ${sharedLibraryApplication} "${sharedLibraries}/library one.so" "${sharedLibraries}/library two.so" > actual
+        printf '%s\n' library value 31 32 211 33 2.5 24 54 > expected
+        diff -u expected actual
+        if ${sharedLibraryApplication} missing "$TMPDIR/absent.so" 2> missing.err; then exit 1; fi
+        grep -F 'could not load C library' missing.err
+        if ${sharedLibraryApplication} symbol "${sharedLibraries}/library one.so" 2> symbol.err; then exit 1; fi
+        grep -F 'could not resolve C symbol "no_such_function"' symbol.err
+        if ${sharedLibraryApplication} nul 2> nul.err; then exit 1; fi
+        grep -Fx '** (ArgumentError) C shared library path contains a NUL byte' nul.err
+        if exn check ${./tests/ffi/shared.ex} --native --entry NativeSharedLibrary.bad_path/0 2> path.err; then exit 1; fi
+        grep -F 'a C shared library path must be a binary' path.err
+        if exn build ${./tests/ffi/shared.ex} --native --entry NativeSharedLibrary.main/0 --out require-dynamic 2> profile.err; then exit 1; fi
+        grep -F 'building a program with shared C calls requires --dynamic' profile.err
+        test ! -e require-dynamic
         touch "$out"
       '';
       snippetFixtures = ./tests/snippets;
@@ -784,7 +789,8 @@
         name = "exnative-host-check";
         runtimeInputs = [ pkgs.python3 pkgs.bubblewrap pkgs.binutils elixir beam.erlang ];
         text = ''
-          exec python3 -B ${./tests/m1/host.py} ${pathExport} ${fixtures}/hello.ex ${./tests/ffi/scalars.ex} ${cFixtures}
+          exec python3 -B ${./tests/m1/host.py} ${pathExport} ${fixtures}/hello.ex ${./tests/ffi/scalars.ex} ${cFixtures} \
+            ${./tests/ffi/shared.ex} ${sharedLibraries}
         '';
       };
       releaseCheck = pkgs.runCommand "exnative-release-completeness" {

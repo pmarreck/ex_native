@@ -48,6 +48,7 @@ Options:
   --small                  Release profile with a smaller Rust standard library
   --fast                   Release profile with mimalloc for allocation-heavy applications
   --link-static FILE       Link a static archive for reached C declarations
+  --dynamic               Enable the glibc shared-library loader for build or run
   --help, --about           Usage and build identity";
 
 type Failure = (u8, Diagnostic);
@@ -103,6 +104,7 @@ struct Options {
     entry: FunctionId,
     output: Option<PathBuf>,
     profile: ApplicationProfile,
+    dynamic: bool,
     archives: Vec<PathBuf>,
 }
 
@@ -170,7 +172,14 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
                         .ok_or_else(|| invocation("cannot derive executable name from source"))?,
                 ),
             };
-            build(&program, &path, options.profile, &options.archives, json)?;
+            build(
+                &program,
+                &path,
+                options.profile,
+                options.dynamic,
+                &options.archives,
+                json,
+            )?;
         }
         Action::Run => {
             let scratch = tempfile::tempdir().map_err(internal)?;
@@ -179,6 +188,7 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
                 &program,
                 &executable,
                 options.profile,
+                options.dynamic,
                 &options.archives,
                 json,
             )?;
@@ -223,6 +233,7 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
     let mut target = None;
     let mut output = None;
     let mut profile = None;
+    let mut dynamic = false;
     let mut diagnostics = None;
     let mut archives = Vec::new();
     let mut remaining = args.iter().map(String::as_str);
@@ -254,6 +265,9 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
             "--link-static" if matches!(action, Action::Build | Action::Run) => {
                 archives.push(PathBuf::from(read_value()?));
             }
+            "--dynamic" if matches!(action, Action::Build | Action::Run) && !dynamic => {
+                dynamic = true;
+            }
             "--release" | "--debug" | "--small" | "--fast"
                 if matches!(action, Action::Build | Action::Run) && profile.is_none() =>
             {
@@ -282,13 +296,25 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
     let entry =
         parse_entry(entry.ok_or_else(|| invocation("expected --entry Module.function/0"))?)?;
     let source = source.ok_or_else(|| invocation("expected an Elixir source file"))?;
+    let profile = profile.unwrap_or_default();
+    if dynamic
+        && matches!(
+            profile,
+            ApplicationProfile::Small | ApplicationProfile::Fast
+        )
+    {
+        return Err(invocation(
+            "--dynamic requires the release or debug profile",
+        ));
+    }
     Ok(Options {
         action,
         target,
         entry,
         source,
         output,
-        profile: profile.unwrap_or_default(),
+        profile,
+        dynamic,
         archives,
     })
 }
@@ -395,9 +421,19 @@ fn build(
     program: &analysis::Program,
     path: &Path,
     profile: ApplicationProfile,
+    dynamic: bool,
     archives: &[PathBuf],
     json: bool,
 ) -> Result<(), Failure> {
+    if !dynamic && !program.shared_foreign.is_empty() {
+        return Err((
+            1,
+            Diagnostic::error(
+                "EXN-FFI",
+                "building a program with shared C calls requires --dynamic",
+            ),
+        ));
+    }
     let parent = path
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -506,6 +542,7 @@ fn build(
                 "false"
             },
         ])
+        .args(["--arg", "dynamic", if dynamic { "true" } else { "false" }])
         .args([
             "--arg",
             "release",
