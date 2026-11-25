@@ -49,7 +49,7 @@ fn pattern_atom(pattern: &Pattern) -> Option<&str> {
     let PatternNode::Literal { value } = &pattern.node else {
         return None;
     };
-    let Node::Atom { value } = &value.node else {
+    let Node::Atom { value, .. } = &value.node else {
         return None;
     };
     Some(value)
@@ -1343,7 +1343,7 @@ fn static_field_key(pattern: &Pattern) -> Option<&str> {
         PatternNode::Literal {
             value:
                 Expr {
-                    node: Node::Atom { value },
+                    node: Node::Atom { value, .. },
                     ..
                 },
         } => Some(value),

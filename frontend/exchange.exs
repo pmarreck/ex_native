@@ -453,7 +453,14 @@ defmodule ExNative.Frontend.Exchange do
   end
 
   defp node(value, _id, _file, _origin) when is_atom(value) do
-    %{kind: "atom", value: Atom.to_string(value)}
+    name = Atom.to_string(value)
+    encoded = %{kind: "atom", value: name}
+
+    if Regex.match?(~r/\A[a-z_][a-zA-Z0-9_]*\z/, name) do
+      encoded
+    else
+      Map.put(encoded, :inspected, Macro.inspect_atom(:literal, value))
+    end
   end
 
   defp node(value, _id, _file, _origin) when is_integer(value) do

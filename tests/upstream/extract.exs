@@ -76,16 +76,38 @@ defmodule NativeUpstreamExtract do
              "with extra guards",
              "else conditions",
              "else conditions with match error"
+           ]},
+          {"inspect", NativeUpstreamInspect,
+           [
+             "basic",
+             "empty",
+             "true, false, nil",
+             "with uppercase letters",
+             "aliases",
+             "with integers",
+             "with trailing ? or !",
+             "operators",
+             "::",
+             "with @",
+             "others",
+             "escaping",
+             "integer",
+             "float"
            ]}
         ] do
       path = Path.join(test_root, file <> "_test.exs")
       output_name = Path.basename(file)
       source = File.read!(path)
-      {:__block__, _, [_, {:defmodule, _, [_, [do: {:__block__, _, forms}]]} = original]} =
-        Code.string_to_quoted!(source, file: path)
+      {:__block__, _, [_helper | originals]} = Code.string_to_quoted!(source, file: path)
 
       # These suites need no fixtures from their repository test helper.
-      Code.compile_quoted(original, path)
+      forms =
+        originals
+        |> reference_modules(file)
+        |> Enum.flat_map(fn {:defmodule, _, [_, [do: {:__block__, _, forms}]]} = original ->
+          Code.compile_quoted(original, path)
+          forms
+        end)
       all_tests = for {:test, _, [name, [do: body]]} <- forms, do: {name, body}
       tests = if cases == :all, do: all_tests, else: Enum.map(cases, &List.keyfind!(all_tests, &1, 0))
 
@@ -190,6 +212,18 @@ defmodule NativeUpstreamExtract do
   end
 
   defp native_declarations(forms, _file), do: forms
+
+  defp reference_modules(modules, "inspect") do
+    Enum.filter(modules, fn
+      {:defmodule, _, [{:__aliases__, _, [:Inspect, suite]}, _]} ->
+        suite in [:AtomTest, :NumberTest]
+
+      _ ->
+        false
+    end)
+  end
+
+  defp reference_modules(modules, _file), do: modules
 end
 
 [test_root, output] = System.argv()

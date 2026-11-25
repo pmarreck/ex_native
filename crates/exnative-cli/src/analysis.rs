@@ -155,7 +155,7 @@ pub enum Adapter {
     ActorSend,
     SupervisorStart,
     Puts,
-    InspectBinary,
+    InspectScalar,
     ExceptionMessage,
     Argv,
     Join { separator: bool },
@@ -326,7 +326,7 @@ impl Adapter {
             ("ExNative.FFI", "call", 2) => Some(Self::ForeignCall),
             ("ExNative.FFI", "with_handle", 4) => Some(Self::ForeignWithHandle),
             ("IO", "puts", 1) => Some(Self::Puts),
-            ("Kernel", "inspect", 1) => Some(Self::InspectBinary),
+            ("Kernel", "inspect", 1) => Some(Self::InspectScalar),
             ("Exception", "message", 1) => Some(Self::ExceptionMessage),
             ("System", "argv", 0) => Some(Self::Argv),
             ("erlang" | "Kernel", "self", 0) => Some(Self::ActorSelf),
@@ -534,7 +534,7 @@ impl Adapter {
     pub fn name(self) -> &'static str {
         match self {
             Self::Puts => "IO.puts/1",
-            Self::InspectBinary => "Kernel.inspect/1",
+            Self::InspectScalar => "Kernel.inspect/1",
             Self::ExceptionMessage => "Exception.message/1",
             Self::StringToCharlist => "String.to_charlist/1",
             Self::Grapheme(operation) => operation.name(),
@@ -715,7 +715,7 @@ impl Adapter {
     pub fn capability(self) -> &'static str {
         match self {
             Self::Puts => "stdout",
-            Self::InspectBinary => "binary-inspection",
+            Self::InspectScalar => "scalar-inspection",
             Self::ExceptionMessage => "exception-message",
             Self::StringToCharlist | Self::ListToString | Self::ListToCharlist => "utf8-chardata",
             Self::Grapheme(GraphemeOp::Codepoints | GraphemeOp::NextCodepoint) => "utf8-codepoints",
@@ -1004,6 +1004,7 @@ pub struct Program {
     pub foreign: BTreeMap<String, Prototype>,
     pub transfer_type: Type,
     pub atom_words: atom_words::Domains,
+    pub atom_inspections: BTreeMap<String, String>,
 }
 
 pub struct ActorFailures {
@@ -1143,7 +1144,7 @@ impl TypedExpr {
             | ExprKind::ActorDemonitor {
                 reference: value, ..
             }
-            | ExprKind::InspectBinary(value)
+            | ExprKind::InspectScalar(value)
             | ExprKind::WithClauseMessage(value)
             | ExprKind::IntegerUnary(_, value)
             | ExprKind::FloatUnary(_, value)
@@ -1927,7 +1928,7 @@ pub enum ExprKind {
     Block(Vec<TypedExpr>),
     Call(FunctionId, Vec<TypedExpr>),
     Puts(Box<TypedExpr>),
-    InspectBinary(Box<TypedExpr>),
+    InspectScalar(Box<TypedExpr>),
     WithClauseMessage(Box<TypedExpr>),
     Argv,
     LegacyRandomSeed(Box<TypedExpr>, Type),
@@ -2100,6 +2101,22 @@ pub fn analyze(
             }
         }
     }
+    let mut atom_inspections = BTreeMap::new();
+    if analyzer
+        .reachability
+        .adapters
+        .contains_key("Kernel.inspect/1")
+    {
+        for function in analyzer.lowered.values() {
+            function.body.walk(&mut |expr| {
+                if let ExprKind::Atom(name) = &expr.kind
+                    && let Some(printed) = analyzer.atom_inspections.get(name)
+                {
+                    atom_inspections.insert(name.clone(), printed.clone());
+                }
+            });
+        }
+    }
     let mut program = Program {
         target,
         entry,
@@ -2115,6 +2132,7 @@ pub fn analyze(
         boxed_futures: BTreeSet::new(),
         transfer_type,
         atom_words: BTreeMap::new(),
+        atom_inspections,
     };
     if program.reachability.capabilities.contains_key("etf-worker") {
         for function in program.functions.values() {
@@ -2292,6 +2310,7 @@ fn lower_functions<'a>(
             actor_failures: None,
             observed_messages: BTreeSet::new(),
             observed_exits: BTreeSet::new(),
+            atom_inspections: BTreeMap::new(),
             reachability: Reachability {
                 adapter_registry: 1,
                 entry: entry.to_string(),
@@ -2443,6 +2462,7 @@ struct Analyzer<'a> {
     actor_failures: Option<ActorFailures>,
     observed_messages: BTreeSet<Type>,
     observed_exits: BTreeSet<Type>,
+    atom_inspections: BTreeMap<String, String>,
 }
 
 impl Analyzer<'_> {
@@ -2894,7 +2914,15 @@ impl Analyzer<'_> {
             )
         };
         let (ty, kind) = match &expr.node {
-            Node::Atom { value } => (Type::Atom, ExprKind::Atom(value.clone())),
+            Node::Atom { value, inspected } => {
+                if let Some(rendered) = inspected
+                    && !self.atom_inspections.contains_key(value)
+                {
+                    self.atom_inspections
+                        .insert(value.clone(), rendered.clone());
+                }
+                (Type::Atom, ExprKind::Atom(value.clone()))
+            }
             Node::Integer { decimal } => {
                 let digits = decimal.strip_prefix('-').unwrap_or(decimal);
                 if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -4101,16 +4129,19 @@ impl Analyzer<'_> {
                 }
                 (Type::Atom, ExprKind::Puts(Box::new(argument)))
             }
-            Adapter::InspectBinary => {
+            Adapter::InspectScalar => {
                 let value = args.next().expect("resolved inspect arity");
-                if value.ty != Type::Binary {
+                if !self.shapes.is_scalar(value.ty) {
                     return Err(self.reject(
                         "EXN-TYPE",
-                        "native Kernel.inspect/1 requires a binary",
+                        "native Kernel.inspect/1 requires a typed scalar",
                         &value.span,
                     ));
                 }
-                (Type::Binary, ExprKind::InspectBinary(Box::new(value)))
+                if self.shapes.alternatives(&value.ty).contains(&Type::Float) {
+                    self.record_capability("float-formatting", adapter.name());
+                }
+                (Type::Binary, ExprKind::InspectScalar(Box::new(value)))
             }
             Adapter::ExceptionMessage => {
                 let value = args.next().expect("resolved Exception.message arity");

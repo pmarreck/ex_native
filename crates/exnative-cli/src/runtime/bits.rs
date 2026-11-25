@@ -24,7 +24,12 @@ impl Binary {
             },
             _ => {
                 let bytes = self.as_bytes();
-                BitView { backing: self, bytes, start: 0, bits: bytes.len() * 8 }
+                BitView {
+                    backing: self,
+                    bytes,
+                    start: 0,
+                    bits: bytes.len() * 8,
+                }
             }
         }
     }
@@ -52,7 +57,11 @@ impl Binary {
 
 impl Bitstring {
     fn literal(bytes: &'static [u8], bits: usize) -> Self {
-        Self { backing: Binary::Literal(bytes), start: 0, bits }
+        Self {
+            backing: Binary::Literal(bytes),
+            start: 0,
+            bits,
+        }
     }
 
     fn bit_view(&self) -> BitView<'_> {
@@ -124,7 +133,9 @@ impl BitView<'_> {
         }
         for position in (offset..common).step_by(8) {
             let width = (common - position).min(8);
-            let order = self.chunk(position, width).cmp(&other.chunk(position, width));
+            let order = self
+                .chunk(position, width)
+                .cmp(&other.chunk(position, width));
             if !order.is_eq() {
                 return order;
             }
@@ -134,17 +145,29 @@ impl BitView<'_> {
 
     fn frame(&self, offset: usize, width: usize) -> Self {
         debug_assert!(offset + width <= self.bits);
-        Self { start: self.start + offset, bits: width, ..*self }
+        Self {
+            start: self.start + offset,
+            bits: width,
+            ..*self
+        }
     }
 
     fn inspect_segments(&self) -> String {
+        self.inspect_segments_with_limit(50)
+    }
+
+    fn inspect_segments_with_limit(&self, limit: usize) -> String {
         let mut segments = Vec::new();
-        for offset in (0..self.bits).step_by(8).take(50) {
+        for offset in (0..self.bits).step_by(8).take(limit) {
             let width = (self.bits - offset).min(8);
             let value = self.chunk(offset, width);
-            segments.push(if width == 8 { value.to_string() } else { format!("{value}::size({width})") });
+            segments.push(if width == 8 {
+                value.to_string()
+            } else {
+                format!("{value}::size({width})")
+            });
         }
-        if self.bits > 400 {
+        if self.bits.div_ceil(8) > limit {
             segments.push("...".into());
         }
         format!("<<{}>>", segments.join(", "))
@@ -158,7 +181,11 @@ impl BitView<'_> {
     fn bitstring_slice(&self, offset: usize, width: usize) -> Bitstring {
         debug_assert!(offset + width <= self.bits);
         debug_assert!(!width.is_multiple_of(8));
-        Bitstring { backing: self.backing.clone(), start: self.start + offset, bits: width }
+        Bitstring {
+            backing: self.backing.clone(),
+            start: self.start + offset,
+            bits: width,
+        }
     }
 
     fn checked_end(&self, offset: usize, width: usize) -> Option<usize> {
@@ -177,9 +204,10 @@ impl BitView<'_> {
             let start = position / 8;
             return self.bytes[start..start + literal.len()] == *literal;
         }
-        literal.iter().enumerate().all(|(index, byte)| {
-            self.chunk(offset + index * 8, 8) == u64::from(*byte)
-        })
+        literal
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| self.chunk(offset + index * 8, 8) == u64::from(*byte))
     }
 
     fn integer(&self, offset: usize, width: usize, little: bool, signed: bool) -> i64 {

@@ -619,12 +619,22 @@
         ${applicationFor upstreamFixtures "string" "NativeUpstreamString.main/0" graphemeVendor} > string.out
         ${applicationFor upstreamFixtures "sigils" "NativeUpstreamSigils.main/0" null} > sigils.out
         ${applicationFor upstreamFixtures "with" "NativeUpstreamWith.main/0" bigintVendor} > with.out
+        ${applicationWith upstreamFixtures "inspect" "NativeUpstreamInspect.main/0" { ryu = floatShort; }} > inspect.out
         diff -u ${upstreamFixtures}/bitwise.cases bitwise.out
         diff -u ${upstreamFixtures}/integer.cases integer.out
         diff -u ${upstreamFixtures}/list.cases list.out
         diff -u ${upstreamFixtures}/string.cases string.out
         diff -u ${upstreamFixtures}/sigils.cases sigils.out
         diff -u ${upstreamFixtures}/with.cases with.out
+        diff -u ${upstreamFixtures}/inspect.cases inspect.out
+        for argument in unicode decomposed number float decimal-limit exponent-limit negative-zero bits binary nil; do
+          elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeScalarInspect.main()" -- "$argument" > inspect-beam.out
+          ${applicationWith ./tests/upstream "inspect-scalars" "NativeScalarInspect.main/0" {
+            cargoVendor = bigintVendor;
+            ryu = floatShort;
+          }} "$argument" > inspect-native.out
+          diff -u inspect-beam.out inspect-native.out
+        done
         elixir -r ${./tests/upstream/sigils.ex} -e "NativeBuiltinSigils.main()" -- café > builtin-beam.out
         ${applicationWith ./tests/upstream "sigils" "NativeBuiltinSigils.main/0" { pcre2 = regexPcre2.out; }} café > builtin-native.out
         diff -u builtin-beam.out builtin-native.out

@@ -326,7 +326,7 @@ impl Proof<'_> {
                 Ok(result)
             }
             ExprKind::Puts(value)
-            | ExprKind::InspectBinary(value)
+            | ExprKind::InspectScalar(value)
             | ExprKind::WithClauseMessage(value)
             | ExprKind::Raise(_, value, _)
             | ExprKind::Transfer(_, value, _) => {

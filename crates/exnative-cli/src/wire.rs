@@ -136,6 +136,8 @@ pub enum Node {
     },
     Atom {
         value: String,
+        #[serde(default)]
+        inspected: Option<String>,
     },
     Integer {
         decimal: String,

@@ -252,10 +252,10 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         .reachability
         .capabilities
         .contains_key("utf8-chardata");
-    let binary_inspection = program
+    let scalar_inspection = program
         .reachability
         .capabilities
-        .contains_key("binary-inspection");
+        .contains_key("scalar-inspection");
     let exception_message = program
         .reachability
         .capabilities
@@ -275,7 +275,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
                 .reachability
                 .capabilities
                 .contains_key("etf-owned-binary")
-            || binary_inspection
+            || scalar_inspection
             || exception_message
             || finite_atom_words
             || split_words
@@ -381,7 +381,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         || !program.foreign.is_empty()
         || actor_context
         || !program.suspending.is_empty()
-        || binary_inspection
+        || scalar_inspection
         || exception_message
         || finite_atom_words
         || binary_part
@@ -556,6 +556,20 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         let text = case::value_text("&self.0", ty, representation);
         let status = exit_status("&self.0", ty, representation);
         writeln!(rust, "\nstruct TransferReason({type_text});\nimpl TransferReason {{\n    fn exit_status(&self) -> Option<u8> {{ {status} }}\n}}\nimpl std::fmt::Debug for TransferReason {{\n    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{\n        formatter.write_str(&({text}))\n    }}\n}}\n").unwrap();
+    }
+    if scalar_inspection {
+        rust.push_str("\nfn inspect_atom_value(atom: &str) -> Binary {\n    match atom {\n");
+        for (atom, printed) in &program.atom_inspections {
+            writeln!(
+                rust,
+                "        {atom:?} => Binary::Literal(&{:?}),",
+                printed.as_bytes()
+            )
+            .unwrap();
+        }
+        rust.push_str(
+            "        _ => Binary::from_buffer(inspect_atom(atom).into_bytes()),\n    }\n}\n",
+        );
     }
     if binary_copy {
         rust.push_str(include_str!("runtime/binary_copy.rs"));
@@ -3755,10 +3769,11 @@ fn expression<'a>(
                 representation,
             );
         }
-        ExprKind::InspectBinary(value) => {
-            rust.push_str("Binary::from_buffer(inspect_binary((");
+        ExprKind::InspectScalar(value) => {
+            rust.push_str("{ let _inspected = ");
             expression(value, indices, rust, line, mappings, representation);
-            rust.push_str(").as_bytes()).into_bytes())");
+            let printed = inspect_scalar("_inspected", value.ty, representation.shapes);
+            write!(rust, "; {printed} }}").unwrap();
         }
         ExprKind::WithClauseMessage(value) => {
             rust.push_str("{ let _term = ");
@@ -4981,6 +4996,33 @@ fn with_clause_value(ty: Type, representation: Representation<'_>) -> String {
     }
     value.push_str("_ => return Err(_try_error), }");
     value
+}
+
+fn inspect_scalar(name: &str, ty: Type, shapes: &Shapes) -> String {
+    match ty {
+        Type::Atom => format!("inspect_atom_value({name})"),
+        Type::Integer => format!("Binary::from_buffer({name}.to_string().into_bytes())"),
+        Type::Float => format!("inspect_float(f64::from_bits({name}.0))"),
+        Type::Binary => {
+            format!("Binary::from_buffer(inspect_binary({name}.as_bytes()).into_bytes())")
+        }
+        Type::Bitstring => format!(
+            "Binary::from_buffer({name}.bit_view().inspect_segments_with_limit(200).into_bytes())"
+        ),
+        Type::Shape(id) => {
+            let Some(Shape::Union(members)) = shapes.get(ty) else {
+                unreachable!("analysis admits only typed scalars");
+            };
+            let mut result = format!("match {name} {{ ");
+            for (index, &member) in members.iter().enumerate() {
+                let printed = inspect_scalar("_member", member, shapes);
+                write!(result, "Shape{id}::V{index}(_member) => {printed}, ").unwrap();
+            }
+            result.push('}');
+            result
+        }
+        Type::BinaryList => unreachable!("analysis admits only typed scalars"),
+    }
 }
 
 fn caught_value(ty: Type, representation: Representation<'_>) -> String {

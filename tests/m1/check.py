@@ -38,7 +38,7 @@ def check_exchange(frontend, scratch):
     source = scratch / "wire.ex"
     source.write_text(
         'defmodule NativeWireFixture do\n  IO.puts("capture output")\n'
-        '  def main, do: {:tag, 9007199254740993, -0.0, <<0, 255>>}\nend\n'
+        '  def main, do: {:tag, 9007199254740993, -0.0, <<0, 255>>, :"::"}\nend\n'
     )
     scripts = ("capture", "bindings", "closures", "enumerable_delegates", "exchange")
     loads = [option for name in scripts for option in ("-r", frontend / f"{name}.exs")]
@@ -64,6 +64,7 @@ def check_exchange(frontend, scratch):
         {"kind": "integer", "decimal": "9007199254740993"},
         {"kind": "float", "bits": "8000000000000000"},
         {"kind": "binary", "hex": "00ff"},
+        {"kind": "atom", "value": "::", "inspected": ':"::"'},
     ], body
 
 
