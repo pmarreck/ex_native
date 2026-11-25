@@ -649,6 +649,23 @@ def check_recursive_maps(source, paths, root, env):
         assert {"NativeRecursiveMaps.entries/1", "NativeRecursiveMaps.frames/2"} <= report["functions"].keys()
 
 
+def check_cond_scope(source, paths, root, env):
+    cases = [
+        ("first", "", b'first\n{:first, "outer"}\nouter\n'),
+        ("first", "é漢", b'first\n{:first, "outer"}\nouter\n'),
+        ("binding", "é漢", b"first\nsize\n{:size, 5}\nouter\n"),
+        ("binding", "", b'first\nsize\nbinding\n{:binding, "inner"}\nouter\n'),
+        ("fallback", "", b'first\nsize\nbinding\n{:fallback, "outer"}\nouter\n'),
+    ]
+    for mode, text, expected in cases:
+        args = (mode, text)
+        oracle = run("elixir", "-r", source, "-e", "NativeCondScope.main()", "--", *args, root=root, env=env)
+        assert oracle.stdout == expected and oracle.stderr == b"", oracle
+        if paths:
+            native = run(paths["cond-scope"]["executable"], *args, root=root, env=env)
+            assert native.stdout == expected and native.stderr == b"", native
+
+
 if __name__ == "__main__":
     fixtures = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -665,6 +682,7 @@ if __name__ == "__main__":
         check_argument_error(fixtures / "cleanup.ex", paths, root, env)
         check_type_guards(fixtures / "guards.ex", paths, root, env)
         check_conditionals(fixtures / "conditionals.ex", paths, root, env)
+        check_cond_scope(fixtures / "conditionals.ex", paths, root, env)
         check_bindings(fixtures / "bindings.ex", paths, root, env)
         check_captures(fixtures / "captures.ex", paths, root, env)
         check_apply(fixtures / "apply.ex", paths, root, env)

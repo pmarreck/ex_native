@@ -74,14 +74,16 @@ defmodule ExNative.Frontend.Bindings do
     {[], %{expr | node: %{node | clauses: entries, timeout: timeout}}, next}
   end
 
-  defp prepare(%{node: %{kind: "cond", entries: entries} = node} = expr, next) do
+  defp prepare(%{node: %{kind: "cond", entries: entries}} = expr, next) do
     {entries, next} =
       Enum.map_reduce(entries, next, fn [condition, body], next ->
+        span = condition.span
+        {prefix, condition, next} = operand(condition, next)
         {body, next} = expression(body, next)
-        {[condition, body], next}
+        {{prefix, %{condition | span: span}, body}, next}
       end)
 
-    {[], %{expr | node: %{node | entries: entries}}, next}
+    {[], scoped_cond(expr, entries), next}
   end
 
   defp prepare(%{node: %{kind: "with"} = node} = expr, next) do
@@ -168,6 +170,36 @@ defmodule ExNative.Frontend.Bindings do
   end
 
   defp prepare(expr, next), do: {[], expr, next}
+
+  defp scoped_cond(origin, clauses) do
+    {plain, scoped} = Enum.split_while(clauses, fn {prefix, _, _} -> prefix == [] end)
+    entries = Enum.map(plain, fn {[], condition, body} -> [condition, body] end)
+
+    case scoped do
+      [] ->
+        %{origin | node: %{kind: "cond", entries: entries}}
+
+      [{prefix, condition, body} | rest] ->
+        # A condition's assignments remain in scope for its successful body.
+        # Earlier clauses still short-circuit before these assignments run.
+        always = %{condition | id: condition.id <> ".always", node: %{kind: "atom", value: "true"}}
+        fallback = %{condition | id: condition.id <> ".fallback"}
+
+        inner =
+          case rest do
+            [] -> [[condition, body]]
+            _ -> [[condition, body], [always, scoped_cond(fallback, rest)]]
+          end
+
+        branch = %{condition | id: condition.id <> ".branch", node: %{kind: "cond", entries: inner}}
+        block = %{condition | id: condition.id <> ".scope", node: %{kind: "block", items: prefix ++ [branch]}}
+
+        case entries do
+          [] -> block
+          _ -> %{origin | node: %{kind: "cond", entries: entries ++ [[%{always | id: condition.id <> ".enter"}, block]]}}
+        end
+    end
+  end
 
   defp clauses(clauses, next) do
     Enum.map_reduce(clauses, next, fn clause, next ->

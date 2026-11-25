@@ -1,5 +1,6 @@
-use super::{Representation, type_name};
+use super::{Representation, scalar_order, type_name};
 use crate::analysis::{ExprKind, Program, Type};
+use crate::compare::Comparison;
 use crate::shapes::{Shape, Shapes};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -78,6 +79,19 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
         Type::BinaryList => list(Type::Binary, representation),
         Type::Shape(id) => match representation.shapes.get(ty).expect("initialized shape") {
             Shape::Tuple(fields) => tuple(fields),
+            Shape::Struct { module, .. } if module == "Elixir.Range" => {
+                let compare = scalar_order(Comparison::LessEqual, Type::Integer, Type::Integer, representation);
+                let one = if representation.bigint { "Integer::Small(1)" } else { "1" };
+                format!(r#"inspect_integer(out, &value.0);
+                    out.text.push_str("..");
+                    inspect_integer(out, &value.1);
+                    let _left = &value.0;
+                    let _right = &value.1;
+                    if value.2 != {one} || ({compare}).is_gt() {{
+                        out.text.push_str("//");
+                        inspect_integer(out, &value.2);
+                    }}"#)
+            }
             Shape::Struct { module, fields, declaration_order } => {
                 let inspection = representation.shapes.struct_inspection(module).expect("analyzed default inspection");
                 let open = format!("%{}{{", inspection.name);

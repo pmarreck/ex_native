@@ -146,17 +146,41 @@ defmodule ExNative.Frontend.EnumerableDelegates do
   defp project_clause(_clause, _targets), do: nil
 
   defp project_branches(branches, project) do
-    with [{_, _, completion} | _] = projected <- Enum.map(branches, project),
-         true <- Enum.all?(projected, &match?({_, _, ^completion}, &1)) do
+    with [_ | _] = projected <- Enum.map(branches, project),
+         true <- Enum.all?(projected, &match?({_, _, _}, &1)) do
       domain =
         case Enum.uniq_by(projected, &elem(&1, 1)) do
           [{_, one, _}] -> one
           _ -> "list_or_range"
         end
-      {Enum.map(projected, &elem(&1, 0)), domain, completion}
+
+      case projected |> Enum.map(&elem(&1, 2)) |> Enum.reject(&is_nil/1) |> Enum.uniq() do
+        [] -> {Enum.map(projected, &elem(&1, 0)), domain, nil}
+        [completion] -> {Enum.map(projected, &with_completion(&1, completion)), domain, completion}
+        _ -> nil
+      end
     else
       _ -> nil
     end
+  end
+
+  defp with_completion({%{body: body} = clause, _, nil}, completion),
+    do: %{clause | body: completion_pair(body, completion)}
+
+  defp with_completion({[condition, body], _, nil}, completion),
+    do: [condition, completion_pair(body, completion)]
+
+  defp with_completion({branch, _, _}, _completion), do: branch
+
+  defp completion_pair(body, completion) do
+    empty = %{body | id: body.id <> ".noop", node: %{kind: "atom", value: "nil"}}
+    finish = callback(body, "finish_noop", empty)
+    source =
+      case completion do
+        "always" -> callback(body, "acquire_noop", body)
+        "success" -> body
+      end
+    %{body | id: body.id <> ".completion_pair", node: %{kind: "tuple", items: [source, finish]}}
   end
 
   defp projected_body(%{node: %{kind: "block", items: [_ | _] = items} = node} = body, control, targets) do

@@ -1303,22 +1303,40 @@ impl Analyzer<'_> {
         let prepared = TypedExpr { id, span, ty, kind };
         let mut iteration = IterationSource::direct(prepared);
         if let Some(mode) = completion {
-            let Some(Shape::Tuple(fields)) = self.shapes.get(ty) else {
+            let fields: Option<Vec<_>> = self
+                .shapes
+                .alternatives(&ty)
+                .iter()
+                .map(|&member| {
+                    let Some(Shape::Tuple(fields)) = self.shapes.get(member) else {
+                        return None;
+                    };
+                    let [source, completion] = fields.as_slice() else {
+                        return None;
+                    };
+                    Some((*source, *completion))
+                })
+                .collect();
+            let Some(fields) = fields else {
                 return Err(self.reject(
                     "EXN-PROTOCOL",
                     format!("{original} has an incompatible completion layout"),
                     &iteration.source.span,
                 ));
             };
-            let [source_ty, callback_ty] = fields[..] else {
-                unreachable!("the frontend prepares an enumerable from a source and completion");
-            };
+            let source_ty = self.shapes.union(fields.iter().map(|(source, _)| *source));
+            let callback_ty = self
+                .shapes
+                .union(fields.iter().map(|(_, callback)| *callback));
             let prepared = iteration.source;
             let field = |index, ty| TypedExpr {
                 id: format!("{}.field.{index}", prepared.id),
                 span: prepared.span.clone(),
                 ty,
-                kind: ExprKind::EnumerableField(index),
+                kind: ExprKind::EnumerableField {
+                    index,
+                    prepared: prepared.ty,
+                },
             };
             let callback = field(1, callback_ty);
             let id = format!("{}.complete", prepared.id);

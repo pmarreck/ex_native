@@ -13,3 +13,13 @@ defmodule NativeInspectStyles do
     IO.puts(inspect(~c"hello", charlists: :as_lists, base: :hex, limit: 2))
   end
 end
+
+defmodule NativeInspectRange do
+  def main do
+    [first, last, step] = Enum.map(System.argv(), &String.to_integer/1)
+    range = Range.new(first, last, step)
+    IO.inspect(range)
+    IO.puts(inspect({range, [range]}, base: :hex, pretty: true, width: 12))
+    IO.puts(inspect(range, limit: 0, base: :binary))
+  end
+end

@@ -493,7 +493,7 @@ def check_graphs(paths):
             report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
             bigint = {
                 "wide-ranges", "reductions", "map-generators", "event-index", "external-width", "list-layouts",
-                "enumerable-completion", "mixed-enumerable",
+                "enumerable-completion", "mixed-enumerable", "enumerable-branches",
             }
             expected = ["ibig"] if name in bigint else []
             if name == "enum-string-join":
@@ -521,6 +521,9 @@ def check_graphs(paths):
                 assert {"custom-enumerable", "for-list"} <= report["capabilities"].keys()
             elif name == "enumerable-completion":
                 assert {"custom-enumerable", "enumerable-completion", "for-list"} <= report["capabilities"].keys()
+            elif name == "enumerable-branches":
+                expected = {"custom-enumerable", "enumerable-cleanup", "enumerable-completion", "list-or-range-enumerable"}
+                assert expected <= report["capabilities"].keys()
             elif name == "mixed-enumerable":
                 assert {"custom-enumerable", "enumerable-cleanup", "list-or-range-enumerable"} <= report["capabilities"].keys()
             elif name == "enumerable-cleanup":
@@ -615,6 +618,37 @@ def check_mixed_enumerable(source, paths, root, env):
         assert "delegated Enumerable reducer received an incompatible source type" in diagnostic["message"], diagnostic
 
 
+def check_enumerable_branches(source, paths, root, env):
+    for policy in ("always", "success"):
+        for mode, count in [("range", 3), ("list", 2), ("empty", 0)]:
+            for word in ("café", "fail"):
+                prefix = f"{mode} input\n".encode()
+                document = {
+                    "range": b"[7, 5, 3]\n",
+                    "list": f'["{word}", "end"]\n'.encode(),
+                    "empty": b"[]\n",
+                }[mode]
+                finish = {
+                    ("range", "always"): f"range cleanup {word}\n".encode(),
+                    ("empty", "always"): b"empty cleanup\n",
+                    ("range", "success"): f"range completion {word}\n".encode(),
+                }.get((mode, policy), b"")
+                mapped = prefix + b"item\n" * count + finish + document
+                fails = word == "fail" and count > 0
+                reduced = prefix + (b"" if fails else b"item\n" * count)
+                reduced += b"" if fails and policy == "success" else finish
+                reduced += b":failed\n" if fails else f"{count}\n".encode()
+                expected = mapped * 2 + reduced
+
+                args = (policy, mode, word)
+                oracle = run("elixir", "-r", source, "-e", "NativeEnumerableBranches.main()", "--", *args,
+                             root=root, env=env)
+                assert oracle == expected, (args, oracle)
+                if paths:
+                    native = run(paths["enumerable-branches"]["executable"], *args, root=root, env=env)
+                    assert native == expected, (args, native)
+
+
 if __name__ == "__main__":
     fixtures = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -646,6 +680,7 @@ if __name__ == "__main__":
         check_into(fixtures / "options.ex", paths, root, env)
         check_custom_collectable(fixtures / "collectable.ex", paths, root, env)
         check_mixed_enumerable(fixtures / "mixed-enumerable.ex", paths, root, env)
+        check_enumerable_branches(fixtures / "enumerable-branches.ex", paths, root, env)
         check_filter_bindings(fixtures / "filters.ex", paths, root, env)
     check_graphs(paths)
     print("Comprehension generators, reductions, and exact uniqueness passed")

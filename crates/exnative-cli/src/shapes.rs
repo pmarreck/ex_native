@@ -314,6 +314,14 @@ impl Shapes {
                 self.inspect_layouts(*key, layouts, sorted_maps)
                     && self.inspect_layouts(*value, layouts, sorted_maps)
             }
+            Some(Shape::Struct { module, fields, .. }) if module == "Elixir.Range" => {
+                fields.len() == 3
+                    && fields
+                        .iter()
+                        .zip(["first", "last", "step"])
+                        .all(|((name, ty), field)| name == field && *ty == Type::Integer)
+                    && self.inspect_layouts(Type::Integer, layouts, sorted_maps)
+            }
             Some(Shape::Struct { module, fields, .. })
                 if let Some(inspection) = self.struct_inspection(module) =>
             {

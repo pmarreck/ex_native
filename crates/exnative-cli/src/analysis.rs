@@ -1630,7 +1630,7 @@ impl TypedExpr {
             | ExprKind::RandomUniform
             | ExprKind::ForItem { .. }
             | ExprKind::ForSource { .. }
-            | ExprKind::EnumerableField(_)
+            | ExprKind::EnumerableField { .. }
             | ExprKind::StreamField(_)
             | ExprKind::ForAccumulator
             | ExprKind::CollectorValue(_)
@@ -2096,7 +2096,10 @@ pub enum ExprKind {
         prepare: Box<TypedExpr>,
         body: Box<TypedExpr>,
     },
-    EnumerableField(usize),
+    EnumerableField {
+        index: usize,
+        prepared: Type,
+    },
     StreamField(usize),
     ForLoop {
         source: Box<TypedExpr>,

@@ -295,7 +295,7 @@ def check_map_key(source, paths, work, env):
 
 def check_cond_clause(source, paths, work, env):
     definitions = source.read_text().splitlines()
-    origin = next(line for line, text in enumerate(definitions, 1) if 'value == "second"' in text)
+    origin = next(line for line, text in enumerate(definitions, 1) if '== "second"' in text)
     caller = next(line for line, text in enumerate(definitions, 1) if "result = evaluate(value)" in text)
     message = b"no cond clause evaluated to a truthy value"
     for value in ("first", "second", "missing"):

@@ -34,7 +34,7 @@ defmodule NativeCondClause do
   def evaluate(value) do
     cond do
       value == "first" -> :first
-      value == "second" -> :second
+      (checked = value) == "second" -> if checked == value, do: :second
     end
   end
 

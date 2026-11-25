@@ -264,6 +264,7 @@
         uncaught-argument-error = applicationFor patternFixtures "cleanup" "NativeCleanup.uncaught_argument_error/0" null;
         conditionals = applicationFor patternFixtures "conditionals" "NativeConditionals.main/0" null;
         cond-error = applicationFor patternFixtures "conditionals" "NativeConditionals.missing/0" null;
+        cond-scope = applicationFor patternFixtures "conditionals" "NativeCondScope.main/0" null;
         functions = applicationFor patternFixtures "functions" "NativeFunctionClauses.main/0" null;
         function-missing = applicationFor patternFixtures "functions" "NativeFunctionClauses.missing/0" null;
         guards = applicationFor patternFixtures "guards" "NativeTypeGuards.main/0" null;
@@ -289,6 +290,11 @@
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
       } ''
         python3 -B ${./tests/m3/check.py} ${patternFixtures} ${applicationPaths "m3-case" patternApplications}
+        export ERL_FLAGS="+S 2:2"
+        elixir -r ${patternFixtures}/conditionals.ex -e "NativeCondScope.loop()" -- 1000000 > cond-loop-beam.out
+        (ulimit -s 256; ${applicationFor patternFixtures "conditionals" "NativeCondScope.loop/0" bigintVendor} 1000000) > cond-loop-native.out
+        grep -Fx done cond-loop-beam.out
+        diff -u cond-loop-beam.out cond-loop-native.out
         touch "$out"
       '';
       tailFixtures = ./tests/m4;
@@ -417,6 +423,7 @@
         custom-collectable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.main/0" null;
         custom-empty = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.empty/0" null;
         mixed-enumerable = applicationFor comprehensionFixtures "mixed-enumerable" "NativeMixedEnumerable.main/0" bigintVendor;
+        enumerable-branches = applicationFor comprehensionFixtures "enumerable-branches" "NativeEnumerableBranches.main/0" bigintVendor;
         custom-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.enumerable/0" null;
         delegated-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.delegated_enum/0" null;
         guarded-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.guarded_enum/0" null;
@@ -643,6 +650,7 @@
       } ''
         set -eu
         ${applicationFor upstreamFixtures "bitwise" "NativeUpstreamBitwise.main/0" null} > bitwise.out
+        ${applicationFor upstreamFixtures "range" "NativeUpstreamRange.main/0" null} > range.out
         ${applicationFor upstreamFixtures "kernel" "NativeUpstreamKernel.main/0" null} > kernel.out
         ${applicationWith upstreamFixtures "integer" "NativeUpstreamInteger.main/0" { cargoVendor = bigintVendor; ryu = floatShort; }} > integer.out
         ${applicationWith upstreamFixtures "regex" "NativeUpstreamRegex.main/0" { pcre2 = regexPcre2.out; }} > regex.out
@@ -652,6 +660,13 @@
         ${applicationFor upstreamFixtures "with" "NativeUpstreamWith.main/0" bigintVendor} > with.out
         ${applicationWith upstreamFixtures "inspect" "NativeUpstreamInspect.main/0" { ryu = floatShort; }} > inspect.out
         diff -u ${upstreamFixtures}/bitwise.cases bitwise.out
+        diff -u ${upstreamFixtures}/range.cases range.out
+        for range in "1 9 1" "5 1 1" "7 3 -2" "-5 -5 1" "147573952589676412928 -147573952589676412928 -7"; do
+          read -r first last step <<< "$range"
+          elixir -r ${./tests/upstream/inspect-styles.ex} -e "NativeInspectRange.main()" -- "$first" "$last" "$step" > range-inspect-beam.out
+          ${applicationFor ./tests/upstream "inspect-styles" "NativeInspectRange.main/0" bigintVendor} "$first" "$last" "$step" > range-inspect-native.out
+          diff -u range-inspect-beam.out range-inspect-native.out
+        done
         diff -u ${upstreamFixtures}/kernel.cases kernel.out
         diff -u ${upstreamFixtures}/integer.cases integer.out
         diff -u ${upstreamFixtures}/regex.cases regex.out

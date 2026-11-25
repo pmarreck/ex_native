@@ -5,6 +5,7 @@ defmodule NativeUpstreamExtract do
 
     for {file, module, cases} <- [
           {"bitwise", NativeUpstreamBitwise, :all},
+          {"range", NativeUpstreamRange, ["fields", "inspect"]},
           {"kernel", NativeUpstreamKernel,
            [
              "op ambiguity",

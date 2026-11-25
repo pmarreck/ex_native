@@ -36,3 +36,46 @@ defmodule NativeConditionals do
 
   defp identity(value), do: value
 end
+
+defmodule NativeCondScope do
+  def main do
+    [mode, text] = System.argv()
+    outer = "outer"
+
+    result =
+      cond do
+        mark(:first, mode == "first") ->
+          {:first, outer}
+
+        (size = mark(:size, byte_size(text))) > 0 ->
+          read_size = fn -> size end
+          {:size, read_size.()}
+
+        (outer = mark(:binding, if(mode == "fallback", do: false, else: "inner"))) ->
+          {:binding, outer}
+
+        true ->
+          {:fallback, outer}
+      end
+
+    IO.inspect(result)
+    IO.puts(outer)
+  end
+
+  def loop do
+    [number] = System.argv()
+    IO.puts(bounce(String.to_integer(number)))
+  end
+
+  defp bounce(number) do
+    cond do
+      (next = number - 1) >= 0 -> bounce(next)
+      true -> :done
+    end
+  end
+
+  defp mark(label, result) do
+    IO.puts(label)
+    result
+  end
+end

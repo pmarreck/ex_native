@@ -509,7 +509,7 @@ impl Proof<'_> {
             | ExprKind::Float(_)
             | ExprKind::ForItem { .. }
             | ExprKind::ForSource { .. }
-            | ExprKind::EnumerableField(_)
+            | ExprKind::EnumerableField { .. }
             | ExprKind::StreamField(_)
             | ExprKind::ForAccumulator
             | ExprKind::CollectorValue(_)

@@ -3525,8 +3525,14 @@ fn expression<'a>(
             expression(body, indices, rust, line, mappings, representation);
             rust.push_str(" }");
         }
-        ExprKind::EnumerableField(index) => {
-            write!(rust, "_enumerable_prepared.{index}.clone()").unwrap();
+        ExprKind::EnumerableField { index, prepared } => {
+            let read = project(
+                *prepared,
+                &Projection::TupleElement(*index),
+                expr.ty,
+                representation,
+            );
+            write!(rust, "{{ let _product = &_enumerable_prepared; {read} }}").unwrap();
         }
         ExprKind::StreamField(index) => write!(rust, "_for_source.{index}.clone()").unwrap(),
         ExprKind::ForUpdate { value, .. } if value.diverges() => {
