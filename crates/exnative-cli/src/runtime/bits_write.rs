@@ -1,3 +1,17 @@
+fn one_byte_binary(byte: u8) -> Binary {
+    static BYTES: [u8; 256] = {
+        let mut bytes = [0; 256];
+        let mut index = 0;
+        while index < bytes.len() {
+            bytes[index] = index as u8;
+            index += 1;
+        }
+        bytes
+    };
+    let index = usize::from(byte);
+    Binary::Literal(&BYTES[index..index + 1])
+}
+
 #[derive(Default)]
 struct BitWriter {
     bytes: Vec<u8>,
@@ -9,7 +23,10 @@ impl BitWriter {
         let binary = match binary {
             Binary::Buffer(bytes) => match crate::ExnShared::try_unwrap(bytes) {
                 Ok(bytes) => {
-                    let bits = bytes.len().checked_mul(8).ok_or(RuntimeError::SystemLimit)?;
+                    let bits = bytes
+                        .len()
+                        .checked_mul(8)
+                        .ok_or(RuntimeError::SystemLimit)?;
                     return Ok(Self { bytes, bits });
                 }
                 Err(shared) => Binary::Buffer(shared),
@@ -21,7 +38,12 @@ impl BitWriter {
         Ok(writer)
     }
 
-    fn small_integer(&mut self, value: i64, width: usize, little: bool) -> Result<(), RuntimeError> {
+    fn small_integer(
+        &mut self,
+        value: i64,
+        width: usize,
+        little: bool,
+    ) -> Result<(), RuntimeError> {
         self.write_integer(width, little, |bit, count| {
             let shifted = if bit < 64 { value >> bit } else { value >> 63 };
             (shifted as u8) & ((1u16 << count) - 1) as u8
@@ -37,7 +59,11 @@ impl BitWriter {
         let start = self.reserve_bits(width)?;
         for consumed in (0..width).step_by(8) {
             let count = (width - consumed).min(8);
-            let bit = if little { consumed } else { width - consumed - count };
+            let bit = if little {
+                consumed
+            } else {
+                width - consumed - count
+            };
             self.put_chunk(start + consumed, count, read(bit, count));
         }
         Ok(())
@@ -65,7 +91,9 @@ impl BitWriter {
         let start = self.bits;
         let end = start.checked_add(width).ok_or(RuntimeError::SystemLimit)?;
         let bytes = end.div_ceil(8);
-        self.bytes.try_reserve(bytes - self.bytes.len()).map_err(|_| RuntimeError::SystemLimit)?;
+        self.bytes
+            .try_reserve(bytes - self.bytes.len())
+            .map_err(|_| RuntimeError::SystemLimit)?;
         self.bytes.resize(bytes, 0);
         self.bits = end;
         Ok(start)
@@ -90,6 +118,10 @@ impl BitWriter {
 
     fn into_bitstring(self) -> Bitstring {
         debug_assert!(!self.bits.is_multiple_of(8));
-        Bitstring { backing: Binary::Owned(self.bytes.into()), start: 0, bits: self.bits }
+        Bitstring {
+            backing: Binary::Owned(self.bytes.into()),
+            start: 0,
+            bits: self.bits,
+        }
     }
 }

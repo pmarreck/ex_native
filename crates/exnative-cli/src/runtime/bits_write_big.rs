@@ -1,3 +1,17 @@
+fn integer_low_byte(value: Integer) -> u8 {
+    match value {
+        Integer::Small(value) => value as u8,
+        Integer::Big(value) => {
+            let low = value.as_ref().unsigned_abs().to_le_bytes()[0];
+            if value.as_ref() < &IBig::from(0) {
+                low.wrapping_neg()
+            } else {
+                low
+            }
+        }
+    }
+}
+
 impl BitWriter {
     fn integer(&mut self, value: Integer, width: usize, little: bool) -> Result<(), RuntimeError> {
         let value = match value {

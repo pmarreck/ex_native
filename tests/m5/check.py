@@ -163,6 +163,28 @@ def check_construction(source, paths, root, env):
             assert native.stdout == oracle.stdout and native.stderr == message
 
 
+def check_population(source, paths, root, env):
+    large = 123_456_789_012_345_678_901
+    bits = f"{0xF0FCB7:024b}"[3:]
+    observations = [count for width in range(18)
+                    for count in (bits[:width].count("1"), -bits[:width].count("1"))]
+    for text in ["", "abc", "café🍊", "0123456789ABCDEF9876543210"]:
+        count = sum(byte.bit_count() for byte in text.encode())
+        values = [count, large, count + 4 - large, count + large, *observations]
+        expected = "".join(f"{value}\n" for value in values).encode()
+        beam = run("elixir", "-r", source, "-e", "NativePopulationFold.main()", "--", text, root=root, env=env)
+        assert beam.stdout == expected and beam.stderr == b"", beam
+        if paths:
+            native = run(paths["bit-population"]["executable"], text, root=root, env=env)
+            assert native.stdout == expected and native.stderr == b"", native
+    if paths:
+        evidence = Path(paths["bit-population"]["evidence"])
+        reach = json.loads((evidence / "reachability.json").read_text())
+        assert "NativePopulationFold.count/2" in reach["capabilities"]["bit-population-count"]
+        assert "NativePopulationFold.signed_count/2" in reach["capabilities"]["tail-loop"]
+        assert ".bit_view().count_ones()" in (evidence / "main.rs").read_text()
+
+
 def check_encoding(source, paths, root, env):
     for args in [(), ("float",)]:
         oracle = run("elixir", "-r", source, "-e", "NativeBitEncoding.main()", "--", *args, root=root, env=env)
@@ -573,7 +595,7 @@ def check_graphs(paths):
         if name == "small-codec":
             name = "binary-codec"
         report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
-        expected_deps = ["ibig"] if name in {"binary-codec", "slice-large", "slice-expressions", "wide-integers", "construction", "encoding", "grapheme-big", "grapheme-clip", "binary-part-errors", "regex-options-invalid", "regex-dynamic-values", "float-text"} else []
+        expected_deps = ["ibig"] if name in {"binary-codec", "slice-large", "slice-expressions", "wide-integers", "construction", "bit-population", "encoding", "grapheme-big", "grapheme-clip", "binary-part-errors", "regex-options-invalid", "regex-dynamic-values", "float-text"} else []
         if name.startswith("grapheme"):
             expected_deps.append("unicode-segmentation")
         if name.startswith("regex"):
@@ -581,7 +603,7 @@ def check_graphs(paths):
         has_float_text = name in {"float-text", "regex-dynamic-floats"}
         if has_float_text:
             expected_deps.append("otp-ryu")
-        assert report["dependencies"] == expected_deps
+        assert report["dependencies"] == expected_deps, (name, report["dependencies"], expected_deps)
         assert ("float-formatting" in report["capabilities"]) == has_float_text
         assert ("unicode-grapheme" in report["capabilities"]) == name.startswith("grapheme")
         assert ("regex" in report["capabilities"]) == name.startswith("regex")
@@ -592,10 +614,10 @@ def check_graphs(paths):
         assert ("regex-replace-callback" in report["capabilities"]) == (name == "regex-replace-callback")
         assert ("binary-part" in report["capabilities"]) == (name.startswith("binary-part") or name in {"grapheme-clip", "construction"})
         assert ("bit-segments" in report["capabilities"]) == (name in {"regex-captures", "regex-dynamic", "regex-dynamic-values", "regex-dynamic-floats", "regex-replace-callback"} or (name not in {"invalid-text", "grapheme-big", "grapheme-clip", "calendar", "binary-search", "binary-part-errors", "trim-empty-pattern"} and not name.startswith(("chardata", "regex")))), name
-        assert ("binary-slices" in report["capabilities"]) == (name in {"binary-codec", "slices", "slice-large", "slice-expressions", "pinned-prefixes", "bit-slices", "bit-order", "construction", "grapheme-slices", "regex-captures", "binary-part", "word-sigil", "trim-edges"})
-        assert ("bitstring-slices" in report["capabilities"]) == (name in {"binary-codec", "bit-slices", "bit-order", "pinned-prefixes"})
+        assert ("binary-slices" in report["capabilities"]) == (name in {"binary-codec", "slices", "slice-large", "slice-expressions", "pinned-prefixes", "bit-slices", "bit-order", "construction", "bit-population", "grapheme-slices", "regex-captures", "binary-part", "word-sigil", "trim-edges"})
+        assert ("bitstring-slices" in report["capabilities"]) == (name in {"binary-codec", "bit-slices", "bit-order", "pinned-prefixes", "bit-population"})
         assert ("decoded-bit-segments" in report["capabilities"]) == (name in {"decoded-segments", "float-text"})
-        assert ("bit-construction" in report["capabilities"]) == (name in {"binary-codec", "regex-dynamic", "regex-dynamic-values", "regex-dynamic-floats", "regex-replace-callback", "pinned-prefixes", "word-sigil", "word-sigil-charlists", "trim-edges", "float-text"} or name.startswith(("construction", "encoding"))), name
+        assert ("bit-construction" in report["capabilities"]) == (name in {"binary-codec", "regex-dynamic", "regex-dynamic-values", "regex-dynamic-floats", "regex-replace-callback", "pinned-prefixes", "word-sigil", "word-sigil-charlists", "trim-edges", "float-text", "bit-population"} or name.startswith(("construction", "encoding"))), name
         assert ("encoded-bit-segments" in report["capabilities"]) == name.startswith("encoding")
         assert ("utf8-chardata" in report["capabilities"]) == (name.startswith("chardata") or name in {"regex-dynamic-values", "regex-dynamic-result", "word-sigil-charlists"})
         assert ("variable-integer-segments" in report["capabilities"]) == (name in {"wide-integers", "construction"})
@@ -626,6 +648,7 @@ if __name__ == "__main__":
         check_bitstring_slices(fixtures / "bit-slices.ex", paths, root, env)
         check_decoded_segments(fixtures / "decoded-segments.ex", paths, root, env)
         check_construction(fixtures / "construction.ex", paths, root, env)
+        check_population(fixtures / "population.ex", paths, root, env)
         check_encoding(fixtures / "encoding.ex", paths, root, env)
         check_chardata(fixtures / "chardata.ex", paths, root, env)
         check_word_sigil(fixtures / "chardata.ex", paths, root, env)

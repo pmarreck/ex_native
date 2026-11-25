@@ -77,6 +77,8 @@ def check(source, paths, root, env):
         count = sum((number & 255).bit_count() for number in range(1, rounds + 1))
         compare_entry("population_benchmark", (str(rounds),), lines([count]))
 
+    compare_entry("population_warmed", ("10", "256"), lines([17, 1024]))
+
     if paths:
         reports = {
             name: json.loads((Path(application["evidence"]) / "reachability.json").read_text())

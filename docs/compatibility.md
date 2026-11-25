@@ -314,6 +314,20 @@ The `NativeSnippetWorkloads.population_benchmark/0` entry point at `r119-94cd31`
 
 The two-million-input run took about 5.1 times as long in native code. The difference between the zero-work and full-run medians is approximately 1,679 ms for native and 83 ms for Elixir.
 
+The current compiler recognizes an exhaustive two-clause fold that sums unsigned one-bit fields into an integer accumulator. The native loop counts whole machine words and reads only the edge fragments of unaligned views. A single eight-bit integer construction selects an immutable byte without allocating. The exact tests cover empty input, unaligned bytes, partial-bit widths, large positive and negative seeds, and a signed one-bit fold that retains its source behavior. [Bit population fixture](../tests/m5/population.ex)
+
+The `population_warmed/0` entry prints the results of 250,000 warmup counts and two million measured counts. All profiles printed `999922` and `7999937`. Each median uses seven measured processes and two warmups in rotating order on one logical CPU of an AMD Ryzen Threadripper 3990X. The precompiled Elixir 1.20.5 run uses one scheduler. Timed work starts at the first checksum and ends at the second. Total time includes startup, warmup, measured work, and process exit. Native outputs are stripped, statically linked against musl, and have empty Nix reference lists.
+
+| Build | Bytes | Timed work | Total |
+| --- | ---: | ---: | ---: |
+| Baseline `r223-647a28`, release | 449,664 | 1,567 ms | 1,764 ms |
+| Bulk fold, release | 445,792 | 533 ms | 603 ms |
+| Bulk fold and one-byte literals, release | 444,992 | 23.0 ms | 28.8 ms |
+| Bulk fold and one-byte literals, small | 96,352 | 22.3 ms | 29.2 ms |
+| Elixir 1.20.5 | | 81.5 ms | 363 ms |
+
+Build the small profile with `bin/exn build tests/snippets/workloads.ex --entry NativeSnippetWorkloads.population_warmed/0 --native --small --out population-warmed`. Run `./population-warmed 250000 2000000` to reproduce the two checksums.
+
 ### Additional snippet survey
 
 The functional FizzBuzz example from sibling commit `ca0fe36` runs natively using its recursive `curry/3` and `apply/2`. It also exercises `Range.new/3` with a runtime endpoint and binary concatenation across a union. The fixtures compare FizzBuzz output through 300, an empty range, range-step errors, and a nonbinary concatenation error against Elixir. [Functional FizzBuzz fixture](../tests/snippets/functional-fizzbuzz.ex)

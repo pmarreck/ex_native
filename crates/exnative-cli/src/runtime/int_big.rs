@@ -9,6 +9,14 @@ enum Integer {
 }
 
 impl Integer {
+    #[inline]
+    fn from_usize(value: usize) -> Self {
+        match i64::try_from(value) {
+            Ok(value) => Self::Small(value),
+            Err(_) => Self::Big(crate::ExnShared::new(IBig::from(value))),
+        }
+    }
+
     fn from_decimal(value: &str) -> Result<Self, RuntimeError> {
         value
             .parse()

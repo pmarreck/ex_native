@@ -4055,6 +4055,12 @@ fn expression<'a>(
             )
             .unwrap();
         }
+        ExprKind::BitPopulation(value) => {
+            assert!(representation.bigint);
+            rust.push_str("Integer::from_usize((");
+            expression(value, indices, rust, line, mappings, representation);
+            rust.push_str(").bit_view().count_ones())");
+        }
         ExprKind::BitSize { value, in_bytes } => {
             if representation.bigint {
                 rust.push_str("Integer::Small(");

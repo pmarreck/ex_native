@@ -1,5 +1,6 @@
 pub mod atom_words;
 mod bit_build;
+mod bit_fold;
 mod etf;
 mod inspection;
 mod pattern;
@@ -1269,6 +1270,7 @@ impl TypedExpr {
             | ExprKind::BitLengthCheck { value, .. }
             | ExprKind::BitLiteralCheck { value, .. }
             | ExprKind::BitSize { value, .. }
+            | ExprKind::BitPopulation(value)
             | ExprKind::ForYield { value, .. }
             | ExprKind::StringToCharlist(value)
             | ExprKind::RegexNames(value)
@@ -2082,6 +2084,7 @@ pub enum ExprKind {
         value: Box<TypedExpr>,
         in_bytes: bool,
     },
+    BitPopulation(Box<TypedExpr>),
     BinaryPart(Vec<TypedExpr>),
     BitOffset(BitPosition),
     Case {
@@ -2997,7 +3000,7 @@ impl Analyzer<'_> {
                         (version, ty)
                     })
                     .collect();
-                let subjects = params[captures.len()..]
+                let subjects: Vec<_> = params[captures.len()..]
                     .iter()
                     .enumerate()
                     .map(|(index, &(version, ty))| TypedExpr {
@@ -3008,13 +3011,19 @@ impl Analyzer<'_> {
                     })
                     .collect();
                 let source = self.reported_function(id);
-                let (ty, kind) = self.match_clauses(
-                    subjects,
-                    clauses,
-                    id,
-                    &params[..captures.len()],
-                    MatchFailure::Function(source),
-                )?;
+                let (ty, kind) = if captures.is_empty()
+                    && let Some(folded) = self.bit_population_fold(id, &params, &subjects, clauses)
+                {
+                    folded
+                } else {
+                    self.match_clauses(
+                        subjects,
+                        clauses,
+                        id,
+                        &params[..captures.len()],
+                        MatchFailure::Function(source),
+                    )?
+                };
                 (
                     params,
                     TypedExpr {

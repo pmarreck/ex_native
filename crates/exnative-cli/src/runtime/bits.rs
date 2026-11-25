@@ -118,6 +118,31 @@ impl BitView<'_> {
         *self
     }
 
+    fn count_ones(&self) -> usize {
+        let head = ((8 - self.start % 8) % 8).min(self.bits);
+        let mut count = if head == 0 {
+            0
+        } else {
+            self.chunk(0, head).count_ones() as usize
+        };
+        let body = (self.bits - head) / 8;
+        let start = (self.start + head) / 8;
+        let (words, remaining) = self.bytes[start..start + body].as_chunks::<8>();
+        count += words
+            .iter()
+            .map(|word| u64::from_ne_bytes(*word).count_ones() as usize)
+            .sum::<usize>();
+        count += remaining
+            .iter()
+            .map(|byte| byte.count_ones() as usize)
+            .sum::<usize>();
+        let tail = self.bits - head - body * 8;
+        if tail != 0 {
+            count += self.chunk(head + body * 8, tail).count_ones() as usize;
+        }
+        count
+    }
+
     fn compare(&self, other: BitView<'_>) -> std::cmp::Ordering {
         let common = self.bits.min(other.bits);
         let mut offset = 0;

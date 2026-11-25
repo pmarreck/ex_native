@@ -158,6 +158,12 @@ defmodule NativeSnippetWorkloads do
     IO.puts(population_total(rounds, 0))
   end
 
+  def population_warmed do
+    [warmup, rounds] = System.argv()
+    IO.puts(population_total(String.to_integer(warmup), 0))
+    IO.puts(population_total(String.to_integer(rounds), 0))
+  end
+
   defp population_total(rounds, total) when rounds <= 0, do: total
   defp population_total(rounds, total) do
     population_total(rounds - 1, total + Population.count(rounds))

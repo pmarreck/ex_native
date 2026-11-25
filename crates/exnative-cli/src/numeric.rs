@@ -33,6 +33,21 @@ pub fn bigint_reason(program: &Program) -> Option<Vec<String>> {
                 .collect(),
         );
     }
+    if let Some(path) = program
+        .reachability
+        .capabilities
+        .get("bit-population-count")
+    {
+        return Some(
+            path.iter()
+                .cloned()
+                .chain([
+                    "variable-length bit population count may exceed i64".into(),
+                    "bigint".into(),
+                ])
+                .collect(),
+        );
+    }
     if let Some(path) = program.reachability.capabilities.get("float-round") {
         return Some(
             path.iter()
@@ -200,6 +215,10 @@ impl Proof<'_> {
             }
             ExprKind::LargeInteger(_) => Err(self.reason("integer literal outside i64")),
             ExprKind::Variable(version) => Ok(bindings[version]),
+            ExprKind::BitPopulation(value) => {
+                self.expression(value, bindings)?;
+                Ok(None)
+            }
             ExprKind::BitSize { value, in_bytes } => {
                 self.expression(value, bindings)?;
                 let bits = match &value.kind {

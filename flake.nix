@@ -382,6 +382,7 @@
         widths = applicationFor bitFixtures "segments" "NativeBitFields.widths/0" null;
         wide-integers = applicationFor bitFixtures "wide-integers" "NativeWideBitIntegers.main/0" bigintVendor;
         wide-wildcard = applicationFor bitFixtures "wide-integers" "NativeWideBitIntegers.skip/0" null;
+        bit-population = applicationFor bitFixtures "population" "NativePopulationFold.main/0" bigintVendor;
       };
       m5FixedSegments = pkgs.runCommand "exnative-m5-fixed-segments-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 pkgs.binutils ];
@@ -854,6 +855,7 @@
         cookie = applicationFor snippetFixtures "more-samples" "NativeAdditionalSamples.cookie/0" null;
         stream_resource = applicationFor snippetFixtures "resource" "NativeResourceStream.main/0" bigintVendor;
         population_benchmark = applicationFor snippetFixtures "workloads" "NativeSnippetWorkloads.population_benchmark/0" bigintVendor;
+        population_warmed = applicationFor snippetFixtures "workloads" "NativeSnippetWorkloads.population_warmed/0" bigintVendor;
         maze-render = applicationFor snippetFixtures "maze" "Maze.render_fixture/0" bigintVendor;
         maze-render-benchmark = applicationFor snippetFixtures "maze" "Maze.benchmark/0" bigintVendor;
         duplicate = applicationFor snippetFixtures "maze" "Maze.repeat_fixture/0" bigintVendor;

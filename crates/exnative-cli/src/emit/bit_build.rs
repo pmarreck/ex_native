@@ -15,6 +15,24 @@ pub(super) fn build<'a>(
     let ExprKind::BitBuild(parts) = &expr.kind else {
         unreachable!("bit builder requires bit construction");
     };
+    if let [part] = parts.as_slice()
+        && part.value.ty == Type::Integer
+        && matches!(part.kind, BitPartKind::Integer(BitWidth::Constant(8), _))
+    {
+        rust.push_str("one_byte_binary(");
+        rust.push_str(if representation.bigint {
+            "integer_low_byte("
+        } else {
+            "("
+        });
+        expression(&part.value, indices, rust, line, mappings, representation);
+        rust.push_str(if representation.bigint {
+            "))"
+        } else {
+            ") as u8)"
+        });
+        return;
+    }
     rust.push_str("{ let mut _writer = ");
     let remaining = if let [prefix, remaining @ ..] = parts.as_slice()
         && prefix.value.ty == Type::Binary
