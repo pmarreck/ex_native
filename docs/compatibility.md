@@ -344,7 +344,9 @@ Build the example with `exn build examples/etf-worker.ex --entry ExNativeEtfWork
 
 Run `exn run examples/ffi-abs.ex --entry ExNativeCAbs.main/0 --native --release` to call musl's `abs`. Pass `--link-static FILE` to `exn build` or `exn run` to link an additional static archive. Nix stages the archive as a build input. The tests compare the executable with a separately compiled musl program and check argument overflow, conflicting prototypes, and omission of unreachable symbols. [C example](../examples/ffi-abs.ex) · [Musl fixture](../tests/ffi/scalars.c)
 
-Structs, arrays, borrowed buffers, and owned handles are planned. Shared-library loading and callbacks are follow-up items. [LuaJIT FFI API](https://luajit.org/ext_ffi_api.html) · [Foreign-call policy](ExNative-SPEC.md#88-standard-library-and-foreign-call-policy)
+A `const uint8_t *` followed by `size_t` takes one Elixir binary in the argument list. The compiler supplies the pointer and the binary's byte length for that call. C code may read those bytes during the call. It must release all references to the buffer before returning. The musl fixture checks embedded NUL, empty input, all byte values, and a slice beginning at an unaligned bit position. [Borrowed-buffer fixture](../tests/ffi/scalars.ex)
+
+Structs, arrays, and owned handles are planned. Shared-library loading and callbacks are follow-up items. [LuaJIT FFI API](https://luajit.org/ext_ffi_api.html) · [Foreign-call policy](ExNative-SPEC.md#88-standard-library-and-foreign-call-policy)
 
 ## Outside the version-1 subset
 

@@ -52,3 +52,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [C interoperability] Import scalar C prototypes, link reached symbols and static archives, and qualify conversions against musl C fixtures.
 - [x] [M4] Stabilize recursive argument and result layouts for RLE.
 - [x] [BEAM interoperability] Exchange typed atoms over ETF without runtime atom interning.
+- [x] [C interoperability] Borrow Elixir binaries for C pointer-plus-length arguments and qualify against a musl fixture.

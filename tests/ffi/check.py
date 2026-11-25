@@ -17,7 +17,7 @@ def check(compiler, source, executable, evidence, oracle, work):
     }
     c = run([oracle], work, env)
     native = run([executable], work, env)
-    expected = b"-2147483631\n-9223372036854775737\n4294967294\n18446744073709551614\n-2.5\n-5.75\n93\n"
+    expected = b"-2147483631\n-9223372036854775737\n4294967294\n18446744073709551614\n-2.5\n-5.75\n93\n33463\n5\n68\n"
     assert c.returncode == native.returncode == 0 and c.stderr == native.stderr == b"", (c, native)
     assert c.stdout == native.stdout == expected, (c, native)
     overflow = run([executable, "overflow"], work, env)
@@ -29,10 +29,16 @@ def check(compiler, source, executable, evidence, oracle, work):
     assert "ExNative.FFI.call/2" in graph["adapters"], graph
     assert "exnative_fixture_u64" in emitted and "exnative_unreachable_symbol" not in emitted
     assert emitted.count('#[link_name = "exnative_fixture_i32"]') == 1
+    assert emitted.startswith("#![feature(explicit_tail_calls)]\n"), emitted[:240]
+    assert "arg0: *const u8, len0: usize, arg1: u32, arg2: *const u8, len2: usize" in emitted
 
     for entry, expected in [
         ("conflict", "conflicting C declarations for exnative_fixture_i32"),
         ("pointer", "unsupported C return type"),
+        ("missing_length", "a borrowed C byte pointer must be followed by size_t"),
+        ("wrong_length", "a borrowed C byte pointer must be followed by size_t"),
+        ("mutable_pointer", "unsupported C parameter type"),
+        ("wrong_binary", "C argument 1 requires an Elixir Binary for const uint8_t *, size_t"),
     ]:
         result = run([
             compiler, "check", source, "--native", "--entry", f"NativeCScalars.{entry}/0",
@@ -47,4 +53,4 @@ if __name__ == "__main__":
     compiler, source, executable, evidence, oracle = (Path(argument).resolve() for argument in sys.argv[1:])
     with tempfile.TemporaryDirectory(prefix="exnative-c-scalars-") as work:
         check(compiler, source, executable, evidence, oracle, work)
-    print("C scalar calls, archive linkage, and independent musl output passed")
+    print("C scalar and borrowed binary calls matched independent musl output")

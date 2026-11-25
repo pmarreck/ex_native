@@ -13,7 +13,7 @@ use crate::analysis::{
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
-use crate::ffi::{Prototype, Scalar};
+use crate::ffi::{Parameter, Prototype, Scalar};
 use crate::shapes::{Shape, Shapes};
 use crate::type_predicate::TypePredicate;
 use crate::wire::{BitOrder, RegexOption};
@@ -87,12 +87,22 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .collect();
     let indices = &indices;
     let mut rust = String::new();
+    if program
+        .reachability
+        .capabilities
+        .contains_key("tail-become")
+    {
+        rust.push_str("#![feature(explicit_tail_calls)]\n\n");
+    }
     for prototype in program.foreign.values() {
         let parameters = prototype
             .parameters
             .iter()
             .enumerate()
-            .map(|(index, parameter)| format!("arg{index}: {}", parameter.rust()))
+            .map(|(index, parameter)| match parameter {
+                Parameter::Scalar(scalar) => format!("arg{index}: {}", scalar.rust()),
+                Parameter::BorrowedBytes => format!("arg{index}: *const u8, len{index}: usize"),
+            })
             .collect::<Vec<_>>()
             .join(", ");
         writeln!(rust, "unsafe extern \"C\" {{\n    #[link_name = {:?}]\n    fn exn_c_{}({parameters}) -> {};\n}}\n",
@@ -102,13 +112,6 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .reachability
         .capabilities
         .contains_key("actor-context");
-    if program
-        .reachability
-        .capabilities
-        .contains_key("tail-become")
-    {
-        rust.push_str("#![feature(explicit_tail_calls)]\n\n");
-    }
     let shared_types = if actor_context {
         "std::sync::{Arc as ExnShared, OnceLock as ExnOnceCell}"
     } else {
@@ -3420,7 +3423,18 @@ fn expression<'a>(
 }
 
 fn emit_foreign_call(rust: &mut String, prototype: &Prototype, representation: Representation<'_>) {
+    let mut arguments = Vec::new();
     for (index, parameter) in prototype.parameters.iter().copied().enumerate() {
+        let Parameter::Scalar(parameter) = parameter else {
+            let borrowed = if representation.owned_binary {
+                format!("_arg{index}.as_bytes()")
+            } else {
+                format!("_arg{index}")
+            };
+            write!(rust, "let _bytes{index} = {borrowed}; let _native{index} = if _bytes{index}.is_empty() {{ b\"\\0\".as_ptr() }} else {{ _bytes{index}.as_ptr() }}; ").unwrap();
+            arguments.push(format!("_native{index}, _bytes{index}.len()"));
+            continue;
+        };
         let argument = index + 1;
         let name = parameter.name();
         match parameter {
@@ -3443,11 +3457,9 @@ fn emit_foreign_call(rust: &mut String, prototype: &Prototype, representation: R
             }
             Scalar::Void => unreachable!("void can only be a return type"),
         }
+        arguments.push(format!("_native{index}"));
     }
-    let arguments = (0..prototype.parameters.len())
-        .map(|index| format!("_native{index}"))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let arguments = arguments.join(", ");
     write!(
         rust,
         "let _result = unsafe {{ exn_c_{}({arguments}) }}; ",

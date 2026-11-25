@@ -5522,7 +5522,7 @@ impl Analyzer<'_> {
             return Err(self.reject(
                 "EXN-FFI",
                 format!(
-                    "{} takes {} C arguments, received {}",
+                    "{} takes {} Elixir arguments, received {}",
                     prototype.symbol,
                     prototype.parameters.len(),
                     items.len()

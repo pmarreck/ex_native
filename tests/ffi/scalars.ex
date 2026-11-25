@@ -2,12 +2,33 @@ defmodule NativeCScalars do
   @compile {:no_warn_undefined, ExNative.FFI}
 
   alias ExNative.FFI
+  @buffers "uint32_t exnative_fixture_bytes(const uint8_t* left, size_t len, uint32_t initial, uint8_t const *right, size_t right_len)"
 
   def main do
     case System.argv() do
-      [] -> print_scalars()
+      [] ->
+        print_scalars()
+        print_buffers()
       ["overflow"] -> FFI.call("int32_t exnative_fixture_i32(int32_t, int32_t)", [1099511627776, 1])
     end
+  end
+
+  defp print_buffers do
+    bytes = for number <- 0..255, into: <<>>, do: <<number>>
+    <<_::1, view::binary-size(3), _::1>> = <<1::1, 17, 0, 255, 1::1>>
+    IO.puts(FFI.call(@buffers, [bytes, 7, view]))
+    IO.puts(FFI.call(@buffers, [<<>>, 5, <<>>]))
+    IO.puts(add_from_c(4, 0))
+  end
+
+  defp add_from_c(0, total), do: total
+  defp add_from_c(count, total) do
+    add_more_from_c(count - 1, total + FFI.call(@buffers, [<<17>>, 0, <<>>]))
+  end
+
+  defp add_more_from_c(0, total), do: total
+  defp add_more_from_c(count, total) do
+    add_from_c(count - 1, total + FFI.call(@buffers, [<<17>>, 0, <<>>]))
   end
 
   defp print_scalars do
@@ -27,5 +48,9 @@ defmodule NativeCScalars do
   end
 
   def pointer, do: FFI.call("void * exnative_unknown(void)", [])
+  def missing_length, do: FFI.call("int verify(const uint8_t *bytes)", [<<>>])
+  def wrong_length, do: FFI.call("int verify(const uint8_t *bytes, unsigned length)", [<<>>])
+  def mutable_pointer, do: FFI.call("int verify(uint8_t *bytes, size_t length)", [<<>>])
+  def wrong_binary, do: FFI.call(@buffers, [1, 2, <<>>])
   def unused, do: FFI.call("int exnative_unreachable_symbol(void)", [])
 end

@@ -73,7 +73,29 @@ impl Scalar {
 pub struct Prototype {
     pub symbol: String,
     pub result: Scalar,
-    pub parameters: Vec<Scalar>,
+    pub parameters: Vec<Parameter>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Parameter {
+    Scalar(Scalar),
+    BorrowedBytes,
+}
+
+impl Parameter {
+    pub fn elixir(self) -> Type {
+        match self {
+            Self::Scalar(scalar) => scalar.elixir(),
+            Self::BorrowedBytes => Type::Binary,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Scalar(scalar) => scalar.name(),
+            Self::BorrowedBytes => "const uint8_t *, size_t",
+        }
+    }
 }
 
 impl Prototype {
@@ -101,10 +123,7 @@ impl Prototype {
         let parameters = match parameters.trim() {
             "void" => Vec::new(),
             "" => return Err("write (void) for a C function without parameters"),
-            parameters => parameters
-                .split(',')
-                .map(parse_parameter)
-                .collect::<Result<_, _>>()?,
+            parameters => parse_parameters(parameters)?,
         };
         Ok(Self {
             symbol: symbol.into(),
@@ -112,6 +131,41 @@ impl Prototype {
             parameters,
         })
     }
+}
+
+fn parse_parameters(parameters: &str) -> Result<Vec<Parameter>, &'static str> {
+    let mut fields = parameters.split(',');
+    let mut result = Vec::new();
+    while let Some(field) = fields.next() {
+        let normalized = field.replace('*', " * ");
+        let words: Vec<_> = normalized.split_whitespace().collect();
+        let is_byte_pointer = [
+            &["const", "uint8_t", "*"][..],
+            &["uint8_t", "const", "*"][..],
+        ]
+        .iter()
+        .any(|prefix| {
+            matches!(words.strip_prefix(*prefix), Some([]))
+                || matches!(words.strip_prefix(*prefix), Some([name]) if identifier(name))
+        });
+        let parameter = if is_byte_pointer {
+            let length: Vec<_> = fields
+                .next()
+                .unwrap_or_default()
+                .split_whitespace()
+                .collect();
+            if !matches!(length.as_slice(), ["size_t"])
+                && !matches!(length.as_slice(), ["size_t", name] if identifier(name))
+            {
+                return Err("a borrowed C byte pointer must be followed by size_t");
+            }
+            Parameter::BorrowedBytes
+        } else {
+            Parameter::Scalar(parse_parameter(field)?)
+        };
+        result.push(parameter);
+    }
+    Ok(result)
 }
 
 fn parse_parameter(text: &str) -> Result<Scalar, &'static str> {
