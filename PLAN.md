@@ -13,6 +13,11 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 - [ ] Resolve custom `Enumerable` and `Collectable` implementations through reachable functions and cleanup, and qualify remaining collector and accumulator types.
 - [ ] Extend `Kernel.inspect/1` to remaining typed values and native protocol implementations.
 
+## Numeric portability
+
+- [ ] Implement reached OTP `:math` functions with a pinned backend, verify cross-libc and cross-architecture output bits, and compare accuracy and errors with independent oracles.
+- [ ] Publish a runnable Elixir example and measured TSV demonstrating transcendental output differences in stock glibc and musl OTP builds.
+
 ## M9
 
 - [ ] Extend actor exit reasons to other source exceptions and resolve ambiguous anonymous function frame identities.

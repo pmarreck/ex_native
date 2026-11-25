@@ -638,6 +638,11 @@ fn build(
         ])
         .args([
             "--arg",
+            "math",
+            if program.uses_math() { "true" } else { "false" },
+        ])
+        .args([
+            "--arg",
             "actors",
             if program.target == Target::Actor {
                 "true"

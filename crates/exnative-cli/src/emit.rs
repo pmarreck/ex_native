@@ -63,6 +63,8 @@ const BIGINT_DEPENDENCY: &str =
     "ibig = { version = \"=0.3.6\", default-features = false, features = [\"std\"] }";
 const GRAPHEME_DEPENDENCY: &str = "unicode-segmentation = \"=1.12.0\"";
 const DLMALLOC_DEPENDENCY: &str = "dlmalloc = { version = \"=0.2.14\", features = [\"global\"] }";
+const MATH_DEPENDENCY: &str =
+    r#"libm = { version = "=0.2.16", default-features = false, features = ["force-soft-floats"] }"#;
 const TOKIO_DEPENDENCY: &str = "tokio = { version = \"=1.48.0\", default-features = false, features = [\"rt-multi-thread\", \"sync\", \"time\"] }";
 
 #[derive(Clone, Copy)]
@@ -396,9 +398,11 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         actor_frames: &actor_frames,
     };
     let equality = Equality::collect(program, representation);
-    let float_runtime = ["float-arithmetic", "bit-float-construction"]
-        .iter()
-        .any(|capability| program.reachability.capabilities.contains_key(*capability));
+    let math = program.uses_math();
+    let float_runtime = math
+        || ["float-arithmetic", "bit-float-construction"]
+            .iter()
+            .any(|capability| program.reachability.capabilities.contains_key(*capability));
     let pattern_runtime = [
         "ordered-case",
         "function-clauses",
@@ -988,7 +992,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
 
     fs::create_dir(directory.join("src"))?;
     fs::write(directory.join("src/main.rs"), rust)?;
-    let (manifest, lock) = runtime_package(bigint, graphemes, actors, small_allocator);
+    let (manifest, lock) = runtime_package(bigint, graphemes, actors, small_allocator, math);
     fs::write(directory.join("Cargo.toml"), manifest)?;
     fs::write(directory.join("Cargo.lock"), lock)?;
     fs::write(directory.join("source-map.json"), source_map)?;
@@ -1000,6 +1004,7 @@ fn runtime_package(
     graphemes: bool,
     actors: bool,
     small_allocator: bool,
+    math: bool,
 ) -> (String, String) {
     let dependencies = [
         small_allocator.then_some((
@@ -1011,6 +1016,11 @@ fn runtime_package(
             "ibig",
             BIGINT_DEPENDENCY,
             include_str!("runtime/Cargo.bigint.lock"),
+        )),
+        math.then_some((
+            "libm",
+            MATH_DEPENDENCY,
+            include_str!("runtime/Cargo.math.lock"),
         )),
         actors.then_some((
             "tokio",
@@ -2094,6 +2104,40 @@ fn float_operand(variable: &str, ty: Type, bigint: bool) -> String {
         Type::Integer if bigint => format!("integer_float(&{variable})?"),
         Type::Integer => format!("{variable} as f64"),
         _ => unreachable!("float arithmetic requires numeric operands"),
+    }
+}
+
+fn math_argument(
+    name: &str,
+    ty: Type,
+    representation: Representation<'_>,
+) -> (Option<String>, String) {
+    if matches!(ty, Type::Integer | Type::Float) {
+        return (None, float_operand(name, ty, representation.bigint));
+    }
+    let invalid = "return Err(RuntimeError::MathArgument(_bad_arguments))";
+    let Some(Shape::Union(members)) = representation.shapes.get(ty) else {
+        return (Some("true".to_owned()), invalid.to_owned());
+    };
+    let Type::Shape(id) = ty else {
+        unreachable!("only an interned layout can be a union");
+    };
+    let mut numeric = Vec::new();
+    let mut arms = String::new();
+    for (index, &member) in members.iter().enumerate() {
+        if matches!(member, Type::Integer | Type::Float) {
+            numeric.push(format!("Shape{id}::V{index}(_)"));
+            let float = float_operand("_number", member, representation.bigint);
+            write!(arms, "Shape{id}::V{index}(_number) => {float}, ").unwrap();
+        }
+    }
+    match numeric.len() {
+        0 => (Some("true".to_owned()), invalid.to_owned()),
+        count if count == members.len() => (None, format!("match {name} {{ {arms} }}")),
+        _ => (
+            Some(format!("!matches!(&{name}, {})", numeric.join(" | "))),
+            format!("match {name} {{ {arms} _ => {invalid}, }}"),
+        ),
     }
 }
 
@@ -3371,6 +3415,45 @@ fn expression<'a>(
             write!(rust, "Integer::from_decimal({decimal:?})?").unwrap();
         }
         ExprKind::Float(bits) => write!(rust, "Float({bits}u64)").unwrap(),
+        ExprKind::Math(function, arguments) => {
+            rust.push_str("{ ");
+            let mut invalid = Vec::new();
+            let mut numeric = Vec::new();
+            for (index, argument) in arguments.iter().enumerate() {
+                let name = format!("_math_argument{index}");
+                write!(rust, "let {name} = ").unwrap();
+                expression(argument, indices, rust, line, mappings, representation);
+                rust.push_str("; ");
+                let (bad, value) = math_argument(&name, argument.ty, representation);
+                if let Some(bad) = bad {
+                    invalid.push(format!("(u8::from({bad}) << {index})"));
+                }
+                numeric.push(value);
+            }
+            if !invalid.is_empty() {
+                write!(rust, "let _bad_arguments = {}; ", invalid.join(" | ")).unwrap();
+            }
+            let numbers: Vec<_> = numeric
+                .into_iter()
+                .enumerate()
+                .map(|(index, value)| {
+                    let name = format!("_math_number{index}");
+                    write!(rust, "let {name}: f64 = {value}; ").unwrap();
+                    name
+                })
+                .collect();
+            if *function == "acosh" {
+                // This libm release can return a finite value for large
+                // negative inputs. OTP rejects every input below one.
+                rust.push_str("if _math_number0 < 1.0 { return Err(RuntimeError::Arithmetic); } ");
+            }
+            write!(
+                rust,
+                "Float(checked_float(libm::{function}({}))?.to_bits()) }}",
+                numbers.join(", ")
+            )
+            .unwrap();
+        }
         ExprKind::IntegerUnary(operation, value) => {
             write!(rust, "integer_unary(Unary::{operation:?}, ").unwrap();
             expression(value, indices, rust, line, mappings, representation);
@@ -6271,7 +6354,7 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
     for (variant, tag) in [
         ("Arithmetic | RuntimeError::ArithmeticCall(..)", "badarith"),
         ("CondClause", "cond_clause"),
-        ("NonAtomArgument", "badarg"),
+        ("NonAtomArgument | RuntimeError::MathArgument(..)", "badarg"),
         (
             "FunctionClause(_) | RuntimeError::SourceFunctionClause(..) | RuntimeError::TypedFunctionClause { .. }",
             "function_clause",

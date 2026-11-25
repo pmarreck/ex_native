@@ -475,6 +475,7 @@ impl Proof<'_> {
             | ExprKind::Shuffle(..)
             | ExprKind::ChardataToBinary { .. }
             | ExprKind::FloatUnary(_, _)
+            | ExprKind::Math(..)
             | ExprKind::TypePredicate(_, _)
             | ExprKind::FloatBinary(_, _, _)
             | ExprKind::IntegerRadix {

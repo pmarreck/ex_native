@@ -14,11 +14,14 @@ fixtures also use components with their own terms, listed below.
 | glibc | 2.44 | LGPL-2.0-or-later for GNU C Library code, with component-specific terms in `LICENSES` | Shared runtime dependency of the explicit `--dynamic` profile |
 | `ibig` | 0.3.6 | MIT or Apache-2.0 | Reached arbitrary-precision integer paths |
 | `unicode-segmentation` | 1.12.0 | MIT or Apache-2.0 | Reached Unicode grapheme paths |
+| `libm` | 0.2.16 | MIT | Reached OTP math operations with a shared portable implementation |
 | Tokio | 1.48.0 | MIT | Actor target |
 | `dlmalloc` | 0.2.14 | MIT or Apache-2.0 | Small native builds with reached persistent map updates |
 | mimalloc | 3.5.3 | MIT in the pinned source's `LICENSE` and allocator source headers | Static `--fast` allocator |
 | PCRE2 | 10.47 | BSD-3-Clause with the PCRE2 exception | Reached regex paths in either libc profile, with JIT disabled |
 | Ryu from Erlang/OTP | 28.5.0.8 | BSL-1.0 or Apache-2.0, with BSL-1.0 selected in the Nix derivation | Reached float formatting paths in either libc profile |
+
+MPFR and GMP are test-only inputs for checking portable math against independently rounded binary64 results.
 
 The application lock fragments also pin `cfg-if` 1.0.5, `libc` 0.2.191,
 `static_assertions` 1.1.0, and `pin-project-lite` 0.2.18 under MIT or Apache-2.0.

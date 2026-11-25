@@ -6,6 +6,7 @@ enum RuntimeError {
     SystemLimit,
     InvalidIntegerText,
     InvalidRadix,
+    MathArgument(u8),
     InvalidChardata,
     EmptyTrimPattern,
     NonemptyList,
@@ -173,9 +174,8 @@ impl RuntimeError {
 
     fn function_clause_info(&self) -> Option<FunctionClauseInfo> {
         match self.source_error() {
-            Self::SourceFunctionClause(info, _) | Self::TypedFunctionClause { function: info, .. } => {
-                Some(**info)
-            }
+            Self::SourceFunctionClause(info, _)
+            | Self::TypedFunctionClause { function: info, .. } => Some(**info),
             _ => None,
         }
     }
@@ -207,6 +207,7 @@ impl RuntimeError {
             Self::SystemLimit | Self::RegexLimit(..) => "SystemLimitError",
             Self::InvalidIntegerText
             | Self::InvalidRadix
+            | Self::MathArgument(_)
             | Self::InvalidChardata
             | Self::EmptyTrimPattern
             | Self::RaisedArgument(_)
@@ -278,7 +279,9 @@ impl RuntimeError {
             return match status {
                 Ok(status) => std::process::ExitCode::from(status),
                 Err(status) => {
-                    eprintln!("** (ArgumentError) shutdown exit status must be nonnegative, got {status}");
+                    eprintln!(
+                        "** (ArgumentError) shutdown exit status must be nonnegative, got {status}"
+                    );
                     std::process::ExitCode::FAILURE
                 }
             };
@@ -288,14 +291,21 @@ impl RuntimeError {
             && let Self::SourceFunctionClause(function, Some(report)) = &failure.cause
         {
             if !report.arguments.is_empty() {
-                eprintln!("\n    The following arguments were given to {}:", function.formatted);
+                eprintln!(
+                    "\n    The following arguments were given to {}:",
+                    function.formatted
+                );
                 for (index, value) in report.arguments.iter().enumerate() {
                     eprintln!("\n        # {}\n        {value}", index + 1);
                 }
                 eprintln!();
             }
             if !report.attempts.is_empty() {
-                eprintln!("    Attempted function clauses (showing {} out of {}):\n", report.attempts.len(), report.total);
+                eprintln!(
+                    "    Attempted function clauses (showing {} out of {}):\n",
+                    report.attempts.len(),
+                    report.total
+                );
                 for attempt in &report.attempts {
                     eprintln!("        {}", attempt.text);
                 }
@@ -309,12 +319,18 @@ impl RuntimeError {
                 }
                 eprintln!();
             }
-            eprintln!("    {}:{}: {}", failure.origin.file, failure.origin.line, function.formatted);
+            eprintln!(
+                "    {}:{}: {}",
+                failure.origin.file, failure.origin.line, function.formatted
+            );
             for frame in &failure.callers {
                 let module = inspect_atom(frame.module);
                 let name = inspect_atom(frame.function);
                 let name = name.strip_prefix(':').unwrap_or(&name);
-                eprintln!("    {}:{}: {module}.{name}/{}", frame.file, frame.line, frame.arity);
+                eprintln!(
+                    "    {}:{}: {module}.{name}/{}",
+                    frame.file, frame.line, frame.arity
+                );
             }
         }
         std::process::ExitCode::FAILURE
@@ -375,6 +391,16 @@ impl std::fmt::Display for RuntimeError {
             Self::InvalidRadix => formatter.write_str(
                 "** (ArgumentError) errors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36",
             ),
+            Self::MathArgument(arguments) => {
+                formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n")?;
+                if arguments & 1 != 0 {
+                    writeln!(formatter, "  * 1st argument: not a number")?;
+                }
+                if arguments & 2 != 0 {
+                    writeln!(formatter, "  * 2nd argument: not a number")?;
+                }
+                Ok(())
+            }
             Self::InvalidChardata | Self::InvalidBinaryPart | Self::BinaryCopyCount => formatter.write_str("** (ArgumentError) argument error"),
             Self::EmptyTrimPattern => formatter.write_str("** (ArgumentError) cannot use an empty string as the match to replace"),
             Self::NonemptyList => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n"),

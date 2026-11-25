@@ -3,6 +3,7 @@ mod bit_build;
 mod bit_fold;
 mod etf;
 mod inspection;
+mod math;
 mod pattern;
 mod supervisor;
 mod tail;
@@ -25,6 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 pub use bit_build::{BitPart, BitPartKind};
+pub use math::MathFunction;
 pub use pattern::{
     BitDecoder, BitPosition, BitWidth, CaseClause, ClauseChecks, FunctionClauseAttempts,
     FunctionClauseMfa, MapFieldAccess, MatchCheck, MatchException, MatchFailure, MatchStep,
@@ -218,6 +220,7 @@ pub enum Adapter {
     IntegerBinary(BinaryOp),
     FloatUnary(Unary),
     FloatBinary(FloatOp),
+    Math(MathFunction),
     ParseInteger,
     ParseIntegerRadix,
     ParseIntegerPrefix { explicit: bool },
@@ -362,6 +365,7 @@ impl Adapter {
             }),
             ("Exception", "message", 1) => Some(Self::ExceptionMessage),
             ("System", "argv", 0) => Some(Self::Argv),
+            ("math", name, arity) => MathFunction::resolve(name, arity).map(Self::Math),
             ("erlang" | "Kernel", "self", 0) => Some(Self::ActorSelf),
             ("erlang" | "Kernel", "make_ref", 0) => Some(Self::ActorMakeRef),
             ("erlang", "is_process_alive", 1) | ("Process", "alive?", 1) => Some(Self::ActorAlive),
@@ -776,6 +780,7 @@ impl Adapter {
             Self::FloatBinary(FloatOp::Subtract) => "Kernel.-/2",
             Self::FloatBinary(FloatOp::Multiply) => "Kernel.*/2",
             Self::FloatBinary(FloatOp::Divide) => "Kernel.//2",
+            Self::Math(function) => function.label(),
             Self::Compare(operation) => operation.name(),
             Self::TypePredicate(predicate) => predicate.name(),
             Self::ShortBoolean(BooleanOp::And) => "erlang.andalso/2",
@@ -890,6 +895,8 @@ impl Adapter {
             Self::RangeNew { step: true } => "range-step",
             Self::IntegerUnary(_) | Self::IntegerBinary(_) => "integer-arithmetic",
             Self::FloatUnary(_) | Self::FloatBinary(_) => "float-arithmetic",
+            Self::Math(MathFunction::Constant { .. }) => "math-constants",
+            Self::Math(MathFunction::Libm { .. }) => "portable-math",
             Self::ParseInteger | Self::ParseIntegerRadix | Self::ParseIntegerPrefix { .. } => {
                 "integer-parsing"
             }
@@ -1270,6 +1277,10 @@ impl Program {
             .capabilities
             .contains_key("float-formatting")
     }
+
+    pub fn uses_math(&self) -> bool {
+        self.reachability.capabilities.contains_key("portable-math")
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -1338,6 +1349,7 @@ impl TypedExpr {
             | ExprKind::Block(items)
             | ExprKind::Tuple(items)
             | ExprKind::BinaryPart(items)
+            | ExprKind::Math(_, items)
             | ExprKind::Case {
                 subjects: items, ..
             } => (items, &[], None),
@@ -2117,6 +2129,7 @@ pub enum ExprKind {
     IntegerUnary(Unary, Box<TypedExpr>),
     IntegerBinary(BinaryOp, Box<TypedExpr>, Box<TypedExpr>),
     FloatUnary(Unary, Box<TypedExpr>),
+    Math(&'static str, Vec<TypedExpr>),
     FloatBinary(FloatOp, Box<TypedExpr>, Box<TypedExpr>),
     IntegerRadix {
         operation: RadixOp,
@@ -2720,6 +2733,9 @@ pub fn analyze(
     }
     if program.uses_float_text() {
         program.reachability.dependencies.push("otp-ryu".to_owned());
+    }
+    if program.uses_math() {
+        program.reachability.dependencies.push("libm".to_owned());
     }
     if target == Target::Actor {
         program.reachability.capabilities.insert(
@@ -5507,6 +5523,12 @@ impl Analyzer<'_> {
         self.record_adapter(adapter);
         let mut args = args.into_iter();
         let kind = match adapter {
+            Adapter::Math(MathFunction::Constant { bits, .. }) => {
+                (Type::Float, ExprKind::Float(bits))
+            }
+            Adapter::Math(MathFunction::Libm { function, .. }) => {
+                (Type::Float, ExprKind::Math(function, args.collect()))
+            }
             Adapter::Puts { device } => {
                 let channel = if device {
                     let value = args.next().expect("resolved IO.puts device");

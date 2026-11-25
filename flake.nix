@@ -16,6 +16,14 @@
       rust = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
       beam = pkgs.beam28Packages;
       elixir = beam.elixir_1_20;
+      mathLibcExample = pkgs.runCommand "exnative-math-libc-example" {
+        nativeBuildInputs = [ pkgs.binutils pkgs.gawk ];
+      } ''
+        bash ${./tests/math-libc/compare.sh} \
+          ${elixir}/lib/elixir/bin/elixir ${beam.erlang} ${pkgs.pkgsMusl.beamMinimal28Packages.erlang} \
+          ${./examples/math-libc.exs} ${./examples/math-libc-inputs.tsv} "$out" \
+          ${elixir.version} ${beam.erlang.version}
+      '';
       tools = [ rust elixir beam.erlang pkgs.jq pkgs.binutils ];
       src = pkgs.lib.fileset.toSource {
         root = ./.;
@@ -55,6 +63,9 @@
       graphemeVendor = pkgs.rustPlatform.importCargoLock {
         lockFile = ./crates/exnative-cli/src/runtime/Cargo.graphemes.lock;
       };
+      mathVendor = pkgs.rustPlatform.importCargoLock {
+        lockFile = ./crates/exnative-cli/src/runtime/Cargo.math.lock;
+      };
       bigintGraphemeVendor = pkgs.symlinkJoin {
         name = "exnative-bigint-grapheme-vendor";
         paths = [ bigintVendor graphemeVendor ];
@@ -67,7 +78,7 @@
         cmakeFlags = (old.cmakeFlags or [ ]) ++ [ "-DMI_OVERRIDE=OFF" ];
       });
       appBuilder = pkgs.writeText "exnative-build.nix" ''
-        { srcDir, release, bigint, graphemes ? false, regex ? false, floatText ? false, actors ? false, actorWorkers ? null, small ? false, smallAllocator ? false, fast ? false, dynamic ? false, cArchivesJson ? "[]" }:
+        { srcDir, release, bigint, graphemes ? false, regex ? false, floatText ? false, math ? false, actors ? false, actorWorkers ? null, small ? false, smallAllocator ? false, fast ? false, dynamic ? false, cArchivesJson ? "[]" }:
         let
           pkgs = import ${nixpkgs} { system = "${system}"; };
           cRuntime = import ${./nix/c-runtime.nix} { inherit pkgs; erlang = pkgs.beam28Packages.erlang; };
@@ -87,6 +98,7 @@
           ryu = if !floatText then null else if dynamic then cRuntime.buildFloatShort pkgs
             else builtins.storePath "${floatShort}";
           actorVendor = if actors then builtins.storePath "${actorVendor}" else null;
+          mathVendor = if math then builtins.storePath "${mathVendor}" else null;
           cArchives = map (archive: builtins.path {
             path = /. + archive;
             name = "exnative-foreign.a";
@@ -173,7 +185,7 @@
       };
       sdkVendor = pkgs.symlinkJoin {
         name = "exnative-sdk-vendor";
-        paths = [ bigintVendor actorVendor graphemeVendor smallAllocatorVendor ];
+        paths = [ bigintVendor actorVendor graphemeVendor mathVendor smallAllocatorVendor ];
       };
       sdkLayout = pkgs.writeText "exnative-toolchain.json" (builtins.toJSON {
         version = 1;
@@ -363,6 +375,42 @@
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
         bash ${./tests/m2/values.sh} ${./tests/cli-helpers.sh} ${valueFixtures} ${applicationPaths "m2-values" valueApplications}
+        touch "$out"
+      '';
+      mathFixtures = ./tests/m2/math;
+      mathApplications = {
+        musl = applicationWith mathFixtures "fixture" "NativeMathFixture.main/0" {
+          cargoVendor = bigintVendor;
+          inherit mathVendor;
+        };
+        glibc = applicationWith mathFixtures "fixture" "NativeMathFixture.main/0" {
+          dynamic = true;
+          cargoVendor = bigintVendor;
+          inherit mathVendor;
+        };
+        constants = applicationFor mathFixtures "fixture" "NativeMathFixture.constants/0" null;
+      };
+      m2Math = pkgs.runCommand "exnative-m2-math-check" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.binutils pkgs.jq pkgs.qemu-user pkgs.wasmtime pkgs.stdenv.cc ];
+        buildInputs = [ pkgs.mpfr pkgs.gmp ];
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = "0";
+        LANG = "C.UTF-8";
+      } ''
+        ${stageCrossSdk portableCompiler}
+        build_math_target() {
+          jq --arg triple "$1" --argjson flags "$2" '.native = {triple: $triple, rustflags: $flags}' \
+            ${sdkFixture}/lib/exnative/toolchain.json > sdk/lib/exnative/toolchain.json
+          sdk/bin/exn build ${mathFixtures}/fixture.ex --entry NativeMathFixture.main/0 --native --release --out "$3"
+        }
+        build_math_target wasm32-wasip1 '[]' "$PWD/math.wasm"
+        build_math_target aarch64-unknown-linux-musl ${pkgs.lib.escapeShellArg (builtins.toJSON muslRustFlags)} "$PWD/math-arm64"
+        cc -std=c17 -Wall -Wextra -Werror -O2 ${mathFixtures}/mpfr-reference.c -lmpfr -lgmp -o mpfr-reference
+        tail -n +2 ${mathFixtures}/accuracy-vectors.tsv | cut -f1-3 | ./mpfr-reference > mpfr-observed
+        tail -n +2 ${mathFixtures}/accuracy-vectors.tsv | cut -f4 > mpfr-expected
+        diff -u mpfr-expected mpfr-observed
+        bash ${mathFixtures}/check.sh ${./tests/cli-helpers.sh} ${mathFixtures} ${applicationPaths "m2-math" mathApplications} \
+          "$PWD/math.wasm" "$PWD/math-arm64"
         touch "$out"
       '';
       patternFixtures = ./tests/m3;
@@ -1349,7 +1397,7 @@
       applicationNotices = import ./nix/application-notices.nix {
         inherit pkgs rust elixir regexPcre2 fastAllocator;
         erlang = beam.erlang;
-        vendors = [ bigintVendor graphemeVendor smallAllocatorVendor actorVendor ];
+        vendors = [ bigintVendor graphemeVendor mathVendor smallAllocatorVendor actorVendor ];
       };
       releaseCheck = pkgs.runCommand "exnative-release-completeness" {
         inherit src;
@@ -1363,6 +1411,7 @@
     {
       devShells.${system}.default = pkgs.mkShell { packages = tools; };
       packages.${system} = {
+        math-libc-example = mathLibcExample;
         default = compiler;
         path-export = pathExport;
         inherit m0;
@@ -1374,6 +1423,6 @@
         compiler-linux-arm64 = arm64Compiler;
         application-notices = applicationNotices;
       };
-      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe; };
+      checks.${system} = { inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe; };
     };
 }

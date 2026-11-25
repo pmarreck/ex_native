@@ -10,6 +10,8 @@ work=$(mktemp -d)
 
 Compare ExNative and Elixir startup and warmed execution with [`./bm`](../benchmarks/README.md).
 
+The [math libc comparison](math-libc.md) runs an ordinary Elixir script with two pinned OTP builds and shows their exact float input and output bits.
+
 ## Native executable
 
 A source file can use `.ex`, `.exs`, or `.exn`. With a unique public

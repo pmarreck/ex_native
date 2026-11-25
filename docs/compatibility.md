@@ -89,6 +89,14 @@ External function captures use their pinned Elixir display form, including Erlan
 
 `IO.inspect/1` writes the default inspected document and returns the supplied value. Input effects run once. The same typed layout and protocol checks apply as for `Kernel.inspect/1`. The keyword fixture checks that `Access.get/2,3`, bracket access, and `Keyword.get/2,3` get the first matching atom key from a typed proper list of pairs. The list, key, and default are evaluated in argument order, including when the key is present. [Keyword and inspection fixture](../tests/snippets/do-block.ex)
 
+## OTP math
+
+The compiler lowers the 26 public math operations and constants from pinned OTP. `:math.pi/0` and `:math.tau/0` embed exact binary64 constants. Reached calculations use the same libm 0.2.16 software paths in both Linux linkage profiles. Applications that reach only the constants omit libm. Argument expressions run before numeric conversion, integer conversion follows OTP's rounding path, and invalid types and arithmetic results raise the corresponding Elixir exception. The `:math.acosh/1` adapter rejects inputs below one before entering the library.
+
+The qualification compares result bits on Linux amd64 with musl and glibc, emulated Linux arm64, and WASI. A pinned MPFR test regenerates 348 reference result categories and binary64 values. The checks require the candidate results to stay within two ULPs of the finite references and preserve the sign and error category. A separate pinned BEAM comparison covers public exports, signed zero, integer conversion, and error messages. [Math test corpus](../tests/m2/math/values.tsv) · [MPFR corpus](../tests/m2/math/accuracy-vectors.tsv)
+
+Stock OTP calls the platform math library, so its final rounding can vary by libc. ExNative's portability contract requires exact bits across its outputs and checks the numerical accuracy of those outputs against an independent oracle. [Runnable libc comparison](../examples/math-libc.md) · [Pinned OTP math implementation](https://github.com/erlang/otp/blob/OTP-28.5.0.8/erts/emulator/beam/erl_math.c)
+
 ## Native executable size
 
 The optional `--small` profile uses a shared standard library built from the pinned Rust sources with `panic = "immediate-abort"` and without Cargo's default standard-library features. Both profiles use stripped static musl executables on linux-amd64.
