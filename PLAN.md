@@ -43,10 +43,6 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 - [ ] Verify the full acceptance matrix on each claimed platform and prepare the release evidence, runnable examples, and license report.
 
-## BEAM interoperability
-
-- [ ] Extend typed ETF payloads to tuples, lists, and maps.
-
 ## C interoperability
 
 - [ ] Extend C declaration import and calls to structs, arrays, and owned handles with explicit cleanup.

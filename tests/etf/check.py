@@ -20,15 +20,17 @@ def check(applications, peer, work):
     binary_worker = applications["binary"]["executable"]
     integer_worker = applications["integer"]["executable"]
     atom_worker = applications["atom"]["executable"]
+    term_worker = applications["term"]["executable"]
     env = {
         "PATH": os.environ["PATH"], "HOME": work, "LANG": "C.UTF-8", "ERL_FLAGS": "+S 2:2",
     }
-    result = run(["elixir", peer, executable, binary_worker, integer_worker, atom_worker], work, env)
+    result = run(["elixir", peer, executable, binary_worker, integer_worker, atom_worker, term_worker], work, env)
     assert result.returncode == 0, result.stderr
     assert b"Framed ETF worker, supervisor restart, and opaque fields passed" in result.stdout.splitlines(), result.stdout
     assert b"Framed ETF binary payloads and opaque fields passed" in result.stdout.splitlines(), result.stdout
     assert b"Framed ETF arbitrary-precision integers and opaque fields passed" in result.stdout.splitlines(), result.stdout
     assert b"Framed ETF atoms and opaque fields passed" in result.stdout.splitlines(), result.stdout
+    assert b"Framed ETF tuples, lists, and maps passed" in result.stdout.splitlines(), result.stdout
     graph = json.loads((Path(bounded["evidence"]) / "reachability.json").read_text())
     assert "etf-worker" in graph["capabilities"] and "tokio" not in graph["dependencies"], graph
     binary_graph = json.loads((Path(applications["binary"]["evidence"]) / "reachability.json").read_text())
@@ -39,6 +41,9 @@ def check(applications, peer, work):
     assert integer_graph["dependencies"] == ["ibig"], integer_graph
     atom_graph = json.loads((Path(applications["atom"]["evidence"]) / "reachability.json").read_text())
     assert "ExNative.ETF.serve_atom/2" in atom_graph["adapters"] and atom_graph["dependencies"] == [], atom_graph
+    term_graph = json.loads((Path(applications["term"]["evidence"]) / "reachability.json").read_text())
+    assert "ExNative.ETF.serve_term/2" in term_graph["adapters"]
+    assert term_graph["dependencies"] == ["ibig"], term_graph
 
     request = b"\x83\x68\x03\x77\x07request"
     reply = b"\x83\x68\x03\x77\x05reply"
@@ -92,6 +97,25 @@ def check(applications, peer, work):
         result = run([atom_worker], work, env, frame(request + atom + opaque))
         assert result.returncode == 1 and result.stdout == b"" and reason in result.stderr, result
 
+    term = request + b"\x68\x03\x77\x09transform"
+    binary_key = b"\x6d\x00\x00\x00\x01k"
+    map_entry = binary_key + b"\x6c\x00\x00\x00\x01\x61\x09\x6b\x00\x02\x01\x02"
+    single_map = b"\x74\x00\x00\x00\x01"
+    expected_entry = binary_key + b"\x6c\x00\x00\x00\x03\x61\x0a\x61\x02\x61\x03\x6a"
+    expected_term = reply + b"\x68\x04\x77\x06result" + single_map + expected_entry
+    expected_term += empty + b"\x68\x02\x61\x01\x6a" + opaque
+    result = run([term_worker], work, env, frame(term + single_map + map_entry + empty + opaque))
+    assert result.returncode == 0 and result.stdout == frame(expected_term), result
+    for payload, reason in [
+        (request + b"\x68\x00", b"tuple arity does not match the schema"),
+        (term + b"\x74\xff\xff\xff\xff", b"truncated map entries"),
+        (term + b"\x74\x00\x00\x00\x02" + map_entry * 2 + empty + opaque, b"duplicate map key"),
+        (term + single_map + binary_key + b"\x6c\x00\x00\x00\x01\x61\x09\x61\x04" + empty + opaque,
+         b"expected a proper list"),
+    ]:
+        result = run([term_worker], work, env, frame(payload))
+        assert result.returncode == 1 and result.stdout == b"" and reason in result.stderr, result
+
     for data, expected in [
         (b"\x00\x00\x00\x00", b"frame length is outside"),
         ((16 * 1024**2 + 1).to_bytes(4, "big"), b"frame length is outside"),
@@ -130,4 +154,4 @@ if __name__ == "__main__":
     peer = Path(sys.argv[2]).resolve()
     with tempfile.TemporaryDirectory(prefix="exnative-etf-") as work:
         check(applications, peer, work)
-    print("Framed ETF integers, atoms, binaries, and BEAM supervision passed")
+    print("Framed ETF scalar and structured payloads and BEAM supervision passed")

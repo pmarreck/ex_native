@@ -572,6 +572,7 @@
       etfBinaryWorker = applicationFor ./examples "etf-binary-worker" "ExNativeEtfBinaryWorker.main/0" null;
       etfIntegerWorker = applicationFor ./examples "etf-integer-worker" "ExNativeEtfIntegerWorker.main/0" bigintVendor;
       etfAtomWorker = applicationFor ./examples "etf-atom-worker" "ExNativeEtfAtomWorker.main/0" null;
+      etfTermWorker = applicationFor ./examples "etf-term-worker" "ExNativeEtfTermWorker.main/0" bigintVendor;
       upstreamFixtures = pkgs.runCommand "exnative-upstream-fixtures" {
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
@@ -614,6 +615,7 @@
           binary = etfBinaryWorker;
           integer = etfIntegerWorker;
           atom = etfAtomWorker;
+          term = etfTermWorker;
         }} ${./tests/etf/peer.exs}
         touch "$out"
       '';

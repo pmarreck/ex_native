@@ -24,6 +24,7 @@ pub fn bigint_reason(program: &Program) -> Option<Vec<String>> {
         .reachability
         .adapters
         .get("ExNative.ETF.serve_integer/1")
+        .or_else(|| program.reachability.capabilities.get("etf-wide-integer"))
     {
         return Some(
             path.iter()

@@ -2,6 +2,7 @@ mod bit_build;
 mod case;
 mod comprehension;
 mod equality;
+mod etf;
 mod resource;
 mod tail;
 
@@ -215,6 +216,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
                 .reachability
                 .adapters
                 .contains_key("ExNative.ETF.serve_binary/1")
+            || program
+                .reachability
+                .capabilities
+                .contains_key("etf-owned-binary")
             || binary_inspection
             || split_words
             || replace_prefix
@@ -1555,8 +1560,9 @@ fn expression<'a>(
         ExprKind::EtfInput(payload) => rust.push_str(match payload {
             EtfPayload::Binary => "Binary::from_buffer(_etf_input)",
             EtfPayload::Int64 if representation.bigint => "Integer::Small(_etf_input)",
-            EtfPayload::Int64 | EtfPayload::Integer => "_etf_input",
-            EtfPayload::Atom => "_etf_input",
+            EtfPayload::Int64 | EtfPayload::Integer | EtfPayload::Atom | EtfPayload::Term => {
+                "_etf_input"
+            }
         }),
         ExprKind::EtfCallback => {
             rust.push_str("_etf_callback");
@@ -1569,10 +1575,26 @@ fn expression<'a>(
             body,
             payload,
             atoms,
+            schema,
         } => {
             rust.push_str("{ let _etf_callback = ");
             expression(callback, indices, rust, line, mappings, representation);
-            let result = type_name(payload.ty(), representation);
+            if let Some(schema) = schema {
+                let request = etf::decode(schema, representation);
+                let result = type_name(body.ty, representation);
+                write!(rust, "; etf_runtime::serve(std::io::stdin().lock(), std::io::BufWriter::new(std::io::stdout().lock()), \"term\", |_wire| Ok({request}), |_etf_input, _etf_reply| -> Result<(), RuntimeError> {{ let _etf_output: {result} = ").unwrap();
+                expression(body, indices, rust, line, mappings, representation);
+                rust.push_str("; ");
+                if !body.diverges() {
+                    etf::encode(rust, "&_etf_output", body.ty, representation);
+                }
+                rust.push_str("Ok(()) })?; \"ok\" }");
+                return;
+            }
+            let result = type_name(
+                payload.scalar_type().expect("scalar worker output type"),
+                representation,
+            );
             let (serve, handler) = match payload {
                 EtfPayload::Int64 => ("serve_int64", "|_etf_input| -> Result<i64, RuntimeError>"),
                 EtfPayload::Integer => (
@@ -1587,6 +1609,7 @@ fn expression<'a>(
                     "serve_atom",
                     "|_etf_input| -> Result<&'static str, RuntimeError>",
                 ),
+                EtfPayload::Term => unreachable!("term worker has a schema"),
             };
             write!(rust, "; etf_runtime::{serve}(std::io::stdin().lock(), std::io::BufWriter::new(std::io::stdout().lock()), ").unwrap();
             if *payload == EtfPayload::Atom {
@@ -1603,6 +1626,7 @@ fn expression<'a>(
                 EtfPayload::Binary => rust.push_str(
                     "; etf_runtime::append_binary(_etf_reply, _etf_output.as_bytes())?; Ok(()) ",
                 ),
+                EtfPayload::Term => unreachable!("term worker has a schema"),
             }
             rust.push_str("})?; \"ok\" }");
         }

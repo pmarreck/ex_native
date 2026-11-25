@@ -340,6 +340,8 @@ Build the example with `exn build examples/etf-worker.ex --entry ExNativeEtfWork
 
 `ExNative.ETF.serve_atom/2` takes a literal list of accepted atoms and a handler that returns an atom. The worker accepts ETF's UTF-8 and legacy Latin-1 atom encodings and sends UTF-8 replies. Inbound names resolve to the compile-time atom list. The wire tests exercise empty and non-ASCII names, malformed UTF-8, and undeclared atoms. The BEAM test invokes an opaque closure received alongside a transformed atom. [Atom worker example](../examples/etf-atom-worker.ex)
 
+`ExNative.ETF.serve_term/2` takes a literal request schema and a handler. Schemas can use `:int64`, `:integer`, `:binary`, `{:atom, names}`, `{:tuple, fields}`, `{:list, element}`, and `{:map, key, value}`. Map keys require an exact native key layout. The handler can return a separately inferred layout composed of integers, binaries, atoms, tuples, proper lists, and maps. Independently encoded test frames cover malformed arities, improper lists, and duplicate map keys. The BEAM peer sends nested values with a bignum, a compact byte list, binary map keys, and a closure passed through in the opaque field. [Structured worker example](../examples/etf-term-worker.ex)
+
 ## C interoperability
 
 `ExNative.FFI.call/2` imports a literal C function prototype and emits a direct call to a linked symbol. It supports signed and unsigned 32-bit and 64-bit integers, C `float` and `double`, and `void` returns. The compiler checks Elixir argument types and C integer ranges. A `void` result becomes `nil`. Each reachable symbol has one prototype, which must match the linked C definition. [Scalar fixture](../tests/ffi/scalars.ex)

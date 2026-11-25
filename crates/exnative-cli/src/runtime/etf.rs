@@ -72,7 +72,7 @@ pub fn serve_integer<T, E: From<io::Error>>(
     )
 }
 
-fn serve<T, E: From<io::Error>>(
+pub(super) fn serve<T, E: From<io::Error>>(
     mut input: impl Read,
     mut output: impl Write,
     payload_type: &str,
@@ -124,11 +124,11 @@ fn serve<T, E: From<io::Error>>(
     }
 }
 
-fn invalid(reason: &str) -> io::Error {
+pub(super) fn invalid(reason: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, format!("ETF: {reason}"))
 }
 
-struct Cursor<'a>(&'a [u8]);
+pub(super) struct Cursor<'a>(&'a [u8]);
 
 impl<'a> Cursor<'a> {
     fn take(&mut self, count: usize) -> io::Result<&'a [u8]> {
@@ -164,6 +164,58 @@ impl<'a> Cursor<'a> {
         }
     }
 
+    pub(super) fn expect_tuple(&mut self, expected: usize) -> io::Result<()> {
+        if self.tuple_arity()? == expected {
+            Ok(())
+        } else {
+            Err(invalid("tuple arity does not match the schema"))
+        }
+    }
+
+    pub(super) fn list<T>(
+        &mut self,
+        mut decode: impl FnMut(&mut Self) -> io::Result<T>,
+        from_byte: Option<fn(u8) -> T>,
+    ) -> io::Result<Vec<T>> {
+        let mut items = Vec::new();
+        loop {
+            match self.byte()? {
+                106 => return Ok(items),
+                107 => {
+                    let len = self.u16()?;
+                    let bytes = self.take(len)?;
+                    if !bytes.is_empty() {
+                        let from_byte = from_byte
+                            .ok_or_else(|| invalid("byte list does not match the schema"))?;
+                        items.extend(bytes.iter().copied().map(from_byte));
+                    }
+                    return Ok(items);
+                }
+                108 => {
+                    let len = self.u32()?;
+                    if len >= self.0.len() {
+                        return Err(invalid("truncated list elements"));
+                    }
+                    for _ in 0..len {
+                        items.push(decode(self)?);
+                    }
+                }
+                _ => return Err(invalid("expected a proper list")),
+            }
+        }
+    }
+
+    pub(super) fn map_arity(&mut self) -> io::Result<usize> {
+        if self.byte()? != 116 {
+            return Err(invalid("expected map"));
+        }
+        let len = self.u32()?;
+        if len > self.0.len() / 2 {
+            return Err(invalid("truncated map entries"));
+        }
+        Ok(len)
+    }
+
     fn atom(&mut self) -> io::Result<&'a [u8]> {
         let tag = self.byte()?;
         self.atom_bytes(tag)
@@ -178,7 +230,7 @@ impl<'a> Cursor<'a> {
         self.take(len)
     }
 
-    fn declared_atom(&mut self, allowed: &[&'static str]) -> io::Result<&'static str> {
+    pub(super) fn declared_atom(&mut self, allowed: &[&'static str]) -> io::Result<&'static str> {
         let tag = self.byte()?;
         let bytes = self.atom_bytes(tag)?;
         let latin1;
@@ -197,7 +249,7 @@ impl<'a> Cursor<'a> {
         Ok(allowed[index])
     }
 
-    fn integer(&mut self) -> io::Result<i64> {
+    pub(super) fn integer(&mut self) -> io::Result<i64> {
         let (digits, negative) = match self.integer_payload()? {
             IntegerPayload::Small(value) => return Ok(value),
             IntegerPayload::Big { digits, negative } => (digits, negative),
@@ -215,7 +267,7 @@ impl<'a> Cursor<'a> {
         Ok(if negative { -magnitude } else { magnitude })
     }
 
-    fn integer_payload(&mut self) -> io::Result<IntegerPayload<'a>> {
+    pub(super) fn integer_payload(&mut self) -> io::Result<IntegerPayload<'a>> {
         let tag = self.byte()?;
         match tag {
             97 => Ok(IntegerPayload::Small(i64::from(self.byte()?))),
@@ -246,7 +298,7 @@ impl<'a> Cursor<'a> {
         }
     }
 
-    fn binary(&mut self) -> io::Result<&'a [u8]> {
+    pub(super) fn binary(&mut self) -> io::Result<&'a [u8]> {
         match self.byte()? {
             109 => {
                 let len = self.u32()?;
@@ -346,7 +398,7 @@ impl<'a> Cursor<'a> {
 }
 
 pub fn append_binary(output: &mut Vec<u8>, bytes: &[u8]) -> io::Result<()> {
-    if bytes.len() > MAX_FRAME_BYTES {
+    if output.len().saturating_add(bytes.len()).saturating_add(5) > MAX_FRAME_BYTES {
         return Err(invalid("reply exceeds the frame limit"));
     }
     output.push(109);
@@ -355,7 +407,7 @@ pub fn append_binary(output: &mut Vec<u8>, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn append_atom(output: &mut Vec<u8>, name: &str) -> io::Result<()> {
+pub(super) fn append_atom(output: &mut Vec<u8>, name: &str) -> io::Result<()> {
     if let Ok(length) = u8::try_from(name.len()) {
         output.extend_from_slice(&[119, length]);
     } else {
@@ -365,6 +417,34 @@ fn append_atom(output: &mut Vec<u8>, name: &str) -> io::Result<()> {
     }
     output.extend_from_slice(name.as_bytes());
     Ok(())
+}
+
+pub(super) fn append_tuple(output: &mut Vec<u8>, arity: usize) -> io::Result<()> {
+    if let Ok(small) = u8::try_from(arity) {
+        output.extend_from_slice(&[104, small]);
+    } else {
+        append_arity(output, 105, arity)?;
+    }
+    Ok(())
+}
+
+pub(super) fn append_arity(output: &mut Vec<u8>, tag: u8, arity: usize) -> io::Result<()> {
+    let len =
+        u32::try_from(arity).map_err(|_| invalid("container arity exceeds the frame limit"))?;
+    if arity > MAX_FRAME_BYTES {
+        return Err(invalid("container arity exceeds the frame limit"));
+    }
+    output.push(tag);
+    output.extend_from_slice(&len.to_be_bytes());
+    Ok(())
+}
+
+pub(super) fn check_reply_length(output: &[u8]) -> io::Result<()> {
+    if output.len() > MAX_FRAME_BYTES {
+        Err(invalid("reply exceeds the frame limit"))
+    } else {
+        Ok(())
+    }
 }
 
 pub fn append_integer(output: &mut Vec<u8>, value: i64) {
@@ -385,7 +465,17 @@ pub fn append_integer(output: &mut Vec<u8>, value: i64) {
 }
 
 pub fn append_big_integer(output: &mut Vec<u8>, digits: &[u8], negative: bool) -> io::Result<()> {
-    if digits.len() > MAX_FRAME_BYTES {
+    let header = if u8::try_from(digits.len()).is_ok() {
+        3
+    } else {
+        6
+    };
+    if output
+        .len()
+        .saturating_add(digits.len())
+        .saturating_add(header)
+        > MAX_FRAME_BYTES
+    {
         return Err(invalid("reply exceeds the frame limit"));
     }
     append_integer_digits(output, digits, negative);

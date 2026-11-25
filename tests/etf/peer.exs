@@ -138,6 +138,32 @@ defmodule EtfOracle do
     IO.puts("Framed ETF atoms and opaque fields passed")
   end
 
+  def run_term(executable) do
+    {:ok, worker} = Worker.start_link(executable)
+    owner = self()
+    opaque = %{source: owner, callback: fn -> send(owner, :term_received) end}
+    label = <<0, 255>>
+    groups = %{<<1, 0>> => [-1, 0, 1 <<< 200], <<255>> => [1, 2, 3], "" => []}
+
+    {:reply, {:empty, ^label}, ^opaque} =
+      GenServer.call(worker, {:exchange, {:transform, %{}, label}, opaque})
+
+    {:reply, {:result, result, ^label, {3, []}}, returned} =
+      GenServer.call(worker, {:exchange, {:transform, groups, label}, opaque})
+
+    true = result === %{<<1, 0>> => [0, 1, (1 <<< 200) + 1], <<255>> => [2, 3, 4], "" => []}
+    true = returned === opaque
+    returned.callback.()
+    receive do
+      :term_received -> :ok
+    after
+      1_000 -> raise "returned term worker closure did not work"
+    end
+
+    :ok = GenServer.stop(worker)
+    IO.puts("Framed ETF tuples, lists, and maps passed")
+  end
+
   defp exchange(worker, value, opaque) do
     {:reply, advanced, returned} = GenServer.call(worker, {:exchange, value, opaque})
     true = advanced == value + 1
@@ -172,8 +198,9 @@ case binary do
   [executable, arbitrary] ->
     EtfOracle.run_binary(executable)
     EtfOracle.run_integer(arbitrary)
-  [executable, arbitrary, atom] ->
+  [executable, arbitrary, atom, term] ->
     EtfOracle.run_binary(executable)
     EtfOracle.run_integer(arbitrary)
     EtfOracle.run_atom(atom)
+    EtfOracle.run_term(term)
 end
