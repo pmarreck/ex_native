@@ -85,3 +85,5 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [Test and build tooling] Replace all Python test runners and build helpers, use Bash for CLI checks, and verify the complete Nix suite with no direct Python dependency (done 2026-11-25 11:59 EST; commit b6d0d01).
 - [x] [Script entry points] Infer a unique public `main/0`, support a trailing static script entry call, and document the `.exs` and `.exn` source conventions (done 2026-11-25 12:15 EST; commit e8f68a4).
 - [x] [Benchmarking] Add `./bm` for median time to first output and warmed math, binary and string, and actor comparisons against pinned Elixir (done 2026-11-25 12:18 EST; commit e8f68a4).
+- [x] [Numeric portability] Implement reached OTP `:math` functions with a pinned backend, verify cross-libc and cross-architecture output bits, and compare accuracy and errors with independent oracles. (done 2026-11-25 18:42 EST, commit 18d0923)
+- [x] [Numeric portability] Publish a runnable Elixir example and measured TSV demonstrating transcendental output differences in stock glibc and musl OTP builds. (done 2026-11-25 18:42 EST, commit 18d0923)

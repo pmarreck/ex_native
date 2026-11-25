@@ -74,6 +74,8 @@
       regexPcre2 = cRuntime.buildRegexPcre2 pkgs.pkgsMusl;
       floatShort = cRuntime.buildFloatShort pkgs.pkgsMusl;
       dynamicFloatShort = cRuntime.buildFloatShort pkgs;
+      gnuLoader = "${pkgs.stdenv.cc.libc}/lib/ld-linux-x86-64.so.2";
+      gnuLibraryPath = "${pkgs.stdenv.cc.libc}/lib:${pkgs.stdenv.cc.cc.lib}/lib";
       fastAllocator = pkgs.pkgsStatic.mimalloc.overrideAttrs (old: {
         cmakeFlags = (old.cmakeFlags or [ ]) ++ [ "-DMI_OVERRIDE=OFF" ];
       });
@@ -410,7 +412,7 @@
         tail -n +2 ${mathFixtures}/accuracy-vectors.tsv | cut -f4 > mpfr-expected
         diff -u mpfr-expected mpfr-observed
         bash ${mathFixtures}/check.sh ${./tests/cli-helpers.sh} ${mathFixtures} ${applicationPaths "m2-math" mathApplications} \
-          "$PWD/math.wasm" "$PWD/math-arm64"
+          "$PWD/math.wasm" "$PWD/math-arm64" ${gnuLoader} "${gnuLibraryPath}"
         touch "$out"
       '';
       patternFixtures = ./tests/m3;
@@ -1260,15 +1262,23 @@
       } ''
         bash ${./tests/ffi/check.sh} ${./tests/cli-helpers.sh} ${compiler}/bin/exn ${./tests/ffi/scalars.ex} \
           ${cScalars} ${cScalars.evidence} ${cFixtures}/oracle ${./tests/ffi/callbacks.ex} ${cCallbacks}
-        readelf -l ${sharedLibraryApplication} | grep -F ld-linux-x86-64.so.2
-        ${sharedLibraryApplication} "${sharedLibraries}/library one.so" "${sharedLibraries}/library two.so" > actual
+        readelf -lW ${sharedLibraryApplication} | grep -F '[Requesting program interpreter: /lib64/ld-linux-x86-64.so.2]'
+        readelf -dW ${sharedLibraryApplication} > dynamic
+        if grep -Eq '\((RPATH|RUNPATH)\)|/nix/store/' dynamic; then exit 1; fi
+        if grep -aFq '/nix/store/' ${sharedLibraryApplication}; then exit 1; fi
+        # Nix build sandboxes omit the system interpreter path. Exercise the
+        # same executable with the declared development GNU ABI.
+        run_shared() {
+          ${gnuLoader} --library-path "${gnuLibraryPath}" ${sharedLibraryApplication} "$@"
+        }
+        run_shared "${sharedLibraries}/library one.so" "${sharedLibraries}/library two.so" > actual
         printf '%s\n' library value 31 32 211 33 2.5 24 54 > expected
         diff -u expected actual
-        if ${sharedLibraryApplication} missing "$TMPDIR/absent.so" 2> missing.err; then exit 1; fi
+        if run_shared missing "$TMPDIR/absent.so" 2> missing.err; then exit 1; fi
         grep -F 'could not load C library' missing.err
-        if ${sharedLibraryApplication} symbol "${sharedLibraries}/library one.so" 2> symbol.err; then exit 1; fi
+        if run_shared symbol "${sharedLibraries}/library one.so" 2> symbol.err; then exit 1; fi
         grep -F 'could not resolve C symbol "no_such_function"' symbol.err
-        if ${sharedLibraryApplication} nul 2> nul.err; then exit 1; fi
+        if run_shared nul 2> nul.err; then exit 1; fi
         grep -Fx '** (ArgumentError) C shared library path contains a NUL byte' nul.err
         if exn check ${./tests/ffi/shared.ex} --native --entry NativeSharedLibrary.bad_path/0 2> path.err; then exit 1; fi
         grep -F 'a C shared library path must be a binary' path.err
@@ -1383,7 +1393,8 @@
         runtimeInputs = [ pkgs.jq pkgs.gnutar pkgs.bubblewrap pkgs.binutils elixir beam.erlang ];
         text = ''
           exec bash ${./tests/m1/host.sh} ${pathExport} ${fixtures}/hello.ex ${./tests/ffi/scalars.ex} ${cFixtures} \
-            ${./tests/ffi/shared.ex} ${sharedLibraries} ${./examples/actor-lifecycle.ex}
+            ${./tests/ffi/shared.ex} ${sharedLibraries} ${./examples/actor-lifecycle.ex} \
+            ${gnuLoader} "${gnuLibraryPath}"
         '';
       };
       benchmark = pkgs.writeShellApplication {

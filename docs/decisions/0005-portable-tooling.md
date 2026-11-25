@@ -15,7 +15,10 @@ capabilities available to the actor target.
 
 The development linux-amd64 compiler invokes Nix for application builds.
 Its default static application profiles run in an empty filesystem root.
-Development shared-library applications use the glibc loader in the Nix store.
+Development shared-library applications use the system glibc loader at
+`/lib64/ld-linux-x86-64.so.2`. The linked application uses the host's glibc
+and GCC runtime. The shared-library fixture passed in an isolated Debian 12
+root with glibc 2.36.
 
 The portable compiler build has no Nix store references. It finds its SDK at
 `../lib/exnative/toolchain.json` relative to the compiler executable. The

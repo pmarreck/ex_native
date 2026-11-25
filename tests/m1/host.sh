@@ -26,6 +26,8 @@ ffi_fixture=$5
 shared_source=$6
 shared_libraries=$7
 actor_source=$8
+gnu_loader=$9
+gnu_library_path=${10}
 stdout=$scratch/stdout
 stderr=$scratch/stderr
 expected=$scratch/expected
@@ -318,8 +320,36 @@ contains "$stderr" 'expected a static archive'
 [[ ! -e failed-foreign && ! -L failed-foreign ]] || fail 'invalid archive left a build output'
 
 shared=("$shared_source" --entry NativeSharedLibrary.main/0 --native --dynamic)
-run 0 exn run "${shared[@]}" --debug -- "$shared_libraries/library one.so" "$shared_libraries/library two.so"
-output $'library\nvalue\n31\n32\n211\n33\n2.5\n24\n54\n'
+shared_output=$'library\nvalue\n31\n32\n211\n33\n2.5\n24\n54\n'
+# The conventional interpreter on NixOS is the nix-ld shim. Give the test
+# an explicit development ABI instead of depending on the caller's shell.
+run 0 env NIX_LD="$gnu_loader" NIX_LD_LIBRARY_PATH="$gnu_library_path" \
+    exn run "${shared[@]}" --debug -- "$shared_libraries/library one.so" "$shared_libraries/library two.so"
+output "$shared_output"
+run 0 exn build "${shared[@]}" --release --out shared-app
+run 0 readelf -lW shared-app
+contains "$stdout" '[Requesting program interpreter: /lib64/ld-linux-x86-64.so.2]'
+run 0 readelf -dW shared-app
+if grep -Eq '\((RPATH|RUNPATH)\)|/nix/store/' "$stdout"; then
+    fail 'GNU application metadata contains a development search path'
+fi
+if grep -aFq '/nix/store/' shared-app; then fail 'GNU application embeds a store path'; fi
+
+# Nix-built glibc defaults to store search directories. Point it at the
+# conventional directory in the empty root. Neither the dynamic executable
+# nor the loader can access those original store directories in this test.
+run 0 bwrap --unshare-all --die-with-parent \
+    --ro-bind "$PWD/shared-app" /application \
+    --ro-bind "$gnu_loader" /lib64/ld-linux-x86-64.so.2 \
+    --ro-bind "${gnu_loader%/*}/libc.so.6" /lib64/libc.so.6 \
+    --ro-bind "${gnu_loader%/*}/libm.so.6" /lib64/libm.so.6 \
+    --ro-bind "${gnu_library_path##*:}/libgcc_s.so.1" /lib64/libgcc_s.so.1 \
+    --ro-bind "$shared_libraries/library one.so" '/library one.so' \
+    --ro-bind "$shared_libraries/library two.so" '/library two.so' \
+    --clearenv --setenv PATH /unavailable --setenv LD_LIBRARY_PATH /lib64 \
+    /application '/library one.so' '/library two.so'
+output "$shared_output"
+[[ ! -s $stderr ]] || fail 'stderr from isolated GNU application'
 run 2 exn build "${shared[@]}" --small
 contains "$stderr" '--dynamic requires the release or debug profile'
 

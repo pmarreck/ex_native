@@ -7,6 +7,8 @@ fixtures=$2
 paths=$3
 wasm=$4
 arm64=$5
+gnu_loader=$6
+gnu_library_path=$7
 setup math
 test_env+=(ERL_CRASH_DUMP_SECONDS=0)
 
@@ -37,15 +39,30 @@ if grep -Eq '[[:space:]]INTERP[[:space:]]' musl.elf; then
     die 'the musl executable has a dynamic loader'
 fi
 readelf -lW "$glibc" >glibc.elf || die 'could not inspect the glibc executable'
-grep -Eq 'Requesting program interpreter: .*ld-linux.*\.so' glibc.elf ||
-    die 'the glibc executable lacks its dynamic loader'
+grep -Fq '[Requesting program interpreter: /lib64/ld-linux-x86-64.so.2]' glibc.elf ||
+    die 'the glibc executable lacks the system interpreter'
 readelf -dW "$glibc" >glibc.dynamic || die 'could not inspect the glibc dependencies'
 grep -Fq '[libc.so.6]' glibc.dynamic || die 'the glibc executable lacks its libc dependency'
+readelf -p .dynstr "$glibc" >glibc.dynstr || die 'could not inspect the glibc dynamic strings'
+# The application may name its original source file in a diagnostic. The
+# dynamic string table must have no build-time paths, including unused ones.
+if grep -Fq '/nix/store/' glibc.dynstr || grep -Eq '\((RPATH|RUNPATH)\)' glibc.dynamic; then
+    die 'the glibc executable contains a development runtime path'
+fi
+
+run_profile() {
+    local status=$1 profile=$2
+    shift 2
+    case $profile in
+        musl) run "$status" "$musl" "$@" ;;
+        glibc) run "$status" "$gnu_loader" --library-path "$gnu_library_path" "$glibc" "$@" ;;
+    esac
+}
 
 compare_profiles() {
     local profile
     for profile in musl glibc; do
-        run 0 "${!profile}" values "$@"
+        run_profile 0 "$profile" values "$@"
         expect_bytes "$stderr" ''
         cp "$stdout" "$profile.out" || exit
     done
@@ -87,7 +104,7 @@ oracle 0 main order
 expect_bytes "$stdout" "$call_order"
 expect_bytes "$stderr" ''
 for profile in musl glibc; do
-    run 0 "${!profile}" order
+    run_profile 0 "$profile" order
     expect_bytes "$stdout" "$call_order"
     expect_bytes "$stderr" ''
 done
@@ -99,7 +116,7 @@ while IFS=$'\t' read -r function left right class; do
     grep -Fq "** ($class)" "$stderr" || die "wrong OTP exception for $function ($left, $right)"
     banner=$(error_banner "$stderr") || die "missing OTP error for $function ($left, $right)"
     for profile in musl glibc; do
-        run 1 "${!profile}" error "$function" "$left" "$right"
+        run_profile 1 "$profile" error "$function" "$left" "$right"
         expect_bytes "$stdout" $'before\n'
         actual=$(error_banner "$stderr") || die "missing $profile error for $function ($left, $right)"
         if [[ $actual != "$banner" ]]; then
