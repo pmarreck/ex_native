@@ -62,6 +62,7 @@ const TOKIO_DEPENDENCY: &str = "tokio = { version = \"=1.48.0\", default-feature
 #[derive(Clone, Copy)]
 struct Representation<'a> {
     owned_binary: bool,
+    persistent_maps: bool,
     chardata: bool,
     bigint: bool,
     integer_runtime: bool,
@@ -219,7 +220,14 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .capabilities
         .contains_key("binary-inspection");
     let actor_frames = actor_frames::collect(program);
+    let mut persistent_maps = false;
+    for function in program.functions.values() {
+        function
+            .body
+            .walk(&mut |expr| persistent_maps |= matches!(expr.kind, ExprKind::MapPut { .. }));
+    }
     let representation = Representation {
+        persistent_maps,
         owned_binary: chardata
             || program
                 .reachability
@@ -619,6 +627,17 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             rust.push('\n');
         }
     }
+    if persistent_maps {
+        rust.push_str("mod typed_map {\n");
+        rust.push_str(include_str!("runtime/map.rs"));
+        rust.push_str("}\nuse typed_map::Map as NativeMap;\n");
+    } else if program
+        .shapes
+        .iter()
+        .any(|(_, shape)| matches!(shape, Shape::Map(..)))
+    {
+        rust.push_str("use std::collections::HashMap as NativeMap;\n");
+    }
     emit_shapes(&mut rust, representation);
     rust.push_str(&equality.source);
     if !output_types.is_empty() {
@@ -920,7 +939,7 @@ fn emit_shapes(rust: &mut String, representation: Representation<'_>) {
                 );
                 writeln!(
                     rust,
-                    "type Shape{id} = crate::ExnShared<std::collections::HashMap<{key}, {value}>>;\n"
+                    "type Shape{id} = crate::ExnShared<NativeMap<{key}, {value}>>;\n"
                 )
                 .unwrap();
             }
@@ -1552,6 +1571,32 @@ fn tuple_values<'a>(
         rust.push_str(", ");
     }
     rust.push(')');
+}
+
+fn list_values<'a>(
+    items: &'a [TypedExpr],
+    target: Type,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    rust.push('[');
+    if let Some(element) = list_element(target, representation.shapes) {
+        for item in items {
+            write!(
+                rust,
+                "{{ let item: {} = ",
+                type_name(item.ty, representation)
+            )
+            .unwrap();
+            expression(item, indices, rust, line, mappings, representation);
+            let value = coerce("item", item.ty, element, representation.shapes);
+            write!(rust, "; {value} }}, ").unwrap();
+        }
+    }
+    rust.push(']');
 }
 
 fn expression<'a>(
@@ -2743,7 +2788,7 @@ fn expression<'a>(
             let name = type_name(expr.ty, representation);
             write!(
                 rust,
-                "{{ let mut _entries = std::collections::HashMap::with_capacity({}); ",
+                "{{ let mut _entries = NativeMap::with_capacity({}); ",
                 entries.len()
             )
             .unwrap();
@@ -2891,7 +2936,7 @@ fn expression<'a>(
             }
             match fields {
                 Some((domain, value)) if shapes.overlaps(domain, key.ty) => {
-                    let search = if scan_small_map {
+                    let search = if scan_small_map && !representation.persistent_maps {
                         // A small allocated table is cheaper to scan than to hash the tuple.
                         "if _map.capacity() <= 3 { _map.iter().find_map(|(key, value)| (key.as_ref() == &_key).then_some(value)) } else { _map.get(&_key) }".into()
                     } else {
@@ -3024,21 +3069,17 @@ fn expression<'a>(
         ExprKind::List { items, tail } => {
             let shapes = representation.shapes;
             let name = type_name(expr.ty, representation);
-            rust.push_str("{ let items = [");
-            if let Some(element) = list_element(expr.ty, shapes) {
-                for item in items {
-                    write!(
-                        rust,
-                        "{{ let item: {} = ",
-                        type_name(item.ty, representation)
-                    )
-                    .unwrap();
-                    expression(item, indices, rust, line, mappings, representation);
-                    let value = coerce("item", item.ty, element, shapes);
-                    write!(rust, "; {value} }}, ").unwrap();
-                }
-            }
-            rust.push_str("]; ");
+            rust.push_str("{ let items = ");
+            list_values(
+                items,
+                expr.ty,
+                indices,
+                rust,
+                line,
+                mappings,
+                representation,
+            );
+            rust.push_str("; ");
             let construction = if let Some(tail) = tail {
                 rust.push_str("let _tail = ");
                 expression(tail, indices, rust, line, mappings, representation);
@@ -3542,20 +3583,44 @@ fn expression<'a>(
             write!(rust, "; random_runtime::{name}([{fields}]); \"nil\" }}").unwrap();
         }
         ExprKind::Shuffle(list) => {
-            rust.push_str("{ let _list = ");
-            expression(list, indices, rust, line, mappings, representation);
-            rust.push_str("; let mut _items = Vec::new(); ");
-            if let Some(element) = list_element(expr.ty, representation.shapes) {
-                collect_list_items(
+            if let ExprKind::List { items, tail: None } = &list.kind
+                && (1..=16).contains(&items.len())
+            {
+                mappings.push(Mapping {
+                    generated_line: line,
+                    node: &list.id,
+                    source: &list.span,
+                });
+                rust.push_str("List::from_values(random_runtime::shuffle_array(");
+                list_values(
+                    items,
+                    expr.ty,
+                    indices,
                     rust,
-                    "&_list",
-                    list.ty,
-                    element,
-                    false,
-                    representation.shapes,
+                    line,
+                    mappings,
+                    representation,
                 );
+                rust.push_str("))");
+            } else {
+                rust.push_str("{ let _list = ");
+                expression(list, indices, rust, line, mappings, representation);
+                let shapes = representation.shapes;
+                let element = list_element(expr.ty, shapes);
+                if let Some(element) = element {
+                    rust.push_str("; List::from_values(random_runtime::shuffle(");
+                    if list_element(list.ty, shapes) == Some(element) {
+                        rust.push_str("_list.iter().cloned()");
+                    } else {
+                        rust.push_str("{ let mut _items = Vec::new(); ");
+                        collect_list_items(rust, "&_list", list.ty, element, false, shapes);
+                        rust.push_str("_items.into_iter() }");
+                    }
+                    rust.push_str(")) }");
+                } else {
+                    rust.push_str("; List::<()>::from_array([]) }");
+                }
             }
-            rust.push_str("List::from_values(random_runtime::shuffle(_items).into_iter()) }");
         }
         ExprKind::Join {
             items,
@@ -3703,9 +3768,7 @@ fn emit_map_insertion(
     if same_layout {
         write!(rust, "let mut _map = _map; crate::ExnShared::make_mut(&mut _map).insert({inserted_key}, {inserted_value}); _map").unwrap();
     } else {
-        rust.push_str(
-            "let mut _entries = std::collections::HashMap::with_capacity(_map.len() + 1); ",
-        );
+        rust.push_str("let mut _entries = NativeMap::with_capacity(_map.len() + 1); ");
         if let Some((old_key, old_value)) = fields {
             let widened_key = coerce("(*_old_key).clone()", old_key, key_type, shapes);
             let widened_value = coerce("(*_old_value).clone()", old_value, value_type, shapes);
@@ -4329,7 +4392,7 @@ fn emit_actor_failures(
         failures.location_value,
         shapes,
     );
-    writeln!(rust, "fn actor_source_stack(failure: &SourceFailure, exception_info: bool) -> {stack} {{\n    let mut frames = Vec::with_capacity(1 + failure.callers.len());\n    for (depth, origin) in std::iter::once(&failure.origin).chain(&failure.callers).enumerate() {{\n        let file = List::from_values(origin.file.chars().map(|point| {point}).collect::<Vec<_>>().into_iter());\n        let mut properties = vec![crate::ExnShared::new((\"file\", {file})), crate::ExnShared::new((\"line\", {line}))];\n        if depth == 0 && exception_info {{ let error_info = crate::ExnShared::new(std::collections::HashMap::from([(\"module\", \"Elixir.Exception\")])); properties.push(crate::ExnShared::new((\"error_info\", {error_info}))); }}\n        frames.push(crate::ExnShared::new((origin.module, origin.function, {arity}, List::from_values(properties.into_iter()))));\n    }}\n    List::from_values(frames.into_iter())\n}}").unwrap();
+    writeln!(rust, "fn actor_source_stack(failure: &SourceFailure, exception_info: bool) -> {stack} {{\n    let mut frames = Vec::with_capacity(1 + failure.callers.len());\n    for (depth, origin) in std::iter::once(&failure.origin).chain(&failure.callers).enumerate() {{\n        let file = List::from_values(origin.file.chars().map(|point| {point}).collect::<Vec<_>>().into_iter());\n        let mut properties = vec![crate::ExnShared::new((\"file\", {file})), crate::ExnShared::new((\"line\", {line}))];\n        if depth == 0 && exception_info {{ let error_info = crate::ExnShared::new(NativeMap::from([(\"module\", \"Elixir.Exception\")])); properties.push(crate::ExnShared::new((\"error_info\", {error_info}))); }}\n        frames.push(crate::ExnShared::new((origin.module, origin.function, {arity}, List::from_values(properties.into_iter()))));\n    }}\n    List::from_values(frames.into_iter())\n}}").unwrap();
 
     let target = representation.actor_exit;
     let generic = actor_exit_reason(

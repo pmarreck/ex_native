@@ -673,7 +673,7 @@ fn map_text(value: &str, key: Type, item: Type, representation: Representation<'
     let key = value_text("_key", key, representation);
     let item = value_text("_item", item, representation);
     format!(
-        "inspect_map({value}, |_left, _right| {order}, |_key| {label}, |_key| {key}, |_item| {item})"
+        "inspect_map(({value}).iter(), |_left, _right| {order}, |_key| {label}, |_key| {key}, |_item| {item})"
     )
 }
 

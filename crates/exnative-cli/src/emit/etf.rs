@@ -30,7 +30,7 @@ pub(super) fn decode(schema: &EtfSchema, representation: Representation<'_>) -> 
         EtfSchema::Map(key, value) => {
             let key = decode(key, representation);
             let value = decode(value, representation);
-            format!("{{ let mut map = std::collections::HashMap::new(); for _ in 0.._wire.map_arity()? {{ let key = {key}; let value = {value}; if map.insert(key, value).is_some() {{ return Err(etf_runtime::invalid(\"duplicate map key\")); }} }} crate::ExnShared::new(map) }}")
+            format!("{{ let mut map = NativeMap::new(); for _ in 0.._wire.map_arity()? {{ let key = {key}; let value = {value}; if map.insert(key, value).is_some() {{ return Err(etf_runtime::invalid(\"duplicate map key\")); }} }} crate::ExnShared::new(map) }}")
         }
     }
 }

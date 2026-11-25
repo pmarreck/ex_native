@@ -14,6 +14,9 @@ mod list;
 mod numeric;
 mod shapes;
 mod type_predicate;
+#[cfg(test)]
+#[path = "runtime/map.rs"]
+mod typed_map;
 mod wire;
 
 use analysis::{FunctionId, Target};

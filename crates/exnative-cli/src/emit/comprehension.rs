@@ -203,8 +203,13 @@ pub(super) fn collect<'a>(
             seed_entry,
             ..
         } => {
-            write!(rust, "let mut _collected: std::collections::HashMap<{}, {}> = std::collections::HashMap::new(); ",
-                type_name(*key, representation), type_name(*value, representation)).unwrap();
+            write!(
+                rust,
+                "let mut _collected: NativeMap<{}, {}> = NativeMap::new(); ",
+                type_name(*key, representation),
+                type_name(*value, representation)
+            )
+            .unwrap();
             if let Some((seed_key, seed_value)) = seed_entry {
                 let key = coerce("(*key).clone()", *seed_key, *key, representation.shapes);
                 let value = coerce(

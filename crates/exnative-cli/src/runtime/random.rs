@@ -104,10 +104,24 @@ fn uniform() -> f64 {
     })
 }
 
-pub fn shuffle<T>(items: Vec<T>) -> Vec<T> {
-    let mut keyed: Vec<_> = items.into_iter().map(|item| (uniform(), item)).collect();
+fn shuffle_keyed<T>(keyed: &mut [(f64, T)]) {
     // Elixir prepends each decorated element and then uses a stable keysort.
     keyed.reverse();
     keyed.sort_by(|(first, _), (second, _)| first.total_cmp(second));
-    keyed.into_iter().map(|(_, item)| item).collect()
+}
+
+pub fn shuffle_array<T, const N: usize>(
+    items: [T; N],
+) -> impl ExactSizeIterator<Item = T> + DoubleEndedIterator {
+    let mut keyed = items.map(|item| (uniform(), item));
+    shuffle_keyed(&mut keyed);
+    keyed.into_iter().map(|(_, item)| item)
+}
+
+pub fn shuffle<T>(
+    items: impl Iterator<Item = T>,
+) -> impl ExactSizeIterator<Item = T> + DoubleEndedIterator {
+    let mut keyed: Vec<_> = items.map(|item| (uniform(), item)).collect();
+    shuffle_keyed(&mut keyed);
+    keyed.into_iter().map(|(_, item)| item)
 }

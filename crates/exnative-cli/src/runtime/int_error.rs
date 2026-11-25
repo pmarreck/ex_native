@@ -444,14 +444,14 @@ fn keyword_label(atom: &str) -> Option<&str> {
     (atom != "Elixir" && !atom.starts_with("Elixir.")).then_some(atom)
 }
 
-fn inspect_map<'a, K, V>(
-    map: &'a std::collections::HashMap<K, V>,
+fn inspect_map<'a, K: 'a, V: 'a>(
+    map: impl Iterator<Item = (&'a K, &'a V)>,
     order: impl Fn(&K, &K) -> std::cmp::Ordering,
     keyword: impl Fn(&'a K) -> Option<&'a str>,
     key_text: impl Fn(&K) -> String,
     value_text: impl Fn(&V) -> String,
 ) -> String {
-    let mut entries: Vec<_> = map.iter().collect();
+    let mut entries: Vec<_> = map.collect();
     entries.sort_by(|(left, _), (right, _)| order(left, right));
     let use_keywords = entries.iter().all(|(key, _)| keyword(key).is_some());
     inspect_sequence("%{", "}", entries.into_iter().map(|(key, value)| {

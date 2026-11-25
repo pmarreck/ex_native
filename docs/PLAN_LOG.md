@@ -64,3 +64,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [M10] Qualify a request-and-reply service with monitored failure, restart, and cooperative shutdown under G10.
 - [x] [M6] Preserve literal atom-key map layouts in patterns and qualify the original regex exercise.
 - [x] [M6] Compile the original map-based maze and verify seeded output, topology, startup, and traversal time.
+- [x] [M7] Reduce large shared-map update costs and remeasure the original seeded maze against Elixir.
