@@ -1,0 +1,240 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016
+set -uo pipefail
+
+# shellcheck source=tests/cli-helpers.sh
+source "$1" || exit
+fixtures=$2
+paths=$3
+baseline=$4
+frontend=$5
+out=$6
+setup m1
+test_timeout=60s
+for variable in XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME XDG_RUNTIME_DIR; do
+    mkdir -m 700 -- "$work/$variable" || exit
+    test_env+=("$variable=$work/$variable")
+done
+
+compiler() {
+    local status=$1 command=$2 source_file=$3 entry=$4
+    shift 4
+    run "$status" exnative "$command" "$source_file" --entry "$entry" --target native "$@"
+}
+
+artifact() {
+    jq -er --arg key "$1" --arg field "$2" '.[$key][$field]' "$paths"
+}
+
+check_json() {
+    local file=$1
+    shift
+    jq -e "$@" "$file" >/dev/null || { cat "$file" >&2; die 'unexpected JSON'; }
+}
+
+check_exchange() {
+    cat >wire.ex <<'ELIXIR'
+defmodule NativeWireFixture do
+  IO.puts("capture output")
+  def main, do: {:tag, 9007199254740993, -0.0, <<0, 255>>, :"::"}
+end
+ELIXIR
+    local -a scripts=()
+    local name frame size format_high format_low a b c d
+    for name in capture bindings closures enumerable_delegates exchange; do
+        scripts+=(-r "$frontend/$name.exs")
+    done
+    for frame in first.frame second.frame; do
+        run 0 elixir "${scripts[@]}" "$frontend/main.exs" "$work/wire.ex" "$work/$frame"
+        expect_bytes "$stdout" $'capture output\n'
+        expect_bytes "$stderr" ''
+        [[ $(head -c 4 "$frame") == EXNF ]] || die 'bad exchange magic'
+        od -An -tu1 -j4 -N6 "$frame" >frame-header || exit
+        read -r format_high format_low a b c d <frame-header || die 'truncated exchange header'
+        size=$(stat -c '%s' "$frame") || exit
+        if [[ $format_high != 0 || $format_low != 1 || ! $d =~ ^[0-9]+$ ]] ||
+            (( (a << 24 | b << 16 | c << 8 | d) != size - 10 )); then
+            die 'bad exchange header'
+        fi
+    done
+    cmp -s first.frame second.frame || die 'source exchange bytes changed between invocations'
+    tail -c +11 first.frame >packet.json || exit
+    check_json packet.json --arg path "$work/wire.ex" '
+        .status == "ok" and .diagnostics == [] and (.functions | length == 1) and
+        (.functions[0] |
+            [.module, .name, .arity] == ["NativeWireFixture", "main", 0] and
+            (.implementation.body |
+                .span.file == $path and .span.line == 3 and .node.kind == "tuple" and
+                [.node.items[].node] == [
+                    {kind: "atom", value: "tag"},
+                    {kind: "integer", decimal: "9007199254740993"},
+                    {kind: "float", bits: "8000000000000000"},
+                    {kind: "binary", hex: "00ff"},
+                    {kind: "atom", value: "::", inspected: ":\"::\""}
+                ]
+            )
+        )
+    '
+}
+
+check_exchange
+jq -er 'keys[]' "$paths" >declared || exit
+printf '%s\n' calls defaults hello pruned puts sigil >expected-apps
+cmp -s declared expected-apps || die 'required M1 applications differ'
+find "$fixtures" -maxdepth 1 -name '*.ex' -printf '%f\n' | sed 's/\.ex$//' | LC_ALL=C sort >fixture-names || exit
+{ cat expected-apps; printf '%s\n' actor unsupported duplicate-default; } | LC_ALL=C sort >expected-fixtures || exit
+cmp -s fixture-names expected-fixtures || die 'required M1 fixtures differ'
+
+: >results.jsonl
+check_application() {
+    local name=$1 entry=$2 application evidence graph package line_count size
+    shift 2
+    local module=${entry%%.*} source_file=$fixtures/$name.ex
+    printf '%b' "$1" >oracle.out || exit
+    run 0 elixir -r "$source_file" -e "$module.main()"
+    cmp -s "$stdout" oracle.out || die "wrong Elixir output for $name"
+
+    application=$(artifact "$name" executable) && evidence=$(artifact "$name" evidence) || exit
+    run 0 env -i PATH=/unavailable LC_ALL=C "$application"
+    cmp -s "$stdout" oracle.out || die "$name differs from Elixir"
+    expect_bytes "$stderr" ''
+    run 0 readelf -hlWd "$application"
+    grep -Fq 'Advanced Micro Devices X86-64' "$stdout" || die "bad architecture for $name"
+    if grep -Eq '\b(INTERP|NEEDED|RPATH|RUNPATH)\b' "$stdout"; then die "dynamic dependency in $name"; fi
+    if grep -aFq /nix/store/ "$application"; then die "embedded Nix path in $name"; fi
+
+    local metadata=$evidence/cargo-metadata.json
+    check_json "$metadata" '
+        (.packages | length == 1) and (.packages[0].name == "exnative-application") and
+        (.packages[0].dependencies == []) and
+        (.packages[0].id as $id | .resolve.nodes | length == 1 and
+            (.[0] | .id == $id and .deps == [] and .features == []))
+    '
+    package=$(jq -er '.packages[0].id' "$metadata") || exit
+    check_json "$evidence/cargo-build.jsonl" -s --arg package "$package" '
+        map(select(.reason == "compiler-artifact")) | length == 1 and
+        (.[0] | .package_id == $package and (.fresh | not))
+    '
+    graph=$evidence/reachability.json
+    check_json "$graph" --arg entry "$entry" '
+        .entry == $entry and .dependencies == [] and
+        .capabilities == {stdout: (.adapters["IO.puts/1"] + ["stdout"])} and
+        .adapters["IO.puts/1"][0] == $entry
+    '
+    compiler 0 check "$source_file" "$entry"
+    expect_bytes "$stdout" ''
+    compiler 0 explain-reachability "$source_file" "$entry"
+    check_json "$stdout" --slurpfile expected_graph "$graph" '. == $expected_graph[0]'
+    line_count=$(wc -l <"$evidence/main.rs") || exit
+    check_json "$evidence/source-map.json" --arg suffix "$name.ex" --argjson lines "$line_count" '
+        length > 0 and all(.[]; .generated_line >= 1 and .generated_line <= $lines and
+            (.source.file | endswith($suffix)) and .source.line >= 1 and (.node | length > 0))
+    '
+    size=$(stat -Lc %s "$application") || exit
+    jq -nc --arg key "$name" --argjson bytes "$size" '
+        {key: $key, value: {$bytes, compiled_packages: ["exnative-application"], features: []}}
+    ' >>results.jsonl || exit
+}
+check_application hello Hello.main/0 'hello world\n'
+check_application pruned Hello.main/0 'hello world\n'
+check_application puts PutCases.main/0 'café\nready\n-47\n\nend\n\nleft\x00right\n\ninner\nok\n'
+check_application calls Calls.main/0 'from a cross-module call\n'
+check_application defaults Defaults.main/0 'from a default argument\nfrom an explicit argument\n'
+check_application sigil NativeSigil.main/0 'CAFÉ\n'
+
+hello=$(artifact hello executable) && pruned=$(artifact pruned executable) || exit
+cmp -s "$hello" "$pruned" || die 'unreached code changed the executable'
+hello_evidence=$(artifact hello evidence) && pruned_evidence=$(artifact pruned evidence) || exit
+cmp -s "$hello_evidence/main.rs" "$pruned_evidence/main.rs" || die 'unreached code changed emitted Rust'
+for word in spawn tokio ibig unreachable puts_integer puts_atom pcre2_compile_8 unicode_segmentation split_words exnative_float_short; do
+    if grep -Fq "$word" "$hello_evidence/main.rs"; then die "unreachable $word was emitted"; fi
+done
+check_json "$pruned_evidence/reachability.json" '
+    .excluded_functions == ["Hello.unreachable/0", "UnreachedText.float/1", "UnreachedText.graphemes/0",
+        "UnreachedText.regex/0", "UnreachedText.words/0"]
+'
+baseline_bytes=$(stat -c '%s' "$baseline/bin/handwritten-hello") || exit
+hello_bytes=$(stat -Lc '%s' "$hello") || exit
+budget_bytes=$((baseline_bytes / 4))
+if ((budget_bytes < 32768)); then budget_bytes=32768; fi
+overhead_bytes=$((hello_bytes - baseline_bytes))
+((overhead_bytes <= budget_bytes)) || die 'hello exceeded its size budget'
+
+compiler 1 check "$fixtures/actor.ex" ActorCase.main/0 --diagnostics json
+check_json "$stderr" '
+    .code == "EXN-TARGET" and .path[:2] == ["ActorCase.main/0", "ActorCase.worker/0"] and
+    .path[-1] == "actors" and .span.line == 3 and .span.column > 1
+'
+compiler 0 check "$fixtures/unsupported.ex" Unsupported.finite_list/0
+compiler 1 check "$fixtures/unsupported.ex" Unsupported.main/0 --diagnostics json
+check_json "$stderr" '
+    .code == "EXN-UNSUPPORTED" and (.message | contains("prepending to a recursive list")) and
+    .span.line == 6 and .path == ["Unsupported.main/0"]
+'
+
+cat >invalid.ex <<'ELIXIR'
+defmodule Broken do
+  def main, do: :ok
+  def uncalled, do: missing()
+end
+ELIXIR
+compiler 1 check "$work/invalid.ex" Broken.main/0 --diagnostics json
+check_json "$stderr" -s 'any(.[]; .code == "EXN-SOURCE" and .severity == "error" and
+    .span.line == 3 and .span.column == 21 and .span.end_line == 3 and .span.end_column == 28 and
+    (.message | contains("missing/0")))'
+compiler 1 check "$work/invalid.ex" Broken.main/0
+grep -Fq '3 |   def uncalled, do: missing()' "$stderr" || die 'missing source excerpt'
+grep -Fq '  |                     ^^^^^^^' "$stderr" || die 'missing source underline'
+if grep -Fq $'\e[' "$stderr"; then die 'unexpected color in noninteractive output'; fi
+
+cat >deprecated-sigil.ex <<'ELIXIR'
+defmodule DeprecatedSigil do
+  def main, do: :ok
+  def regex, do: ~R/item/
+end
+ELIXIR
+compiler 0 check "$work/deprecated-sigil.ex" DeprecatedSigil.main/0 --diagnostics json
+check_json "$stderr" -s --arg path "$work/deprecated-sigil.ex" 'any(.[];
+    .severity == "warning" and (.message | contains("~R/.../ is deprecated")) and .span.file == $path and .span.line == 3)'
+run 1 elixir -r "$fixtures/duplicate-default.ex" -e ':ok'
+grep -Fq 'defines defaults multiple times' "$stderr" || die 'Elixir did not reject duplicate defaults'
+compiler 1 check "$fixtures/duplicate-default.ex" DuplicateDefault.main/0 --diagnostics json
+check_json "$stderr" -s 'any(.[]; .code == "EXN-SOURCE" and .span.line == 4 and
+    (.message | contains("defines defaults multiple times")))'
+
+cat >macro-failure.ex <<'ELIXIR'
+defmodule RaiseMacro do
+  defmacro explode, do: raise("expansion failed")
+end
+defmodule BrokenExpansion do
+  require RaiseMacro
+  def main, do: RaiseMacro.explode()
+end
+ELIXIR
+compiler 1 check "$work/macro-failure.ex" BrokenExpansion.main/0 --diagnostics json
+check_json "$stderr" -s 'any(.[]; .code == "EXN-SOURCE" and (.message | contains("expansion failed")))'
+run 2 exnative check
+[[ $(<"$stderr") == 'error[EXN-INVOCATION]'* ]] || die 'missing invocation diagnostic'
+run 0 env PF=mswin-arm64 exnative --about
+[[ $(wc -l <"$stdout") == 1 && $(<"$stdout") == *'PF=linux-amd64 VARIANT=musl'* ]] || die 'wrong platform identity'
+
+cat >chatter.ex <<'ELIXIR'
+defmodule Chat do
+  IO.puts("compile phase")
+  def main, do: IO.puts("run phase")
+end
+ELIXIR
+compiler 0 emit-rust "$work/chatter.ex" Chat.main/0 --out-dir "$work/emitted" --diagnostics json
+expect_bytes "$stdout" ''
+check_json "$stderr" '.message | contains("compile phase")'
+[[ -f emitted/Cargo.toml && -f emitted/src/main.rs ]] || die 'emit-rust did not produce a project'
+printf keep >emitted/do-not-overwrite
+compiler 1 emit-rust "$work/chatter.ex" Chat.main/0 --out-dir "$work/emitted"
+[[ $(<emitted/do-not-overwrite) == keep ]] || die 'emit-rust replaced an existing project'
+
+mkdir "$out" || exit
+jq -s --argjson baseline_bytes "$baseline_bytes" --argjson overhead_bytes "$overhead_bytes" \
+    --argjson budget_bytes "$budget_bytes" '{applications: from_entries, $baseline_bytes, $overhead_bytes, $budget_bytes}' \
+    results.jsonl >"$out/report.json" || exit
+
+printf 'ExNative M1 compiler and differential fixtures passed\n'

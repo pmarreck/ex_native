@@ -1,0 +1,458 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016
+set -uo pipefail
+
+# shellcheck source=tests/cli-helpers.sh
+source "$1" || exit
+sources=$2
+paths=$3
+event_index=$4
+setup comprehensions
+
+artifact() {
+    jq -er --arg name "$1" --arg field "$2" '.[$name][$field]' "$paths"
+}
+
+reference() {
+    local status=$1 fixture=$2 entry=$3
+    shift 3
+    if [[ $fixture != /* ]]; then fixture=$sources/$fixture.ex; fi
+    run "$status" elixir -r "$fixture" -e "$entry()" -- "$@"
+}
+
+starts_with_error() {
+    local error=$1 actual
+    actual=$(cat "$stderr"; printf '.') || exit
+    [[ $actual == "$error"* ]] || { cat "$stderr" >&2; die 'unexpected error prefix'; }
+}
+
+check() {
+    local app=$1 fixture=$2 entry=$3 expected_output=$4 executable
+    shift 4
+    reference 0 "$fixture" "$entry" "$@"
+    expect_bytes "$stdout" "$expected_output"
+    executable=$(artifact "$app" executable) || exit
+    run 0 "$executable" "$@"
+    expect_bytes "$stdout" "$expected_output"
+}
+
+failure() {
+    local app=$1 fixture=$2 entry=$3 expected_output=$4 error=$5 executable
+    shift 5
+    reference 1 "$fixture" "$entry" "$@"
+    expect_bytes "$stdout" "$expected_output"
+    starts_with_error "$error"
+    executable=$(artifact "$app" executable) || exit
+    run 1 "$executable" "$@"
+    expect_bytes "$stdout" "$expected_output"
+    starts_with_error "$error"
+}
+
+diagnostic() {
+    local fixture=$1 entry=$2 code=$3 detail=$4
+    run 1 exn check "$sources/$fixture.ex" --native --entry "$entry/0" --diagnostics json
+    tail -n 1 "$stderr" | jq -e --arg code "$code" --arg detail "$detail" '
+        ($code == "" or .code == $code) and (.message | contains($detail))
+    ' >/dev/null || { cat "$stderr" >&2; die "wrong compile diagnostic for $entry"; }
+}
+
+check event-index "$event_index" ExNativeEventIndex.main $'3\ninteger\nfloat\ntext\n'
+check event-index "$event_index" ExNativeEventIndex.main $'1\nmissing\nfloat\nmissing\n' real:one
+check event-index "$event_index" ExNativeEventIndex.main $'2\ninteger\nmissing\ntext\n' int:1 int:+1 int:oops text:label ignored
+check event-index "$event_index" ExNativeEventIndex.main $'0\nmissing\nmissing\nmissing\n' text: int: ignored
+check event-index "$event_index" ExNativeEventIndex.main $'4\nmissing\nfloat\ntext\n' \
+    int:9223372036854775808 int:09223372036854775808 text:λ text:label real:one
+
+for value in 0 2; do
+    args=()
+    if ((value)); then args=(one two); fi
+    check enum-map collectable NativeCustomCollection.mapping \
+        $'source\nmapper\na\nb\nprefix:a\nprefix:b\nmapper\ntrue\ntrue\ntrue\nchoose source\nright branch\ntrue\n'"$value"$'\n' "${args[@]}"
+done
+
+prefix=$'source\nseed\nreducer\ntrue\nseed\nreducer\ntrue\n3\ntrue\nseed\nreducer\nchoose source\nright branch\ntrue\n'
+check enum-reduce collectable NativeCustomCollection.reducing "$prefix"$'empty\n'
+check enum-reduce collectable NativeCustomCollection.reducing "$prefix"$'two\n' one two
+prefix=$'source\npredicate\na\nb\ntrue\npredicate\ntrue\ntrue\ntrue\npredicate\nchoose source\nright branch\na\nb\ntrue\n'
+check enum-filter collectable NativeCustomCollection.filtering "$prefix"$'\n'
+check enum-filter collectable NativeCustomCollection.filtering "$prefix"$'this|also\n' this skip also
+prefix=$'source\nmapper\na\nb\nok\nmapper\nok\n3\n2\n1\nok\n'
+suffix=$'ok\n+---+---+---+\ntrue\nsource\nmapper\na\nb\nseparator\nprefix:a|prefix:b\n'
+check enum-each collectable NativeCustomCollection.each "$prefix$suffix"
+check enum-each collectable NativeCustomCollection.each "$prefix"$'one\ntwo\n'"$suffix" one two
+prefix=$'index source\nindex predicate\nskip\nhit\n1\nindex predicate\n\n'
+check enum-find-index collectable NativeCustomCollection.finding_index "$prefix"$'\n2\n'
+check enum-find-index collectable NativeCustomCollection.finding_index "$prefix"$'0\n2\n' hit later
+check enum-find-index collectable NativeCustomCollection.finding_index "$prefix"$'1\n2\n' skip hit later
+prefix=$'index source\nindex predicate\nskip\nhit\nnever\ntrue\nindex predicate\ntrue\n'
+check enum-split-with collectable NativeCustomCollection.partitioning "$prefix"$'\n\n'
+check enum-split-with collectable NativeCustomCollection.partitioning "$prefix"$'hit|hit\nbefore|later\n' before hit later hit
+check list-layouts collectable NativeCustomCollection.list_layouts $'true\n\n0\n0\n'
+check list-layouts collectable NativeCustomCollection.list_layouts $'2\n0\n5\n12\n10\n15\ntrue\n2\n3\n0\n' integers
+check list-layouts collectable NativeCustomCollection.list_layouts $'two\nfive\nlater\ntrue\n1\n0\n3\n' two five later
+prefix=$'source\nmapper\na\nb\nprefix:aprefix:b\nmapper\ntrue\n'
+suffix=$'\ntrue\nchoose source\nright branch\nyz\nfirst\nstop\ncaught mapper\n'
+check enum-map-join collectable NativeCustomCollection.joining "$prefix$suffix"
+check enum-map-join collectable NativeCustomCollection.joining "${prefix}onetwo$suffix" one '' two
+check enum-string-join string-join NativeStringJoin.main $'\n'
+check enum-string-join string-join NativeStringJoin.main $'one|two\n' one two
+check enum-string-join string-join NativeStringJoin.main $'ok|2\n' mixed
+check enum-string-join string-join NativeStringJoin.main $'ok||binary|1267650600228229401496703205376|1.5|café\n' scalar 1267650600228229401496703205376
+check enum-string-join string-join NativeStringJoin.main $'map a\nmap b\nstringify\nstringify\nab\nseparator\n3-ready\n' effects
+
+prefix=$'2\n5\n5\ntrue\n'
+suffix=$'true\ntrue\ntrue\ntrue\n'
+check comprehensions comprehensions NativeComprehensions.main "$prefix"$'0\nempty\n'"$suffix"
+check comprehensions comprehensions NativeComprehensions.main "$prefix"$'1\nyes\n'"$suffix" skip yes
+check comprehensions comprehensions NativeComprehensions.main "$prefix"$'2\nother\n'"$suffix" same same other last
+check wide-ranges comprehensions NativeComprehensions.wide_ranges $'true\ntrue\ntrue\ntrue\ntrue\n'
+check binary-generators binary-generators NativeBinaryGenerators.main $'true\ntrue\ntrue\ntrue\n'
+check binary-generators binary-generators NativeBinaryGenerators.main $'false\ntrue\ntrue\ntrue\n' B0z
+check binary-generators binary-generators NativeBinaryGenerators.main $'false\ntrue\ntrue\ntrue\n' ''
+check map-generators comprehensions NativeComprehensions.maps $'map input\ntrue\n30\ntrue\ntrue\ntrue\n'
+reference 1 comprehensions NativeComprehensions.tagged_map
+expect_bytes "$stdout" ''
+starts_with_error '** (Protocol.UndefinedError) protocol Enumerable not implemented for :missing_enumerable'
+diagnostic comprehensions NativeComprehensions.tagged_map EXN-PROTOCOL __struct__
+
+check dynamic-generators dynamic-generators NativeDynamicGenerators.main $'true\ntrue\ntrue\ntrue\ntrue\n'
+check external-width dynamic-generators NativeDynamicGenerators.external_width $'2\n13\n5\n0\n' 4
+check external-width dynamic-generators NativeDynamicGenerators.external_width $'2\n26\n23\n0\n' 5
+check external-width dynamic-generators NativeDynamicGenerators.external_width $'11\n1\n1\n0\n1\n0\n1\n0\n1\n1\n1\n1\n1\n1\n' 1
+for width in -1 12 1208925819614629174706176; do
+    check external-width dynamic-generators NativeDynamicGenerators.external_width $'0\n0\n' "$width"
+done
+executable=$(artifact external-width executable) || exit
+run 1 "$executable" 0
+expect_bytes "$stdout" ''
+starts_with_error $'** (ArgumentError) native binary generator matched a zero-width frame\n'
+
+check reductions reductions NativeReductions.main $'initialize\n1\n3\nlater clause\n9\ninitialize\n1\npayload\ninitialize\n4\n'
+failure reduce-mismatch reductions NativeReductions.mismatch $'before\n' \
+    $'** (CaseClauseError) no case clause matching:\n\n    0\n\n'
+prefix=$'words\nseed\n'
+check reduce-layouts reductions NativeReductions.layouts "$prefix"$'unset\n'
+check reduce-layouts reductions NativeReductions.layouts "$prefix"$'first\none\n' one
+check reduce-layouts reductions NativeReductions.layouts "$prefix"$'first\nsecond\none\ntwo\n' one two
+check reduce-layouts reductions NativeReductions.layouts "$prefix"$'first\nsecond\nlater\none\nthree\n' one two three
+diagnostic reductions NativeReductions.unbounded_layout EXN-LIMIT 'did not stabilize'
+
+expected_output=$'yielded\nyielded\nyielded\nyielded\nyielded\nyielded\ntrue\ntrue\ntrue\ntrue\n1\ntrue\ntrue\n'
+check unique options NativeCollectionOptions.unique "$expected_output"
+check unique options NativeCollectionOptions.unique "$expected_output" xyz
+check into options NativeCollectionOptions.into \
+    $'binary seed\nwords\nyielded\nyielded\nyielded\nyielded\nprefix BAC\nmap seed\ntrue\ntrue\nbinary seed\ntrue\nlist seed\ntrue\n'
+check into-bits options NativeCollectionOptions.bits $'true\ntrue\ntrue\n6\ntrue\ntrue\n'
+check filter-bindings filters NativeFilterBindings.main $'true\ntrue\n1\n2\n3\ntrue\ntrue\n'
+failure filter-mismatch filters NativeFilterBindings.mismatch $'before\n' \
+    $'** (MatchError) no match of right hand side value:\n\n    :bad\n\n'
+
+check custom-collectable collectable NativeCustomCollection.main $'seed\ninto\nsource\nyield\na\nyield\nb\nyield\ndone\nb\n'
+failure custom-collectable collectable NativeCustomCollection.main \
+    $'seed\ninto\nsource\nyield\na\nyield\nhalt\ninitial\ninitial\n' $'** (RuntimeError) body failed\n' body-error
+failure custom-collectable collectable NativeCustomCollection.main \
+    $'seed\ninto\nsource\nyield\na\nyield\nhalt\nhalt-error\nhalt-error\n' $'** (RuntimeError) halt failed\n' halt-error
+failure custom-collectable collectable NativeCustomCollection.main \
+    $'seed\ninto\nsource\nyield\ndone-error\ndone\n' $'** (RuntimeError) done failed\n' done-error
+check custom-empty collectable NativeCustomCollection.empty $'seed\ninto\ndone\ninitial\n'
+check custom-enumerable collectable NativeCustomCollection.enumerable \
+    $'wrapper\nreduce\nitems\nx\ny\n2\nseed\ninto\nwrapper\nreduce\nitems\nc\ndone\nc\nwrapper\nreduce\nitems\n0\nrange\n2\n2\nwrapper\nreduce seed\nreduce\nitems\ns\n'
+check enumerable-completion collectable NativeCustomCollection.post_effect $'value\nafter reduce\n'
+check enumerable-completion collectable NativeCustomCollection.post_effect $'empty complete\n' empty
+check enumerable-completion collectable NativeCustomCollection.post_effect $'skip complete\n' skip
+failure enumerable-completion collectable NativeCustomCollection.post_effect '' $'** (RuntimeError) body failed\n' error
+check enumerable-completion collectable NativeCustomCollection.post_effect $'1\n2\nreduce complete\n3\n' reduce
+check enumerable-completion collectable NativeCustomCollection.post_effect $'inner a\ninner b\naabb\n' flat
+check guarded-enumerable collectable NativeCustomCollection.guarded_enum $'guarded clause\na\nb\n2\n' left
+check guarded-enumerable collectable NativeCustomCollection.guarded_enum $'choose source\nright branch\nc\n1\n' right
+check guarded-enumerable collectable NativeCustomCollection.guarded_enum $'choose source\nconditional branch\nc\n1\n' again
+check guarded-enumerable collectable NativeCustomCollection.guarded_enum $'choose source\nfallback branch\na\nb\n2\n' other
+error='** (FunctionClauseError) no function clause matching in Enumerable.NativeGuardedSource.reduce/3'
+reference 1 collectable NativeCustomCollection.guarded_enum missing
+expect_bytes "$stdout" ''
+starts_with_error "$error"$'    \n'
+executable=$(artifact guarded-enumerable executable) || exit
+run 1 "$executable" missing
+expect_bytes "$stdout" ''
+starts_with_error "$error"$'\n'
+check enumerable-cleanup collectable NativeCustomCollection.enumerable_cleanup $'into\nreduce\nacquire\nyield\nitem\ncleanup\ndone\nitem\n' ok
+check enumerable-cleanup collectable NativeCustomCollection.enumerable_cleanup $'into\nreduce\nacquire\ncleanup\ndone\ninitial\n' empty
+failure enumerable-cleanup collectable NativeCustomCollection.enumerable_cleanup $'into\nreduce\nhalt\ninitial\ninitial\n' \
+    $'** (RuntimeError) before failed\n' before-error
+failure enumerable-cleanup collectable NativeCustomCollection.enumerable_cleanup $'into\nreduce\nacquire\ncleanup\nhalt\ninitial\ninitial\n' \
+    $'** (RuntimeError) source failed\n' source-error
+failure enumerable-cleanup collectable NativeCustomCollection.enumerable_cleanup $'into\nreduce\nacquire\nyield\ncleanup\nhalt\ninitial\ninitial\n' \
+    $'** (RuntimeError) body failed\n' body-error
+failure enumerable-cleanup collectable NativeCustomCollection.enumerable_cleanup $'into\nreduce\nacquire\nyield\nitem\ncleanup\nhalt\ninitial\ninitial\n' \
+    $'** (RuntimeError) cleanup failed\n' cleanup-error
+failure enumerable-cleanup collectable NativeCustomCollection.enumerable_cleanup $'into\nreduce\nacquire\nyield\ncleanup\nhalt\ninitial\ninitial\n' \
+    $'** (RuntimeError) cleanup failed\n' double-error
+check delegated-enumerable collectable NativeCustomCollection.delegated_enum $'selected delegate\nremote delegate\nprivate delegate\nfirst\nsecond\n' take
+check delegated-enumerable collectable NativeCustomCollection.delegated_enum $'direct delegate\nfirst\nsecond\n' direct
+diagnostic collectable NativeCustomCollection.result_read EXN-PROTOCOL 'requires Enum.reduce/3'
+check changing-collector collectable NativeCustomCollection.changing_collector $'first\nsecond\nnext\nthree\n' all
+check changing-collector collectable NativeCustomCollection.changing_collector $'empty\n' empty
+failure changing-collector collectable NativeCustomCollection.changing_collector $'first\nhalt initial\n' \
+    $'** (RuntimeError) collector body failed\n' failure
+diagnostic collectable NativeCustomCollection.growing_collector EXN-LIMIT 'custom collector accumulator layouts'
+tail -n 1 "$stderr" | jq -e --arg file "$sources/collectable.ex" '.span.file == $file' >/dev/null ||
+    die 'wrong collector diagnostic source'
+
+string_split() { check string-split string-split NativeStringSplit.main "$@"; }
+string_split $'4\n<<255>>\n<<3>>\n""\n""\n' binary
+string_split $'2\n""\n""\n' '' ''
+string_split $'1\n""\n' '' x
+string_split $'0\n' one '' ''
+string_split $'1\n"a<b"\n' one 'a<b' '<'
+string_split $'3\n"a"\n"b"\n" c  "\n' trim ' a  b  c  ' ' '
+string_split $'2\n""\n"a||b"\n' first '|a||b' '|'
+string_split $'4\n"1"\n"2"\n""\n"3"\n' huge '1|2||3'
+string_split $'source\npattern\n2\n"left"\n"right:rest"\n' effects left:right:rest :
+string_split $'3\n""\n"abc"\n""\n' abababcabab abab
+string_split $'3\n""\n""\n"a"\n' aaaaa aa
+string_split $'5\n""\n"é"\n"👩\\u200D🔬"\n"\\r\\n"\n""\n' $'é👩‍🔬\r\n' ''
+check string-split-literal string-split NativeStringSplit.literal $'2\n"left"\n"tag<tail"\n' 'left<tag<tail'
+
+regex_split() { check regex-split regex-split NativeRegexSplit.main "$@"; }
+regex_split $'1\n""\n' default '' ''
+regex_split $'0\n' trim '' ''
+regex_split $'2\n""\n""\n' default a a
+regex_split $'6\n""\n"a"\n""\n""\n"b"\n""\n' default ' ' ' a   b '
+regex_split $'3\n"a"\n"b"\n"   c   "\n' trim ' ' ' a   b    c   '
+regex_split $'2\n"tag"\n"id=\\"v\\" x=\\"y\\""\n' parts '\s+' 'tag   id="v" x="y"'
+regex_split $'2\n""\n"ab"\n' parts '' ab
+regex_split $'4\n""\n""\n"b"\n""\n' default '(?:|a)' ab
+regex_split $'4\n""\n"b"\n"b"\n""\n' default 'a*' baab
+regex_split $'3\n"abc"\n"z"\n"z"\n' default '(?=z)' abczz
+regex_split $'5\n""\n"\\r\\n"\n"b"\n"\\r\\n"\n""\n' default '(*CRLF)a*' $'\r\nb\r\n'
+regex_split $'7\n""\n"c"\n"a"\n"f"\n"é"\n"🙂"\n""\n' unicode '' 'café🙂'
+regex_split $'4\n"x"\n""\n""\n"y"\n' unicode '(?=é)|é' xééy
+regex_split $'1\n"unmatched"\n' default -- unmatched
+
+regex_scan() { check regex-scan regex-scan NativeRegexScan.main "$@"; }
+regex_scan $'3\nrow\n"ab"\nrow\n"bc"\nrow\n"cd"\n' plain 'ab|bc|cd' abbccd
+regex_scan $'2\nrow\n""\nrow\n""\n' plain '^|$' abc
+regex_scan $'0\n' plain not abc
+regex_scan $'3\nrow\nrow\n"a"\nrow\n' groups '(a)?b' 'b ab b'
+regex_scan $'2\nrow\nrow\n' groups b 'b b'
+regex_scan $'0\n' all-names b 'b b'
+regex_scan $'3\nrow\n""\nrow\n"a"\nrow\n""\n' all-names '(?<word>a)?b' 'b ab b'
+regex_scan $'3\nrow\n""\n""\nrow\n""\n"a"\nrow\n""\n""\n' selected '(?<word>a)?b' 'b ab b'
+regex_scan $'0\n' none b 'b b'
+regex_scan $'2\n0\n1\n9\n3\n' indices '=+' '=ü†ƒ8===' 0
+regex_scan $'1\n9\n3\n' indices '=+' '=ü†ƒ8===' 1
+regex_scan $'0\n' indices '=+' '=ü†ƒ8===' 100
+regex_scan $'6\n0\n0\n1\n0\n2\n0\n3\n0\n5\n0\n9\n0\n' indices '' 'café🙂' 0
+failure regex-scan regex-scan NativeRegexScan.main '' \
+    $'** (ArgumentError) errors were found at the given arguments:\n\n  * 3rd argument: invalid options' indices '=+' '=ü†ƒ8===' -1
+failure regex-scan regex-scan NativeRegexScan.main '' \
+    '** (ArgumentError) argument error' indices '=+' '=ü†ƒ8===' 2
+
+map_new() { check map-new regex-scan NativeMapBuild.main "$@"; }
+map_new $'callback\nfirst\nlast\n1\nlast\n' list first last
+map_new $'callback\n0\n\n' list
+map_new $'callback\ntrue\n' empty
+map_new $'4\n3\n' range
+map_new $'integer\nfloat\n' exact
+map_new $'2\nlate\ncafé\n' attributes 'id="early" label="café" id="late"'
+map_new $'0\n\n\n' attributes ''
+
+binary_prefix() { check binary-prefix binary-prefix NativePrefix.main "$@"; }
+binary_prefix $'true\n' starts abc ab
+binary_prefix $'false\n' starts abc abcd
+binary_prefix $'true\n' starts '' ''
+binary_prefix $'true\n' starts é e
+binary_prefix $'true\n' list abc no ab
+binary_prefix $'false\n' list abc
+binary_prefix $'true\n' list '' ''
+binary_prefix $'false\n' dynamic abc none
+binary_prefix $'true\n' dynamic abc ab
+binary_prefix $'"zabc"\n' replace abcabc abc z
+binary_prefix $'""\n' replace abc abc ''
+binary_prefix $'"prefix-abc"\n' replace abc '' prefix-
+binary_prefix $'"abc"\n' replace abc x unseen
+binary_prefix $'"á!"\n' replace 'é!' e a
+binary_prefix $'true\n<<128>>\n' binary
+binary_prefix $'subject\nprefix\nreplacement\nabc\n' effects
+check binary-prefix-literal binary-prefix NativePrefix.literal $'true\nfalse\n'
+
+repeat_items() {
+    local i count=$1
+    items=''
+    for ((i=0; i<count; i++)); do items+=$'item\n'; done
+}
+for mode in range list empty; do
+    for word in café fail; do
+        case $mode in
+            range) start=$'range source\n'; document=$'[9, 7, 5]\n'; count=3 ;;
+            list) start=$'list source\n'; printf -v document '["%s", "last"]\n' "$word"; count=2 ;;
+            empty) start=$'empty list\n'; document=$'[]\n'; count=0 ;;
+        esac
+        repeat_items "$count"
+        one=$start$items$'cleanup\n'$document
+        final=$start$items$'cleanup\n'$count$'\n'
+        if [[ $word == fail ]] && ((count > 0)); then final=$start$'cleanup\n:failed\n'; fi
+        check mixed-enumerable mixed-enumerable NativeMixedEnumerable.main "$one$one$final" "$mode" "$word"
+    done
+done
+diagnostic invalid-delegate NativeInvalidDelegate.main '' 'delegated Enumerable reducer received an incompatible source type'
+
+prefix=$'source\ninitial\n'
+enum_result() {
+    check enumerable-result enumerable-result NativeEnumerableResult.main "$prefix$2" "$1" café
+}
+enum_result plain $'1\n2\n{:pair, 1, 2}\n'
+enum_result list $'1\n2\ncafé\n{:done, {:pair, 1, 2}}\n{:pair, 1, 2}\n'
+enum_result range $'2\n1\ncafé\n{:done, {:pair, 2, 1}}\n{:pair, 2, 1}\n'
+enum_result empty $'café\n{:done, :seed}\n:seed\n'
+enum_result fail $'reducer rejected an item\n'
+for_result() {
+    check for-enumerable-result enumerable-result NativeEnumerableResult.comprehension "$prefix$2" "$1" café
+}
+for_result plain $'{:picked, 1}\n'
+for_result list $'café\n{:done, {:picked, 1}}\n{:picked, 1}\n'
+for_result range $'café\n{:done, {:picked, 1}}\n{:picked, 1}\n'
+for_result empty $'café\n{:done, :seed}\n:seed\n'
+diagnostic enumerable-result NativeEnumerableResult.unsupported EXN-PROTOCOL 'requires Enum.reduce/3'
+
+for policy in always success; do
+    for mode in range list empty; do
+        for word in café fail; do
+            case $mode in
+                range) document=$'[7, 5, 3]\n'; count=3 ;;
+                list) printf -v document '["%s", "end"]\n' "$word"; count=2 ;;
+                empty) document=$'[]\n'; count=0 ;;
+            esac
+            prefix="$mode input"$'\n'
+            finish=''
+            case $mode:$policy in
+                range:always) finish="range cleanup $word"$'\n' ;;
+                empty:always) finish=$'empty cleanup\n' ;;
+                range:success) finish="range completion $word"$'\n' ;;
+            esac
+            repeat_items "$count"
+            mapped=$prefix$items$finish$document
+            reduced=$prefix$items$finish$count$'\n'
+            if [[ $word == fail ]] && ((count > 0)); then
+                if [[ $policy == success ]]; then finish=''; fi
+                reduced=$prefix$finish$':failed\n'
+            fi
+            check enumerable-branches enumerable-branches NativeEnumerableBranches.main "$mapped$mapped$reduced" "$policy" "$mode" "$word"
+        done
+    done
+done
+
+mixed_cleanup() {
+    local mode=$1 item=$2 prefix=$3 document=$4 count=$5
+    check enumerable-mixed-cleanup enumerable-mixed-cleanup NativeMixedCleanupEntry.main \
+        "$prefix$document$prefix$document$prefix$count" "$mode" "$item"
+}
+mixed_cleanup always item $'range input\n3\n2\n1\nalways completion\n' $'[3, 2, 1]\n' $'3\n'
+mixed_cleanup always 'input failure' $'range input\nalways completion\n' $'failed\n' $'failed\n'
+mixed_cleanup always 'callback failure' $'range input\n3\nalways completion\n' $'failed\n' $'failed\n'
+mixed_cleanup success item $'list input\nitem\nlast\nsuccess completion\n' $'["item", "last"]\n' $'2\n'
+mixed_cleanup success 'input failure' $'list input\n' $'failed\n' $'failed\n'
+mixed_cleanup success 'callback failure' $'list input\ncallback failure\n' $'failed\n' $'failed\n'
+mixed_cleanup empty item $'empty input\n' $'[]\n' $'0\n'
+while read -r mode tag initial final; do
+    prefix="$mode setup"$'\n'
+    printf -v result '1\n2\n3\n{:%s, %s}\n' "$tag" "$final"
+    check collector-choice collector-choice NativeCollectorChoiceEntry.main "$prefix$result" "$mode" standard
+    printf -v result '{:%s, %s}\n' "$tag" "$initial"
+    check collector-choice collector-choice NativeCollectorChoiceEntry.main "$prefix$result" "$mode" empty
+    printf -v result '1\n2\n%s halt %s\nfailed\n' "$mode" "$initial"
+    check collector-choice collector-choice NativeCollectorChoiceEntry.main "$prefix$result" "$mode" fail
+done <<'COLLECTORS'
+add added 10 16
+subtract subtracted 20 14
+COLLECTORS
+
+graph() {
+    jq -e "$@" "$report" >/dev/null || { cat "$report" >&2; die "wrong graph for $name"; }
+}
+require_capabilities() {
+    local required
+    required=$(printf '%s\n' "$@" | jq -Rsc 'split("\n")[:-1]') || exit
+    graph --argjson required "$required" '$required - (.capabilities | keys) == []'
+}
+reject_capability() {
+    graph --arg cap "$1" '.capabilities | has($cap) | not'
+}
+jq -er 'keys[]' "$paths" >applications || exit
+while IFS= read -r name; do
+    evidence=$(artifact "$name" evidence) || exit
+    report=$evidence/reachability.json
+    dependencies='[]'
+    case $name in
+        wide-ranges|reductions|map-generators|event-index|external-width|list-layouts|enumerable-completion|mixed-enumerable|enumerable-branches|enumerable-mixed-cleanup|filter-bindings|collector-choice)
+            dependencies='["ibig"]' ;;
+        enum-string-join) dependencies='["ibig", "otp-ryu"]' ;;
+        string-split) dependencies='["unicode-segmentation"]' ;;
+        regex-split) dependencies='["pcre2"]' ;;
+        regex-scan|map-new) dependencies='["ibig", "pcre2"]' ;;
+    esac
+    graph --argjson required "$dependencies" '.dependencies == $required'
+    case $name in
+        reductions|reduce-mismatch|reduce-layouts)
+            require_capabilities for-reduce
+            if [[ $name == reduce-layouts ]]; then require_capabilities for-reduce-layouts; else reject_capability for-reduce-layouts; fi ;;
+        unique) require_capabilities for-list for-uniq ;;
+        into) require_capabilities for-list for-uniq for-into for-binary-collection ;;
+        custom-collectable|custom-empty|custom-enumerable)
+            require_capabilities for-into custom-collectable
+            graph '.functions | has("Collectable.NativeCollectBuffer.into/1")'
+            if [[ $name == custom-enumerable ]]; then require_capabilities custom-enumerable for-range; fi ;;
+        guarded-enumerable) require_capabilities custom-enumerable for-list ;;
+        enumerable-completion) require_capabilities custom-enumerable enumerable-completion for-list ;;
+        enumerable-result) require_capabilities custom-enumerable enumerable-completion enum-reduce-layouts list-or-range-enumerable ;;
+        for-enumerable-result) require_capabilities custom-enumerable enumerable-completion for-reduce for-reduce-layouts list-or-range-enumerable ;;
+        enumerable-branches|enumerable-mixed-cleanup)
+            require_capabilities custom-enumerable enumerable-cleanup enumerable-completion list-or-range-enumerable ;;
+        collector-choice) require_capabilities for-into custom-collectable ;;
+        mixed-enumerable) require_capabilities custom-enumerable enumerable-cleanup list-or-range-enumerable ;;
+        enumerable-cleanup) require_capabilities enumerable-cleanup custom-enumerable custom-collectable ;;
+        delegated-enumerable)
+            require_capabilities custom-enumerable for-list
+            graph '["Enumerable.NativeDelegatedSource.reduce/3", "NativeDelegation.traversal/3", "NativeDelegation.finish/3"]
+                - [.functions[][]] == []' ;;
+        changing-collector) require_capabilities custom-collectable custom-collector-layouts for-into ;;
+        event-index) require_capabilities for-into try-rescue typed-map with ;;
+        enum-map)
+            require_capabilities enum-map custom-enumerable for-map for-range
+            reject_capability enum-map-join ;;
+        enum-each)
+            require_capabilities enum-each binary-assembly for-range
+            reject_capability enum-map-join ;;
+        enum-filter) require_capabilities enum-filter custom-enumerable for-map for-range ;;
+        enum-find-index) require_capabilities enum-find-index ;;
+        enum-split-with) require_capabilities enum-split-with ;;
+        list-layouts) require_capabilities for-list enum-each enum-map enum-find-index enum-split-with ;;
+        enum-map-join)
+            require_capabilities enum-map enum-map-join binary-assembly
+            if grep -Fq 'List::from_values(_collected.into_iter())' "$evidence/main.rs"; then die 'fused join materializes a list'; fi ;;
+        enum-string-join)
+            graph '.functions | has("String.Chars.NativeJoinedWord.to_string/1")'
+            reject_capability enum-map-join ;;
+        string-split|string-split-literal)
+            require_capabilities split-pattern split-binary-pattern
+            if [[ $name == string-split ]]; then require_capabilities split-grapheme-pattern; else reject_capability split-grapheme-pattern; fi ;;
+        regex-split)
+            require_capabilities regex regex-split split-pattern
+            reject_capability split-binary-pattern ;;
+        regex-scan|map-new)
+            require_capabilities regex regex-scan regex-captures
+            if [[ $name == map-new ]]; then require_capabilities map-new; else reject_capability map-new; fi ;;
+        binary-prefix|binary-prefix-literal)
+            require_capabilities binary-starts-with
+            if [[ $name == binary-prefix ]]; then require_capabilities binary-replace-prefix; else reject_capability binary-replace-prefix; fi ;;
+        enum-reduce) require_capabilities enum-reduce enum-reduce-layouts custom-enumerable bit-segments ;;
+        into-bits) require_capabilities for-uniq for-into bit-writer ;;
+        filter-bindings|filter-mismatch) require_capabilities for-list pattern-assignment ;;
+        dynamic-generators|external-width) require_capabilities for-list for-binary for-variable-binary ;;
+        map-generators) require_capabilities for-map for-reduce for-into ;;
+        binary-generators) require_capabilities for-list for-binary ;;
+        *) require_capabilities for-list for-range ;;
+    esac
+done <applications
+
+printf 'Comprehension generators, reductions, and exact uniqueness passed\n'

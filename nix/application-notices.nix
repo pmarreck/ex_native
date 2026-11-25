@@ -10,7 +10,7 @@ let
   };
 in
 pkgs.runCommand "exnative-application-notices" {
-  nativeBuildInputs = [ pkgs.python3 ];
+  nativeBuildInputs = [ rust pkgs.jq ];
   allowedReferences = [ ];
 } ''
   install -Dm644 ${rust}/share/doc/rust/COPYRIGHT-library.html "$out/rust/COPYRIGHT-library.html"
@@ -34,5 +34,5 @@ pkgs.runCommand "exnative-application-notices" {
   install -Dm644 ${unicodeLicense} "$out/unicode-17.0/LICENSE"
   install -Dm644 ${unicodeReadme} "$out/unicode-17.0/ReadMe.txt"
 
-  python3 -B ${./application-notices.py} "$out" ${pkgs.lib.escapeShellArgs vendors}
+  bash ${./application-notices.sh} "$out" ${pkgs.lib.escapeShellArgs vendors}
 ''

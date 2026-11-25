@@ -8,7 +8,7 @@ in
 pkgs.stdenvNoCC.mkDerivation {
   pname = "exnative-small-sysroot";
   inherit (rust) version;
-  nativeBuildInputs = [ rustWithSources pkgs.python3 ];
+  nativeBuildInputs = [ rustWithSources pkgs.jq ];
   dontUnpack = true;
   dontFixup = true;
   buildPhase = ''
@@ -44,30 +44,24 @@ pkgs.stdenvNoCC.mkDerivation {
     runHook preInstall
     targetLib="$out/lib/rustlib/${target}/lib"
     mkdir -p "$targetLib"
-    python3 - "$targetLib" ${target} <<'PY'
-    import json
-    from pathlib import Path
-    import shutil
-    import sys
-
-    output = Path(sys.argv[1])
-    target = sys.argv[2]
-    crates = set()
-    with Path("cargo-build.jsonl").open() as report:
-        for line in report:
-            event = json.loads(line)
-            if event["reason"] != "compiler-artifact":
-                continue
-            for filename in event["filenames"]:
-                artifact = Path(filename)
-                if target in artifact.parts and artifact.suffix in {".rlib", ".rmeta"}:
-                    shutil.copyfile(artifact, output / artifact.name)
-                    crates.add((event["target"]["name"], artifact.suffix))
-    required = {(name, extension) for name in ("core", "alloc", "std", "panic_abort")
-                for extension in (".rlib", ".rmeta")}
-    if missing := required - crates:
-        raise SystemExit(f"missing standard-library artifacts {sorted(missing)}")
-    PY
+    jq -ers --arg triple ${target} '
+      [ .[] | select(.reason == "compiler-artifact") | .target.name as $crate |
+        .filenames[] | select((split("/") | index($triple)) != null) |
+        capture("^(?<file>.*)\\.(?<suffix>rlib|rmeta)$") |
+        { path: (.file + "." + .suffix), crate: $crate, suffix }
+      ] as $artifacts |
+      [ ("core", "alloc", "std", "panic_abort") as $crate |
+        ("rlib", "rmeta") as $suffix |
+        select(all($artifacts[]; .crate != $crate or .suffix != $suffix)) |
+        "\($crate).\($suffix)"
+      ] as $missing |
+      if $missing == [] then $artifacts[].path
+      else error("missing standard-library artifacts: " + ($missing | join(", ")))
+      end
+    ' cargo-build.jsonl > artifacts
+    while IFS= read -r artifact; do
+      cp -- "$artifact" "$targetLib/"
+    done < artifacts
     ln -s "${rust}/lib/rustlib/${target}/lib/self-contained" "$targetLib/self-contained"
     ln -s "${rust}/lib/rustlib/${host}" "$out/lib/rustlib/${host}"
     runHook postInstall

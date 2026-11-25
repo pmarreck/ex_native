@@ -16,7 +16,7 @@
       rust = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
       beam = pkgs.beam28Packages;
       elixir = beam.elixir_1_20;
-      tools = [ rust elixir beam.erlang pkgs.python3 pkgs.binutils ];
+      tools = [ rust elixir beam.erlang pkgs.jq pkgs.binutils ];
       src = pkgs.lib.fileset.toSource {
         root = ./.;
         fileset = pkgs.lib.fileset.unions [
@@ -35,7 +35,7 @@
         nativeBuildInputs = tools;
         allowedReferences = [ ];
       } ''
-        python3 -B "$src/tests/m0/run.py" "$out" ${cargoVendor}
+        bash "$src/tests/m0/run.sh" ${./tests/cli-helpers.sh} "$src" "$out" ${cargoVendor}
       '';
       target = "x86_64-unknown-linux-musl";
       allocatorSource = ./crates/exnative-cli/src/runtime/mimalloc.rs;
@@ -184,11 +184,11 @@
         (_: app: { executable = "${app}"; evidence = "${app.evidence}"; })
         apps));
       m1 = pkgs.runCommand "exnative-m1-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 pkgs.binutils ];
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq pkgs.binutils ];
         ERL_FLAGS = "+S 2:2";
         LANG = "C.UTF-8";
       } ''
-        python3 -B ${./tests/m1/check.py} ${fixtures} ${applicationPaths "m1" applications} ${m0} ${./frontend} "$out"
+        bash ${./tests/m1/check.sh} ${./tests/cli-helpers.sh} ${fixtures} ${applicationPaths "m1" applications} ${m0} ${./frontend} "$out"
       '';
       numericFixtures = ./tests/m2/fixtures;
       numericApplications = {
@@ -209,10 +209,10 @@
         zero-big = applicationFor numericFixtures "zero-big" "BigZeroDivisor.main/0" bigintVendor;
       };
       m2Numeric = pkgs.runCommand "exnative-m2-numeric-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
       } ''
-        python3 -B ${./tests/m2/numeric.py} ${numericFixtures} ${applicationPaths "m2-numeric" numericApplications}
+        bash ${./tests/m2/numeric.sh} ${./tests/cli-helpers.sh} ${numericFixtures} ${applicationPaths "m2-numeric" numericApplications}
         touch "$out"
       '';
       valueFixtures = ./tests/m2/values;
@@ -229,9 +229,9 @@
         structs = applicationFor valueFixtures "structs" "NativeStructs.main/0" null;
       };
       m2Values = pkgs.runCommand "exnative-m2-values-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
-        python3 -B ${./tests/m2/values.py} ${valueFixtures} ${applicationPaths "m2-values" valueApplications}
+        bash ${./tests/m2/values.sh} ${./tests/cli-helpers.sh} ${valueFixtures} ${applicationPaths "m2-values" valueApplications}
         touch "$out"
       '';
       patternFixtures = ./tests/m3;
@@ -294,9 +294,9 @@
         with-match-error = applicationFor patternFixtures "with" "NativeWith.bad_assignment/0" null;
       };
       m3Case = pkgs.runCommand "exnative-m3-case-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
-        python3 -B ${./tests/m3/check.py} ${patternFixtures} ${applicationPaths "m3-case" patternApplications}
+        bash ${./tests/m3/check.sh} ${./tests/cli-helpers.sh} ${patternFixtures} ${applicationPaths "m3-case" patternApplications}
         export ERL_FLAGS="+S 2:2"
         elixir -r ${patternFixtures}/conditionals.ex -e "NativeCondScope.loop()" -- 1000000 > cond-loop-beam.out
         (ulimit -s 256; ${applicationFor patternFixtures "conditionals" "NativeCondScope.loop/0" bigintVendor} 1000000) > cond-loop-native.out
@@ -325,11 +325,11 @@
         ordinary-recursion = applicationFor tailFixtures "cycles" "NativeTailCycles.nontail_entry/0" bigintVendor;
       };
       m4Tail = pkgs.runCommand "exnative-m4-tail-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 rust ];
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq rust ];
       } ''
         rustc ${tailFixtures}/stack-control.rs --edition=2024 --target ${target} \
           -Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes -o stack-control
-        python3 -B ${./tests/m4/check.py} ${tailFixtures} ${applicationPaths "m4-tail" tailApplications} "$PWD/stack-control"
+        bash ${./tests/m4/check.sh} ${./tests/cli-helpers.sh} ${tailFixtures} ${applicationPaths "m4-tail" tailApplications} "$PWD/stack-control"
         touch "$out"
       '';
       bitFixtures = ./tests/m5;
@@ -408,9 +408,9 @@
         bit-population = applicationFor bitFixtures "population" "NativePopulationFold.main/0" bigintVendor;
       };
       m5FixedSegments = pkgs.runCommand "exnative-m5-fixed-segments-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 pkgs.binutils ];
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq pkgs.binutils ];
       } ''
-        python3 -B ${./tests/m5/check.py} ${bitFixtures} ${applicationPaths "m5-fixed-segments" bitApplications} ${./examples}
+        bash ${./tests/m5/check.sh} ${./tests/cli-helpers.sh} ${bitFixtures} ${applicationPaths "m5-fixed-segments" bitApplications} ${./examples}
         touch "$out"
       '';
       comprehensionFixtures = ./tests/m6;
@@ -471,9 +471,9 @@
         filter-mismatch = applicationFor comprehensionFixtures "filters" "NativeFilterBindings.mismatch/0" null;
       };
       m6Comprehensions = pkgs.runCommand "exnative-m6-comprehensions-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
-        python3 -B ${./tests/m6/check.py} ${comprehensionFixtures} ${applicationPaths "m6-comprehensions" comprehensionApplications} ${./examples/event-index.ex}
+        bash ${./tests/m6/check.sh} ${./tests/cli-helpers.sh} ${comprehensionFixtures} ${applicationPaths "m6-comprehensions" comprehensionApplications} ${./examples/event-index.ex}
         touch "$out"
       '';
       pruningFixtures = pkgs.runCommand "exnative-expanded-pruning-fixtures" { } ''
@@ -482,9 +482,9 @@
         cat ${./tests/m7/actors.ex} ${./tests/m7/unreached-actors.ex} > "$out/actors.ex"
       '';
       m7Pruning = pkgs.runCommand "exnative-m7-pruning-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
-        python3 -B ${./tests/m7/check.py} ${pruningFixtures} ${./tests/m7/specialization.ex} ${applicationPaths "m7-pruning" {
+        bash ${./tests/m7/check.sh} ${./tests/cli-helpers.sh} ${pruningFixtures} ${./tests/m7/specialization.ex} ${applicationPaths "m7-pruning" {
           original = comprehensionApplications.enum-filter;
           expanded = applicationFor pruningFixtures "collectable" "NativeCustomCollection.filtering/0" null;
           specialization = applicationFor ./tests/m7 "specialization" "NativePrunedLayouts.main/0" bigintVendor;
@@ -566,9 +566,8 @@
           cargoVendor = bigintVendor;
         };
       in pkgs.runCommand "exnative-m8-actor-transfers-${profile}" {
-        nativeBuildInputs = [ pkgs.python3 ];
       } ''
-        python3 -B ${./tests/m8/transfers.py} ${executable} ${profile} > "$out" && cat "$out"
+        bash ${./tests/m8/transfers.sh} ${./tests/cli-helpers.sh} ${executable} ${profile} > "$out" && cat "$out"
       '';
       m8ActorTransfers = pkgs.runCommand "exnative-m8-actor-transfers" { } ''
         mkdir "$out"
@@ -576,9 +575,9 @@
         cp ${actorTransferCheck true} "$out/release"
       '';
       m9Processes = pkgs.runCommand "exnative-m9-processes-check" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.python3 ];
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
       } ''
-        python3 -B ${./tests/m9/check.py} ${./tests/m9} ${applicationPaths "m9-processes" {
+        bash ${./tests/m9/check.sh} ${./tests/cli-helpers.sh} ${./tests/m9} ${applicationPaths "m9-processes" {
           references = applicationTargetWith "actor" ./tests/m9 "references" "NativeActorReferences.main/0" {
             inherit actorVendor;
           };
@@ -656,9 +655,9 @@
       '';
       etfWorker = applicationFor ./examples "etf-worker" "ExNativeEtfWorker.main/0" bigintVendor;
       m10Supervision = pkgs.runCommand "exnative-m10-supervision-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
-        python3 -B ${./tests/m10/check.py} ${compiler}/bin/exn ${./tests/m10/strategies.ex} ${applicationTargetWith "actor" ./tests/m10 "strategies" "NativeSupervisorOracle.main/0" { inherit actorVendor; cargoVendor = bigintVendor; }}
+        bash ${./tests/m10/check.sh} ${./tests/cli-helpers.sh} ${compiler}/bin/exn ${./tests/m10/strategies.ex} ${applicationTargetWith "actor" ./tests/m10 "strategies" "NativeSupervisorOracle.main/0" { inherit actorVendor; cargoVendor = bigintVendor; }}
         touch "$out"
       '';
       etfBinaryWorker = applicationFor ./examples "etf-binary-worker" "ExNativeEtfBinaryWorker.main/0" null;
@@ -947,9 +946,9 @@
         touch "$out"
       '';
       etf = pkgs.runCommand "exnative-etf-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
-        python3 -B ${./tests/etf/check.py} ${applicationPaths "etf" {
+        bash ${./tests/etf/check.sh} ${./tests/cli-helpers.sh} ${applicationPaths "etf" {
           bounded = etfWorker;
           binary = etfBinaryWorker;
           integer = etfIntegerWorker;
@@ -1002,10 +1001,10 @@
         ryu = dynamicFloatShort;
       };
       ffi = pkgs.runCommand "exnative-c-scalar-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 pkgs.binutils ];
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq pkgs.binutils ];
         passthru = { inherit cFixtures sharedLibraries; };
       } ''
-        python3 -B ${./tests/ffi/check.py} ${compiler}/bin/exn ${./tests/ffi/scalars.ex} \
+        bash ${./tests/ffi/check.sh} ${./tests/cli-helpers.sh} ${compiler}/bin/exn ${./tests/ffi/scalars.ex} \
           ${cScalars} ${cScalars.evidence} ${cFixtures}/oracle ${./tests/ffi/callbacks.ex} ${cCallbacks}
         readelf -l ${sharedLibraryApplication} | grep -F ld-linux-x86-64.so.2
         ${sharedLibraryApplication} "${sharedLibraries}/library one.so" "${sharedLibraries}/library two.so" > actual
@@ -1120,9 +1119,9 @@
         uuid = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.uuid/0" null;
       };
       snippets = pkgs.runCommand "exnative-snippets-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
-        python3 -B ${snippetFixtures}/check.py ${snippetFixtures}/workloads.ex ${applicationPaths "snippets" snippetApplications}
+        bash ${snippetFixtures}/check.sh ${./tests/cli-helpers.sh} ${snippetFixtures} ${applicationPaths "snippets" snippetApplications}
         touch "$out"
       '';
       hostCheck = pkgs.writeShellApplication {
@@ -1140,10 +1139,10 @@
       };
       releaseCheck = pkgs.runCommand "exnative-release-completeness" {
         inherit src;
-        nativeBuildInputs = [ pkgs.python3 ];
+        nativeBuildInputs = [ pkgs.jq ];
       } ''
-        python3 -B "$src/tests/m0/release.py" ${applicationNotices}
         (cd ${applicationNotices} && sha256sum --check --strict SHA256SUMS)
+        bash ${./tests/m0/release.sh} "$src" ${./LICENSE} ${./crates/exnative-cli/Cargo.toml} ${applicationNotices}
         touch "$out"
       '';
     in

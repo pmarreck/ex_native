@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+# shellcheck source=tests/cli-helpers.sh
+source "$1" || exit
+fixtures=$2
+paths=$3
+setup values
+
+artifact() {
+    jq -er --arg name "$1" --arg field "$2" '.[$name][$field]' "$paths"
+}
+
+differential() {
+    local app=$1 fixture=$2 entry=$3 output_text=$4 executable
+    shift 4
+    executable=$(artifact "$app" executable) || exit
+    run 0 elixir -r "$fixtures/$fixture.ex" -e "$entry()" -- "$@"
+    expect_bytes "$stdout" "$output_text"
+    run 0 "$executable" "$@"
+    expect_bytes "$stdout" "$output_text"
+}
+
+check_map() {
+    local key=$1 value=$2 present_nil=$3 size=$4 selected=$5 bit_key=$6 middle
+    printf -v middle '%s\nvalue\ndefault\n%s\n%s\ntrue\ntrue\n42\nfalse\n%s\n' "$key" "$value" "$present_nil" "$size"
+    local output_text=$'4\ninteger\nfloat\npositive_zero\nnegative_zero\nfalse\ndifferent\n'
+    output_text+="$middle"$'empty\nfalse\nduplicate\nduplicate\n2\n'
+    output_text+="$selected"$'\nfalse\nno match\n'"$selected"$'\ntrue\n'
+    output_text+=$'map evaluated\npresent\npresent nil\ntrue\ntrue\nready\nmap evaluated\ntrue\n'
+    output_text+=$'map evaluated\ninteger key\natom value\ntrue\nfloat key\nbinary value\nmap evaluated\nmatched updated map\n2\n3\n'
+    output_text+=$'true\n'"$bit_key"$'\nmissing\nguard_matched\nguard_missed\n'
+    output_text+=$'map evaluated\nelixir key\ntrue\nerlang key\nmap evaluated\ntrue\n'
+    output_text+=$'true\nbits\nreplaced\ntruncated\n'
+    output_text+=$'map evaluated\nupdate key\nupdate value\ntrue\nfalse\ntrue\ntrue\naccess default\ntrue\n'
+    output_text+=$'map evaluated\nlookup key\nlookup default\ntrue\n2\nvisited\ntrue\nwest\nabsent\nsouth\nabsent\n'
+    differential maps maps TypedMaps.main "$output_text" "$key"
+}
+check_map 'fresh key' '' true 2 'nested integer' bits
+check_map fixed present false 1 'nested float' byte
+
+check_update() {
+    local app=$1 entry=$2 missing=$3 executable status=0 output_text
+    shift 3
+    output_text=$'map evaluated\nupdate key\nupdate value\n'
+    executable=$(artifact "$app" executable) || exit
+    if [[ -n $missing ]]; then status=1; else output_text+=$'changed\n'; fi
+    run "$status" elixir -r "$fixtures/maps.ex" -e "TypedMaps.$entry()" -- "$@"
+    expect_bytes "$stdout" "$output_text"
+    if ((status)); then
+        grep '^\*\* ' "$stderr" >banner || die 'missing oracle KeyError'
+        expect_bytes banner "** (KeyError) key $missing not found"$'\n'
+    fi
+    run "$status" "$executable" "$@"
+    expect_bytes "$stdout" "$output_text"
+    if ((status)); then
+        grep '^\*\* ' "$stderr" >banner || die 'missing native KeyError'
+        expect_bytes banner "** (KeyError) key $missing not found"$'\n'
+    fi
+}
+check_update map-update missing '' present
+check_update map-update missing 1.0
+check_update empty-map-update empty_update '{:vis, 1, 2}'
+
+collection_prefix=$'0\n1\npayload\n42\nnone\nmissing\nevaluate default\nfirst\n\n'
+collection_suffix=$'append left\nappend right\nnorth south west east\ntrue\ntrue\ntrue\ntrue\n'
+differential collections collections TypedCollections.main \
+    "$collection_prefix"$'one\n3\n0\n2\n'"$collection_suffix"$'one two last\n' one two
+differential collections collections TypedCollections.main \
+    "$collection_prefix"$'no arguments\n3\n0\n0\n'"$collection_suffix"$'empty last\n'
+
+printf -v first '%s\n' true true true true true true true true true list index
+printf -v second '%s\n' true true true true true true true true true true true true true \
+    element count true true 'negative count'
+sequence=$first$second
+differential sequence sequence NativeListSequence.main "$sequence"$'north\nempty enumeration\n'
+for argument in 1267650600228229401496703205376 -1267650600228229401496703205376; do
+    differential sequence sequence NativeListSequence.main "$sequence"$'outside list\nempty enumeration\n' "$argument"
+done
+
+contracts=$fixtures/contracts.ex
+differential contracts contracts ContractValues.main $'contract\n1\n0\n'
+while IFS='|' read -r entry code line spec_line detail; do
+    run 1 exn check "$contracts" --native --entry "ContractValues.$entry/0" --diagnostics json
+    tail -n 1 "$stderr" | jq -e --arg code "$code" --argjson line "$line" \
+        --argjson related "$spec_line" --arg detail "$detail" --arg source "$contracts" \
+        --arg entry "ContractValues.$entry/0" '
+        .code == $code and .span.line == $line and .span.file == $source and .path[0] == $entry and
+        (.message | contains($detail)) and (if $related == null then true else .related[0].span.line == $related end)
+    ' >/dev/null || { cat "$stderr" >&2; die "wrong contract diagnostic for $entry"; }
+done <<'CASES'
+bad_argument|EXN-TYPE-CONTRACT|12|18|argument 1
+bad_result|EXN-TYPE-CONTRACT|22|21|return value
+bad_nested|EXN-TYPE-CONTRACT|24|9|[number() | atom()]
+unsupported|EXN-TYPESPEC|15|null|reference()
+overload_entry|EXN-TYPESPEC|26|null|overloaded @spec
+bad_map|EXN-TYPE-CONTRACT|38|32|%{optional(binary()) => [integer()]}
+unresolved|EXN-TYPE-UNRESOLVED|43|null|read/1
+CASES
+
+signed_prefix=$'0\n1\n-9223372036854775809\n'
+differential sign-contracts contracts ContractValues.signed_main "$signed_prefix"$'0\n'
+differential sign-contracts contracts ContractValues.signed_main "$signed_prefix"$'17\n' 17
+differential sign-contracts contracts ContractValues.signed_main "$signed_prefix"$'negative argument\n' -1
+while IFS='|' read -r entry detail; do
+    run 1 exn check "$contracts" --native --entry "ContractValues.$entry/0" --diagnostics json
+    tail -n 1 "$stderr" | jq -e --arg entry "ContractValues.$entry/0" --arg detail "$detail" '
+        .code == "EXN-TYPE-CONTRACT" and (.message | contains($detail)) and .path[0] == $entry and
+        .related[0].message == "declared @spec" and
+        (if $entry == "ContractValues.cached_sign_violation/0"
+         then .span.line == 71 and (.message | contains("argument 1")) else true end)
+    ' >/dev/null || { cat "$stderr" >&2; die "wrong sign diagnostic for $entry"; }
+done <<'CASES'
+cached_sign_violation|pos_integer()
+nested_sign_violation|{[non_neg_integer()]}
+invalid_sign_result|non_neg_integer()
+branch_sign_violation|non_neg_integer()
+assignment_sign_violation|non_neg_integer()
+case_sign_violation|non_neg_integer()
+cleanup_sign_violation|non_neg_integer()
+rescued_sign_violation|non_neg_integer()
+comprehension_sign_violation|[non_neg_integer()]
+unary_sign_violation|non_neg_integer()
+unary_zero_violation|pos_integer()
+CASES
+differential unchecked-sign contracts ContractValues.unchecked_sign $'-1\n-2\n1\n' -1
+differential unchecked-sign contracts ContractValues.unchecked_sign \
+    $'4611686018427387909\n9223372036854775818\n1\n' 4611686018427387909
+
+prefix=$'true\nfalse\ntrue\ntrue\ntrue\ntrue\nfalse\n'
+middle=$'false\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\nleft\nright\nfalse\n'
+differential equality equality StructuralEquality.main "$prefix"$'true\n'"$middle"$'yes\ntrue\n' hit
+differential equality equality StructuralEquality.main "$prefix"$'false\n'"$middle"$'no\nfalse\n'
+differential structs structs NativeStructs.main $'0\ndefault\nElixir.NativeRecord\n7\ntrue\nfalse\nfalse\ntrue\ntrue\nfalse\nfalse\n9\n10\nfirst\nsecond\n11\n'
+while IFS='|' read -r entry code detail; do
+    run 1 exn check "$fixtures/structs.ex" --native --entry "NativeStructs.$entry/0" --diagnostics json
+    tail -n 1 "$stderr" | jq -e --arg code "$code" --arg detail "$detail" --arg source "$fixtures/structs.ex" '
+        .code == $code and (.message | contains($detail)) and .span.file == $source
+    ' >/dev/null || { cat "$stderr" >&2; die "wrong struct diagnostic for $entry"; }
+done <<'CASES'
+missing|EXN-FIELD|.missing
+updated|EXN-UNSUPPORTED|struct update
+CASES
+
+check_graph() {
+    local key=$1 capabilities=$2 evidence
+    evidence=$(artifact "$key" evidence) || exit
+    jq -e '([.packages[].name] == ["exnative-application"]) and (.packages[0].dependencies == [])' \
+        "$evidence/cargo-metadata.json" >/dev/null || die "wrong Cargo graph for $key"
+    jq -e --argjson expected_capabilities "$capabilities" '
+        .dependencies == [] and ($expected_capabilities - (.capabilities | keys) == [])
+    ' "$evidence/reachability.json" >/dev/null || die "missing reachability capabilities for $key"
+}
+check_graph maps '["typed-map"]'
+check_graph collections '["typed-list", "typed-tuple"]'
+check_graph contracts '["typed-tuple", "stdout"]'
+check_graph equality '["comparison", "typed-list", "typed-map", "typed-tuple"]'
+check_graph structs '["typed-struct"]'
+find "$fixtures" -maxdepth 1 -name '*.ex' -printf '%f\n' | LC_ALL=C sort >known || exit
+expect_bytes known $'collections.ex\ncontracts.ex\nequality.ex\nmaps.ex\nsequence.ex\nstructs.ex\n'
+
+printf 'Typed value and native contract checks passed\n'

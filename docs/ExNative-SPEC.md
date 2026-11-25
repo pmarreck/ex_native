@@ -122,7 +122,9 @@ These exclusions MUST be documented in the compatibility matrix and diagnosed if
 
 ### 3.1 Build contract
 
-Nix is the project build boundary. `nix build` is canonical. Provide a complete `./test` entry point and a Nix check derivation that invokes the same required checks. Internal Cargo, Elixir, formatting, and test commands run within the pinned build environment; they are not a substitute for the required Nix build.
+Nix is the repository development and verification boundary. `nix build` is canonical for building ExNative from this checkout. Provide a complete `./test` entry point and a Nix check derivation for the required checks. Internal tools use the pinned development environment.
+
+The delivered `exn` is usable on a host with Nix and its store absent. That includes `exn build` and `exn run`, which invoke the pinned Elixir frontend and Rust toolchain through portable build inputs. Every generated executable uses a platform-appropriate deployment contract that works without Nix. See the [portable tooling decision](decisions/0005-portable-tooling.md).
 
 The repository SHOULD contain:
 
@@ -175,6 +177,8 @@ Do not write `nightly` or `latest` as a reproducible pin. The exact successful `
 Use Elixir 1.20.x as the initial reference family considered in the discussion. Select the exact patch and compatible OTP in M0. Documentation inspected for this handoff includes Elixir 1.20.4; that is not a claim that a complete build with it has been tested.
 
 Initial verification platform: `linux-amd64` through Nix. Other platforms MUST be reported as verified only after their own build and runtime gates pass. Keep endian, path, output, and integer-width assumptions explicit so future `macos`, `mswin`, and `arm64` ports remain possible.
+
+Delivery targets for `exn` are `macos-arm64`, `linux-arm64`, `linux-amd64`, and WebAssembly, with `mswin-arm64` and `mswin-amd64` desired as the toolchain and native verification permit. The application target matrix should cover those same native platforms and WebAssembly. The WebAssembly execution environment needs a target-specific contract for toolchain access, I/O, and actor scheduling.
 
 ### 3.3 CLI contract
 

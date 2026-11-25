@@ -1,0 +1,331 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+# shellcheck source=tests/cli-helpers.sh
+source "$1" || exit
+sources=$2
+paths=$3
+setup local-processes
+test_env+=(EXN_WORKER_THREADS=2)
+test_timeout=20s
+logger='Logger.configure(level: :none); '
+
+artifact() {
+    jq -er --arg name "$1" --arg field "$2" '.[$name][$field]' "$paths"
+}
+
+pair() {
+    local app=$1 fixture=$2 expression=$3 status=$4 executable
+    shift 4
+    run "$status" elixir -r "$sources/$fixture.ex" -e "$expression" -- "$@"
+    cp "$stdout" beam.out && cp "$stderr" beam.err || exit
+    executable=$(artifact "$app" executable) || exit
+    run "$status" "$executable" "$@"
+    cmp -s "$stdout" beam.out || { diff -u beam.out "$stdout" >&2; die "stdout differs for $app ($*)"; }
+}
+
+exact() {
+    local app=$1 fixture=$2 expression=$3 output_text=$4 native_error=$5
+    shift 5
+    pair "$app" "$fixture" "$expression" 0 "$@"
+    expect_bytes "$stdout" "$output_text"
+    expect_bytes beam.err ''
+    expect_bytes "$stderr" "$native_error"
+}
+
+banner() {
+    awk '
+        /^\*\* \(/ && !began { began = 1 }
+        began && /^    / { exit }
+        began { banner = banner $0 "\n" }
+        END { sub(/[[:space:]]+$/, "", banner); print banner }
+    ' "$1" | sed -E 's/#PID<[^>]+>/#PID/g'
+}
+
+expect_banner() {
+    local file=$1 expected_banner=$2 value
+    value=$(banner "$file") || exit
+    [[ $value == "$expected_banner" ]] || { cat "$file" >&2; die "wrong error banner in $file"; }
+}
+
+adapters() {
+    local app=$1 expects=$2 evidence
+    evidence=$(artifact "$app" evidence) || exit
+    jq -e --argjson wanted "$expects" '$wanted - (.adapters | keys) == []' \
+        "$evidence/reachability.json" >/dev/null || die "missing $app adapters"
+}
+
+source_line() {
+    grep -nF -- "$2" "$sources/$1.ex" | sed -n '1s/:.*//p'
+}
+
+line_contains() {
+    local source_name=$1 line=$2 expected_text=$3
+    [[ $line =~ ^[1-9][0-9]*$ ]] || die "invalid source line number $line"
+    [[ $(sed -n "${line}p" "$sources/$source_name.ex") == *"$expected_text"* ]] ||
+        die "wrong source location for $expected_text in $source_name:$line"
+}
+
+pair references references 'NativeActorReferences.main()' 0
+expect_bytes "$stdout" $'true\ntrue\ntrue\ntrue\ntrue\nmatched reference\n'
+adapters references '["erlang.make_ref/0", "Process.alive?/1", "Kernel.is_reference/1"]'
+
+pair registry registry 'NativeActorRegistry.main()' 0
+expect_bytes "$stdout" $'true\ntrue\ntrue\nfound by name\ntrue\ntrue\n'
+registry_error() {
+    pair registry registry 'NativeActorRegistry.main()' 1 "$1"
+    expect_bytes "$stdout" ''
+    expect_banner beam.err "$2"
+    expect_banner "$stderr" "$2"
+}
+registry_error missing $'** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: invalid destination'
+registry_error unregister $'** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a pid'
+registry_error reserved '** (FunctionClauseError) no function clause matching in Process.register/2'
+registry_error duplicate '** (ArgumentError) could not register #PID with name :second because it is not alive, the name is already taken, or it has already been given another name'
+adapters registry '["Process.register/2", "Process.whereis/1", "Process.unregister/1"]'
+
+exact monitors monitors 'NativeActorMonitors.main()' \
+    $'normal\nfalse\nnoproc\nfinished\ntrue\nfalse\ntrue\nnormal\nfalse\nretained second tuple\nretained unrelated message\nnormal\nrequested\n' ''
+adapters monitors '["erlang.monitor/2", "Process.demonitor/1", "erlang.demonitor/2", "erlang.spawn_monitor/1", "erlang.spawn_monitor/3"]'
+
+exact signals signals 'NativeActorSignals.main()' \
+    $'false\ntrue\ntrue\nno exit signal\ntrue\ntrue\nabnormal\nfalse\nnormal\nfalse\ntrue\ntrue\nkill\nno exit signal\ntrue\nnoproc\ntrue\nkilled\ntrue\nshutdown\nno exit signal\ntrue\nnormal\nfailed\nfalse\nfalse\n' ''
+for mode in invalid_flag missing_link; do
+    pair signals signals 'NativeActorSignals.main()' 1 "$mode"
+    expect_bytes "$stdout" ''
+    case $mode in
+        invalid_flag) message=$'** (ArgumentError) errors were found at the given arguments:\n\n  * 2nd argument: invalid value for this process flag' ;;
+        missing_link) message=$'** (ErlangError) Erlang error: :noproc:\n\n  * 1st argument: the pid does not refer to an existing process' ;;
+    esac
+    expect_banner beam.err "$message"
+    expect_banner "$stderr" "$message"
+done
+adapters signals '["erlang.spawn_link/1", "erlang.spawn_link/3", "erlang.link/1", "erlang.unlink/1", "erlang.process_flag/2", "erlang.exit/2"]'
+
+exact reasons reasons 'NativeActorReasons.main()' $'caught throw\nreason payload\ntrue\n17\nlinked reason\n' ''
+
+pair failures failures "${logger}NativeActorFailures.main()" 0
+expect_bytes beam.err ''
+expect_bytes "$stderr" \
+    $'** (RuntimeError) runtime message\n** (ArgumentError) argument message\n** (throw) {:data, [17, 32]}\n** (RuntimeError) nested message\n** (RuntimeError) deep message\n** (RuntimeError) varied message\n** (RuntimeError) anonymous message\n'
+mapfile -t lines <"$stdout"
+[[ ${lines[0]} == 'runtime message' && ${lines[1]} == runtime_failure &&
+    ${lines[4]} == 'argument message' && ${lines[5]} == argument_failure &&
+    ${lines[8]} == 'uncaught throw' && ${lines[9]} == transfer &&
+    ${lines[12]} == 'nested message' && ${lines[13]} == result_or_failure &&
+    ${lines[16]} == non_tail_to_error ]] || die 'wrong function failures'
+for offset in 1 5 9 13 16; do
+    location=${lines[offset+1]}
+    [[ ${location##*/} == failures.ex ]] || die 'wrong failure source file'
+    line_contains failures "${lines[offset+2]}" "def ${lines[offset]}("
+done
+printf '%s\n' "${lines[@]:19:6}" >progress
+expect_bytes progress $'2\n8\nsibling progressed\nrescued in the parent\nparent cleanup\ncaught\n'
+location=${lines[27]}
+[[ ${#lines[@]} == 29 && ${lines[25]} == 'anonymous message' &&
+    ${lines[26]} == '-spawn_anonymous/1-fun-0-' && ${location##*/} == failures.ex ]] ||
+    die 'wrong anonymous failure'
+line_contains failures "${lines[28]}" 'spawn_monitor(fn -> raise(message) end)'
+
+match_failure() {
+    pair match-failures failures "${logger}NativeActorFailures.matched()" 0 "$1"
+    expect_bytes beam.err ''
+    [[ $(<"$stdout") == "$2"$'\n'"$3"$'\n'* ]] || die "wrong match failure for $1"
+}
+match_failure case case_clause case_failure
+match_failure assignment badmatch match_failure
+match_failure try try_clause try_failure
+
+with_failure() {
+    local mode=$1 name=$2 arity=$3 count=$4
+    pair with-failures failures "${logger}NativeActorFailures.with_frames()" 0 "$mode"
+    expect_bytes beam.err ''
+    expect_bytes "$stderr" $'** (WithClauseError) no with clause matching:\n\n    {:payload, "with failure"}\n\n'
+    mapfile -t lines <"$stdout"
+    [[ ${#lines[@]} == "$((1 + count * 4))" && ${lines[0]} == else_clause &&
+        ${lines[1]} == "-$name/"* && ${lines[2]} == "$arity" ]] || die "wrong with frames for $mode"
+    if ((count == 2)); then
+        [[ ${lines[5]} == "$name" && ${lines[4]} == "${lines[8]}" ]] || die 'wrong with caller frame'
+    fi
+}
+with_failure tail with_tail 1 1
+with_failure non-tail with_non_tail 2 2
+
+for operator in and or; do
+    if [[ $operator == and ]]; then boolean=false; else boolean=true; fi
+    for value in on off café; do
+        output_text=$boolean$'\n'
+        if [[ $value == café ]]; then
+            printf -v output_text '%s\ntrue\n%%BadBooleanError{term: {:payload, "café"}, operator: :%s}\n' "$operator" "$operator"
+        fi
+        exact rescue-bad-boolean bad-boolean 'NativeBadBoolean.rescue_bindings()' "$output_text" '' "$operator" "$value"
+        pair bad-boolean bad-boolean "${logger}NativeBadBoolean.main()" 0 "$operator" "$value"
+        expect_bytes beam.err ''
+        if [[ $value == café ]]; then
+            printf -v message '** (BadBooleanError) expected a boolean on left-side of "%s", got:\n\n    {:payload, "café"}\n\n' "$operator"
+            expect_bytes "$stderr" "$message"
+            mapfile -t lines <"$stdout"
+            [[ ${#lines[@]} == 5 && ${lines[0]} == "$operator" && ${lines[1]} == perform &&
+                ${lines[2]} == 2 && ${lines[3]} == "$sources/bad-boolean.ex" ]] || die 'wrong bad boolean frame'
+            line_contains bad-boolean "${lines[4]}" "perform(\"$operator\", value)"
+        else
+            expect_bytes "$stdout" $'normal\n'
+            expect_bytes "$stderr" ''
+        fi
+    done
+done
+
+for mode in binary tuple; do
+    expression=word
+    if [[ $mode == tuple ]]; then expression='{:entry, word}'; fi
+    line=$(source_line map-key "%{map | $expression => 2}") || die 'missing map update line'
+    for word in present 'café 🍊'; do
+        key=\"$word\"
+        if [[ $mode == tuple ]]; then key="{:entry, $key}"; fi
+        message="key $key not found"
+        for kind in monitor rescue; do
+            pair "$kind-map-key" map-key "${logger}NativeMapKey.${kind}_key()" 0 "$mode" "$word"
+            expect_bytes beam.err ''
+            if [[ $word == present ]]; then
+                expect_bytes "$stdout" $'updated\n'
+                expect_banner "$stderr" ''
+            elif [[ $kind == monitor ]]; then
+                printf -v output_text '%s\n%s\n' "$key" "$line"
+                expect_bytes "$stdout" "$output_text"
+                expect_banner "$stderr" "** (KeyError) $message"
+            else
+                printf -v output_text '%%KeyError{key: %s, term: nil, message: nil}\n%s\n' "$key" "$message"
+                expect_bytes "$stdout" "$output_text"
+                expect_banner "$stderr" ''
+            fi
+        done
+    done
+done
+
+error='expected a function, got: {:invalid, "café"}'
+exact catch-bad-function bad-function 'NativeBadFunction.caught()' $'27\ncleanup\n' '' valid café
+exact catch-bad-function bad-function 'NativeBadFunction.caught()' \
+    $'%BadFunctionError{term: {:invalid, "café"}}\n'"$error"$'\ncleanup\n' '' rescue café
+exact catch-bad-function bad-function 'NativeBadFunction.caught()' $'{:invalid, "café"}\ncleanup\n' '' catch café
+exact monitor-bad-function bad-function "${logger}NativeBadFunction.monitored()" $'27\nnormal\n' '' valid café
+origin=$(source_line bad-function 'target.(27)') || die 'missing failure origin'
+caller=$(source_line bad-function 'result = invoke(') || die 'missing failure caller'
+printf -v output_text '%s\n%s\n' "$origin" "$caller"
+exact monitor-bad-function bad-function "${logger}NativeBadFunction.monitored()" "$output_text" \
+    "** (BadFunctionError) $error"$'\n' invalid café
+
+caller=$(source_line map-key-argument 'result = erlang_key(') || die 'missing map key caller'
+for api in kernel map wrapped; do
+    case $api in
+        kernel) function=kernel_key ;;
+        map) function=map_key ;;
+        wrapped) function=erlang_key ;;
+    esac
+    origin=$(source_line map-key-argument "def $function(") || die 'missing map key origin'
+    expected_caller='no caller'
+    if [[ $api == wrapped ]]; then expected_caller=$caller; fi
+    expression="${logger}NativeMapKeyArgument.main()"
+    for word in present café; do
+        exact monitor-map-key-argument map-key-argument "$expression" $'normal\n' '' "$api" map "$word"
+    done
+    printf -v output_text '%s\n%s\n%s\n' "$function" "$origin" "$expected_caller"
+    exact monitor-map-key-argument map-key-argument "$expression" "$output_text" \
+        $'** (BadMapError) expected a map, got:\n\n    {:bad, "café"}\n\n' "$api" invalid café
+done
+
+message='no cond clause evaluated to a truthy value'
+for value in first second missing; do
+    output_text=$value$'\n'
+    if [[ $value == missing ]]; then output_text=$'%CondClauseError{}\n'"$message"$'\n'; fi
+    exact rescue-cond cond-clause 'NativeCondClause.rescue_cond()' "$output_text" '' "$value"
+done
+origin=$(source_line cond-clause '== "second"') || die 'missing cond failure origin'
+caller=$(source_line cond-clause 'result = evaluate(value)') || die 'missing cond failure caller'
+for mode in direct wrapped; do
+    output_text=$'normal\n'
+    if [[ $mode == wrapped ]]; then output_text=$'first\nnormal\n'; fi
+    exact monitor-cond cond-clause "${logger}NativeCondClause.monitor_cond()" "$output_text" '' "$mode" first
+    pair monitor-cond cond-clause "${logger}NativeCondClause.monitor_cond()" 0 "$mode" missing
+    expect_bytes beam.err ''
+    printf -v output_text 'evaluate\n%s\n' "$origin"
+    if [[ $mode == wrapped ]]; then output_text+=$'wrapped\n'"$caller"$'\n'; fi
+    expect_bytes "$stdout" "$output_text"
+    expect_banner "$stderr" "** (CondClauseError) $message"
+done
+
+origin=$(source_line function-clause 'def choose("known"') || die 'missing function clause origin'
+caller=$(source_line function-clause 'result = choose(value') || die 'missing function clause caller'
+for mode in direct wrapped; do
+    for value in missing known xy; do
+        pair monitor-function-clause function-clause "${logger}NativeFunctionClause.monitor_clause()" 0 "$mode" "$value"
+        expect_bytes beam.err ''
+        error=''
+        if [[ $value == missing ]]; then
+            printf -v output_text 'choose\n%s\n' "$origin"
+            if [[ $mode == wrapped ]]; then output_text+=$'wrapped\n'"$caller"$'\n'; fi
+            error='** (FunctionClauseError) no function clause matching in NativeFunctionClause.choose/2'
+        else
+            output_text=$'normal\n'
+            if [[ $mode == wrapped ]]; then
+                if [[ $value == known ]]; then output_text=$'found\n'"$output_text"; else output_text=$'two\n'"$output_text"; fi
+            fi
+        fi
+        expect_bytes "$stdout" "$output_text"
+        expect_banner "$stderr" "$error"
+    done
+done
+
+for operator in div rem; do
+    if [[ $operator == div ]]; then function=divide; else function=remainder; fi
+    for value in 17 -1208925819614629174706176 1208925819614629174706176; do
+        pair arithmetic-failures failures "${logger}NativeActorFailures.arithmetic()" 0 "$operator" "$value"
+        expect_bytes beam.err ''
+        [[ $(<"$stdout") == "$operator"$'\n'"$function"$'\n'* ]] || die 'wrong arithmetic failure'
+    done
+done
+
+pair anonymous-frames failures "${logger}NativeActorFailures.distinct_frames()" 0 first second
+expect_bytes beam.err ''
+grep -Fq -- '-launch_distinct/2-fun-0-' "$stdout" || die 'missing first closure name'
+grep -Fq -- '-launch_distinct/2-fun-1-' "$stdout" || die 'missing second closure name'
+
+check_same_line() {
+    local app=$1 expression=$2 launcher=$3 left=$4 right=$5
+    shift 5
+    pair "$app" failures "$expression" 0 "$@"
+    expect_bytes beam.err ''
+    mapfile -t lines <"$stdout"
+    [[ ${#lines[@]} == 8 && ${lines[0]} == "$left" && ${lines[4]} == "$right" &&
+        ${lines[1]} == "-$launcher-fun-1-" && ${lines[5]} == "-$launcher-fun-0-" &&
+        ${lines[2]} == "$sources/failures.ex" && ${lines[6]} == "${lines[2]}" &&
+        ${lines[3]} == "${lines[7]}" ]] || die "wrong source identities in $app"
+}
+check_same_line same-line-frames "${logger}NativeActorFailures.same_line_frames()" \
+    launch_same_line/0 'same-line first' 'same-line second'
+line_contains failures "${lines[3]}" 'defp launch_same_line'
+check_same_line captured-same-line-frames "${logger}NativeActorFailures.captured_same_line_frames()" \
+    launch_captured_same_line/2 α β α β
+check_same_line captured-same-line-frames "${logger}NativeActorFailures.captured_same_line_frames()" \
+    launch_captured_same_line/2 same same same same
+
+line=$(source_line tuple-frames 'defp triple(') || die 'missing tuple closure line'
+printf -v output_text '%s\n' '-triple/1-fun-2-' "$line" '-triple/1-fun-1-' "$line" '-triple/1-fun-0-' "$line"
+for word in same café; do
+    printf -v error '** (RuntimeError) %s\n' "$word" "$word" "$word"
+    exact tuple-frames tuple-frames "${logger}NativeTupleFrames.main()" "$output_text" "$error" "$word"
+done
+
+for selection in first second; do
+    pair local-call-frames local-call-frames "${logger}NativeLocalCallFrame.main()" 0 "$selection"
+    expect_bytes beam.err ''
+    if [[ $selection == first ]]; then closure='-pair/0-fun-1-'; else closure='-pair/0-fun-0-'; fi
+    printf -v output_text '%s\n0\n%s\n0\n' "$selection" "$closure"
+    expect_bytes "$stdout" "$output_text"
+    expect_banner "$stderr" '** (RuntimeError) failed'
+done
+exact races races 'NativeActorRaces.main()' $'registration, monitor, and unlink races passed\n' ''
+exact isolation isolation "${logger}NativeActorIsolation.main()" \
+    $'worker failed\nworker failed\ntrue\noriginal\nfirst,second\ntrue\nsibling finished\n' \
+    $'** (RuntimeError) worker failed\n'
+
+printf 'Local actor references, name registration, monitors, and typed exit signals passed\n'
