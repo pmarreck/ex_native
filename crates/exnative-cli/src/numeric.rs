@@ -403,6 +403,8 @@ impl Proof<'_> {
             | ExprKind::ForeignResource
             | ExprKind::ForeignCall { .. }
             | ExprKind::RegexReplace { .. }
+            | ExprKind::RegexNames(_)
+            | ExprKind::RegexEscape(_)
             | ExprKind::Cond(_)
             | ExprKind::ShortBoolean(_, _, _)
             | ExprKind::TryHandle { .. }

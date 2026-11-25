@@ -412,6 +412,12 @@ impl RegexProgram {
         }
         Ok(names)
     }
+
+    pub(super) fn names(
+        &self,
+    ) -> Result<impl ExactSizeIterator<Item = &[u8]> + DoubleEndedIterator, RuntimeError> {
+        Ok(self.capture_names()?.into_keys())
+    }
 }
 
 fn pattern_error(error: c_int, offset: usize) -> RuntimeError {

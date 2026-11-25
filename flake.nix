@@ -604,6 +604,7 @@
         ${applicationFor upstreamFixtures "bitwise" "NativeUpstreamBitwise.main/0" null} > bitwise.out
         ${applicationFor upstreamFixtures "kernel" "NativeUpstreamKernel.main/0" null} > kernel.out
         ${applicationWith upstreamFixtures "integer" "NativeUpstreamInteger.main/0" { cargoVendor = bigintVendor; ryu = floatShort; }} > integer.out
+        ${applicationWith upstreamFixtures "regex" "NativeUpstreamRegex.main/0" { pcre2 = regexPcre2.out; }} > regex.out
         ${applicationFor upstreamFixtures "list" "NativeUpstreamList.main/0" null} > list.out
         ${applicationFor upstreamFixtures "string" "NativeUpstreamString.main/0" graphemeVendor} > string.out
         ${applicationFor upstreamFixtures "sigils" "NativeUpstreamSigils.main/0" null} > sigils.out
@@ -612,6 +613,22 @@
         diff -u ${upstreamFixtures}/bitwise.cases bitwise.out
         diff -u ${upstreamFixtures}/kernel.cases kernel.out
         diff -u ${upstreamFixtures}/integer.cases integer.out
+        diff -u ${upstreamFixtures}/regex.cases regex.out
+        for pattern in "abc" "*abc"; do
+          for modifiers in "" "show"; do
+            args=("$pattern")
+            if [[ -n "$modifiers" ]]; then args+=("$modifiers"); fi
+            elixir -r ${./tests/upstream/regex-effects.ex} -e "NativeRegexEffects.main()" -- "''${args[@]}" > regex-beam.out
+            ${applicationWith ./tests/upstream "regex-effects" "NativeRegexEffects.main/0" { pcre2 = regexPcre2.out; }} "''${args[@]}" > regex-native.out
+            diff -u regex-beam.out regex-native.out
+          done
+        done
+        elixir -r ${./tests/upstream/regex-effects.ex} -e "NativeRegexEffects.escape_only()" > escape-beam.out
+        ${applicationFor ./tests/upstream "regex-effects" "NativeRegexEffects.escape_only/0" null} > escape-native.out
+        diff -u escape-beam.out escape-native.out
+        elixir -r ${./tests/upstream/regex-effects.ex} -e "NativeRegexEffects.names_only()" > names-beam.out
+        ${applicationWith ./tests/upstream "regex-effects" "NativeRegexEffects.names_only/0" { pcre2 = regexPcre2.out; }} > names-native.out
+        diff -u names-beam.out names-native.out
         diff -u ${upstreamFixtures}/list.cases list.out
         diff -u ${upstreamFixtures}/string.cases string.out
         diff -u ${upstreamFixtures}/sigils.cases sigils.out
@@ -702,7 +719,7 @@
           echo "UTF-8 code point traversal unexpectedly linked grapheme segmentation" >&2
           exit 1
         fi
-        echo "Pinned Elixir Bitwise and selected Kernel, Integer, List, String, sigil, with, and Inspect tests passed as native programs"
+        echo "Pinned Elixir Bitwise and selected Kernel, Integer, Regex, List, String, sigil, with, and Inspect tests passed as native programs"
         touch "$out"
       '';
       etf = pkgs.runCommand "exnative-etf-check" {

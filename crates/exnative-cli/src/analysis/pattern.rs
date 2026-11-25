@@ -539,7 +539,7 @@ impl Analyzer<'_> {
                 plan.exact(subject, literal, span);
             }
             PatternNode::Tuple { items } => {
-                let Some(fields) = self.tuple_items(subject, plan, span, items.len()) else {
+                let Some(fields) = self.tuple_items(subject, plan, span, items) else {
                     return Ok(false);
                 };
                 for (item, field) in items.iter().zip(fields) {
@@ -600,25 +600,33 @@ impl Analyzer<'_> {
         subject: &Subject,
         plan: &mut PatternPlan,
         span: &Span,
-        arity: usize,
+        items: &[Pattern],
     ) -> Option<Vec<Subject>> {
+        let arity = items.len();
+        let tag = items.first().and_then(pattern_atom);
+        let accepts = |ty, shapes: &Shapes| {
+            matches!(shapes.get(ty), Some(Shape::Tuple(fields)) if fields.len() == arity)
+                && tag.is_none_or(|tag| shapes.may_have_tuple_tag(subject.ty, ty, tag))
+        };
         let members: Vec<_> = self
             .shapes
             .alternatives(&subject.ty)
             .iter()
             .copied()
             .enumerate()
+            .filter(|&(_, ty)| accepts(ty, &self.shapes))
             .filter_map(|(index, ty)| {
                 let Some(Shape::Tuple(fields)) = self.shapes.get(ty) else {
                     return None;
                 };
-                (fields.len() == arity).then(|| (index, fields.clone()))
+                Some((index, fields.clone()))
             })
             .collect();
         let (steps, fields) = match members.as_slice() {
             [] => return None,
             [(_, fields)] => {
-                let narrowed = self.narrow_subject(subject, plan, span, |ty, shapes| matches!(shapes.get(ty), Some(Shape::Tuple(fields)) if fields.len() == arity))
+                let narrowed = self
+                    .narrow_subject(subject, plan, span, accepts)
                     .expect("one matching tuple representation");
                 (narrowed.steps, fields.clone())
             }

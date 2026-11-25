@@ -240,6 +240,10 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         .capabilities
         .contains_key("regex-split");
     let regex_scan = program.reachability.capabilities.contains_key("regex-scan");
+    let regex_escape = program
+        .reachability
+        .capabilities
+        .contains_key("regex-escape");
     let float_text = program.uses_float_text();
     let float_parsing = program
         .reachability
@@ -327,6 +331,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
             || bit_runtime
             || regex_replace
             || regex_split
+            || regex_escape
             || binary_part
             || binary_copy
             || program
@@ -674,6 +679,9 @@ fn narrow_binary_length(length: &Integer) -> Option<i64> {
             rust.push_str(include_str!("runtime/regex_split.rs"));
         }
         rust.push_str("\n}\nuse regex_runtime::RegexProgram;\n");
+    }
+    if regex_escape {
+        rust.push_str(include_str!("runtime/regex_escape.rs"));
     }
     if float_text {
         rust.push_str(include_str!("runtime/float_text.rs"));
@@ -2628,6 +2636,16 @@ fn expression<'a>(
                 .unwrap();
             }
         }
+        ExprKind::RegexNames(regex) => {
+            rust.push_str("List::from_values(regex_runtime::RegexProgram::names(&(");
+            expression(regex, indices, rust, line, mappings, representation);
+            rust.push_str("))?.map(|name| Binary::Owned(name.into())))");
+        }
+        ExprKind::RegexEscape(value) => {
+            rust.push_str("regex_escape(");
+            expression(value, indices, rust, line, mappings, representation);
+            rust.push(')');
+        }
         ExprKind::RegexReplacement => {
             rust.push_str("_replacement");
             if needs_clone(expr.ty, representation) {
@@ -2782,14 +2800,34 @@ fn expression<'a>(
         ExprKind::RegexSplit {
             text,
             regex,
-            parts,
-            trim,
+            options,
+            regex_first,
         } => {
-            rust.push_str("{ let _text = ");
-            expression(text, indices, rust, line, mappings, representation);
-            rust.push_str("; let _regex = ");
-            expression(regex, indices, rust, line, mappings, representation);
-            write!(rust, "; _regex.split(&_text, {parts:?}, {trim})? }}").unwrap();
+            let text = ("_text", text);
+            let regex = ("_regex", regex);
+            let arguments = if *regex_first {
+                [regex, text]
+            } else {
+                [text, regex]
+            };
+            rust.push_str("{ ");
+            for (local, argument) in arguments {
+                write!(rust, "let {local} = ").unwrap();
+                expression(argument, indices, rust, line, mappings, representation);
+                rust.push_str("; ");
+            }
+            let captures = regex_capture_ranges(&options.on, "_regex");
+            let captures = if matches!(options.on, RegexCapture::First) {
+                "_found.capture_ranges().next().flatten()".to_owned()
+            } else {
+                format!("{captures}.flatten().collect::<Vec<_>>()")
+            };
+            write!(
+                rust,
+                "_regex.split(&_text, {:?}, {}, {}, |_found| Ok({captures}))? }}",
+                options.parts, options.trim, options.include_captures,
+            )
+            .unwrap();
         }
         ExprKind::SplitPattern {
             text,
@@ -4855,6 +4893,9 @@ fn join_list(ty: Type, shapes: &Shapes) -> String {
 }
 
 fn regex_capture_result(run: &RegexRun, program: &str, subject: &str, bigint: bool) -> String {
+    if matches!(run.capture, RegexCapture::None) {
+        return "List::from_array([])".into();
+    }
     let item = if run.indices {
         let offsets = "let (start, length) = capture.map_or((-1i64, 0i64), |range| (range.start as i64, range.len() as i64));";
         let pair = if bigint {
@@ -4868,11 +4909,21 @@ fn regex_capture_result(run: &RegexRun, program: &str, subject: &str, bigint: bo
             "capture.map_or(Binary::Literal(&[]), |range| {subject}.byte_slice(range.start, range.len()))"
         )
     };
-    let ranges = match &run.capture {
+    if matches!(run.capture, RegexCapture::NamedMap) {
+        return format!(
+            "crate::ExnShared::new({program}.named_entries(&_found)?.map(|(name, capture)| (Binary::Owned(name.into()), {item})).collect())"
+        );
+    }
+    let ranges = regex_capture_ranges(&run.capture, program);
+    format!("List::from_values({ranges}.map(|capture| {item}))")
+}
+
+fn regex_capture_ranges(capture: &RegexCapture, program: &str) -> String {
+    match capture {
         RegexCapture::All => "_found.capture_ranges()".into(),
         RegexCapture::First => "_found.capture_ranges().take(1)".into(),
         RegexCapture::Groups => "_found.capture_ranges().skip(1)".into(),
-        RegexCapture::None => return "List::from_array([])".into(),
+        RegexCapture::None => "std::iter::empty::<Option<std::ops::Range<usize>>>()".into(),
         RegexCapture::AllNames => format!("{program}.named_ranges(&_found, None)?.into_iter()"),
         RegexCapture::Names(names) => {
             let names: Vec<_> = names.iter().map(|name| format!("&{name:?}")).collect();
@@ -4881,13 +4932,8 @@ fn regex_capture_result(run: &RegexRun, program: &str, subject: &str, bigint: bo
                 names.join(", ")
             )
         }
-        RegexCapture::NamedMap => {
-            return format!(
-                "crate::ExnShared::new({program}.named_entries(&_found)?.map(|(name, capture)| (Binary::Owned(name.into()), {item})).collect())"
-            );
-        }
-    };
-    format!("List::from_values({ranges}.map(|capture| {item}))")
+        RegexCapture::NamedMap => unreachable!("map captures require capture names"),
+    }
 }
 
 fn regex_options(options: &[RegexOption]) -> (u32, bool) {

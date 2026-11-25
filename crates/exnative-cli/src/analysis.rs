@@ -167,7 +167,7 @@ pub enum Adapter {
     SplitWords,
     StartsWith,
     ReplacePrefix,
-    SplitPattern { options: bool },
+    SplitPattern { options: bool, regex_first: bool },
     TrimWhitespace(TrimOp),
     TrimPattern(TrimOp),
     Iterate(Iteration),
@@ -177,6 +177,9 @@ pub enum Adapter {
     Grapheme(GraphemeOp),
     GraphemeRange(GraphemeRange),
     Regex(RegexCall),
+    RegexField { options: bool },
+    RegexNames,
+    RegexEscape,
     RegexReplace { options: bool },
     CompileRegex { raising: bool, options: bool },
     BinaryContains,
@@ -381,6 +384,10 @@ impl Adapter {
             ("String", "split_at", 2) => Some(Self::GraphemeRange(GraphemeRange::SplitAt)),
             ("String", "slice", 3) => Some(Self::GraphemeRange(GraphemeRange::Slice)),
             ("Regex", "match?", 2) => Some(Self::Regex(RegexCall::RegexFirst)),
+            ("Regex", "source", 1) => Some(Self::RegexField { options: false }),
+            ("Regex", "opts", 1) => Some(Self::RegexField { options: true }),
+            ("Regex", "names", 1) => Some(Self::RegexNames),
+            ("Regex", "escape", 1) => Some(Self::RegexEscape),
             ("Regex", "run", 2) => Some(Self::Regex(RegexCall::Run)),
             ("Regex", "replace", 3) => Some(Self::RegexReplace { options: false }),
             ("Regex", "replace", 4) => Some(Self::RegexReplace { options: true }),
@@ -399,8 +406,9 @@ impl Adapter {
             ("String", "split", 1) => Some(Self::SplitWords),
             ("String", "starts_with?", 2) => Some(Self::StartsWith),
             ("String", "replace_prefix", 3) => Some(Self::ReplacePrefix),
-            ("String", "split", arity @ (2 | 3)) => Some(Self::SplitPattern {
+            (module @ ("Regex" | "String"), "split", arity @ (2 | 3)) => Some(Self::SplitPattern {
                 options: arity == 3,
+                regex_first: module == "Regex",
             }),
             ("String", "trim", 1) => Some(Self::TrimWhitespace(TrimOp::Both)),
             ("String", "trim_leading", 1) => Some(Self::TrimWhitespace(TrimOp::Leading)),
@@ -554,6 +562,10 @@ impl Adapter {
             Self::Grapheme(operation) => operation.name(),
             Self::GraphemeRange(operation) => operation.name(),
             Self::Regex(RegexCall::RegexFirst) => "Regex.match?/2",
+            Self::RegexField { options: false } => "Regex.source/1",
+            Self::RegexField { options: true } => "Regex.opts/1",
+            Self::RegexNames => "Regex.names/1",
+            Self::RegexEscape => "Regex.escape/1",
             Self::Regex(RegexCall::Run) => "Regex.run/2",
             Self::RegexReplace { options: false } => "Regex.replace/3",
             Self::RegexReplace { options: true } => "Regex.replace/4",
@@ -576,8 +588,22 @@ impl Adapter {
             Self::SplitWords => "String.split/1",
             Self::StartsWith => "String.starts_with?/2",
             Self::ReplacePrefix => "String.replace_prefix/3",
-            Self::SplitPattern { options: false } => "String.split/2",
-            Self::SplitPattern { options: true } => "String.split/3",
+            Self::SplitPattern {
+                options: false,
+                regex_first: false,
+            } => "String.split/2",
+            Self::SplitPattern {
+                options: true,
+                regex_first: false,
+            } => "String.split/3",
+            Self::SplitPattern {
+                options: false,
+                regex_first: true,
+            } => "Regex.split/2",
+            Self::SplitPattern {
+                options: true,
+                regex_first: true,
+            } => "Regex.split/3",
             Self::TrimWhitespace(operation) => match operation {
                 TrimOp::Both => "String.trim/1",
                 TrimOp::Leading => "String.trim_leading/1",
@@ -740,7 +766,9 @@ impl Adapter {
             Self::StringToCharlist | Self::ListToString | Self::ListToCharlist => "utf8-chardata",
             Self::Grapheme(GraphemeOp::Codepoints | GraphemeOp::NextCodepoint) => "utf8-codepoints",
             Self::Grapheme(_) | Self::GraphemeRange(_) => "unicode-grapheme",
-            Self::Regex(_) | Self::RegexReplace { .. } => "regex",
+            Self::Regex(_) | Self::RegexNames | Self::RegexReplace { .. } => "regex",
+            Self::RegexField { .. } => "regex-metadata",
+            Self::RegexEscape => "regex-escape",
             Self::CompileRegex { .. } => "regex-compile",
             Self::StringChars => "string-interpolation",
             Self::FloatParse => "float-parsing",
@@ -924,9 +952,9 @@ impl RegexCall {
     }
 }
 
-fn regex_modifiers(modifiers: &[u8]) -> Option<Vec<RegexOption>> {
-    let mut options = Vec::new();
-    for modifier in modifiers.iter().rev() {
+fn regex_modifiers(modifiers: &[u8]) -> Result<Vec<RegexOption>, &[u8]> {
+    let mut translated_modifiers = Vec::new();
+    for (index, modifier) in modifiers.iter().enumerate() {
         let translated: &[RegexOption] = match modifier {
             b's' => &[RegexOption::Dotall, RegexOption::NewlineAnyCrlf],
             b'u' => &[RegexOption::Unicode, RegexOption::Ucp],
@@ -936,11 +964,16 @@ fn regex_modifiers(modifiers: &[u8]) -> Option<Vec<RegexOption>> {
             b'U' => &[RegexOption::Ungreedy],
             b'm' => &[RegexOption::Multiline],
             b'E' => &[RegexOption::Export],
-            _ => return None,
+            _ => return Err(&modifiers[index..]),
         };
-        options.extend_from_slice(translated);
+        translated_modifiers.push(translated);
     }
-    Some(options)
+    Ok(translated_modifiers
+        .into_iter()
+        .rev()
+        .flatten()
+        .copied()
+        .collect())
 }
 
 fn regex_compile_option(option: &TypedExpr) -> Option<RegexOption> {
@@ -971,7 +1004,7 @@ pub enum RegexCapture {
 }
 
 impl RegexCapture {
-    fn from_expression(kind: ExprKind) -> Option<Self> {
+    fn from_expression(kind: &ExprKind) -> Option<Self> {
         match kind {
             ExprKind::Atom(name) => match name.as_str() {
                 "all" => Some(Self::All),
@@ -983,10 +1016,10 @@ impl RegexCapture {
             },
             ExprKind::List { items, tail: None } if items.is_empty() => Some(Self::None),
             ExprKind::List { items, tail: None } => items
-                .into_iter()
-                .map(|item| match item.kind {
-                    ExprKind::Atom(name) => Some(name.into_bytes()),
-                    ExprKind::Binary(name) => Some(name),
+                .iter()
+                .map(|item| match &item.kind {
+                    ExprKind::Atom(name) => Some(name.as_bytes().to_vec()),
+                    ExprKind::Binary(name) => Some(name.clone()),
                     _ => None,
                 })
                 .collect::<Option<Vec<_>>>()
@@ -994,6 +1027,13 @@ impl RegexCapture {
             _ => None,
         }
     }
+}
+
+pub struct RegexSplitOptions {
+    pub parts: Option<usize>,
+    pub trim: bool,
+    pub include_captures: bool,
+    pub on: RegexCapture,
 }
 
 #[derive(Default)]
@@ -1201,6 +1241,8 @@ impl TypedExpr {
             | ExprKind::BitSize { value, .. }
             | ExprKind::ForYield { value, .. }
             | ExprKind::StringToCharlist(value)
+            | ExprKind::RegexNames(value)
+            | ExprKind::RegexEscape(value)
             | ExprKind::SplitWords(value)
             | ExprKind::ListWrap { value, .. }
             | ExprKind::ListImproper(value)
@@ -1769,6 +1811,8 @@ pub enum ExprKind {
         call: RegexCall,
         run: Option<RegexRun>,
     },
+    RegexNames(Box<TypedExpr>),
+    RegexEscape(Box<TypedExpr>),
     RegexReplace {
         arguments: Box<[TypedExpr; 3]>,
         callback: Option<(usize, Box<TypedExpr>)>,
@@ -1801,8 +1845,8 @@ pub enum ExprKind {
     RegexSplit {
         text: Box<TypedExpr>,
         regex: Box<TypedExpr>,
-        parts: Option<usize>,
-        trim: bool,
+        options: RegexSplitOptions,
+        regex_first: bool,
     },
     TrimWhitespace(TrimOp, Box<TypedExpr>),
     TrimPattern(TrimOp, Box<TypedExpr>, Box<TypedExpr>),
@@ -4600,6 +4644,60 @@ impl Analyzer<'_> {
                     },
                 )
             }
+            Adapter::RegexField { options } => {
+                let regex = args.next().expect("resolved Regex metadata arity");
+                let field = if options { "opts" } else { "source" };
+                let types: Option<Vec<_>> = self
+                    .shapes
+                    .alternatives(&regex.ty)
+                    .iter()
+                    .map(|&ty| {
+                        let Some(Shape::Struct { module, fields, .. }) = self.shapes.get(ty) else {
+                            return None;
+                        };
+                        if module != "Elixir.Regex" {
+                            return None;
+                        }
+                        fields
+                            .iter()
+                            .find_map(|(name, ty)| (name == field).then_some(*ty))
+                    })
+                    .collect();
+                let types = types.ok_or_else(|| {
+                    self.reject(
+                        "EXN-TYPE",
+                        format!("{} requires a Regex value", adapter.name()),
+                        &regex.span,
+                    )
+                })?;
+                (
+                    self.shapes.union(types),
+                    ExprKind::Project {
+                        value: Box::new(regex),
+                        projection: Projection::StructField(field.into()),
+                    },
+                )
+            }
+            Adapter::RegexNames => {
+                let regex = args.next().expect("resolved Regex.names arity");
+                let regex = self.regex_program_input(regex)?;
+                self.record_capability("regex-captures", adapter.name());
+                (
+                    self.shapes.list(Some(Type::Binary)),
+                    ExprKind::RegexNames(Box::new(regex)),
+                )
+            }
+            Adapter::RegexEscape => {
+                let value = args.next().expect("resolved Regex.escape arity");
+                if value.ty != Type::Binary {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "Regex.escape/1 requires a binary",
+                        &value.span,
+                    ));
+                }
+                (Type::Binary, ExprKind::RegexEscape(Box::new(value)))
+            }
             Adapter::RegexReplace { options } => {
                 let regex = args.next().expect("resolved Regex.replace pattern");
                 let subject = args.next().expect("resolved Regex.replace text");
@@ -4645,7 +4743,17 @@ impl Analyzer<'_> {
                 }
                 let options = if let Some(value) = args.next() {
                     let options = match &value.kind {
-                        ExprKind::Binary(modifiers) => regex_modifiers(modifiers),
+                        ExprKind::Binary(modifiers) => match regex_modifiers(modifiers) {
+                            Ok(options) => Some(options),
+                            Err(unrecognized) if !raising => {
+                                return Ok(self.invalid_regex_modifiers(
+                                    source,
+                                    unrecognized,
+                                    span,
+                                ));
+                            }
+                            Err(_) => None,
+                        },
                         ExprKind::List { items, tail: None } => {
                             items.iter().map(regex_compile_option).collect()
                         }
@@ -4793,22 +4901,25 @@ impl Analyzer<'_> {
                     },
                 )
             }
-            Adapter::SplitPattern { .. } => {
-                let text = args.next().expect("resolved String.split text");
-                let pattern = args.next().expect("resolved String.split pattern");
+            Adapter::SplitPattern { regex_first, .. } => {
+                let first = args.next().expect("resolved split first argument");
+                let second = args.next().expect("resolved split second argument");
+                let (text, pattern) = if regex_first {
+                    (second, first)
+                } else {
+                    (first, second)
+                };
                 if text.ty != Type::Binary {
                     return Err(self.reject(
                         "EXN-TYPE",
-                        "String.split requires a binary subject",
+                        format!("{} requires a binary subject", adapter.name()),
                         &text.span,
                     ));
                 }
-                let (parts, trim) = match args.next() {
-                    Some(options) => self.split_options(&options)?,
-                    None => (None, false),
-                };
+                let regex = regex_first || pattern.ty != Type::Binary;
+                let options = self.split_options(args.next().as_ref(), regex, adapter.name())?;
                 let result = self.shapes.list(Some(Type::Binary));
-                if pattern.ty != Type::Binary {
+                if regex {
                     let regex = self.regex_program_input(pattern)?;
                     self.record_capability("regex", adapter.name());
                     self.record_capability("regex-split", adapter.name());
@@ -4817,8 +4928,8 @@ impl Analyzer<'_> {
                         ExprKind::RegexSplit {
                             text: Box::new(text),
                             regex: Box::new(regex),
-                            parts,
-                            trim,
+                            options,
+                            regex_first,
                         },
                     ));
                 }
@@ -4834,8 +4945,8 @@ impl Analyzer<'_> {
                     ExprKind::SplitPattern {
                         text: Box::new(text),
                         pattern: Box::new(pattern),
-                        parts,
-                        trim,
+                        parts: options.parts,
+                        trim: options.trim,
                         empty_pattern,
                     },
                 )
@@ -6177,11 +6288,25 @@ impl Analyzer<'_> {
         })
     }
 
-    fn split_options(&self, options: &TypedExpr) -> Result<(Option<usize>, bool), Diagnostic> {
+    fn split_options(
+        &self,
+        options: Option<&TypedExpr>,
+        regex: bool,
+        function: &str,
+    ) -> Result<RegexSplitOptions, Diagnostic> {
+        let defaults = RegexSplitOptions {
+            parts: None,
+            trim: false,
+            include_captures: false,
+            on: RegexCapture::First,
+        };
+        let Some(options) = options else {
+            return Ok(defaults);
+        };
         let invalid = |span: &Span| {
             self.reject(
                 "EXN-CALL",
-                "String.split/3 requires literal parts and trim options",
+                format!("{function} requires supported literal split options"),
                 span,
             )
         };
@@ -6190,6 +6315,8 @@ impl Analyzer<'_> {
         };
         let mut parts = None;
         let mut trim = None;
+        let mut include_captures = None;
+        let mut on = None;
         for item in items {
             let ExprKind::Tuple(pair) = &item.kind else {
                 return Err(invalid(&item.span));
@@ -6213,10 +6340,25 @@ impl Analyzer<'_> {
                 ("trim", ExprKind::Atom(value)) if matches!(value.as_str(), "true" | "false") => {
                     trim.get_or_insert(value == "true");
                 }
+                ("include_captures", ExprKind::Atom(value))
+                    if regex && matches!(value.as_str(), "true" | "false") =>
+                {
+                    include_captures.get_or_insert(value == "true");
+                }
+                ("on", _) if regex => {
+                    let capture = RegexCapture::from_expression(&value.kind)
+                        .ok_or_else(|| invalid(&value.span))?;
+                    on.get_or_insert(capture);
+                }
                 _ => return Err(invalid(&value.span)),
             }
         }
-        Ok((parts.flatten(), trim.unwrap_or(false)))
+        Ok(RegexSplitOptions {
+            parts: parts.flatten(),
+            trim: trim.unwrap_or(defaults.trim),
+            include_captures: include_captures.unwrap_or(defaults.include_captures),
+            on: on.unwrap_or(defaults.on),
+        })
     }
 
     fn string_chars(&mut self, value: TypedExpr) -> Result<(Type, ExprKind), Diagnostic> {
@@ -6387,7 +6529,7 @@ impl Analyzer<'_> {
             let first = seen.insert(key.clone());
             match key.as_str() {
                 "capture" => {
-                    let mode = RegexCapture::from_expression(value.kind)
+                    let mode = RegexCapture::from_expression(&value.kind)
                         .ok_or_else(|| unsupported(&value.span))?;
                     if first {
                         resolved.capture = mode;
@@ -6462,7 +6604,8 @@ impl Analyzer<'_> {
             let reason = self.shapes.tuple(vec![charlist, Type::Integer]);
             let failure = self.shapes.tuple(vec![Type::Atom, reason]);
             (
-                self.shapes.union([success, failure]),
+                self.shapes
+                    .union_with_tags([(success, Some("ok")), (failure, Some("error"))]),
                 Some(RegexCompileResult { success, failure }),
             )
         };
@@ -6475,6 +6618,48 @@ impl Analyzer<'_> {
                 result,
             },
         )
+    }
+
+    fn invalid_regex_modifiers(
+        &mut self,
+        source: TypedExpr,
+        unrecognized: &[u8],
+        span: &Span,
+    ) -> (Type, ExprKind) {
+        let id = source.id.clone();
+        let term = |label: &str, ty, kind| TypedExpr {
+            id: format!("{id}.regex.{label}"),
+            span: span.clone(),
+            ty,
+            kind,
+        };
+        let reason = self.shapes.tuple(vec![Type::Atom, Type::Binary]);
+        let result = self.shapes.tuple(vec![Type::Atom, reason]);
+        let reason = term(
+            "reason",
+            reason,
+            ExprKind::Tuple(vec![
+                term(
+                    "invalid-option",
+                    Type::Atom,
+                    ExprKind::Atom("invalid_option".into()),
+                ),
+                term(
+                    "unrecognized",
+                    Type::Binary,
+                    ExprKind::Binary(unrecognized.to_vec()),
+                ),
+            ]),
+        );
+        let result = term(
+            "error",
+            result,
+            ExprKind::Tuple(vec![
+                term("error-tag", Type::Atom, ExprKind::Atom("error".into())),
+                reason,
+            ]),
+        );
+        (result.ty, ExprKind::Block(vec![source, result]))
     }
 
     fn map_insert(

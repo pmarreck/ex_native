@@ -70,15 +70,23 @@ impl ListFacts {
 
 #[derive(Default)]
 pub struct Shapes {
-    shapes: Vec<Shape>,
-    ids: BTreeMap<Shape, usize>,
+    shapes: Vec<ShapeLayout>,
+    ids: BTreeMap<ShapeLayout, usize>,
     struct_inspections: BTreeMap<String, StructInspection>,
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct ShapeLayout {
+    shape: Shape,
+    // A union alternative may have a known set of first tuple elements.
+    // These facts constrain the alternative without changing its storage.
+    tuple_tags: BTreeMap<Type, BTreeSet<String>>,
 }
 
 impl Shapes {
     pub fn get(&self, ty: Type) -> Option<&Shape> {
         match ty {
-            Type::Shape(id) => Some(&self.shapes[id]),
+            Type::Shape(id) => Some(&self.shapes[id].shape),
             _ => None,
         }
     }
@@ -326,20 +334,62 @@ impl Shapes {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (usize, &Shape)> {
-        self.shapes.iter().enumerate()
+        self.shapes.iter().map(|layout| &layout.shape).enumerate()
     }
 
     pub fn union(&mut self, types: impl IntoIterator<Item = Type>) -> Type {
-        let mut members = BTreeSet::new();
-        for ty in types {
-            members.extend(self.alternatives(&ty).iter().copied());
+        self.union_with_tags(types.into_iter().map(|ty| (ty, None)))
+    }
+
+    pub fn union_with_tags<'a>(
+        &mut self,
+        types: impl IntoIterator<Item = (Type, Option<&'a str>)>,
+    ) -> Type {
+        let mut members: BTreeMap<Type, Option<BTreeSet<String>>> = BTreeMap::new();
+        for (ty, explicit_tag) in types {
+            for &member in self.alternatives(&ty) {
+                let tags = if let Some(tag) = explicit_tag {
+                    debug_assert!(
+                        matches!(self.get(member), Some(Shape::Tuple(fields)) if fields.first() == Some(&Type::Atom))
+                    );
+                    Some(BTreeSet::from([tag.to_owned()]))
+                } else {
+                    self.tuple_tags(ty, member).cloned()
+                };
+                members
+                    .entry(member)
+                    .and_modify(|previous| match (previous.as_mut(), &tags) {
+                        (Some(previous), Some(tags)) => previous.extend(tags.iter().cloned()),
+                        (_, None) => *previous = None,
+                        (None, Some(_)) => {}
+                    })
+                    .or_insert(tags);
+            }
         }
-        let members: Vec<_> = members.into_iter().collect();
-        match members.as_slice() {
+        let types: Vec<_> = members.keys().copied().collect();
+        match types.as_slice() {
             [ty] => *ty,
             [] => unreachable!("union needs at least one member"),
-            _ => self.intern(Shape::Union(members)),
+            _ => self.intern_layout(ShapeLayout {
+                shape: Shape::Union(types),
+                tuple_tags: members
+                    .into_iter()
+                    .filter_map(|(ty, tags)| tags.map(|tags| (ty, tags)))
+                    .collect(),
+            }),
         }
+    }
+
+    pub fn may_have_tuple_tag(&self, union: Type, member: Type, tag: &str) -> bool {
+        self.tuple_tags(union, member)
+            .is_none_or(|tags| tags.contains(tag))
+    }
+
+    fn tuple_tags(&self, union: Type, member: Type) -> Option<&BTreeSet<String>> {
+        let Type::Shape(id) = union else {
+            return None;
+        };
+        self.shapes[id].tuple_tags.get(&member)
     }
 
     pub fn map(&mut self, fields: Option<(Type, Type)>) -> Type {
@@ -494,9 +544,16 @@ impl Shapes {
     }
 
     fn intern(&mut self, shape: Shape) -> Type {
-        let id = *self.ids.entry(shape.clone()).or_insert_with(|| {
+        self.intern_layout(ShapeLayout {
+            shape,
+            tuple_tags: BTreeMap::new(),
+        })
+    }
+
+    fn intern_layout(&mut self, layout: ShapeLayout) -> Type {
+        let id = *self.ids.entry(layout.clone()).or_insert_with(|| {
             let id = self.shapes.len();
-            self.shapes.push(shape);
+            self.shapes.push(layout);
             id
         });
         Type::Shape(id)
