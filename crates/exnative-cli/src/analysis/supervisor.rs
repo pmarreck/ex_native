@@ -1,0 +1,275 @@
+use super::{Analyzer, ExprKind, FunctionId, Type, TypedExpr};
+use crate::diagnostic::Diagnostic;
+use crate::shapes::Shape;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Copy)]
+pub enum ChildRestart {
+    Permanent,
+    Transient,
+    Temporary,
+}
+
+#[derive(Clone, Copy)]
+pub enum ChildShutdown {
+    BrutalKill,
+    Graceful(Option<u64>),
+}
+
+#[derive(Clone, Copy)]
+pub enum SupervisorStrategy {
+    OneForOne,
+    OneForAll,
+    RestForOne,
+}
+
+pub struct SupervisorChild {
+    pub id: String,
+    pub restart: ChildRestart,
+    pub shutdown: ChildShutdown,
+    pub arguments: Vec<TypedExpr>,
+    pub start: TypedExpr,
+}
+
+pub struct SupervisorPlan {
+    pub children: Vec<SupervisorChild>,
+    pub strategy: SupervisorStrategy,
+    pub max_restarts: usize,
+    pub max_seconds: u64,
+    pub exit_message: Type,
+    pub down_message: Type,
+    pub start_errors: BTreeSet<Type>,
+    pub success: Type,
+    pub failure: Type,
+}
+
+impl Analyzer<'_> {
+    pub(super) fn supervisor_start(
+        &mut self,
+        children: TypedExpr,
+        options: TypedExpr,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let invalid = |text: &'static str, span| self.reject("EXN-SUPERVISOR", text, span);
+        let ExprKind::List { items, tail: None } = &options.kind else {
+            return Err(invalid(
+                "supervision options must be a literal keyword list",
+                &options.span,
+            ));
+        };
+        let mut strategy = None;
+        let mut max_restarts = 3;
+        let mut max_seconds = 5;
+        let mut names = BTreeSet::new();
+        for item in items {
+            let ExprKind::Tuple(fields) = &item.kind else {
+                return Err(invalid("expected a supervisor option", &item.span));
+            };
+            let [key, value] = fields.as_slice() else {
+                return Err(invalid("expected a supervisor option pair", &item.span));
+            };
+            let ExprKind::Atom(name) = &key.kind else {
+                return Err(invalid("supervisor option names must be atoms", &key.span));
+            };
+            if !names.insert(name) {
+                return Err(invalid("duplicate supervisor option", &key.span));
+            }
+            match (name.as_str(), &value.kind) {
+                ("strategy", ExprKind::Atom(name)) => {
+                    strategy = match name.as_str() {
+                        "one_for_one" => Some(SupervisorStrategy::OneForOne),
+                        "one_for_all" => Some(SupervisorStrategy::OneForAll),
+                        "rest_for_one" => Some(SupervisorStrategy::RestForOne),
+                        _ => return Err(invalid("unsupported supervisor strategy", &value.span)),
+                    };
+                }
+                ("max_restarts", ExprKind::Integer(value)) if *value >= 0 => {
+                    max_restarts = usize::try_from(*value).expect("64-bit supervised target");
+                }
+                ("max_seconds", ExprKind::Integer(value)) if *value > 0 => {
+                    max_seconds = *value as u64;
+                }
+                _ => {
+                    return Err(invalid(
+                        "unsupported supervisor option or value",
+                        &value.span,
+                    ));
+                }
+            }
+        }
+        let strategy =
+            strategy.ok_or_else(|| invalid("supervisor requires a strategy", &options.span))?;
+        let ExprKind::List { items, tail: None } = children.kind else {
+            return Err(invalid(
+                "native supervisor children require a literal list",
+                &children.span,
+            ));
+        };
+        let mut specifications = Vec::new();
+        let mut ids = BTreeSet::new();
+        let mut start_errors = BTreeSet::new();
+        for child in items {
+            let start_span = child.span.clone();
+            let specification = self.supervisor_child(child)?;
+            if !ids.insert(specification.id.clone()) {
+                return Err(self.reject("EXN-SUPERVISOR", "duplicate child ID", &start_span));
+            }
+            let ty = specification.start.ty;
+            for &member in self.shapes.alternatives(&ty) {
+                match self.shapes.get(member) {
+                    None if member == Type::Atom => {}
+                    Some(Shape::Tuple(fields))
+                        if fields.len() >= 2 && fields.len() <= 3 && fields[0] == Type::Atom =>
+                    {
+                        if !matches!(self.shapes.get(fields[1]), Some(Shape::ActorPid)) {
+                            if fields.len() != 2 || !self.shapes.is_sendable(fields[1]) {
+                                return Err(self.reject(
+                                    "EXN-SUPERVISOR",
+                                    "invalid native child startup result",
+                                    &start_span,
+                                ));
+                            }
+                            start_errors
+                                .extend(self.shapes.alternatives(&fields[1]).iter().copied());
+                        }
+                    }
+                    _ => {
+                        return Err(self.reject(
+                            "EXN-SUPERVISOR",
+                            "child startup requires {:ok, pid}, {:error, reason}, or :ignore",
+                            &start_span,
+                        ));
+                    }
+                }
+            }
+            specifications.push(specification);
+        }
+        self.observed_exits.extend(start_errors.iter().copied());
+        let pid = self.shapes.actor_pid();
+        let reference = self.shapes.actor_reference();
+        let exit_message = self.observe_exit_message(pid);
+        let down_message = self.observe_monitor_message(pid, reference);
+        let reason = self
+            .shapes
+            .union(std::iter::once(Type::Atom).chain(start_errors.iter().copied()));
+        let detail = self.shapes.tuple(vec![Type::Atom, Type::Atom, reason]);
+        let shutdown = self.shapes.tuple(vec![Type::Atom, detail]);
+        let failure = self.shapes.tuple(vec![Type::Atom, shutdown]);
+        let success = self.shapes.tuple(vec![Type::Atom, pid]);
+        self.record_capability("supervisor", "Supervisor.start_link/2");
+        Ok((
+            self.shapes.union([success, failure]),
+            ExprKind::SupervisorStart(Box::new(SupervisorPlan {
+                children: specifications,
+                strategy,
+                max_restarts,
+                max_seconds,
+                exit_message,
+                down_message,
+                start_errors,
+                success,
+                failure,
+            })),
+        ))
+    }
+
+    fn supervisor_child(&mut self, child: TypedExpr) -> Result<SupervisorChild, Diagnostic> {
+        let invalid =
+            |text: &'static str| Diagnostic::error("EXN-SUPERVISOR", text).at(&child.span);
+        let ExprKind::Map(entries) = child.kind else {
+            return Err(self.with_path(invalid("expected a literal child specification map")));
+        };
+        let mut spec = BTreeMap::new();
+        for (key, value) in entries {
+            let ExprKind::Atom(key) = key.kind else {
+                return Err(self.with_path(invalid("child specification keys must be atoms")));
+            };
+            if spec.insert(key, value.kind).is_some() {
+                return Err(self.with_path(invalid("duplicate child specification key")));
+            }
+        }
+        let Some(ExprKind::Atom(id)) = spec.remove("id") else {
+            return Err(self.with_path(invalid("native child ID must be a literal atom")));
+        };
+        let restart = match spec.remove("restart") {
+            None => ChildRestart::Permanent,
+            Some(ExprKind::Atom(name)) if name == "permanent" => ChildRestart::Permanent,
+            Some(ExprKind::Atom(name)) if name == "transient" => ChildRestart::Transient,
+            Some(ExprKind::Atom(name)) if name == "temporary" => ChildRestart::Temporary,
+            _ => return Err(self.with_path(invalid("unsupported child restart policy"))),
+        };
+        let default_grace = match spec.remove("type") {
+            None => Some(5_000),
+            Some(ExprKind::Atom(name)) if name == "worker" => Some(5_000),
+            Some(ExprKind::Atom(name)) if name == "supervisor" => None,
+            _ => return Err(self.with_path(invalid("unsupported supervisor child type"))),
+        };
+        let shutdown = match spec.remove("shutdown") {
+            None => ChildShutdown::Graceful(default_grace),
+            Some(ExprKind::Integer(wait)) if wait >= 0 => {
+                ChildShutdown::Graceful(Some(wait as u64))
+            }
+            Some(ExprKind::Atom(name)) if name == "infinity" => ChildShutdown::Graceful(None),
+            Some(ExprKind::Atom(name)) if name == "brutal_kill" => ChildShutdown::BrutalKill,
+            _ => return Err(self.with_path(invalid("unsupported child shutdown policy"))),
+        };
+        let Some(ExprKind::Tuple(mfa)) = spec.remove("start") else {
+            return Err(self.with_path(invalid(
+                "child startup requires a literal {module, function, args}",
+            )));
+        };
+        if !spec.is_empty() {
+            return Err(self.with_path(invalid("unsupported supervisor child specification key")));
+        }
+        let Ok([module, function, arguments]): Result<[TypedExpr; 3], _> = mfa.try_into() else {
+            return Err(self.with_path(invalid("invalid child startup tuple arity")));
+        };
+        let (
+            ExprKind::Atom(module),
+            ExprKind::Atom(function),
+            ExprKind::List {
+                items: arguments,
+                tail: None,
+            },
+        ) = (module.kind, function.kind, arguments.kind)
+        else {
+            return Err(self.with_path(invalid(
+                "child startup requires a literal module, function, and argument list",
+            )));
+        };
+        let module = module.strip_prefix("Elixir.").unwrap_or(&module);
+        let target = FunctionId::new(module, &function, arguments.len());
+        if !self
+            .definitions
+            .get(&target)
+            .is_some_and(|target| target.public)
+        {
+            return Err(self.with_path(invalid(
+                "child startup requires a reachable public function",
+            )));
+        }
+        let mut bindings = Vec::new();
+        for (index, argument) in arguments.iter().enumerate() {
+            self.require_sendable(argument)?;
+            bindings.push(TypedExpr {
+                id: format!("{}.argument.{index}", child.id),
+                span: argument.span.clone(),
+                ty: argument.ty,
+                kind: ExprKind::SupervisorArgument(index),
+            });
+        }
+        let (target, ty) = self.visit(&target, &bindings, &child.span)?;
+        let start = TypedExpr {
+            id: format!("{}.start", child.id),
+            span: child.span,
+            ty,
+            kind: ExprKind::Call(target, bindings),
+        };
+        Ok(SupervisorChild {
+            id,
+            restart,
+            shutdown,
+            arguments,
+            start,
+        })
+    }
+}

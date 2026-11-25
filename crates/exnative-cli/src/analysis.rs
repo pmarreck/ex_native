@@ -1,6 +1,7 @@
 mod bit_build;
 mod etf;
 mod pattern;
+mod supervisor;
 mod tail;
 
 use crate::compare::Comparison;
@@ -21,6 +22,7 @@ pub use pattern::{
     BitDecoder, BitPosition, BitWidth, CaseClause, MapFieldAccess, MatchCheck, MatchFailure,
     MatchStep, StructFieldAccess,
 };
+pub use supervisor::{ChildRestart, ChildShutdown, SupervisorPlan, SupervisorStrategy};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FunctionId {
@@ -134,6 +136,7 @@ pub enum Adapter {
     ActorTrapExit,
     ActorExitSignal,
     ActorSend,
+    SupervisorStart,
     Puts,
     InspectBinary,
     Argv,
@@ -284,6 +287,7 @@ impl Adapter {
             ("ExNative.ETF", "serve_binary", 1) => Some(Self::EtfServe(EtfPayload::Binary)),
             ("ExNative.ETF", "serve_atom", 2) => Some(Self::EtfServe(EtfPayload::Atom)),
             ("ExNative.ETF", "serve_term", 2) => Some(Self::EtfServe(EtfPayload::Term)),
+            ("Supervisor", "start_link", 2) => Some(Self::SupervisorStart),
             ("ExNative.FFI", "call", 2) => Some(Self::ForeignCall),
             ("IO", "puts", 1) => Some(Self::Puts),
             ("Kernel", "inspect", 1) => Some(Self::InspectBinary),
@@ -574,6 +578,7 @@ impl Adapter {
             Self::ActorTrapExit => "erlang.process_flag/2",
             Self::ActorExitSignal => "erlang.exit/2",
             Self::ActorSend => "erlang.send/2",
+            Self::SupervisorStart => "Supervisor.start_link/2",
             Self::Join { separator: false } => "Enum.join/1",
             Self::Join { separator: true } => "Enum.join/2",
             Self::RangeNew { step: false } => "Range.new/2",
@@ -690,7 +695,8 @@ impl Adapter {
             | Self::ActorUnregister
             | Self::ActorWhereis
             | Self::ActorMonitor { .. }
-            | Self::ActorDemonitor { .. } => "actor-context",
+            | Self::ActorDemonitor { .. }
+            | Self::SupervisorStart => "actor-context",
             Self::Join { .. } => "binary-assembly",
             Self::RangeNew { step: false } => "range-construction",
             Self::RangeNew { step: true } => "range-step",
@@ -995,7 +1001,8 @@ impl TypedExpr {
         match &self.kind {
             ExprKind::ActorWait { .. }
             | ExprKind::ActorReceive { .. }
-            | ExprKind::ActorExitSignal { .. } => true,
+            | ExprKind::ActorExitSignal { .. }
+            | ExprKind::SupervisorStart(_) => true,
             ExprKind::ActorSpawn { callback, .. } => callback.suspends(functions),
             ExprKind::EtfServe { callback, .. } => callback.suspends(functions),
             ExprKind::Call(id, _) if functions.contains(id) => true,
@@ -1282,6 +1289,8 @@ impl TypedExpr {
             | ExprKind::ActorSelf
             | ExprKind::ActorMakeRef
             | ExprKind::ActorCallback
+            | ExprKind::SupervisorArgument(_)
+            | ExprKind::SupervisorStart(_)
             | ExprKind::ActorMessage
             | ExprKind::EtfCallback
             | ExprKind::EtfInput(_)
@@ -1330,10 +1339,19 @@ impl TypedExpr {
             ExprKind::Regex { run: Some(run), .. } => run.offsets.as_slice(),
             _ => &[],
         };
+        let supervised = match &self.kind {
+            ExprKind::SupervisorStart(plan) => plan.children.as_slice(),
+            _ => &[],
+        };
         left.iter()
             .chain(right)
             .chain(default)
             .chain(offsets)
+            .chain(
+                supervised
+                    .iter()
+                    .flat_map(|child| child.arguments.iter().chain([&child.start])),
+            )
             .chain(entries.iter().flat_map(|(key, value)| [key, value]))
             .chain(fields.iter().map(|(_, value)| value))
             .chain(rescues.iter().map(|rescue| &rescue.body))
@@ -1484,6 +1502,8 @@ pub enum ExprKind {
         message: Type,
     },
     ActorCallback,
+    SupervisorArgument(usize),
+    SupervisorStart(Box<SupervisorPlan>),
     ActorMessage,
     ActorReceive {
         matcher: Box<TypedExpr>,
@@ -2103,6 +2123,10 @@ fn lower_functions<'a>(
                     } => {
                         reasons.insert(reason.ty);
                         messages.insert(*message);
+                    }
+                    ExprKind::SupervisorStart(plan) => {
+                        messages.extend([plan.exit_message, plan.down_message]);
+                        reasons.extend(plan.start_errors.iter().copied());
                     }
                     ExprKind::Transfer(TransferKind::Exit, reason, _) => {
                         reasons.insert(reason.ty);
@@ -4459,6 +4483,11 @@ impl Analyzer<'_> {
                 )
             }
             Adapter::ActorSelf => (self.shapes.actor_pid(), ExprKind::ActorSelf),
+            Adapter::SupervisorStart => {
+                let children = args.next().expect("resolved supervisor children");
+                let options = args.next().expect("resolved supervisor options");
+                return self.supervisor_start(children, options);
+            }
             Adapter::ActorMakeRef => (self.shapes.actor_reference(), ExprKind::ActorMakeRef),
             Adapter::ActorAlive => {
                 let pid = args.next().expect("resolved process liveness arity");

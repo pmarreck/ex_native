@@ -5,6 +5,7 @@ mod comprehension;
 mod equality;
 mod etf;
 mod resource;
+mod supervisor;
 mod tail;
 
 use crate::analysis::{
@@ -770,6 +771,11 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     let entry_call = if actors {
         rust.push_str("\nmod actor_runtime {\n");
         rust.push_str(include_str!("runtime/actor.rs"));
+        if program.reachability.capabilities.contains_key("supervisor") {
+            rust.push_str("\npub mod supervisor {\n");
+            rust.push_str(include_str!("runtime/supervisor.rs"));
+            rust.push_str("\n}\n");
+        }
         rust.push_str("\n}\n");
         let await_result = if program.suspending.contains(&program.entry) {
             ".await"
@@ -1636,6 +1642,15 @@ fn expression<'a>(
             rust.push_str("})?; \"ok\" }");
         }
         ExprKind::ActorSelf => rust.push_str("_actor.pid()"),
+        ExprKind::SupervisorArgument(index) => {
+            write!(rust, "_start_arg{index}").unwrap();
+            if needs_clone(expr.ty, representation) {
+                rust.push_str(".clone()");
+            }
+        }
+        ExprKind::SupervisorStart(plan) => {
+            supervisor::start(plan, expr.ty, indices, rust, line, mappings, representation)
+        }
         ExprKind::BadFunction(value) => {
             rust.push_str("{ let _invalid = ");
             expression(value, indices, rust, line, mappings, representation);

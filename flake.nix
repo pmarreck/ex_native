@@ -478,7 +478,13 @@
         cp ${./tests/m8/Cargo.toml} Cargo.toml
         cp ${./tests/m8/Cargo.lock} Cargo.lock
         cp ${./tests/m8/mailbox.rs} mailbox.rs
-        cp ${./crates/exnative-cli/src/runtime/actor.rs} actor.rs
+        cat ${./crates/exnative-cli/src/runtime/actor.rs} > actor.rs
+        cp ${./crates/exnative-cli/src/runtime/supervisor.rs} supervisor.rs
+        cat >> actor.rs <<'EOF'
+        #[cfg(test)]
+        #[path = "supervisor.rs"]
+        mod supervisor;
+        EOF
         export CARGO_HOME="$TMPDIR/cargo"
         mkdir "$CARGO_HOME"
         cat > "$CARGO_HOME/config.toml" <<'EOF'
@@ -570,6 +576,12 @@
         touch "$out"
       '';
       etfWorker = applicationFor ./examples "etf-worker" "ExNativeEtfWorker.main/0" bigintVendor;
+      m10Supervision = pkgs.runCommand "exnative-m10-supervision-check" {
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
+      } ''
+        python3 -B ${./tests/m10/check.py} ${compiler}/bin/exn ${./tests/m10/strategies.ex} ${applicationTargetWith "actor" ./tests/m10 "strategies" "NativeSupervisorOracle.main/0" { inherit actorVendor; cargoVendor = bigintVendor; }}
+        touch "$out"
+      '';
       etfBinaryWorker = applicationFor ./examples "etf-binary-worker" "ExNativeEtfBinaryWorker.main/0" null;
       etfIntegerWorker = applicationFor ./examples "etf-integer-worker" "ExNativeEtfIntegerWorker.main/0" bigintVendor;
       etfAtomWorker = applicationFor ./examples "etf-atom-worker" "ExNativeEtfAtomWorker.main/0" null;
@@ -728,6 +740,6 @@
         host-check = hostCheck;
         release-check = releaseCheck;
       };
-      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes etf ffi snippets upstream; };
+      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream; };
     };
 }

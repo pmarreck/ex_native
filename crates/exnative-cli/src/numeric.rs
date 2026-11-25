@@ -180,6 +180,12 @@ impl Proof<'_> {
                 self.expression(body, bindings)?;
                 Ok(None)
             }
+            ExprKind::SupervisorStart(_) => {
+                for child in expr.children() {
+                    self.expression(child, bindings)?;
+                }
+                Ok(None)
+            }
             ExprKind::EtfServe { callback, body, .. } => {
                 self.expression(callback, bindings)?;
                 self.expression(body, bindings)?;
@@ -451,6 +457,7 @@ impl Proof<'_> {
             ExprKind::ActorSelf
             | ExprKind::ActorMakeRef
             | ExprKind::ActorCallback
+            | ExprKind::SupervisorArgument(_)
             | ExprKind::ActorMessage
             | ExprKind::EtfInput(_)
             | ExprKind::RegexReplacement

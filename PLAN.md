@@ -31,11 +31,6 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 - [ ] Extend actor exit reasons to other source exceptions and preserve anonymous function frame identities.
 - [ ] Verify actor failure isolation and lifecycle races against Elixir under G09.
 
-## M10
-
-- [ ] Implement supervised child lifecycles, restart policies, all three strategies, intensity windows, and escalation.
-- [ ] Qualify a request-and-reply service with monitored failure, restart, and cooperative shutdown under G10.
-
 ## M11
 
 - [ ] Verify the full acceptance matrix on each claimed platform and prepare the release evidence, runnable examples, and license report.

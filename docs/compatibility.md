@@ -33,7 +33,7 @@ The matrix tracks full requirements and gates. The [M0 report](m0.md) records th
 | G07 | verified | On linux-amd64, hello matches Elixir and runs in an empty filesystem root. An unused module with regex, grapheme, and word-splitting operations and an unused actor and wide-integer call leave generated Rust and executable bytes identical. Cargo builds only the application package with no active features. The stripped executable is 384,736 bytes, 12,448 above the matched Rust baseline and within the 93,072-byte budget. |
 | G08 | verified | Source fixtures match Elixir for message-major selection, clause order, retained messages, guards, pins, timeout exits, and a parent-child handshake. Virtual-time tests cover arrivals during suspension and after a deadline. Root completion and failure cancel suspended children. |
 | G09 | planned | Local references, PID liveness, name registration, monitors, links, and typed exit signals pass source fixtures. Host tests exercise name, monitor, and unlink races plus panic isolation. Explicit raises and uncaught throws preserve the named origin and supported non-tail caller frames. Other runtime exceptions and anonymous function frame names remain open. |
-| G10 | planned | Supervisor strategies, restart policies, ordering, intensity, and escalation |
+| G10 | verified | Literal supervisor child specs cover all three restart strategies and policies, ordered transitions, startup rollback, restart intensity and expiry, nested escalation, cooperative shutdown, timed kill, and immediate kill. A request-and-reply service verifies monitored failure, a fresh replacement, and progress in the unaffected child. |
 | G11 | planned | Complete verified matrix, platform qualification, licenses, runnable examples, and review |
 
 ## Upstream test coverage
@@ -327,6 +327,12 @@ An explicit `RuntimeError` or `ArgumentError` in a spawned function delivers the
 The registry lock orders link changes, process exit, and signal posting. If peer exit wins the race and converts the signal to a message, unlinking leaves that message queued. A fatal signal wakes a suspended actor and takes effect at the next poll of its task. A task that keeps running without yielding can defer termination. A monitor receives one terminal notification after the process releases its name. Uncaught source exceptions and throws currently report `:error`. [Erlang process reference](https://www.erlang.org/doc/system/ref_man_processes.html#receiving-exit-signals) · [Elixir process tests](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/test/elixir/process_test.exs#L122-L147)
 
 An unwinding Rust panic in an actor stops that actor with reason `:exnative_panic`. The runtime logs its PID and conceals the panic payload. The host test triggers a real panic after suspension, observes one terminal monitor message, and exchanges messages with an unaffected sibling. Actor builds retain panic unwinding. Aborts and native memory faults can still stop the executable. [Panic isolation test](../tests/m8/mailbox.rs)
+
+## Supervisor trees
+
+`Supervisor.start_link/2` supports literal child specification maps with atom IDs and reached public start functions. Start arguments are evaluated once in the caller and reused to create each fresh child. The adapter accepts `:one_for_one`, `:one_for_all`, and `:rest_for_one`, with literal `:max_restarts` and `:max_seconds` options. A child can use `:permanent`, `:transient`, or `:temporary` restart policy and a shutdown timeout, `:infinity`, or `:brutal_kill`. Duplicate IDs are diagnosed before startup. A start function that returns `{:error, reason}` triggers reverse-order rollback during startup. [Supervision fixture](../tests/m10/strategies.ex)
+
+The runtime counts each restart attempt before starting the affected group. It discards attempts strictly older than the window in monotonic seconds. A shutdown deadline escalates to `:kill` through the cooperative actor runtime. The tests compare nested escalation, startup rollback, restart order, both shutdown mechanisms, and a service that handles requests before and after a monitored failure. Native processes that never yield may delay cancellation. [OTP supervisor implementation](https://github.com/erlang/otp/blob/OTP-28.5.0.8/lib/stdlib/src/supervisor.erl)
 
 ## BEAM interoperability
 
