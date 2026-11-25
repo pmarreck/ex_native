@@ -52,7 +52,7 @@ and shared objects carry their own terms.
   edit compaction, with the upstream Apache-2.0 attribution in the source.
 - The upstream differential extractor retains the SPDX headers from the
   Apache-2.0 Elixir test sources. The separately retained snippets use their
-  [MIT license](../tests/snippets/LICENSE).
+  [BSD 3-Clause license](../tests/snippets/LICENSE).
 - The [Nix pins](../flake.lock), [Rust toolchain](../rust-toolchain.toml),
   [C runtime builder](../nix/c-runtime.nix), and
   [application builder](../nix/application.nix) identify the canonical sources.

@@ -442,18 +442,18 @@ fn printable_codepoint(ch: char) -> bool {
 }
 
 fn inspect_binary(bytes: &[u8]) -> String {
-    inspect_binary_with_limit(bytes, &mut 200)
+    inspect_binary_with_limit(bytes, &mut 200, 4096)
 }
 
-fn inspect_binary_with_limit(bytes: &[u8], limit: &mut usize) -> String {
-    const PRINTABLE_LIMIT: usize = 4096;
+fn inspect_binary_with_limit(bytes: &[u8], limit: &mut usize, printable_limit: usize) -> String {
     // Four bytes per escaped item and one extra code point for lookahead.
-    let prefix = bytes.get(..4 * (PRINTABLE_LIMIT + 1)).unwrap_or(bytes);
+    let bound = printable_limit.saturating_add(1).saturating_mul(4);
+    let prefix = &bytes[..bytes.len().min(bound)];
     if utf8_items(prefix)
-        .take(PRINTABLE_LIMIT)
+        .take(printable_limit)
         .all(|item| item.is_ok_and(printable_codepoint))
     {
-        quote_bytes(prefix, PRINTABLE_LIMIT)
+        quote_bytes(prefix, printable_limit)
     } else {
         let displayed =
             inspect_sequence_with_limit("<<", ">>", bytes.iter().map(u8::to_string), *limit);

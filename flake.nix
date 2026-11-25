@@ -669,6 +669,9 @@
         diff -u ${upstreamFixtures}/sigils.cases sigils.out
         diff -u ${upstreamFixtures}/with.cases with.out
         diff -u ${upstreamFixtures}/inspect.cases inspect.out
+        elixir -r ${./tests/upstream/inspect-options.ex} -e "NativeInspectOptions.main()" -- "é🍊more" > inspect-options-beam.out
+        ${applicationFor ./tests/upstream "inspect-options" "NativeInspectOptions.main/0" null} "é🍊more" > inspect-options-native.out
+        diff -u inspect-options-beam.out inspect-options-native.out
         for argument in unicode decomposed number float decimal-limit exponent-limit negative-zero bits binary nil; do
           elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeScalarInspect.main()" -- "$argument" > inspect-beam.out
           ${applicationWith ./tests/upstream "inspect-scalars" "NativeScalarInspect.main/0" {
@@ -889,6 +892,7 @@
           inherit actorVendor;
           cargoVendor = bigintVendor;
         };
+        streaming_pi = applicationFor snippetFixtures "streaming-pi" "NativeStreamingPi.main/0" bigintVendor;
         string_myers = applicationFor snippetFixtures "myers-diff-apply" "NativeStringMyers.main/0" graphemeVendor;
         tails = applicationFor snippetFixtures "more-samples" "NativeAdditionalSamples.tails/0" null;
         halton = applicationFor snippetFixtures "more-samples" "NativeAdditionalSamples.halton/0" bigintVendor;

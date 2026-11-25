@@ -1,13 +1,15 @@
 struct ValueInspection {
     text: String,
     remaining: usize,
+    printable_limit: usize,
 }
 
 impl ValueInspection {
-    fn new() -> Self {
+    fn new(remaining: usize, printable_limit: usize) -> Self {
         Self {
             text: String::new(),
-            remaining: 200,
+            remaining,
+            printable_limit,
         }
     }
 
@@ -60,14 +62,12 @@ impl ValueInspection {
         length: usize,
         code: impl Fn(T) -> Option<u8>,
     ) -> bool {
-        const PRINTABLE_LIMIT: usize = 4096;
-
         if length == 0 {
             return false;
         }
 
         let bytes = items
-            .take(PRINTABLE_LIMIT)
+            .take(self.printable_limit)
             .map(|item| code(item).filter(|byte| matches!(byte, 7..=13 | 27 | 32..=126)))
             .collect::<Option<Vec<_>>>();
         let Some(bytes) = bytes else {
@@ -75,8 +75,8 @@ impl ValueInspection {
         };
 
         self.text.push_str("~c");
-        self.text.push_str(&quote_bytes(&bytes, PRINTABLE_LIMIT));
-        if length > PRINTABLE_LIMIT {
+        self.text.push_str(&quote_bytes(&bytes, self.printable_limit));
+        if length > self.printable_limit {
             self.text.push_str(" ++ ...");
         }
         true

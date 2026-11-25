@@ -876,6 +876,18 @@ def check_parallel_map(source, paths, root, env):
                 lines(item * item for item in range(1, count + 1)), module="NativeParallelMap")
 
 
+def check_streaming_pi(source, paths, root, env):
+    digits = "3141592653589793238462643383279502884197169399375105"
+    for count in (0, 6, len(digits)):
+        arguments = [str(count)]
+        oracle = run(["elixir", "-r", source, "-e", "NativeStreamingPi.main()", "--", *arguments], root, env)
+        final = "[" + ", ".join(digits[:count]) + "]"
+        assert oracle.stdout.splitlines()[-1] == final.encode() and oracle.stderr == b"", oracle
+        if paths:
+            native = run([paths["streaming_pi"]["executable"], *arguments], root, env)
+            assert native.stdout == oracle.stdout and native.stderr == b"", native
+
+
 if __name__ == "__main__":
     source = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -895,6 +907,7 @@ if __name__ == "__main__":
         check_xml(source.with_name("xml-parser.ex"), paths, root, env)
         check_mandelbrot(source.with_name("mandelbrot.ex"), paths, root, env)
         check_parallel_map(source.with_name("parallel.ex"), paths, root, env)
+        check_streaming_pi(source.with_name("streaming-pi.ex"), paths, root, env)
         check_recursive_layouts(source.with_name("recursive_layouts.ex"), paths, root, env)
         check_numbers_to_words(source.with_name("numbers-to-words.ex"), paths, root, env)
         check_printable(source.with_name("printable.ex"), paths, root, env)

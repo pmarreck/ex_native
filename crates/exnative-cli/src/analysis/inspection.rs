@@ -5,24 +5,50 @@ use crate::diagnostic::Diagnostic;
 use crate::shapes::Shape;
 use std::collections::BTreeSet;
 
+#[derive(PartialEq, Eq)]
+struct InspectionOptions {
+    sorted_maps: bool,
+    limit: usize,
+    printable_limit: usize,
+    pretty: bool,
+    width: usize,
+}
+
+impl Default for InspectionOptions {
+    fn default() -> Self {
+        Self {
+            sorted_maps: false,
+            limit: 200,
+            printable_limit: 4096,
+            pretty: false,
+            width: 80,
+        }
+    }
+}
+
 impl Analyzer<'_> {
     pub(super) fn inspect_value(
         &mut self,
         value: TypedExpr,
         options: Option<&TypedExpr>,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        let sorted_maps = options
-            .map(|options| self.inspect_sort_maps(options))
-            .transpose()?
-            .unwrap_or(false)
-            || self.singleton_map(&value);
-        self.inspect_document(value, sorted_maps)
+        let options = self.inspect_options(options, false)?;
+        let name = if options == InspectionOptions::default() {
+            "Kernel.inspect/1"
+        } else {
+            "Kernel.inspect/2"
+        };
+        self.inspect_document(value, options, name)
     }
 
     pub(super) fn inspect_to_stdout(
         &mut self,
         value: TypedExpr,
+        options: Option<&TypedExpr>,
+        name: &str,
     ) -> Result<(Type, ExprKind), Diagnostic> {
+        let mut settings = self.inspect_options(options, true)?;
+        settings.sorted_maps |= self.singleton_map(&value);
         // A one-subject case already keeps a value live while rendering and
         // returning it. Both reads are projections of that one evaluation.
         let subject = || TypedExpr {
@@ -34,7 +60,7 @@ impl Analyzer<'_> {
                 steps: Vec::new(),
             },
         };
-        let (ty, kind) = self.inspect_document(subject(), self.singleton_map(&value))?;
+        let (ty, kind) = self.inspect_document(subject(), settings, name)?;
         let rendered = TypedExpr {
             id: format!("{}.rendered", value.id),
             span: value.span.clone(),
@@ -42,7 +68,7 @@ impl Analyzer<'_> {
             kind,
         };
         self.record_adapter(Adapter::Puts);
-        self.record_capability("scalar-inspection", "IO.inspect/1");
+        self.record_capability("scalar-inspection", name);
         let print = TypedExpr {
             id: format!("{}.print", value.id),
             span: value.span.clone(),
@@ -75,13 +101,15 @@ impl Analyzer<'_> {
     fn inspect_document(
         &mut self,
         value: TypedExpr,
-        sorted_maps: bool,
+        options: InspectionOptions,
+        name: &str,
     ) -> Result<(Type, ExprKind), Diagnostic> {
+        let sorted_maps = options.sorted_maps || self.singleton_map(&value);
         if let Some(Shape::Struct { module, .. }) = self.shapes.get(value.ty) {
             let module = module.strip_prefix("Elixir.").unwrap_or(module);
             let implementation = FunctionId::new(&format!("Inspect.{module}"), "inspect", 2);
             if self.definitions.contains_key(&implementation) {
-                if sorted_maps {
+                if options != InspectionOptions::default() {
                     return Err(self.reject(
                         "EXN-PROTOCOL",
                         "custom Inspect implementations require default options",
@@ -112,7 +140,6 @@ impl Analyzer<'_> {
             }
         }
 
-        let name = "Kernel.inspect/1";
         let mut layouts = BTreeSet::new();
         if !self
             .shapes
@@ -127,7 +154,10 @@ impl Analyzer<'_> {
         if layouts.contains(&Type::Float) {
             self.record_capability("float-formatting", name);
         }
-        let inspected = if self.shapes.is_scalar(value.ty) {
+        let default = InspectionOptions::default();
+        let default_limits =
+            options.limit == default.limit && options.printable_limit == default.printable_limit;
+        let inspected = if default_limits && self.shapes.is_scalar(value.ty) {
             ExprKind::InspectScalar(Box::new(value))
         } else {
             self.record_capability("structured-inspection", name);
@@ -137,34 +167,68 @@ impl Analyzer<'_> {
             ExprKind::InspectValue {
                 value: Box::new(value),
                 sorted_maps,
+                limit: options.limit,
+                printable_limit: options.printable_limit,
             }
         };
         Ok((Type::Binary, inspected))
     }
 
-    fn inspect_sort_maps(&self, options: &TypedExpr) -> Result<bool, Diagnostic> {
-        let supported = match &options.kind {
-            ExprKind::List { items, tail: None } => match items.as_slice() {
-                [] => return Ok(false),
-                [option] => match keyword(option, "custom_options") {
-                    Some(ExprKind::List { items, tail: None }) => matches!(items.as_slice(),
-                        [option] if matches!(keyword(option, "sort_maps"), Some(ExprKind::Atom(value)) if value == "true")
-                    ),
-                    _ => false,
-                },
-                _ => false,
-            },
-            _ => false,
+    fn inspect_options(
+        &self,
+        expression: Option<&TypedExpr>,
+        stdout: bool,
+    ) -> Result<InspectionOptions, Diagnostic> {
+        let mut options = InspectionOptions::default();
+        let Some(expression) = expression else {
+            return Ok(options);
         };
-        if supported {
-            Ok(true)
-        } else {
-            Err(self.reject(
+        let unsupported = || {
+            self.reject(
                 "EXN-UNSUPPORTED",
-                "native Kernel.inspect/2 supports [] and literal custom_options: [sort_maps: true]",
-                &options.span,
-            ))
+                "native inspection supports literal limit, printable_limit, pretty, width, and sort_maps options",
+                &expression.span,
+            )
+        };
+        let ExprKind::List { items, tail: None } = &expression.kind else {
+            return Err(unsupported());
+        };
+        for item in items {
+            let (key, value) = keyword(item).ok_or_else(&unsupported)?;
+            match (key, value) {
+                ("limit", value) => options.limit = bound(value).ok_or_else(&unsupported)?,
+                ("printable_limit", value) => {
+                    options.printable_limit = bound(value).ok_or_else(&unsupported)?;
+                }
+                ("width", value) => options.width = bound(value).ok_or_else(&unsupported)?,
+                ("pretty", ExprKind::Atom(value)) if matches!(value.as_str(), "true" | "false") => {
+                    options.pretty = value == "true";
+                }
+                ("custom_options", ExprKind::List { items, tail: None }) => {
+                    options.sorted_maps = match items.as_slice() {
+                        [] => false,
+                        [item] => match keyword(item) {
+                            Some(("sort_maps", ExprKind::Atom(value)))
+                                if matches!(value.as_str(), "true" | "false") =>
+                            {
+                                value == "true"
+                            }
+                            _ => return Err(unsupported()),
+                        },
+                        _ => return Err(unsupported()),
+                    };
+                }
+                _ => return Err(unsupported()),
+            }
         }
+        if (options.pretty || (stdout && !items.is_empty())) && options.width != usize::MAX {
+            return Err(self.reject(
+                "EXN-UNSUPPORTED",
+                "native inspection with these options requires width: :infinity",
+                &expression.span,
+            ));
+        }
+        Ok(options)
     }
 
     fn inspect_defaults(&mut self, value: &TypedExpr) -> TypedExpr {
@@ -273,12 +337,23 @@ impl Analyzer<'_> {
     }
 }
 
-fn keyword<'a>(value: &'a TypedExpr, name: &str) -> Option<&'a ExprKind> {
+fn keyword(value: &TypedExpr) -> Option<(&str, &ExprKind)> {
     let ExprKind::Tuple(fields) = &value.kind else {
         return None;
     };
     let [key, value] = fields.as_slice() else {
         return None;
     };
-    matches!(&key.kind, ExprKind::Atom(key) if key == name).then_some(&value.kind)
+    let ExprKind::Atom(key) = &key.kind else {
+        return None;
+    };
+    Some((key, &value.kind))
+}
+
+fn bound(value: &ExprKind) -> Option<usize> {
+    match value {
+        ExprKind::Integer(value) => usize::try_from(*value).ok(),
+        ExprKind::Atom(value) if value == "infinity" => Some(usize::MAX),
+        _ => None,
+    }
 }

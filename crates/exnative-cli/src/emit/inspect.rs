@@ -22,7 +22,10 @@ pub(super) fn emit(rust: &mut String, program: &Program, representation: Represe
     let mut layouts = BTreeSet::new();
     for entry in program.functions.values() {
         entry.body.walk(&mut |expression| {
-            if let ExprKind::InspectValue { value, sorted_maps } = &expression.kind {
+            if let ExprKind::InspectValue {
+                value, sorted_maps, ..
+            } = &expression.kind
+            {
                 assert!(shapes.inspect_layouts(value.ty, &mut layouts, *sorted_maps));
             }
         });
@@ -44,7 +47,7 @@ fn render(ty: Type, representation: Representation<'_>) -> String {
         Type::Integer => "use std::fmt::Write as _; write!(out.text, \"{value}\").unwrap();".into(),
         Type::Atom => "out.text.push_str(std::str::from_utf8(inspect_atom_value(value).as_bytes()).expect(\"atom inspection is UTF-8\"));".into(),
         Type::Float => "out.text.push_str(std::str::from_utf8(inspect_float(f64::from_bits(value.0)).as_bytes()).expect(\"float inspection is ASCII\"));".into(),
-        Type::Binary => "out.text.push_str(&inspect_binary_with_limit(value.as_bytes(), &mut out.remaining));".into(),
+        Type::Binary => "out.text.push_str(&inspect_binary_with_limit(value.as_bytes(), &mut out.remaining, out.printable_limit));".into(),
         Type::Bitstring => "let bits = value.bit_view(); out.text.push_str(&bits.inspect_segments_with_limit(out.remaining)); out.remaining = out.remaining.saturating_sub(bits.bits.div_ceil(8));".into(),
         Type::BinaryList => list(Type::Binary, representation),
         Type::Shape(id) => match representation.shapes.get(ty).expect("initialized shape") {
@@ -85,24 +88,36 @@ fn render(ty: Type, representation: Representation<'_>) -> String {
                 let (heads, tail) = representation.shapes.cons_prefix(ty);
                 let tail_fn = function(tail);
                 let tail_access = ".1".repeat(heads.len());
-                let mut body = format!("out.cons({}, |out, index| match index {{ ", heads.len());
+                let head_count = heads.len();
+                let mut ascii_arms = String::new();
+                let mut display_arms = String::new();
                 for (index, head) in heads.into_iter().enumerate() {
+                    let access = format!("&value{}.0", ".1".repeat(index));
+                    let ascii = ascii_code(head, &format!("({access})"), representation)
+                        .unwrap_or_else(|| "None".into());
                     let nested = function(head);
-                    let access = ".1".repeat(index);
-                    write!(body, "{index} => {nested}(out, &value{access}.0), ").unwrap();
+                    write!(ascii_arms, "{index} => {ascii}, ").unwrap();
+                    write!(display_arms, "{index} => {nested}(out, {access}), ").unwrap();
                 }
+                let mut body = format!(r#"if out.printable_limit <= {head_count}
+                    && out.ascii_list(0..{head_count}, {}, |index| match index {{
+                        {ascii_arms} _ => unreachable!("cons cell index"),
+                    }}) {{ return; }}
+                    out.cons({head_count}, |out, index| match index {{ {display_arms}"#,
+                    head_count + 1);
+
                 write!(body, r#"_ => unreachable!("cons cell index"), }}, |out| {tail_fn}(out, &value{tail_access}));"#).unwrap();
                 body
             }
             Shape::RecursiveList(element) => {
                 let nested = function(*element);
                 let current = function(ty);
-                let mut body = String::new();
-                if let Some(ascii) = ascii_code(*element, "leaf", representation) {
-                    write!(body, "if out.ascii_list(value.iter(), value.len(), |item| match item {{
-                        RecursiveItem::Leaf(leaf) => {ascii}, RecursiveItem::Branch(_) => None,
-                    }}) {{ return; }} ").unwrap();
-                }
+                let ascii = if let Some(code) = ascii_code(*element, "leaf", representation) {
+                    format!("match item {{ RecursiveItem::Leaf(leaf) => {code}, RecursiveItem::Branch(_) => None }}")
+                } else {
+                    "None".into()
+                };
+                let mut body = format!("if out.ascii_list(value.iter(), value.len(), |item| {ascii}) {{ return; }} ");
                 write!(body, "out.sequence(\"[\", \"]\", value.iter(), |out, item| match item {{
                     RecursiveItem::Leaf(leaf) => {nested}(out, leaf),
                     RecursiveItem::Branch(list) => {current}(out, list),
@@ -110,9 +125,14 @@ fn render(ty: Type, representation: Representation<'_>) -> String {
                 body
             }
             Shape::ImproperList { item, terminal } => {
+                let ascii = ascii_code(*item, "item", representation).unwrap_or_else(|| "None".into());
                 let item = function(*item);
                 let terminal = function(*terminal);
-                format!("let mut _items = value.0.iter(); out.cons(value.0.len(), |out, _| {item}(out, _items.next().expect(\"cons cell index\")), |out| {terminal}(out, &value.1));")
+                format!(r#"let heads = value.0.len();
+                    if out.printable_limit <= heads
+                        && out.ascii_list(value.0.iter(), heads.saturating_add(1), |item| {ascii}) {{ return; }}
+                    let mut _items = value.0.iter();
+                    out.cons(heads, |out, _| {item}(out, _items.next().expect("cons cell index")), |out| {terminal}(out, &value.1));"#)
             }
             _ => unreachable!("analysis admitted a supported inspection layout"),
         },
@@ -153,14 +173,9 @@ fn tuple(fields: &[Type]) -> String {
 }
 
 fn list(element: Type, representation: Representation<'_>) -> String {
-    let mut body = String::new();
-    if let Some(ascii) = ascii_code(element, "item", representation) {
-        write!(
-            body,
-            "if out.ascii_list(value.iter(), value.len(), |item| {ascii}) {{ return; }} "
-        )
-        .unwrap();
-    }
+    let ascii = ascii_code(element, "item", representation).unwrap_or_else(|| "None".into());
+    let mut body =
+        format!("if out.ascii_list(value.iter(), value.len(), |item| {ascii}) {{ return; }} ");
     if let Some(test) = keyword_item(element, representation.shapes, false) {
         let render =
             keyword_item(element, representation.shapes, true).expect("same keyword shape");

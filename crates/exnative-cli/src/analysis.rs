@@ -162,7 +162,7 @@ pub enum Adapter {
     ActorSend,
     SupervisorStart,
     Puts,
-    IoInspect,
+    IoInspect { options: bool },
     Inspect { options: bool },
     ExceptionMessage,
     Argv,
@@ -345,7 +345,8 @@ impl Adapter {
             ("ExNative.FFI", "call_shared", 3) => Some(Self::ForeignSharedCall),
             ("ExNative.FFI", "with_handle", 4) => Some(Self::ForeignWithHandle),
             ("IO", "puts", 1) => Some(Self::Puts),
-            ("IO", "inspect", 1) => Some(Self::IoInspect),
+            ("IO", "inspect", 1) => Some(Self::IoInspect { options: false }),
+            ("IO", "inspect", 2) => Some(Self::IoInspect { options: true }),
             ("Kernel", "inspect", arity @ (1 | 2)) => Some(Self::Inspect {
                 options: arity == 2,
             }),
@@ -576,7 +577,8 @@ impl Adapter {
     pub fn name(self) -> &'static str {
         match self {
             Self::Puts => "IO.puts/1",
-            Self::IoInspect => "IO.inspect/1",
+            Self::IoInspect { options: false } => "IO.inspect/1",
+            Self::IoInspect { options: true } => "IO.inspect/2",
             Self::Inspect { options: false } => "Kernel.inspect/1",
             Self::Inspect { options: true } => "Kernel.inspect/2",
             Self::ExceptionMessage => "Exception.message/1",
@@ -790,7 +792,7 @@ impl Adapter {
     pub fn capability(self) -> &'static str {
         match self {
             Self::Puts => "stdout",
-            Self::IoInspect => "io-inspection",
+            Self::IoInspect { .. } => "io-inspection",
             Self::KeywordGet { .. } => "keyword-lookup",
             Self::Inspect { .. } => "scalar-inspection",
             Self::ExceptionMessage => "exception-message",
@@ -2156,6 +2158,8 @@ pub enum ExprKind {
     InspectValue {
         value: Box<TypedExpr>,
         sorted_maps: bool,
+        limit: usize,
+        printable_limit: usize,
     },
     RecursiveList(Box<TypedExpr>),
     RecursiveMapReturn {
@@ -4865,8 +4869,9 @@ impl Analyzer<'_> {
                 }
                 (Type::Atom, ExprKind::Puts(Box::new(argument)))
             }
-            Adapter::IoInspect => {
-                return self.inspect_to_stdout(args.next().expect("resolved IO.inspect arity"));
+            Adapter::IoInspect { .. } => {
+                let value = args.next().expect("resolved IO.inspect arity");
+                return self.inspect_to_stdout(value, args.next().as_ref(), adapter.name());
             }
             Adapter::Inspect { .. } => {
                 let value = args.next().expect("resolved inspect arity");
