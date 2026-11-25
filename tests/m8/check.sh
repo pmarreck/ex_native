@@ -134,8 +134,10 @@ done
 
 panic=$(artifact panic executable) || exit
 ulimit -c 0 || fail 'could not disable core dumps'
-run 0 native.out "$panic"
-require_output native.out $'actor panic isolated\n'
-require_output diagnostics $'actor #PID<0.3.0> panicked\n'
+for workers in 1 2; do
+    run 0 native.out env EXN_WORKER_THREADS="$workers" "$panic"
+    require_output native.out $'actor panic isolated\n'
+    require_output diagnostics $'actor #PID<0.3.0> panicked\n'
+done
 
 printf 'Actor identities, selective receives, timeouts, bounded-stack transfers, parallel computation, and release panic isolation passed\n'

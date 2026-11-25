@@ -134,10 +134,18 @@ pub fn run_actor_application<M, R: ExitReason, F, T>(
 where
     F: Future<Output = T>,
 {
-    let mut builder = tokio::runtime::Builder::new_multi_thread();
-    if let Some(workers) = worker_count()? {
-        builder.worker_threads(workers.get());
-    }
+    let workers = worker_count()?.or_else(|| std::thread::available_parallelism().ok());
+    let mut builder = if workers.is_some_and(|workers| workers.get() == 1) {
+        // Run the root and its children on one scheduler. Moving every reply
+        // between the main thread and a worker is expensive on one CPU.
+        tokio::runtime::Builder::new_current_thread()
+    } else {
+        let mut builder = tokio::runtime::Builder::new_multi_thread();
+        if let Some(workers) = workers {
+            builder.worker_threads(workers.get());
+        }
+        builder
+    };
     let runtime = builder.enable_time().build()?;
     install_actor_panic_hook();
     static RUNTIMES: AtomicU64 = AtomicU64::new(1);

@@ -67,7 +67,7 @@ isolated() {
     [[ ! -s $stderr ]] || fail "stderr from isolated $2"
 }
 
-worker_threads() {
+application_threads() {
     local wanted=$1 wrapper=$2
     shift 2
     local child pid threads ready deadline=$((SECONDS + 120))
@@ -86,8 +86,8 @@ worker_threads() {
         read -r child <"/proc/$pid/task/$pid/children"
         [[ $child =~ ^[0-9]+$ ]] || fail "expected one application child of $pid"
     fi
-    threads=$(awk '$1 == "Threads:" { print $2 - 1 }' "/proc/$child/status") || fail 'could not count application threads'
-    [[ $threads == "$wanted" ]] || fail "expected $wanted worker threads, saw $threads"
+    threads=$(awk '$1 == "Threads:" { print $2 }' "/proc/$child/status") || fail 'could not count application threads'
+    [[ $threads == "$wanted" ]] || fail "expected $wanted application threads, saw $threads"
     binary=$(readlink "/proc/$child/exe") || fail 'could not identify application executable'
     wait "$pid" || { cat "$stderr" >&2; fail "worker fixture failed: $*"; }
 }
@@ -160,14 +160,14 @@ if grep -Fq '[EXN-FRONTEND-OUTPUT]' "$stderr"; then fail '.exn entry ran during 
 worker_args=(arguments.ex --entry Arguments.wait/0 --actor --release)
 run 0 exn build "${worker_args[@]}" --workers 3 --out 'argument workers'
 direct=(./'argument workers' --workers 42)
-worker_threads 3 no env -u ERL_FLAGS "${direct[@]}"
-worker_threads 2 no env -u ERL_FLAGS TOKIO_WORKER_THREADS=2 "${direct[@]}"
-worker_threads 4 no env 'ERL_FLAGS=+S "7:4" -extra +S 1' TOKIO_WORKER_THREADS=2 "${direct[@]}"
-worker_threads 5 no env ERL_FLAGS='+S 7:4' TOKIO_WORKER_THREADS=2 EXN_WORKER_THREADS=5 "${direct[@]}"
-worker_threads 5 yes env TOKIO_WORKER_THREADS=2 EXN_WORKER_THREADS=5 \
+application_threads 4 no env -u ERL_FLAGS "${direct[@]}"
+application_threads 3 no env -u ERL_FLAGS TOKIO_WORKER_THREADS=2 "${direct[@]}"
+application_threads 5 no env 'ERL_FLAGS=+S "7:4" -extra +S 1' TOKIO_WORKER_THREADS=2 "${direct[@]}"
+application_threads 6 no env ERL_FLAGS='+S 7:4' TOKIO_WORKER_THREADS=2 EXN_WORKER_THREADS=5 "${direct[@]}"
+application_threads 6 yes env TOKIO_WORKER_THREADS=2 EXN_WORKER_THREADS=5 \
     "$compiler" run "${worker_args[@]}" -- --workers 42
 cached=$binary
-worker_threads 1 yes env TOKIO_WORKER_THREADS=2 EXN_WORKER_THREADS=5 \
+application_threads 1 yes env TOKIO_WORKER_THREADS=2 EXN_WORKER_THREADS=5 \
     "$compiler" run "${worker_args[@]}" --workers 1 -- --workers 42
 [[ $cached == "$binary" ]] || fail 'run worker override changed the cached executable'
 run 1 env EXN_WORKER_THREADS=0 "${direct[@]}"

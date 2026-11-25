@@ -69,8 +69,9 @@ EXN_WORKER_THREADS=128 "$work/mandelbrot" 2048 360 256
 ```
 
 All three runs print `339227251`. Use the standalone executable to time the
-work without including compilation. Worker count controls the size of the
-thread pool and the OS schedules those threads on the available CPUs.
+work without including compilation. With one worker, the main thread runs
+the root and its children. Higher counts start that many worker threads
+alongside the main thread. The OS schedules them on the available CPUs.
 
 For an actor build, `--workers N` sets the executable's default. During
 execution, the first applicable setting wins.
