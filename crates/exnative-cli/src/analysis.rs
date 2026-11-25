@@ -1283,7 +1283,7 @@ pub struct Reachability {
 
 pub struct LoweredFunction {
     pub span: Span,
-    pub origin: Option<FunctionId>,
+    pub origin: FunctionId,
     pub params: Vec<(u32, Type)>,
     pub body: TypedExpr,
     pub tail: FunctionTail,
@@ -3120,9 +3120,10 @@ impl Analyzer<'_> {
     }
 
     fn source_origin(&self) -> Option<FunctionId> {
-        if self.target != Target::Actor {
-            return None;
-        }
+        (self.target == Target::Actor).then(|| self.stack_origin())
+    }
+
+    fn stack_origin(&self) -> FunctionId {
         let source = &self
             .stack
             .last()
@@ -3136,7 +3137,7 @@ impl Analyzer<'_> {
             .map_or((source.name.as_str(), source.arity), |origin| {
                 (origin.name.as_str(), origin.arity)
             });
-        Some(FunctionId::new(module, name, arity))
+        FunctionId::new(module, name, arity)
     }
 
     fn validate_recursive_maps(&self) -> Result<(), Diagnostic> {
@@ -3469,7 +3470,7 @@ impl Analyzer<'_> {
             body = self.bind_recursive_map_return(body, recursive)?;
         }
         let ty = body.ty;
-        let origin = self.source_origin();
+        let origin = self.stack_origin();
         if let Some(contract) = &contract {
             contract
                 .check_result(id, &body, &self.shapes)

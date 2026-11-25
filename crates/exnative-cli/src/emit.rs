@@ -6227,13 +6227,17 @@ fn sourced_error(
 ) -> String {
     match origin {
         Some(origin) if representation.actor_failures.is_some() => {
-            let origin = source_frame(origin, span);
-            format!(
-                "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {origin}, origin_arguments: None, builtin: None, callers: Vec::new() }}))"
-            )
+            located_error(error, origin, span)
         }
         _ => error,
     }
+}
+
+fn located_error(error: String, origin: &FunctionId, span: &Span) -> String {
+    let origin = source_frame(origin, span);
+    format!(
+        "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {origin}, origin_arguments: None, builtin: None, callers: Vec::new() }}))"
+    )
 }
 
 fn source_frame(origin: &FunctionId, span: &Span) -> String {
@@ -6252,7 +6256,7 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
         ("CondClause", "cond_clause"),
         ("NonAtomArgument", "badarg"),
         (
-            "FunctionClause(_) | RuntimeError::SourceFunctionClause(_) | RuntimeError::TypedFunctionClause { .. }",
+            "FunctionClause(_) | RuntimeError::SourceFunctionClause(..) | RuntimeError::TypedFunctionClause { .. }",
             "function_clause",
         ),
     ] {
@@ -6357,7 +6361,7 @@ fn builtin_function_clause(formatted: &str) -> String {
         .map_or_else(|| format!("Elixir.{module}"), str::to_owned);
     let name = name.trim_matches('"');
     format!(
-        "RuntimeError::SourceFunctionClause(&FunctionClauseInfo {{ module: {module:?}, name: {name:?}, arity: {arity}, formatted: {formatted:?} }})"
+        "RuntimeError::SourceFunctionClause(&FunctionClauseInfo {{ module: {module:?}, name: {name:?}, arity: {arity}, formatted: {formatted:?} }}, None)"
     )
 }
 

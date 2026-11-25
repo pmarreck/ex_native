@@ -12,24 +12,70 @@ pub(super) fn site(expression: &TypedExpr) -> Site<'_> {
 
 pub(super) fn collect(program: &Program) -> Frames<'_> {
     let mut frames = BTreeMap::new();
-    if program.actor_failures.is_some() {
+    let native_clauses = native_clause_frames(program);
+    if program.actor_failures.is_some() || native_clauses {
         for function in program.functions.values() {
-            if let Some(origin) = &function.origin {
-                collect_calls(&function.body, origin, true, &mut frames);
-            }
+            collect_calls(
+                &function.body,
+                &function.origin,
+                true,
+                native_clauses,
+                &mut frames,
+            );
         }
     }
     frames
+}
+
+fn native_clause_frames(program: &Program) -> bool {
+    program.target == crate::analysis::Target::Native
+        && program.functions.values().any(|function| {
+            let mut has_failure = false;
+            function.body.walk(&mut |expression| {
+                has_failure |= named_clause_failure(expression);
+            });
+            has_failure
+        })
+}
+
+fn named_clause_failure(expression: &TypedExpr) -> bool {
+    matches!(
+        expression.kind,
+        ExprKind::Case {
+            exhaustive: false,
+            failure: crate::analysis::MatchFailure::Function(_, _, Some(_)),
+            ..
+        }
+    )
 }
 
 fn collect_calls<'a>(
     expression: &'a TypedExpr,
     origin: &'a FunctionId,
     tail: bool,
+    native_clauses: bool,
     frames: &mut Frames<'a>,
 ) {
-    if (!tail && matches!(expression.kind, ExprKind::Call(..)))
-        || actor_division_name(&expression.kind).is_some()
+    let failure = if native_clauses {
+        named_clause_failure(expression)
+    } else {
+        actor_failure(expression)
+    };
+    if failure || (!tail && matches!(expression.kind, ExprKind::Call(..))) {
+        frames.insert(site(expression), origin);
+    }
+    for child in expression.children() {
+        let child_is_tail = match &expression.kind {
+            // Invocation starts a fresh actor stack.
+            ExprKind::ActorSpawn { body, .. } => ptr::eq(child, body.as_ref()),
+            kind => tail && is_tail_child(kind, child),
+        };
+        collect_calls(child, origin, child_is_tail, native_clauses, frames);
+    }
+}
+
+fn actor_failure(expression: &TypedExpr) -> bool {
+    actor_division_name(&expression.kind).is_some()
         || matches!(
             &expression.kind,
             ExprKind::Cond(_)
@@ -55,17 +101,6 @@ fn collect_calls<'a>(
         || matches!(&expression.kind, ExprKind::Case { exhaustive: false, failure, .. }
             if matches!(failure, crate::analysis::MatchFailure::Function(_, Some(_), _))
                 || (failure.actor_exception().is_some() && !matches!(failure, crate::analysis::MatchFailure::WithElse(_))))
-    {
-        frames.insert(site(expression), origin);
-    }
-    for child in expression.children() {
-        let child_is_tail = match &expression.kind {
-            // Invocation starts a fresh actor stack.
-            ExprKind::ActorSpawn { body, .. } => ptr::eq(child, body.as_ref()),
-            kind => tail && is_tail_child(kind, child),
-        };
-        collect_calls(child, origin, child_is_tail, frames);
-    }
 }
 
 fn is_tail_child(kind: &ExprKind, child: &TypedExpr) -> bool {

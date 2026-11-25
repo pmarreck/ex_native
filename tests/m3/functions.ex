@@ -14,7 +14,7 @@ defmodule NativeFunctionClauses do
 
   def missing do
     IO.puts("before")
-    only(:absent)
+    IO.puts(only(List.first(System.argv(), "absent"), "café"))
   end
 
   defp select("literal", _), do: "first clause"
@@ -33,5 +33,5 @@ defmodule NativeFunctionClauses do
   defp decode_unaligned(<<1::1, "A", field::3>>), do: field
   defp decode_unaligned(_), do: :wrong_prefix
 
-  defp only(:present), do: "found"
+  defp only("present", message) when byte_size(message) > 0, do: message
 end

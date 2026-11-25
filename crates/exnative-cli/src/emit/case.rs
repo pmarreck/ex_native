@@ -1,7 +1,7 @@
 use super::{
     Mapping, Representation, actor_frames, bit_position, bit_width, borrow_expression, coerce,
-    expression, improper_remainder, little_endian, map_lookup, match_value, needs_clone,
-    scalar_order, source_frame, sourced_error, type_name,
+    expression, improper_remainder, little_endian, located_error, map_lookup, match_value,
+    needs_clone, scalar_order, source_frame, sourced_error, type_name,
 };
 use crate::analysis::{
     BitDecoder, BitWidth, ExprKind, FunctionId, MapFieldAccess, MatchCheck, MatchFailure,
@@ -490,6 +490,11 @@ fn emit_case<'a>(
     } else if !exhaustive && matches!(failure, MatchFailure::TryCatch) {
         rust.push_str("return Err(_try_error); ");
     } else if !exhaustive {
+        let origin = representation
+            .actor_frames
+            .get(&actor_frames::site(expr))
+            .copied();
+        let report_clause = origin.is_some() && representation.actor_failures.is_none();
         let error = if let MatchFailure::Function(id, arguments, mfa) = failure {
             let function = mfa.as_ref().map(|mfa| {
                 format!(
@@ -528,7 +533,21 @@ fn emit_case<'a>(
                     items.join(", ")
                 )
             } else if let Some(function) = function {
-                format!("SourceFunctionClause({function})")
+                if report_clause {
+                    let values = subjects
+                        .iter()
+                        .enumerate()
+                        .map(|(index, subject)| {
+                            value_text(&format!("_case_subject{index}"), subject.ty, representation)
+                        })
+                        .collect::<Vec<_>>();
+                    format!(
+                        "SourceFunctionClause({function}, Some(Box::new([{}])))",
+                        values.join(", ")
+                    )
+                } else {
+                    format!("SourceFunctionClause({function}, None)")
+                }
             } else {
                 format!("FunctionClause({:?})", id.to_string())
             }
@@ -568,11 +587,9 @@ fn emit_case<'a>(
             } else {
                 error
             }
+        } else if report_clause && let Some(origin) = origin {
+            located_error(runtime, origin, &expr.span)
         } else {
-            let origin = representation
-                .actor_frames
-                .get(&actor_frames::site(expr))
-                .copied();
             sourced_error(runtime, origin, &expr.span, representation)
         };
         write!(rust, "return Err({runtime}); ").unwrap();

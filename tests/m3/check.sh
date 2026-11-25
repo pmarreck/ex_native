@@ -96,9 +96,18 @@ clause_result fallback fallback
 pair 1 function-missing functions NativeFunctionClauses.missing
 expect_bytes "$stdout" $'before\n'
 grep -Fq '(FunctionClauseError)' beam.err || die 'wrong reference function error'
-grep -Fq only/1 beam.err || die 'missing reference failed clause'
+grep -Fq only/2 beam.err || die 'missing reference failed clause'
 grep -Fq '(FunctionClauseError)' "$stderr" || die 'wrong native function error'
-grep -Fq NativeFunctionClauses.only/1 "$stderr" || die 'wrong native failed clause'
+origin=$(grep -nF 'defp only(' "$sources/functions.ex" | cut -d : -f 1) || die 'missing function clause origin'
+caller=$(grep -nF 'IO.puts(only(' "$sources/functions.ex" | cut -d : -f 1) || die 'missing function clause caller'
+for error_output in beam.err "$stderr"; do
+    for detail in 'The following arguments were given to NativeFunctionClauses.only/2:' \
+        '"absent"' '"café"' "functions.ex:$origin: NativeFunctionClauses.only/2" \
+        "functions.ex:$caller: NativeFunctionClauses.missing/0"; do
+        grep -Fq "$detail" "$error_output" || die "missing $detail in $error_output"
+    done
+done
+check_clean function-missing functions NativeFunctionClauses.missing $'before\ncafé\n' present
 for app in functions function-missing; do no_dependencies "$app" function-clauses; done
 
 map_error() {

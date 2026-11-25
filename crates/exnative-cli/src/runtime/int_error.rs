@@ -39,7 +39,7 @@ enum RuntimeError {
     DuplicateRegexNames,
     CaseClause(String),
     FunctionClause(&'static str),
-    SourceFunctionClause(&'static FunctionClauseInfo),
+    SourceFunctionClause(&'static FunctionClauseInfo, Option<Box<[String]>>),
     TypedFunctionClause {
         function: &'static FunctionClauseInfo,
         arguments: Box<MatchExceptionTerm>,
@@ -160,7 +160,7 @@ impl RuntimeError {
 
     fn function_clause_info(&self) -> Option<FunctionClauseInfo> {
         match self.source_error() {
-            Self::SourceFunctionClause(info) | Self::TypedFunctionClause { function: info, .. } => {
+            Self::SourceFunctionClause(info, _) | Self::TypedFunctionClause { function: info, .. } => {
                 Some(**info)
             }
             _ => None,
@@ -226,7 +226,7 @@ impl RuntimeError {
             Self::RegexCompile(..) | Self::RegexPattern(..) => "Regex.CompileError",
             Self::CaseClause(_) => "CaseClauseError",
             Self::FunctionClause(_)
-            | Self::SourceFunctionClause(_)
+            | Self::SourceFunctionClause(..)
             | Self::TypedFunctionClause { .. } => "FunctionClauseError",
             Self::BadFunction(_) => "BadFunctionError",
             Self::BadArity(_) => "BadArityError",
@@ -265,6 +265,24 @@ impl RuntimeError {
             return std::process::ExitCode::from(status);
         }
         eprintln!("{self}");
+        if let Self::Source(failure) = self
+            && let Self::SourceFunctionClause(function, Some(arguments)) = &failure.cause
+        {
+            if !arguments.is_empty() {
+                eprintln!("\n    The following arguments were given to {}:", function.formatted);
+                for (index, value) in arguments.iter().enumerate() {
+                    eprintln!("\n        # {}\n        {value}", index + 1);
+                }
+                eprintln!();
+            }
+            eprintln!("    {}:{}: {}", failure.origin.file, failure.origin.line, function.formatted);
+            for frame in &failure.callers {
+                let module = inspect_atom(frame.module);
+                let name = inspect_atom(frame.function);
+                let name = name.strip_prefix(':').unwrap_or(&name);
+                eprintln!("    {}:{}: {module}.{name}/{}", frame.file, frame.line, frame.arity);
+            }
+        }
         std::process::ExitCode::FAILURE
     }
 }
@@ -340,7 +358,7 @@ impl std::fmt::Display for RuntimeError {
             Self::DuplicateRegexNames => formatter.write_str("** (ArgumentError) native named capture selection requires distinct group names"),
             Self::CaseClause(value) => write!(formatter, "** (CaseClauseError) no case clause matching:\n\n    {value}\n"),
             Self::FunctionClause(function)
-            | Self::SourceFunctionClause(FunctionClauseInfo { formatted: function, .. })
+            | Self::SourceFunctionClause(FunctionClauseInfo { formatted: function, .. }, _)
             | Self::TypedFunctionClause { function: FunctionClauseInfo { formatted: function, .. }, .. } => write!(
                 formatter,
                 "** (FunctionClauseError) no function clause matching in {function}"
