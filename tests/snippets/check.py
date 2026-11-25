@@ -660,7 +660,7 @@ def check_numbers_to_words(source, paths, root, env):
 
     for size in (0, 1, 2, 5, 128):
         matches_two = "true" if size == 2 else "false"
-        output = lines(["true", 1 if size == 0 else 2, "true", matches_two,
+        output = lines(["true", 1 if size == 0 else 2, "true", "true", matches_two,
                         matches_two, "false", size + 2, matches_two])
         compare(source, paths, root, env, "recursive_lists", (str(size),), output,
                 module="NativeNumbersToWords")

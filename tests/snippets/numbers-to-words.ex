@@ -142,6 +142,7 @@ defmodule NativeNumbersToWords do
     IO.puts(is_list(tree))
     IO.puts(length(tree))
     IO.puts(tree === nest(size))
+    IO.puts(List.wrap(tree) === tree)
     IO.puts(tree === [2, [1, [:base]]])
     IO.puts(tree == [2.0, [1.0, [:base]]])
     IO.puts(tree === [2.0, [1.0, [:base]]])

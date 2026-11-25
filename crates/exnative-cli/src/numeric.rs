@@ -2,7 +2,7 @@ use crate::analysis::{
     Adapter, ExprKind, FunctionId, MatchStep, Program, RadixOp, Type, TypedExpr,
 };
 use crate::int_checked::CheckedError;
-use crate::int_digits::{ParseSmallError, integer_radix, parse_small};
+use crate::int_digits::{ParseSmallError, digit_prefix, integer_radix, parse_small};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
@@ -268,6 +268,45 @@ impl Proof<'_> {
                     }
                 }
             }
+            ExprKind::IntegerPrefix { value, radix, .. } => {
+                self.expression(value, bindings)?;
+                if let Some(base) = radix {
+                    self.expression(base, bindings)?;
+                }
+                if !self
+                    .program
+                    .shapes
+                    .alternatives(&value.ty)
+                    .contains(&Type::Binary)
+                {
+                    return Ok(None);
+                }
+                let radix = match radix {
+                    Some(base)
+                        if !self
+                            .program
+                            .shapes
+                            .alternatives(&base.ty)
+                            .contains(&Type::Integer) =>
+                    {
+                        return Ok(None);
+                    }
+                    Some(base) => self.integer(base, bindings)?,
+                    None => 10,
+                };
+                let Some(radix) = integer_radix(radix) else {
+                    return Ok(None);
+                };
+                let ExprKind::Binary(bytes) = &value.kind else {
+                    return Err(self.reason("runtime input to Integer.parse"));
+                };
+                if let Some(end) = digit_prefix(bytes, radix)
+                    && parse_small(&bytes[..end], radix) == Err(ParseSmallError::Overflow)
+                {
+                    return Err(self.reason("parsed integer may exceed i64"));
+                }
+                Ok(None)
+            }
             ExprKind::Call(id, args) => {
                 let facts = args
                     .iter()
@@ -355,6 +394,7 @@ impl Proof<'_> {
             | ExprKind::RegexCompile { .. }
             | ExprKind::HasFunctionArity(..)
             | ExprKind::ListMember(..)
+            | ExprKind::ListWrap { .. }
             | ExprKind::ForeignScope { .. }
             | ExprKind::ForeignCallback
             | ExprKind::ForeignResource

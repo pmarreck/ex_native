@@ -274,6 +274,10 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         .reachability
         .capabilities
         .contains_key("integer-parsing");
+    let integer_prefix = program
+        .reachability
+        .capabilities
+        .contains_key("integer-prefix");
     let formatting = program
         .reachability
         .capabilities
@@ -318,6 +322,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
             || formatting
             || float_text
             || float_parsing
+            || integer_prefix
             || bit_runtime
             || regex_replace
             || regex_split
@@ -1683,13 +1688,17 @@ fn integer_operand(name: &str, ty: Type, shapes: &Shapes) -> Option<String> {
 }
 
 fn integer_pattern(name: &str, ty: Type, shapes: &Shapes) -> Option<String> {
-    if ty == Type::Integer {
+    member_pattern(name, ty, Type::Integer, shapes)
+}
+
+fn member_pattern(name: &str, ty: Type, member: Type, shapes: &Shapes) -> Option<String> {
+    if ty == member {
         return Some(name.into());
     }
     let (Type::Shape(id), Some(Shape::Union(members))) = (ty, shapes.get(ty)) else {
         return None;
     };
-    let index = members.iter().position(|member| *member == Type::Integer)?;
+    let index = members.iter().position(|&candidate| candidate == member)?;
     Some(format!("Shape{id}::V{index}({name})"))
 }
 
@@ -1751,7 +1760,10 @@ fn required_radix(value: {integer}) -> Result<u32, RuntimeError> {{
             rust,
             r#"
 fn parse_integer(text: &[u8], base: {integer}) -> Result<{integer}, RuntimeError> {{
-    let radix = required_radix(base)?;
+    parse_integer_digits(text, required_radix(base)?)
+}}
+
+fn parse_integer_digits(text: &[u8], radix: u32) -> Result<{integer}, RuntimeError> {{
     match int_digits::parse_small(text, radix) {{
         Ok(value) => Ok({small}),
         Err(int_digits::ParseSmallError::InvalidText) => Err(RuntimeError::InvalidIntegerText),
@@ -2698,6 +2710,25 @@ fn expression<'a>(
             }
             rust.push_str("_ => return Err(RuntimeError::AtomWordInvariant), } }");
         }
+        ExprKind::ListWrap { value, results } => {
+            rust.push_str("{ let _wrap = ");
+            expression(value, indices, rust, line, mappings, representation);
+            rust.push_str("; ");
+            if let (Type::Shape(id), Some(Shape::Union(members))) =
+                (value.ty, representation.shapes.get(value.ty))
+            {
+                rust.push_str("match _wrap { ");
+                for (index, (&input, &output)) in members.iter().zip(results).enumerate() {
+                    let wrapped = list_wrap("_item", input, output);
+                    let converted = coerce(&wrapped, output, expr.ty, representation.shapes);
+                    write!(rust, "Shape{id}::V{index}(_item) => {converted}, ").unwrap();
+                }
+                rust.push('}');
+            } else {
+                rust.push_str(&list_wrap("_wrap", value.ty, expr.ty));
+            }
+            rust.push_str(" }");
+        }
         ExprKind::RegexSplit {
             text,
             regex,
@@ -2866,6 +2897,56 @@ fn expression<'a>(
                 rust.push_str("10i64");
             }
             rust.push_str(")?");
+        }
+        ExprKind::IntegerPrefix {
+            value,
+            radix,
+            parsed,
+        } => {
+            rust.push_str("{ let _text = ");
+            expression(value, indices, rust, line, mappings, representation);
+            if let Some(radix) = radix {
+                rust.push_str("; let _base = ");
+                expression(radix, indices, rust, line, mappings, representation);
+                let base = optional_integer("_base.clone()", radix.ty, representation.shapes);
+                let displayed = inspect_scalar("_base", radix.ty, representation.shapes);
+                write!(
+                    rust,
+                    r#"; let _radix = match {base}.and_then(|value| required_radix(value).ok()) {{
+                        Some(radix) => radix,
+                        None => {{
+                            let mut message = b"invalid base ".to_vec();
+                            message.extend_from_slice(({displayed}).as_bytes());
+                            return Err(RuntimeError::RaisedArgument(message));
+                        }}
+                    }}; "#
+                )
+                .unwrap();
+            } else {
+                rust.push_str("; let _radix = 10; ");
+            }
+            let fail = r#"return Err(RuntimeError::FunctionClause("Integer.parse/2"))"#;
+            if value.ty != Type::Binary {
+                let Some(pattern) =
+                    member_pattern("_binary", value.ty, Type::Binary, representation.shapes)
+                else {
+                    write!(rust, "{fail}; }}").unwrap();
+                    return;
+                };
+                write!(
+                    rust,
+                    "let _text = match _text {{ {pattern} => _binary, _ => {fail} }}; "
+                )
+                .unwrap();
+            }
+            let hit = coerce(
+                "crate::ExnShared::new((parse_integer_digits(&_text.as_bytes()[.._end], _radix)?, _text.byte_slice(_end, _text.byte_length() - _end)))",
+                *parsed,
+                expr.ty,
+                representation.shapes,
+            );
+            let missing = coerce("\"error\"", Type::Atom, expr.ty, representation.shapes);
+            write!(rust, "match int_digits::digit_prefix(_text.as_bytes(), _radix) {{ Some(_end) => {hit}, None => {missing} }} }}").unwrap();
         }
         ExprKind::Compare(operation, left, right) => {
             write!(
@@ -4456,6 +4537,18 @@ fn signed_offset(bigint: bool) -> &'static str {
         "; let (_negative, _offset) = match _number { Integer::Small(value) => (value < 0, usize::try_from(value.unsigned_abs()).map_err(|_| ())), Integer::Big(value) => (value.as_ref() < &IBig::from(0), usize::try_from(value.as_ref().unsigned_abs()).map_err(|_| ())), }; "
     } else {
         "; let (_negative, _offset) = (_number < 0, usize::try_from(_number.unsigned_abs())); "
+    }
+}
+
+fn list_wrap(value: &str, source: Type, target: Type) -> String {
+    if source == target {
+        value.into()
+    } else if source == Type::Atom {
+        format!(
+            "if {value} == \"nil\" {{ List::from_array([]) }} else {{ List::from_array([{value}]) }}"
+        )
+    } else {
+        format!("List::from_array([{value}])")
     }
 }
 

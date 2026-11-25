@@ -35,6 +35,27 @@ defmodule NativeListEffects do
     end
   end
 
+  def wrap do
+    argv = System.argv()
+
+    value =
+      case List.first(argv) do
+        nil -> nil
+        "scalar" -> 17
+        "atom" -> :example
+        "list" -> ["a", "b"]
+        _ -> argv
+      end
+
+    result = List.wrap(mark("evaluated argument", value))
+    IO.puts(length(result))
+    IO.puts(result === [])
+    IO.puts(result === [17])
+    IO.puts(result === [:example])
+    IO.puts(result === ["a", "b"])
+    IO.puts(result === argv)
+  end
+
   defp mark(label, value) do
     IO.puts(label)
     value

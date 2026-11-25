@@ -191,6 +191,7 @@ pub enum Adapter {
     FunctionApply,
     ListPredicate(ListPredicate),
     ListMember,
+    ListWrap,
     Transfer(TransferKind),
     IntegerUnary(Unary),
     IntegerBinary(BinaryOp),
@@ -198,6 +199,7 @@ pub enum Adapter {
     FloatBinary(FloatOp),
     ParseInteger,
     ParseIntegerRadix,
+    ParseIntegerPrefix { explicit: bool },
     FormatInteger,
     FormatIntegerRadix,
     Compare(Comparison),
@@ -408,6 +410,7 @@ impl Adapter {
             ("Enum", "filter", 2) => Some(Self::Iterate(Iteration::EnumFilter)),
             ("Map", "new", 2) => Some(Self::Iterate(Iteration::MapNew)),
             ("lists", "member", 2) => Some(Self::ListMember),
+            ("List", "wrap", 1) => Some(Self::ListWrap),
             ("Enum", "find_index", 2) => Some(Self::ListPredicate(ListPredicate::FindIndex)),
             ("Enum", "split_with", 2) => Some(Self::ListPredicate(ListPredicate::SplitWith)),
             ("Enum", "reduce", 3) => Some(Self::EnumReduce),
@@ -431,6 +434,9 @@ impl Adapter {
             ("erlang" | "Kernel", "apply", 2) => Some(Self::FunctionApply),
             ("erlang" | "Kernel", "throw", 1) => Some(Self::Transfer(TransferKind::Throw)),
             ("erlang" | "Kernel", "exit", 1) => Some(Self::Transfer(TransferKind::Exit)),
+            ("Integer", "parse", arity @ (1 | 2)) => Some(Self::ParseIntegerPrefix {
+                explicit: arity == 2,
+            }),
             ("String", "to_integer", 1) | ("erlang", "binary_to_integer", 1) => {
                 Some(Self::ParseInteger)
             }
@@ -596,6 +602,7 @@ impl Adapter {
             Self::FunctionApply => "Kernel.apply/2",
             Self::ListPredicate(ListPredicate::FindIndex) => "Enum.find_index/2",
             Self::ListMember => ":lists.member/2",
+            Self::ListWrap => "List.wrap/1",
             Self::ListPredicate(ListPredicate::SplitWith) => "Enum.split_with/2",
             Self::Transfer(TransferKind::Throw) => "Kernel.throw/1",
             Self::Transfer(TransferKind::Exit) => "Kernel.exit/1",
@@ -644,6 +651,8 @@ impl Adapter {
             Self::RangeNew { step: true } => "Range.new/3",
             Self::ParseInteger => "String.to_integer/1",
             Self::ParseIntegerRadix => "String.to_integer/2",
+            Self::ParseIntegerPrefix { explicit: false } => "Integer.parse/1",
+            Self::ParseIntegerPrefix { explicit: true } => "Integer.parse/2",
             Self::FormatInteger => "Integer.to_string/1",
             Self::FormatIntegerRadix => "Integer.to_string/2",
             Self::IntegerUnary(Unary::Plus) => "Kernel.+/1",
@@ -767,7 +776,9 @@ impl Adapter {
             Self::RangeNew { step: true } => "range-step",
             Self::IntegerUnary(_) | Self::IntegerBinary(_) => "integer-arithmetic",
             Self::FloatUnary(_) | Self::FloatBinary(_) => "float-arithmetic",
-            Self::ParseInteger | Self::ParseIntegerRadix => "integer-parsing",
+            Self::ParseInteger | Self::ParseIntegerRadix | Self::ParseIntegerPrefix { .. } => {
+                "integer-parsing"
+            }
             Self::FormatInteger | Self::FormatIntegerRadix => "integer-formatting",
             Self::Compare(_) => "comparison",
             Self::TypePredicate(_) => "type-predicates",
@@ -778,6 +789,7 @@ impl Adapter {
             Self::FunctionApply => "function-apply",
             Self::ListPredicate(ListPredicate::FindIndex) => "enum-find-index",
             Self::ListMember => "list-membership",
+            Self::ListWrap => "typed-list",
             Self::ListPredicate(ListPredicate::SplitWith) => "enum-split-with",
             Self::Transfer(TransferKind::Throw) => "throw",
             Self::Transfer(TransferKind::Exit) => "exit",
@@ -1168,6 +1180,7 @@ impl TypedExpr {
             | ExprKind::ForYield { value, .. }
             | ExprKind::StringToCharlist(value)
             | ExprKind::SplitWords(value)
+            | ExprKind::ListWrap { value, .. }
             | ExprKind::AtomWords(value)
             | ExprKind::TrimWhitespace(_, value)
             | ExprKind::ListAccess(_, value)
@@ -1263,7 +1276,8 @@ impl TypedExpr {
                     Some(third.as_ref()),
                 )
             }
-            ExprKind::IntegerRadix { value, radix, .. } => {
+            ExprKind::IntegerRadix { value, radix, .. }
+            | ExprKind::IntegerPrefix { value, radix, .. } => {
                 (from_ref(value.as_ref()), &[], radix.as_deref())
             }
             ExprKind::IntegerBinary(_, left, right)
@@ -1683,6 +1697,10 @@ pub enum ExprKind {
     },
     BadFunction(Box<TypedExpr>),
     ListMember(Box<TypedExpr>, Box<TypedExpr>),
+    ListWrap {
+        value: Box<TypedExpr>,
+        results: Vec<Type>,
+    },
     ListPredicate {
         operation: ListPredicate,
         source: Box<TypedExpr>,
@@ -1793,6 +1811,11 @@ pub enum ExprKind {
         operation: RadixOp,
         value: Box<TypedExpr>,
         radix: Option<Box<TypedExpr>>,
+    },
+    IntegerPrefix {
+        value: Box<TypedExpr>,
+        radix: Option<Box<TypedExpr>>,
+        parsed: Type,
     },
     Compare(Comparison, Box<TypedExpr>, Box<TypedExpr>),
     Extremum(Comparison, Box<TypedExpr>, Box<TypedExpr>),
@@ -4713,6 +4736,28 @@ impl Analyzer<'_> {
                     ExprKind::ListMember(Box::new(value), Box::new(list)),
                 )
             }
+            Adapter::ListWrap => {
+                let value = args.next().expect("resolved List.wrap arity");
+                let members = self.shapes.alternatives(&value.ty).to_vec();
+                let results: Vec<_> = members
+                    .into_iter()
+                    .map(|member| {
+                        if self.shapes.is_flattenable_list(member) {
+                            member
+                        } else {
+                            self.shapes.list(Some(member))
+                        }
+                    })
+                    .collect();
+                let ty = self.shapes.union(results.iter().copied());
+                (
+                    ty,
+                    ExprKind::ListWrap {
+                        value: Box::new(value),
+                        results,
+                    },
+                )
+            }
             Adapter::ListPredicate(operation) => {
                 let source = args.next().expect("resolved list predicate arity");
                 let predicate = args.next().expect("resolved list predicate arity");
@@ -5267,6 +5312,33 @@ impl Analyzer<'_> {
                     ExprKind::ActorSend {
                         pid: Box::new(pid),
                         value: Box::new(value),
+                    },
+                )
+            }
+            Adapter::ParseIntegerPrefix { .. } => {
+                let value = args.next().expect("resolved Integer.parse text");
+                let radix = args.next().map(Box::new);
+                self.record_capability("integer-prefix", adapter.name());
+                if let Some(base) = &radix {
+                    if !self.shapes.is_scalar(base.ty) {
+                        return Err(self.reject(
+                            "EXN-TYPE",
+                            "Integer.parse/2 requires a supported scalar base",
+                            &base.span,
+                        ));
+                    }
+                    self.record_capability("scalar-inspection", adapter.name());
+                    if self.shapes.alternatives(&base.ty).contains(&Type::Float) {
+                        self.record_capability("float-formatting", adapter.name());
+                    }
+                }
+                let parsed = self.shapes.tuple(vec![Type::Integer, Type::Binary]);
+                (
+                    self.shapes.union([Type::Atom, parsed]),
+                    ExprKind::IntegerPrefix {
+                        value: Box::new(value),
+                        radix,
+                        parsed,
                     },
                 )
             }

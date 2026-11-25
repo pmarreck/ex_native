@@ -586,7 +586,7 @@
       } ''
         set -eu
         ${applicationFor upstreamFixtures "bitwise" "NativeUpstreamBitwise.main/0" null} > bitwise.out
-        ${applicationFor upstreamFixtures "integer" "NativeUpstreamInteger.main/0" bigintVendor} > integer.out
+        ${applicationWith upstreamFixtures "integer" "NativeUpstreamInteger.main/0" { cargoVendor = bigintVendor; ryu = floatShort; }} > integer.out
         ${applicationFor upstreamFixtures "list" "NativeUpstreamList.main/0" null} > list.out
         ${applicationFor upstreamFixtures "string" "NativeUpstreamString.main/0" graphemeVendor} > string.out
         ${applicationFor upstreamFixtures "sigils" "NativeUpstreamSigils.main/0" null} > sigils.out
@@ -625,12 +625,27 @@
           ${applicationFor ./tests/upstream "floor-div" "NativeUpstreamFloorDiv.main/0" bigintVendor} "$argument" > floor-native.out
           diff -u floor-beam.out floor-native.out
         done
+        for argument in valid bad-input bad-base bad-both float-base huge-base wide byte-rest bad-text; do
+          elixir -r ${./tests/upstream/floor-div.ex} -e "NativeIntegerPrefix.main()" -- "$argument" > prefix-beam.out
+          ${applicationWith ./tests/upstream "floor-div" "NativeIntegerPrefix.main/0" { cargoVendor = bigintVendor; ryu = floatShort; }} "$argument" > prefix-native.out
+          diff -u prefix-beam.out prefix-native.out
+        done
+        elixir -r ${./tests/upstream/floor-div.ex} -e "NativeIntegerPrefix.default_small()" > small-prefix-beam.out
+        ${applicationFor ./tests/upstream "floor-div" "NativeIntegerPrefix.default_small/0" null} > small-prefix-native.out
+        diff -u small-prefix-beam.out small-prefix-native.out
         for argument in "" "missing" "value"; do
           args=()
           if [[ -n "$argument" ]]; then args+=("$argument" final); fi
           elixir -r ${./tests/upstream/list-effects.ex} -e "NativeListEffects.main()" -- "''${args[@]}" > list-beam.out
           ${applicationFor ./tests/upstream "list-effects" "NativeListEffects.main/0" null} "''${args[@]}" > list-native.out
           diff -u list-beam.out list-native.out
+        done
+        for argument in "" scalar atom list argv; do
+          args=()
+          if [[ -n "$argument" ]]; then args+=("$argument" final); fi
+          elixir -r ${./tests/upstream/list-effects.ex} -e "NativeListEffects.wrap()" -- "''${args[@]}" > wrap-beam.out
+          ${applicationFor ./tests/upstream "list-effects" "NativeListEffects.wrap/0" null} "''${args[@]}" > wrap-native.out
+          diff -u wrap-beam.out wrap-native.out
         done
         for pair in "0 0" "-2 2" "-4 1" "-7000000000000000000000 2" "8000000000000000000000 2" "1 9000000000000000000000" "-2 -1"; do
           read -r index width <<< "$pair"
@@ -648,7 +663,7 @@
           echo "UTF-8 code point traversal unexpectedly linked grapheme segmentation" >&2
           exit 1
         fi
-        echo "Pinned Elixir Bitwise and selected Integer, List, String, sigil, and with tests passed as native programs"
+        echo "Pinned Elixir Bitwise and selected Integer, List, String, sigil, with, and Inspect tests passed as native programs"
         touch "$out"
       '';
       etf = pkgs.runCommand "exnative-etf-check" {

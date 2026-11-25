@@ -17,11 +17,13 @@ defmodule NativeUpstreamExtract do
              "ceil_div/2",
              "ceil_div/2 raises ArithmeticError when divisor is 0",
              "ceil_div/2 raises ArithmeticError when non-integers used as arguments",
+             "parse/2",
              "to_string/2"
            ]},
           {"list", NativeUpstreamList,
            [
              "cons cell precedence",
+             "wrap/1",
              "flatten/1",
              "flatten/2",
              "duplicate/2",
