@@ -205,13 +205,27 @@ fn install_actor_panic_hook() {
     });
 }
 
-fn catch_actor_panic<T>(body: impl FnOnce() -> T) -> std::thread::Result<T> {
+fn catch_actor_panic<T>(body: impl FnOnce() -> T) -> Result<T, ()> {
     CAPTURING_ACTOR_PANIC.with(|capturing| {
         let previous = capturing.replace(true);
-        let result = panic::catch_unwind(AssertUnwindSafe(body));
+        let result = panic::catch_unwind(AssertUnwindSafe(body)).map_err(discard_panic_payload);
         capturing.set(previous);
         result
     })
+}
+
+#[cold]
+#[inline(never)]
+fn discard_panic_payload(payload: Box<dyn std::any::Any + Send>) {
+    if let Err(second) = panic::catch_unwind(AssertUnwindSafe(|| drop(payload))) {
+        // Custom panic values can panic in Drop. Reclaim ordinary
+        // panic messages and bound the cleanup of arbitrary values.
+        if second.is::<&'static str>() || second.is::<String>() {
+            drop(second);
+        } else {
+            std::mem::forget(second);
+        }
+    }
 }
 
 fn fresh_id(next: &AtomicU64) -> io::Result<u64> {
@@ -337,17 +351,25 @@ impl<M, R: ExitReason> ActorSystem<M, R> {
         {
             let mut tasks = self.tasks.lock().unwrap();
             tasks.closing = true;
-            for child in tasks.active.values() {
-                child.abort();
+            for id in tasks.active.keys() {
+                let process = &tasks.endpoints[id];
+                let _ = process.signals.received_exit.set(R::atom("shutdown"));
+                process.signals.ready.notify_one();
             }
         }
-        tokio::time::timeout(Duration::from_secs(1), async {
+        let stopped = tokio::time::timeout(Duration::from_secs(1), async {
             while !self.tasks.lock().unwrap().active.is_empty() {
                 self.completed.notified().await;
             }
         })
         .await
-        .is_ok()
+        .is_ok();
+        if !stopped {
+            for child in self.tasks.lock().unwrap().active.values() {
+                child.abort();
+            }
+        }
+        stopped
     }
 }
 
@@ -361,6 +383,10 @@ struct ProcessCompletion<M, R: ExitReason> {
 
 impl<M, R: ExitReason> ProcessCompletion<M, R> {
     async fn run<T, F: Future<Output = T>>(&mut self, start: impl FnOnce() -> F) -> Option<T> {
+        if self.signals.received_exit.get().is_some() {
+            self.panicked = catch_actor_panic(|| drop(start)).is_err();
+            return None;
+        }
         let future = match catch_actor_panic(start) {
             Ok(future) => future,
             Err(_) => {
@@ -369,18 +395,29 @@ impl<M, R: ExitReason> ProcessCompletion<M, R> {
             }
         };
         let mut signal = pin!(self.signals.ready.notified());
-        let mut future = pin!(future);
+        let mut future = pin!(Some(future));
         let result = poll_fn(|context| {
             if signal.as_mut().poll(context).is_ready() {
                 Poll::Ready(Ok(None))
             } else {
-                match catch_actor_panic(|| future.as_mut().poll(context)) {
+                let task = future
+                    .as_mut()
+                    .as_pin_mut()
+                    .expect("actor future is running");
+                match catch_actor_panic(|| task.poll(context)) {
                     Ok(poll) => poll.map(|value| Ok(Some(value))),
                     Err(payload) => Poll::Ready(Err(payload)),
                 }
             }
         })
         .await;
+        // Clearing the pinned option drops the future in place. Tokio must
+        // never receive an unwind from the actor's ordinary cleanup.
+        if catch_actor_panic(|| future.as_mut().set(None)).is_err() {
+            self.panicked = true;
+            let _ = catch_actor_panic(|| drop(result));
+            return None;
+        }
         match result {
             Ok(value) => value,
             Err(_) => {
@@ -671,8 +708,13 @@ impl<M, R: ExitReason> ProcessCompletion<M, R> {
             self.system.completed.notify_one();
         }
         drop(tasks);
-        if self.child && terminal_panic {
-            let _ = writeln!(io::stderr().lock(), "actor {pid} panicked");
+        if self.child && self.panicked {
+            let status = if terminal_panic {
+                "panicked"
+            } else {
+                "panicked while stopping"
+            };
+            let _ = writeln!(io::stderr().lock(), "actor {pid} {status}");
         }
         received
     }
@@ -742,7 +784,10 @@ impl<M: Send + 'static, R: ExitReason> Actor<M, R> {
         }
         let task = tokio::spawn(async move {
             if ready.await.is_ok() {
-                completion.run(|| entry(child)).await;
+                let result = completion.run(|| entry(child)).await;
+                if catch_actor_panic(|| drop(result)).is_err() {
+                    completion.panicked = true;
+                }
             }
         });
         tasks.active.insert(pid.process, task.abort_handle());

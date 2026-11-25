@@ -8,15 +8,17 @@ fail() {
 
 if [[ ${1-} != --isolated ]]; then
     sources=$(realpath "$1") && examples=$(realpath "$2") && paths=$(realpath "$3") || exit
+    expect_segv=$(realpath "$4") || exit
     work=$(mktemp -d -t exnative-actor-wait-XXXXXXXX) || exit
     trap 'rm -rf -- "$work"' EXIT
     env -i -C "$work" PATH="$PATH" HOME="$work" TMPDIR="$work" LANG=C.UTF-8 ERL_FLAGS='+S 2:2' \
-        bash "$(realpath "$0")" --isolated "$sources" "$examples" "$paths"
+        bash "$(realpath "$0")" --isolated "$sources" "$examples" "$paths" "$expect_segv"
     exit $?
 fi
 sources=$2
 examples=$3
 paths=$4
+expect_segv=$5
 
 run() {
     local expected_status=$1 output=$2 status=0
@@ -133,11 +135,15 @@ for actors in 1 17 64; do
 done
 
 panic=$(artifact panic executable) || exit
+fault=$(artifact fault executable) || exit
 ulimit -c 0 || fail 'could not disable core dumps'
 for workers in 1 2; do
     run 0 native.out env EXN_WORKER_THREADS="$workers" "$panic"
     require_output native.out $'actor panic isolated\n'
-    require_output diagnostics $'actor #PID<0.3.0> panicked\n'
+    require_output diagnostics $'actor #PID<0.3.0> panicked\nactor #PID<0.4.0> panicked\nactor #PID<0.5.0> panicked\nactor #PID<0.6.0> panicked\nactor #PID<0.7.0> panicked while stopping\n'
+    run 0 native.out env EXN_WORKER_THREADS="$workers" "$expect_segv" "$fault"
+    require_output native.out $'sibling ready\nactor touching protected page\nprocess terminated by SIGSEGV\n'
+    require_output diagnostics ''
 done
 
-printf 'Actor identities, selective receives, timeouts, bounded-stack transfers, parallel computation, and release panic isolation passed\n'
+printf 'Actor source checks, release panic isolation, and process termination on SIGSEGV passed\n'

@@ -547,11 +547,29 @@
         inherit actorVendor;
         cargoVendor = bigintVendor;
       };
+      actorFaultProbe = pkgs.pkgsMusl.stdenv.mkDerivation {
+        pname = "exnative-actor-fault-probe";
+        version = "0";
+        dontUnpack = true;
+        buildPhase = ''
+          "$CC" -std=c11 -O2 -Wall -Wextra -Werror -c ${./tests/m8/fault.c} -o fault.o
+          "$AR" rcs libexnative-fault.a fault.o
+          "$CC" -std=c11 -O2 -Wall -Wextra -Werror -static ${./tests/m8/expect-segv.c} -o expect-segv
+        '';
+        installPhase = ''
+          mkdir -p "$out"
+          cp libexnative-fault.a expect-segv "$out/"
+        '';
+      };
       m8Actors = pkgs.runCommand "exnative-m8-actor-source-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
         bash ${./tests/m8/check.sh} ${./tests/m8} ${./examples} ${applicationPaths "m8-actors" {
           panic = actorPanic;
+          fault = applicationTargetWith "actor" ./tests/m8 "fault" "NativeActorFault.main/0" {
+            inherit actorVendor;
+            cArchives = [ "${actorFaultProbe}/libexnative-fault.a" ];
+          };
           wait = applicationTargetWith "actor" ./tests/m8 "wait" "NativeActorWait.main/0" {
             inherit actorVendor;
             cargoVendor = bigintVendor;
@@ -576,7 +594,7 @@
             inherit actorVendor;
             cargoVendor = bigintVendor;
           };
-        }}
+        }} ${actorFaultProbe}/expect-segv
         touch "$out"
       '';
       actorTransferSource = pkgs.runCommand "exnative-generated-actor-transfer-measurement" {
