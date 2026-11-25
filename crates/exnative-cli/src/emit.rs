@@ -4286,7 +4286,7 @@ fn expression<'a>(
             let printed = inspect_scalar("_inspected", value.ty, representation.shapes);
             write!(rust, "; {printed} }}").unwrap();
         }
-        ExprKind::InspectValue(value) => {
+        ExprKind::InspectValue { value, .. } => {
             rust.push_str("{ let _inspected = ");
             expression(value, indices, rust, line, mappings, representation);
             let name = inspect::function(value.ty);

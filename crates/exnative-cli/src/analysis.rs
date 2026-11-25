@@ -160,7 +160,7 @@ pub enum Adapter {
     ActorSend,
     SupervisorStart,
     Puts,
-    Inspect,
+    Inspect { options: bool },
     ExceptionMessage,
     Argv,
     Join { separator: bool },
@@ -339,7 +339,9 @@ impl Adapter {
             ("ExNative.FFI", "call_shared", 3) => Some(Self::ForeignSharedCall),
             ("ExNative.FFI", "with_handle", 4) => Some(Self::ForeignWithHandle),
             ("IO", "puts", 1) => Some(Self::Puts),
-            ("Kernel", "inspect", 1) => Some(Self::Inspect),
+            ("Kernel", "inspect", arity @ (1 | 2)) => Some(Self::Inspect {
+                options: arity == 2,
+            }),
             ("Exception", "message", 1) => Some(Self::ExceptionMessage),
             ("System", "argv", 0) => Some(Self::Argv),
             ("erlang" | "Kernel", "self", 0) => Some(Self::ActorSelf),
@@ -559,7 +561,8 @@ impl Adapter {
     pub fn name(self) -> &'static str {
         match self {
             Self::Puts => "IO.puts/1",
-            Self::Inspect => "Kernel.inspect/1",
+            Self::Inspect { options: false } => "Kernel.inspect/1",
+            Self::Inspect { options: true } => "Kernel.inspect/2",
             Self::ExceptionMessage => "Exception.message/1",
             Self::StringToCharlist => "String.to_charlist/1",
             Self::Grapheme(operation) => operation.name(),
@@ -765,7 +768,7 @@ impl Adapter {
     pub fn capability(self) -> &'static str {
         match self {
             Self::Puts => "stdout",
-            Self::Inspect => "scalar-inspection",
+            Self::Inspect { .. } => "scalar-inspection",
             Self::ExceptionMessage => "exception-message",
             Self::StringToCharlist | Self::ListToString | Self::ListToCharlist => "utf8-chardata",
             Self::Grapheme(GraphemeOp::Codepoints | GraphemeOp::NextCodepoint) => "utf8-codepoints",
@@ -1251,7 +1254,7 @@ impl TypedExpr {
                 reference: value, ..
             }
             | ExprKind::InspectScalar(value)
-            | ExprKind::InspectValue(value)
+            | ExprKind::InspectValue { value, .. }
             | ExprKind::RecursiveList(value)
             | ExprKind::MatchExceptionMessage(_, value)
             | ExprKind::IntegerUnary(_, value)
@@ -2090,7 +2093,10 @@ pub enum ExprKind {
         layouts: Vec<Type>,
     },
     InspectScalar(Box<TypedExpr>),
-    InspectValue(Box<TypedExpr>),
+    InspectValue {
+        value: Box<TypedExpr>,
+        sorted_maps: bool,
+    },
     RecursiveList(Box<TypedExpr>),
     MatchExceptionMessage(MatchException, Box<TypedExpr>),
     Argv,
@@ -4489,9 +4495,9 @@ impl Analyzer<'_> {
                 }
                 (Type::Atom, ExprKind::Puts(Box::new(argument)))
             }
-            Adapter::Inspect => {
+            Adapter::Inspect { .. } => {
                 let value = args.next().expect("resolved inspect arity");
-                return self.inspect_value(value);
+                return self.inspect_value(value, args.next().as_ref());
             }
             Adapter::ExceptionMessage => {
                 let value = args.next().expect("resolved Exception.message arity");

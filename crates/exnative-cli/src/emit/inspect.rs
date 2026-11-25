@@ -22,8 +22,8 @@ pub(super) fn emit(rust: &mut String, program: &Program, representation: Represe
     let mut layouts = BTreeSet::new();
     for entry in program.functions.values() {
         entry.body.walk(&mut |expression| {
-            if let ExprKind::InspectValue(value) = &expression.kind {
-                assert!(shapes.inspect_layouts(value.ty, &mut layouts));
+            if let ExprKind::InspectValue { value, sorted_maps } = &expression.kind {
+                assert!(shapes.inspect_layouts(value.ty, &mut layouts, *sorted_maps));
             }
         });
     }
@@ -79,6 +79,8 @@ fn render(ty: Type, representation: Representation<'_>) -> String {
                 list(*element, representation)
             }
             Shape::List(None) => "out.text.push_str(\"[]\");".into(),
+            Shape::Map(None, _) => "out.text.push_str(\"%{}\");".into(),
+            Shape::Map(Some((key, item)), _) => sorted_map(*key, *item, representation),
             Shape::ImproperCons { .. } => {
                 let (heads, tail) = representation.shapes.cons_prefix(ty);
                 let tail_fn = function(tail);
@@ -115,6 +117,26 @@ fn render(ty: Type, representation: Representation<'_>) -> String {
             _ => unreachable!("analysis admitted a supported inspection layout"),
         },
     }
+}
+
+fn sorted_map(key: Type, item: Type, representation: Representation<'_>) -> String {
+    let order = super::case::map_key_order(key, key, representation);
+    let key_fn = function(key);
+    let value_fn = function(item);
+    let pair = format!("{key_fn}(out, key); out.text.push_str(\" => \"); {value_fn}(out, value);");
+    let keyword = if key == Type::Atom {
+        "let keywords = entries.iter().all(|(key, _)| !key.starts_with(\"Elixir.\"));"
+    } else {
+        ""
+    };
+    let render = if key == Type::Atom {
+        format!("if keywords {{ out.keyword(key); {value_fn}(out, value); }} else {{ {pair} }}")
+    } else {
+        pair
+    };
+    format!(
+        "let mut entries: Vec<_> = value.iter().collect(); entries.sort_unstable_by(|(_left, _), (_right, _)| {order}); {keyword} out.sequence(\"%{{\", \"}}\", entries.into_iter(), |out, (key, value)| {{ {render} }});"
+    )
 }
 
 fn tuple(fields: &[Type]) -> String {

@@ -183,28 +183,53 @@ impl Shapes {
         self.struct_inspections.get(module)
     }
 
-    pub fn inspect_layouts(&self, ty: Type, layouts: &mut BTreeSet<Type>) -> bool {
+    pub fn inspect_layouts(
+        &self,
+        ty: Type,
+        layouts: &mut BTreeSet<Type>,
+        sorted_maps: bool,
+    ) -> bool {
         if !layouts.insert(ty) {
             return true;
         }
         match self.get(ty) {
             Some(Shape::Tuple(fields) | Shape::Union(fields)) => fields
                 .iter()
-                .all(|&field| self.inspect_layouts(field, layouts)),
+                .all(|&field| self.inspect_layouts(field, layouts, sorted_maps)),
             Some(
                 Shape::List(Some(element))
                 | Shape::ListPrefix { element, .. }
                 | Shape::RecursiveList(element),
-            ) => self.inspect_layouts(*element, layouts),
+            ) => self.inspect_layouts(*element, layouts, sorted_maps),
             Some(Shape::ImproperCons { .. }) => {
                 let (heads, tail) = self.cons_prefix(ty);
                 heads
                     .into_iter()
                     .chain([tail])
-                    .all(|field| self.inspect_layouts(field, layouts))
+                    .all(|field| self.inspect_layouts(field, layouts, sorted_maps))
             }
             Some(Shape::ImproperList { item, terminal }) => {
-                self.inspect_layouts(*item, layouts) && self.inspect_layouts(*terminal, layouts)
+                self.inspect_layouts(*item, layouts, sorted_maps)
+                    && self.inspect_layouts(*terminal, layouts, sorted_maps)
+            }
+            Some(Shape::Map(None, _)) => true,
+            Some(Shape::Map(Some((key, value)), fields))
+                if sorted_maps
+                    && match key {
+                        Type::Integer | Type::Binary => true,
+                        Type::Atom => {
+                            !self.alternatives(value).contains(&Type::Atom)
+                                || fields.as_ref().is_some_and(|fields| {
+                                    fields.get("__struct__").is_none_or(|ty| {
+                                        !self.alternatives(ty).contains(&Type::Atom)
+                                    })
+                                })
+                        }
+                        _ => false,
+                    } =>
+            {
+                self.inspect_layouts(*key, layouts, sorted_maps)
+                    && self.inspect_layouts(*value, layouts, sorted_maps)
             }
             Some(Shape::Struct { module, fields, .. })
                 if let Some(inspection) = self.struct_inspection(module) =>
@@ -213,11 +238,14 @@ impl Shapes {
                     .iter()
                     .filter(|(field, _)| field != "__exception__")
                     .all(|(field, ty)| {
-                        inspection.labels.contains_key(field) && self.inspect_layouts(*ty, layouts)
+                        inspection.labels.contains_key(field)
+                            && self.inspect_layouts(*ty, layouts, sorted_maps)
                     })
             }
             Some(Shape::List(None)) => true,
-            None if ty == Type::BinaryList => self.inspect_layouts(Type::Binary, layouts),
+            None if ty == Type::BinaryList => {
+                self.inspect_layouts(Type::Binary, layouts, sorted_maps)
+            }
             _ => ty.comparison_rank().is_some(),
         }
     }
@@ -419,7 +447,12 @@ impl Shapes {
         atoms: Option<BTreeMap<String, Type>>,
     ) -> Type {
         let facts = atoms.filter(|atoms| {
-            fields.is_some_and(|(_, storage)| atoms.values().any(|&field| field != storage))
+            fields.is_some_and(|(key, storage)| {
+                // Inspect needs the literal key set when the storage could
+                // hold an atom under the struct tag.
+                (key == Type::Atom && self.alternatives(&storage).contains(&Type::Atom))
+                    || atoms.values().any(|&field| field != storage)
+            })
         });
         self.intern(Shape::Map(fields, facts))
     }

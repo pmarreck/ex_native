@@ -7,11 +7,23 @@ impl Analyzer<'_> {
     pub(super) fn inspect_value(
         &mut self,
         value: TypedExpr,
+        options: Option<&TypedExpr>,
     ) -> Result<(Type, ExprKind), Diagnostic> {
+        let sorted_maps = options
+            .map(|options| self.inspect_sort_maps(options))
+            .transpose()?
+            .unwrap_or(false);
         if let Some(Shape::Struct { module, .. }) = self.shapes.get(value.ty) {
             let module = module.strip_prefix("Elixir.").unwrap_or(module);
             let implementation = FunctionId::new(&format!("Inspect.{module}"), "inspect", 2);
             if self.definitions.contains_key(&implementation) {
+                if sorted_maps {
+                    return Err(self.reject(
+                        "EXN-PROTOCOL",
+                        "custom Inspect implementations require default options",
+                        &value.span,
+                    ));
+                }
                 let options = self.inspect_defaults(&value);
                 let span = value.span.clone();
                 let id = format!("{}.inspect", value.id);
@@ -38,7 +50,17 @@ impl Analyzer<'_> {
 
         let name = "Kernel.inspect/1";
         let mut layouts = BTreeSet::new();
-        if !self.shapes.inspect_layouts(value.ty, &mut layouts) {
+        let singleton = matches!(&value.kind, ExprKind::Map(entries)
+        if entries.len() <= 1 && entries.iter().all(|(key, value)| {
+            let mut layouts = BTreeSet::new();
+            self.shapes.inspect_layouts(key.ty, &mut layouts, false)
+                && self.shapes.inspect_layouts(value.ty, &mut layouts, false)
+        }));
+        let sorted_maps = sorted_maps || singleton;
+        if !self
+            .shapes
+            .inspect_layouts(value.ty, &mut layouts, sorted_maps)
+        {
             return Err(self.reject(
                 "EXN-TYPE",
                 "native Kernel.inspect/1 requires a supported value layout",
@@ -52,9 +74,40 @@ impl Analyzer<'_> {
             ExprKind::InspectScalar(Box::new(value))
         } else {
             self.record_capability("structured-inspection", name);
-            ExprKind::InspectValue(Box::new(value))
+            if sorted_maps {
+                self.record_capability("sorted-map-inspection", "Inspect options");
+            }
+            ExprKind::InspectValue {
+                value: Box::new(value),
+                sorted_maps,
+            }
         };
         Ok((Type::Binary, inspected))
+    }
+
+    fn inspect_sort_maps(&self, options: &TypedExpr) -> Result<bool, Diagnostic> {
+        let supported = match &options.kind {
+            ExprKind::List { items, tail: None } => match items.as_slice() {
+                [] => return Ok(false),
+                [option] => match keyword(option, "custom_options") {
+                    Some(ExprKind::List { items, tail: None }) => matches!(items.as_slice(),
+                        [option] if matches!(keyword(option, "sort_maps"), Some(ExprKind::Atom(value)) if value == "true")
+                    ),
+                    _ => false,
+                },
+                _ => false,
+            },
+            _ => false,
+        };
+        if supported {
+            Ok(true)
+        } else {
+            Err(self.reject(
+                "EXN-UNSUPPORTED",
+                "native Kernel.inspect/2 supports [] and literal custom_options: [sort_maps: true]",
+                &options.span,
+            ))
+        }
     }
 
     fn inspect_defaults(&mut self, value: &TypedExpr) -> TypedExpr {
@@ -161,4 +214,14 @@ impl Analyzer<'_> {
                 .children()
                 .all(|child| self.binary_document(child, active))
     }
+}
+
+fn keyword<'a>(value: &'a TypedExpr, name: &str) -> Option<&'a ExprKind> {
+    let ExprKind::Tuple(fields) = &value.kind else {
+        return None;
+    };
+    let [key, value] = fields.as_slice() else {
+        return None;
+    };
+    matches!(&key.kind, ExprKind::Atom(key) if key == name).then_some(&value.kind)
 }

@@ -663,6 +663,21 @@
           exit 1
         fi
         grep -F 'must return a binary document without raising' custom-inspect.err
+        for text in "" café; do
+          elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeMapInspect.main()" -- "$text" > map-beam.out
+          ${applicationFor ./tests/upstream "inspect-scalars" "NativeMapInspect.main/0" bigintVendor} "$text" > map-native.out
+          diff -u map-beam.out map-native.out
+        done
+        if exn check ${./tests/upstream/inspect-scalars.ex} --native --entry NativeMapInspect.unsorted/0 > map-check.out 2> map-check.err; then
+          echo "unsorted multientry map inspection unexpectedly compiled" >&2
+          exit 1
+        fi
+        grep -F 'requires a supported value layout' map-check.err
+        if exn check ${./tests/upstream/inspect-scalars.ex} --native --entry NativeMapInspectStructTag.main/0 > map-tag.out 2> map-tag.err; then
+          echo "map with a possible struct tag unexpectedly compiled" >&2
+          exit 1
+        fi
+        grep -F 'requires a supported value layout' map-tag.err
         for size in 0 1 198 199 200 201 4096 4097 5000; do
           elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeStructuredInspect.main()" -- "$size" > collection-beam.out
           ${applicationWith ./tests/upstream "inspect-scalars" "NativeStructuredInspect.main/0" {

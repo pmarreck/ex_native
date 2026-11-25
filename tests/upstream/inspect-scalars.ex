@@ -103,3 +103,28 @@ defmodule NativeStructInspect do
     "chosen by implementation"
   end
 end
+
+defmodule NativeMapInspect do
+  def main do
+    [text] = System.argv()
+
+    IO.puts(inspect(%{}, []))
+    IO.puts(inspect(%{text => :single}))
+    IO.puts(inspect(%{z: 0, m: %{z: :last, a: :first}, a: text}, custom_options: [sort_maps: true]))
+    IO.puts(inspect(%{:one => text, String => :module}, custom_options: [sort_maps: true]))
+    IO.puts(inspect(%{Elixir => :root, z: 1}, custom_options: [sort_maps: true]))
+    IO.puts(inspect(%{a: List.duplicate(0, 205), z: :last}, custom_options: [sort_maps: true]))
+    IO.puts(inspect(%{5 => text, -123_456_789_012_345_678_901 => 1, -9 => 2}, custom_options: [sort_maps: true]))
+    IO.puts(inspect(%{<<255>> => text, <<0>> => :zero, "abc" => 3}, custom_options: [sort_maps: true]))
+  end
+
+  def unsorted do
+    IO.puts(inspect(%{z: 2, a: 1}))
+  end
+end
+
+defmodule NativeMapInspectStructTag do
+  def main do
+    IO.puts(inspect(%{__struct__: NativeInspectRecord}, custom_options: [sort_maps: true]))
+  end
+end

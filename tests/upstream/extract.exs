@@ -151,7 +151,8 @@ defmodule NativeUpstreamExtract do
              {:ListTest, "keyword operators"},
              {:ListTest, "non printable"},
              {:ListTest, "codepoints"},
-             {:ListTest, "empty"}
+             {:ListTest, "empty"},
+             {:MapTest, "keyword"}
            ]}
         ] do
       path = Path.join(test_root, file <> "_test.exs")
@@ -340,7 +341,7 @@ defmodule NativeUpstreamExtract do
   defp reference_modules(modules, "inspect") do
     Enum.filter(modules, fn
       {:defmodule, _, [{:__aliases__, _, [:Inspect, suite]}, _]} ->
-        suite in [:AtomTest, :NumberTest, :BitStringTest, :TupleTest, :ListTest]
+        suite in [:AtomTest, :NumberTest, :BitStringTest, :TupleTest, :ListTest, :MapTest]
 
       _ ->
         false

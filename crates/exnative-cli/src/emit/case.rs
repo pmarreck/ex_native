@@ -813,7 +813,7 @@ fn map_text(value: &str, key: Type, item: Type, representation: Representation<'
     )
 }
 
-fn map_key_order(left: Type, right: Type, representation: Representation<'_>) -> String {
+pub(super) fn map_key_order(left: Type, right: Type, representation: Representation<'_>) -> String {
     for (side, ty) in [("_left", left), ("_right", right)] {
         if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, representation.shapes.get(ty))
         {
