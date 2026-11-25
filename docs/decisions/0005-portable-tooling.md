@@ -13,12 +13,26 @@ same native platforms and WebAssembly. The WebAssembly host contract must
 account for compiling Elixir and Rust, handling input and output, and the
 capabilities available to the actor target.
 
-The current linux-amd64 compiler invokes Nix for application builds. Its
-default static application profiles run in an empty filesystem root.
-Shared-library applications currently use the glibc loader in the Nix
-store. Other platform builds remain to be qualified.
+The development linux-amd64 compiler invokes Nix for application builds.
+Its default static application profiles run in an empty filesystem root.
+Development shared-library applications use the glibc loader in the Nix store.
 
-To qualify delivery, run the compiler in an environment without Nix or its
-store, then build and run applications there with the portable toolchain.
-Check application targets with their normal loaders, actual run coverage,
-and target-specific dependency and size evidence.
+The portable compiler build has no Nix store references. It finds its SDK at
+`../lib/exnative/toolchain.json` relative to the compiler executable. The
+version 1 manifest locates the frontend, Elixir, Erlang, Cargo, Rust, vendored
+crates, and target libraries relative to the manifest. The compiler gives
+Cargo the supplied vendor directory and uses `--frozen` for offline builds.
+An optional dynamic target lets an SDK select its own compiler flags and
+libraries for applications using shared libraries.
+
+The linux-amd64 check relocates the compiler and SDK fixture to a path with
+spaces and exercises native and actor builds with a `PATH` that has no Nix
+executable. It checks static linking, application arguments, build profiles,
+PCRE2, OTP float formatting, and a C archive against the native C oracle.
+The fixture links to pinned Nix development inputs for its tools and libraries.
+The distributable SDK and the portable dynamic target still need qualification.
+
+Delivery qualification requires building and running applications with the
+compiler and SDK in an environment without Nix or its store. Each application
+target needs a run with its normal loader and evidence for its dependencies
+and size.

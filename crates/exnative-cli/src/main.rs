@@ -14,6 +14,7 @@ mod int_digits;
 mod list;
 mod numeric;
 mod shapes;
+mod toolchain;
 mod type_predicate;
 #[cfg(test)]
 #[path = "runtime/map.rs"]
@@ -27,6 +28,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::num::NonZeroUsize;
+#[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -150,7 +152,9 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
     }
 
     let options = parse(args)?;
-    let (definitions, script_entry) = capture(&options.source, json)
+    let sdk = toolchain::Toolchain::discover()
+        .map_err(|error| invocation(format!("cannot load the ExNative toolchain: {error}")))?;
+    let (definitions, script_entry) = capture(&options.source, sdk.as_ref(), json)
         .map_err(|(status, error)| (status, error.source_excerpt(&options.source, json)))?;
     let entry = select_entry(options.entry, script_entry, &definitions, &options.source)?;
     let program = analysis::analyze(&definitions, entry, options.target).map_err(|error| {
@@ -190,6 +194,7 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
                 options.dynamic,
                 &options.archives,
                 options.workers,
+                sdk.as_ref(),
                 json,
             )?;
         }
@@ -203,6 +208,7 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
                 options.dynamic,
                 &options.archives,
                 None,
+                sdk.as_ref(),
                 json,
             )?;
             let arguments = application.map_or(&[][..], |arguments| &arguments[1..]);
@@ -214,9 +220,16 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
             let status = command.status().map_err(|error| {
                 build_error(format!("cannot start generated application: {error}"))
             })?;
-            let code = status
-                .code()
-                .unwrap_or_else(|| 128 + status.signal().unwrap_or(0));
+            let code = status.code().unwrap_or_else(|| {
+                #[cfg(unix)]
+                {
+                    128 + status.signal().unwrap_or(0)
+                }
+                #[cfg(not(unix))]
+                {
+                    1
+                }
+            });
             return Ok(ExitCode::from(code as u8));
         }
     }
@@ -411,6 +424,7 @@ fn select_entry(
 
 fn capture(
     source: &Path,
+    sdk: Option<&toolchain::Toolchain>,
     json: bool,
 ) -> Result<(Vec<wire::Function>, Option<wire::ScriptEntry>), Failure> {
     fs::metadata(source)
@@ -424,16 +438,26 @@ fn capture(
         .map_err(|error| build_error(format!("cannot read {}: {error}", source.display())))?;
     let scratch = tempfile::tempdir().map_err(internal)?;
     let frame = scratch.path().join("frontend.frame");
-    let frontend = bundled_path("EXN_FRONTEND", option_env!("EXN_FRONTEND"))
-        .ok_or_else(|| invocation("use the Nix-packaged compiler to locate its frontend"))?;
-    let elixir = bundled_path("EXN_ELIXIR", option_env!("EXN_ELIXIR"))
-        .ok_or_else(|| invocation("use the Nix-packaged compiler to locate pinned Elixir"))?;
-    let frontend = PathBuf::from(frontend);
+    let (frontend, elixir, erlang) = if let Some(sdk) = sdk {
+        let (frontend, elixir, erlang) = sdk.frontend()?;
+        (frontend, elixir, Some(erlang))
+    } else {
+        let frontend =
+            bundled_path("EXN_FRONTEND", option_env!("EXN_FRONTEND")).ok_or_else(|| {
+                invocation("cannot locate the ExNative toolchain or development frontend")
+            })?;
+        let elixir = bundled_path("EXN_ELIXIR", option_env!("EXN_ELIXIR"))
+            .ok_or_else(|| invocation("cannot locate pinned Elixir"))?;
+        (
+            frontend.into(),
+            elixir.into(),
+            option_env!("EXN_ERLANG_BIN").map(PathBuf::from),
+        )
+    };
     let mut command = Command::new(elixir);
-    if let Some(erlang) = option_env!("EXN_ERLANG_BIN") {
+    if let Some(erlang) = erlang {
         let ambient = env::var_os("PATH");
-        let paths =
-            std::iter::once(PathBuf::from(erlang)).chain(ambient.iter().flat_map(env::split_paths));
+        let paths = std::iter::once(erlang).chain(ambient.iter().flat_map(env::split_paths));
         command.env("PATH", env::join_paths(paths).map_err(internal)?);
     }
     let result = command
@@ -502,6 +526,7 @@ fn build(
     dynamic: bool,
     archives: &[PathBuf],
     workers: Option<NonZeroUsize>,
+    sdk: Option<&toolchain::Toolchain>,
     json: bool,
 ) -> Result<(), Failure> {
     if !dynamic && !program.shared_foreign.is_empty() {
@@ -517,11 +542,16 @@ fn build(
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let output_directory = fs::File::open(parent)
-        .map_err(|error| build_error(format!("cannot open {}: {error}", parent.display())))?;
-    output_directory
-        .lock()
-        .map_err(|error| build_error(format!("cannot lock {}: {error}", parent.display())))?;
+    let _output_directory = if sdk.is_none() {
+        let directory = fs::File::open(parent)
+            .map_err(|error| build_error(format!("cannot open {}: {error}", parent.display())))?;
+        directory
+            .lock()
+            .map_err(|error| build_error(format!("cannot lock {}: {error}", parent.display())))?;
+        Some(directory)
+    } else {
+        None
+    };
 
     match fs::symlink_metadata(path) {
         Ok(_) => {
@@ -538,10 +568,6 @@ fn build(
             )));
         }
     }
-    let builder =
-        bundled_path("EXN_APP_BUILDER", option_env!("EXN_APP_BUILDER")).ok_or_else(|| {
-            invocation("use the Nix-packaged compiler to locate the application builder")
-        })?;
     let scratch = tempfile::tempdir().map_err(internal)?;
     let small_allocator = profile == ApplicationProfile::Small
         && program.target == Target::Native
@@ -551,6 +577,20 @@ fn build(
                 .capabilities
                 .contains_key("enum-map-join"));
     emit::package(program, scratch.path(), small_allocator).map_err(internal)?;
+    if let Some(sdk) = sdk {
+        let options = toolchain::BuildOptions {
+            profile,
+            dynamic,
+            workers,
+            archives,
+        };
+        return sdk.build(program, scratch, path, parent, options, json);
+    }
+    let builder = option_env!("EXN_APP_BUILDER")
+        .and_then(|path| bundled_path("EXN_APP_BUILDER", Some(path)))
+        .ok_or_else(|| {
+            invocation("cannot locate the ExNative toolchain or development application builder")
+        })?;
     let mut command = Command::new("nix");
     command
         .args(["build", "--file"])

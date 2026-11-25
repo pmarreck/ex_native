@@ -155,6 +155,61 @@
           -C ${compiler}/bin -cf "$out/exn.tar" exn
         ln -s ${compiler} "$out/compiler"
       '';
+      portableCompiler = compiler.overrideAttrs (old: {
+        EXN_FRONTEND = null;
+        EXN_ELIXIR = null;
+        EXN_ERLANG_BIN = null;
+        EXN_APP_BUILDER = null;
+        configurePhase = old.configurePhase + ''
+          export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="$CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS --remap-path-prefix=${compilerVendor}=/exnative-compiler-vendor"
+        '';
+        allowedReferences = [ ];
+      });
+      sdkVendor = pkgs.symlinkJoin {
+        name = "exnative-sdk-vendor";
+        paths = [ bigintVendor actorVendor graphemeVendor smallAllocatorVendor ];
+      };
+      sdkLayout = pkgs.writeText "exnative-toolchain.json" (builtins.toJSON {
+        version = 1;
+        frontend = "frontend";
+        elixir = "elixir/bin/elixir";
+        erlang_bin = "erlang/bin";
+        cargo = "rust/bin/cargo";
+        rustc = "rust/bin/rustc";
+        vendor = "vendor";
+        native = {
+          triple = target;
+          rustflags = [ "-Clinker=rust-lld" "-Clinker-flavor=ld.lld" "-Clink-self-contained=yes" ];
+          pcre2 = "pcre2/lib";
+          ryu = "ryu/lib";
+          small_sysroot = "small-sysroot";
+          fast_allocator = "fast-allocator/lib/libmimalloc.a";
+        };
+      });
+      # Qualification links to declared Nix development inputs. A release SDK
+      # must provide these files on hosts without a Nix store.
+      sdkFixture = pkgs.runCommand "exnative-sdk-fixture" { } ''
+        sdk="$out/lib/exnative"
+        mkdir -p "$out/bin" "$sdk"
+        install -m755 ${portableCompiler}/bin/exn "$out/bin/exn"
+        install -m644 ${sdkLayout} "$sdk/toolchain.json"
+        ln -s ${./frontend} "$sdk/frontend"
+        ln -s ${elixir} "$sdk/elixir"
+        ln -s ${beam.erlang} "$sdk/erlang"
+        ln -s ${rust} "$sdk/rust"
+        ln -s ${sdkVendor} "$sdk/vendor"
+        ln -s ${regexPcre2.out} "$sdk/pcre2"
+        ln -s ${floatShort} "$sdk/ryu"
+        ln -s ${smallSysroot} "$sdk/small-sysroot"
+        ln -s ${fastAllocator} "$sdk/fast-allocator"
+      '';
+      portableBuilds = pkgs.runCommand "exnative-offline-application-builds" {
+        nativeBuildInputs = [ pkgs.binutils pkgs.jq ];
+      } ''
+        bash ${./tests/m1/portable.sh} ${./tests/cli-helpers.sh} ${sdkFixture} \
+          ${./tests/m1/fixtures/hello.ex} ${./examples/actor-lifecycle.ex} ${./tests/ffi/scalars.ex} ${cFixtures}
+        touch "$out"
+      '';
       fixtures = ./tests/m1/fixtures;
       # Build compiler-produced application sources via the same function that
       # the public build command invokes. Nix builds this graph without nesting.
@@ -1228,6 +1283,6 @@
         release-check = releaseCheck;
         application-notices = applicationNotices;
       };
-      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream; };
+      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds; };
     };
 }
