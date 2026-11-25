@@ -1,4 +1,6 @@
 use crate::analysis::Type;
+use crate::shapes::Shapes;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Scalar {
@@ -72,28 +74,110 @@ impl Scalar {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Prototype {
     pub symbol: String,
-    pub result: Scalar,
+    pub result: Value,
     pub parameters: Vec<Parameter>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Parameter {
-    Scalar(Scalar),
+    Value(Value),
     BorrowedBytes,
 }
 
-impl Parameter {
-    pub fn elixir(self) -> Type {
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Value {
+    Scalar(Scalar),
+    Record(Record),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Record {
+    pub tag: String,
+    pub fields: Vec<Field>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Field {
+    pub name: String,
+    pub scalar: Scalar,
+    pub count: Option<usize>,
+}
+
+impl Record {
+    pub fn rust(&self) -> String {
+        format!("ExnCRecord_{}", self.tag)
+    }
+
+    pub fn name(&self) -> String {
+        format!("struct {}", self.tag)
+    }
+}
+
+impl Value {
+    fn parse(text: &str, records: &BTreeMap<String, Record>) -> Option<Self> {
+        if let Some(scalar) = Scalar::parse(text) {
+            return Some(Self::Scalar(scalar));
+        }
+        let words: Vec<_> = text.split_whitespace().collect();
+        let ["struct", tag] = words.as_slice() else {
+            return None;
+        };
+        records.get(*tag).cloned().map(Self::Record)
+    }
+
+    pub fn rust(&self) -> String {
+        match self {
+            Self::Scalar(scalar) => scalar.rust().into(),
+            Self::Record(record) => record.rust(),
+        }
+    }
+
+    pub fn name(&self) -> String {
+        match self {
+            Self::Scalar(scalar) => scalar.name().into(),
+            Self::Record(record) => record.name(),
+        }
+    }
+
+    pub fn elixir(&self, shapes: &mut Shapes) -> Type {
         match self {
             Self::Scalar(scalar) => scalar.elixir(),
+            Self::Record(record) => {
+                let fields = record
+                    .fields
+                    .iter()
+                    .map(|field| {
+                        let scalar = field.scalar.elixir();
+                        field
+                            .count
+                            .map_or(scalar, |count| shapes.tuple(vec![scalar; count]))
+                    })
+                    .collect();
+                shapes.tuple(fields)
+            }
+        }
+    }
+
+    pub fn contains(&self, scalar: Scalar) -> bool {
+        match self {
+            Self::Scalar(value) => *value == scalar,
+            Self::Record(record) => record.fields.iter().any(|field| field.scalar == scalar),
+        }
+    }
+}
+
+impl Parameter {
+    pub fn elixir(&self, shapes: &mut Shapes) -> Type {
+        match self {
+            Self::Value(value) => value.elixir(shapes),
             Self::BorrowedBytes => Type::Binary,
         }
     }
 
-    pub fn name(self) -> &'static str {
+    pub fn name(&self) -> String {
         match self {
-            Self::Scalar(scalar) => scalar.name(),
-            Self::BorrowedBytes => "const uint8_t *, size_t",
+            Self::Value(value) => value.name(),
+            Self::BorrowedBytes => "const uint8_t *, size_t".into(),
         }
     }
 }
@@ -103,6 +187,7 @@ impl Prototype {
         let source = std::str::from_utf8(source)
             .map_err(|_| "the C declaration must be UTF-8")?
             .trim();
+        let (source, records) = parse_records(source)?;
         let source = source.strip_suffix(';').unwrap_or(source).trim_end();
         let source = source
             .strip_prefix("extern ")
@@ -119,11 +204,11 @@ impl Prototype {
         if !identifier(symbol) {
             return Err("expected a C identifier for the symbol name");
         }
-        let result = Scalar::parse(result).ok_or("unsupported C return type")?;
+        let result = Value::parse(result, &records).ok_or("unsupported C return type")?;
         let parameters = match parameters.trim() {
             "void" => Vec::new(),
             "" => return Err("write (void) for a C function without parameters"),
-            parameters => parse_parameters(parameters)?,
+            parameters => parse_parameters(parameters, &records)?,
         };
         Ok(Self {
             symbol: symbol.into(),
@@ -131,9 +216,102 @@ impl Prototype {
             parameters,
         })
     }
+
+    pub fn records(&self) -> impl Iterator<Item = &Record> {
+        std::iter::once(&self.result)
+            .chain(
+                self.parameters
+                    .iter()
+                    .filter_map(|parameter| match parameter {
+                        Parameter::Value(value) => Some(value),
+                        Parameter::BorrowedBytes => None,
+                    }),
+            )
+            .filter_map(|value| match value {
+                Value::Record(record) => Some(record),
+                Value::Scalar(_) => None,
+            })
+    }
 }
 
-fn parse_parameters(parameters: &str) -> Result<Vec<Parameter>, &'static str> {
+fn parse_records(mut source: &str) -> Result<(&str, BTreeMap<String, Record>), &'static str> {
+    let mut records = BTreeMap::new();
+    while let Some((head, rest)) = source.split_once('{') {
+        if head.contains('(') {
+            break;
+        }
+        let words: Vec<_> = head.split_whitespace().collect();
+        let ["struct", tag] = words.as_slice() else {
+            return Err("expected a named C struct definition");
+        };
+        if !identifier(tag) {
+            return Err("expected a C identifier for the struct tag");
+        }
+        let (body, rest) = rest
+            .split_once('}')
+            .ok_or("missing end of C struct definition")?;
+        let body = body
+            .trim()
+            .strip_suffix(';')
+            .ok_or("C struct fields require semicolons")?;
+        let fields: Vec<_> = body.split(';').map(parse_field).collect::<Result<_, _>>()?;
+        for (index, field) in fields.iter().enumerate() {
+            if fields[..index].iter().any(|prior| prior.name == field.name) {
+                return Err("duplicate C struct field");
+            }
+        }
+        let record = Record {
+            tag: (*tag).into(),
+            fields,
+        };
+        if records.insert(record.tag.clone(), record).is_some() {
+            return Err("duplicate C struct tag");
+        }
+        source = rest
+            .trim_start()
+            .strip_prefix(';')
+            .ok_or("C struct definitions require a trailing semicolon")?
+            .trim_start();
+    }
+    Ok((source, records))
+}
+
+fn parse_field(text: &str) -> Result<Field, &'static str> {
+    let text = text.trim();
+    let (declaration, count) = if let Some((declaration, count)) = text
+        .strip_suffix(']')
+        .and_then(|text| text.rsplit_once('['))
+    {
+        let count = count
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .filter(|count| (1..=256).contains(count))
+            .ok_or("C struct arrays require a fixed length from 1 to 256")?;
+        (declaration.trim_end(), Some(count))
+    } else {
+        (text, None)
+    };
+    let (ty, name) = declaration
+        .rsplit_once(char::is_whitespace)
+        .ok_or("expected a C struct field type and name")?;
+    if !identifier(name) {
+        return Err("expected a C identifier for the struct field");
+    }
+    let scalar = Scalar::parse(ty)
+        .filter(|scalar| *scalar != Scalar::Void)
+        .ok_or("unsupported C struct field type")?;
+    Ok(Field {
+        name: name.into(),
+        scalar,
+        count,
+    })
+}
+
+fn parse_parameters(
+    parameters: &str,
+    records: &BTreeMap<String, Record>,
+) -> Result<Vec<Parameter>, &'static str> {
     let mut fields = parameters.split(',');
     let mut result = Vec::new();
     while let Some(field) = fields.next() {
@@ -161,19 +339,21 @@ fn parse_parameters(parameters: &str) -> Result<Vec<Parameter>, &'static str> {
             }
             Parameter::BorrowedBytes
         } else {
-            Parameter::Scalar(parse_parameter(field)?)
+            Parameter::Value(parse_parameter(field, records)?)
         };
         result.push(parameter);
     }
     Ok(result)
 }
 
-fn parse_parameter(text: &str) -> Result<Scalar, &'static str> {
-    let ty = Scalar::parse(text).or_else(|| {
+fn parse_parameter(text: &str, records: &BTreeMap<String, Record>) -> Result<Value, &'static str> {
+    let ty = Value::parse(text, records).or_else(|| {
         let (ty, name) = text.trim().rsplit_once(char::is_whitespace)?;
-        identifier(name).then(|| Scalar::parse(ty)).flatten()
+        identifier(name)
+            .then(|| Value::parse(ty, records))
+            .flatten()
     });
-    ty.filter(|ty| *ty != Scalar::Void)
+    ty.filter(|ty| *ty != Value::Scalar(Scalar::Void))
         .ok_or("unsupported C parameter type")
 }
 

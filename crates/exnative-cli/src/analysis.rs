@@ -7,7 +7,7 @@ mod tail;
 use crate::compare::Comparison;
 use crate::contracts::Contract;
 use crate::diagnostic::{Diagnostic, Span};
-use crate::ffi::{Prototype, Scalar};
+use crate::ffi::{Parameter, Prototype, Scalar, Value as CValue};
 use crate::int_checked::{BinaryOp, Unary};
 use crate::numeric;
 use crate::shapes::{Shape, Shapes};
@@ -2077,6 +2077,7 @@ pub fn analyze(
         }
     }
     if program.reachability.capabilities.contains_key("c-ffi") {
+        let mut records = BTreeMap::new();
         for function in program.functions.values() {
             let mut conflict = None;
             function.body.walk(&mut |expr| {
@@ -2093,6 +2094,18 @@ pub fn analyze(
                             )
                             .at(&expr.span)
                         });
+                    }
+                    for record in prototype.records() {
+                        let previous = records.entry(&record.tag).or_insert(record);
+                        if *previous != record {
+                            conflict.get_or_insert_with(|| {
+                                Diagnostic::error(
+                                    "EXN-FFI",
+                                    format!("conflicting C definitions for {}", record.name()),
+                                )
+                                .at(&expr.span)
+                            });
+                        }
                     }
                 }
             });
@@ -5975,28 +5988,33 @@ impl Analyzer<'_> {
                 &arguments.span,
             ));
         }
-        for (index, (item, &parameter)) in items.iter().zip(&prototype.parameters).enumerate() {
-            if item.ty != parameter.elixir() {
+        for (index, (item, parameter)) in items.iter().zip(&prototype.parameters).enumerate() {
+            let expected = parameter.elixir(&mut self.shapes);
+            if item.ty != expected {
+                let expected = match parameter {
+                    Parameter::Value(CValue::Record(_)) => "a matching tuple".into(),
+                    _ => format!("an Elixir {expected:?}"),
+                };
                 return Err(self.reject(
                     "EXN-FFI",
                     format!(
-                        "C argument {} requires an Elixir {:?} for {}",
+                        "C argument {} requires {} for {}",
                         index + 1,
-                        parameter.elixir(),
+                        expected,
                         parameter.name()
                     ),
                     &item.span,
                 ));
             }
         }
-        if prototype.result == Scalar::U64 {
+        if prototype.result.contains(Scalar::U64) {
             self.record_capability("c-ffi-unsigned", "uint64_t return type");
         }
-        if prototype.result.elixir() == Type::Float {
+        if prototype.result.contains(Scalar::F32) || prototype.result.contains(Scalar::F64) {
             self.record_capability("float-arithmetic", "C floating-point return");
         }
         Ok((
-            prototype.result.elixir(),
+            prototype.result.elixir(&mut self.shapes),
             ExprKind::ForeignCall {
                 prototype,
                 arguments: items,

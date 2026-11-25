@@ -50,6 +50,34 @@ uint32_t exnative_fixture_bytes(
     return result;
 }
 
+struct exn_pair {
+    double weight;
+    uint64_t index;
+};
+
+struct exn_window {
+    uint32_t id;
+    int32_t samples[3];
+    float scale;
+    uint64_t mask;
+};
+
+struct exn_pair exnative_fixture_pair(struct exn_pair input) {
+    input.weight *= 2.0;
+    input.index -= 7;
+    return input;
+}
+
+struct exn_window exnative_fixture_window(struct exn_window input, uint32_t offset) {
+    struct exn_window result = {
+        input.id + offset,
+        {input.samples[2], input.samples[1] * 2, input.samples[0]},
+        input.scale + 0.5f,
+        ~input.mask,
+    };
+    return result;
+}
+
 #ifdef EXN_C_ORACLE
 int main(void) {
     printf("%" PRId32 "\n", exnative_fixture_i32(INT32_MIN, 17));
@@ -68,5 +96,13 @@ int main(void) {
     printf("%" PRIu32 "\n", exnative_fixture_bytes(all_bytes, sizeof all_bytes, 7, slice, sizeof slice));
     printf("%" PRIu32 "\n", exnative_fixture_bytes(slice, 0, 5, slice, 0));
     printf("%" PRIu32 "\n", exnative_fixture_bytes(slice, 1, 0, slice, 0) * 4);
+    struct exn_pair pair = exnative_fixture_pair((struct exn_pair){-1.25, UINT64_MAX});
+    printf("%.1f\n%" PRIu64 "\n", pair.weight, pair.index);
+    struct exn_window window = exnative_fixture_window(
+        (struct exn_window){17, {-2147483647, -7, 2147483647}, 1.0f, 0}, 6
+    );
+    printf("%" PRIu32 "\n%" PRId32 "\n%" PRId32 "\n%" PRId32 "\n%.1f\n%" PRIu64 "\n",
+        window.id, window.samples[0], window.samples[1], window.samples[2], window.scale, window.mask);
+
 }
 #endif

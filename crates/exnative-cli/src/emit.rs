@@ -17,7 +17,7 @@ use crate::analysis::{
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
-use crate::ffi::{Parameter, Prototype, Scalar};
+use crate::ffi::{Parameter, Prototype, Scalar, Value as CValue};
 use crate::shapes::{Shape, Shapes};
 use crate::type_predicate::TypePredicate;
 use crate::wire::{BitOrder, RegexOption};
@@ -101,13 +101,31 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     {
         rust.push_str("#![feature(explicit_tail_calls)]\n\n");
     }
+    let records: BTreeMap<_, _> = program
+        .foreign
+        .values()
+        .flat_map(Prototype::records)
+        .map(|record| (&record.tag, record))
+        .collect();
+    for record in records.values() {
+        let name = record.rust();
+        writeln!(rust, "#[repr(C)]\nstruct {name} {{").unwrap();
+        for (index, field) in record.fields.iter().enumerate() {
+            let scalar = field.scalar.rust();
+            let ty = field
+                .count
+                .map_or_else(|| scalar.to_owned(), |count| format!("[{scalar}; {count}]"));
+            writeln!(rust, "    f{index}: {ty},").unwrap();
+        }
+        rust.push_str("}\n\n");
+    }
     for prototype in program.foreign.values() {
         let parameters = prototype
             .parameters
             .iter()
             .enumerate()
             .map(|(index, parameter)| match parameter {
-                Parameter::Scalar(scalar) => format!("arg{index}: {}", scalar.rust()),
+                Parameter::Value(value) => format!("arg{index}: {}", value.rust()),
                 Parameter::BorrowedBytes => format!("arg{index}: *const u8, len{index}: usize"),
             })
             .collect::<Vec<_>>()
@@ -3683,40 +3701,91 @@ fn expression<'a>(
     }
 }
 
+fn scalar_to_c(
+    value: &str,
+    scalar: Scalar,
+    argument: usize,
+    representation: Representation<'_>,
+) -> String {
+    let name = scalar.name();
+    let error = format!("RuntimeError::ForeignArgument({argument}, {name:?})");
+    match scalar {
+        Scalar::I32 | Scalar::U32 | Scalar::I64 | Scalar::U64 => {
+            let ty = scalar.rust();
+            let checked = if representation.bigint {
+                format!(
+                    "match &({value}) {{ Integer::Small(value) => {ty}::try_from(*value).ok(), Integer::Big(value) => {ty}::try_from(value.as_ref()).ok() }}"
+                )
+            } else {
+                format!("{ty}::try_from({value}).ok()")
+            };
+            format!("({checked}).ok_or({error})?")
+        }
+        Scalar::F64 => format!("f64::from_bits({value}.0)"),
+        Scalar::F32 => format!(
+            "{{ let _value = f64::from_bits({value}.0) as f32; if !_value.is_finite() {{ return Err({error}); }} _value }}"
+        ),
+        Scalar::Void => unreachable!("void can only be a return type"),
+    }
+}
+
+fn scalar_from_c(value: &str, scalar: Scalar, representation: Representation<'_>) -> String {
+    match scalar {
+        Scalar::U64 => format!("Integer::normalize(IBig::from({value}))"),
+        Scalar::I32 | Scalar::U32 | Scalar::I64 if representation.bigint => {
+            format!("Integer::Small(i64::from({value}))")
+        }
+        Scalar::I32 | Scalar::U32 | Scalar::I64 => format!("i64::from({value})"),
+        Scalar::F32 | Scalar::F64 => format!("Float(checked_float(f64::from({value}))?.to_bits())"),
+        Scalar::Void => "\"nil\"".into(),
+    }
+}
+
 fn emit_foreign_call(rust: &mut String, prototype: &Prototype, representation: Representation<'_>) {
     let mut arguments = Vec::new();
-    for (index, parameter) in prototype.parameters.iter().copied().enumerate() {
-        let Parameter::Scalar(parameter) = parameter else {
-            let borrowed = if representation.owned_binary {
-                format!("_arg{index}.as_bytes()")
-            } else {
-                format!("_arg{index}")
-            };
-            write!(rust, "let _bytes{index} = {borrowed}; let _native{index} = if _bytes{index}.is_empty() {{ b\"\\0\".as_ptr() }} else {{ _bytes{index}.as_ptr() }}; ").unwrap();
-            arguments.push(format!("_native{index}, _bytes{index}.len()"));
-            continue;
-        };
+    for (index, parameter) in prototype.parameters.iter().enumerate() {
         let argument = index + 1;
-        let name = parameter.name();
         match parameter {
-            Scalar::I32 | Scalar::U32 | Scalar::I64 | Scalar::U64 => {
-                let ty = parameter.rust();
-                let checked = if representation.bigint {
-                    format!(
-                        "match _arg{index} {{ Integer::Small(value) => {ty}::try_from(value).ok(), Integer::Big(value) => {ty}::try_from(value.as_ref()).ok() }}"
-                    )
+            Parameter::BorrowedBytes => {
+                let borrowed = if representation.owned_binary {
+                    format!("_arg{index}.as_bytes()")
                 } else {
-                    format!("{ty}::try_from(_arg{index}).ok()")
+                    format!("_arg{index}")
                 };
-                write!(rust, "let _native{index} = ({checked}).ok_or(RuntimeError::ForeignArgument({argument}, {name:?}))?; ").unwrap();
+                write!(rust, "let _bytes{index} = {borrowed}; let _native{index} = if _bytes{index}.is_empty() {{ b\"\\0\".as_ptr() }} else {{ _bytes{index}.as_ptr() }}; ").unwrap();
+                arguments.push(format!("_native{index}, _bytes{index}.len()"));
+                continue;
             }
-            Scalar::F64 => {
-                write!(rust, "let _native{index} = f64::from_bits(_arg{index}.0); ").unwrap()
+            Parameter::Value(CValue::Scalar(scalar)) => {
+                let expression =
+                    scalar_to_c(&format!("_arg{index}"), *scalar, argument, representation);
+                write!(rust, "let _native{index} = {expression}; ").unwrap();
             }
-            Scalar::F32 => {
-                write!(rust, "let _native{index} = f64::from_bits(_arg{index}.0) as f32; if !_native{index}.is_finite() {{ return Err(RuntimeError::ForeignArgument({argument}, {name:?})); }} ").unwrap();
+            Parameter::Value(CValue::Record(record)) => {
+                write!(rust, "let _native{index} = {} {{ ", record.rust()).unwrap();
+                for (field_index, field) in record.fields.iter().enumerate() {
+                    let value = format!("_arg{index}.{field_index}");
+                    write!(rust, "f{field_index}: ").unwrap();
+                    if let Some(count) = field.count {
+                        rust.push('[');
+                        for item in 0..count {
+                            let item = scalar_to_c(
+                                &format!("{value}.{item}"),
+                                field.scalar,
+                                argument,
+                                representation,
+                            );
+                            write!(rust, "{item}, ").unwrap();
+                        }
+                        rust.push(']');
+                    } else {
+                        let value = scalar_to_c(&value, field.scalar, argument, representation);
+                        rust.push_str(&value);
+                    }
+                    rust.push_str(", ");
+                }
+                rust.push_str("}; ");
             }
-            Scalar::Void => unreachable!("void can only be a return type"),
         }
         arguments.push(format!("_native{index}"));
     }
@@ -3727,16 +3796,32 @@ fn emit_foreign_call(rust: &mut String, prototype: &Prototype, representation: R
         prototype.symbol
     )
     .unwrap();
-    let result = match prototype.result {
-        Scalar::U64 => "Integer::normalize(IBig::from(_result))",
-        Scalar::I32 | Scalar::U32 | Scalar::I64 if representation.bigint => {
-            "Integer::Small(i64::from(_result))"
+    match &prototype.result {
+        CValue::Scalar(scalar) => rust.push_str(&scalar_from_c("_result", *scalar, representation)),
+        CValue::Record(record) => {
+            rust.push_str("crate::ExnShared::new((");
+            for (index, field) in record.fields.iter().enumerate() {
+                if let Some(count) = field.count {
+                    rust.push_str("crate::ExnShared::new((");
+                    for item in 0..count {
+                        let item = scalar_from_c(
+                            &format!("_result.f{index}[{item}]"),
+                            field.scalar,
+                            representation,
+                        );
+                        write!(rust, "{item}, ").unwrap();
+                    }
+                    rust.push_str(")), ");
+                } else {
+                    let value =
+                        scalar_from_c(&format!("_result.f{index}"), field.scalar, representation);
+                    write!(rust, "{value}, ").unwrap();
+                }
+            }
+            rust.push_str("))");
         }
-        Scalar::I32 | Scalar::U32 | Scalar::I64 => "i64::from(_result)",
-        Scalar::F32 | Scalar::F64 => "Float(checked_float(f64::from(_result))?.to_bits())",
-        Scalar::Void => "\"nil\"",
-    };
-    write!(rust, "{result} }}").unwrap();
+    }
+    rust.push_str(" }");
 }
 
 fn emit_map_insertion(

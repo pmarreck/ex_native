@@ -375,7 +375,7 @@ Run `exn run examples/ffi-abs.ex --entry ExNativeCAbs.main/0 --native --release`
 
 A `const uint8_t *` followed by `size_t` takes one Elixir binary in the argument list. The compiler supplies the pointer and the binary's byte length for that call. C code may read those bytes during the call. It must release all references to the buffer before returning. The musl fixture checks embedded NUL, empty input, all byte values, and a slice beginning at an unaligned bit position. [Borrowed-buffer fixture](../tests/ffi/scalars.ex)
 
-Structs, arrays, and owned handles are planned. Shared-library loading and callbacks are follow-up items. [LuaJIT FFI API](https://luajit.org/ext_ffi_api.html) · [Foreign-call policy](ExNative-SPEC.md#88-standard-library-and-foreign-call-policy)
+A literal prototype can include a named C struct definition before the function declaration. A by-value struct takes an Elixir tuple in declaration order. Fixed arrays of 1 through 256 scalar elements are tuple fields. Struct results use the same layout. The compiler rejects conflicting definitions and checks scalar widths inside the tuple before calling C. The independent musl program exercises a mixed integer and floating-point register return and a larger struct containing an array, padding, and a 64-bit integer. Standalone borrowed arrays, owned handles, shared libraries, and callbacks remain planned. [LuaJIT FFI API](https://luajit.org/ext_ffi_api.html) · [Foreign-call policy](ExNative-SPEC.md#88-standard-library-and-foreign-call-policy)
 
 ## Outside the version-1 subset
 
