@@ -183,6 +183,8 @@ When `Enum.join/1` immediately consumes `Enum.map/2` with binary results, the ge
 
 The same split calls also accept a compiled regex. The tests compare retained empty pieces, zero-width matches, Unicode and CRLF offsets, and the remaining bytes at the part limit. Regex splitting shares the native match loop used by replacement and returns slices of the original input.
 
+`String.starts_with?/2` accepts a binary or a typed list of binary prefixes. `String.replace_prefix/3` replaces one matching prefix and can return a slice when deleting it. Both operations compare bytes, including NUL and invalid UTF-8. Tests verify mixed prefix layouts, empty prefixes, matches within a grapheme, and argument evaluation order.
+
 `Map.new/2` runs a callback over a typed enumerable and builds the map directly from its key-value pairs. The tests verify callback effects in source order, replacement of duplicate keys, distinct integer and float keys, and empty input. The original XML attribute extraction uses `Regex.scan/3` and `Map.new/2` together.
 
 `Enum.reduce/3` supports the same sources with a known two-argument callback. The source, seed, and callback expressions run in that order before traversal. Tests exercise a callback that matches partial-byte bitstrings and moves its accumulator among atom, tuple, and bitstring layouts, including empty input and a custom enumerable.
@@ -248,7 +250,7 @@ The original Sparkline uses regex splitting, `Float.parse/1`, `Enum.min/1`, `Enu
 | Numbers to words with its integer-power dependency | Recursive nested list results do not settle on a finite layout after lowering mixed-element `Enum.join/2` |
 | Functional FizzBuzz currying | `:erlang.apply/2` after lowering `:erlang.fun_info/2` for `:arity` |
 | Regex exercise | An improper list |
-| XML | `String.starts_with?/2` after lowering regex scans and typed `Map.new/2` |
+| XML | Recursive return layout inference in `Xml.element/2` after lowering prefix tests and replacement |
 
 ## M7 reachability and pruning
 

@@ -415,6 +415,8 @@
         };
         string-split = applicationFor comprehensionFixtures "string-split" "NativeStringSplit.main/0" graphemeVendor;
         string-split-literal = applicationFor comprehensionFixtures "string-split" "NativeStringSplit.literal/0" null;
+        binary-prefix = applicationFor comprehensionFixtures "binary-prefix" "NativePrefix.main/0" null;
+        binary-prefix-literal = applicationFor comprehensionFixtures "binary-prefix" "NativePrefix.literal/0" null;
         regex-split = applicationWith comprehensionFixtures "regex-split" "NativeRegexSplit.main/0" { pcre2 = regexPcre2.out; };
         regex-scan = applicationWith comprehensionFixtures "regex-scan" "NativeRegexScan.main/0" {
           cargoVendor = bigintVendor;

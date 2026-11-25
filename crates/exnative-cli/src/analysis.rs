@@ -86,6 +86,8 @@ pub enum Adapter {
     Join { separator: bool },
     RangeNew,
     SplitWords,
+    StartsWith,
+    ReplacePrefix,
     SplitPattern { options: bool },
     TrimWhitespace(TrimOp),
     TrimPattern(TrimOp),
@@ -230,6 +232,8 @@ impl Adapter {
             }
             ("String", "match?", 2) => Some(Self::Regex(RegexCall::StringFirst)),
             ("String", "split", 1) => Some(Self::SplitWords),
+            ("String", "starts_with?", 2) => Some(Self::StartsWith),
+            ("String", "replace_prefix", 3) => Some(Self::ReplacePrefix),
             ("String", "split", arity @ (2 | 3)) => Some(Self::SplitPattern {
                 options: arity == 3,
             }),
@@ -383,6 +387,8 @@ impl Adapter {
             Self::FloatToString { erlang: false } => "Float.to_string/1",
             Self::FloatToString { erlang: true } => "erlang.float_to_binary/2",
             Self::SplitWords => "String.split/1",
+            Self::StartsWith => "String.starts_with?/2",
+            Self::ReplacePrefix => "String.replace_prefix/3",
             Self::SplitPattern { options: false } => "String.split/2",
             Self::SplitPattern { options: true } => "String.split/3",
             Self::TrimWhitespace(operation) => match operation {
@@ -493,6 +499,8 @@ impl Adapter {
             Self::Round => "round",
             Self::FloatToString { .. } => "float-formatting",
             Self::SplitWords => "split-words",
+            Self::StartsWith => "binary-starts-with",
+            Self::ReplacePrefix => "binary-replace-prefix",
             Self::SplitPattern { .. } => "split-pattern",
             Self::TrimWhitespace(_) => "trim-whitespace",
             Self::TrimPattern(_) => "trim-pattern",
@@ -894,6 +902,7 @@ impl TypedExpr {
                 regex: right,
                 ..
             }
+            | ExprKind::StartsWith(left, right)
             | ExprKind::RangeNew {
                 first: left,
                 last: right,
@@ -906,6 +915,15 @@ impl TypedExpr {
                 from_ref(items.as_ref()),
                 from_ref(separator.as_ref()),
                 conversion.as_ref().map(|(_, value)| value.as_ref()),
+            ),
+            ExprKind::ReplacePrefix {
+                subject,
+                prefix,
+                replacement,
+            } => (
+                from_ref(subject.as_ref()),
+                from_ref(prefix.as_ref()),
+                Some(replacement.as_ref()),
             ),
             ExprKind::ForReduce {
                 source,
@@ -1138,6 +1156,12 @@ pub enum ExprKind {
     BitBuild(Vec<BitPart>),
     StringToCharlist(Box<TypedExpr>),
     SplitWords(Box<TypedExpr>),
+    StartsWith(Box<TypedExpr>, Box<TypedExpr>),
+    ReplacePrefix {
+        subject: Box<TypedExpr>,
+        prefix: Box<TypedExpr>,
+        replacement: Box<TypedExpr>,
+    },
     SplitPattern {
         text: Box<TypedExpr>,
         pattern: Box<TypedExpr>,
@@ -3067,6 +3091,53 @@ impl Analyzer<'_> {
                 (
                     self.shapes.list(Some(Type::Binary)),
                     ExprKind::SplitWords(Box::new(value)),
+                )
+            }
+            Adapter::StartsWith => {
+                let subject = args.next().expect("resolved String.starts_with? subject");
+                let prefix = args.next().expect("resolved String.starts_with? prefix");
+                let valid_prefix = self.shapes.alternatives(&prefix.ty).iter().all(|&ty| {
+                    ty == Type::Binary
+                        || matches!(
+                            self.shapes.list_element(ty),
+                            Some(None | Some(Type::Binary))
+                        )
+                });
+                if subject.ty != Type::Binary || !valid_prefix {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "String.starts_with?/2 requires a binary subject and binary or list of binary prefixes",
+                        span,
+                    ));
+                }
+                (
+                    Type::Atom,
+                    ExprKind::StartsWith(Box::new(subject), Box::new(prefix)),
+                )
+            }
+            Adapter::ReplacePrefix => {
+                let subject = args.next().expect("resolved String.replace_prefix subject");
+                let prefix = args.next().expect("resolved String.replace_prefix prefix");
+                let replacement = args
+                    .next()
+                    .expect("resolved String.replace_prefix replacement");
+                if [subject.ty, prefix.ty, replacement.ty]
+                    .iter()
+                    .any(|&ty| ty != Type::Binary)
+                {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "String.replace_prefix/3 requires binary arguments",
+                        span,
+                    ));
+                }
+                (
+                    Type::Binary,
+                    ExprKind::ReplacePrefix {
+                        subject: Box::new(subject),
+                        prefix: Box::new(prefix),
+                        replacement: Box::new(replacement),
+                    },
                 )
             }
             Adapter::SplitPattern { .. } => {

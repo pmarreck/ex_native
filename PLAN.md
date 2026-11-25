@@ -24,7 +24,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 - [ ] Lower lazy `Stream.iterate/2` and `Stream.resource/3` through `Enum.take/2` and `Enum.fetch/2`, and verify early termination and resource cleanup against Elixir with the Fibonacci and Halton examples.
 - [ ] Extend `Kernel.inspect/1` to remaining typed values and native protocol implementations.
 - [ ] Stabilize recursive nested list results and qualify numbers-to-words.
-- [ ] Qualify the original XML parser starting with `String.starts_with?/2`.
+- [ ] Stabilize recursive result layouts in `Xml.element/2` and qualify the original XML parser.
 - [ ] Support typed improper lists and qualify the regex exercise.
 - [ ] Compile the original map-based maze and verify seeded output, topology, startup, and traversal time.
 - [ ] Survey the remaining Elixir snippets and add differential coverage for compilable workloads.

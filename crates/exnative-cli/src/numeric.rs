@@ -263,6 +263,7 @@ impl Proof<'_> {
             }
             ExprKind::Compare(_, left, right)
             | ExprKind::BinaryContains(left, right)
+            | ExprKind::StartsWith(left, right)
             | ExprKind::RangeNew {
                 first: left,
                 last: right,
@@ -295,6 +296,7 @@ impl Proof<'_> {
             | ExprKind::BinaryPart(_)
             | ExprKind::StringToCharlist(_)
             | ExprKind::SplitWords(_)
+            | ExprKind::ReplacePrefix { .. }
             | ExprKind::FloatParse { .. }
             | ExprKind::RoundFloat(_)
             | ExprKind::SplitPattern { .. }

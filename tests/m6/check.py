@@ -418,6 +418,36 @@ def check_map_new(source, paths, root, env):
             assert run(paths["map-new"]["executable"], *args, root=root, env=env) == oracle
 
 
+def check_binary_prefix(source, paths, root, env):
+    for args, expected in [
+        (("starts", "abc", "ab"), b"true\n"),
+        (("starts", "abc", "abcd"), b"false\n"),
+        (("starts", "", ""), b"true\n"),
+        (("starts", "é", "e"), b"true\n"),
+        (("list", "abc", "no", "ab"), b"true\n"),
+        (("list", "abc"), b"false\n"),
+        (("list", "", ""), b"true\n"),
+        (("dynamic", "abc", "none"), b"false\n"),
+        (("dynamic", "abc", "ab"), b"true\n"),
+        (("replace", "abcabc", "abc", "z"), b'"zabc"\n'),
+        (("replace", "abc", "abc", ""), b'""\n'),
+        (("replace", "abc", "", "prefix-"), b'"prefix-abc"\n'),
+        (("replace", "abc", "x", "unseen"), b'"abc"\n'),
+        (("replace", "é!", "e", "a"), '"á!"\n'.encode()),
+        (("binary",), b"true\n<<128>>\n"),
+        (("effects",), b"subject\nprefix\nreplacement\nabc\n"),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", "NativePrefix.main()", "--", *args,
+                     root=root, env=env)
+        assert oracle == expected, (args, oracle)
+        if paths:
+            assert run(paths["binary-prefix"]["executable"], *args, root=root, env=env) == oracle
+    literal = run("elixir", "-r", source, "-e", "NativePrefix.literal()", root=root, env=env)
+    assert literal == b"true\nfalse\n"
+    if paths:
+        assert run(paths["binary-prefix-literal"]["executable"], root=root, env=env) == literal
+
+
 def check_graphs(paths):
     if paths:
         for name, app in paths.items():
@@ -483,6 +513,9 @@ def check_graphs(paths):
             elif name in {"regex-scan", "map-new"}:
                 assert {"regex", "regex-scan", "regex-captures"} <= report["capabilities"].keys()
                 assert ("map-new" in report["capabilities"]) == (name == "map-new")
+            elif name in {"binary-prefix", "binary-prefix-literal"}:
+                assert "binary-starts-with" in report["capabilities"]
+                assert ("binary-replace-prefix" in report["capabilities"]) == (name == "binary-prefix")
             elif name == "enum-reduce":
                 assert {"enum-reduce", "enum-reduce-layouts", "custom-enumerable", "bit-segments"} <= report["capabilities"].keys()
             elif name == "into-bits":
@@ -513,6 +546,7 @@ if __name__ == "__main__":
         check_regex_split(fixtures / "regex-split.ex", paths, root, env)
         check_regex_scan(fixtures / "regex-scan.ex", paths, root, env)
         check_map_new(fixtures / "regex-scan.ex", paths, root, env)
+        check_binary_prefix(fixtures / "binary-prefix.ex", paths, root, env)
         check_enum_each(fixtures / "collectable.ex", paths, root, env)
         check_enum_filter(fixtures / "collectable.ex", paths, root, env)
         check_find_index(fixtures / "collectable.ex", paths, root, env)

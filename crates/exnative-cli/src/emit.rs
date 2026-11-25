@@ -100,6 +100,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .reachability
         .capabilities
         .contains_key("split-words");
+    let replace_prefix = program
+        .reachability
+        .capabilities
+        .contains_key("binary-replace-prefix");
     let split_pattern = program
         .reachability
         .capabilities
@@ -173,6 +177,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         owned_binary: chardata
             || binary_inspection
             || split_words
+            || replace_prefix
             || split_pattern
             || trim_whitespace
             || trim_pattern
@@ -285,6 +290,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     }
     if trim_pattern {
         rust.push_str(include_str!("runtime/trim_pattern.rs"));
+        rust.push('\n');
+    }
+    if replace_prefix {
+        rust.push_str(include_str!("runtime/replace_prefix.rs"));
         rust.push('\n');
     }
     if bit_runtime {
@@ -1597,6 +1606,33 @@ fn expression<'a>(
                 rust.push(')');
             }
         }
+        ExprKind::StartsWith(subject, prefix) => {
+            rust.push_str("{ let _subject = ");
+            expression(subject, indices, rust, line, mappings, representation);
+            rust.push_str("; let _prefix = ");
+            expression(prefix, indices, rust, line, mappings, representation);
+            if representation.owned_binary {
+                rust.push_str("; let _subject = _subject.as_bytes()");
+            }
+            let matched = prefix_test(prefix.ty, representation);
+            write!(
+                rust,
+                "; if {matched} {{ \"true\" }} else {{ \"false\" }} }}"
+            )
+            .unwrap();
+        }
+        ExprKind::ReplacePrefix {
+            subject,
+            prefix,
+            replacement,
+        } => {
+            rust.push_str("replace_prefix(");
+            for value in [subject, prefix, replacement] {
+                expression(value, indices, rust, line, mappings, representation);
+                rust.push_str(", ");
+            }
+            rust.push(')');
+        }
         ExprKind::SplitWords(value) => {
             rust.push_str("split_words(&(");
             expression(value, indices, rust, line, mappings, representation);
@@ -2829,6 +2865,31 @@ fn list_sequence(
                 "({items}).reduce(|kept, candidate| {{ let (_left, _right) = (&candidate, &kept); if {compare} {{ candidate }} else {{ kept }} }}).ok_or(RuntimeError::EmptyEnumeration)?"
             )
         }
+    }
+}
+
+fn prefix_test(ty: Type, representation: Representation<'_>) -> String {
+    let shapes = representation.shapes;
+    if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, shapes.get(ty)) {
+        let mut test = String::from("match _prefix { ");
+        for (index, member) in members.iter().enumerate() {
+            let branch = prefix_test(*member, representation);
+            write!(test, "Shape{id}::V{index}(_prefix) => {branch}, ").unwrap();
+        }
+        test.push('}');
+        test
+    } else if ty == Type::Binary {
+        if representation.owned_binary {
+            "_subject.starts_with(_prefix.as_bytes())".into()
+        } else {
+            "_subject.starts_with(_prefix)".into()
+        }
+    } else if list_element(ty, shapes).is_none() {
+        "false".into()
+    } else if representation.owned_binary {
+        "_prefix.iter().any(|candidate| _subject.starts_with(candidate.as_bytes()))".into()
+    } else {
+        "_prefix.iter().any(|candidate| _subject.starts_with(candidate))".into()
     }
 }
 

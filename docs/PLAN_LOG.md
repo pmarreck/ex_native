@@ -35,3 +35,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [M5] Lower `Regex.replace/3` with binary replacements and qualify RPN text cleanup (done 2026-11-24 19:38 EST, commit 61cabf3).
 - [x] [M6] Lower regex-delimited `String.split/2,3` with part limits and trimming (done 2026-11-24 19:42 EST, commit 1aa2750).
 - [x] [M6] Qualify the original Sparkline with float parsing, rounding, and typed list extrema (done 2026-11-24 19:48 EST, commit 5516a22).
+- [x] [M6] Lower regex scans and typed `Map.new/2` and qualify XML attribute extraction (done 2026-11-24 19:56 EST, commit e6fa1f7).
