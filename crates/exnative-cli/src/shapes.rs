@@ -327,7 +327,7 @@ impl Shapes {
             }
             Some(Shape::Map(None, _)) => true,
             Some(Shape::Map(Some((key, value)), fields))
-                if sorted_maps
+                if (sorted_maps || fields.as_ref().is_some_and(|fields| fields.len() <= 1))
                     && match key {
                         Type::Integer | Type::Binary => true,
                         Type::Atom => {
@@ -576,9 +576,10 @@ impl Shapes {
     ) -> Type {
         let facts = atoms.filter(|atoms| {
             fields.is_some_and(|(key, storage)| {
-                // Inspect needs the literal key set when the storage could
-                // hold an atom under the struct tag.
-                (key == Type::Atom && self.alternatives(&storage).contains(&Type::Atom))
+                // A singleton is order-independent even inside another value.
+                // Inspect also needs to recognize a possible struct tag.
+                atoms.len() == 1
+                    || (key == Type::Atom && self.alternatives(&storage).contains(&Type::Atom))
                     || atoms.values().any(|&field| field != storage)
             })
         });

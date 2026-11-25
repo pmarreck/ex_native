@@ -110,6 +110,7 @@ defmodule NativeMapInspect do
 
     IO.puts(inspect(%{}, []))
     IO.puts(inspect(%{text => :single}))
+    IO.puts(inspect(packet(text)))
     IO.puts(inspect(%{z: 0, m: %{z: :last, a: :first}, a: text}, custom_options: [sort_maps: true]))
     IO.puts(inspect(%{:one => text, String => :module}, custom_options: [sort_maps: true]))
     IO.puts(inspect(%{Elixir => :root, z: 1}, custom_options: [sort_maps: true]))
@@ -122,6 +123,8 @@ defmodule NativeMapInspect do
   def unsorted do
     IO.puts(inspect(%{z: 2, a: 1}))
   end
+
+  defp packet(text), do: {:reply, %{nested: %{text: text}}}
 end
 
 defmodule NativeMapInspectStructTag do
