@@ -22,6 +22,13 @@ impl Equality {
                 {
                     equality.require(operation.exact(), left.ty, right.ty, representation);
                 }
+                if let ExprKind::ListMember(needle, list) = &expr.kind {
+                    for &member in representation.shapes.alternatives(&list.ty) {
+                        if let Some(Some(item)) = representation.shapes.list_element(member) {
+                            equality.require(true, needle.ty, item, representation);
+                        }
+                    }
+                }
             });
         }
         equality

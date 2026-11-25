@@ -198,6 +198,20 @@ def check_chardata(source, paths, root, env):
         if paths:
             native = run(paths[name]["executable"], root=root, env=env, status=1)
             assert native.stdout == oracle.stdout and native.stderr == message
+    for argument, detail in [
+        ("later-binary", b"invalid encoding starting at <<255>>"),
+        ("interrupted", b"invalid encoding starting at <<226>>"),
+        ("invalid-continuation", b"invalid encoding starting at <<226>>"),
+        ("incomplete", b"incomplete encoding starting at <<226, 130>>"),
+        ("after-split", b"invalid encoding starting at <<255, 97>>"),
+    ]:
+        message = b"** (UnicodeConversionError) " + detail + b"\n"
+        oracle = run("elixir", "-r", source, "-e", "NativeChardata.invalid_segments()", "--", argument,
+                     root=root, env=env, status=1)
+        assert oracle.stdout == b"" and oracle.stderr.startswith(message), oracle.stderr
+        if paths:
+            actual = run(paths["chardata-invalid-segments"]["executable"], argument, root=root, env=env, status=1)
+            assert actual.stdout == b"" and actual.stderr == message, actual.stderr
     calendar = run("elixir", "-r", source, "-e", "NativeChardata.calendar()", root=root, env=env)
     assert calendar.stdout == b"2024\n2\n29\n12\n123456\n6\n29\n56\nEtc/UTC\n0\n"
     if paths:

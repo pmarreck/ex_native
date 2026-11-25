@@ -352,6 +352,7 @@ impl Proof<'_> {
             | ExprKind::Join { .. }
             | ExprKind::Regex { .. }
             | ExprKind::RegexCompile { .. }
+            | ExprKind::ListMember(..)
             | ExprKind::ForeignCall { .. }
             | ExprKind::RegexReplace { .. }
             | ExprKind::Cond(_)

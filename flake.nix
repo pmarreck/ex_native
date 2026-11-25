@@ -351,6 +351,7 @@
         trim-edges = applicationFor bitFixtures "chardata" "NativeChardata.trim_edges/0" null;
         trim-empty-pattern = applicationFor bitFixtures "chardata" "NativeChardata.trim_empty_pattern/0" null;
         chardata-list = applicationFor bitFixtures "chardata" "NativeChardata.bad_list/0" null;
+        chardata-invalid-segments = applicationFor bitFixtures "chardata" "NativeChardata.invalid_segments/0" null;
         chardata-binary = applicationFor bitFixtures "chardata" "NativeChardata.bad_binary/0" null;
         chardata-puts = applicationFor bitFixtures "chardata" "NativeChardata.bad_puts/0" null;
         calendar = applicationFor bitFixtures "chardata" "NativeChardata.calendar/0" null;
@@ -604,10 +605,15 @@
         ${applicationFor upstreamFixtures "integer" "NativeUpstreamInteger.main/0" bigintVendor} > integer.out
         ${applicationFor upstreamFixtures "list" "NativeUpstreamList.main/0" null} > list.out
         ${applicationFor upstreamFixtures "string" "NativeUpstreamString.main/0" graphemeVendor} > string.out
+        ${applicationFor upstreamFixtures "sigils" "NativeUpstreamSigils.main/0" null} > sigils.out
         diff -u ${upstreamFixtures}/bitwise.cases bitwise.out
         diff -u ${upstreamFixtures}/integer.cases integer.out
         diff -u ${upstreamFixtures}/list.cases list.out
         diff -u ${upstreamFixtures}/string.cases string.out
+        diff -u ${upstreamFixtures}/sigils.cases sigils.out
+        elixir -r ${./tests/upstream/sigils.ex} -e "NativeBuiltinSigils.main()" -- café > builtin-beam.out
+        ${applicationWith ./tests/upstream "sigils" "NativeBuiltinSigils.main/0" { pcre2 = regexPcre2.out; }} café > builtin-native.out
+        diff -u builtin-beam.out builtin-native.out
         for argument in integer float; do
           elixir -r ${./tests/upstream/floor-div.ex} -e "NativeUpstreamFloorDiv.main()" -- "$argument" > floor-beam.out
           ${applicationFor ./tests/upstream "floor-div" "NativeUpstreamFloorDiv.main/0" bigintVendor} "$argument" > floor-native.out
@@ -636,7 +642,7 @@
           echo "UTF-8 code point traversal unexpectedly linked grapheme segmentation" >&2
           exit 1
         fi
-        echo "Pinned Elixir Bitwise and selected Integer, List, and String tests passed as native programs"
+        echo "Pinned Elixir Bitwise and selected Integer, List, String, and sigil tests passed as native programs"
         touch "$out"
       '';
       etf = pkgs.runCommand "exnative-etf-check" {

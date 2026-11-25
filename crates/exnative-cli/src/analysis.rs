@@ -178,12 +178,14 @@ pub enum Adapter {
     Round,
     FloatToString { erlang: bool },
     ListToString,
+    ListToCharlist,
     BooleanNot,
     ErlangError,
     ArgumentException,
     FunctionArity,
     FunctionApply,
     ListPredicate(ListPredicate),
+    ListMember,
     Transfer(TransferKind),
     IntegerUnary(Unary),
     IntegerBinary(BinaryOp),
@@ -390,6 +392,7 @@ impl Adapter {
             ("Enum", "each", 2) => Some(Self::Iterate(Iteration::EnumEach)),
             ("Enum", "filter", 2) => Some(Self::Iterate(Iteration::EnumFilter)),
             ("Map", "new", 2) => Some(Self::Iterate(Iteration::MapNew)),
+            ("lists", "member", 2) => Some(Self::ListMember),
             ("Enum", "find_index", 2) => Some(Self::ListPredicate(ListPredicate::FindIndex)),
             ("Enum", "split_with", 2) => Some(Self::ListPredicate(ListPredicate::SplitWith)),
             ("Enum", "reduce", 3) => Some(Self::EnumReduce),
@@ -402,6 +405,7 @@ impl Adapter {
             ("erlang", "float_to_binary", 2) => Some(Self::FloatToString { erlang: true }),
             ("Kernel", "=~", 2) => Some(Self::Regex(RegexCall::Operator)),
             ("List", "to_string", 1) => Some(Self::ListToString),
+            ("List", "to_charlist", 1) => Some(Self::ListToCharlist),
             ("erlang", "andalso", 2) => Some(Self::ShortBoolean(BooleanOp::And)),
             ("erlang", "orelse", 2) => Some(Self::ShortBoolean(BooleanOp::Or)),
             ("erlang", "not", 1) => Some(Self::BooleanNot),
@@ -564,12 +568,14 @@ impl Adapter {
             Self::Regex(RegexCall::StringFirst) => "String.match?/2",
             Self::Regex(RegexCall::Operator) | Self::BinaryContains => "Kernel.=~/2",
             Self::ListToString => "List.to_string/1",
+            Self::ListToCharlist => "List.to_charlist/1",
             Self::BooleanNot => "Kernel.not/1",
             Self::ErlangError => "erlang.error/1",
             Self::ArgumentException => "ArgumentError.exception/1",
             Self::FunctionArity => "erlang.fun_info/2",
             Self::FunctionApply => "Kernel.apply/2",
             Self::ListPredicate(ListPredicate::FindIndex) => "Enum.find_index/2",
+            Self::ListMember => ":lists.member/2",
             Self::ListPredicate(ListPredicate::SplitWith) => "Enum.split_with/2",
             Self::Transfer(TransferKind::Throw) => "Kernel.throw/1",
             Self::Transfer(TransferKind::Exit) => "Kernel.exit/1",
@@ -689,7 +695,7 @@ impl Adapter {
         match self {
             Self::Puts => "stdout",
             Self::InspectBinary => "binary-inspection",
-            Self::StringToCharlist | Self::ListToString => "utf8-chardata",
+            Self::StringToCharlist | Self::ListToString | Self::ListToCharlist => "utf8-chardata",
             Self::Grapheme(GraphemeOp::Codepoints | GraphemeOp::NextCodepoint) => "utf8-codepoints",
             Self::Grapheme(_) | Self::GraphemeRange(_) => "unicode-grapheme",
             Self::Regex(_) | Self::RegexReplace { .. } => "regex",
@@ -745,6 +751,7 @@ impl Adapter {
             Self::FunctionArity => "function-introspection",
             Self::FunctionApply => "function-apply",
             Self::ListPredicate(ListPredicate::FindIndex) => "enum-find-index",
+            Self::ListMember => "list-membership",
             Self::ListPredicate(ListPredicate::SplitWith) => "enum-split-with",
             Self::Transfer(TransferKind::Throw) => "throw",
             Self::Transfer(TransferKind::Exit) => "exit",
@@ -1245,6 +1252,7 @@ impl TypedExpr {
                 regex: right,
                 ..
             }
+            | ExprKind::ListMember(left, right)
             | ExprKind::StartsWith(left, right) => {
                 (from_ref(left.as_ref()), from_ref(right.as_ref()), None)
             }
@@ -1575,6 +1583,7 @@ pub enum ExprKind {
         arguments: Box<TypedExpr>,
     },
     BadFunction(Box<TypedExpr>),
+    ListMember(Box<TypedExpr>, Box<TypedExpr>),
     ListPredicate {
         operation: ListPredicate,
         source: Box<TypedExpr>,
@@ -4350,6 +4359,14 @@ impl Analyzer<'_> {
                 let value = self.chardata_value(argument, false)?;
                 (value.ty, value.kind)
             }
+            Adapter::ListToCharlist => {
+                let argument = args.next().expect("resolved List.to_charlist arity");
+                let value = self.chardata_value(argument, false)?;
+                (
+                    self.shapes.list(Some(Type::Integer)),
+                    ExprKind::StringToCharlist(Box::new(value)),
+                )
+            }
             Adapter::TrimWhitespace(operation) => {
                 let value = args.next().expect("resolved String trim arity");
                 if value.ty != Type::Binary {
@@ -4385,6 +4402,21 @@ impl Analyzer<'_> {
                 let first = args.next().expect("resolved iteration arity");
                 let second = args.next().expect("resolved iteration arity");
                 return self.iterate([first, second], operation, span, false);
+            }
+            Adapter::ListMember => {
+                let value = args.next().expect("resolved membership needle");
+                let list = args.next().expect("resolved membership list");
+                if !self.shapes.is_list_domain(list.ty) {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "native :lists.member/2 requires a typed proper list",
+                        &list.span,
+                    ));
+                }
+                (
+                    Type::Atom,
+                    ExprKind::ListMember(Box::new(value), Box::new(list)),
+                )
             }
             Adapter::ListPredicate(operation) => {
                 let source = args.next().expect("resolved list predicate arity");

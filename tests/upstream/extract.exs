@@ -42,9 +42,21 @@ defmodule NativeUpstreamExtract do
              "reverse/1",
              "codepoints/1",
              "next_codepoint/1"
+           ]},
+          {"kernel/sigils", NativeUpstreamSigils,
+           [
+             "sigil s",
+             "sigil s with heredoc",
+             "sigil S",
+             "sigil S newline",
+             "sigil S with heredoc",
+             "sigil c",
+             "sigil C",
+             "sigils matching"
            ]}
         ] do
       path = Path.join(test_root, file <> "_test.exs")
+      output_name = Path.basename(file)
       source = File.read!(path)
       {:__block__, _, [_, {:defmodule, _, [_, [do: {:__block__, _, forms}]]} = original]} =
         Code.string_to_quoted!(source, file: path)
@@ -130,12 +142,12 @@ defmodule NativeUpstreamExtract do
 
       header = source |> String.split("\n\n", parts: 2) |> hd()
       File.write!(
-        Path.join(output, file <> ".ex"),
+        Path.join(output, output_name <> ".ex"),
         header <> "\n\n" <> Macro.to_string(program) <> "\n"
       )
 
       File.write!(
-        Path.join(output, file <> ".cases"),
+        Path.join(output, output_name <> ".cases"),
         Enum.map_join(tests, "", fn {name, _} -> name <> "\n" end)
       )
     end

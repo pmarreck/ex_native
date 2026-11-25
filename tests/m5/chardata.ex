@@ -36,6 +36,16 @@ defmodule NativeChardata do
     List.to_string([?A, 0xD800])
   end
 
+  def invalid_segments do
+    case System.argv() do
+      ["later-binary"] -> List.to_string([<<255>>, "after"])
+      ["interrupted"] -> List.to_charlist([<<0xE2>>, [8364]])
+      ["invalid-continuation"] -> List.to_charlist([<<0xE2>>, <<0x82, ?f>>, "after"])
+      ["incomplete"] -> List.to_charlist([<<0xE2>>, [<<0x82>>], []])
+      ["after-split"] -> List.to_charlist([<<0xE2>>, <<0x82, 0xAC, 255, 97>>, "later"])
+    end
+  end
+
   def word_sigil do
     input = List.first(System.argv(), "café\u2003tea")
     words = ~w[head #{input} tail]s

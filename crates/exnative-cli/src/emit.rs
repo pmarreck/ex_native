@@ -462,7 +462,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         if chardata {
             rust.push_str(
                 r#"impl AppendUtf8 for BinaryList {
-    fn append_utf8(&self, bytes: &mut Vec<u8>) -> Result<(), String> {
+    fn append_utf8(&self, bytes: &mut ChardataBytes) -> Result<(), String> {
         for item in self.as_slice() {
             item.append_utf8(bytes)?;
         }
@@ -1004,7 +1004,7 @@ fn emit_shapes(rust: &mut String, representation: Representation<'_>) {
                     rust.push_str("} } }\n\n");
                 }
                 if representation.chardata && representation.shapes.is_chardata(Type::Shape(id)) {
-                    writeln!(rust, "impl AppendUtf8 for Shape{id} {{ fn append_utf8(&self, bytes: &mut Vec<u8>) -> Result<(), String> {{ match self {{").unwrap();
+                    writeln!(rust, "impl AppendUtf8 for Shape{id} {{ fn append_utf8(&self, bytes: &mut ChardataBytes) -> Result<(), String> {{ match self {{").unwrap();
                     for index in 0..types.len() {
                         writeln!(
                             rust,
@@ -1109,6 +1109,23 @@ fn map_fields(ty: Type, shapes: &Shapes) -> Option<(Type, Type)> {
 
 fn list_element(ty: Type, shapes: &Shapes) -> Option<Type> {
     shapes.list_element(ty).expect("analysis requires a list")
+}
+
+fn list_member(value: &str, source: Type, needle: Type, shapes: &Shapes) -> String {
+    if let (Type::Shape(id), Some(Shape::Union(members))) = (source, shapes.get(source)) {
+        let mut search = format!("match {value} {{ ");
+        for (index, &member) in members.iter().enumerate() {
+            let found = list_member("_member", member, needle, shapes);
+            write!(search, "Shape{id}::V{index}(_member) => {found}, ").unwrap();
+        }
+        search.push('}');
+        return search;
+    }
+    let Some(element) = list_element(source, shapes) else {
+        return "false".into();
+    };
+    let compare = equality::function_name(true, needle, element);
+    format!("({value}).iter().any(|_item| {compare}(&_needle, _item))")
 }
 
 fn list_iteration(rust: &mut String, source: Type, domain: &ListDomain, shapes: &Shapes) {
@@ -2752,6 +2769,14 @@ fn expression<'a>(
             write!(rust, "; if {test} {{ ").unwrap();
             expression(body, indices, rust, line, mappings, representation);
             rust.push_str(" } else { \"nil\" } }");
+        }
+        ExprKind::ListMember(needle, list) => {
+            rust.push_str("{ let _needle = ");
+            expression(needle, indices, rust, line, mappings, representation);
+            rust.push_str("; let _list = ");
+            expression(list, indices, rust, line, mappings, representation);
+            let search = list_member("&_list", list.ty, needle.ty, representation.shapes);
+            write!(rust, "; if {search} {{ \"true\" }} else {{ \"false\" }} }}").unwrap();
         }
         ExprKind::ListPredicate {
             operation,
