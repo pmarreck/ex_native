@@ -288,6 +288,7 @@ impl Proof<'_> {
             | ExprKind::StringToCharlist(_)
             | ExprKind::SplitWords(_)
             | ExprKind::SplitPattern { .. }
+            | ExprKind::RegexSplit { .. }
             | ExprKind::TrimWhitespace(..)
             | ExprKind::TrimPattern(..)
             | ExprKind::ListAccess(..)

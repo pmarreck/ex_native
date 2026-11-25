@@ -16,7 +16,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 ## M5
 
 - [ ] Qualify Unicode grapheme operations and remaining built-in sigils including regex.
-- [ ] Lower `Regex.replace/3` and qualify RPN text cleanup.
+- [ ] Qualify regex function replacements, replacement options, and match-limit diagnostics.
 
 ## M6
 
@@ -24,7 +24,8 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 - [ ] Lower lazy `Stream.iterate/2` and `Stream.resource/3` through `Enum.take/2` and `Enum.fetch/2`, and verify early termination and resource cleanup against Elixir with the Fibonacci and Halton examples.
 - [ ] Extend `Kernel.inspect/1` to remaining typed values and native protocol implementations.
 - [ ] Stabilize recursive nested list results and qualify numbers-to-words.
-- [ ] Lower regex-delimited `String.split/2,3` and qualify sparkline and XML.
+- [ ] Qualify sparkline starting with `Float.parse/1` and numeric operations.
+- [ ] Qualify the original XML parser starting with `Map.new/2` and `Regex.scan/3`.
 - [ ] Support typed improper lists and qualify the regex exercise.
 - [ ] Compile the original map-based maze and verify seeded output, topology, startup, and traversal time.
 - [ ] Survey the remaining Elixir snippets and add differential coverage for compilable workloads.

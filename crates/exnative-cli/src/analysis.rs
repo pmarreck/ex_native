@@ -856,6 +856,11 @@ impl TypedExpr {
                 pattern: right,
                 ..
             }
+            | ExprKind::RegexSplit {
+                text: left,
+                regex: right,
+                ..
+            }
             | ExprKind::RangeNew {
                 first: left,
                 last: right,
@@ -1106,6 +1111,12 @@ pub enum ExprKind {
         parts: Option<usize>,
         trim: bool,
         empty_pattern: bool,
+    },
+    RegexSplit {
+        text: Box<TypedExpr>,
+        regex: Box<TypedExpr>,
+        parts: Option<usize>,
+        trim: bool,
     },
     TrimWhitespace(TrimOp, Box<TypedExpr>),
     TrimPattern(TrimOp, Box<TypedExpr>, Box<TypedExpr>),
@@ -2977,17 +2988,33 @@ impl Analyzer<'_> {
             Adapter::SplitPattern { .. } => {
                 let text = args.next().expect("resolved String.split text");
                 let pattern = args.next().expect("resolved String.split pattern");
-                if text.ty != Type::Binary || pattern.ty != Type::Binary {
+                if text.ty != Type::Binary {
                     return Err(self.reject(
                         "EXN-TYPE",
-                        "native String.split requires a binary and a binary pattern",
-                        span,
+                        "String.split requires a binary subject",
+                        &text.span,
                     ));
                 }
                 let (parts, trim) = match args.next() {
                     Some(options) => self.split_options(&options)?,
                     None => (None, false),
                 };
+                let result = self.shapes.list(Some(Type::Binary));
+                if pattern.ty != Type::Binary {
+                    let regex = self.regex_program_input(pattern)?;
+                    self.record_capability("regex", adapter.name());
+                    self.record_capability("regex-split", adapter.name());
+                    return Ok((
+                        result,
+                        ExprKind::RegexSplit {
+                            text: Box::new(text),
+                            regex: Box::new(regex),
+                            parts,
+                            trim,
+                        },
+                    ));
+                }
+                self.record_capability("split-binary-pattern", adapter.name());
                 let empty_pattern =
                     !matches!(&pattern.kind, ExprKind::Binary(bytes) if !bytes.is_empty());
                 if empty_pattern {
@@ -2995,7 +3022,7 @@ impl Analyzer<'_> {
                     self.record_capability("split-grapheme-pattern", adapter.name());
                 }
                 (
-                    self.shapes.list(Some(Type::Binary)),
+                    result,
                     ExprKind::SplitPattern {
                         text: Box::new(text),
                         pattern: Box::new(pattern),

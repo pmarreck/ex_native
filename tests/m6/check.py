@@ -347,6 +347,30 @@ def check_string_split(source, paths, root, env):
             assert run(paths[key]["executable"], *args, root=root, env=env) == oracle
 
 
+def check_regex_split(source, paths, root, env):
+    for args, expected in [
+        (("default", "", ""), b'1\n""\n'),
+        (("trim", "", ""), b"0\n"),
+        (("default", "a", "a"), b'2\n""\n""\n'),
+        (("default", " ", " a   b "), b'6\n""\n"a"\n""\n""\n"b"\n""\n'),
+        (("trim", " ", " a   b    c   "), b'3\n"a"\n"b"\n"   c   "\n'),
+        (("parts", r"\s+", 'tag   id="v" x="y"'), b'2\n"tag"\n"id=\\"v\\" x=\\"y\\""\n'),
+        (("parts", "", "ab"), b'2\n""\n"ab"\n'),
+        (("default", "(?:|a)", "ab"), b'4\n""\n""\n"b"\n""\n'),
+        (("default", "a*", "baab"), b'4\n""\n"b"\n"b"\n""\n'),
+        (("default", "(?=z)", "abczz"), b'3\n"abc"\n"z"\n"z"\n'),
+        (("default", "(*CRLF)a*", "\r\nb\r\n"), b'5\n""\n"\\r\\n"\n"b"\n"\\r\\n"\n""\n'),
+        (("unicode", "", "café🙂"), '7\n""\n"c"\n"a"\n"f"\n"é"\n"🙂"\n""\n'.encode()),
+        (("unicode", "(?=é)|é", "xééy"), b'4\n"x"\n""\n""\n"y"\n'),
+        (("default", "--", "unmatched"), b'1\n"unmatched"\n'),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", "NativeRegexSplit.main()", "--", *args,
+                     root=root, env=env)
+        assert oracle == expected, (args, oracle)
+        if paths:
+            assert run(paths["regex-split"]["executable"], *args, root=root, env=env) == oracle
+
+
 def check_graphs(paths):
     if paths:
         for name, app in paths.items():
@@ -357,8 +381,10 @@ def check_graphs(paths):
             expected = ["ibig"] if name in bigint else []
             if name == "enum-string-join":
                 expected = ["ibig", "otp-ryu"]
-            if name == "string-split":
+            elif name == "string-split":
                 expected = ["unicode-segmentation"]
+            elif name == "regex-split":
+                expected = ["pcre2"]
             assert report["dependencies"] == expected, (name, report["dependencies"])
             if name in {"reductions", "reduce-mismatch", "reduce-layouts"}:
                 assert "for-reduce" in report["capabilities"]
@@ -400,8 +426,11 @@ def check_graphs(paths):
                 assert "String.Chars.NativeJoinedWord.to_string/1" in report["functions"]
                 assert "enum-map-join" not in report["capabilities"]
             elif name in {"string-split", "string-split-literal"}:
-                assert "split-pattern" in report["capabilities"]
+                assert {"split-pattern", "split-binary-pattern"} <= report["capabilities"].keys()
                 assert ("split-grapheme-pattern" in report["capabilities"]) == (name == "string-split")
+            elif name == "regex-split":
+                assert {"regex", "regex-split", "split-pattern"} <= report["capabilities"].keys()
+                assert "split-binary-pattern" not in report["capabilities"]
             elif name == "enum-reduce":
                 assert {"enum-reduce", "enum-reduce-layouts", "custom-enumerable", "bit-segments"} <= report["capabilities"].keys()
             elif name == "into-bits":
@@ -429,6 +458,7 @@ if __name__ == "__main__":
         check_enum_map_join(fixtures / "collectable.ex", paths, root, env)
         check_string_join(fixtures / "string-join.ex", paths, root, env)
         check_string_split(fixtures / "string-split.ex", paths, root, env)
+        check_regex_split(fixtures / "regex-split.ex", paths, root, env)
         check_enum_each(fixtures / "collectable.ex", paths, root, env)
         check_enum_filter(fixtures / "collectable.ex", paths, root, env)
         check_find_index(fixtures / "collectable.ex", paths, root, env)

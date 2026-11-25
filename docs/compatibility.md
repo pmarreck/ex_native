@@ -177,6 +177,8 @@ When `Enum.join/1` immediately consumes `Enum.map/2` with binary results, the ge
 
 `String.split/2,3` accepts a single binary delimiter and literal `parts` and `trim` options. Nonempty delimiters split by byte position. An empty delimiter splits at grapheme boundaries, including the leading and trailing empty pieces when requested. The tests cover repeated delimiters, invalid UTF-8, Unicode clusters, and early termination at the part limit. A known nonempty delimiter omits the grapheme dependency.
 
+The same split calls also accept a compiled regex. The tests compare retained empty pieces, zero-width matches, Unicode and CRLF offsets, and the remaining bytes at the part limit. Regex splitting shares the native match loop used by replacement and returns slices of the original input.
+
 `Enum.reduce/3` supports the same sources with a known two-argument callback. The source, seed, and callback expressions run in that order before traversal. Tests exercise a callback that matches partial-byte bitstrings and moves its accumulator among atom, tuple, and bitstring layouts, including empty input and a custom enumerable.
 
 ## Comprehension generators and reductions
@@ -237,9 +239,9 @@ The original printable-binary codec matches Elixir's encoded text and round-trip
 | Halton and streaming Fibonacci | `Stream.resource/3` and `Stream.iterate/2`, respectively, upstream of `Enum.take/2` and `Enum.fetch/2` |
 | Numbers to words with its integer-power dependency | Recursive nested list results do not settle on a finite layout after lowering mixed-element `Enum.join/2` |
 | Functional FizzBuzz currying | `:erlang.apply/2` after lowering `:erlang.fun_info/2` for `:arity` |
-| Sparkline | The regex delimiter in `String.split/2` |
+| Sparkline | `Float.parse/1` after lowering regex-delimited `String.split/2` |
 | Regex exercise | An improper list |
-| XML | The regex delimiter in `String.split/3` after lowering binary delimiters |
+| XML | `Map.new/2` after lowering binary and regex delimiters in `String.split/3` |
 
 ## M7 reachability and pruning
 

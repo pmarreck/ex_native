@@ -103,7 +103,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     let split_pattern = program
         .reachability
         .capabilities
-        .contains_key("split-pattern");
+        .contains_key("split-binary-pattern");
     let split_grapheme_pattern = program
         .reachability
         .capabilities
@@ -121,6 +121,10 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .reachability
         .capabilities
         .contains_key("regex-replace");
+    let regex_split = program
+        .reachability
+        .capabilities
+        .contains_key("regex-split");
     let float_text = program.uses_float_text();
     let binary_part = program
         .reachability
@@ -169,6 +173,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
             || float_text
             || bit_runtime
             || regex_replace
+            || regex_split
             || binary_part
             || binary_copy
             || program
@@ -421,9 +426,14 @@ fn narrow_binary_length(length: &Integer) -> Option<i64> {
     if regex {
         rust.push_str("\nmod regex_runtime {\nuse super::RuntimeError;\n");
         rust.push_str(include_str!("runtime/regex.rs"));
-        if regex_replace {
+        if regex_replace || regex_split {
             rust.push_str(include_str!("runtime/regex_scan.rs"));
+        }
+        if regex_replace {
             rust.push_str(include_str!("runtime/regex_replace.rs"));
+        }
+        if regex_split {
+            rust.push_str(include_str!("runtime/regex_split.rs"));
         }
         rust.push_str("\n}\nuse regex_runtime::RegexProgram;\n");
     }
@@ -1521,6 +1531,18 @@ fn expression<'a>(
             rust.push_str("split_words(&(");
             expression(value, indices, rust, line, mappings, representation);
             rust.push_str("))");
+        }
+        ExprKind::RegexSplit {
+            text,
+            regex,
+            parts,
+            trim,
+        } => {
+            rust.push_str("{ let _text = ");
+            expression(text, indices, rust, line, mappings, representation);
+            rust.push_str("; let _regex = ");
+            expression(regex, indices, rust, line, mappings, representation);
+            write!(rust, "; _regex.split(&_text, {parts:?}, {trim})? }}").unwrap();
         }
         ExprKind::SplitPattern {
             text,
