@@ -353,6 +353,7 @@ pub enum MatchException {
     With,
     Try,
     Key,
+    MapKey,
     BadMap,
     BadFunction,
     BadArity,
@@ -379,7 +380,7 @@ impl MatchException {
             Self::Assignment => "MatchError",
             Self::With => "WithClauseError",
             Self::Try => "TryClauseError",
-            Self::Key => "KeyError",
+            Self::Key | Self::MapKey => "KeyError",
             Self::BadMap => "BadMapError",
             Self::BadFunction => "BadFunctionError",
             Self::BadArity => "BadArityError",
@@ -392,7 +393,7 @@ impl MatchException {
             Self::Assignment => "rescue-match-error",
             Self::With => "rescue-with-clause-error",
             Self::Try => "rescue-try-clause-error",
-            Self::Key => "rescue-key-error",
+            Self::Key | Self::MapKey => "rescue-key-error",
             Self::BadMap => "rescue-bad-map-error",
             Self::BadFunction => "rescue-bad-function-error",
             Self::BadArity => "rescue-bad-arity-error",
@@ -405,7 +406,7 @@ impl MatchException {
             Self::Assignment => "badmatch",
             Self::Try => "try_clause",
             Self::With => "else_clause",
-            Self::Key => "badkey",
+            Self::Key | Self::MapKey => "badkey",
             Self::BadMap => "badmap",
             Self::BadFunction => "badfun",
             Self::BadArity => "badarity",
@@ -418,7 +419,9 @@ impl MatchException {
             Self::Assignment => "no match of right hand side value:",
             Self::With => "no with clause matching:",
             Self::Try => "no try clause matching:",
-            Self::Key | Self::BadMap | Self::BadFunction | Self::BadArity => return None,
+            Self::Key | Self::MapKey | Self::BadMap | Self::BadFunction | Self::BadArity => {
+                return None;
+            }
         })
     }
 }

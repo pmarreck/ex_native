@@ -514,4 +514,57 @@ for mode in apply invalid; do
     fi
 done
 
+receiver=$'receiver\n'
+monitor='Logger.configure(level: :none); NativeMapDot.monitored'
+for mode in map integer struct runtime; do
+    result='"café"'
+    guard=matched
+    if [[ $mode == integer ]]; then result=123; guard=unmatched; fi
+    check_clean map-dot-main map-dot NativeMapDot.main "$receiver$result"$'\n' "$mode" café
+    check_clean map-dot-rescue map-dot NativeMapDot.rescued "$receiver$result"$'\n' "$mode" café
+    check_clean map-dot-catch map-dot NativeMapDot.caught "$receiver$result"$'\n' "$mode" café
+    check_clean map-dot-monitor map-dot "$monitor" "$receiver$result"$'\nnormal\n' "$mode" café
+    check_clean map-dot-guard map-dot NativeMapDot.guarded "$guard"$'\n' "$mode" café
+done
+
+dot_line=$(awk '/record\(mode, value\)\.text/ { print NR }' "$sources/map-dot.ex")
+update_line=$(awk '/%\{map \| text: value\}/ { print NR }' "$sources/map-dot.ex")
+[[ -n $dot_line && -n $update_line ]] || die 'missing field failure lines'
+for mode in absent empty runtime-missing invalid update; do
+    line=$dot_line
+    case $mode in
+        absent) term='%{status: :missing}' ;;
+        empty) term='%{}' ;;
+        runtime-missing) term='%{other: "café"}' ;;
+        invalid) term='{:invalid, "café"}' ;;
+        update) term=nil; line=$update_line ;;
+    esac
+    if [[ $mode == invalid ]]; then
+        class=BadMapError
+        exception="%BadMapError{term: $term}"
+        printf -v message 'expected a map, got:\n\n    %s\n' "$term"
+        reason="{:badmap, $term}"
+    else
+        class=KeyError
+        exception="%KeyError{key: :text, term: $term, message: nil}"
+        if [[ $mode == update ]]; then
+            message='key :text not found'
+            reason='{:badkey, :text}'
+        else
+            printf -v message 'key :text not found in:\n\n    %s\n' "$term"
+            reason="{:badkey, :text, $term}"
+        fi
+    fi
+    error="** ($class) $message"$'\n'
+    check_failure map-dot-main map-dot NativeMapDot.main "$receiver" "$error" "$mode" café
+    check_clean map-dot-rescue map-dot NativeMapDot.rescued "$receiver$exception"$'\n'"$message"$'\n' "$mode" café
+    check_clean map-dot-catch map-dot NativeMapDot.caught "$receiver$reason"$'\n' "$mode" café
+    check map-dot-monitor map-dot "$monitor" "$receiver$reason"$'\n'"$line"$'\n' "$mode" café
+    expect_bytes beam.err ''
+    expect_bytes "$stderr" "$error"
+    if [[ $mode != update ]]; then
+        check_clean map-dot-guard map-dot NativeMapDot.guarded $'unmatched\n' "$mode" café
+    fi
+done
+
 printf 'Ordered matches, with, guards, booleans, and bindings passed\n'

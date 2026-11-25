@@ -47,6 +47,11 @@ enum RuntimeError {
     BadFunction(String),
     BadArity(Box<BadArityFailure>),
     Key(String),
+    MapKey {
+        key: &'static str,
+        map: String,
+        payload: Option<Box<MatchExceptionTerm>>,
+    },
     BadMap(String),
     Match(String),
     WithClause(String),
@@ -225,7 +230,7 @@ impl RuntimeError {
             | Self::TypedFunctionClause { .. } => "FunctionClauseError",
             Self::BadFunction(_) => "BadFunctionError",
             Self::BadArity(_) => "BadArityError",
-            Self::Key(_) => "KeyError",
+            Self::Key(_) | Self::MapKey { .. } => "KeyError",
             Self::BadMap(_) => "BadMapError",
             Self::Match(_) => "MatchError",
             Self::WithClause(_) => "WithClauseError",
@@ -341,6 +346,9 @@ impl std::fmt::Display for RuntimeError {
                 "** (FunctionClauseError) no function clause matching in {function}"
             ),
             Self::Key(key) => write!(formatter, "** (KeyError) {}", key_error_message(key)),
+            Self::MapKey { key, map, .. } => {
+                write!(formatter, "** (KeyError) {}", key_error_message_in(&inspect_atom(key), map))
+            }
             Self::BadMap(term) => write!(formatter, "** (BadMapError) {}", bad_map_message(term)),
             Self::Match(value) => write!(formatter, "** (MatchError) no match of right hand side value:\n\n    {value}\n"),
             Self::WithClause(value) => write!(formatter, "** (WithClauseError) {}", match_exception_message("no with clause matching:", value)),
@@ -392,6 +400,14 @@ impl std::fmt::Display for RuntimeError {
 
 fn key_error_message(key: &str) -> String {
     format!("key {key} not found")
+}
+
+fn key_error_message_in(key: &str, term: &str) -> String {
+    let message = key_error_message(key);
+    if term == "nil" {
+        return message;
+    }
+    match_exception_message(&format!("{message} in:"), term)
 }
 
 fn bad_function_message(term: &str) -> String {

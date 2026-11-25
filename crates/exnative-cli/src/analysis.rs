@@ -1223,15 +1223,16 @@ impl Program {
         }
         for function in self.functions.values() {
             function.body.walk(&mut |expr| {
-                if let Some((exception, ty)) = match_exception_term(&expr.kind)
-                    && (self.reachability.capabilities.contains_key("catch-error")
+                for (exception, ty) in match_exception_terms(&expr.kind) {
+                    if (self.reachability.capabilities.contains_key("catch-error")
                         || self
                             .reachability
                             .capabilities
                             .contains_key(exception.binding_capability()))
-                    && can_retain_exception_term(&self.shapes, self.target, ty)
-                {
-                    terms.insert(ty);
+                        && can_retain_exception_term(&self.shapes, self.target, ty)
+                    {
+                        terms.insert(ty);
+                    }
                 }
                 if (self.reachability.capabilities.contains_key("catch-error")
                     || self
@@ -1415,7 +1416,11 @@ impl TypedExpr {
             | ExprKind::Raise(_, value, _)
             | ExprKind::Transfer(_, value, _)
             | ExprKind::ForUpdate { value, .. }
-            | ExprKind::Project { value, .. } => (from_ref(value.as_ref()), &[], None),
+            | ExprKind::Project { value, .. }
+            | ExprKind::MapField { value, .. }
+            | ExprKind::KeyExceptionMessage {
+                exception: value, ..
+            } => (from_ref(value.as_ref()), &[], None),
             ExprKind::ForCollect { body, seed, .. } => {
                 (from_ref(body.as_ref()), &[], seed.as_deref())
             }
@@ -1766,6 +1771,9 @@ impl TypedExpr {
             | ExprKind::TailCall { .. }
             | ExprKind::Raise(..)
             | ExprKind::Transfer(..) => true,
+            ExprKind::MapField { members, .. } => members
+                .iter()
+                .all(|member| matches!(member, DotFieldAccess::Missing | DotFieldAccess::BadMap)),
             ExprKind::Block(items) => items.last().is_some_and(Self::diverges),
             ExprKind::ActorWait { after, .. } => after.diverges(),
             ExprKind::ActorReceive { matcher, after } => {
@@ -1795,6 +1803,21 @@ pub enum Projection {
     StructField(String),
 }
 
+pub enum DotFieldAccess {
+    Struct,
+    Map {
+        field: MapFieldAccess,
+        present: bool,
+    },
+    Missing,
+    BadMap,
+}
+
+pub struct DotFieldFailure {
+    pub map: Type,
+    pub pair: Type,
+}
+
 pub struct RescueHandler {
     pub classes: Option<Vec<String>>,
     pub binding: Option<RescueBinding>,
@@ -1813,7 +1836,12 @@ pub enum RescueMessage {
     Argument,
     RegexCompile,
     MatchException(Type),
-    KeyError(Type),
+    KeyError {
+        key: Type,
+        term: Type,
+        update_keys: Option<Type>,
+        missing_pairs: Option<Type>,
+    },
     BadBoolean(Type),
     BadArity {
         term: Type,
@@ -2111,6 +2139,18 @@ pub enum ExprKind {
     BadMap {
         value: Box<TypedExpr>,
         arguments: Box<TypedExpr>,
+    },
+    MapField {
+        value: Box<TypedExpr>,
+        name: String,
+        members: Vec<DotFieldAccess>,
+        missing: Option<DotFieldFailure>,
+        bad_map: Option<Type>,
+    },
+    KeyExceptionMessage {
+        exception: Box<TypedExpr>,
+        key: (usize, Type),
+        term: (usize, Type),
     },
     Cond(Vec<(TypedExpr, TypedExpr)>),
     ForCollect {
@@ -2974,12 +3014,14 @@ impl Analyzer<'_> {
                 kind => {
                     has_arithmetic |= actor_division_name(kind).is_some();
                     has_cond_clause |= cond_failure_span(kind, &self.shapes).is_some();
-                    if let Some((exception, ty)) = match_exception_term(kind)
-                        && (matches!(exception, MatchException::Key | MatchException::BadFunction | MatchException::BadArity)
+                    for (exception, ty) in match_exception_terms(kind) {
+                        if (matches!(exception, MatchException::Key | MatchException::MapKey | MatchException::BadFunction | MatchException::BadArity)
+                            || matches!(kind, ExprKind::MapField { .. })
                             || matches!(kind, ExprKind::Case { failure, .. } if failure.actor_exception().is_some()))
-                        && self.shapes.is_sendable(ty)
-                    {
-                        matched.insert((exception, ty));
+                            && self.shapes.is_sendable(ty)
+                        {
+                            matched.insert((exception, ty));
+                        }
                     }
                 }
             });
@@ -3046,7 +3088,7 @@ impl Analyzer<'_> {
         let matched = matched
             .into_iter()
             .map(|(exception, ty)| {
-                let payload = self.shapes.tuple(vec![Type::Atom, ty]);
+                let payload = self.match_error_payload(exception, ty);
                 let reason = self.shapes.tuple(vec![payload, stack]);
                 ((exception, ty), FailureLayout { payload, reason })
             })
@@ -4121,38 +4163,7 @@ impl Analyzer<'_> {
             }
             Node::Field { receiver, name } => {
                 let value = self.expression(receiver, caller, params)?;
-                let mut types = Vec::new();
-                for ty in self.shapes.alternatives(&value.ty) {
-                    let Some(Shape::Struct { module, fields, .. }) = self.shapes.get(*ty) else {
-                        return Err(self.reject(
-                            "EXN-TYPE",
-                            format!("field .{name} requires a statically shaped struct"),
-                            &expr.span,
-                        ));
-                    };
-                    let ty = if name == "__struct__" {
-                        Type::Atom
-                    } else {
-                        let index = fields
-                            .binary_search_by(|(field, _)| field.cmp(name))
-                            .map_err(|_| {
-                                self.reject(
-                                    "EXN-FIELD",
-                                    format!("{module} has no field .{name}"),
-                                    &expr.span,
-                                )
-                            })?;
-                        fields[index].1
-                    };
-                    types.push(ty);
-                }
-                (
-                    self.shapes.union(types),
-                    ExprKind::Project {
-                        value: Box::new(value),
-                        projection: Projection::StructField(name.clone()),
-                    },
-                )
+                self.dot_field(value, name, &expr.span)?
             }
             Node::Float { bits } => {
                 let bits = u64::from_str_radix(bits, 16).map_err(|_| {
@@ -4211,6 +4222,117 @@ impl Analyzer<'_> {
             ty,
             kind,
         })
+    }
+
+    fn dot_field(
+        &mut self,
+        value: TypedExpr,
+        name: &str,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let alternatives = self.shapes.alternatives(&value.ty);
+        let mut members = Vec::with_capacity(alternatives.len());
+        let mut values = Vec::new();
+        let mut missing_maps = Vec::new();
+        let mut nonmaps = Vec::new();
+        for &member in alternatives {
+            let access = match self.shapes.get(member) {
+                Some(Shape::Struct { module, fields, .. }) => {
+                    let field = if name == "__struct__" {
+                        Some(Type::Atom)
+                    } else {
+                        fields
+                            .binary_search_by(|(field, _)| field.as_str().cmp(name))
+                            .ok()
+                            .map(|index| fields[index].1)
+                    };
+                    if let Some(field) = field {
+                        values.push(field);
+                        DotFieldAccess::Struct
+                    } else if alternatives.len() == 1 {
+                        return Err(self.reject(
+                            "EXN-FIELD",
+                            format!("{module} has no field .{name}"),
+                            span,
+                        ));
+                    } else {
+                        missing_maps.push(member);
+                        DotFieldAccess::Missing
+                    }
+                }
+                Some(Shape::Map(Some((domain, storage)), known))
+                    if self.shapes.overlaps(*domain, Type::Atom) =>
+                {
+                    let field = known
+                        .as_ref()
+                        .map_or(Some(*storage), |fields| fields.get(name).copied());
+                    if let Some(field) = field {
+                        let present = known.is_some();
+                        if !present {
+                            missing_maps.push(member);
+                        }
+                        values.push(field);
+                        DotFieldAccess::Map {
+                            field: MapFieldAccess::Map {
+                                domain: *domain,
+                                storage: *storage,
+                                field,
+                            },
+                            present,
+                        }
+                    } else {
+                        missing_maps.push(member);
+                        DotFieldAccess::Missing
+                    }
+                }
+                Some(Shape::Map(..)) => {
+                    missing_maps.push(member);
+                    DotFieldAccess::Missing
+                }
+                _ => {
+                    nonmaps.push(member);
+                    DotFieldAccess::BadMap
+                }
+            };
+            members.push(access);
+        }
+        let result = if values.is_empty() {
+            Type::Atom
+        } else {
+            self.shapes.union(values)
+        };
+        if members
+            .iter()
+            .all(|member| matches!(member, DotFieldAccess::Struct))
+        {
+            return Ok((
+                result,
+                ExprKind::Project {
+                    value: Box::new(value),
+                    projection: Projection::StructField(name.into()),
+                },
+            ));
+        }
+        let missing = (!missing_maps.is_empty()).then(|| {
+            let map = self.shapes.union(missing_maps);
+            let pair = self.shapes.tuple(vec![Type::Atom, map]);
+            DotFieldFailure { map, pair }
+        });
+        let bad_map = (!nonmaps.is_empty()).then(|| self.shapes.union(nonmaps));
+        self.record_capability("map-dot-field", "dot field access");
+        if missing.is_some() || bad_map.is_some() {
+            self.record_capability("dot-field-errors", "dot field access");
+        }
+        Ok((
+            result,
+            ExprKind::MapField {
+                value: Box::new(value),
+                name: name.into(),
+                members,
+                missing,
+                bad_map,
+            },
+        ))
     }
 
     fn collection_items(
@@ -4537,12 +4659,20 @@ impl Analyzer<'_> {
                                 class,
                             )
                         }
+                        Some([class]) if class == "KeyError" => {
+                            let Some((ty, message)) =
+                                self.key_error_binding(&body, &rescue.body.span)?
+                            else {
+                                continue;
+                            };
+                            (ty, message, MatchException::Key.binding_capability(), class)
+                        }
                         Some([class])
                             if let Some(exception) = MatchException::from_class(class) =>
                         {
                             let Some(term) = self.caught_type(&body, |kind| {
-                                match_exception_term(kind)
-                                    .filter(|(source, _)| *source == exception)
+                                match_exception_terms(kind)
+                                    .find(|(source, _)| *source == exception)
                                     .map(|(_, ty)| ty)
                             })?
                             else {
@@ -4555,19 +4685,7 @@ impl Analyzer<'_> {
                                     &rescue.body.span,
                                 ));
                             }
-                            let (ty, message) = if exception == MatchException::Key {
-                                (
-                                    self.exception_fields_shape(
-                                        class,
-                                        [
-                                            ("key", term),
-                                            ("term", Type::Atom),
-                                            ("message", Type::Atom),
-                                        ],
-                                    ),
-                                    RescueMessage::KeyError(term),
-                                )
-                            } else if exception == MatchException::BadArity {
+                            let (ty, message) = if exception == MatchException::BadArity {
                                 let (function, args) = self.bad_arity_fields(term);
                                 let exception = self.exception_fields_shape(
                                     class,
@@ -4669,10 +4787,68 @@ impl Analyzer<'_> {
         Ok((!reasons.is_empty()).then(|| self.shapes.union(reasons)))
     }
 
-    fn caught_layouts<T: Ord>(
+    fn key_error_binding(
+        &mut self,
+        body: &TypedExpr,
+        span: &Span,
+    ) -> Result<Option<(Type, RescueMessage)>, Diagnostic> {
+        let update_keys = self.caught_type(body, |kind| {
+            match_exception_terms(kind)
+                .find(|(exception, _)| *exception == MatchException::Key)
+                .map(|(_, ty)| ty)
+        })?;
+        let missing_pairs = self.caught_layouts(body, |kind| {
+            match_exception_terms(kind)
+                .filter(|(exception, _)| *exception == MatchException::MapKey)
+                .map(|(_, ty)| ty)
+        })?;
+        if update_keys.is_none() && missing_pairs.is_empty() {
+            return Ok(None);
+        }
+        if update_keys
+            .into_iter()
+            .chain(missing_pairs.iter().copied())
+            .any(|ty| !can_retain_exception_term(&self.shapes, self.target, ty))
+        {
+            return Err(self.reject(
+                "EXN-TYPE",
+                "the KeyError term cannot cross this rescue boundary",
+                span,
+            ));
+        }
+        let mut keys: Vec<_> = update_keys.into_iter().collect();
+        let mut terms: Vec<_> = update_keys.map(|_| Type::Atom).into_iter().collect();
+        if !missing_pairs.is_empty() {
+            keys.push(Type::Atom);
+            terms.extend(missing_pairs.iter().map(|&pair| {
+                let Some(Shape::Tuple(fields)) = self.shapes.get(pair) else {
+                    unreachable!("a dot field retains the key and the original map");
+                };
+                fields[1]
+            }));
+        }
+        let key = self.shapes.union(keys);
+        let term = self.shapes.union(terms);
+        let missing_pairs = (!missing_pairs.is_empty()).then(|| self.shapes.union(missing_pairs));
+        let exception = self.exception_fields_shape(
+            "KeyError",
+            [("key", key), ("term", term), ("message", Type::Atom)],
+        );
+        Ok(Some((
+            exception,
+            RescueMessage::KeyError {
+                key,
+                term,
+                update_keys,
+                missing_pairs,
+            },
+        )))
+    }
+
+    fn caught_layouts<T: Ord, P: IntoIterator<Item = T>>(
         &self,
         body: &TypedExpr,
-        payload: impl Fn(&ExprKind) -> Option<T>,
+        payload: impl Fn(&ExprKind) -> P,
     ) -> Result<BTreeSet<T>, Diagnostic> {
         let mut pending = vec![body];
         let mut visited = BTreeSet::new();
@@ -4704,13 +4880,15 @@ impl Analyzer<'_> {
 
     fn catch_error_layout(&mut self, body: &TypedExpr) -> Result<CatchErrorLayout, Diagnostic> {
         let sources = self.caught_layouts(body, |kind| {
-            if let ExprKind::Raise(kind, _, _) = kind {
+            let special = if let ExprKind::Raise(kind, _, _) = kind {
                 Some(RawErrorKind::Raised(*kind))
-            } else if let Some((exception, ty)) = match_exception_term(kind) {
-                Some(RawErrorKind::Match(exception, ty))
             } else {
                 bad_boolean_term(kind).map(RawErrorKind::BadBoolean)
-            }
+            };
+            special.into_iter().chain(
+                match_exception_terms(kind)
+                    .map(|(exception, ty)| RawErrorKind::Match(exception, ty)),
+            )
         })?;
         let mut tagged = vec![(Type::Atom, None)];
         let mut variants = BTreeMap::new();
@@ -4732,7 +4910,7 @@ impl Analyzer<'_> {
                         ));
                     }
                     (
-                        self.shapes.tuple(vec![Type::Atom, term]),
+                        self.match_error_payload(exception, term),
                         Some(exception.erlang_tag()),
                     )
                 }
@@ -4757,6 +4935,16 @@ impl Analyzer<'_> {
             reason: self.shapes.union_with_tags(tagged),
             variants,
         })
+    }
+
+    fn match_error_payload(&mut self, exception: MatchException, term: Type) -> Type {
+        if exception == MatchException::MapKey {
+            let Some(Shape::Tuple(fields)) = self.shapes.get(term) else {
+                unreachable!("a dot field retains the key and the original map");
+            };
+            return self.shapes.tuple(vec![Type::Atom, Type::Atom, fields[1]]);
+        }
+        self.shapes.tuple(vec![Type::Atom, term])
     }
 
     fn try_success(
@@ -5409,11 +5597,27 @@ impl Analyzer<'_> {
                     }
                     return Err(unsupported());
                 }
+                if module == "Elixir.KeyError" {
+                    let field = |name| {
+                        fields.iter().enumerate().find_map(|(index, (field, ty))| {
+                            (field == name).then_some((index, *ty))
+                        })
+                    };
+                    let key = field("key").ok_or_else(unsupported)?;
+                    let term = field("term").ok_or_else(unsupported)?;
+                    return Ok((
+                        Type::Binary,
+                        ExprKind::KeyExceptionMessage {
+                            exception: Box::new(value),
+                            key,
+                            term,
+                        },
+                    ));
+                }
                 let exception = module
                     .strip_prefix("Elixir.")
                     .and_then(MatchException::from_class);
                 let field = match module.as_str() {
-                    _ if exception == Some(MatchException::Key) => "key",
                     _ if exception.is_some() => "term",
                     "Elixir.RuntimeError"
                     | "Elixir.ArithmeticError"
@@ -8580,6 +8784,22 @@ fn match_exception_term(kind: &ExprKind) -> Option<(MatchException, Type)> {
         return None;
     };
     Some((failure.exception()?, subjects.first()?.ty))
+}
+
+fn match_exception_terms(kind: &ExprKind) -> impl Iterator<Item = (MatchException, Type)> + use<> {
+    match kind {
+        ExprKind::MapField {
+            missing, bad_map, ..
+        } => [
+            missing
+                .as_ref()
+                .map(|failure| (MatchException::MapKey, failure.pair)),
+            bad_map.map(|term| (MatchException::BadMap, term)),
+        ],
+        _ => [match_exception_term(kind), None],
+    }
+    .into_iter()
+    .flatten()
 }
 
 fn catch_subjects(id: &str, span: &Span, tag: &str, reason: Type) -> Vec<TypedExpr> {

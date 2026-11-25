@@ -11,12 +11,13 @@ mod tail;
 
 use crate::analysis::atom_words::{self, Domains, WordError};
 use crate::analysis::{
-    ActorFailures, Adapter, BitPosition, BooleanOp, CollectionArm, CollectorValue, EtfPayload,
-    ExprKind, ForDomain, FunctionId, FunctionTail, GraphemeOp, GraphemeRange, ListAccess,
-    ListDomain, ListEnd, ListFallback, ListOperation, ListPredicate, MatchException, MatchStep,
-    OutputChannel, Program, Projection, RadixOp, RaiseKind, RandomAlgorithm, RegexCapture,
-    RegexRun, RescueMessage, SpawnSignal, StringCaseMode, StringMatch, Target, TransferKind,
-    TrimOp, Type, TypedExpr, actor_division_name, cond_failure_span, puts_types,
+    ActorFailures, Adapter, BitPosition, BooleanOp, CollectionArm, CollectorValue, DotFieldAccess,
+    DotFieldFailure, EtfPayload, ExprKind, ForDomain, FunctionId, FunctionTail, GraphemeOp,
+    GraphemeRange, ListAccess, ListDomain, ListEnd, ListFallback, ListOperation, ListPredicate,
+    MatchException, MatchStep, OutputChannel, Program, Projection, RadixOp, RaiseKind,
+    RandomAlgorithm, RegexCapture, RegexRun, RescueMessage, SpawnSignal, StringCaseMode,
+    StringMatch, Target, TransferKind, TrimOp, Type, TypedExpr, actor_division_name,
+    cond_failure_span, puts_types,
 };
 use crate::analysis::{CatchErrorLayout, CatchReason, RawErrorKind};
 use crate::compare::Comparison;
@@ -458,6 +459,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         || parsing
         || formatting
         || pattern_runtime
+        || capabilities.contains_key("dot-field-errors")
         || chardata
         || output_types.iter().any(|(_, ty)| *ty == Type::Binary);
     if representation.owned_binary {
@@ -1378,6 +1380,71 @@ fn match_term_error(
             _ => unreachable!("term error uses a supported late check"),
         };
         format!("RuntimeError::{variant}({term})")
+    }
+}
+
+fn dot_field_read(
+    member: Type,
+    result: Type,
+    access: &DotFieldAccess,
+    name: &str,
+    missing: Option<&DotFieldFailure>,
+    bad_map: Option<Type>,
+    origin: Option<&FunctionId>,
+    span: &Span,
+    representation: Representation<'_>,
+) -> String {
+    let missing_key = || {
+        let failure = missing.expect("optional fields retain their map");
+        let map = case::value_text("&_product", member, representation);
+        let payload = representation
+            .match_exception_terms
+            .binary_search(&failure.pair)
+            .map_or_else(
+                |_| "None".to_owned(),
+                |index| {
+                    let value = coerce("_product", member, failure.map, representation.shapes);
+                    format!("Some(Box::new(MatchExceptionTerm::V{index}(crate::ExnShared::new((_key, {value})))))")
+                },
+            );
+        let error = format!("RuntimeError::MapKey {{ key: _key, map: {map}, payload: {payload} }}");
+        format!(
+            "return Err({})",
+            sourced_error(error, origin, span, representation)
+        )
+    };
+    match access {
+        DotFieldAccess::Struct => project(
+            member,
+            &Projection::StructField(name.into()),
+            result,
+            representation,
+        ),
+        DotFieldAccess::Map { field, present } => {
+            let read = case::field_lookup(field, "_product", Type::Atom, result, representation);
+            if *present {
+                format!("({read}).expect(\"proven map field is present\")")
+            } else {
+                format!(
+                    "match ({read}) {{ Some(value) => value, None => {} }}",
+                    missing_key()
+                )
+            }
+        }
+        DotFieldAccess::Missing => missing_key(),
+        DotFieldAccess::BadMap => {
+            let error = match_term_error(
+                MatchException::BadMap,
+                "&_product",
+                member,
+                bad_map.expect("nonmap receiver has a retained layout"),
+                representation,
+            );
+            format!(
+                "return Err({})",
+                sourced_error(error, origin, span, representation)
+            )
+        }
     }
 }
 
@@ -2405,6 +2472,47 @@ fn expression<'a>(
                 error
             };
             write!(rust, "; return Err({error}); }}").unwrap();
+        }
+        ExprKind::MapField {
+            value,
+            name,
+            members,
+            missing,
+            bad_map,
+        } => {
+            write!(rust, "{{ let _key = {name:?}; let _product = ").unwrap();
+            expression(value, indices, rust, line, mappings, representation);
+            rust.push_str("; ");
+            let origin = representation
+                .actor_frames
+                .get(&actor_frames::site(expr))
+                .copied();
+            let read = |member, access| {
+                dot_field_read(
+                    member,
+                    expr.ty,
+                    access,
+                    name,
+                    missing.as_ref(),
+                    *bad_map,
+                    origin,
+                    &expr.span,
+                    representation,
+                )
+            };
+            if let (Type::Shape(id), Some(Shape::Union(alternatives))) =
+                (value.ty, representation.shapes.get(value.ty))
+            {
+                rust.push_str("match _product { ");
+                for (index, (&member, access)) in alternatives.iter().zip(members).enumerate() {
+                    let read = read(member, access);
+                    write!(rust, "Shape{id}::V{index}(_product) => {read}, ").unwrap();
+                }
+                rust.push_str("} ");
+            } else {
+                rust.push_str(&read(value.ty, &members[0]));
+            }
+            rust.push_str(" }");
         }
         ExprKind::BadFunction(value) => {
             rust.push_str("{ let _invalid = ");
@@ -4705,17 +4813,46 @@ fn expression<'a>(
                             write!(rust, "let _product = &({value}); let _args = {args}; let _function = {function}; ").unwrap();
                             "_args, _function"
                         }
-                        RescueMessage::MatchException(term)
-                        | RescueMessage::KeyError(term)
-                        | RescueMessage::BadBoolean(term) => {
+                        RescueMessage::KeyError {
+                            key,
+                            term,
+                            update_keys,
+                            missing_pairs,
+                        } => {
+                            rust.push_str(
+                                "{ let (_key, _term) = match _try_error.source_error() { ",
+                            );
+                            if let Some(update_keys) = update_keys {
+                                let value = match_exception_value(update_keys, representation);
+                                let key = coerce(&value, update_keys, key, representation.shapes);
+                                let term =
+                                    coerce("\"nil\"", Type::Atom, term, representation.shapes);
+                                write!(rust, "RuntimeError::TypedMatchException {{ term: _term, .. }} => ({key}, {term}), ").unwrap();
+                            }
+                            if let Some(pairs) = missing_pairs {
+                                let value = match_exception_value(pairs, representation);
+                                let key = project(
+                                    pairs,
+                                    &Projection::TupleElement(0),
+                                    key,
+                                    representation,
+                                );
+                                let term = project(
+                                    pairs,
+                                    &Projection::TupleElement(1),
+                                    term,
+                                    representation,
+                                );
+                                write!(rust, "RuntimeError::MapKey {{ payload: Some(_term), .. }} => {{ let _product = &({value}); ({key}, {term}) }}, ").unwrap();
+                            }
+                            rust.push_str("_ => return Err(_try_error), }; ");
+                            "_key, \"nil\", _term"
+                        }
+                        RescueMessage::MatchException(term) | RescueMessage::BadBoolean(term) => {
                             let (pattern, fields) = match binding.message {
                                 RescueMessage::BadBoolean(_) => {
                                     ("TypedBadBoolean(_operator, _term)", "*_operator, _term")
                                 }
-                                RescueMessage::KeyError(_) => (
-                                    "TypedMatchException { term: _term, .. }",
-                                    "_term, \"nil\", \"nil\"",
-                                ),
                                 _ => ("TypedMatchException { term: _term, .. }", "_term"),
                             };
                             write!(rust, "{{ let RuntimeError::{pattern} = _try_error.source_error() else {{ return Err(_try_error); }}; ").unwrap();
@@ -4868,6 +5005,21 @@ fn expression<'a>(
                 }
             };
             write!(rust, "; Binary::from_buffer({message}.into_bytes()) }}").unwrap();
+        }
+        ExprKind::KeyExceptionMessage {
+            exception,
+            key: (key, key_type),
+            term: (term, term_type),
+        } => {
+            rust.push_str("{ let _exception = ");
+            expression(exception, indices, rust, line, mappings, representation);
+            let key = case::value_text(&format!("&_exception.{key}"), *key_type, representation);
+            let term = case::value_text(&format!("&_exception.{term}"), *term_type, representation);
+            write!(
+                rust,
+                "; Binary::from_buffer(key_error_message_in(&({key}), &({term})).into_bytes()) }}"
+            )
+            .unwrap();
         }
         ExprKind::FunctionClauseMessage {
             exception,
@@ -6110,6 +6262,7 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
     let mut matches = String::new();
     let mut arities = String::new();
     let mut booleans = String::new();
+    let mut map_keys = String::new();
     for (&variant, &source) in &layout.variants {
         match variant {
             RawErrorKind::Raised(kind) => {
@@ -6133,14 +6286,16 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
                     .binary_search(&term)
                     .expect("caught match term retained");
                 let class = exception.class();
-                let tag = exception.erlang_tag();
-                let payload = coerce_reason(
-                    &format!("crate::ExnShared::new(({tag:?}, (*value).clone()))"),
-                    source,
-                );
+                let payload = coerce_reason(&tagged_failure_payload(exception, "value"), source);
                 if exception == MatchException::BadArity {
                     write!(
                         arities,
+                        "Some(MatchExceptionTerm::V{member}(value)) => Some({payload}), "
+                    )
+                    .unwrap();
+                } else if exception == MatchException::MapKey {
+                    write!(
+                        map_keys,
                         "Some(MatchExceptionTerm::V{member}(value)) => Some({payload}), "
                     )
                     .unwrap();
@@ -6178,8 +6333,20 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
     if !booleans.is_empty() {
         write!(reason, "RuntimeError::TypedBadBoolean(operator, term) => match term.as_ref() {{ {booleans} _ => None, }}, ").unwrap();
     }
+    if !map_keys.is_empty() {
+        write!(reason, "RuntimeError::MapKey {{ payload, .. }} => match payload.as_deref() {{ {map_keys} _ => None, }}, ").unwrap();
+    }
     reason.push_str("_ => None, }");
     reason
+}
+
+fn tagged_failure_payload(exception: MatchException, value: &str) -> String {
+    let tag = exception.erlang_tag();
+    if exception == MatchException::MapKey {
+        format!("crate::ExnShared::new(({tag:?}, ({value}).0, ({value}).1.clone()))")
+    } else {
+        format!("crate::ExnShared::new(({tag:?}, (*{value}).clone()))")
+    }
 }
 
 fn builtin_function_clause(formatted: &str) -> String {
@@ -6377,6 +6544,7 @@ fn emit_actor_failures(
     }
     if !failures.matched.is_empty() {
         let mut arities = String::new();
+        let mut map_keys = String::new();
         rust.push_str("        RuntimeError::TypedMatchException { class, term, .. } => match (*class, term.as_ref()) {\n");
         for (&(exception, ty), layout) in &failures.matched {
             let member = representation
@@ -6384,15 +6552,21 @@ fn emit_actor_failures(
                 .binary_search(&ty)
                 .expect("actor exception payload retained");
             let class = exception.class();
-            let tag = exception.erlang_tag();
             let payload = type_name(layout.payload, representation);
+            let value = tagged_failure_payload(exception, "term");
             let reason = coerce("reason", layout.reason, target, shapes);
             let outcome = format!(
-                "{{ let payload: {payload} = crate::ExnShared::new(({tag:?}, (*term).clone())); let reason = crate::ExnShared::new((payload, actor_source_stack(failure, false))); {reason} }}"
+                "{{ let payload: {payload} = {value}; let reason = crate::ExnShared::new((payload, actor_source_stack(failure, false))); {reason} }}"
             );
             if exception == MatchException::BadArity {
                 writeln!(
                     arities,
+                    "            Some(MatchExceptionTerm::V{member}(term)) => {outcome},"
+                )
+                .unwrap();
+            } else if exception == MatchException::MapKey {
+                writeln!(
+                    map_keys,
                     "            Some(MatchExceptionTerm::V{member}(term)) => {outcome},"
                 )
                 .unwrap();
@@ -6407,6 +6581,9 @@ fn emit_actor_failures(
         writeln!(rust, "            _ => {fallback},\n        }},").unwrap();
         if !arities.is_empty() {
             writeln!(rust, "        RuntimeError::BadArity(error) => match error.term.as_deref() {{\n{arities}            _ => {fallback},\n        }},").unwrap();
+        }
+        if !map_keys.is_empty() {
+            writeln!(rust, "        RuntimeError::MapKey {{ payload, .. }} => match payload.as_deref() {{\n{map_keys}            _ => {fallback},\n        }},").unwrap();
         }
     }
     if !failures.bad_boolean.is_empty() {

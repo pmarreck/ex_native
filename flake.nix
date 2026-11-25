@@ -269,6 +269,13 @@
         function-missing = applicationFor patternFixtures "functions" "NativeFunctionClauses.missing/0" null;
         function-clause-rescue = applicationFor patternFixtures "function-clause" "NativeFunctionClauseRescue.main/0" bigintVendor;
         direct-arity = applicationFor patternFixtures "direct-arity" "NativeDirectArity.main/0" null;
+        map-dot-main = applicationFor patternFixtures "map-dot" "NativeMapDot.main/0" null;
+        map-dot-rescue = applicationFor patternFixtures "map-dot" "NativeMapDot.rescued/0" null;
+        map-dot-catch = applicationFor patternFixtures "map-dot" "NativeMapDot.caught/0" null;
+        map-dot-guard = applicationFor patternFixtures "map-dot" "NativeMapDot.guarded/0" null;
+        map-dot-monitor = applicationTargetWith "actor" patternFixtures "map-dot" "NativeMapDot.monitored/0" {
+          inherit actorVendor;
+        };
         rescue-arity = applicationFor patternFixtures "direct-arity" "NativeDirectArity.rescue_error/0" null;
         catch-arity = applicationFor patternFixtures "direct-arity" "NativeDirectArity.catch_error/0" null;
         monitor-arity = applicationTargetWith "actor" patternFixtures "direct-arity" "NativeDirectArity.monitored/0" {

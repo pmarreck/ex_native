@@ -387,6 +387,9 @@ impl Proof<'_> {
             | ExprKind::InspectScalar(value)
             | ExprKind::InspectValue { value, .. }
             | ExprKind::MatchExceptionMessage(_, value)
+            | ExprKind::KeyExceptionMessage {
+                exception: value, ..
+            }
             | ExprKind::FunctionClauseMessage {
                 exception: value, ..
             }
@@ -479,6 +482,7 @@ impl Proof<'_> {
                 ..
             }
             | ExprKind::MapGet { .. }
+            | ExprKind::MapField { .. }
             | ExprKind::KeywordGet { .. }
             | ExprKind::RecursiveMapReturn { .. }
             | ExprKind::MapFetch { .. }

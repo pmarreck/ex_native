@@ -8,7 +8,7 @@ defmodule NativeUpstreamExtract do
           {"range", NativeUpstreamRange, ["fields", "inspect"]},
           {"map", NativeUpstreamMap,
            ["maps in attributes", "maps keywords and atoms", "maps with variables",
-            "map_size/1", "update maps", "variable keys", "structs"]},
+            "map_size/1", "update maps", "map dot access", "variable keys", "structs"]},
           {"kernel", NativeUpstreamKernel,
            [
              "op ambiguity",

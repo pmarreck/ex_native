@@ -36,6 +36,7 @@ fn collect_calls<'a>(
                 | ExprKind::BadFunction(_)
                 | ExprKind::BadArity { .. }
                 | ExprKind::BadMap { .. }
+                | ExprKind::MapField { .. }
         )
         || matches!(
             &expression.kind,
