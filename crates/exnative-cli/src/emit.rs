@@ -574,7 +574,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     if program
         .shapes
         .iter()
-        .any(|(_, shape)| matches!(shape, Shape::List(_)))
+        .any(|(_, shape)| matches!(shape, Shape::List(_) | Shape::ListPrefix { .. }))
     {
         rust.push_str(include_str!("runtime/list.rs"));
         rust.push('\n');
@@ -971,6 +971,10 @@ fn emit_shapes(rust: &mut String, representation: Representation<'_>) {
             Shape::List(element) => {
                 let element =
                     element.map_or(Cow::Borrowed("()"), |ty| type_name(ty, representation));
+                writeln!(rust, "type Shape{id} = List<{element}>;\n").unwrap();
+            }
+            Shape::ListPrefix { element, .. } => {
+                let element = type_name(*element, representation);
                 writeln!(rust, "type Shape{id} = List<{element}>;\n").unwrap();
             }
         }
@@ -3897,7 +3901,7 @@ fn string_chars(value: &str, ty: Type, representation: Representation<'_>) -> St
             arms.push('}');
             arms
         }
-        (Type::BinaryList, _) | (_, Some(Shape::List(_))) => {
+        (Type::BinaryList, _) | (_, Some(Shape::List(_) | Shape::ListPrefix { .. })) => {
             format!("chardata_to_binary(&{value}, false)?")
         }
         _ => unreachable!("validated String.Chars layout"),

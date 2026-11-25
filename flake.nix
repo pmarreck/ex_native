@@ -642,6 +642,7 @@
         duplicate = applicationFor snippetFixtures "maze" "Maze.repeat_fixture/0" bigintVendor;
         fizzbuzz = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.fizzbuzz/0" bigintVendor;
         functional_fizzbuzz = applicationFor snippetFixtures "functional-fizzbuzz" "NativeFunctionalFizzbuzz.main/0" bigintVendor;
+        rle = applicationFor snippetFixtures "rle" "NativeRle.main/0" bigintVendor;
         factorial = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.factorial/0" bigintVendor;
         plain_factorial = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.plain_factorial/0" bigintVendor;
         fixed_factorial = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.fixed_factorial/0" bigintVendor;

@@ -249,6 +249,8 @@ The two-million-input run took about 5.1 times as long in native code. The diffe
 
 The functional FizzBuzz example from sibling commit `ca0fe36` runs natively using its recursive `curry/3` and `apply/2`. It also exercises `Range.new/3` with a runtime endpoint and binary concatenation across a union. The fixtures compare FizzBuzz output through 300, an empty range, range-step errors, and a nonbinary concatenation error against Elixir. [Functional FizzBuzz fixture](../tests/snippets/functional-fizzbuzz.ex)
 
+The original RLE encoder and decoder from sibling commit `b2f43ca` run natively. The compiler preserves the types at the front of a list while retaining its shared storage. In the encoder, the updated run tuple at the head can never match the following integer. Ruling out that branch prevents the compiler from inferring another nested tuple on each recursive call. Tests compare exact encoded runs and decoded values against Elixir and an independent grouping oracle, including 5,000 identical values and a seeded mixed input. [RLE fixture](../tests/snippets/rle.ex)
+
 Pinned Elixir 1.20.5 parses all 57 tracked Elixir files after the repairs at `10cad0f` and `732b255` in the snippet repository. The repairs also cover a UUID guard that previously failed during module compilation and replace the old chunk and partition APIs in two benchmarks and examples. Bounded probes extract the original module declarations where a script includes top-level benchmarks, CLI I/O, or ExUnit tests.
 
 The [additional fixtures](../tests/snippets/additional.ex) compare the original FizzBuzz, both factorial versions, the fixed-point combinator, Damerau-Levenshtein distance, ID3v1 binary parsing, ordered-list check, power-of-two check, and `returning` macro against Elixir and independent expected outputs. ID3 tests place the tag after audio prefixes of different byte lengths and use the pinned size from sibling commit `e9a7e69`. The parser check calls `parse_binary/1` directly. The restored Caesar rotation and UUID validator also run natively. The Caesar fixture supplies input through argv and calls the binary transformation directly. The integer-power fixture calls the original `Math.Integer.algorithmic_pow/2` with zero, signed, and arbitrary-precision inputs.
@@ -261,7 +263,6 @@ The original Sparkline uses regex splitting, `Float.parse/1`, `Enum.min/1`, `Enu
 
 | Snippet | First observed blocker |
 | --- | --- |
-| RLE | Recursive list layout specialization reaches its limit after lowering `Enum.reverse/1` |
 | Numbers to words with its integer-power dependency | Recursive nested list results do not settle on a finite layout after lowering mixed-element `Enum.join/2` |
 | Functional FizzBuzz currying | `:erlang.apply/2` after lowering `:erlang.fun_info/2` for `:arity` |
 | Regex exercise | An improper list |

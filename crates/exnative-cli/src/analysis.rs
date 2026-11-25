@@ -2633,7 +2633,13 @@ impl Analyzer<'_> {
                 }
                 let element = (!elements.is_empty()).then(|| self.shapes.union(elements));
                 self.record_capability("typed-list", "list literal");
-                (self.shapes.list(element), ExprKind::List { items, tail })
+                let layout = if let Some(tail) = &tail {
+                    self.shapes
+                        .cons_list(element, items.iter().map(|item| item.ty), tail.ty)
+                } else {
+                    self.shapes.list(element)
+                };
+                (layout, ExprKind::List { items, tail })
             }
             Node::Tuple { items } => {
                 let items = self.collection_items(items, caller, params)?;

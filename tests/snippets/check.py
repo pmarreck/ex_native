@@ -1,4 +1,5 @@
 import json
+from itertools import groupby
 import math
 import os
 from pathlib import Path
@@ -217,6 +218,28 @@ def check_functional_fizzbuzz(source, paths, root, env):
         if native:
             built = run([*native, *args], root, env)
             assert built.stdout == beam.stdout and built.stderr == beam.stderr, (args, built)
+
+
+def check_rle(source, paths, root, env):
+    oracle = ["elixir", "-r", source, "-e", "NativeRle.main()", "--"]
+    native = [paths["rle"]["executable"]] if paths else None
+    seed = random.Random(2026)
+    cases = [
+        [], [1], [1, 2, 2, 3, 3, 3, 3, 4, 5, 6, 6, 7, 8, 7, 8, 8, 8, 9, 10],
+        [0] * 5000, [-1, 0] * 300, [seed.randrange(-7, 8) for _ in range(800)],
+    ]
+    for values in cases:
+        arguments = list(map(str, values))
+        runs = []
+        for value, group in groupby(values):
+            count = sum(1 for _ in group)
+            runs.append(str(value) if count == 1 else f"{value}:{count}")
+        expected = lines(["encoded", *runs, "decoded", *arguments])
+        beam = run([*oracle, *arguments], root, env)
+        assert beam.stdout == expected and beam.stderr == b"", (len(values), beam)
+        if native:
+            built = run([*native, *arguments], root, env)
+            assert built.stdout == beam.stdout and built.stderr == beam.stderr, (len(values), built)
 
 
 def check_resource_stream(source, paths, root, env):
@@ -444,4 +467,5 @@ if __name__ == "__main__":
         check_stream_iterate(source.with_name("stream.ex"), paths, root, env)
         check_resource_stream(source.with_name("resource.ex"), paths, root, env)
         check_functional_fizzbuzz(source.with_name("functional-fizzbuzz.ex"), paths, root, env)
+        check_rle(source.with_name("rle.ex"), paths, root, env)
     print("Original Elixir snippets matched the native executables" if paths else "Elixir snippet outputs verified")

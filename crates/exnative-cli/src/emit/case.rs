@@ -584,6 +584,7 @@ pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'
                 format!("inspect_sequence(\"{{\", \"}}\", [{}])", fields.join(", "))
             }
             Shape::List(Some(element)) => list_text(value, *element, representation),
+            Shape::ListPrefix { element, .. } => list_text(value, *element, representation),
             Shape::List(None) => "\"[]\".to_owned()".into(),
             Shape::Map(Some((key, item))) => map_text(value, *key, *item, representation),
             Shape::Map(None) => "\"%{}\".to_owned()".into(),

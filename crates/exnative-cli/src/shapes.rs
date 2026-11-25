@@ -6,6 +6,10 @@ pub enum Shape {
     Union(Vec<Type>),
     Tuple(Vec<Type>),
     List(Option<Type>),
+    ListPrefix {
+        element: Type,
+        facts: ListFacts,
+    },
     Map(Option<(Type, Type)>),
     Function {
         id: FunctionId,
@@ -32,6 +36,25 @@ pub enum Shape {
         fields: Vec<(String, Type)>,
         declaration_order: Vec<usize>,
     },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct ListFacts {
+    pub head: Vec<Type>,
+    pub rest: Option<Type>,
+}
+
+impl ListFacts {
+    pub fn field(&self, index: usize) -> Option<Type> {
+        self.head.get(index).copied().or(self.rest)
+    }
+
+    pub fn after(&self, length: usize) -> Self {
+        Self {
+            head: self.head.iter().skip(length).copied().collect(),
+            rest: self.rest,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -88,6 +111,7 @@ impl Shapes {
         match self.get(ty) {
             Some(Shape::Union(types)) => types.iter().all(|ty| self.is_chardata(*ty)),
             Some(Shape::List(element)) => element.is_none_or(|element| self.is_chardata(element)),
+            Some(Shape::ListPrefix { element, .. }) => self.is_chardata(*element),
             _ => matches!(ty, Type::Integer | Type::Binary | Type::BinaryList),
         }
     }
@@ -104,6 +128,7 @@ impl Shapes {
                 fields.len() <= 12 && fields.iter().all(|(_, field)| self.has_exact_hash(*field))
             }
             Some(Shape::List(field)) => field.is_none_or(|field| self.has_exact_hash(field)),
+            Some(Shape::ListPrefix { element, .. }) => self.has_exact_hash(*element),
             Some(Shape::Map(_)) => false,
             Some(Shape::Closure { .. }) => false,
             Some(
@@ -129,6 +154,7 @@ impl Shapes {
                 fields.iter().all(|(_, ty)| self.is_sendable(*ty))
             }
             Some(Shape::List(inner)) => inner.is_none_or(|ty| self.is_sendable(ty)),
+            Some(Shape::ListPrefix { element, .. }) => self.is_sendable(*element),
             Some(Shape::Map(fields)) => {
                 fields.is_none_or(|(key, value)| self.is_sendable(key) && self.is_sendable(value))
             }
@@ -147,10 +173,27 @@ impl Shapes {
         self.alternatives(&left).iter().any(|ty| right.contains(ty))
     }
 
+    pub fn may_match_exactly(&self, left: Type, right: Type) -> bool {
+        self.alternatives(&left).iter().copied().any(|left| {
+            self.alternatives(&right)
+                .iter()
+                .copied()
+                .any(|right| match (left, right) {
+                    (Type::Atom | Type::Integer | Type::Float, _)
+                    | (_, Type::Atom | Type::Integer | Type::Float) => left == right,
+                    _ if left.is_bit_sequence() || right.is_bit_sequence() => {
+                        left.is_bit_sequence() && right.is_bit_sequence()
+                    }
+                    _ => true,
+                })
+        })
+    }
+
     pub fn list_element(&self, ty: Type) -> Option<Option<Type>> {
         match (ty, self.get(ty)) {
             (Type::BinaryList, _) => Some(Some(Type::Binary)),
             (_, Some(Shape::List(element))) => Some(*element),
+            (_, Some(Shape::ListPrefix { element, .. })) => Some(Some(*element)),
             _ => None,
         }
     }
@@ -182,6 +225,48 @@ impl Shapes {
 
     pub fn list(&mut self, element: Option<Type>) -> Type {
         self.intern(Shape::List(element))
+    }
+
+    pub fn cons_list(
+        &mut self,
+        element: Option<Type>,
+        front: impl Iterator<Item = Type>,
+        tail: Type,
+    ) -> Type {
+        const PREFIX_LIMIT: usize = 2;
+        let Some(element) = element else {
+            return self.list(None);
+        };
+        let Some(mut facts) = self.list_facts(tail) else {
+            return self.list(Some(element));
+        };
+        let mut head: Vec<_> = front.chain(facts.head).collect();
+        if head.len() > PREFIX_LIMIT {
+            facts.rest = Some(self.union(head.drain(PREFIX_LIMIT..).chain(facts.rest)));
+        }
+        facts.head = head;
+        self.list_layout(element, facts)
+    }
+
+    pub fn list_layout(&mut self, element: Type, facts: ListFacts) -> Type {
+        let homogeneous = facts.head.iter().all(|&ty| ty == element);
+        if homogeneous
+            && (facts.rest == Some(element) || (!facts.head.is_empty() && facts.rest.is_none()))
+        {
+            self.list(Some(element))
+        } else {
+            self.intern(Shape::ListPrefix { element, facts })
+        }
+    }
+
+    fn list_facts(&self, ty: Type) -> Option<ListFacts> {
+        if let Some(Shape::ListPrefix { facts, .. }) = self.get(ty) {
+            return Some(facts.clone());
+        }
+        self.list_element(ty).map(|rest| ListFacts {
+            head: Vec::new(),
+            rest,
+        })
     }
 
     pub fn struct_type(

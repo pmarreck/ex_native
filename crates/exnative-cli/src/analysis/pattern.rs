@@ -412,6 +412,9 @@ impl Analyzer<'_> {
                 version: Some(version),
             } => {
                 if let Some((previous, _)) = plan.bindings.get(version) {
+                    if !self.shapes.may_match_exactly(previous.ty, subject.ty) {
+                        return Ok(false);
+                    }
                     let expected = previous.expression("repeated pattern variable", span);
                     plan.exact(subject, expected, span);
                 } else {
@@ -423,6 +426,9 @@ impl Analyzer<'_> {
                 version: Some(version),
             } => {
                 let expected = self.pin(*version, outer, span)?;
+                if !self.shapes.may_match_exactly(expected.ty, subject.ty) {
+                    return Ok(false);
+                }
                 plan.exact(subject, expected, span);
             }
             PatternNode::Literal { value } => {
@@ -840,6 +846,7 @@ impl Analyzer<'_> {
             .collect();
         let project_fields = members.len() > 1;
         let prefix = plan.slot();
+        let mut field_layouts = None;
         let (element, tail_type) = match members.as_slice() {
             [] => return Ok(false),
             [(_, ty, element)] => {
@@ -852,7 +859,21 @@ impl Analyzer<'_> {
                     len: items.len(),
                     exact: tail.is_none(),
                 });
-                (*element, *ty)
+                let tail_type =
+                    if let Some(Shape::ListPrefix { element, facts }) = self.shapes.get(*ty) {
+                        let (element, facts) = (*element, facts.clone());
+                        let Some(fields) = (0..items.len())
+                            .map(|index| facts.field(index))
+                            .collect::<Option<Vec<_>>>()
+                        else {
+                            return Ok(false);
+                        };
+                        field_layouts = Some(fields);
+                        self.shapes.list_layout(element, facts.after(items.len()))
+                    } else {
+                        *ty
+                    };
+                (*element, tail_type)
             }
             _ => {
                 let element = (!items.is_empty()).then(|| {
@@ -880,11 +901,19 @@ impl Analyzer<'_> {
                 } else {
                     MatchStep::ListItem { prefix, index }
                 };
-                let field = Subject {
+                let mut field = Subject {
                     index: subject.index,
                     ty,
                     steps: vec![step],
                 };
+                if let Some(fields) = &field_layouts {
+                    let layout = fields[index];
+                    field = self
+                        .narrow_subject(&field, plan, span, |candidate, shapes| {
+                            shapes.alternatives(&layout).contains(&candidate)
+                        })
+                        .expect("list facts agree with their storage type");
+                }
                 if !self.pattern(item, &field, plan, caller, outer)? {
                     return Ok(false);
                 }

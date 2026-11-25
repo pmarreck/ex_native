@@ -517,7 +517,7 @@ fn native_name(ty: Type, shapes: &Shapes) -> &'static str {
         Type::Float => "float()",
         Type::Integer => "integer()",
         Type::Shape(_) => match shapes.get(ty).expect("interned native type") {
-            Shape::List(_) => "a proper list",
+            Shape::List(_) | Shape::ListPrefix { .. } => "a proper list",
             Shape::Tuple(_) => "a fixed-shape tuple",
             Shape::Map(_) => "a typed map",
             Shape::Struct { .. } => "a struct",

@@ -10,7 +10,6 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## M4
 
-- [ ] Stabilize recursive argument and result layouts for RLE.
 
 ## M5
 
