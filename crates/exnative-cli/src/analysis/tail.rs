@@ -60,11 +60,11 @@ fn lower_cycle(
     members: &BTreeSet<FunctionId>,
 ) -> Result<(), Diagnostic> {
     let function = &program.functions[root];
-    let result = function.body.ty;
-    let mismatched_result = members
+    let results: BTreeMap<_, _> = members
         .iter()
-        .any(|id| program.functions[id].body.ty != result);
-    let span = function.body.span.clone();
+        .map(|id| (id, program.functions[id].body.ty))
+        .collect();
+    let mismatched_result = results.values().any(|&ty| ty != function.body.ty);
     let suspending = program.suspending.contains(root);
     let (capability, mechanism) = if members.len() == 1 {
         (
@@ -78,6 +78,7 @@ fn lower_cycle(
             ),
         )
     } else if !suspending
+        && !mismatched_result
         && members.iter().all(|id| {
             program.functions[id]
                 .params
@@ -96,13 +97,25 @@ fn lower_cycle(
 
     let mut has_tail = false;
     let mut retained_call = None;
+    let mut invalid_transfer = None;
     for id in members {
         let function = program
             .functions
             .get_mut(id)
             .expect("reachable cycle member");
         has_tail |= mark_tail(&mut function.body, members, &mechanism);
+        let caller_results = program.shapes.alternatives(&function.body.ty);
         function.body.walk(&mut |expr| {
+            if mismatched_result
+                && let ExprKind::TailCall { target, .. } = &expr.kind
+                && !program
+                    .shapes
+                    .alternatives(&results[target])
+                    .iter()
+                    .all(|ty| caller_results.contains(ty))
+            {
+                invalid_transfer.get_or_insert_with(|| expr.span.clone());
+            }
             if retained_call.is_none()
                 && let ExprKind::Call(target, _) = &expr.kind
                 && members.contains(target)
@@ -117,19 +130,23 @@ fn lower_cycle(
             program.boxed_futures.extend(members.iter().cloned());
         }
     }
+    if let Some(span) = invalid_transfer {
+        return Err(Diagnostic::error(
+            "EXN-TYPE-UNRESOLVED",
+            "callee result layouts are outside the native tail caller's inferred result",
+        )
+        .at(&span));
+    }
     if has_tail {
-        if mismatched_result {
-            return Err(Diagnostic::error(
-                "EXN-TYPE-UNRESOLVED",
-                "a native tail cycle requires one return representation",
-            )
-            .at(&span));
-        }
         if matches!(mechanism, TailMechanism::Dispatch(_)) {
+            let result = program.shapes.union(results.values().copied());
             program.dispatchers.push(Dispatcher {
                 members: members.iter().cloned().collect(),
                 result,
             });
+            if mismatched_result {
+                record_cycle(program, root, "tail-dispatcher-result-union");
+            }
         }
         for id in members {
             let function = program

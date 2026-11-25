@@ -894,11 +894,17 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                 } else {
                     ""
                 };
-                writeln!(
-                    rust,
-                    "    exn_dispatch_{dispatch}(ExnDispatch{dispatch}::F{index}({args}){context}){await_result}\n}}\n"
-                )
-                .unwrap();
+                let call = format!(
+                    "exn_dispatch_{dispatch}(ExnDispatch{dispatch}::F{index}({args}){context}){await_result}"
+                );
+                let result = program.dispatchers[dispatch].result;
+                if function.body.ty == result {
+                    writeln!(rust, "    {call}\n}}\n").unwrap();
+                } else {
+                    let narrowed =
+                        tail::narrow_result(result, function.body.ty, representation.shapes);
+                    writeln!(rust, "    let _result = {call}?;\n    Ok({narrowed})\n}}\n").unwrap();
+                }
             }
             FunctionTail::Ordinary | FunctionTail::Loop => {
                 rust.push_str(if looping {

@@ -137,3 +137,22 @@ defmodule NativeTailCycles do
   defp mixed(count, :tail), do: mixed(count - 1, :tail)
   defp mixed(count, :retain), do: mixed(count - 1, :retain) + 1
 end
+
+defmodule NativeTailResults do
+  def main do
+    [count] = System.argv()
+    count = String.to_integer(count)
+    IO.puts(first(count))
+    IO.puts(second(count))
+  end
+
+  defp first(0), do: :stop
+  defp first(count), do: second(count - 1)
+
+  defp second(0), do: 0
+
+  defp second(count) do
+    _ = first(0)
+    if count > 2, do: second(count - 1), else: count
+  end
+end

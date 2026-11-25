@@ -129,6 +129,18 @@ def check(source, paths, root, env):
         assert {"function-specialization", "tail-dispatcher", "tail-return-inferred"} <= report["capabilities"].keys()
 
 
+    for count, expected in [("0", b"stop\n0\n"), ("1", b"0\n1\n"), ("2", b"1\n2\n"), ("1000000", b"2\n2\n")]:
+        oracle = run("elixir", "-r", source, "-e", "NativeTailResults.main()", "--", count,
+                     root=root, env=env)
+        assert oracle.stdout == expected and oracle.stderr == b"", oracle
+        if paths:
+            check_profiles(paths, "tail-results", count, oracle.stdout, root, env)
+    if paths:
+        results = Path(paths["tail-results"]["evidence"])
+        report = json.loads((results / "reachability.json").read_text())
+        assert {"tail-dispatcher", "tail-dispatcher-result-union", "non-tail-recursion"} <= report["capabilities"].keys()
+
+
 if __name__ == "__main__":
     fixtures = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None

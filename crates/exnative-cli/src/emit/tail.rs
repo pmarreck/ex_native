@@ -1,5 +1,6 @@
-use super::{Mapping, Representation, expression, type_name};
-use crate::analysis::{FunctionId, Program, TailMechanism, TypedExpr};
+use super::{Mapping, Representation, coerce, expression, type_name};
+use crate::analysis::{FunctionId, Program, TailMechanism, Type, TypedExpr};
+use crate::shapes::{Shape, Shapes};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -50,6 +51,10 @@ pub(super) fn dispatchers<'a>(
                 write!(rust, "v{version}, ").unwrap();
             }
             rust.push_str(") => return Ok(");
+            let widen = function.body.ty != group.result && !function.body.diverges();
+            if widen {
+                rust.push_str("{ let _result = ");
+            }
             expression(
                 &function.body,
                 indices,
@@ -58,10 +63,37 @@ pub(super) fn dispatchers<'a>(
                 mappings,
                 representation,
             );
+            if widen {
+                let result = coerce(
+                    "_result",
+                    function.body.ty,
+                    group.result,
+                    representation.shapes,
+                );
+                write!(rust, "; {result} }}").unwrap();
+            }
             rust.push_str("),\n");
         }
         rust.push_str("        }\n    }\n}\n\n");
     }
+}
+
+pub(super) fn narrow_result(source: Type, destination: Type, shapes: &Shapes) -> String {
+    let (Type::Shape(id), Some(Shape::Union(members))) = (source, shapes.get(source)) else {
+        unreachable!("widened dispatcher result has a union layout");
+    };
+    let allowed = shapes.alternatives(&destination);
+    let mut code = String::from("match _result { ");
+    for (index, &ty) in members
+        .iter()
+        .enumerate()
+        .filter(|(_, ty)| allowed.contains(ty))
+    {
+        let member = coerce("member", ty, destination, shapes);
+        write!(code, "Shape{id}::V{index}(member) => {member}, ").unwrap();
+    }
+    code.push_str("_ => unreachable!(\"dispatcher returned outside its entry result domain\"), }");
+    code
 }
 
 pub(super) fn transfer<'a>(

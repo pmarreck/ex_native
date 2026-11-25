@@ -300,6 +300,8 @@
         tail-replace-debug = debugTail "NativeTailCycles.replace_state/0";
         tail-layouts = applicationFor tailFixtures "cycles" "NativeTailCycles.changing_layout/0" bigintVendor;
         tail-layouts-debug = debugTail "NativeTailCycles.changing_layout/0";
+        tail-results = applicationFor tailFixtures "cycles" "NativeTailResults.main/0" bigintVendor;
+        tail-results-debug = debugTail "NativeTailResults.main/0";
         ordinary-recursion = applicationFor tailFixtures "cycles" "NativeTailCycles.nontail_entry/0" bigintVendor;
       };
       m4Tail = pkgs.runCommand "exnative-m4-tail-check" {

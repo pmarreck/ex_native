@@ -83,6 +83,8 @@ When a recursive call uses a provisional result layout, the compiler checks it a
 
 An empty-list base clause supplies a provisional return layout even when the recursive clause appears first. The original matrix transpose and distance-one edit generator exercise this with nested list construction. The tests compare empty, regular, and ragged matrices, including arbitrary-precision entries. They also compare the generated edit patterns and their matches on ASCII and Unicode inputs.
 
+A dispatcher can return a finite union when its members infer different return layouts. The compiler verifies that each tail callee's alternatives fit its caller. The entry function projects the shared result back to its inferred layout. The fixture compares atom and integer results over one million transfers in debug and release builds under the bounded stack and address-space test. [Tail fixture](../tests/m4/cycles.ex)
+
 ## Pattern errors
 
 The differential tests compare the Elixir exception message for an unmatched `with` else clause, a failed assignment, and a `case` failure that contains nested tuples, lists, binaries, charlists, maps, and structs. Diagnostics render struct fields in declaration order and use a deterministic order for map keys. Native stack traces, custom inspection, and the full range of Elixir's diagnostic formatting remain open.
