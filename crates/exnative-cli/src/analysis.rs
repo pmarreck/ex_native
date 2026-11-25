@@ -1175,6 +1175,24 @@ pub struct TypedExpr {
 }
 
 impl TypedExpr {
+    pub fn first_tuple_atom(&self) -> Option<&str> {
+        match &self.kind {
+            ExprKind::Tuple(items) => items.first().and_then(|item| match &item.kind {
+                ExprKind::Atom(atom) => Some(atom.as_str()),
+                _ => None,
+            }),
+            ExprKind::Block(items) => items.last()?.first_tuple_atom(),
+            ExprKind::Case { clauses, .. } => {
+                let mut returning = clauses.iter().filter(|clause| !clause.body.diverges());
+                let tag = returning.next()?.body.first_tuple_atom()?;
+                returning
+                    .all(|clause| clause.body.first_tuple_atom() == Some(tag))
+                    .then_some(tag)
+            }
+            _ => None,
+        }
+    }
+
     pub fn suspends(&self, functions: &BTreeSet<FunctionId>) -> bool {
         match &self.kind {
             ExprKind::ActorWait { .. }
@@ -3232,12 +3250,12 @@ impl Analyzer<'_> {
                 let returns: Vec<_> = clauses
                     .iter()
                     .filter(|(_, body)| !body.diverges())
-                    .map(|(_, body)| body.ty)
+                    .map(|(_, body)| (body.ty, body.first_tuple_atom()))
                     .collect();
                 let ty = if returns.is_empty() {
                     Type::Atom
                 } else {
-                    self.shapes.union(returns)
+                    self.shapes.union_with_tags(returns)
                 };
                 self.record_capability("cond", "cond");
                 (ty, ExprKind::Cond(clauses))

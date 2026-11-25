@@ -23,5 +23,23 @@ defmodule NativeTupleUnions do
     case nested do
       {:outer, {key, value}} -> IO.puts(key); IO.puts(value)
     end
+
+    case parse(input) do
+      {:ok, text} when is_binary(text) -> IO.puts("parsed " <> text)
+      {:ok, number} -> IO.puts(number)
+      {:error, {label, number}} ->
+        IO.puts(label)
+        IO.puts(number)
+    end
+  end
+
+  defp parse(input) do
+    cond do
+      input === "bytes" -> {:ok, input}
+      input === "atom" -> {:ok, 11}
+      true ->
+        label = "parse error"
+        {:error, {label, 17}}
+    end
   end
 end

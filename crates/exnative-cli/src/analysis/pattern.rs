@@ -463,12 +463,12 @@ impl Analyzer<'_> {
         let returns: Vec<_> = lowered
             .iter()
             .filter(|clause| !clause.body.diverges())
-            .map(|clause| clause.body.ty)
+            .map(|clause| (clause.body.ty, clause.body.first_tuple_atom()))
             .collect();
         let ty = if returns.is_empty() {
             Type::Atom
         } else {
-            self.shapes.union(returns)
+            self.shapes.union_with_tags(returns)
         };
         (
             ty,

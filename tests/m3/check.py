@@ -565,8 +565,9 @@ def check_strict_booleans(source, paths, root, env):
 
 def check_tuple_unions(source, paths, root, env):
     for args, expected in [
-        ((), b"tag\n1\ninner\n10\n"), (("bytes",), b"tag\n7\ninner\n9\n"),
-        (("flag",), b"3\nboolean field\ninner\n10\n"), (("atom",), b"different shape\ninner\n10\n"),
+        ((), b"tag\n1\ninner\n10\nparse error\n17\n"), (("bytes",), b"tag\n7\ninner\n9\nparsed bytes\n"),
+        (("flag",), b"3\nboolean field\ninner\n10\nparse error\n17\n"),
+        (("atom",), b"different shape\ninner\n10\n11\n"),
     ]:
         oracle = run("elixir", "-r", source, "-e", "NativeTupleUnions.main()", "--", *args, root=root, env=env)
         assert oracle.stdout == expected, (args, oracle.stdout)
