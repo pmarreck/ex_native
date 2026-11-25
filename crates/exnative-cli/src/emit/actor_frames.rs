@@ -32,7 +32,10 @@ fn collect_calls<'a>(
         || actor_division_name(&expression.kind).is_some()
         || matches!(
             &expression.kind,
-            ExprKind::Cond(_) | ExprKind::BadFunction(_)
+            ExprKind::Cond(_)
+                | ExprKind::BadFunction(_)
+                | ExprKind::BadArity { .. }
+                | ExprKind::BadMap { .. }
         )
         || matches!(
             &expression.kind,

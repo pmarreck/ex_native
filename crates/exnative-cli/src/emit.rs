@@ -2373,7 +2373,7 @@ fn expression<'a>(
         ExprKind::BadMap { value, arguments } => {
             rust.push_str("{ let _term = ");
             expression(value, indices, rust, line, mappings, representation);
-            rust.push_str("; let _ = ");
+            rust.push_str("; let _source_arguments = ");
             expression(arguments, indices, rust, line, mappings, representation);
             let error = match_term_error(
                 MatchException::BadMap,
@@ -2382,6 +2382,28 @@ fn expression<'a>(
                 value.ty,
                 representation,
             );
+            let origin = representation
+                .actor_frames
+                .get(&actor_frames::site(expr))
+                .copied();
+            let error = if let Some(origin) = origin
+                && let Some(failures) = representation.actor_failures
+                && failures.source_arguments.contains(&arguments.ty)
+                && failures
+                    .matched
+                    .contains_key(&(MatchException::BadMap, value.ty))
+            {
+                let member = representation
+                    .match_exception_terms
+                    .binary_search(&arguments.ty)
+                    .expect("source error arguments retained");
+                let frame = source_frame(origin, &expr.span);
+                format!(
+                    "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, origin_arguments: Some(Box::new(MatchExceptionTerm::V{member}(_source_arguments))), builtin: None, callers: Vec::new() }}))"
+                )
+            } else {
+                error
+            };
             write!(rust, "; return Err({error}); }}").unwrap();
         }
         ExprKind::BadFunction(value) => {
@@ -2405,6 +2427,7 @@ fn expression<'a>(
             function,
             arity,
             arguments,
+            term,
         } => {
             rust.push_str("{ let _arguments = ");
             expression(arguments, indices, rust, line, mappings, representation);
@@ -2414,7 +2437,20 @@ fn expression<'a>(
             } else {
                 "String::new()".to_owned()
             };
-            write!(rust, "; return Err(RuntimeError::BadArity {{ function: {function:?}, arity: {arity}, count: _arguments.len(), arguments: {details} }}); }}").unwrap();
+            let term = term
+                .and_then(|ty| representation.match_exception_terms.binary_search(&ty).ok())
+                .map_or_else(|| "None".to_owned(), |member| {
+                    format!("Some(Box::new(MatchExceptionTerm::V{member}(crate::ExnShared::new(((), _arguments)))))")
+                });
+            let error = format!(
+                "RuntimeError::BadArity(Box::new(BadArityFailure {{ function: {function:?}, arity: {arity}, count: _arguments.len(), arguments: {details}, term: {term} }}))"
+            );
+            let origin = representation
+                .actor_frames
+                .get(&actor_frames::site(expr))
+                .copied();
+            let error = sourced_error(error, origin, &expr.span, representation);
+            write!(rust, "; return Err({error}); }}").unwrap();
         }
         ExprKind::ActorMakeRef => rust.push_str("_actor.make_ref()?"),
         ExprKind::ActorAlive(pid) => {
@@ -2990,9 +3026,11 @@ fn expression<'a>(
             expression(value, indices, rust, line, mappings, representation);
             if value.ty != Type::Atom {
                 let atom = typed_operand("_value", value.ty, Type::Atom, representation);
-                let message =
-                    "errors were found at the given arguments:\n\n  * 1st argument: not an atom\n";
-                write!(rust, "; let _value = ({atom}).ok_or_else(|| RuntimeError::RaisedArgument({message:?}.as_bytes().to_vec()))?").unwrap();
+                write!(
+                    rust,
+                    "; let _value = ({atom}).ok_or(RuntimeError::NonAtomArgument)?"
+                )
+                .unwrap();
             }
             rust.push_str(if representation.owned_binary {
                 "; Binary::Literal(_value.as_bytes()) }"
@@ -4142,7 +4180,7 @@ fn expression<'a>(
                         .expect("actor BIF arguments retained");
                     let frame = source_frame(origin, &expr.span);
                     format!(
-                        r#"RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, builtin: Some(BuiltinFrame {{ function: "is_map_key", arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{key}, {bad_value}]))) }}), callers: Vec::new() }}))"#
+                        r#"RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, origin_arguments: None, builtin: Some(BuiltinFrame {{ function: "is_map_key", arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{key}, {bad_value}]))) }}), callers: Vec::new() }}))"#
                     )
                 } else {
                     error
@@ -4648,6 +4686,24 @@ fn expression<'a>(
                             } else {
                                 "\"nil\", _function.arity, \"nil\", _function.name, \"nil\", _function.module"
                             }
+                        }
+                        RescueMessage::BadArity {
+                            term,
+                            function,
+                            args,
+                        } => {
+                            rust.push_str("{ let RuntimeError::BadArity(failure) = _try_error.source_error() else { return Err(_try_error); }; let Some(_term) = failure.term.as_ref() else { return Err(_try_error); }; ");
+                            let value = match_exception_value(term, representation);
+                            let args =
+                                project(term, &Projection::TupleElement(1), args, representation);
+                            let function = project(
+                                term,
+                                &Projection::TupleElement(0),
+                                function,
+                                representation,
+                            );
+                            write!(rust, "let _product = &({value}); let _args = {args}; let _function = {function}; ").unwrap();
+                            "_args, _function"
                         }
                         RescueMessage::MatchException(term)
                         | RescueMessage::KeyError(term)
@@ -6021,7 +6077,7 @@ fn sourced_error(
         Some(origin) if representation.actor_failures.is_some() => {
             let origin = source_frame(origin, span);
             format!(
-                "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {origin}, builtin: None, callers: Vec::new() }}))"
+                "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {origin}, origin_arguments: None, builtin: None, callers: Vec::new() }}))"
             )
         }
         _ => error,
@@ -6042,6 +6098,7 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
     for (variant, tag) in [
         ("Arithmetic | RuntimeError::ArithmeticCall(..)", "badarith"),
         ("CondClause", "cond_clause"),
+        ("NonAtomArgument", "badarg"),
         (
             "FunctionClause(_) | RuntimeError::SourceFunctionClause(_) | RuntimeError::TypedFunctionClause { .. }",
             "function_clause",
@@ -6051,6 +6108,7 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
         write!(reason, "RuntimeError::{variant} => Some({atom}), ").unwrap();
     }
     let mut matches = String::new();
+    let mut arities = String::new();
     let mut booleans = String::new();
     for (&variant, &source) in &layout.variants {
         match variant {
@@ -6080,11 +6138,19 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
                     &format!("crate::ExnShared::new(({tag:?}, (*value).clone()))"),
                     source,
                 );
-                write!(
-                    matches,
-                    "({class:?}, MatchExceptionTerm::V{member}(value)) => Some({payload}), "
-                )
-                .unwrap();
+                if exception == MatchException::BadArity {
+                    write!(
+                        arities,
+                        "Some(MatchExceptionTerm::V{member}(value)) => Some({payload}), "
+                    )
+                    .unwrap();
+                } else {
+                    write!(
+                        matches,
+                        "({class:?}, MatchExceptionTerm::V{member}(value)) => Some({payload}), "
+                    )
+                    .unwrap();
+                }
             }
             RawErrorKind::BadBoolean(term) => {
                 let member = representation
@@ -6105,6 +6171,9 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
     }
     if !matches.is_empty() {
         write!(reason, "RuntimeError::TypedMatchException {{ class, term, .. }} => match (*class, term.as_ref()) {{ {matches} _ => None, }}, ").unwrap();
+    }
+    if !arities.is_empty() {
+        write!(reason, "RuntimeError::BadArity(failure) => match failure.term.as_deref() {{ {arities} _ => None, }}, ").unwrap();
     }
     if !booleans.is_empty() {
         write!(reason, "RuntimeError::TypedBadBoolean(operator, term) => match term.as_ref() {{ {booleans} _ => None, }}, ").unwrap();
@@ -6253,6 +6322,26 @@ fn emit_actor_failures(
             )
         },
     );
+    let source_argument = if failures.source_arguments.is_empty() {
+        source_argument
+    } else {
+        let mut cases = String::new();
+        for ty in &failures.source_arguments {
+            let member = representation
+                .match_exception_terms
+                .binary_search(ty)
+                .expect("source error arguments retained");
+            let arguments = coerce("(*arguments).clone()", *ty, failures.frame_argument, shapes);
+            write!(
+                cases,
+                "Some(MatchExceptionTerm::V{member}(arguments)) => {arguments}, "
+            )
+            .unwrap();
+        }
+        format!(
+            "if depth == 0 {{ match failure.origin_arguments.as_deref() {{ {cases} _ => {source_argument}, }} }} else {{ {arity} }}"
+        )
+    };
     writeln!(rust, "fn actor_source_stack(failure: &SourceFailure, exception_info: bool) -> {stack} {{\n    let mut frames = Vec::with_capacity(1 + failure.callers.len());{builtin_frame}{builtin_arguments}\n    for (depth, origin) in std::iter::once(&failure.origin).chain(&failure.callers).enumerate() {{\n        let file = List::from_values(origin.file.chars().map(|point| {point}).collect::<Vec<_>>().into_iter());\n        let mut properties = vec![crate::ExnShared::new((\"file\", {file})), crate::ExnShared::new((\"line\", {line}))];\n        if depth == 0 && exception_info {{ let error_info = crate::ExnShared::new(NativeMap::from([(\"module\", \"Elixir.Exception\")])); properties.push(crate::ExnShared::new((\"error_info\", {error_info}))); }}\n        frames.push(crate::ExnShared::new((origin.module, origin.function, {source_argument}, List::from_values(properties.into_iter()))));\n    }}\n    List::from_values(frames.into_iter())\n}}").unwrap();
 
     let target = representation.actor_exit;
@@ -6287,6 +6376,7 @@ fn emit_actor_failures(
         writeln!(rust, r#"        RuntimeError::TypedFunctionClause {{ .. }} => {{ let reason = crate::ExnShared::new(("function_clause", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
     }
     if !failures.matched.is_empty() {
+        let mut arities = String::new();
         rust.push_str("        RuntimeError::TypedMatchException { class, term, .. } => match (*class, term.as_ref()) {\n");
         for (&(exception, ty), layout) in &failures.matched {
             let member = representation
@@ -6297,9 +6387,27 @@ fn emit_actor_failures(
             let tag = exception.erlang_tag();
             let payload = type_name(layout.payload, representation);
             let reason = coerce("reason", layout.reason, target, shapes);
-            writeln!(rust, "            ({class:?}, MatchExceptionTerm::V{member}(term)) => {{ let payload: {payload} = crate::ExnShared::new(({tag:?}, (*term).clone())); let reason = crate::ExnShared::new((payload, actor_source_stack(failure, false))); {reason} }},").unwrap();
+            let outcome = format!(
+                "{{ let payload: {payload} = crate::ExnShared::new(({tag:?}, (*term).clone())); let reason = crate::ExnShared::new((payload, actor_source_stack(failure, false))); {reason} }}"
+            );
+            if exception == MatchException::BadArity {
+                writeln!(
+                    arities,
+                    "            Some(MatchExceptionTerm::V{member}(term)) => {outcome},"
+                )
+                .unwrap();
+            } else {
+                writeln!(
+                    rust,
+                    "            ({class:?}, MatchExceptionTerm::V{member}(term)) => {outcome},"
+                )
+                .unwrap();
+            }
         }
         writeln!(rust, "            _ => {fallback},\n        }},").unwrap();
+        if !arities.is_empty() {
+            writeln!(rust, "        RuntimeError::BadArity(error) => match error.term.as_deref() {{\n{arities}            _ => {fallback},\n        }},").unwrap();
+        }
     }
     if !failures.bad_boolean.is_empty() {
         rust.push_str(

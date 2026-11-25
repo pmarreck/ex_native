@@ -6,6 +6,9 @@ defmodule NativeUpstreamExtract do
     for {file, module, cases} <- [
           {"bitwise", NativeUpstreamBitwise, :all},
           {"range", NativeUpstreamRange, ["fields", "inspect"]},
+          {"map", NativeUpstreamMap,
+           ["maps in attributes", "maps keywords and atoms", "maps with variables",
+            "map_size/1", "update maps", "variable keys", "structs"]},
           {"kernel", NativeUpstreamKernel,
            [
              "op ambiguity",
@@ -396,9 +399,9 @@ defmodule NativeUpstreamExtract do
     %{failures: 0} = ExUnit.run()
   end
 
-  # The WithTest helpers always read the default value. Other than removing the
-  # process dictionary reads, the selected declarations and assertions are exact.
-  defp native_declarations(forms, "kernel/with"), do: substitute_process_defaults(forms)
+  # The selected WithTest and MapTest helpers read their process dictionary defaults.
+  # The native fixtures preserve the original assertions.
+  defp native_declarations(forms, file) when file in ["kernel/with", "map"], do: substitute_process_defaults(forms)
   defp native_declarations(forms, "kernel/comprehension"), do: Enum.reject(forms, &match?({:import, _, _}, &1))
   defp native_declarations(forms, _file), do: forms
 
@@ -416,6 +419,16 @@ defmodule NativeUpstreamExtract do
       end
 
     {[public_struct], [quote(do: alias Inspect.MapTest.Public)]}
+  end
+
+  defp native_support([{_, forms}], "map") do
+    [sample] = for {:@, _, [{:sample, _, [_]}]} = attribute <- forms, do: attribute
+    [record] =
+      for {:defmodule, meta, [{:__aliases__, name_meta, [:ExternalUser]}, body]} <- forms do
+        {:defmodule, meta, [{:__aliases__, name_meta, [:MapTest, :ExternalUser]}, body]}
+      end
+
+    {[record], [sample, quote(do: alias MapTest.ExternalUser)]}
   end
 
   defp native_support(_suites, _file), do: {[], []}

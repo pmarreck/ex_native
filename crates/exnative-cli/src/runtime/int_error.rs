@@ -15,6 +15,7 @@ enum RuntimeError {
     InvalidBinaryPart,
     BinaryCopyCount,
     NonbinaryArgument,
+    NonAtomArgument,
     BitSizeType,
     TupleElementType,
     ArgumentRange(&'static str),
@@ -44,12 +45,7 @@ enum RuntimeError {
         arguments: Box<MatchExceptionTerm>,
     },
     BadFunction(String),
-    BadArity {
-        function: &'static str,
-        arity: usize,
-        count: usize,
-        arguments: String,
-    },
+    BadArity(Box<BadArityFailure>),
     Key(String),
     BadMap(String),
     Match(String),
@@ -84,9 +80,19 @@ impl std::fmt::Debug for ArithmeticOperands {
 }
 
 #[derive(Debug)]
+struct BadArityFailure {
+    function: &'static str,
+    arity: usize,
+    count: usize,
+    arguments: String,
+    term: Option<Box<MatchExceptionTerm>>,
+}
+
+#[derive(Debug)]
 struct SourceFailure {
     cause: RuntimeError,
     origin: SourceFrame,
+    origin_arguments: Option<Box<MatchExceptionTerm>>,
     builtin: Option<BuiltinFrame>,
     callers: Vec<SourceFrame>,
 }
@@ -192,6 +198,7 @@ impl RuntimeError {
             | Self::InvalidBinaryPart
             | Self::BinaryCopyCount
             | Self::NonbinaryArgument
+            | Self::NonAtomArgument
             | Self::BitSizeType
             | Self::TupleElementType
             | Self::ArgumentRange(_)
@@ -217,7 +224,7 @@ impl RuntimeError {
             | Self::SourceFunctionClause(_)
             | Self::TypedFunctionClause { .. } => "FunctionClauseError",
             Self::BadFunction(_) => "BadFunctionError",
-            Self::BadArity { .. } => "BadArityError",
+            Self::BadArity(_) => "BadArityError",
             Self::Key(_) => "KeyError",
             Self::BadMap(_) => "BadMapError",
             Self::Match(_) => "MatchError",
@@ -284,6 +291,7 @@ impl std::fmt::Display for RuntimeError {
                 inspect_atom(value)
             ),
             Self::NonbinaryArgument => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a binary"),
+            Self::NonAtomArgument => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not an atom\n"),
             Self::BitSizeType => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a bitstring"),
             Self::TupleElementType => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 2nd argument: not a tuple\n"),
             Self::ArgumentRange(argument) => write!(formatter,
@@ -356,7 +364,8 @@ impl std::fmt::Display for RuntimeError {
             Self::ActorTerminated(reason) => write!(formatter, "** (exit) {reason}"),
             Self::ActorPanicked => formatter.write_str("actor application root panicked"),
             Self::BadFunction(value) => write!(formatter, "** (BadFunctionError) {}", bad_function_message(value)),
-            Self::BadArity { function, arity, count, arguments } => {
+            Self::BadArity(error) => {
+                let BadArityFailure { function, arity, count, arguments, .. } = error.as_ref();
                 write!(formatter, "** (BadArityError) {function} with arity {arity} called with ")?;
                 match count {
                     0 => formatter.write_str("no arguments"),

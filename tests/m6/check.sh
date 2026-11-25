@@ -99,6 +99,8 @@ check enum-string-join string-join NativeStringJoin.main $'one|two\n' one two
 check enum-string-join string-join NativeStringJoin.main $'ok|2\n' mixed
 check enum-string-join string-join NativeStringJoin.main $'ok||binary|1267650600228229401496703205376|1.5|café\n' scalar 1267650600228229401496703205376
 check enum-string-join string-join NativeStringJoin.main $'map a\nmap b\nstringify\nstringify\nab\nseparator\n3-ready\n' effects
+check enum-string-join string-join NativeStringJoin.main $'enumerable\nseparator\nmapper\nmap a\nstringify\nmap b\nstringify\na-b\n' map-join full
+check enum-string-join string-join NativeStringJoin.main $'enumerable\nseparator\nmapper\n\n' map-join empty
 
 prefix=$'2\n5\n5\ntrue\n'
 suffix=$'true\ntrue\ntrue\ntrue\n'
@@ -432,6 +434,7 @@ while IFS= read -r name; do
             if grep -Fq 'List::from_values(_collected.into_iter())' "$evidence/main.rs"; then die 'fused join materializes a list'; fi ;;
         enum-string-join)
             graph '.functions | has("String.Chars.NativeJoinedWord.to_string/1")'
+            graph '.adapters | has("Enum.map_join/3")'
             reject_capability enum-map-join ;;
         string-split|string-split-literal)
             require_capabilities split-pattern split-binary-pattern

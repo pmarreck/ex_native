@@ -84,6 +84,7 @@ impl Type {
 pub enum Iteration {
     ListMap,
     EnumMap,
+    EnumMapJoin,
     EnumFlatMap,
     EnumEach,
     EnumFilter,
@@ -452,6 +453,7 @@ impl Adapter {
             ("String", "trim_trailing", 2) => Some(Self::TrimPattern(TrimOp::Trailing)),
             ("lists", "map", 2) => Some(Self::Iterate(Iteration::ListMap)),
             ("Enum", "map", 2) => Some(Self::Iterate(Iteration::EnumMap)),
+            ("Enum", "map_join", 3) => Some(Self::Iterate(Iteration::EnumMapJoin)),
             ("Enum", "flat_map", 2) => Some(Self::Iterate(Iteration::EnumFlatMap)),
             ("Enum", "each", 2) => Some(Self::Iterate(Iteration::EnumEach)),
             ("Enum", "filter", 2) => Some(Self::Iterate(Iteration::EnumFilter)),
@@ -673,6 +675,7 @@ impl Adapter {
             },
             Self::Iterate(Iteration::ListMap) => "lists.map/2",
             Self::Iterate(Iteration::EnumMap) => "Enum.map/2",
+            Self::Iterate(Iteration::EnumMapJoin) => "Enum.map_join/3",
             Self::Iterate(Iteration::EnumFlatMap) => "Enum.flat_map/2",
             Self::Iterate(Iteration::EnumEach) => "Enum.each/2",
             Self::Iterate(Iteration::EnumFilter) => "Enum.filter/2",
@@ -854,6 +857,7 @@ impl Adapter {
             Self::TrimPattern(_) => "trim-pattern",
             Self::Iterate(Iteration::ListMap) => "map-list",
             Self::Iterate(Iteration::EnumMap) => "enum-map",
+            Self::Iterate(Iteration::EnumMapJoin) => "enum-map",
             Self::Iterate(Iteration::EnumFlatMap) => "enum-flat-map",
             Self::Iterate(Iteration::EnumEach) => "enum-each",
             Self::Iterate(Iteration::EnumFilter) => "enum-filter",
@@ -1175,6 +1179,7 @@ pub struct ActorFailures {
     pub bad_boolean: BTreeMap<Type, FailureLayout>,
     pub arithmetic: Option<ArithmeticFailureLayout>,
     pub builtin_arguments: BTreeSet<Type>,
+    pub source_arguments: BTreeSet<Type>,
     pub cond_clause: Option<Type>,
     pub function_clause: Option<FunctionClauseFailureLayout>,
 }
@@ -1211,6 +1216,7 @@ impl Program {
             terms.extend(failures.matched.keys().map(|(_, ty)| *ty));
             terms.extend(failures.bad_boolean.keys().copied());
             terms.extend(&failures.builtin_arguments);
+            terms.extend(&failures.source_arguments);
             if let Some(layout) = &failures.function_clause {
                 terms.extend(&layout.arguments);
             }
@@ -1809,6 +1815,11 @@ pub enum RescueMessage {
     MatchException(Type),
     KeyError(Type),
     BadBoolean(Type),
+    BadArity {
+        term: Type,
+        function: Type,
+        args: Type,
+    },
     CondClause,
     FunctionClause,
 }
@@ -1949,6 +1960,7 @@ pub enum ExprKind {
         function: String,
         arity: usize,
         arguments: Box<TypedExpr>,
+        term: Option<Type>,
     },
     BadFunction(Box<TypedExpr>),
     ListMember(Box<TypedExpr>, Box<TypedExpr>),
@@ -2868,6 +2880,7 @@ struct CallFrame {
 #[derive(Clone)]
 struct Callable {
     target: FunctionId,
+    layout: Type,
     remote: bool,
     captures: Vec<Type>,
 }
@@ -2913,6 +2926,7 @@ impl Analyzer<'_> {
         let mut matched = BTreeSet::new();
         let mut bad_boolean = BTreeSet::new();
         let mut builtin_arguments = BTreeSet::new();
+        let mut source_arguments = BTreeSet::new();
         let mut has_arithmetic = false;
         let mut has_cond_clause = false;
         let mut function_arguments = BTreeSet::new();
@@ -2951,11 +2965,17 @@ impl Analyzer<'_> {
                     builtin_arguments.insert(*arguments);
                     matched.insert((MatchException::BadMap, *term));
                 }
+                ExprKind::BadMap { value, arguments }
+                    if self.shapes.is_sendable(value.ty) && self.shapes.is_sendable(arguments.ty) =>
+                {
+                    source_arguments.insert(arguments.ty);
+                    matched.insert((MatchException::BadMap, value.ty));
+                }
                 kind => {
                     has_arithmetic |= actor_division_name(kind).is_some();
                     has_cond_clause |= cond_failure_span(kind, &self.shapes).is_some();
                     if let Some((exception, ty)) = match_exception_term(kind)
-                        && (matches!(exception, MatchException::Key | MatchException::BadFunction)
+                        && (matches!(exception, MatchException::Key | MatchException::BadFunction | MatchException::BadArity)
                             || matches!(kind, ExprKind::Case { failure, .. } if failure.actor_exception().is_some()))
                         && self.shapes.is_sendable(ty)
                     {
@@ -2986,6 +3006,7 @@ impl Analyzer<'_> {
                 .into_iter()
                 .chain(operands)
                 .chain(builtin_arguments.iter().copied())
+                .chain(source_arguments.iter().copied())
                 .chain(function_arguments.iter().copied()),
         );
         let frame = self
@@ -3050,6 +3071,7 @@ impl Analyzer<'_> {
             bad_boolean,
             arithmetic,
             builtin_arguments,
+            source_arguments,
             cond_clause,
             function_clause,
         })
@@ -4545,6 +4567,20 @@ impl Analyzer<'_> {
                                     ),
                                     RescueMessage::KeyError(term),
                                 )
+                            } else if exception == MatchException::BadArity {
+                                let (function, args) = self.bad_arity_fields(term);
+                                let exception = self.exception_fields_shape(
+                                    class,
+                                    [("function", function), ("args", args)],
+                                );
+                                (
+                                    exception,
+                                    RescueMessage::BadArity {
+                                        term,
+                                        function,
+                                        args,
+                                    },
+                                )
                             } else {
                                 (
                                     self.exception_field_shape(class, "term", term),
@@ -4876,11 +4912,13 @@ impl Analyzer<'_> {
         match self.shapes.get(ty).cloned() {
             Some(Shape::Function { id, remote }) => Ok(Callable {
                 target: id,
+                layout: ty,
                 remote,
                 captures: Vec::new(),
             }),
             Some(Shape::Closure { id, captures }) => Ok(Callable {
                 target: id,
+                layout: ty,
                 remote: false,
                 captures,
             }),
@@ -4918,16 +4956,7 @@ impl Analyzer<'_> {
         for (function_index, function) in functions.iter().copied().enumerate() {
             let callable = self.callable(function, &callee.span)?;
             let arity = callable.target.arity - callable.captures.len();
-            let name = if callable.target.name.starts_with("__exnative_fn_") {
-                "anonymous function".to_owned()
-            } else {
-                let module = if callable.target.module == "erlang" {
-                    ":erlang"
-                } else {
-                    &callable.target.module
-                };
-                format!("&{module}.{}/{arity}", callable.target.name)
-            };
+            let name = self.callable_display(&callable, arity);
             let variant = (functions.len() > 1).then_some(function_index);
             for (list_index, list) in lists.iter().copied().enumerate() {
                 let list_variant = (lists.len() > 1).then_some(functions.len() + list_index);
@@ -4979,6 +5008,7 @@ impl Analyzer<'_> {
                         self.call_captured(&arguments.id, span, callable.clone(), inputs, variant)?;
                     clauses.push(clause(matched, body));
                 }
+                let term = self.bad_arity_term(function, list);
                 let failure = TypedExpr {
                     id: format!("{}.badarity.{function_index}.{list_index}", arguments.id),
                     span: span.clone(),
@@ -4987,6 +5017,7 @@ impl Analyzer<'_> {
                         function: name.clone(),
                         arity,
                         arguments: Box::new(value(1, list, list_steps)),
+                        term,
                     },
                 };
                 clauses.push(clause(checks(), failure));
@@ -5000,6 +5031,39 @@ impl Analyzer<'_> {
         ))
     }
 
+    fn bad_arity_term(&mut self, function: Type, args: Type) -> Option<Type> {
+        self.shapes.function_inspection(function)?;
+        Some(self.shapes.tuple(vec![function, args]))
+    }
+
+    fn bad_arity_fields(&mut self, term: Type) -> (Type, Type) {
+        let mut functions = Vec::new();
+        let mut arguments = Vec::new();
+        for &member in self.shapes.alternatives(&term) {
+            let Some(Shape::Tuple(fields)) = self.shapes.get(member) else {
+                unreachable!("bad arity carries a tuple");
+            };
+            functions.push(fields[0]);
+            arguments.push(fields[1]);
+        }
+        (self.shapes.union(functions), self.shapes.union(arguments))
+    }
+
+    fn callable_display(&self, callable: &Callable, arity: usize) -> String {
+        if let Some(name) = self.shapes.function_inspection(callable.layout) {
+            return name.to_owned();
+        }
+        if callable.target.name.starts_with("__exnative_fn_") {
+            return "anonymous function".to_owned();
+        }
+        let module = if callable.target.module == "erlang" {
+            ":erlang"
+        } else {
+            &callable.target.module
+        };
+        format!("&{module}.{}/{arity}", callable.target.name)
+    }
+
     fn call_captured(
         &mut self,
         id: &str,
@@ -5010,14 +5074,43 @@ impl Analyzer<'_> {
     ) -> Result<TypedExpr, Diagnostic> {
         let arity = callable.target.arity - callable.captures.len();
         if args.len() != arity {
-            return Err(self.reject(
-                "EXN-CALL",
-                format!(
-                    "function expects {arity} arguments, received {}",
-                    args.len()
-                ),
-                span,
-            ));
+            let Some(function) = self
+                .shapes
+                .function_inspection(callable.layout)
+                .map(str::to_owned)
+            else {
+                return Err(self.reject(
+                    "EXN-CALL",
+                    format!(
+                        "function expects {arity} arguments, received {}",
+                        args.len()
+                    ),
+                    span,
+                ));
+            };
+            let element =
+                (!args.is_empty()).then(|| self.shapes.union(args.iter().map(|arg| arg.ty)));
+            let arguments = TypedExpr {
+                id: format!("{id}.badarity-arguments"),
+                span: span.clone(),
+                ty: self.shapes.list(element),
+                kind: ExprKind::List {
+                    items: args,
+                    tail: None,
+                },
+            };
+            let term = self.bad_arity_term(callable.layout, arguments.ty);
+            return Ok(TypedExpr {
+                id: format!("{id}.badarity"),
+                span: span.clone(),
+                ty: Type::Atom,
+                kind: ExprKind::BadArity {
+                    function,
+                    arity,
+                    arguments: Box::new(arguments),
+                    term,
+                },
+            });
         }
         let adapter = self.resolve_call(&callable.target, callable.remote, span)?;
         let mut inputs: Vec<_> = callable
@@ -5058,7 +5151,7 @@ impl Analyzer<'_> {
         if definition.is_none() && self.target == Target::Native && is_actor_operation(id) {
             return Err(self.actor_error(&id.to_string(), span));
         }
-        let adapter = if definition.is_none() {
+        let adapter = if definition.is_none_or(|definition| definition.adapter_fallback) {
             Adapter::from_call(id)
         } else {
             None
@@ -5308,6 +5401,13 @@ impl Analyzer<'_> {
                             fields,
                         },
                     ));
+                }
+                if module == "Elixir.BadArityError" {
+                    let message = FunctionId::new("BadArityError", "message", 1);
+                    if self.definitions.contains_key(&message) {
+                        return self.lower_call(message, None, vec![value], span);
+                    }
+                    return Err(unsupported());
                 }
                 let exception = module
                     .strip_prefix("Elixir.")
@@ -5920,6 +6020,12 @@ impl Analyzer<'_> {
                     Type::Binary,
                     ExprKind::TrimPattern(operation, Box::new(text), Box::new(pattern)),
                 )
+            }
+            Adapter::Iterate(Iteration::EnumMapJoin) => {
+                let source = args.next().expect("resolved Enum.map_join input");
+                let separator = args.next().expect("resolved Enum.map_join separator");
+                let mapper = args.next().expect("resolved Enum.map_join callback");
+                return self.map_join([source, separator, mapper], span);
             }
             Adapter::Iterate(operation) => {
                 let first = args.next().expect("resolved iteration arity");
@@ -6847,6 +6953,27 @@ impl Analyzer<'_> {
                         && self.shapes.is_list_domain(map.ty))
                 {
                     return self.keyword_get(map, key, default);
+                }
+                if matches!(adapter, Adapter::MapGet | Adapter::MapGetDefault)
+                    && self.map_layouts(map.ty).is_none()
+                {
+                    let fallback = FunctionId::new("Map", "get", 3);
+                    if self
+                        .definitions
+                        .get(&fallback)
+                        .is_some_and(|definition| definition.adapter_fallback)
+                    {
+                        let default = default.map_or_else(
+                            || TypedExpr {
+                                id: format!("{}.default", map.id),
+                                span: span.clone(),
+                                ty: Type::Atom,
+                                kind: ExprKind::Atom("nil".into()),
+                            },
+                            |value| *value,
+                        );
+                        return self.lower_call(fallback, None, vec![map, key, default], span);
+                    }
                 }
                 let entries = self.map_members(&map)?;
                 self.require_map_key(key.ty, "map lookup keys", &key.span)?;
@@ -8416,6 +8543,12 @@ fn bad_boolean_term(kind: &ExprKind) -> Option<Type> {
 }
 
 fn match_exception_term(kind: &ExprKind) -> Option<(MatchException, Type)> {
+    if let ExprKind::BadArity {
+        term: Some(term), ..
+    } = kind
+    {
+        return Some((MatchException::BadArity, *term));
+    }
     if let ExprKind::BadFunction(value) = kind {
         return Some((MatchException::BadFunction, value.ty));
     }

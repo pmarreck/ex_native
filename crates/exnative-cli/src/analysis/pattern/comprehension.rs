@@ -491,6 +491,12 @@ impl Analyzer<'_> {
             let (mapped, call) =
                 self.invoke_values(&call_id, span, receiver, vec![item("item", filter)])?;
             let value = local("value", mapped, call);
+            let value = if operation == Iteration::EnumMapJoin {
+                let (ty, kind) = self.string_chars(value)?;
+                local("converted", ty, kind)
+            } else {
+                value
+            };
             let (step, collected) = if each {
                 (value, None)
             } else if flatten {
@@ -596,6 +602,62 @@ impl Analyzer<'_> {
             bindings: Vec::new(),
             guards: Vec::new(),
             body,
+        };
+        Ok(self.case_expression(
+            Vec::from(args),
+            vec![clause],
+            true,
+            MatchFailure::Unreachable,
+        ))
+    }
+
+    pub(in crate::analysis) fn map_join(
+        &mut self,
+        args: [TypedExpr; 3],
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let [source, separator, mapper] = &args;
+        if separator.ty != Type::Binary {
+            return Err(self.reject(
+                "EXN-TYPE",
+                "Enum.map_join/3 requires a binary separator",
+                &separator.span,
+            ));
+        }
+        let reference = |subject, argument: &TypedExpr| TypedExpr {
+            id: format!("{}.map_join.{}", source.id, subject),
+            span: argument.span.clone(),
+            ty: argument.ty,
+            kind: ExprKind::CaseValue {
+                subject,
+                steps: Vec::new(),
+            },
+        };
+        let (ty, kind) = self.iterate(
+            [reference(0, source), reference(2, mapper)],
+            Iteration::EnumMapJoin,
+            span,
+            false,
+        )?;
+        let items = TypedExpr {
+            id: format!("{}.map_join.items", source.id),
+            span: span.clone(),
+            ty,
+            kind,
+        };
+        let adapter = Adapter::Join { separator: true };
+        let (ty, kind) = self.lower_adapter(adapter, vec![items, reference(1, separator)], span)?;
+        let output = TypedExpr {
+            id: format!("{}.map_join.output", source.id),
+            span: span.clone(),
+            ty,
+            kind,
+        };
+        let clause = CaseClause {
+            checks: Vec::new(),
+            bindings: Vec::new(),
+            guards: Vec::new(),
+            body: output,
         };
         Ok(self.case_expression(
             Vec::from(args),

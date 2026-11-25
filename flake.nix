@@ -268,9 +268,16 @@
         functions = applicationFor patternFixtures "functions" "NativeFunctionClauses.main/0" null;
         function-missing = applicationFor patternFixtures "functions" "NativeFunctionClauses.missing/0" null;
         function-clause-rescue = applicationFor patternFixtures "function-clause" "NativeFunctionClauseRescue.main/0" bigintVendor;
+        direct-arity = applicationFor patternFixtures "direct-arity" "NativeDirectArity.main/0" null;
+        rescue-arity = applicationFor patternFixtures "direct-arity" "NativeDirectArity.rescue_error/0" null;
+        catch-arity = applicationFor patternFixtures "direct-arity" "NativeDirectArity.catch_error/0" null;
+        monitor-arity = applicationTargetWith "actor" patternFixtures "direct-arity" "NativeDirectArity.monitored/0" {
+          inherit actorVendor;
+        };
         guard-coverage = applicationFor patternFixtures "guard-coverage" "NativeGuardCoverage.main/0" null;
         guard-aliases = applicationFor patternFixtures "guard-coverage" "NativeGuardCoverage.aliases/0" null;
         guard-overlap = applicationFor patternFixtures "guard-coverage" "NativeGuardCoverage.overlap/0" null;
+        guard-negated = applicationFor patternFixtures "guard-coverage" "NativeGuardCoverage.negated/0" null;
         raw-catch = applicationFor patternFixtures "raw-catch" "NativeRawCatch.main/0" bigintVendor;
         narrowed-catch = applicationFor patternFixtures "raw-catch" "NativeRawCatch.narrow/0" bigintVendor;
         dynamic-catch = applicationFor patternFixtures "raw-catch" "NativeRawCatch.dynamic/0" bigintVendor;
@@ -650,6 +657,9 @@
           monitor-bad-function = applicationTargetWith "actor" ./tests/m9 "bad-function" "NativeBadFunction.monitored/0" {
             inherit actorVendor;
           };
+          monitor-map-update = applicationTargetWith "actor" ./tests/m9 "map-update-frames" "NativeMapUpdateFrame.main/0" {
+            inherit actorVendor;
+          };
           monitor-map-key-argument = applicationTargetWith "actor" ./tests/m9 "map-key-argument" "NativeMapKeyArgument.main/0" {
             inherit actorVendor;
           };
@@ -696,6 +706,7 @@
         set -eu
         ${applicationFor upstreamFixtures "bitwise" "NativeUpstreamBitwise.main/0" null} > bitwise.out
         ${applicationFor upstreamFixtures "range" "NativeUpstreamRange.main/0" null} > range.out
+        ${applicationFor upstreamFixtures "map" "NativeUpstreamMap.main/0" null} > map.out
         ${applicationFor upstreamFixtures "kernel" "NativeUpstreamKernel.main/0" null} > kernel.out
         ${applicationWith upstreamFixtures "integer" "NativeUpstreamInteger.main/0" { cargoVendor = bigintVendor; ryu = floatShort; }} > integer.out
         ${applicationWith upstreamFixtures "regex" "NativeUpstreamRegex.main/0" { pcre2 = regexPcre2.out; }} > regex.out
@@ -707,6 +718,7 @@
         ${applicationWith upstreamFixtures "inspect" "NativeUpstreamInspect.main/0" { pcre2 = regexPcre2.out; ryu = floatShort; }} > inspect.out
         diff -u ${upstreamFixtures}/bitwise.cases bitwise.out
         diff -u ${upstreamFixtures}/range.cases range.out
+        diff -u ${upstreamFixtures}/map.cases map.out
         for range in "1 9 1" "5 1 1" "7 3 -2" "-5 -5 1" "147573952589676412928 -147573952589676412928 -7"; do
           read -r first last step <<< "$range"
           elixir -r ${./tests/upstream/inspect-styles.ex} -e "NativeInspectRange.main()" -- "$first" "$last" "$step" > range-inspect-beam.out
@@ -761,6 +773,16 @@
           elixir -r ${./tests/upstream/atom-binary.ex} -e "NativeAtomBinary.main()" -- "$atom" > atom-binary-beam.out
           ${applicationFor ./tests/upstream "atom-binary" "NativeAtomBinary.main/0" null} "$atom" > atom-binary-native.out
           diff -u atom-binary-beam.out atom-binary-native.out
+          elixir -r ${./tests/upstream/atom-binary.ex} -e "NativeAtomBinary.raw_catch()" -- "$atom" > atom-catch-beam.out
+          ${applicationFor ./tests/upstream "atom-binary" "NativeAtomBinary.raw_catch/0" null} "$atom" > atom-catch-native.out
+          diff -u atom-catch-beam.out atom-catch-native.out
+        done
+        for mode in map struct invalid; do
+          for key in text status tag missing binary; do
+            elixir -r ${./tests/upstream/map-get.ex} -e "NativeMapGet.main()" -- "$mode" "$key" café > map-get-beam.out
+            ${applicationFor ./tests/upstream "map-get" "NativeMapGet.main/0" null} "$mode" "$key" café > map-get-native.out
+            diff -u map-get-beam.out map-get-native.out
+          done
         done
         for map in present nil absent; do
           elixir -r ${./tests/upstream/map-library.ex} -e "NativeMapLibrary.main()" -- "$map" > map-library-beam.out
@@ -957,7 +979,7 @@
           echo "UTF-8 code point traversal unexpectedly linked grapheme segmentation" >&2
           exit 1
         fi
-        echo "Pinned Elixir Bitwise and selected Kernel, Integer, Regex, List, String, sigil, with, comprehension, and Inspect tests passed as native programs"
+        echo "Pinned Elixir Bitwise and selected Map, Kernel, Integer, Regex, List, String, sigil, with, comprehension, and Inspect tests passed as native programs"
         touch "$out"
       '';
       etf = pkgs.runCommand "exnative-etf-check" {

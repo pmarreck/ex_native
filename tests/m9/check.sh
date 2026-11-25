@@ -214,6 +214,18 @@ printf -v output_text '%s\n%s\n' "$origin" "$caller"
 exact monitor-bad-function bad-function "${logger}NativeBadFunction.monitored()" "$output_text" \
     "** (BadFunctionError) $error"$'\n' invalid café
 
+for word in valid café; do
+    expression="${logger}NativeMapUpdateFrame.main()"
+    exact monitor-map-update map-update-frames "$expression" "$word"$'\nnormal\n' '' map "$word"
+    pair monitor-map-update map-update-frames "$expression" 0 invalid "$word"
+    expect_bytes beam.err ''
+    mapfile -t lines <"$stdout"
+    [[ ${#lines[@]} == 3 && ${lines[0]} == '&NativeMapUpdateFrame.print/1' &&
+        ${lines[1]} == lib/map.ex && ${lines[2]} =~ ^[1-9][0-9]*$ ]] || die 'wrong Map.update failure frame'
+    printf -v error '** (BadMapError) expected a map, got:\n\n    {:invalid, "%s"}\n\n' "$word"
+    expect_bytes "$stderr" "$error"
+done
+
 caller=$(source_line map-key-argument 'result = erlang_key(') || die 'missing map key caller'
 for api in kernel map wrapped; do
     case $api in

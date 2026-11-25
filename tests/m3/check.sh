@@ -474,4 +474,44 @@ check_clean dynamic-catch raw-catch NativeRawCatch.dynamic $'throw\n:signal\n' t
 check_clean dynamic-catch raw-catch NativeRawCatch.dynamic $'exit\n:signal\n' exited
 check_clean dynamic-catch raw-catch NativeRawCatch.dynamic $'error\n{:badmatch, {:error, "other"}}\n' assignment
 
+check_guard guard-negated negated binary $'cafécafé\n'
+check_guard guard-negated negated integer $'25\n'
+
+effects=$'receiver\nargument\n'
+monitor='Logger.configure(level: :none); NativeDirectArity.monitored'
+check_clean direct-arity direct-arity NativeDirectArity.main "${effects}"$'café\ncleanup\n' valid café
+check_clean monitor-arity direct-arity "$monitor" "${effects}"$'normal\n' valid café
+
+for mode in apply invalid; do
+    if [[ $mode == apply ]]; then
+        capture='&NativeDirectArity.one/1'
+        arguments='[]'
+        arity=1
+        count='no arguments'
+        prefix=''
+        marker='def invoke("apply"'
+    else
+        capture='&NativeDirectArity.zero/0'
+        arguments='["café"]'
+        arity=0
+        count='1 argument ("café")'
+        prefix=$effects
+        marker='def invoke(mode, value)'
+    fi
+    line=$(awk -v marker="$marker" 'index($0, marker) { print NR; exit }' "$sources/direct-arity.ex")
+    [[ -n $line ]] || die "missing arity failure origin for $mode"
+    message="$capture with arity $arity called with $count"
+    error="** (BadArityError) $message"$'\n'
+    caught="{$capture, $arguments}"$'\n'
+    rescue="%BadArityError{function: $capture, args: $arguments}"$'\n'"$message"$'\n'
+    check_clean rescue-arity direct-arity NativeDirectArity.rescue_error "$prefix$rescue" "$mode" café
+    check_clean catch-arity direct-arity NativeDirectArity.catch_error "$prefix$caught" "$mode" café
+    check monitor-arity direct-arity "$monitor" "$prefix$caught$line"$'\n' "$mode" café
+    expect_bytes beam.err ''
+    expect_bytes "$stderr" "$error"
+    if [[ $mode == invalid ]]; then
+        check_failure direct-arity direct-arity NativeDirectArity.main "${effects}"$'cleanup\n' "$error" "$mode" café
+    fi
+done
+
 printf 'Ordered matches, with, guards, booleans, and bindings passed\n'

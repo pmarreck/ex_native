@@ -63,7 +63,8 @@ defmodule ExNative.Frontend.Capture do
 
   def installed_function(module, key) do
     with %{definitions: definitions, relative_file: file} <- installed_debug_info(module),
-         {^key, :def, _, _} = definition <- List.keyfind(definitions, key, 0) do
+         {^key, visibility, _, _} = definition <- List.keyfind(definitions, key, 0),
+         true <- visibility in [:def, :defp] do
       {:ok, file, %{definitions: [definition], typespecs: [], with_frames: %{}, anonymous_origins: %{}}}
     else
       _ -> :unavailable

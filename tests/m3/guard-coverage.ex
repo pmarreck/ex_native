@@ -49,6 +49,21 @@ defmodule NativeGuardCoverage do
     )
   end
 
+  def negated do
+    [mode, word] = System.argv()
+    value = if mode == "integer", do: 25, else: word
+
+    IO.puts(
+      case value do
+        other = subject when not is_integer(subject) ->
+          String.trim(other) <> String.trim(value)
+
+        number ->
+          Integer.to_string(number)
+      end
+    )
+  end
+
   defp input("integer", _), do: 25
   defp input("atom", _), do: :selected
   defp input(_, text), do: text

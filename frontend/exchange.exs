@@ -117,28 +117,38 @@ defmodule ExNative.Frontend.Exchange do
   end
 
   defp library_definitions(source, modules) do
-    for {name, arity} = key <- [{:update, 4}, {:new, 1}],
-        not Map.has_key?(modules, Map),
-        text = Atom.to_string(name),
-        Enum.any?(source, &map_reference?(&1.implementation, text, arity)),
-        {:ok, file, info} <- [Capture.installed_function(Map, key)],
-        definition <- module_definitions(%{Map => info}, file),
-        do: definition
+    libraries = [
+      {Map, [{"Map", "update", 4}], [{:update, 4}], false},
+      {Map, [{"Map", "new", 1}], [{:new, 1}], false},
+      {Map, [{"Map", "get", 2}, {"Map", "get", 3}], [{:get, 3}], true},
+      {BadArityError, [{"Exception", "message", 1}], [{:message, 1}, {:count, 2}], false}
+    ]
+
+    for {library, references, required, adapter_fallback?} <- libraries,
+        not Map.has_key?(modules, library),
+        Enum.any?(references, fn {module, name, arity} ->
+          Enum.any?(source, &function_reference?(&1.implementation, module, name, arity))
+        end),
+        key <- required,
+        {:ok, file, info} <- [Capture.installed_function(library, key)],
+        definition <- module_definitions(%{library => info}, file) do
+      if adapter_fallback?, do: Map.put(definition, :adapter_fallback, true), else: definition
+    end
   end
 
-  defp map_reference?(%{kind: "call", module: "Map", name: called, args: args}, name, arity)
-       when called == name and length(args) == arity, do: true
+  defp function_reference?(%{kind: "call", module: owner, name: called, args: args}, module, name, arity)
+       when owner == module and called == name and length(args) == arity, do: true
 
-  defp map_reference?(%{kind: "function_ref", module: "Map", name: called, arity: width}, name, arity)
-       when called == name and width == arity, do: true
+  defp function_reference?(%{kind: "function_ref", module: owner, name: called, arity: width}, module, name, arity)
+       when owner == module and called == name and width == arity, do: true
 
-  defp map_reference?(value, name, arity) when is_map(value),
-    do: map_reference?(Map.values(value), name, arity)
+  defp function_reference?(value, module, name, arity) when is_map(value),
+    do: function_reference?(Map.values(value), module, name, arity)
 
-  defp map_reference?(value, name, arity) when is_list(value),
-    do: Enum.any?(value, &map_reference?(&1, name, arity))
+  defp function_reference?(value, module, name, arity) when is_list(value),
+    do: Enum.any?(value, &function_reference?(&1, module, name, arity))
 
-  defp map_reference?(_value, _name, _arity), do: false
+  defp function_reference?(_value, _module, _name, _arity), do: false
 
   defp annotate_with_frames(body, []), do: {body, MapSet.new()}
 

@@ -20,9 +20,24 @@ defmodule NativeStringJoin do
           %NativeJoinedWord{word: word}
         end) |> Enum.join())
         IO.puts(Enum.join([3, :ready], separator()))
+      ["map-join", mode] ->
+        IO.puts(Enum.map_join(elements(mode), separator(), mapper()))
       args ->
         list = if args === ["mixed"], do: [:ok, 2], else: args
         IO.puts(Enum.join(list, "|"))
+    end
+  end
+
+  defp elements(mode) do
+    IO.puts("enumerable")
+    if mode == "empty", do: [], else: ["a", "b"]
+  end
+
+  defp mapper do
+    IO.puts("mapper")
+    fn word ->
+      IO.puts("map " <> word)
+      %NativeJoinedWord{word: word}
     end
   end
 

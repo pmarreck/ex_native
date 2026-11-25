@@ -101,6 +101,9 @@ fn case_guard_result(guard: &Expr, versions: &[u32], ty: Type, shapes: &Shapes) 
         return None;
     }
     match args.as_slice() {
+        [operand] if name == "not" => {
+            case_guard_result(operand, versions, ty, shapes).map(|result| !result)
+        }
         [left, right] if matches!(name.as_str(), "and" | "andalso") => {
             if case_guard_result(left, versions, ty, shapes)? {
                 case_guard_result(right, versions, ty, shapes)
@@ -352,6 +355,7 @@ pub enum MatchException {
     Key,
     BadMap,
     BadFunction,
+    BadArity,
 }
 
 impl MatchException {
@@ -364,6 +368,7 @@ impl MatchException {
             "KeyError" => Self::Key,
             "BadMapError" => Self::BadMap,
             "BadFunctionError" => Self::BadFunction,
+            "BadArityError" => Self::BadArity,
             _ => return None,
         })
     }
@@ -377,6 +382,7 @@ impl MatchException {
             Self::Key => "KeyError",
             Self::BadMap => "BadMapError",
             Self::BadFunction => "BadFunctionError",
+            Self::BadArity => "BadArityError",
         }
     }
 
@@ -389,6 +395,7 @@ impl MatchException {
             Self::Key => "rescue-key-error",
             Self::BadMap => "rescue-bad-map-error",
             Self::BadFunction => "rescue-bad-function-error",
+            Self::BadArity => "rescue-bad-arity-error",
         }
     }
 
@@ -401,6 +408,7 @@ impl MatchException {
             Self::Key => "badkey",
             Self::BadMap => "badmap",
             Self::BadFunction => "badfun",
+            Self::BadArity => "badarity",
         }
     }
 
@@ -410,7 +418,7 @@ impl MatchException {
             Self::Assignment => "no match of right hand side value:",
             Self::With => "no with clause matching:",
             Self::Try => "no try clause matching:",
-            Self::Key | Self::BadMap | Self::BadFunction => return None,
+            Self::Key | Self::BadMap | Self::BadFunction | Self::BadArity => return None,
         })
     }
 }
@@ -1696,6 +1704,9 @@ fn guard_may_succeed(guard: &Expr, version: u32, ty: Type, shapes: &Shapes) -> b
         return true;
     }
     match args.as_slice() {
+        [operand] if name == "not" => {
+            case_guard_result(operand, &[version], ty, shapes).is_none_or(|result| !result)
+        }
         [left, right] if matches!(name.as_str(), "and" | "andalso") => {
             guard_may_succeed(left, version, ty, shapes)
                 && guard_may_succeed(right, version, ty, shapes)

@@ -39,6 +39,8 @@ pub struct Function {
     pub function_mfa: Option<String>,
     #[serde(default)]
     pub inspect_ignores_options: bool,
+    #[serde(default)]
+    pub adapter_fallback: bool,
     pub public: bool,
     #[serde(default)]
     pub lifted: bool,
