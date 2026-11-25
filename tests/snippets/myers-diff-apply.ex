@@ -41,6 +41,11 @@ end
 defmodule NativeMyersApply do
   def main do
     case System.argv() do
+      ["roundtrip", left, right] ->
+        step = MyersDiff.diff(left, right)
+        IO.puts(inspect(step))
+        IO.puts(MyersDiff.apply(left, step))
+
       ["skip"] ->
         IO.puts(MyersDiff.apply("nothing", [s: 7]))
 
@@ -70,5 +75,19 @@ defmodule NativeMyersApply do
           FunctionClauseError -> IO.puts("function clause error")
         end
     end
+  end
+end
+
+defmodule NativeStringMyers do
+  def main do
+    emit(System.argv())
+    IO.puts(inspect(String.myers_difference(<<255, 101, 204, 129>>, <<0, 255, 195, 169>>)))
+  end
+
+  defp emit([]), do: :ok
+
+  defp emit([left, right | rest]) do
+    IO.puts(inspect(String.myers_difference(left, right)))
+    emit(rest)
   end
 end

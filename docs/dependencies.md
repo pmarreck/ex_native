@@ -48,6 +48,8 @@ and shared objects carry their own terms.
 - The frontend uses Elixir 1.20.5 and Erlang/OTP 28.5.0.8, each under
   Apache-2.0 at the project level, with notices for bundled components in
   their respective source distributions.
+  The Myers string diff runtime adapts the pinned Elixir list search and
+  edit compaction, with the upstream Apache-2.0 attribution in the source.
 - The upstream differential extractor retains the SPDX headers from the
   Apache-2.0 Elixir test sources. The separately retained snippets use their
   [MIT license](../tests/snippets/LICENSE).

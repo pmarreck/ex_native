@@ -176,6 +176,7 @@ pub enum Adapter {
     ListAccess(ListAccess),
     StringToCharlist,
     Grapheme(GraphemeOp),
+    StringMyersDifference,
     GraphemeRange(GraphemeRange),
     Regex(RegexCall),
     RegexField { options: bool },
@@ -380,6 +381,7 @@ impl Adapter {
             ("String", "next_codepoint", 1) => Some(Self::Grapheme(GraphemeOp::NextCodepoint)),
             ("String", "length", 1) => Some(Self::Grapheme(GraphemeOp::Length)),
             ("String", "graphemes", 1) => Some(Self::Grapheme(GraphemeOp::Split)),
+            ("String", "myers_difference", 2) => Some(Self::StringMyersDifference),
             ("String", "first", 1) => Some(Self::Grapheme(GraphemeOp::First)),
             ("String", "last", 1) => Some(Self::Grapheme(GraphemeOp::Last)),
             ("String", "next_grapheme", 1) => Some(Self::Grapheme(GraphemeOp::Next)),
@@ -566,6 +568,7 @@ impl Adapter {
             Self::ExceptionMessage => "Exception.message/1",
             Self::StringToCharlist => "String.to_charlist/1",
             Self::Grapheme(operation) => operation.name(),
+            Self::StringMyersDifference => "String.myers_difference/2",
             Self::GraphemeRange(operation) => operation.name(),
             Self::Regex(RegexCall::RegexFirst) => "Regex.match?/2",
             Self::RegexField { options: false } => "Regex.source/1",
@@ -773,6 +776,7 @@ impl Adapter {
             Self::StringToCharlist | Self::ListToString | Self::ListToCharlist => "utf8-chardata",
             Self::Grapheme(GraphemeOp::Codepoints | GraphemeOp::NextCodepoint) => "utf8-codepoints",
             Self::Grapheme(_) | Self::GraphemeRange(_) => "unicode-grapheme",
+            Self::StringMyersDifference => "unicode-grapheme",
             Self::Regex(_) | Self::RegexNames | Self::RegexReplace { .. } => "regex",
             Self::RegexField { .. } => "regex-metadata",
             Self::RegexEscape => "regex-escape",
@@ -1378,6 +1382,7 @@ impl TypedExpr {
             | ExprKind::Compare(_, left, right)
             | ExprKind::Extremum(_, left, right)
             | ExprKind::BinaryContains(left, right)
+            | ExprKind::StringMyersDifference(left, right)
             | ExprKind::Regex { left, right, .. }
             | ExprKind::RegexCompile {
                 source: left,
@@ -1887,6 +1892,7 @@ pub enum ExprKind {
     },
     RoundFloat(Box<TypedExpr>),
     Grapheme(GraphemeOp, Box<TypedExpr>),
+    StringMyersDifference(Box<TypedExpr>, Box<TypedExpr>),
     GraphemeRange {
         operation: GraphemeRange,
         text: Box<TypedExpr>,
@@ -4566,6 +4572,26 @@ impl Analyzer<'_> {
                 (
                     self.shapes.list(Some(Type::Integer)),
                     ExprKind::StringToCharlist(Box::new(value)),
+                )
+            }
+            Adapter::StringMyersDifference => {
+                let left = args.next().expect("left Myers diff argument");
+                let right = args.next().expect("right Myers diff argument");
+                for argument in [&left, &right] {
+                    if argument.ty != Type::Binary {
+                        return Err(self.reject(
+                            "EXN-TYPE",
+                            "String.myers_difference/2 requires binary arguments",
+                            &argument.span,
+                        ));
+                    }
+                }
+                self.record_capability("typed-list", "Myers edit script");
+                self.record_capability("string-myers-difference", adapter.name());
+                let item = self.shapes.tuple(vec![Type::Atom, Type::Binary]);
+                (
+                    self.shapes.list(Some(item)),
+                    ExprKind::StringMyersDifference(Box::new(left), Box::new(right)),
                 )
             }
             Adapter::Grapheme(operation) => {

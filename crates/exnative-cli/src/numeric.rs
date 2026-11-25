@@ -439,6 +439,7 @@ impl Proof<'_> {
             | ExprKind::ListAccess(..)
             | ExprKind::StringChars(_)
             | ExprKind::Grapheme(..)
+            | ExprKind::StringMyersDifference(..)
             | ExprKind::GraphemeRange { .. }
             | ExprKind::LegacyRandomSeed(..)
             | ExprKind::LegacyRandomUniform(..)

@@ -99,7 +99,8 @@ defmodule NativeUpstreamExtract do
              "duplicate/2",
              "trim/1,2",
              "trim_leading/1,2",
-             "trim_trailing/1,2"
+             "trim_trailing/1,2",
+             "myers_difference/2"
            ]},
           {"kernel/sigils", NativeUpstreamSigils,
            [

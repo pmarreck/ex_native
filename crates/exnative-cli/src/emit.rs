@@ -200,6 +200,10 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         .contains_key("binary-assembly");
     let bigint = program.uses_bigint();
     let graphemes = program.uses_graphemes();
+    let myers_difference = program
+        .reachability
+        .capabilities
+        .contains_key("string-myers-difference");
     let split_words = program
         .reachability
         .capabilities
@@ -351,6 +355,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
                 .capabilities
                 .contains_key("rescue-regex-compile-error")
             || grapheme_slices
+            || myers_difference
             || codepoints
             || program
                 .reachability
@@ -552,6 +557,10 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
             rust.push_str(include_str!("runtime/chardata_big.rs"));
             rust.push('\n');
         }
+    }
+    if myers_difference {
+        rust.push_str(include_str!("runtime/myers_difference.rs"));
+        rust.push('\n');
     }
     if graphemes {
         rust.push_str(include_str!("runtime/graphemes.rs"));
@@ -2454,6 +2463,13 @@ fn expression<'a>(
                 rust.push(')');
             }
             rust.push_str(" }");
+        }
+        ExprKind::StringMyersDifference(left, right) => {
+            rust.push_str("string_myers_difference(");
+            expression(left, indices, rust, line, mappings, representation);
+            rust.push_str(", ");
+            expression(right, indices, rust, line, mappings, representation);
+            rust.push(')');
         }
         ExprKind::Grapheme(operation, value) => {
             rust.push_str("{ let _text = ");

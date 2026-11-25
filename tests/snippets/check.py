@@ -1,5 +1,5 @@
 import json
-from itertools import groupby
+from itertools import chain, groupby, product
 import math
 import os
 import re
@@ -731,6 +731,10 @@ def check_myers_apply(source, paths, root, env):
     programs = {"main": paths["myers_apply"]} if paths else None
     for args, expected in [
         (("skip",), "nothing"),
+        (("roundtrip", "this is a test", "this is Test!"),
+         '[s: 8, d: 3, i: "T", s: 3, i: "!"]\nthis is Test!'),
+        (("roundtrip", "a é!", "a λ!"),
+         '[s: 2, d: 1, i: "λ", s: 1]\na λ!'),
         (("insert",), "nothingman"),
         (("ascii",), "this is Test!"),
         (("utf8", "café"), "café🙂λ"),
@@ -740,6 +744,19 @@ def check_myers_apply(source, paths, root, env):
         (("short-script",), "function clause error"),
     ]:
         compare(source, programs, root, env, "main", args, lines([expected]), module="NativeMyersApply")
+
+    words = ["".join(chars) for length in range(5) for chars in product("ab", repeat=length)]
+    words += ["🇺🇸🇨🇦", "🇺🇸", "🇨", "é", "café🍊", "\r\n", "🍊🍊"]
+    pairs = list(product(words, repeat=2))
+    args = list(chain.from_iterable(pairs))
+    oracle = run(["elixir", "-r", source, "-e", "NativeStringMyers.main()", "--", *args], root, env)
+    assert len(oracle.stdout.splitlines()) == len(pairs) + 1 and oracle.stderr == b"", oracle
+    if paths:
+        native = run([paths["string_myers"]["executable"], *args], root, env)
+        assert native.stderr == b"", native
+        samples = [*pairs, "malformed UTF-8"]
+        for index, (expected, actual) in enumerate(zip(oracle.stdout.splitlines(), native.stdout.splitlines(), strict=True)):
+            assert actual == expected, (samples[index], actual, expected)
 
 
 if __name__ == "__main__":
