@@ -38,6 +38,7 @@
         bash "$src/tests/m0/run.sh" ${./tests/cli-helpers.sh} "$src" "$out" ${cargoVendor}
       '';
       target = "x86_64-unknown-linux-musl";
+      muslRustFlags = [ "-Clinker=rust-lld" "-Clinker-flavor=ld.lld" "-Clink-self-contained=yes" ];
       allocatorSource = ./crates/exnative-cli/src/runtime/mimalloc.rs;
       builder = import ./nix/application.nix { inherit pkgs rust allocatorSource; };
       rustSpec = (builtins.fromTOML (builtins.readFile ./rust-toolchain.toml)).toolchain;
@@ -108,17 +109,24 @@
       } ''
         elixir ${./nix/unicode-case.exs} "$out"
       '';
-      compiler = pkgs.stdenv.mkDerivation {
+      compilerFor = { triple, platform, toolchain, portable ? false, runner ? null }:
+      let
+        targetEnv = pkgs.lib.toUpper (builtins.replaceStrings [ "-" ] [ "_" ] triple);
+      in pkgs.stdenv.mkDerivation {
         pname = "exnative";
         version = "0.1.0";
         src = compilerSources;
         strictDeps = true;
-        nativeBuildInputs = [ rust ];
-        EXN_FRONTEND = ./frontend;
-        EXN_ELIXIR = "${elixir}/bin/elixir";
+        nativeBuildInputs = [ toolchain ];
+        EXN_FRONTEND = if portable then null else ./frontend;
+        EXN_ELIXIR = if portable then null else "${elixir}/bin/elixir";
         EXN_UNICODE_CASE_DATA = unicodeCaseData;
-        EXN_ERLANG_BIN = "${beam.erlang}/bin";
-        EXN_APP_BUILDER = appBuilder;
+        EXN_ERLANG_BIN = if portable then null else "${beam.erlang}/bin";
+        EXN_APP_BUILDER = if portable then null else appBuilder;
+        EXN_BUILD_TARGET = triple;
+        EXN_BUILD_PLATFORM = platform;
+        EXN_BUILD_VARIANT = "musl";
+        allowedReferences = if portable then [ ] else null;
         EXN_BUILD_REVISION =
           if self ? revCount && self ? shortRev
           then "r${toString self.revCount}-${builtins.substring 0 6 self.shortRev}"
@@ -132,21 +140,23 @@
           [source.vendored]
           directory = "${compilerVendor}"
           EOF
-          export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes"
+          export CARGO_TARGET_${targetEnv}_RUSTFLAGS="${pkgs.lib.concatStringsSep " " muslRustFlags}${pkgs.lib.optionalString portable " --remap-path-prefix=${compilerVendor}=/exnative-compiler-vendor"}"
         '';
         buildPhase = ''
-          cargo build --frozen --release --target ${target}
+          cargo build --frozen --release --target ${triple}
         '';
         doCheck = true;
         checkPhase = ''
           cargo fmt --all --check
-          cargo test --frozen --target ${target}
+          ${pkgs.lib.optionalString (runner != null) ''export CARGO_TARGET_${targetEnv}_RUNNER="${runner}"''}
+          cargo test --frozen --target ${triple}
         '';
         installPhase = ''
-          install -Dm755 target/${target}/release/exnative "$out/bin/exn"
+          install -Dm755 target/${triple}/release/exnative "$out/bin/exn"
           ln -s exn "$out/bin/exnative"
         '';
       };
+      compiler = compilerFor { triple = target; platform = "linux-amd64"; toolchain = rust; };
       pathExport = pkgs.runCommand "exnative-path-export" {
         nativeBuildInputs = [ pkgs.gnutar ];
       } ''
@@ -155,16 +165,12 @@
           -C ${compiler}/bin -cf "$out/exn.tar" exn
         ln -s ${compiler} "$out/compiler"
       '';
-      portableCompiler = compiler.overrideAttrs (old: {
-        EXN_FRONTEND = null;
-        EXN_ELIXIR = null;
-        EXN_ERLANG_BIN = null;
-        EXN_APP_BUILDER = null;
-        configurePhase = old.configurePhase + ''
-          export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="$CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS --remap-path-prefix=${compilerVendor}=/exnative-compiler-vendor"
-        '';
-        allowedReferences = [ ];
-      });
+      portableCompiler = compilerFor {
+        triple = target;
+        platform = "linux-amd64";
+        toolchain = rust;
+        portable = true;
+      };
       sdkVendor = pkgs.symlinkJoin {
         name = "exnative-sdk-vendor";
         paths = [ bigintVendor actorVendor graphemeVendor smallAllocatorVendor ];
@@ -179,7 +185,7 @@
         vendor = "vendor";
         native = {
           triple = target;
-          rustflags = [ "-Clinker=rust-lld" "-Clinker-flavor=ld.lld" "-Clink-self-contained=yes" ];
+          rustflags = muslRustFlags;
           pcre2 = "pcre2/lib";
           ryu = "ryu/lib";
           small_sysroot = "small-sysroot";
@@ -213,28 +219,56 @@
       crossRust = pkgs.rust-bin.fromRustupToolchain (rustSpec // {
         targets = rustSpec.targets ++ [ "wasm32-wasip1" "aarch64-unknown-linux-musl" ];
       });
+      stageCrossSdk = compilerPackage: ''
+        test -z "$(command -v nix || true)"
+        export HOME="$TMPDIR/home" XDG_CACHE_HOME="$TMPDIR/cache"
+        mkdir -p "$HOME" "$XDG_CACHE_HOME" sdk/bin sdk/lib/exnative
+        install -m755 ${compilerPackage}/bin/exn sdk/bin/exn
+        for input in frontend elixir erlang vendor; do
+          cp -P -- "${sdkFixture}/lib/exnative/$input" "sdk/lib/exnative/$input"
+        done
+        ln -s ${crossRust} sdk/lib/exnative/rust
+      '';
+      arm64Compiler = compilerFor {
+        triple = "aarch64-unknown-linux-musl";
+        platform = "linux-arm64";
+        toolchain = crossRust;
+        portable = true;
+        runner = "${pkgs.qemu-user}/bin/qemu-aarch64";
+      };
+      arm64CompilerProbe = pkgs.runCommand "exnative-linux-arm64-compiler-check" {
+        nativeBuildInputs = [ pkgs.binutils pkgs.jq pkgs.qemu-user ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        ${stageCrossSdk arm64Compiler}
+        jq '.native |= {triple: "aarch64-unknown-linux-musl", rustflags}' \
+          ${sdkFixture}/lib/exnative/toolchain.json > sdk/lib/exnative/toolchain.json
+        readelf -h sdk/bin/exn | grep -Eq 'Machine:[[:space:]]+AArch64'
+        qemu-aarch64 sdk/bin/exn --about | grep -F 'PF=linux-arm64 VARIANT=musl'
+        qemu-aarch64 sdk/bin/exn version --verbose | grep -F 'aarch64-unknown-linux-musl'
+        qemu-aarch64 sdk/bin/exn check ${./tests/m1/cross-target.ex} --native
+        qemu-aarch64 sdk/bin/exn build ${./tests/m1/cross-target.ex} --native --release --out application-linux-arm64
+        qemu-aarch64 application-linux-arm64 --probe > arm64.out
+        printf '%s\n' '--probe says café' '239' 'abc' > expected.out
+        diff -u expected.out arm64.out
+        printf 'The emulated Linux arm64 compiler built a working arm64 executable\n'
+        touch "$out"
+      '';
       crossApplications = pkgs.runCommand "exnative-cross-application-check" {
         nativeBuildInputs = [ beam.erlang pkgs.binutils pkgs.jq pkgs.qemu-user pkgs.wasmtime ];
         ERL_FLAGS = "+S 2:2";
         LANG = "C.UTF-8";
         allowedReferences = [ ];
       } ''
-        test -z "$(command -v nix || true)"
-        export HOME="$TMPDIR/home" XDG_CACHE_HOME="$TMPDIR/cache"
-        mkdir -p "$HOME" "$XDG_CACHE_HOME"
-        mkdir -p sdk/bin sdk/lib/exnative
-        install -m755 ${sdkFixture}/bin/exn sdk/bin/exn
-        for input in frontend elixir erlang vendor; do
-          cp -P -- "${sdkFixture}/lib/exnative/$input" "sdk/lib/exnative/$input"
-        done
-        ln -s ${crossRust} sdk/lib/exnative/rust
+        ${stageCrossSdk portableCompiler}
         build_target() {
           jq --arg triple "$1" --argjson flags "$2" '.native = {triple: $triple, rustflags: $flags}' \
             ${sdkFixture}/lib/exnative/toolchain.json > sdk/lib/exnative/toolchain.json
           sdk/bin/exn build ${./tests/m1/cross-target.ex} --native --release --out "$3"
         }
         build_target wasm32-wasip1 '[]' application.wasm
-        build_target aarch64-unknown-linux-musl '["-Clinker=rust-lld","-Clinker-flavor=ld.lld","-Clink-self-contained=yes"]' application-linux-arm64
+        build_target aarch64-unknown-linux-musl ${pkgs.lib.escapeShellArg (builtins.toJSON muslRustFlags)} application-linux-arm64
         test "$(od -An -tx1 -N8 application.wasm)" = ' 00 61 73 6d 01 00 00 00'
         readelf -h application-linux-arm64 | grep -Eq 'Machine:[[:space:]]+AArch64'
         if readelf -l application-linux-arm64 | grep -q INTERP; then
@@ -1325,8 +1359,9 @@
         bench = benchmark;
         release-check = releaseCheck;
         cross-application-probes = crossApplications;
+        compiler-linux-arm64 = arm64Compiler;
         application-notices = applicationNotices;
       };
-      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications; };
+      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe; };
     };
 }

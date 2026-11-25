@@ -132,8 +132,10 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
             return Ok(ExitCode::SUCCESS);
         }
         ["--about"] => {
+            let platform = option_env!("EXN_BUILD_PLATFORM").unwrap_or("unpackaged");
+            let variant = option_env!("EXN_BUILD_VARIANT").unwrap_or("unpackaged");
             println!(
-                "exnative {} ({}) | Elixir to native executables | PF=linux-amd64 VARIANT=musl",
+                "exnative {} ({}) | Elixir to native executables | PF={platform} VARIANT={variant}",
                 env!("CARGO_PKG_VERSION"),
                 revision()
             );
@@ -142,8 +144,9 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
         ["version"] | ["version", "--verbose"] => {
             println!("exnative {} ({})", env!("CARGO_PKG_VERSION"), revision());
             if args.len() == 2 {
+                let target = option_env!("EXN_BUILD_TARGET").unwrap_or("unpackaged");
                 println!(
-                    "Elixir 1.20.5 / OTP 28.5.0.8\nFrontend protocol 1\nAdapter registry 1\nRust nightly-2026-11-15 / x86_64-unknown-linux-musl"
+                    "Elixir 1.20.5 / OTP 28.5.0.8\nFrontend protocol 1\nAdapter registry 1\nRust nightly-2026-11-15 / {target}"
                 );
             }
             return Ok(ExitCode::SUCCESS);

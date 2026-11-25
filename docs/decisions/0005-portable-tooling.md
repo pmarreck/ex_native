@@ -36,8 +36,13 @@ The development check selects `wasm32-wasip1` and `aarch64-unknown-linux-musl`
 in the fixture manifest. Wasmtime and QEMU run the generated applications.
 Both match pinned Elixir's output for CLI argument forwarding, byte order,
 binary slicing, and UTF-8. Nix verifies that the artifacts have no store
-references. Broader WASI features, an arm64 host run, and compiler builds for
-these targets remain open. [Rust WASI target](https://doc.rust-lang.org/rustc/platform-support/wasm32-wasip1.html)
+references. [Rust WASI target](https://doc.rust-lang.org/rustc/platform-support/wasm32-wasip1.html)
+
+The `compiler-linux-arm64` output is a static compiler executable. The
+development suite checks its platform identity and compiles an arm64
+application under QEMU without invoking Nix. The SDK fixture supplies pinned
+development tools. A native arm64 host run, broader WASI features, and a
+WebAssembly build of the compiler remain open.
 
 Delivery qualification requires building and running applications with the
 compiler and SDK in an environment without Nix or its store. Each application
