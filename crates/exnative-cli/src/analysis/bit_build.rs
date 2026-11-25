@@ -51,7 +51,7 @@ impl Analyzer<'_> {
                 ),
                 BuildSegment::Integer { value, size, order } => {
                     let value = self.expression(value, caller, scope)?;
-                    if value.ty != Type::Integer {
+                    if !self.shapes.alternatives(&value.ty).contains(&Type::Integer) {
                         return Err(self.reject(
                             "EXN-TYPE-UNRESOLVED",
                             "integer bit construction requires an integer value",

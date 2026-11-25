@@ -54,6 +54,24 @@ pub(super) fn build<'a>(
         }
         match &part.kind {
             BitPartKind::Integer(_, order) => {
+                if let Type::Shape(id) = part.value.ty {
+                    rust.push_str("let _bit_value = match _bit_value { ");
+                    for (index, &ty) in representation
+                        .shapes
+                        .alternatives(&part.value.ty)
+                        .iter()
+                        .enumerate()
+                    {
+                        write!(rust, "Shape{id}::V{index}(value) => ").unwrap();
+                        if ty == Type::Integer {
+                            rust.push_str("value, ");
+                        } else {
+                            let text = case::value_text("&value", ty, representation);
+                            write!(rust, "return Err(RuntimeError::BitConstruction({segment}, {name:?}, format!(\"expected an integer but got: {{}}\", {text}))), ").unwrap();
+                        }
+                    }
+                    rust.push_str("}; ");
+                }
                 let method = if representation.bigint {
                     "integer"
                 } else {

@@ -80,6 +80,7 @@ pub enum Iteration {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Adapter {
     Puts,
+    InspectBinary,
     Argv,
     Join { separator: bool },
     RangeNew,
@@ -195,6 +196,7 @@ impl Adapter {
     fn from_call(id: &FunctionId) -> Option<Self> {
         match (id.module.as_str(), id.name.as_str(), id.arity) {
             ("IO", "puts", 1) => Some(Self::Puts),
+            ("Kernel", "inspect", 1) => Some(Self::InspectBinary),
             ("System", "argv", 0) => Some(Self::Argv),
             ("Enum", "join", 1) => Some(Self::Join { separator: false }),
             ("Enum", "join", 2) => Some(Self::Join { separator: true }),
@@ -342,6 +344,7 @@ impl Adapter {
     pub fn name(self) -> &'static str {
         match self {
             Self::Puts => "IO.puts/1",
+            Self::InspectBinary => "Kernel.inspect/1",
             Self::StringToCharlist => "String.to_charlist/1",
             Self::Grapheme(operation) => operation.name(),
             Self::Regex(RegexCall::RegexFirst) => "Regex.match?/2",
@@ -455,6 +458,7 @@ impl Adapter {
     pub fn capability(self) -> &'static str {
         match self {
             Self::Puts => "stdout",
+            Self::InspectBinary => "binary-inspection",
             Self::StringToCharlist | Self::ListToString => "utf8-chardata",
             Self::Grapheme(_) => "unicode-grapheme",
             Self::Regex(_) => "regex",
@@ -725,6 +729,7 @@ impl TypedExpr {
             } => (items, &[], None),
             ExprKind::List { items, tail } => (items, &[], tail.as_deref()),
             ExprKind::Puts(value)
+            | ExprKind::InspectBinary(value)
             | ExprKind::IntegerUnary(_, value)
             | ExprKind::FloatUnary(_, value)
             | ExprKind::TypePredicate(_, value)
@@ -1219,6 +1224,7 @@ pub enum ExprKind {
     Block(Vec<TypedExpr>),
     Call(FunctionId, Vec<TypedExpr>),
     Puts(Box<TypedExpr>),
+    InspectBinary(Box<TypedExpr>),
     Argv,
     Join {
         items: Box<TypedExpr>,
@@ -2705,6 +2711,17 @@ impl Analyzer<'_> {
                     self.record_capability("float-formatting", adapter.name());
                 }
                 (Type::Atom, ExprKind::Puts(Box::new(argument)))
+            }
+            Adapter::InspectBinary => {
+                let value = args.next().expect("resolved inspect arity");
+                if value.ty != Type::Binary {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "native Kernel.inspect/1 requires a binary",
+                        &value.span,
+                    ));
+                }
+                (Type::Binary, ExprKind::InspectBinary(Box::new(value)))
             }
             Adapter::StringToCharlist => {
                 let value = args.next().expect("resolved String.to_charlist arity");

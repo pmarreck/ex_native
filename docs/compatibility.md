@@ -221,10 +221,11 @@ The [additional fixtures](../tests/snippets/additional.ex) compare the original 
 
 The original `Collection.divide/2` matches Elixir for runtime bucket counts and input values. The test compares every bucket boundary and value, including empty buckets, duplicate values, and arbitrary-precision integers.
 
+The original printable-binary codec matches Elixir's encoded text and round-trips all 256 byte values. Its invalid-character errors exercise `Kernel.inspect/1` on binary values. The binary inspection tests cover escaped characters, invalid UTF-8, Unicode, and both default output limits. Integer bit segments accept a typed union containing integers and report the segment error when given another value. The tests also check error precedence when the segment size is invalid.
+
 | Snippet | First observed blocker |
 | --- | --- |
 | RLE | Recursive list layout specialization reaches its limit after lowering `Enum.reverse/1` |
-| Printable binary | `Kernel.inspect/1` after lowering `Enum.find_index/2` |
 | Halton and streaming Fibonacci | `Stream.resource/3` and `Stream.iterate/2`, respectively, upstream of `Enum.take/2` and `Enum.fetch/2` |
 | Numbers to words with its integer-power dependency | `Enum.join/2` requires a binary list after lowering `ArgumentError.exception/1` |
 | Functional FizzBuzz currying | `:erlang.apply/2` after lowering `:erlang.fun_info/2` for `:arity` |

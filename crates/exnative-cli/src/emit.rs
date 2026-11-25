@@ -140,8 +140,13 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .reachability
         .capabilities
         .contains_key("utf8-chardata");
+    let binary_inspection = program
+        .reachability
+        .capabilities
+        .contains_key("binary-inspection");
     let representation = Representation {
         owned_binary: chardata
+            || binary_inspection
             || split_words
             || trim_whitespace
             || trim_pattern
@@ -213,6 +218,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         output_types.insert(Type::Binary);
     }
     let runtime_errors = regex
+        || binary_inspection
         || binary_part
         || binary_copy
         || trim_pattern
@@ -2523,6 +2529,11 @@ fn expression<'a>(
                 mappings,
                 representation,
             );
+        }
+        ExprKind::InspectBinary(value) => {
+            rust.push_str("Binary::from_buffer(inspect_binary((");
+            expression(value, indices, rust, line, mappings, representation);
+            rust.push_str(").as_bytes()).into_bytes())");
         }
         ExprKind::Puts(value) => {
             if let (Type::Shape(id), Some(Shape::Union(members))) =

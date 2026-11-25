@@ -28,3 +28,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [M6] Lower `Enum.find_index/2` and `Enum.split_with/2` on typed lists, and qualify quicksort (done 2026-11-24 18:46 EST, commit cb587f2).
 - [x] [M4] Qualify the original collection-division snippet with runtime bucket counts and values (done 2026-11-24 18:53 EST, commit 08fa636).
 - [x] [M6] Traverse unions of compatible proper list layouts in comprehensions and `Enum` callbacks (done 2026-11-24 18:53 EST, commit 08fa636).
+- [x] [M4] Qualify matrix transpose and the distance-one edit generator with runtime inputs (done 2026-11-24 18:59 EST, commit ddb785a).

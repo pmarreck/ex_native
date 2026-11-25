@@ -173,8 +173,17 @@ fn inspect_sequence(
     close: &str,
     values: impl IntoIterator<Item = String>,
 ) -> String {
+    inspect_sequence_with_limit(open, close, values, 50)
+}
+
+fn inspect_sequence_with_limit(
+    open: &str,
+    close: &str,
+    values: impl IntoIterator<Item = String>,
+    limit: usize,
+) -> String {
     let mut values = values.into_iter();
-    let mut parts: Vec<_> = values.by_ref().take(50).collect();
+    let mut parts: Vec<_> = values.by_ref().take(limit).collect();
     if values.next().is_some() {
         parts.push("...".into());
     }
@@ -182,12 +191,37 @@ fn inspect_sequence(
 }
 
 fn quoted_text(text: &str) -> String {
+    quote_bytes(text.as_bytes(), usize::MAX)
+}
+
+fn utf8_items(bytes: &[u8]) -> impl Iterator<Item = Result<char, u8>> + '_ {
+    bytes.utf8_chunks().flat_map(|chunk| {
+        chunk
+            .valid()
+            .chars()
+            .map(Ok)
+            .chain(chunk.invalid().iter().copied().map(Err))
+    })
+}
+
+fn quote_bytes(bytes: &[u8], limit: usize) -> String {
     use std::fmt::Write as _;
 
     let mut result = String::from("\"");
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
+    let mut items = utf8_items(bytes).peekable();
+    for _ in 0..limit {
+        let Some(item) = items.next() else {
+            break;
+        };
+        let ch = match item {
+            Ok(ch) => ch,
+            Err(byte) => {
+                write!(result, "\\x{byte:02X}").unwrap();
+                continue;
+            }
+        };
         let escape = match ch {
+            '\0' => "\\0",
             '\u{7}' => "\\a",
             '\u{8}' => "\\b",
             '\t' => "\\t",
@@ -199,27 +233,35 @@ fn quoted_text(text: &str) -> String {
             '\u{7f}' => "\\d",
             '"' => "\\\"",
             '\\' => "\\\\",
-            '#' if chars.peek() == Some(&'{') => "\\#",
-            value if value.is_control()
-                || (value != ' ' && value.is_whitespace())
-                || matches!(value, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{feff}') =>
-            {
-                let codepoint = u32::from(value);
-                if codepoint <= 0xffff {
-                    write!(result, "\\u{codepoint:04X}").unwrap();
-                } else {
-                    write!(result, "\\u{{{codepoint:X}}}").unwrap();
-                }
+            '#' if items.peek() == Some(&Ok('{')) => {
+                items.next();
+                "\\#{"
+            }
+            '\u{a0}' | '\u{34f}' | '\u{61c}' | '\u{2000}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}' | '\u{205f}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}' | '\u{feff}' | '\u{fff9}'..='\u{fffc}' => {
+                write!(result, "\\u{:04X}", u32::from(ch)).unwrap();
                 continue;
             }
-            _ => {
+            ch if printable_codepoint(ch) => {
                 result.push(ch);
+                continue;
+            }
+            ch if ch <= '\u{ff}' => {
+                write!(result, "\\x{:02X}", u32::from(ch)).unwrap();
+                continue;
+            }
+            ch => {
+                write!(result, "\\x{{{:04X}}}", u32::from(ch)).unwrap();
                 continue;
             }
         };
         result.push_str(escape);
     }
     result.push('"');
+    if items.peek().is_some() {
+        result.push_str(" <> ...");
+    }
     result
 }
 
@@ -227,13 +269,23 @@ fn printable_byte(byte: u8) -> bool {
     matches!(byte, 7..=13 | 27 | 32..=127)
 }
 
+fn printable_codepoint(ch: char) -> bool {
+    matches!(ch,
+        '\u{7}'..='\u{d}' | '\u{1b}' | ' '..='\u{7f}'
+        | '\u{a0}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}'
+    )
+}
+
 fn inspect_binary(bytes: &[u8]) -> String {
-    if let Ok(text) = std::str::from_utf8(bytes)
-        && bytes.iter().all(|&byte| !byte.is_ascii() || printable_byte(byte))
+    const PRINTABLE_LIMIT: usize = 4096;
+    const ITEM_LIMIT: usize = 200;
+    // Four bytes per escaped item and one extra code point for lookahead.
+    let prefix = bytes.get(..4 * (PRINTABLE_LIMIT + 1)).unwrap_or(bytes);
+    if utf8_items(prefix).take(PRINTABLE_LIMIT).all(|item| item.is_ok_and(printable_codepoint))
     {
-        quoted_text(text)
+        quote_bytes(prefix, PRINTABLE_LIMIT)
     } else {
-        inspect_sequence("<<", ">>", bytes.iter().map(u8::to_string))
+        inspect_sequence_with_limit("<<", ">>", bytes.iter().map(u8::to_string), ITEM_LIMIT)
     }
 }
 

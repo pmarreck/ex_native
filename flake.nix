@@ -455,6 +455,7 @@
         damerau = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.damerau/0" bigintGraphemeVendor;
         quicksort = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.quicksort/0" bigintVendor;
         collection_division = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.collection_division/0" bigintVendor;
+        printable = applicationFor snippetFixtures "printable" "NativePrintableSnippet.main/0" bigintVendor;
         transpose = applicationFor snippetFixtures "recursive_layouts" "NativeRecursiveSnippets.transpose/0" bigintVendor;
         distance_one = applicationWith snippetFixtures "recursive_layouts" "NativeRecursiveSnippets.distance_one/0" {
           cargoVendor = graphemeVendor;

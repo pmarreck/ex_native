@@ -246,7 +246,10 @@ impl Proof<'_> {
                 self.expression(cleanup, bindings)?;
                 Ok(result)
             }
-            ExprKind::Puts(value) | ExprKind::Raise(_, value) | ExprKind::Transfer(_, value) => {
+            ExprKind::Puts(value)
+            | ExprKind::InspectBinary(value)
+            | ExprKind::Raise(_, value)
+            | ExprKind::Transfer(_, value) => {
                 self.expression(value, bindings)?;
                 Ok(None)
             }

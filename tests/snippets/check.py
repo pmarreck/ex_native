@@ -202,6 +202,57 @@ def check_additional(source, paths, root, env):
                   b"true\ntrue\nfalse\nfalse\nfalse\nfalse\n")
 
 
+def check_printable(source, paths, root, env):
+    elixir = ["elixir", "-r", source, "-e", "NativePrintableSnippet.main()", "--"]
+    native = [paths["printable"]["executable"]] if paths else None
+    encoded = run([*elixir, "all"], root, env)
+    assert encoded.stdout.endswith(b"\ntrue\n") and encoded.stderr == b"", encoded
+    if native:
+        actual = run([*native, "all"], root, env)
+        assert actual.stdout == encoded.stdout and actual.stderr == b"", actual
+
+    escaped = lines([
+        '""',
+        r'"\a\b\t\n\v\f\r\e\d\"\\\#{"',
+        "<<0, 1, 255>>",
+        "<<194, 159>>",
+        r'"\u00A0\u061C\u200D' + "\u202F" + r'\u2060\uFEFF"',
+        "<<239, 191, 190>>",
+        "<<" + ", ".join("1" for _ in range(199)) + ">>",
+        "<<" + ", ".join("1" for _ in range(200)) + ">>",
+        "<<" + "1, " * 200 + "...>>",
+        '"' + "é" * 4096 + '"',
+        '"' + "é" * 4096 + '" <> ...',
+        '"' + "é" * 4096 + '" <> ...',
+        '"' + r"\#{" * 2048 + r"\xFF" + "z" * 2047 + '" <> ...',
+    ])
+    checks = [
+        (("inspect",), escaped),
+        (("decode", "⇩"), b"\n\n"),
+        (("segment", "integer", "1"), b"<<1>>\n"),
+        (("segment", "integer", "0"), b'""\n'),
+    ]
+    for args, expected in checks:
+        beam = run([*elixir, *args], root, env)
+        assert beam.stdout == expected and beam.stderr == b"", args
+        if native:
+            actual = run([*native, *args], root, env)
+            assert actual.stdout == expected and actual.stderr == b"", args
+
+    errors = [
+        (("decode", "☃"), '** (RuntimeError) Character "☃" with codepoint 9731 and length 3 was not in the decode list'),
+        (("decode", "\u200D"), r'** (RuntimeError) Character "\u200D" with codepoint 8205 and length 3 was not in the decode list'),
+        (("segment", "none", "0"), "** (ArgumentError) construction of binary failed: segment 1 of type 'integer': expected an integer but got: nil"),
+        (("segment", "none", "-1"), "** (ArgumentError) construction of binary failed: segment 1 of type 'integer': expected a non-negative integer as size but got: -1"),
+    ]
+    commands = [elixir, native] if native else [elixir]
+    for args, message in errors:
+        for command in commands:
+            result = subprocess.run([*command, *args], cwd=root, env=env, capture_output=True, timeout=30)
+            assert result.returncode == 1 and result.stdout == b"", (args, result)
+            assert result.stderr.splitlines()[0] == message.encode(), (args, result.stderr)
+
+
 def check_recursive_layouts(source, paths, root, env):
     matrices = [
         ((), []),
@@ -237,4 +288,5 @@ if __name__ == "__main__":
         check_maze(source.with_name("maze.ex"), paths, root, env)
         check_additional(source.with_name("additional.ex"), paths, root, env)
         check_recursive_layouts(source.with_name("recursive_layouts.ex"), paths, root, env)
+        check_printable(source.with_name("printable.ex"), paths, root, env)
     print("Original Elixir snippets matched the native executables" if paths else "Elixir snippet outputs verified")
