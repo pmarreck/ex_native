@@ -155,6 +155,33 @@ defmodule NativeChangedReductionResult do
   defstruct values: ["value"]
 end
 
+defmodule NativeCleanupSource do
+  defstruct [:values, :mode]
+end
+
+defimpl Enumerable, for: NativeCleanupSource do
+  def reduce(%NativeCleanupSource{values: items, mode: mode}, state, reducer) do
+    IO.puts("reduce")
+    if mode === "before-error", do: raise("before failed")
+
+    try do
+      Enumerable.List.reduce(acquire(items, mode), state, reducer)
+    after
+      IO.puts("cleanup")
+      if mode === "cleanup-error" or mode === "double-error", do: raise("cleanup failed")
+    end
+  end
+
+  defp acquire(items, mode) do
+    IO.puts("acquire")
+    if mode === "source-error", do: raise("source failed"), else: items
+  end
+
+  def count(_), do: {:error, __MODULE__}
+  def member?(_, _), do: {:error, __MODULE__}
+  def slice(_), do: {:error, __MODULE__}
+end
+
 defimpl Enumerable, for: NativeChangedReductionResult do
   def reduce(%NativeChangedReductionResult{values: items}, accumulator, reducer) do
     result = Enumerable.List.reduce(items, accumulator, reducer)
@@ -282,6 +309,22 @@ defmodule NativeCustomCollection do
 
   def result_read do
     for item <- %NativeChangedReductionResult{}, do: IO.puts(item)
+  end
+
+  def enumerable_cleanup do
+    mode = List.first(System.argv(), "ok")
+    values = if mode === "empty", do: [], else: ["item"]
+    source = %NativeCleanupSource{values: values, mode: mode}
+
+    result =
+      for item <- source, into: %NativeCollectBuffer{} do
+        IO.puts("yield")
+        if mode === "body-error" or mode === "double-error", do: raise("body failed")
+        item
+      end
+
+    %NativeCollectBuffer{seed: value} = result
+    IO.puts(value)
   end
 
   def delegated_enum do

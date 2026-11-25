@@ -159,7 +159,7 @@ defmodule ExNative.Frontend.EnumerableDelegates do
 
     case projected_completion(last, prefix, control, targets) do
       {items, domain} ->
-        {%{body | node: %{node | items: items}}, domain, true}
+        {%{body | node: %{node | items: items}}, domain, "success"}
 
       nil ->
         with false <- reads_control?(prefix, control),
@@ -168,6 +168,26 @@ defmodule ExNative.Frontend.EnumerableDelegates do
         else
           _ -> nil
         end
+    end
+  end
+
+  defp projected_body(
+         %{
+           node: %{
+             kind: "try", body: protected, cleanup: cleanup, success: nil,
+             rescues: [], catches: [], exits: []
+           }
+         } = body,
+         control,
+         targets
+       ) when is_map(cleanup) do
+    with false <- reads_control?(cleanup, control),
+         {source, domain, nil} <- projected_body(protected, control, targets) do
+      acquisition = callback(body, "acquire", source)
+      completion = callback(body, "cleanup", cleanup)
+      {%{body | node: %{kind: "tuple", items: [acquisition, completion]}}, domain, "always"}
+    else
+      _ -> nil
     end
   end
 
@@ -214,7 +234,7 @@ defmodule ExNative.Frontend.EnumerableDelegates do
        ) do
     if not reads_control?(source, [state, callback]) do
       case Map.get(targets, {module || owner, name, 3}) do
-        {:builtin, domain} -> {source, domain, false}
+        {:builtin, domain} -> {source, domain, nil}
         {name, domain, completion} -> {%{body | node: %{call | name: name, args: [source]}}, domain, completion}
         nil -> nil
       end
@@ -233,10 +253,9 @@ defmodule ExNative.Frontend.EnumerableDelegates do
     with [%{node: %{value: reduction}} | [_ | _] = effects] <- binding_and_effects,
          false <- reads_control?(prefix, control),
          false <- reads_control?(effects, [result | control]),
-         {source, domain, false} <- projected_body(reduction, control, targets) do
+         {source, domain, nil} <- projected_body(reduction, control, targets) do
       body = %{last | id: last.id <> ".effects", node: %{kind: "block", items: effects}}
-      clause = %{patterns: [], guards: [], body: body}
-      completion = %{last | id: last.id <> ".completion", node: %{kind: "anonymous", clauses: [clause]}}
+      completion = callback(last, "completion", body)
       pair = %{last | node: %{kind: "tuple", items: [source, completion]}}
       {prefix ++ [pair], domain}
     else
@@ -245,6 +264,11 @@ defmodule ExNative.Frontend.EnumerableDelegates do
   end
 
   defp projected_completion(_last, _items, _control, _targets), do: nil
+
+  defp callback(origin, label, body) do
+    clause = %{patterns: [], guards: [], body: body}
+    %{origin | id: origin.id <> "." <> label, node: %{kind: "anonymous", clauses: [clause]}}
+  end
 
   defp project_case_clause(%{patterns: patterns, guards: guards, body: body} = clause, control, targets) do
     with false <- reads_control?(patterns ++ guards, control),

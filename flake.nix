@@ -409,6 +409,7 @@
         delegated-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.delegated_enum/0" null;
         guarded-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.guarded_enum/0" null;
         enumerable-completion = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.post_effect/0" bigintVendor;
+        enumerable-cleanup = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.enumerable_cleanup/0" null;
         changing-collector = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.changing_collector/0" null;
         enum-map = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.mapping/0" null;
         enum-map-join = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.joining/0" null;

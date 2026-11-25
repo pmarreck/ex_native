@@ -34,7 +34,7 @@ pub struct Function {
     #[serde(default)]
     pub enumerable_source: Option<EnumerableSource>,
     #[serde(default)]
-    pub enumerable_completion: bool,
+    pub enumerable_completion: Option<EnumerableCompletion>,
     #[serde(default)]
     pub enumerable_origin: Option<String>,
     pub span: Span,
@@ -70,6 +70,13 @@ pub struct WithFailureFrame {
 pub enum EnumerableSource {
     List,
     Range,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EnumerableCompletion {
+    Success,
+    Always,
 }
 
 #[derive(Deserialize)]

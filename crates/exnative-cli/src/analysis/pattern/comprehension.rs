@@ -8,8 +8,8 @@ use crate::analysis::{
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
 use crate::wire::{
-    BitSegment, Clause, EnumerableSource, Expr, ForResult, ForStep, Node, NumericBitSize, Pattern,
-    PatternNode,
+    BitSegment, Clause, EnumerableCompletion, EnumerableSource, Expr, ForResult, ForStep, Node,
+    NumericBitSize, Pattern, PatternNode,
 };
 
 enum ForTerminal<'a> {
@@ -26,7 +26,7 @@ enum ForTerminal<'a> {
 
 struct IterationSource {
     source: TypedExpr,
-    completion: Option<(TypedExpr, TypedExpr)>,
+    completion: Option<(TypedExpr, TypedExpr, EnumerableCompletion)>,
 }
 
 impl IterationSource {
@@ -54,16 +54,32 @@ impl IterationSource {
             None => discard(self.source),
         };
         match self.completion {
-            Some((prepare, completion)) => TypedExpr {
-                id,
-                span,
-                ty: Type::Atom,
-                kind: ExprKind::ForEnumerable {
-                    prepare: Box::new(prepare),
-                    traversal: Box::new(traversal),
-                    completion: Box::new(completion),
-                },
-            },
+            Some((prepare, completion, mode)) => {
+                let kind = match mode {
+                    EnumerableCompletion::Success => {
+                        ExprKind::Block(vec![traversal, discard(completion)])
+                    }
+                    EnumerableCompletion::Always => ExprKind::TryAfter {
+                        body: Box::new(traversal),
+                        cleanup: Box::new(completion),
+                    },
+                };
+                let body = TypedExpr {
+                    id: format!("{id}.body"),
+                    span: span.clone(),
+                    ty: Type::Atom,
+                    kind,
+                };
+                TypedExpr {
+                    id,
+                    span,
+                    ty: Type::Atom,
+                    kind: ExprKind::ForEnumerable {
+                        prepare: Box::new(prepare),
+                        body: Box::new(body),
+                    },
+                }
+            }
             None => traversal,
         }
     }
@@ -1286,7 +1302,7 @@ impl Analyzer<'_> {
         let (ty, kind) = self.lower_call(delegate, None, vec![source], &span)?;
         let prepared = TypedExpr { id, span, ty, kind };
         let mut iteration = IterationSource::direct(prepared);
-        if completion {
+        if let Some(mode) = completion {
             let Some(Shape::Tuple(fields)) = self.shapes.get(ty) else {
                 return Err(self.reject(
                     "EXN-PROTOCOL",
@@ -1308,10 +1324,24 @@ impl Analyzer<'_> {
             let id = format!("{}.complete", prepared.id);
             let span = prepared.span.clone();
             let (ty, kind) = self.invoke_values(&id, &span, callback, Vec::new())?;
+            let source = field(0, source_ty);
+            let source = if matches!(mode, EnumerableCompletion::Always) {
+                let id = format!("{}.acquire", prepared.id);
+                let (ty, kind) = self.invoke_values(&id, &span, source, Vec::new())?;
+                self.record_capability("enumerable-cleanup", &original.to_string());
+                TypedExpr {
+                    id,
+                    span: span.clone(),
+                    ty,
+                    kind,
+                }
+            } else {
+                source
+            };
             self.record_capability("enumerable-completion", &original.to_string());
             iteration = IterationSource {
-                source: field(0, source_ty),
-                completion: Some((prepared, TypedExpr { id, span, ty, kind })),
+                source,
+                completion: Some((prepared, TypedExpr { id, span, ty, kind }, mode)),
             };
         }
         let correct_domain = match domain {

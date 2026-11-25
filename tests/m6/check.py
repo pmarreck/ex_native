@@ -181,6 +181,24 @@ def check_custom_collectable(source, paths, root, env):
         assert guarded == expected, (mode, guarded)
         if paths:
             assert run(paths["guarded-enumerable"]["executable"], mode, root=root, env=env) == guarded
+    for mode, expected, error in [
+        ("ok", b"into\nreduce\nacquire\nyield\nitem\ncleanup\ndone\nitem\n", None),
+        ("empty", b"into\nreduce\nacquire\ncleanup\ndone\ninitial\n", None),
+        ("before-error", b"into\nreduce\nhalt\ninitial\ninitial\n", b"** (RuntimeError) before failed\n"),
+        ("source-error", b"into\nreduce\nacquire\ncleanup\nhalt\ninitial\ninitial\n",
+         b"** (RuntimeError) source failed\n"),
+        ("body-error", b"into\nreduce\nacquire\nyield\ncleanup\nhalt\ninitial\ninitial\n",
+         b"** (RuntimeError) body failed\n"),
+        ("cleanup-error", b"into\nreduce\nacquire\nyield\nitem\ncleanup\nhalt\ninitial\ninitial\n",
+         b"** (RuntimeError) cleanup failed\n"),
+        ("double-error", b"into\nreduce\nacquire\nyield\ncleanup\nhalt\ninitial\ninitial\n",
+         b"** (RuntimeError) cleanup failed\n"),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", "NativeCustomCollection.enumerable_cleanup()", "--", mode,
+                     root=root, env=env, error=error)
+        assert oracle == expected, (mode, oracle)
+        if paths:
+            assert run(paths["enumerable-cleanup"]["executable"], mode, root=root, env=env, error=error) == oracle
     for mode, expected in [
         ("take", b"selected delegate\nremote delegate\nprivate delegate\nfirst\nsecond\n"),
         ("direct", b"direct delegate\nfirst\nsecond\n"),
@@ -503,6 +521,8 @@ def check_graphs(paths):
                 assert {"custom-enumerable", "for-list"} <= report["capabilities"].keys()
             elif name == "enumerable-completion":
                 assert {"custom-enumerable", "enumerable-completion", "for-list"} <= report["capabilities"].keys()
+            elif name == "enumerable-cleanup":
+                assert {"enumerable-cleanup", "custom-enumerable", "custom-collectable"} <= report["capabilities"].keys()
             elif name == "delegated-enumerable":
                 assert {"custom-enumerable", "for-list"} <= report["capabilities"].keys()
                 reached_sources = {entry for path in report["functions"].values() for entry in path}

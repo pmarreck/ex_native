@@ -3266,18 +3266,12 @@ fn expression<'a>(
             rust.push_str("; _for_accumulator }");
         }
         ExprKind::ForSource { .. } => rust.push_str("_for_source"),
-        ExprKind::ForEnumerable {
-            prepare,
-            traversal,
-            completion,
-        } => {
+        ExprKind::ForEnumerable { prepare, body } => {
             rust.push_str("{ let _enumerable_prepared = ");
             expression(prepare, indices, rust, line, mappings, representation);
-            rust.push_str("; let _ = ");
-            expression(traversal, indices, rust, line, mappings, representation);
-            rust.push_str("; let _ = ");
-            expression(completion, indices, rust, line, mappings, representation);
-            rust.push_str("; \"nil\" }");
+            rust.push_str("; ");
+            expression(body, indices, rust, line, mappings, representation);
+            rust.push_str(" }");
         }
         ExprKind::EnumerableField(index) => {
             write!(rust, "_enumerable_prepared.{index}.clone()").unwrap();
