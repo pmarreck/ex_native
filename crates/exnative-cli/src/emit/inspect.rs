@@ -1,0 +1,175 @@
+use super::{Representation, type_name};
+use crate::analysis::{ExprKind, Program, Type};
+use crate::shapes::{Shape, Shapes};
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+
+pub(super) fn function(ty: Type) -> String {
+    match ty {
+        Type::Integer => "inspect_integer".into(),
+        Type::Float => "inspect_float_value".into(),
+        Type::Atom => "inspect_atom_term".into(),
+        Type::Binary => "inspect_binary_value".into(),
+        Type::Bitstring => "inspect_bitstring_value".into(),
+        Type::BinaryList => "inspect_binary_list".into(),
+        Type::Shape(id) => format!("inspect_shape_{id}"),
+    }
+}
+
+pub(super) fn emit(rust: &mut String, program: &Program, representation: Representation<'_>) {
+    rust.push_str(include_str!("../runtime/value_inspect.rs"));
+    let shapes = representation.shapes;
+    let mut layouts = BTreeSet::new();
+    for entry in program.functions.values() {
+        entry.body.walk(&mut |expression| {
+            if let ExprKind::InspectValue(value) = &expression.kind {
+                assert!(shapes.inspect_layouts(value.ty, &mut layouts));
+            }
+        });
+    }
+    for ty in layouts {
+        let name = function(ty);
+        let rust_type = type_name(ty, representation);
+        let body = render(ty, representation);
+        writeln!(
+            rust,
+            "fn {name}(out: &mut ValueInspection, value: &{rust_type}) {{ {body} }}"
+        )
+        .unwrap();
+    }
+}
+
+fn render(ty: Type, representation: Representation<'_>) -> String {
+    match ty {
+        Type::Integer => "use std::fmt::Write as _; write!(out.text, \"{value}\").unwrap();".into(),
+        Type::Atom => "out.text.push_str(std::str::from_utf8(inspect_atom_value(value).as_bytes()).expect(\"atom inspection is UTF-8\"));".into(),
+        Type::Float => "out.text.push_str(std::str::from_utf8(inspect_float(f64::from_bits(value.0)).as_bytes()).expect(\"float inspection is ASCII\"));".into(),
+        Type::Binary => "out.text.push_str(&inspect_binary_with_limit(value.as_bytes(), &mut out.remaining));".into(),
+        Type::Bitstring => "let bits = value.bit_view(); out.text.push_str(&bits.inspect_segments_with_limit(out.remaining)); out.remaining = out.remaining.saturating_sub(bits.bits.div_ceil(8));".into(),
+        Type::BinaryList => list(Type::Binary, representation),
+        Type::Shape(id) => match representation.shapes.get(ty).expect("initialized shape") {
+            Shape::Tuple(fields) => tuple(fields),
+            Shape::Union(members) => {
+                let mut body = String::from("match value { ");
+                for (index, member) in members.iter().enumerate() {
+                    let nested = function(*member);
+                    write!(body, "Shape{id}::V{index}(item) => {nested}(out, item), ").unwrap();
+                }
+                body.push('}');
+                body
+            }
+            Shape::List(Some(element)) | Shape::ListPrefix { element, .. } => {
+                list(*element, representation)
+            }
+            Shape::List(None) => "out.text.push_str(\"[]\");".into(),
+            Shape::RecursiveList(element) => {
+                let nested = function(*element);
+                let current = function(ty);
+                let mut body = String::new();
+                if let Some(ascii) = ascii_code(*element, "leaf", representation) {
+                    write!(body, "if out.ascii_list(value.iter(), value.len(), |item| match item {{
+                        RecursiveItem::Leaf(leaf) => {ascii}, RecursiveItem::Branch(_) => None,
+                    }}) {{ return; }} ").unwrap();
+                }
+                write!(body, "out.sequence(\"[\", \"]\", value.iter(), |out, item| match item {{
+                    RecursiveItem::Leaf(leaf) => {nested}(out, leaf),
+                    RecursiveItem::Branch(list) => {current}(out, list),
+                }});").unwrap();
+                body
+            }
+            _ => unreachable!("analysis admitted a supported inspection layout"),
+        },
+    }
+}
+
+fn tuple(fields: &[Type]) -> String {
+    let mut body = format!(
+        "out.sequence(\"{{\", \"}}\", 0..{}, |out, index| match index {{ ",
+        fields.len()
+    );
+    for (index, &ty) in fields.iter().enumerate() {
+        let nested = function(ty);
+        write!(body, "{index} => {nested}(out, &value.{index}), ").unwrap();
+    }
+    body.push_str("_ => unreachable!(\"tuple field index\"), });");
+    body
+}
+
+fn list(element: Type, representation: Representation<'_>) -> String {
+    let mut body = String::new();
+    if let Some(ascii) = ascii_code(element, "item", representation) {
+        write!(
+            body,
+            "if out.ascii_list(value.iter(), value.len(), |item| {ascii}) {{ return; }} "
+        )
+        .unwrap();
+    }
+    if let Some(test) = keyword_item(element, representation.shapes, false) {
+        let render =
+            keyword_item(element, representation.shapes, true).expect("same keyword shape");
+        write!(
+            body,
+            r#"if value.iter().all(|item| {test}) {{
+            out.sequence("[", "]", value.iter(), |out, item| {{ {render} }});
+            return;
+        }} "#
+        )
+        .unwrap();
+    }
+    let nested = function(element);
+    write!(body, "out.sequence(\"[\", \"]\", value.iter(), {nested});").unwrap();
+    body
+}
+
+fn ascii_code(ty: Type, name: &str, representation: Representation<'_>) -> Option<String> {
+    if ty == Type::Integer {
+        return Some(if representation.bigint {
+            format!(
+                "match {name} {{ Integer::Small(value) => u8::try_from(*value).ok(), Integer::Big(_) => None }}"
+            )
+        } else {
+            format!("u8::try_from(*{name}).ok()")
+        });
+    }
+    let (Type::Shape(id), Some(Shape::Union(members))) = (ty, representation.shapes.get(ty)) else {
+        return None;
+    };
+    let integer = members.iter().position(|ty| *ty == Type::Integer)?;
+    let conversion =
+        ascii_code(Type::Integer, "number", representation).expect("integer conversion");
+    Some(format!(
+        "match {name} {{ Shape{id}::V{integer}(number) => {conversion}, _ => None }}"
+    ))
+}
+
+fn keyword_item(ty: Type, shapes: &Shapes, render: bool) -> Option<String> {
+    match shapes.get(ty) {
+        Some(Shape::Tuple(fields)) if let [Type::Atom, value] = fields.as_slice() => {
+            Some(if render {
+                let nested = function(*value);
+                format!("out.keyword(item.0); {nested}(out, &item.1);")
+            } else {
+                "!item.0.starts_with(\"Elixir.\")".into()
+            })
+        }
+        Some(Shape::Union(members)) => {
+            let Type::Shape(id) = ty else { unreachable!() };
+            let mut arms = String::new();
+            for (index, &member) in members.iter().enumerate() {
+                if let Some(body) = keyword_item(member, shapes, render) {
+                    write!(arms, "Shape{id}::V{index}(item) => {{ {body} }}, ").unwrap();
+                }
+            }
+            if arms.is_empty() {
+                return None;
+            }
+            let other = if render {
+                "unreachable!(\"keyword item was checked\")"
+            } else {
+                "false"
+            };
+            Some(format!("match item {{ {arms} _ => {other} }}"))
+        }
+        _ => None,
+    }
+}

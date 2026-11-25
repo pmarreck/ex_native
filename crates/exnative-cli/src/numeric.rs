@@ -366,6 +366,7 @@ impl Proof<'_> {
             }
             ExprKind::Puts(value)
             | ExprKind::InspectScalar(value)
+            | ExprKind::InspectValue(value)
             | ExprKind::WithClauseMessage(value)
             | ExprKind::Raise(_, value, _)
             | ExprKind::Transfer(_, value, _) => {

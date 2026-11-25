@@ -94,7 +94,16 @@ defmodule NativeUpstreamExtract do
              "others",
              "escaping",
              "integer",
-             "float"
+             "float",
+             {:BitStringTest, "binary"},
+             {:BitStringTest, "escaping"},
+             {:BitStringTest, "UTF-8"},
+             {:TupleTest, "empty"},
+             {:ListTest, "printable"},
+             {:ListTest, "keyword operators"},
+             {:ListTest, "non printable"},
+             {:ListTest, "codepoints"},
+             {:ListTest, "empty"}
            ]}
         ] do
       path = Path.join(test_root, file <> "_test.exs")
@@ -103,15 +112,32 @@ defmodule NativeUpstreamExtract do
       {:__block__, _, [_helper | originals]} = Code.string_to_quoted!(source, file: path)
 
       # These suites need no fixtures from their repository test helper.
-      forms =
+      suites =
         originals
         |> reference_modules(file)
-        |> Enum.flat_map(fn {:defmodule, _, [_, [do: {:__block__, _, forms}]]} = original ->
+        |> Enum.map(fn {:defmodule, _, [name, [do: {:__block__, _, forms}]]} = original ->
           Code.compile_quoted(original, path)
-          forms
+          {:__aliases__, _, parts} = name
+          {List.last(parts), forms}
         end)
-      all_tests = for {:test, _, [name, [do: body]]} <- forms, do: {name, body}
-      tests = if cases == :all, do: all_tests, else: Enum.map(cases, &List.keyfind!(all_tests, &1, 0))
+
+      all_tests =
+        for {suite, forms} <- suites, {:test, _, [name, [do: body]]} <- forms do
+          {suite, name, body}
+        end
+
+      selected =
+        if cases == :all do
+          all_tests
+        else
+          Enum.map(cases, fn
+            {suite, name} -> Enum.find(all_tests, &(elem(&1, 0) == suite and elem(&1, 1) == name))
+            name -> List.keyfind(all_tests, name, 1)
+          end)
+        end
+
+      tests = Enum.map(selected, fn {_, name, body} -> {name, body} end)
+      forms = Enum.flat_map(suites, &elem(&1, 1))
 
       declarations =
         forms
@@ -218,7 +244,7 @@ defmodule NativeUpstreamExtract do
   defp reference_modules(modules, "inspect") do
     Enum.filter(modules, fn
       {:defmodule, _, [{:__aliases__, _, [:Inspect, suite]}, _]} ->
-        suite in [:AtomTest, :NumberTest]
+        suite in [:AtomTest, :NumberTest, :BitStringTest, :TupleTest, :ListTest]
 
       _ ->
         false

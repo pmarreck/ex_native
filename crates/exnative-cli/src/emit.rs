@@ -4,6 +4,7 @@ mod case;
 mod comprehension;
 mod equality;
 mod etf;
+mod inspect;
 mod resource;
 mod supervisor;
 mod tail;
@@ -606,6 +607,13 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         rust.push_str(
             "        _ => Binary::from_buffer(inspect_atom(atom).into_bytes()),\n    }\n}\n",
         );
+    }
+    if program
+        .reachability
+        .capabilities
+        .contains_key("structured-inspection")
+    {
+        inspect::emit(&mut rust, program, representation);
     }
     if binary_copy {
         rust.push_str(include_str!("runtime/binary_copy.rs"));
@@ -4004,6 +4012,12 @@ fn expression<'a>(
             expression(value, indices, rust, line, mappings, representation);
             let printed = inspect_scalar("_inspected", value.ty, representation.shapes);
             write!(rust, "; {printed} }}").unwrap();
+        }
+        ExprKind::InspectValue(value) => {
+            rust.push_str("{ let _inspected = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let name = inspect::function(value.ty);
+            write!(rust, "; let mut _out = ValueInspection::new(); {name}(&mut _out, &_inspected); Binary::from_buffer(_out.text.into_bytes()) }}").unwrap();
         }
         ExprKind::WithClauseMessage(value) => {
             rust.push_str("{ let _term = ");

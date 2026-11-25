@@ -156,7 +156,7 @@ pub enum Adapter {
     ActorSend,
     SupervisorStart,
     Puts,
-    InspectScalar,
+    Inspect,
     ExceptionMessage,
     Argv,
     Join { separator: bool },
@@ -330,7 +330,7 @@ impl Adapter {
             ("ExNative.FFI", "call_shared", 3) => Some(Self::ForeignSharedCall),
             ("ExNative.FFI", "with_handle", 4) => Some(Self::ForeignWithHandle),
             ("IO", "puts", 1) => Some(Self::Puts),
-            ("Kernel", "inspect", 1) => Some(Self::InspectScalar),
+            ("Kernel", "inspect", 1) => Some(Self::Inspect),
             ("Exception", "message", 1) => Some(Self::ExceptionMessage),
             ("System", "argv", 0) => Some(Self::Argv),
             ("erlang" | "Kernel", "self", 0) => Some(Self::ActorSelf),
@@ -542,7 +542,7 @@ impl Adapter {
     pub fn name(self) -> &'static str {
         match self {
             Self::Puts => "IO.puts/1",
-            Self::InspectScalar => "Kernel.inspect/1",
+            Self::Inspect => "Kernel.inspect/1",
             Self::ExceptionMessage => "Exception.message/1",
             Self::StringToCharlist => "String.to_charlist/1",
             Self::Grapheme(operation) => operation.name(),
@@ -727,7 +727,7 @@ impl Adapter {
     pub fn capability(self) -> &'static str {
         match self {
             Self::Puts => "stdout",
-            Self::InspectScalar => "scalar-inspection",
+            Self::Inspect => "scalar-inspection",
             Self::ExceptionMessage => "exception-message",
             Self::StringToCharlist | Self::ListToString | Self::ListToCharlist => "utf8-chardata",
             Self::Grapheme(GraphemeOp::Codepoints | GraphemeOp::NextCodepoint) => "utf8-codepoints",
@@ -1168,6 +1168,7 @@ impl TypedExpr {
                 reference: value, ..
             }
             | ExprKind::InspectScalar(value)
+            | ExprKind::InspectValue(value)
             | ExprKind::RecursiveList(value)
             | ExprKind::WithClauseMessage(value)
             | ExprKind::IntegerUnary(_, value)
@@ -1973,6 +1974,7 @@ pub enum ExprKind {
     Call(FunctionId, Vec<TypedExpr>),
     Puts(Box<TypedExpr>),
     InspectScalar(Box<TypedExpr>),
+    InspectValue(Box<TypedExpr>),
     RecursiveList(Box<TypedExpr>),
     WithClauseMessage(Box<TypedExpr>),
     Argv,
@@ -4224,19 +4226,26 @@ impl Analyzer<'_> {
                 }
                 (Type::Atom, ExprKind::Puts(Box::new(argument)))
             }
-            Adapter::InspectScalar => {
+            Adapter::Inspect => {
                 let value = args.next().expect("resolved inspect arity");
-                if !self.shapes.is_scalar(value.ty) {
+                let mut layouts = BTreeSet::new();
+                if !self.shapes.inspect_layouts(value.ty, &mut layouts) {
                     return Err(self.reject(
                         "EXN-TYPE",
-                        "native Kernel.inspect/1 requires a typed scalar",
+                        "native Kernel.inspect/1 requires a supported value layout",
                         &value.span,
                     ));
                 }
-                if self.shapes.alternatives(&value.ty).contains(&Type::Float) {
+                if layouts.contains(&Type::Float) {
                     self.record_capability("float-formatting", adapter.name());
                 }
-                (Type::Binary, ExprKind::InspectScalar(Box::new(value)))
+                let inspected = if self.shapes.is_scalar(value.ty) {
+                    ExprKind::InspectScalar(Box::new(value))
+                } else {
+                    self.record_capability("structured-inspection", adapter.name());
+                    ExprKind::InspectValue(Box::new(value))
+                };
+                (Type::Binary, inspected)
             }
             Adapter::ExceptionMessage => {
                 let value = args.next().expect("resolved Exception.message arity");

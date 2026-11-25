@@ -22,3 +22,31 @@ defmodule NativeScalarInspect do
     value
   end
 end
+
+defmodule NativeStructuredInspect do
+  def main do
+    [size] = System.argv()
+    size = String.to_integer(size)
+    binary = :binary.copy(<<0>>, size)
+    chars = List.duplicate(?a, size)
+
+    IO.puts(inspect(mark({:ok, [], [1, "b", 3], [7, 27, 127], {<<7::3>>, 1.0e10}})))
+    IO.puts(inspect([{:"hy-phen", 1}, {:"::", 2}, {:olá, 3}, {Elixir, 4}]))
+    IO.puts(inspect([{:a, 1}, {String, 2}]))
+    IO.puts(inspect([{:a, 1}, :next, {:a, 2}]))
+    IO.puts(inspect({[binary, :next], "done"}))
+    IO.puts(inspect({List.duplicate(1, size), [2, 3], :done}))
+    IO.puts(inspect({chars ++ [nil], :done}))
+
+    tree = nest(size)
+    IO.puts(inspect(tree))
+  end
+
+  defp mark(value) do
+    IO.puts("evaluated input")
+    value
+  end
+
+  defp nest(0), do: [:last]
+  defp nest(size) when size > 0, do: [0, nest(size - 1)]
+end

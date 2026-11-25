@@ -607,6 +607,14 @@
           }} "$argument" > inspect-native.out
           diff -u inspect-beam.out inspect-native.out
         done
+        for size in 0 1 198 199 200 201 4096 4097 5000; do
+          elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeStructuredInspect.main()" -- "$size" > collection-beam.out
+          ${applicationWith ./tests/upstream "inspect-scalars" "NativeStructuredInspect.main/0" {
+            cargoVendor = bigintVendor;
+            ryu = floatShort;
+          }} "$size" > collection-native.out
+          diff -u collection-beam.out collection-native.out
+        done
         elixir -r ${./tests/upstream/sigils.ex} -e "NativeBuiltinSigils.main()" -- café > builtin-beam.out
         ${applicationWith ./tests/upstream "sigils" "NativeBuiltinSigils.main/0" { pcre2 = regexPcre2.out; }} café > builtin-native.out
         diff -u builtin-beam.out builtin-native.out

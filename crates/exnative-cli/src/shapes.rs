@@ -148,6 +148,25 @@ impl Shapes {
             .all(|ty| ty.comparison_rank().is_some())
     }
 
+    pub fn inspect_layouts(&self, ty: Type, layouts: &mut BTreeSet<Type>) -> bool {
+        if !layouts.insert(ty) {
+            return true;
+        }
+        match self.get(ty) {
+            Some(Shape::Tuple(fields) | Shape::Union(fields)) => fields
+                .iter()
+                .all(|&field| self.inspect_layouts(field, layouts)),
+            Some(
+                Shape::List(Some(element))
+                | Shape::ListPrefix { element, .. }
+                | Shape::RecursiveList(element),
+            ) => self.inspect_layouts(*element, layouts),
+            Some(Shape::List(None)) => true,
+            None if ty == Type::BinaryList => self.inspect_layouts(Type::Binary, layouts),
+            _ => ty.comparison_rank().is_some(),
+        }
+    }
+
     pub fn is_map_key(&self, ty: Type) -> bool {
         // A tuple with union fields can encode the same key in multiple outer
         // alternatives. Keep each admitted alternative's key layout unique.
