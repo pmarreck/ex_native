@@ -739,8 +739,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                 .actor_message
                 .map_or(Cow::Borrowed("()"), |ty| type_name(ty, representation));
             writeln!(rust, "#[derive(Clone)]\nstruct ActorMessage({layout});").unwrap();
+            let reason = actor_exit_reason("error", representation);
             format!(
-                "actor_runtime::run_actors(|actor| async move {{ exn_{entry}(&actor){await_result} }})"
+                "actor_runtime::run_actors(|actor| async move {{ let result = exn_{entry}(&actor){await_result}; if let Err(ref error) = result {{ actor.mark_exit({reason}); }} result }})"
             )
         } else {
             format!("actor_runtime::run_root(async {{ exn_{entry}(){await_result} }})")
@@ -1490,6 +1491,38 @@ fn expression<'a>(
             let missing = coerce("\"nil\"", Type::Atom, expr.ty, representation.shapes);
             write!(rust, ") {{ Some(_pid) => {found}, None => {missing} }}").unwrap();
         }
+        ExprKind::ActorMonitor { pid, message } => {
+            rust.push_str("_actor.monitor(");
+            expression(pid, indices, rust, line, mappings, representation);
+            let mail = coerce(
+                "crate::ExnShared::new((\"DOWN\", reference, \"process\", pid, reason))",
+                *message,
+                representation
+                    .actor_message
+                    .expect("monitor contributes the DOWN layout"),
+                representation.shapes,
+            );
+            write!(rust, ", |reference, pid, reason| ActorMessage({mail}))?").unwrap();
+        }
+        ExprKind::ActorDemonitor {
+            reference,
+            flush,
+            info,
+        } => {
+            rust.push_str("{ let _reference = ");
+            expression(reference, indices, rust, line, mappings, representation);
+            rust.push_str("; let _removed = _actor.demonitor(_reference); ");
+            if *flush && let Some(message) = representation.actor_message {
+                let predicate =
+                    monitor_message_matches("&message.0", message, representation.shapes);
+                write!(rust, "_actor.flush_monitor(|message| {predicate}); ").unwrap();
+            }
+            rust.push_str(if *info {
+                "if _removed { \"true\" } else { \"false\" } }"
+            } else {
+                "\"true\" }"
+            });
+        }
         ExprKind::ActorMessage => rust.push_str("(*_actor_message).clone()"),
         ExprKind::ActorCallback => {
             rust.push_str("_actor_callback");
@@ -1503,7 +1536,8 @@ fn expression<'a>(
             let result = type_name(body.ty, representation);
             write!(rust, "; _actor.spawn(move |child| async move {{ let _actor = &child; let _result = (async {{ Ok::<{result}, RuntimeError>(").unwrap();
             expression(body, indices, rust, line, mappings, representation);
-            rust.push_str(") }).await; if let Err(error) = _result { error.report(); } })? }");
+            let reason = actor_exit_reason("error", representation);
+            write!(rust, ") }}).await; if let Err(error) = _result {{ _actor.mark_exit({reason}); if !matches!(&error, RuntimeError::Exited(_)) {{ error.report(); }} }} }})? }}").unwrap();
         }
         ExprKind::ActorSend { pid, value } => {
             rust.push_str("{ let _recipient = ");
@@ -3388,6 +3422,63 @@ fn actor_recipient(value: &str, ty: Type, shapes: &Shapes) -> String {
         code
     } else {
         value.into()
+    }
+}
+
+fn actor_exit_reason(error: &str, representation: Representation<'_>) -> String {
+    let ty = representation.transfer_type;
+    let pattern = match ty {
+        Type::Atom => Some("reason".to_owned()),
+        Type::Shape(id) => representation
+            .shapes
+            .alternatives(&ty)
+            .iter()
+            .position(|member| *member == Type::Atom)
+            .map(|index| format!("Shape{id}::V{index}(reason)")),
+        _ => None,
+    };
+    match pattern {
+        Some(pattern) => format!(
+            "match &({error}) {{ RuntimeError::Exited(TransferReason({pattern})) => *reason, _ => \"error\" }}"
+        ),
+        None => "\"error\"".into(),
+    }
+}
+
+fn monitor_message_matches(value: &str, ty: Type, shapes: &Shapes) -> String {
+    match shapes.get(ty) {
+        Some(Shape::Tuple(fields)) if fields.len() == 5 => {
+            let reference = format!("&({value}).1");
+            monitor_reference_matches(&reference, fields[1], shapes)
+        }
+        Some(Shape::Union(members)) => {
+            let Type::Shape(id) = ty else { unreachable!() };
+            let mut code = format!("match {value} {{ ");
+            for (index, member) in members.iter().enumerate() {
+                let predicate = monitor_message_matches("_member", *member, shapes);
+                write!(code, "Shape{id}::V{index}(_member) => {predicate}, ").unwrap();
+            }
+            code.push('}');
+            code
+        }
+        _ => "false".into(),
+    }
+}
+
+fn monitor_reference_matches(value: &str, ty: Type, shapes: &Shapes) -> String {
+    match shapes.get(ty) {
+        Some(Shape::ActorReference) => format!("*({value}) == _reference"),
+        Some(Shape::Union(members)) => {
+            let Type::Shape(id) = ty else { unreachable!() };
+            let mut code = format!("match {value} {{ ");
+            for (index, member) in members.iter().enumerate() {
+                let predicate = monitor_reference_matches("_field", *member, shapes);
+                write!(code, "Shape{id}::V{index}(_field) => {predicate}, ").unwrap();
+            }
+            code.push('}');
+            code
+        }
+        _ => "false".into(),
     }
 }
 

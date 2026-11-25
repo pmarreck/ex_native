@@ -382,7 +382,11 @@ impl Proof<'_> {
             | ExprKind::Argv => Ok(None),
             ExprKind::ActorAlive(value)
             | ExprKind::ActorUnregister(value)
-            | ExprKind::ActorWhereis(value, _) => {
+            | ExprKind::ActorWhereis(value, _)
+            | ExprKind::ActorMonitor { pid: value, .. }
+            | ExprKind::ActorDemonitor {
+                reference: value, ..
+            } => {
                 self.expression(value, bindings)?;
                 Ok(None)
             }

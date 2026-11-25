@@ -87,6 +87,8 @@ pub enum Adapter {
     ActorRegister,
     ActorUnregister,
     ActorWhereis,
+    ActorMonitor { direct: bool },
+    ActorDemonitor { options: bool },
     ActorSpawn,
     ActorSpawnMfa,
     ActorSend,
@@ -231,6 +233,10 @@ impl Adapter {
             ("Process", "register", 2) => Some(Self::ActorRegister),
             ("Process" | "erlang", "unregister", 1) => Some(Self::ActorUnregister),
             ("Process", "whereis", 1) => Some(Self::ActorWhereis),
+            ("Process", "monitor", 1) => Some(Self::ActorMonitor { direct: false }),
+            ("erlang", "monitor", 2) => Some(Self::ActorMonitor { direct: true }),
+            ("Process" | "erlang", "demonitor", 1) => Some(Self::ActorDemonitor { options: false }),
+            ("Process" | "erlang", "demonitor", 2) => Some(Self::ActorDemonitor { options: true }),
             ("erlang" | "Kernel", "spawn", 1) => Some(Self::ActorSpawn),
             ("erlang" | "Kernel", "spawn", 3) => Some(Self::ActorSpawnMfa),
             ("erlang" | "Kernel", "send", 2) => Some(Self::ActorSend),
@@ -458,6 +464,10 @@ impl Adapter {
             Self::ActorRegister => "Process.register/2",
             Self::ActorUnregister => "Process.unregister/1",
             Self::ActorWhereis => "Process.whereis/1",
+            Self::ActorMonitor { direct: false } => "Process.monitor/1",
+            Self::ActorMonitor { direct: true } => "erlang.monitor/2",
+            Self::ActorDemonitor { options: false } => "Process.demonitor/1",
+            Self::ActorDemonitor { options: true } => "erlang.demonitor/2",
             Self::ActorSpawn => "erlang.spawn/1",
             Self::ActorSpawnMfa => "erlang.spawn/3",
             Self::ActorSend => "erlang.send/2",
@@ -564,7 +574,9 @@ impl Adapter {
             | Self::ActorAlive
             | Self::ActorRegister
             | Self::ActorUnregister
-            | Self::ActorWhereis => "actor-context",
+            | Self::ActorWhereis
+            | Self::ActorMonitor { .. }
+            | Self::ActorDemonitor { .. } => "actor-context",
             Self::Join { .. } => "binary-assembly",
             Self::RangeNew => "range-construction",
             Self::IntegerUnary(_) | Self::IntegerBinary(_) => "integer-arithmetic",
@@ -855,6 +867,10 @@ impl TypedExpr {
             | ExprKind::ActorAlive(value)
             | ExprKind::ActorUnregister(value)
             | ExprKind::ActorWhereis(value, _)
+            | ExprKind::ActorMonitor { pid: value, .. }
+            | ExprKind::ActorDemonitor {
+                reference: value, ..
+            }
             | ExprKind::InspectBinary(value)
             | ExprKind::IntegerUnary(_, value)
             | ExprKind::FloatUnary(_, value)
@@ -1253,6 +1269,15 @@ pub enum ExprKind {
     },
     ActorUnregister(Box<TypedExpr>),
     ActorWhereis(Box<TypedExpr>, Type),
+    ActorMonitor {
+        pid: Box<TypedExpr>,
+        message: Type,
+    },
+    ActorDemonitor {
+        reference: Box<TypedExpr>,
+        flush: bool,
+        info: bool,
+    },
     ActorCallback,
     ActorMessage,
     ActorReceive {
@@ -1771,10 +1796,14 @@ fn lower_functions<'a>(
         if target == Target::Actor {
             let mut messages = BTreeSet::new();
             for function in analyzer.lowered.values() {
-                function.body.walk(&mut |expr| {
-                    if let ExprKind::ActorSend { value, .. } = &expr.kind {
+                function.body.walk(&mut |expr| match &expr.kind {
+                    ExprKind::ActorSend { value, .. } => {
                         messages.insert(value.ty);
                     }
+                    ExprKind::ActorMonitor { message, .. } => {
+                        messages.insert(*message);
+                    }
+                    _ => {}
                 });
             }
             let refined = (!messages.is_empty()).then(|| analyzer.shapes.union(messages));
@@ -3835,6 +3864,74 @@ impl Analyzer<'_> {
                     (result, ExprKind::ActorWhereis(Box::new(name), pid))
                 }
             }
+            Adapter::ActorMonitor { direct } => {
+                if direct {
+                    let kind = args.next().expect("resolved monitor kind");
+                    if !matches!(&kind.kind, ExprKind::Atom(value) if value == "process") {
+                        return Err(self.reject(
+                            "EXN-ACTOR-UNSUPPORTED",
+                            "monitor kind must be :process",
+                            &kind.span,
+                        ));
+                    }
+                }
+                let pid = args.next().expect("resolved monitor PID");
+                if !matches!(self.shapes.get(pid.ty), Some(Shape::ActorPid)) {
+                    return Err(self.reject("EXN-TYPE", "monitor requires a local PID", &pid.span));
+                }
+                let reference = self.shapes.actor_reference();
+                let message =
+                    self.shapes
+                        .tuple(vec![Type::Atom, reference, Type::Atom, pid.ty, Type::Atom]);
+                self.observed_messages.insert(message);
+                (
+                    reference,
+                    ExprKind::ActorMonitor {
+                        pid: Box::new(pid),
+                        message,
+                    },
+                )
+            }
+            Adapter::ActorDemonitor { options } => {
+                let reference = args.next().expect("resolved demonitor reference");
+                if !matches!(self.shapes.get(reference.ty), Some(Shape::ActorReference)) {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "demonitor requires a local reference",
+                        &reference.span,
+                    ));
+                }
+                let mut flush = false;
+                let mut info = false;
+                if options {
+                    let options = args.next().expect("resolved demonitor options");
+                    let unsupported = || {
+                        self.reject(
+                            "EXN-ACTOR-UNSUPPORTED",
+                            "demonitor options require a literal list of :flush and :info",
+                            &options.span,
+                        )
+                    };
+                    let ExprKind::List { items, tail: None } = &options.kind else {
+                        return Err(unsupported());
+                    };
+                    for item in items {
+                        match &item.kind {
+                            ExprKind::Atom(name) if name == "flush" => flush = true,
+                            ExprKind::Atom(name) if name == "info" => info = true,
+                            _ => return Err(unsupported()),
+                        }
+                    }
+                }
+                (
+                    Type::Atom,
+                    ExprKind::ActorDemonitor {
+                        reference: Box::new(reference),
+                        flush,
+                        info,
+                    },
+                )
+            }
             Adapter::ActorSpawn => {
                 let callback = args.next().expect("resolved spawn arity");
                 self.spawn_actor_callback(callback, span)?
@@ -4924,6 +5021,8 @@ fn is_actor_operation(id: &FunctionId) -> bool {
                 | "make_ref"
                 | "is_process_alive"
                 | "unregister"
+                | "monitor"
+                | "demonitor"
         ),
         "Process" | "Supervisor" => true,
         _ => false,

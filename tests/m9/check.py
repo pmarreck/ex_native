@@ -53,6 +53,20 @@ def check_registry(source, application, work, env):
     assert {"Process.register/2", "Process.whereis/1", "Process.unregister/1"} <= graph["adapters"].keys(), graph
 
 
+def check_monitors(source, application, work, env):
+    oracle = run(["elixir", "-r", source, "-e", "NativeActorMonitors.main()"], (), work, env)
+    native = run([application["executable"]], (), work, env)
+    assert oracle.returncode == 0 and oracle.stderr == b"", oracle
+    assert oracle.stdout == (
+        b"normal\nfalse\nnoproc\nfinished\ntrue\nfalse\ntrue\nfalse\n"
+        b"retained second tuple\nretained unrelated message\n"
+    ), oracle
+    assert native.returncode == oracle.returncode and native.stderr == oracle.stderr, native
+    assert native.stdout == oracle.stdout, (native, oracle)
+    graph = json.loads((Path(application["evidence"]) / "reachability.json").read_text())
+    assert {"erlang.monitor/2", "Process.demonitor/1", "erlang.demonitor/2"} <= graph["adapters"].keys(), graph
+
+
 if __name__ == "__main__":
     source = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text())
@@ -63,4 +77,5 @@ if __name__ == "__main__":
         }
         check_references(source / "references.ex", paths["references"], work, env)
         check_registry(source / "registry.ex", paths["registry"], work, env)
-    print("Local actor references, liveness, registered sends, and registry errors passed")
+        check_monitors(source / "monitors.ex", paths["monitors"], work, env)
+    print("Local actor references, liveness, name registration, and monitors passed")

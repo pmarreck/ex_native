@@ -1,8 +1,8 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::Future;
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use tokio::sync::{Mutex as AsyncMutex, Notify, oneshot};
@@ -27,6 +27,7 @@ where
             active: BTreeMap::new(),
             endpoints: BTreeMap::new(),
             names: BTreeMap::new(),
+            monitors: BTreeMap::new(),
         }),
         completed: Notify::new(),
     });
@@ -74,11 +75,36 @@ struct ActorTasks<M> {
     active: BTreeMap<u64, AbortHandle>,
     endpoints: BTreeMap<u64, ProcessRecord<M>>,
     names: BTreeMap<&'static str, ActorId>,
+    monitors: BTreeMap<u64, Monitor<M>>,
 }
 
 struct ProcessRecord<M> {
     endpoint: Pid<M>,
     name: Option<&'static str>,
+    watching: BTreeSet<u64>,
+    watched_by: BTreeSet<u64>,
+}
+
+type DownMessage<M> = fn(ActorReference, ActorId, &'static str) -> M;
+
+struct Monitor<M> {
+    reference: ActorReference,
+    observer: ActorId,
+    subject: ActorId,
+    message: DownMessage<M>,
+}
+
+impl<M> ActorTasks<M> {
+    fn remove_monitor(&mut self, id: u64) -> Option<Monitor<M>> {
+        let monitor = self.monitors.remove(&id)?;
+        if let Some(observer) = self.endpoints.get_mut(&monitor.observer.process) {
+            observer.watching.remove(&id);
+        }
+        if let Some(subject) = self.endpoints.get_mut(&monitor.subject.process) {
+            subject.watched_by.remove(&id);
+        }
+        Some(monitor)
+    }
 }
 
 impl<M> ActorSystem<M> {
@@ -121,6 +147,7 @@ pub struct Actor<M> {
     system: Arc<ActorSystem<M>>,
     endpoint: Pid<M>,
     inbox: AsyncMutex<Inbox<M>>,
+    exit_reason: OnceLock<&'static str>,
 }
 
 impl<M> Actor<M> {
@@ -134,6 +161,7 @@ impl<M> Actor<M> {
             system,
             endpoint,
             inbox: AsyncMutex::new(inbox),
+            exit_reason: OnceLock::new(),
         })
     }
 
@@ -145,6 +173,8 @@ impl<M> Actor<M> {
         ProcessRecord {
             endpoint: self.endpoint.clone(),
             name: None,
+            watching: BTreeSet::new(),
+            watched_by: BTreeSet::new(),
         }
     }
 
@@ -164,6 +194,60 @@ impl<M> Actor<M> {
                 .unwrap()
                 .endpoints
                 .contains_key(&pid.process)
+    }
+
+    pub fn mark_exit(&self, reason: &'static str) {
+        let _ = self.exit_reason.set(reason);
+    }
+
+    pub fn monitor(&self, pid: ActorId, message: DownMessage<M>) -> io::Result<ActorReference> {
+        let reference = self.make_ref()?;
+        let mut tasks = self.system.tasks.lock().unwrap();
+        if pid.runtime == self.system.identity
+            && let Some(subject) = tasks.endpoints.get_mut(&pid.process)
+        {
+            subject.watched_by.insert(reference.value);
+            let observer = self.pid();
+            tasks
+                .endpoints
+                .get_mut(&observer.process)
+                .expect("monitor observer is running")
+                .watching
+                .insert(reference.value);
+            tasks.monitors.insert(
+                reference.value,
+                Monitor {
+                    reference,
+                    observer,
+                    subject: pid,
+                    message,
+                },
+            );
+        } else {
+            self.endpoint.post(message(reference, pid, "noproc"));
+        }
+        Ok(reference)
+    }
+
+    pub fn demonitor(&self, reference: ActorReference) -> bool {
+        if reference.runtime != self.system.identity {
+            return false;
+        }
+        let mut tasks = self.system.tasks.lock().unwrap();
+        if tasks
+            .monitors
+            .get(&reference.value)
+            .is_some_and(|monitor| monitor.observer == self.pid())
+        {
+            tasks.remove_monitor(reference.value);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn flush_monitor(&self, predicate: impl FnMut(&M) -> bool) {
+        self.endpoint.remove_first(predicate);
     }
 
     pub fn register(&self, pid: ActorId, name: &'static str) -> Result<(), RegisterError> {
@@ -238,10 +322,30 @@ impl<M> Actor<M> {
 impl<M> Drop for Actor<M> {
     fn drop(&mut self) {
         let mut tasks = self.system.tasks.lock().unwrap();
-        if let Some(process) = tasks.endpoints.remove(&self.pid().process)
-            && let Some(name) = process.name
-        {
+        let Some(process) = tasks.endpoints.remove(&self.pid().process) else {
+            return;
+        };
+        if let Some(name) = process.name {
             tasks.names.remove(name);
+        }
+        for id in process.watching {
+            tasks.remove_monitor(id);
+        }
+        let reason = self.exit_reason.get().copied().unwrap_or(if tasks.closing {
+            "shutdown"
+        } else {
+            "normal"
+        });
+        for id in process.watched_by {
+            if let Some(monitor) = tasks.remove_monitor(id)
+                && let Some(observer) = tasks.endpoints.get(&monitor.observer.process)
+            {
+                // A demonitor that follows this registry update can flush the
+                // notification that has just been posted.
+                observer
+                    .endpoint
+                    .post((monitor.message)(monitor.reference, self.pid(), reason));
+            }
         }
     }
 }
@@ -373,6 +477,19 @@ impl<M> Pid<M> {
                 });
                 mailbox.ready.notify_one();
             }
+        }
+    }
+
+    fn remove_first(&self, mut predicate: impl FnMut(&M) -> bool) {
+        if let Some(mailbox) = self.mailbox.upgrade() {
+            let removed = {
+                let mut queue = mailbox.queue.lock().unwrap();
+                queue.as_mut().and_then(|queue| {
+                    let index = queue.iter().position(|message| predicate(&message.value))?;
+                    queue.remove(index)
+                })
+            };
+            drop(removed);
         }
     }
 }

@@ -4,7 +4,7 @@ mod actor;
 
 #[cfg(test)]
 mod tests {
-    use super::actor::{ActorId, Deadline, Inbox, run_actors, run_root, wait};
+    use super::actor::{ActorId, ActorReference, Deadline, Inbox, run_actors, run_root, wait};
     use std::future::{Future, poll_fn};
     use std::pin::pin;
     use std::sync::Arc;
@@ -143,6 +143,71 @@ mod tests {
             assert_eq!(root.whereis("contested"), None);
             assert!(root.register(remaining, "contested").is_ok());
             assert_eq!(root.whereis("contested"), Some(remaining));
+        })
+        .unwrap();
+    }
+
+    type Notification = (ActorReference, ActorId, &'static str);
+
+    fn down(reference: ActorReference, pid: ActorId, reason: &'static str) -> Notification {
+        (reference, pid, reason)
+    }
+
+    #[test]
+    fn monitor_racing_with_exit_notifies_once_and_flush_covers_both_orders() {
+        run_actors(|root| async move {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                for _ in 0..64 {
+                    let gate = Arc::new(tokio::sync::Barrier::new(2));
+                    let child_gate = gate.clone();
+                    let child = root
+                        .spawn(move |child| async move {
+                            child_gate.wait().await;
+                            drop(child);
+                        })
+                        .unwrap();
+                    gate.wait().await;
+                    let reference = root.monitor(child, down).unwrap();
+                    let (observed, pid, reason) = root
+                        .receive(Deadline::Infinite, |message| Some(*message))
+                        .await
+                        .unwrap();
+                    assert_eq!((observed, pid), (reference, child));
+                    assert!(matches!(reason, "normal" | "noproc"), "{reason}");
+                    assert!(!root.is_alive(child));
+                    assert!(!root.demonitor(reference));
+
+                    let gate = Arc::new(tokio::sync::Barrier::new(2));
+                    let child_gate = gate.clone();
+                    let child = root
+                        .spawn(move |child| async move {
+                            child_gate.wait().await;
+                            drop(child);
+                        })
+                        .unwrap();
+                    let reference = root.monitor(child, down).unwrap();
+                    let unrelated = down(root.make_ref().unwrap(), root.pid(), "keep");
+                    root.post(root.pid(), unrelated);
+                    gate.wait().await;
+                    root.demonitor(reference);
+                    root.flush_monitor(|message| message.0 == reference);
+                    while root.is_alive(child) {
+                        tokio::task::yield_now().await;
+                    }
+                    assert_eq!(
+                        root.receive(Deadline::Immediate, |message| Some(*message))
+                            .await,
+                        Some(unrelated),
+                    );
+                    assert_eq!(
+                        root.receive(Deadline::Immediate, |message| Some(*message))
+                            .await,
+                        None,
+                    );
+                }
+            })
+            .await
+            .unwrap();
         })
         .unwrap();
     }

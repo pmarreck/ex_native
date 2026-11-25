@@ -547,6 +547,9 @@
           registry = applicationTargetWith "actor" ./tests/m9 "registry" "NativeActorRegistry.main/0" {
             inherit actorVendor;
           };
+          monitors = applicationTargetWith "actor" ./tests/m9 "monitors" "NativeActorMonitors.main/0" {
+            inherit actorVendor;
+          };
         }}
         touch "$out"
       '';
