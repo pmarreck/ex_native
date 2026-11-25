@@ -129,6 +129,8 @@ List construction with `[head | tail]` shares a persistent tail when all new ele
 
 Native `hd/1` and `tl/1` read typed nonempty lists and argv. The tests select between list layouts and a nonlist value at runtime, compare the argument error for an empty list, and verify guard fallthrough. A bitstring construction also computes its segment width through `hd/1`.
 
+Recursive calls can infer a finite map result from a later base clause containing local tuple bindings, literal lists, and a literal map. A checked map return contract can also seed a recursive call when it specifies native key and value types. The differential fixture verifies both paths with runtime depth, typed lookups, and a tuple containing a returned map. Arbitrarily nested recursive map values still need a cyclic layout. [Recursive map fixture](../tests/m3/recursive-maps.ex)
+
 ## Guard narrowing
 
 The compiler combines type restrictions from both sides of a guard conjunction and keeps the alternatives from a guard disjunction or repeated `when` clauses. The fixtures cover two independently narrowed tuple fields and guard sequences that accept either bytes or partial-byte bitstrings.

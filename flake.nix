@@ -231,6 +231,7 @@
       patternApplications = {
         aliases = applicationFor patternFixtures "aliases" "NativePatternAliases.main/0" null;
         tuple-unions = applicationFor patternFixtures "tuple-unions" "NativeTupleUnions.main/0" null;
+        recursive-maps = applicationFor patternFixtures "recursive-maps" "NativeRecursiveMaps.main/0" bigintVendor;
         bindings = applicationFor patternFixtures "bindings" "NativeBindings.main/0" null;
         with-struct-patterns = applicationFor patternFixtures "with" "NativeWith.struct_patterns/0" null;
         with-rescued-term = applicationFor patternFixtures "with" "NativeWith.rescued_term/0" null;

@@ -631,6 +631,24 @@ def check_apply(source, paths, root, env):
             assert native.stdout == b"" and native.stderr == message + b"\n", (arg, native)
 
 
+def check_recursive_maps(source, paths, root, env):
+    for count in (0, 1, 50):
+        for mode, expected in [
+            ("inferred", f"true\ntrue\n{count + 1}\n"),
+            ("declared", f"base\n0\n{count}\n{count + 1}\n"),
+        ]:
+            args = (mode, str(count))
+            beam = run("elixir", "-r", source, "-e", "NativeRecursiveMaps.main()", "--", *args, root=root, env=env)
+            assert beam.stdout == expected.encode() and beam.stderr == b"", beam
+            if paths:
+                native = run(paths["recursive-maps"]["executable"], *args, root=root, env=env)
+                assert native.stdout == beam.stdout and native.stderr == b"", native
+    if paths:
+        application = paths["recursive-maps"]
+        report = json.loads((Path(application["evidence"]) / "reachability.json").read_text())
+        assert {"NativeRecursiveMaps.entries/1", "NativeRecursiveMaps.frames/2"} <= report["functions"].keys()
+
+
 if __name__ == "__main__":
     fixtures = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -654,5 +672,6 @@ if __name__ == "__main__":
         check_aliases(fixtures / "aliases.ex", paths, root, env)
         check_strict_booleans(fixtures / "strict-booleans.ex", paths, root, env)
         check_tuple_unions(fixtures / "tuple-unions.ex", paths, root, env)
+        check_recursive_maps(fixtures / "recursive-maps.ex", paths, root, env)
         check_list_unions(fixtures / "list-unions.ex", paths, root, env)
     print("Ordered matches, with, guards, booleans, and bindings passed")

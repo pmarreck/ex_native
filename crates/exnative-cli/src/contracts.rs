@@ -228,11 +228,16 @@ impl SpecType {
                     .collect::<Option<Vec<_>>>()?;
                 shapes.union(members)
             }
-            Self::Any
-            | Self::AnyMap
-            | Self::EmptyMap
-            | Self::Map { .. }
-            | Self::Unsupported { .. } => return None,
+            Self::EmptyMap => shapes.map(None),
+            Self::Map { key, value } => {
+                let key = key.native_result(shapes)?;
+                let value = value.native_result(shapes)?;
+                if !shapes.is_map_key(key) {
+                    return None;
+                }
+                shapes.map(Some((key, value)))
+            }
+            Self::Any | Self::AnyMap | Self::Unsupported { .. } => return None,
         })
     }
 

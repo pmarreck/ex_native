@@ -16,7 +16,8 @@ use crate::numeric;
 use crate::shapes::{Shape, Shapes};
 use crate::type_predicate::TypePredicate;
 use crate::wire::{
-    Clause, Expr, Function, Implementation, Node, RegexOption, RescueClause, StructInspection,
+    Clause, Expr, Function, Implementation, Node, Pattern, PatternNode, RegexOption, RescueClause,
+    StructInspection,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -3156,13 +3157,37 @@ impl Analyzer<'_> {
             Node::Float { .. } => Some(Type::Float),
             Node::Binary { .. } => Some(Type::Binary),
             Node::Bitstring { .. } => Some(Type::Bitstring),
-            Node::List { items, tail: None } if items.is_empty() => Some(self.shapes.list(None)),
+            Node::List { items, tail: None } => {
+                let elements = items
+                    .iter()
+                    .map(|item| self.return_hint(item, module, scope))
+                    .collect::<Option<Vec<_>>>()?;
+                let element = (!elements.is_empty()).then(|| self.shapes.union(elements));
+                Some(self.shapes.list(element))
+            }
             Node::Tuple { items } => {
                 let fields = items
                     .iter()
                     .map(|item| self.return_hint(item, module, scope))
                     .collect::<Option<Vec<_>>>()?;
                 Some(self.shapes.tuple(fields))
+            }
+            Node::Map { entries } => {
+                if entries.is_empty() {
+                    return Some(self.shapes.map(None));
+                }
+                let mut keys = Vec::with_capacity(entries.len());
+                let mut values = Vec::with_capacity(entries.len());
+                for (key, value) in entries {
+                    let key = self.return_hint(key, module, scope)?;
+                    if !self.shapes.is_map_key(key) {
+                        return None;
+                    }
+                    keys.push(key);
+                    values.push(self.return_hint(value, module, scope)?);
+                }
+                let fields = (self.shapes.union(keys), self.shapes.union(values));
+                Some(self.shapes.map(Some(fields)))
             }
             Node::MapUpdate { map, key, value } => {
                 let map = self.return_hint(map, module, scope)?;
@@ -3174,9 +3199,19 @@ impl Analyzer<'_> {
             Node::Variable { version } => scope
                 .iter()
                 .find_map(|(binding, ty)| (*binding == *version).then_some(*ty)),
-            Node::Block { items } => items
-                .last()
-                .and_then(|result| self.return_hint(result, module, scope)),
+            Node::Block { items } => {
+                let (result, bindings) = items.split_last()?;
+                let mut scope = scope.to_vec();
+                for item in bindings {
+                    if let Node::Assignment { pattern, value } = &item.node
+                        && let Some(ty) = self.return_hint(value, module, &scope)
+                    {
+                        self.return_hint_bindings(pattern, ty, &mut scope);
+                    }
+                }
+                self.return_hint(result, module, &scope)
+            }
+            Node::Assignment { value, .. } => self.return_hint(value, module, scope),
             Node::Case { clauses, .. } => {
                 self.join_return_hints(clauses.iter().map(|clause| &clause.body), module, scope)
             }
@@ -3220,6 +3255,23 @@ impl Analyzer<'_> {
                 (!hints.is_empty()).then(|| self.shapes.union(hints))
             }
             _ => None,
+        }
+    }
+
+    fn return_hint_bindings(&self, pattern: &Pattern, layout: Type, scope: &mut Vec<(u32, Type)>) {
+        match &pattern.node {
+            PatternNode::Variable {
+                version: Some(version),
+            } => scope.push((*version, layout)),
+            PatternNode::Tuple { items }
+                if let Some(Shape::Tuple(fields)) = self.shapes.get(layout)
+                    && items.len() == fields.len() =>
+            {
+                for (item, &field) in items.iter().zip(fields) {
+                    self.return_hint_bindings(item, field, scope);
+                }
+            }
+            _ => {}
         }
     }
 
