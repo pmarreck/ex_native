@@ -619,6 +619,10 @@ pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'
             Shape::List(Some(element)) => list_text(value, *element, representation),
             Shape::ListPrefix { element, .. } => list_text(value, *element, representation),
             Shape::List(None) => "\"[]\".to_owned()".into(),
+            Shape::RecursiveList(leaf) => {
+                let leaf = value_text("_leaf", *leaf, representation);
+                format!("inspect_recursive_list({value}, &|_leaf| {leaf})")
+            }
             Shape::Map(Some((key, item)), _) => map_text(value, *key, *item, representation),
             Shape::Map(None, _) => "\"%{}\".to_owned()".into(),
             Shape::Struct {

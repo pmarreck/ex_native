@@ -12,7 +12,6 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 - [ ] Resolve custom `Enumerable` and `Collectable` implementations through reachable functions and cleanup, and qualify remaining collector and accumulator types.
 - [ ] Extend `Kernel.inspect/1` to remaining typed values and native protocol implementations.
-- [ ] Stabilize recursive nested list results and qualify numbers-to-words.
 - [ ] Stabilize recursive result layouts in `Xml.element/2` and qualify the original XML parser.
 - [ ] Support typed improper lists.
 - [ ] Survey the remaining Elixir snippets and add differential coverage for compilable workloads.

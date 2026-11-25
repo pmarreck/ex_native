@@ -39,7 +39,7 @@ fn alias_layout(pattern: &Pattern, ty: Type, shapes: &Shapes) -> bool {
             }
             _ => false,
         },
-        PatternNode::List { .. } => shapes.list_element(ty).is_some(),
+        PatternNode::List { .. } => shapes.is_flattenable_list(ty),
         PatternNode::Segments { .. } => ty.is_bit_sequence(),
         _ => true,
     }
@@ -468,6 +468,18 @@ impl Analyzer<'_> {
                 return self.bit_pattern(segments, span, subject, plan, caller, outer);
             }
             PatternNode::List { items, tail } => {
+                if self
+                    .shapes
+                    .alternatives(&subject.ty)
+                    .iter()
+                    .any(|&ty| matches!(self.shapes.get(ty), Some(Shape::RecursiveList(_))))
+                {
+                    return Err(self.reject(
+                        "EXN-PATTERN",
+                        "direct matching of recursive list items requires a finite child layout",
+                        span,
+                    ));
+                }
                 return self.list_pattern(
                     items,
                     tail.as_deref(),

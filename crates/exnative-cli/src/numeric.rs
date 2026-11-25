@@ -414,6 +414,7 @@ impl Proof<'_> {
             | ExprKind::List { .. }
             | ExprKind::ListAppend(..)
             | ExprKind::ListFlatten { .. }
+            | ExprKind::RecursiveList(_)
             | ExprKind::ListDuplicate(..)
             | ExprKind::ListSequence { .. }
             | ExprKind::BinaryCopy(..)

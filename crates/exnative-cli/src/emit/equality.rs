@@ -99,6 +99,13 @@ impl Equality {
             );
         }
         match (shapes.get(left), shapes.get(right)) {
+            (Some(Shape::RecursiveList(leaf)), _) => {
+                self.recursive_list(exact, *leaf, right, "_left", "_right", representation)
+            }
+            (_, Some(Shape::RecursiveList(_))) => {
+                let compare = self.require(exact, right, left, representation);
+                format!("{compare}(_right, _left)")
+            }
             _ if left == Type::Bitstring && right == Type::Bitstring => "_left == _right".into(),
             (
                 Some(Shape::Struct {
@@ -203,6 +210,72 @@ impl Equality {
             }
             _ => "false".into(),
         }
+    }
+
+    fn recursive_list(
+        &mut self,
+        exact: bool,
+        leaf: Type,
+        other: Type,
+        left: &str,
+        right: &str,
+        representation: Representation<'_>,
+    ) -> String {
+        let shapes = representation.shapes;
+        if let Some(Shape::RecursiveList(other_leaf)) = shapes.get(other) {
+            let compare = self.require(exact, leaf, *other_leaf, representation);
+            return format!("equal_recursive_lists({left}, {right}, {compare})");
+        }
+        let Some(Some(element)) = shapes.list_element(other) else {
+            return if shapes.list_element(other).is_some() {
+                format!("({left}).len() == 0")
+            } else {
+                "false".into()
+            };
+        };
+        let item = self.recursive_item(
+            exact,
+            leaf,
+            element,
+            "_tree_item",
+            "_other_item",
+            representation,
+        );
+        format!(
+            "({left}).len() == ({right}).len() && ({left}).iter().zip(({right}).iter()).all(|(_tree_item, _other_item)| {item})"
+        )
+    }
+
+    fn recursive_item(
+        &mut self,
+        exact: bool,
+        leaf: Type,
+        other: Type,
+        left: &str,
+        right: &str,
+        representation: Representation<'_>,
+    ) -> String {
+        let shapes = representation.shapes;
+        if let (Type::Shape(id), Some(Shape::Union(members))) = (other, shapes.get(other)) {
+            let mut result = format!("match {right} {{ ");
+            for (index, &member) in members.iter().enumerate() {
+                let compare =
+                    self.recursive_item(exact, leaf, member, left, "_member", representation);
+                write!(result, "Shape{id}::V{index}(_member) => {compare}, ").unwrap();
+            }
+            result.push('}');
+            return result;
+        }
+        let (pattern, test) = if shapes.is_flattenable_list(other) {
+            (
+                "Branch",
+                self.recursive_list(exact, leaf, other, "_value", right, representation),
+            )
+        } else {
+            let compare = self.require(exact, leaf, other, representation);
+            ("Leaf", format!("{compare}(_value, {right})"))
+        };
+        format!("match {left} {{ RecursiveItem::{pattern}(_value) => {test}, _ => false }}")
     }
 
     fn product(

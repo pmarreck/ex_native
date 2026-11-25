@@ -1156,6 +1156,7 @@ impl TypedExpr {
                 reference: value, ..
             }
             | ExprKind::InspectScalar(value)
+            | ExprKind::RecursiveList(value)
             | ExprKind::WithClauseMessage(value)
             | ExprKind::IntegerUnary(_, value)
             | ExprKind::FloatUnary(_, value)
@@ -1949,6 +1950,7 @@ pub enum ExprKind {
     Call(FunctionId, Vec<TypedExpr>),
     Puts(Box<TypedExpr>),
     InspectScalar(Box<TypedExpr>),
+    RecursiveList(Box<TypedExpr>),
     WithClauseMessage(Box<TypedExpr>),
     Argv,
     LegacyRandomSeed(Box<TypedExpr>, Type),
@@ -2448,11 +2450,24 @@ fn lower_functions<'a>(
         for (source, instances) in &analyzer.instances {
             for (args, instance) in instances {
                 if mismatches.contains_key(instance) {
+                    let body = &analyzer.lowered[instance].body;
+                    let mut layout = body.ty;
+                    if wraps_recursive_call(body, instance, false)
+                        && analyzer.shapes.is_flattenable_list(layout)
+                    {
+                        let leaves = flattened_elements(&analyzer.shapes, layout);
+                        if !leaves.is_empty()
+                            && leaves.iter().all(|ty| ty.comparison_rank().is_some())
+                        {
+                            let leaf = analyzer.shapes.union(leaves);
+                            layout = analyzer.shapes.recursive_list(leaf);
+                        }
+                    }
                     analyzer
                         .return_layouts
                         .entry(source.clone())
                         .or_default()
-                        .insert(args.clone(), analyzer.lowered[instance].body.ty);
+                        .insert(args.clone(), layout);
                 }
             }
         }
@@ -2746,7 +2761,7 @@ impl Analyzer<'_> {
                 &function.span,
             )
         })?;
-        let (params, body) = match implementation {
+        let (params, mut body) = match implementation {
             Implementation::Direct { params, body } => {
                 if params.len() != args.len() {
                     return Err(self.reject(
@@ -2813,6 +2828,33 @@ impl Analyzer<'_> {
                 )
             }
         };
+        if let Some(&ty) = self
+            .return_layouts
+            .get(id)
+            .and_then(|layouts| layouts.get(&args))
+            && let Some(Shape::RecursiveList(leaf)) = self.shapes.get(ty)
+            && body.ty != ty
+        {
+            let allowed = self.shapes.alternatives(leaf);
+            if !self.shapes.is_flattenable_list(body.ty)
+                || !flattened_elements(&self.shapes, body.ty)
+                    .iter()
+                    .all(|ty| allowed.contains(ty))
+            {
+                return Err(self.reject(
+                    "EXN-TYPE-UNRESOLVED",
+                    "recursive list result gained an unsupported leaf layout",
+                    &body.span,
+                ));
+            }
+            self.record_capability("recursive-list", "recursive nested list result");
+            body = TypedExpr {
+                id: format!("{}.recursive-list", body.id),
+                span: body.span.clone(),
+                ty,
+                kind: ExprKind::RecursiveList(Box::new(body)),
+            };
+        }
         let ty = body.ty;
         let origin = self.source_origin();
         if let Some(contract) = &contract {
@@ -5707,7 +5749,7 @@ impl Analyzer<'_> {
             }
             Adapter::ListFlatten { .. } => {
                 let list = args.next().expect("resolved list flatten arity");
-                if !self.shapes.is_list_domain(list.ty) {
+                if !self.shapes.is_flattenable_list(list.ty) {
                     return Err(self.reject("EXN-TYPE", "expected a proper list", &list.span));
                 }
                 let mut elements = flattened_elements(&self.shapes, list.ty);
@@ -5734,7 +5776,7 @@ impl Analyzer<'_> {
             }
             Adapter::ListLength => {
                 let list = args.next().expect("resolved list arity");
-                if !self.shapes.is_list_domain(list.ty) {
+                if !self.shapes.is_flattenable_list(list.ty) {
                     return Err(self.reject("EXN-TYPE", "expected a proper list", &list.span));
                 }
                 (Type::Integer, ExprKind::Length(Box::new(list)))
@@ -6713,6 +6755,7 @@ fn flattened_elements(shapes: &Shapes, root: Type) -> BTreeSet<Type> {
         }
         match shapes.get(ty) {
             Some(Shape::Union(members)) => pending.extend(members),
+            Some(Shape::RecursiveList(leaf)) => pending.push(*leaf),
             _ => match shapes.list_element(ty) {
                 Some(Some(item)) => pending.push(item),
                 Some(None) => {}
@@ -6723,6 +6766,27 @@ fn flattened_elements(shapes: &Shapes, root: Type) -> BTreeSet<Type> {
         }
     }
     elements
+}
+
+fn wraps_recursive_call(expr: &TypedExpr, target: &FunctionId, nested: bool) -> bool {
+    match &expr.kind {
+        ExprKind::Call(callee, _) => nested && callee == target,
+        ExprKind::Case { clauses, .. } => clauses
+            .iter()
+            .any(|clause| wraps_recursive_call(&clause.body, target, nested)),
+        ExprKind::Block(items) => items
+            .last()
+            .is_some_and(|expr| wraps_recursive_call(expr, target, nested)),
+        ExprKind::List { items, tail } => {
+            items
+                .iter()
+                .any(|item| wraps_recursive_call(item, target, true))
+                || tail
+                    .as_ref()
+                    .is_some_and(|tail| wraps_recursive_call(tail, target, nested))
+        }
+        _ => false,
+    }
 }
 
 fn is_actor_operation(id: &FunctionId) -> bool {

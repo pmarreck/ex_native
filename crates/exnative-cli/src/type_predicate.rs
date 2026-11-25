@@ -75,7 +75,7 @@ impl TypePredicate {
                 )
             ),
             Self::Integer => ty == Type::Integer,
-            Self::List => shapes.list_element(ty).is_some(),
+            Self::List => shapes.is_flattenable_list(ty),
             Self::Map => matches!(shapes.get(ty), Some(Shape::Map(..) | Shape::Struct { .. })),
             Self::Number => matches!(ty, Type::Integer | Type::Float),
             Self::Pid => matches!(shapes.get(ty), Some(Shape::ActorPid)),

@@ -631,6 +631,41 @@ def check_recursive_layouts(source, paths, root, env):
                 module="NativeRecursiveSnippets")
 
 
+def check_numbers_to_words(source, paths, root, env):
+    cases = [
+        (0, "zero"),
+        (17, "seventeen"),
+        (-42, "negative forty two"),
+        (104, "one hundred four"),
+        (-908, "negative nine hundred eight"),
+        (1001001, "one million one thousand one"),
+        (1000000001, "one billion one"),
+        (10**24 + 11, "one septillion eleven"),
+        (10**33, "one decillion"),
+    ]
+    argv = tuple(str(value) for value, _ in cases)
+    expected = lines(word for _, word in cases)
+    compare(source, {"main": paths["numbers_to_words"]} if paths else None, root, env,
+            "main", argv, expected, module="NativeNumbersToWords")
+
+    out_of_range = str(10**36)
+    message = b"** (ArgumentError) Dude. That number is too long. I don't know how to say it."
+    commands = [["elixir", "-r", source, "-e", "NativeNumbersToWords.main()", "--", out_of_range]]
+    if paths:
+        commands.append([paths["numbers_to_words"]["executable"], out_of_range])
+    for command in commands:
+        result = subprocess.run(command, cwd=root, env=env, capture_output=True, timeout=30)
+        assert result.returncode == 1 and result.stdout == b"", result
+        assert result.stderr.splitlines()[0] == message, result.stderr
+
+    for size in (0, 1, 2, 5, 128):
+        matches_two = "true" if size == 2 else "false"
+        output = lines(["true", 1 if size == 0 else 2, "true", matches_two,
+                        matches_two, "false", size + 2, matches_two])
+        compare(source, paths, root, env, "recursive_lists", (str(size),), output,
+                module="NativeNumbersToWords")
+
+
 if __name__ == "__main__":
     source = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -641,6 +676,7 @@ if __name__ == "__main__":
         check_maze(source.with_name("maze.ex"), paths, root, env)
         check_additional(source.with_name("additional.ex"), paths, root, env)
         check_recursive_layouts(source.with_name("recursive_layouts.ex"), paths, root, env)
+        check_numbers_to_words(source.with_name("numbers-to-words.ex"), paths, root, env)
         check_printable(source.with_name("printable.ex"), paths, root, env)
         check_sparkline(source.with_name("sparkline.ex"), paths, root, env)
         check_stream_iterate(source.with_name("stream.ex"), paths, root, env)

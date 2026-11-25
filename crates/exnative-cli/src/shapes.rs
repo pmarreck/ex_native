@@ -6,6 +6,7 @@ pub enum Shape {
     Union(Vec<Type>),
     Tuple(Vec<Type>),
     List(Option<Type>),
+    RecursiveList(Type),
     ListPrefix {
         element: Type,
         facts: ListFacts,
@@ -98,9 +99,11 @@ impl Shapes {
             Some(Shape::Map(Some((key, value)), _)) => {
                 self.contains_foreign_handle(*key) || self.contains_foreign_handle(*value)
             }
-            Some(Shape::List(Some(value)) | Shape::ListPrefix { element: value, .. }) => {
-                self.contains_foreign_handle(*value)
-            }
+            Some(
+                Shape::List(Some(value))
+                | Shape::ListPrefix { element: value, .. }
+                | Shape::RecursiveList(value),
+            ) => self.contains_foreign_handle(*value),
             Some(
                 Shape::StreamIterate { initial, next } | Shape::StreamUnfold { initial, next },
             ) => self.contains_foreign_handle(*initial) || self.contains_foreign_handle(*next),
@@ -190,6 +193,7 @@ impl Shapes {
             }
             Some(Shape::List(field)) => field.is_none_or(|field| self.has_exact_hash(field)),
             Some(Shape::ListPrefix { element, .. }) => self.has_exact_hash(*element),
+            Some(Shape::RecursiveList(_)) => false,
             Some(Shape::Map(..)) => false,
             Some(Shape::Closure { .. }) => false,
             Some(
@@ -219,6 +223,7 @@ impl Shapes {
             }
             Some(Shape::List(inner)) => inner.is_none_or(|ty| self.is_sendable(ty)),
             Some(Shape::ListPrefix { element, .. }) => self.is_sendable(*element),
+            Some(Shape::RecursiveList(element)) => self.is_sendable(*element),
             Some(Shape::Map(fields, _)) => {
                 fields.is_none_or(|(key, value)| self.is_sendable(key) && self.is_sendable(value))
             }
@@ -300,6 +305,17 @@ impl Shapes {
 
     pub fn list(&mut self, element: Option<Type>) -> Type {
         self.intern(Shape::List(element))
+    }
+
+    pub fn recursive_list(&mut self, leaf: Type) -> Type {
+        self.intern(Shape::RecursiveList(leaf))
+    }
+
+    pub fn is_flattenable_list(&self, ty: Type) -> bool {
+        self.alternatives(&ty).iter().all(|&member| {
+            self.list_element(member).is_some()
+                || matches!(self.get(member), Some(Shape::RecursiveList(_)))
+        })
     }
 
     pub fn cons_list(

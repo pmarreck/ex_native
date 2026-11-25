@@ -324,8 +324,9 @@ The regex exercise from sibling commit `8d6e1ed` runs natively. The compiler ret
 
 | Snippet | First observed blocker |
 | --- | --- |
-| Numbers to words with its integer-power dependency | Recursive nested list results do not settle on a finite layout after lowering mixed-element `Enum.join/2` |
 | XML | Recursive return layout inference in `Xml.element/2` after lowering prefix tests and replacement |
+
+The original numbers-to-words implementation, including its integer-power dependency, compiles with a recursive list layout for nested groups of binary words. The differential fixture compares negative and zero inputs, large groups up to decillions, and the source error beyond its range. It exercises exact and loose nested equality, list length, and flattening with a suffix that retains nested values. Recursive layouts currently cover direct self recursion that returns a proper list with scalar leaves. [Numbers-to-words fixture](../tests/snippets/numbers-to-words.ex)
 
 ## M7 reachability and pruning
 

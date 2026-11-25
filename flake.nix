@@ -738,6 +738,8 @@
         fibonacci = applicationFor snippetFixtures "workloads" "NativeSnippetWorkloads.fibonacci/0" bigintVendor;
         stream_iterate = applicationFor snippetFixtures "stream" "NativeStreamIterate.main/0" bigintVendor;
         stream_unfold = applicationFor snippetFixtures "stream" "NativeStreamUnfold.main/0" bigintVendor;
+        numbers_to_words = applicationFor snippetFixtures "numbers-to-words" "NativeNumbersToWords.main/0" bigintVendor;
+        recursive_lists = applicationFor snippetFixtures "numbers-to-words" "NativeNumbersToWords.recursive_lists/0" bigintVendor;
         stream_resource = applicationFor snippetFixtures "resource" "NativeResourceStream.main/0" bigintVendor;
         population_benchmark = applicationFor snippetFixtures "workloads" "NativeSnippetWorkloads.population_benchmark/0" bigintVendor;
         maze-render = applicationFor snippetFixtures "maze" "Maze.render_fixture/0" bigintVendor;

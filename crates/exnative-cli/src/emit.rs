@@ -1065,6 +1065,10 @@ fn reachable_declarations(source: &str, representation: Representation<'_>) -> S
         result.push_str(include_str!("runtime/list.rs"));
         result.push('\n');
     }
+    if identifiers().any(|name| name == "RecursiveItem") {
+        result.push_str(include_str!("runtime/recursive_list.rs"));
+        result.push('\n');
+    }
     if identifiers().any(|name| name == "NativeMap") {
         if representation.persistent_maps {
             result.push_str("mod typed_map {\n");
@@ -1118,7 +1122,7 @@ fn emit_shape(rust: &mut String, id: usize, shape: &Shape, representation: Repre
                 }
                 rust.push_str("} } }\n\n");
             }
-            if representation.shapes.is_list_domain(Type::Shape(id)) {
+            if representation.shapes.is_flattenable_list(Type::Shape(id)) {
                 writeln!(
                     rust,
                     "impl Shape{id} {{ fn len(&self) -> usize {{ match self {{"
@@ -1179,6 +1183,10 @@ fn emit_shape(rust: &mut String, id: usize, shape: &Shape, representation: Repre
         Shape::List(element) => {
             let element = element.map_or(Cow::Borrowed("()"), |ty| type_name(ty, representation));
             writeln!(rust, "type Shape{id} = List<{element}>;\n").unwrap();
+        }
+        Shape::RecursiveList(leaf) => {
+            let leaf = type_name(*leaf, representation);
+            writeln!(rust, "type Shape{id} = List<RecursiveItem<{leaf}>>;\n").unwrap();
         }
         Shape::ListPrefix { element, .. } => {
             let element = type_name(*element, representation);
@@ -1302,6 +1310,15 @@ fn collect_list_items(
         rust.push_str("}; ");
         return;
     }
+    if flatten && let Some(Shape::RecursiveList(leaf)) = shapes.get(source) {
+        let item = coerce("_leaf.clone()", *leaf, element, shapes);
+        write!(
+            rust,
+            "flatten_recursive_list({value}, |_leaf| _items.push({item})); "
+        )
+        .unwrap();
+        return;
+    }
     match shapes.list_element(source) {
         Some(Some(item)) => {
             write!(rust, "for _item in ({value}).iter() {{ ").unwrap();
@@ -1318,6 +1335,46 @@ fn collect_list_items(
             let item = coerce(&format!("(*({value})).clone()"), source, element, shapes);
             write!(rust, "_items.push({item}); ").unwrap();
         }
+    }
+}
+
+fn recursive_list(value: &str, source: Type, leaf: Type, item: bool, shapes: &Shapes) -> String {
+    if let (Type::Shape(id), Some(Shape::Union(members))) = (source, shapes.get(source)) {
+        let mut result = format!("match {value} {{ ");
+        for (index, &member) in members.iter().enumerate() {
+            let converted = recursive_list("_member", member, leaf, item, shapes);
+            write!(result, "Shape{id}::V{index}(_member) => {converted}, ").unwrap();
+        }
+        result.push('}');
+        return result;
+    }
+    let list = if let Some(Shape::RecursiveList(existing)) = shapes.get(source) {
+        if *existing == leaf {
+            format!("({value}).clone()")
+        } else {
+            let convert = coerce("_leaf.clone()", *existing, leaf, shapes);
+            format!("map_recursive_list({value}, &|_leaf| {convert})")
+        }
+    } else {
+        match shapes.list_element(source) {
+            Some(Some(element)) => {
+                let converted = recursive_list("_element", element, leaf, true, shapes);
+                format!(
+                    "List::from_values(({value}).iter().map(|_element| {converted}).collect::<Vec<_>>().into_iter())"
+                )
+            }
+            Some(None) => "List::from_array([])".into(),
+            None => {
+                assert!(item, "analysis requires a list at the root");
+                let converted = coerce(&format!("({value}).clone()"), source, leaf, shapes);
+                return format!("RecursiveItem::Leaf({converted})");
+            }
+        }
+    };
+    if item {
+        format!("RecursiveItem::Branch({list})")
+    } else {
+        list
     }
 }
 
@@ -3550,6 +3607,15 @@ fn expression<'a>(
             } else {
                 rust.push_str("List::from_values(_items.into_iter()) }");
             }
+        }
+        ExprKind::RecursiveList(value) => {
+            let Some(Shape::RecursiveList(leaf)) = representation.shapes.get(expr.ty) else {
+                unreachable!("the recursive result has a recursive list type");
+            };
+            rust.push_str("{ let _list = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let converted = recursive_list("&_list", value.ty, *leaf, false, representation.shapes);
+            write!(rust, "; {converted} }}").unwrap();
         }
         ExprKind::ListDuplicate(item, count) => {
             rust.push_str("{ let _item = ");
