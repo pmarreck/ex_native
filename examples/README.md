@@ -44,6 +44,37 @@ mailbox, and stops it explicitly. The root waits for the worker's confirmation.
 
 It prints `worker ready`, `hellohello`, and `worker stopped`.
 
+### Parallel Mandelbrot
+
+Each actor computes an independent set of rows in a Mandelbrot image. The
+main process adds the escape-time counts into a checksum. The arguments
+specify image width and height, iteration limit, and actor count.
+
+```sh
+./bin/exn build examples/parallel-mandelbrot.ex --entry ExNativeParallelMandelbrot.main/0 \
+  --actor --fast --out "$work/mandelbrot"
+EXN_WORKER_THREADS=1 "$work/mandelbrot" 2048 360 256
+EXN_WORKER_THREADS=128 "$work/mandelbrot" 2048 360 256
+./bin/exn run examples/parallel-mandelbrot.ex --entry ExNativeParallelMandelbrot.main/0 \
+  --actor --fast --workers 128 -- 2048 360 256
+```
+
+All three runs print `339227251`. Use the standalone executable to time the
+work without including compilation. Worker count controls the size of the
+thread pool and the OS schedules those threads on the available CPUs.
+
+For an actor build, `--workers N` sets the executable's default. During
+execution, the first applicable setting wins.
+
+1. `exn run --workers N`, before the application's `--` separator.
+2. `EXN_WORKER_THREADS=N`.
+3. An explicit positive Erlang scheduler count, for example `ERL_FLAGS="+S 8:4"`
+   for four workers. The lookup order is `ERL_ZFLAGS`, `ERL_FLAGS`,
+   `ELIXIR_ERL_OPTIONS`, then `ERL_AFLAGS`. ExNative reads the forms
+   `+S N`, `+S N:M`, and `+S :M`.
+4. The legacy `TOKIO_WORKER_THREADS` environment variable.
+5. The build's default, followed by automatic detection of available CPUs.
+
 ## Exchange ETF with Elixir
 
 The worker handles integer requests over a framed port. The Elixir peer

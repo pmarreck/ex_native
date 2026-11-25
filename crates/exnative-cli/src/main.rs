@@ -26,6 +26,7 @@ use std::env;
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Read, Write};
+use std::num::NonZeroUsize;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -36,8 +37,8 @@ const HELP: &str = "ExNative compiles a static subset of Elixir through Rust.
 
 Usage:
   exn check SOURCE --entry Module.function/0 --target native
-  exn build SOURCE --entry Module.function/0 --target native [--release|--small|--fast] [--out FILE]
-  exn run SOURCE --entry Module.function/0 --target native [--release|--small|--fast] [-- ARGS...]
+  exn build SOURCE --entry Module.function/0 --target native|actor [--release|--small|--fast] [--workers N] [--out FILE]
+  exn run SOURCE --entry Module.function/0 --target native|actor [--release|--small|--fast] [--workers N] [-- ARGS...]
   exn emit-rust SOURCE --entry Module.function/0 --target native --out-dir DIRECTORY
   exn explain-reachability SOURCE --entry Module.function/0 --target native
   exn version [--verbose]
@@ -48,9 +49,12 @@ Options:
   --release, --debug        Application build profile (default debug)
   --small                  Release profile with a smaller Rust standard library
   --fast                   Release profile with mimalloc for allocation-heavy applications
+  --workers N              Worker threads for actor build (default) or run (override)
   --link-static FILE       Link a static archive for reached C declarations
   --dynamic               Enable the glibc shared-library loader for build or run
-  --help, --about           Usage and build identity";
+  --help, --about           Usage and build identity
+
+Actor worker settings can also be set with EXN_WORKER_THREADS.";
 
 type Failure = (u8, Diagnostic);
 
@@ -106,6 +110,7 @@ struct Options {
     output: Option<PathBuf>,
     profile: ApplicationProfile,
     dynamic: bool,
+    workers: Option<NonZeroUsize>,
     archives: Vec<PathBuf>,
 }
 
@@ -183,6 +188,7 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
                 options.profile,
                 options.dynamic,
                 &options.archives,
+                options.workers,
                 json,
             )?;
         }
@@ -195,15 +201,18 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
                 options.profile,
                 options.dynamic,
                 &options.archives,
+                None,
                 json,
             )?;
             let arguments = application.map_or(&[][..], |arguments| &arguments[1..]);
-            let status = Command::new(&executable)
-                .args(arguments)
-                .status()
-                .map_err(|error| {
-                    build_error(format!("cannot start generated application: {error}"))
-                })?;
+            let mut command = Command::new(&executable);
+            command.args(arguments);
+            if let Some(workers) = options.workers {
+                command.env("EXN_WORKER_THREADS", workers.to_string());
+            }
+            let status = command.status().map_err(|error| {
+                build_error(format!("cannot start generated application: {error}"))
+            })?;
             let code = status
                 .code()
                 .unwrap_or_else(|| 128 + status.signal().unwrap_or(0));
@@ -239,6 +248,7 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
     let mut output = None;
     let mut profile = None;
     let mut dynamic = false;
+    let mut workers = None;
     let mut diagnostics = None;
     let mut archives = Vec::new();
     let mut remaining = args.iter().map(String::as_str);
@@ -273,6 +283,13 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
             "--dynamic" if matches!(action, Action::Build | Action::Run) && !dynamic => {
                 dynamic = true;
             }
+            "--workers" if matches!(action, Action::Build | Action::Run) && workers.is_none() => {
+                workers = Some(
+                    read_value()?
+                        .parse::<NonZeroUsize>()
+                        .map_err(|_| invocation("--workers requires a positive integer"))?,
+                );
+            }
             "--release" | "--debug" | "--small" | "--fast"
                 if matches!(action, Action::Build | Action::Run) && profile.is_none() =>
             {
@@ -298,6 +315,9 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
         Some("actor") => Target::Actor,
         _ => return Err(invocation("choose --native or --actor (or use --target)")),
     };
+    if target != Target::Actor && workers.is_some() {
+        return Err(invocation("--workers requires the actor target"));
+    }
     let entry =
         parse_entry(entry.ok_or_else(|| invocation("expected --entry Module.function/0"))?)?;
     let source = source.ok_or_else(|| invocation("expected an Elixir source file"))?;
@@ -320,6 +340,7 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
         output,
         profile,
         dynamic,
+        workers,
         archives,
     })
 }
@@ -428,6 +449,7 @@ fn build(
     profile: ApplicationProfile,
     dynamic: bool,
     archives: &[PathBuf],
+    workers: Option<NonZeroUsize>,
     json: bool,
 ) -> Result<(), Failure> {
     if !dynamic && !program.shared_foreign.is_empty() {
@@ -563,6 +585,11 @@ fn build(
             "--out-link",
         ])
         .arg(path);
+    if let Some(workers) = workers {
+        command
+            .args(["--argstr", "actorWorkers"])
+            .arg(workers.to_string());
+    }
     let archive_storage = (!program.foreign.is_empty() && !archives.is_empty())
         .then(tempfile::tempdir)
         .transpose()

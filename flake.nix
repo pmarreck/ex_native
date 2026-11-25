@@ -66,7 +66,7 @@
         cmakeFlags = (old.cmakeFlags or [ ]) ++ [ "-DMI_OVERRIDE=OFF" ];
       });
       appBuilder = pkgs.writeText "exnative-build.nix" ''
-        { srcDir, release, bigint, graphemes ? false, regex ? false, floatText ? false, actors ? false, small ? false, smallAllocator ? false, fast ? false, dynamic ? false, cArchivesJson ? "[]" }:
+        { srcDir, release, bigint, graphemes ? false, regex ? false, floatText ? false, actors ? false, actorWorkers ? null, small ? false, smallAllocator ? false, fast ? false, dynamic ? false, cArchivesJson ? "[]" }:
         let
           pkgs = import ${nixpkgs} { system = "${system}"; };
           cRuntime = import ${./nix/c-runtime.nix} { inherit pkgs; erlang = pkgs.beam28Packages.erlang; };
@@ -77,7 +77,7 @@
           allocatorSource = ${allocatorSource};
         }) {
           src = builtins.path { path = /. + srcDir; name = "exnative-generated"; };
-          inherit release dynamic;
+          inherit release dynamic actorWorkers;
           fastAllocator = if fast then builtins.storePath "${fastAllocator}" else null;
           smallAllocatorVendor = if smallAllocator then builtins.storePath "${smallAllocatorVendor}" else null;
           smallSysroot = if small then builtins.storePath "${smallSysroot}" else null;
@@ -520,9 +520,9 @@
         touch "$out"
       '';
       m8Actors = pkgs.runCommand "exnative-m8-actor-source-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
-        python3 -B ${./tests/m8/check.py} ${./tests/m8} ${./examples/actor-lifecycle.ex} ${applicationPaths "m8-actors" {
+        bash ${./tests/m8/check.sh} ${./tests/m8} ${./examples} ${applicationPaths "m8-actors" {
           wait = applicationTargetWith "actor" ./tests/m8 "wait" "NativeActorWait.main/0" {
             inherit actorVendor;
             cargoVendor = bigintVendor;
@@ -540,6 +540,10 @@
             cargoVendor = bigintVendor;
           };
           lifecycle = applicationTargetWith "actor" ./examples "actor-lifecycle" "ExNativeActorLifecycle.main/0" {
+            inherit actorVendor;
+            cargoVendor = bigintVendor;
+          };
+          mandelbrot = applicationTargetWith "actor" ./examples "parallel-mandelbrot" "ExNativeParallelMandelbrot.main/0" {
             inherit actorVendor;
             cargoVendor = bigintVendor;
           };
@@ -1123,9 +1127,9 @@
       '';
       hostCheck = pkgs.writeShellApplication {
         name = "exnative-host-check";
-        runtimeInputs = [ pkgs.python3 pkgs.bubblewrap pkgs.binutils elixir beam.erlang ];
+        runtimeInputs = [ pkgs.jq pkgs.gnutar pkgs.bubblewrap pkgs.binutils elixir beam.erlang ];
         text = ''
-          exec python3 -B ${./tests/m1/host.py} ${pathExport} ${fixtures}/hello.ex ${./tests/ffi/scalars.ex} ${cFixtures} \
+          exec bash ${./tests/m1/host.sh} ${pathExport} ${fixtures}/hello.ex ${./tests/ffi/scalars.ex} ${cFixtures} \
             ${./tests/ffi/shared.ex} ${sharedLibraries} ${./examples/actor-lifecycle.ex}
         '';
       };

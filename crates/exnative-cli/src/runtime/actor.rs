@@ -1,7 +1,9 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::ffi::OsStr;
 use std::future::{Future, poll_fn};
 use std::io::{self, Write};
+use std::num::NonZeroUsize;
 use std::panic::{self, AssertUnwindSafe};
 use std::pin::pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -51,12 +53,92 @@ impl ExitReason for &'static str {
     }
 }
 
+fn parse_worker_count(name: &str, value: &OsStr) -> io::Result<NonZeroUsize> {
+    value
+        .to_str()
+        .and_then(|value| value.parse().ok())
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{name} requires a positive integer"),
+            )
+        })
+}
+
+fn worker_count() -> io::Result<Option<NonZeroUsize>> {
+    const ERLANG_OPTIONS: [&str; 4] = [
+        "ERL_ZFLAGS",
+        "ERL_FLAGS",
+        "ELIXIR_ERL_OPTIONS",
+        "ERL_AFLAGS",
+    ];
+    if let Some(value) = std::env::var_os("EXN_WORKER_THREADS") {
+        return parse_worker_count("EXN_WORKER_THREADS", &value).map(Some);
+    }
+    if let Some(count) = ERLANG_OPTIONS
+        .iter()
+        .find_map(|name| erl_worker_count(&std::env::var(name).ok()?))
+    {
+        return Ok(Some(count));
+    }
+    if let Some(value) = std::env::var_os("TOKIO_WORKER_THREADS") {
+        return parse_worker_count("TOKIO_WORKER_THREADS", &value).map(Some);
+    }
+    option_env!("EXN_ACTOR_DEFAULT_WORKERS")
+        .map(|value| parse_worker_count("built-in worker default", OsStr::new(value)))
+        .transpose()
+}
+
+fn erl_worker_count(flags: &str) -> Option<NonZeroUsize> {
+    // Erlang accepts quoted arguments and backslash escapes outside quotes.
+    let mut args = Vec::new();
+    let mut argument = String::new();
+    let mut quoted = None;
+    let mut chars = flags.chars();
+    while let Some(character) = chars.next() {
+        match quoted {
+            Some(delimiter) if delimiter == character => quoted = None,
+            Some(_) => argument.push(character),
+            None => match character {
+                '\'' | '"' => quoted = Some(character),
+                '\\' => argument.extend(chars.next()),
+                ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c' => {
+                    if !argument.is_empty() {
+                        args.push(std::mem::take(&mut argument));
+                    }
+                }
+                character => argument.push(character),
+            },
+        }
+    }
+    args.push(argument);
+    let pair = args
+        .split(|arg| arg == "-extra")
+        .next()?
+        .windows(2)
+        .rfind(|pair| pair[0] == "+S")?;
+    match pair[1].split_once(':') {
+        Some(("", online)) => online.parse().ok(),
+        Some((total, online)) => {
+            let total = total.parse::<NonZeroUsize>().ok()?;
+            let online = online.parse::<NonZeroUsize>().ok()?;
+            (online <= total).then_some(online)
+        }
+        None => pair[1].parse().ok(),
+    }
+}
+
 pub fn run_actor_application<M, R: ExitReason, F, T>(
     entry: impl FnOnce(Actor<M, R>) -> F,
 ) -> io::Result<RootOutcome<T, R>>
 where
     F: Future<Output = T>,
 {
+    let mut builder = tokio::runtime::Builder::new_multi_thread();
+    if let Some(workers) = worker_count()? {
+        builder.worker_threads(workers.get());
+    }
+    let runtime = builder.enable_time().build()?;
     install_actor_panic_hook();
     static RUNTIMES: AtomicU64 = AtomicU64::new(1);
     let system = Arc::new(ActorSystem {
@@ -80,9 +162,6 @@ where
         .unwrap()
         .endpoints
         .insert(root.pid().process, root.record());
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_time()
-        .build()?;
     let (result, closed) = runtime.block_on(async {
         let result = process.run(|| entry(root)).await;
         let result = match process.finish() {

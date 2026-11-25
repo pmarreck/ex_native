@@ -1,9 +1,10 @@
 { pkgs, rust, allocatorSource }:
-{ src, release ? true, dynamic ? false, cargoVendor ? null, actorVendor ? null, pcre2 ? null, ryu ? null, smallSysroot ? null, fastAllocator ? null, smallAllocatorVendor ? null, cArchives ? [] }:
+{ src, release ? true, dynamic ? false, cargoVendor ? null, actorVendor ? null, actorWorkers ? null, pcre2 ? null, ryu ? null, smallSysroot ? null, fastAllocator ? null, smallAllocatorVendor ? null, cArchives ? [] }:
 assert smallSysroot == null || release;
 assert fastAllocator == null || (release && smallSysroot == null);
 assert smallAllocatorVendor == null || smallSysroot != null;
 assert !dynamic || (smallSysroot == null && fastAllocator == null);
+assert actorWorkers == null || (actorVendor != null && builtins.match "[1-9][0-9]*" actorWorkers != null);
 let
   environment = if dynamic then pkgs.stdenv else pkgs.stdenvNoCC;
   target = if dynamic then "x86_64-unknown-linux-gnu" else "x86_64-unknown-linux-musl";
@@ -25,6 +26,7 @@ environment.mkDerivation {
   version = "0.0.0";
   inherit src;
   nativeBuildInputs = [ rust ];
+  EXN_ACTOR_DEFAULT_WORKERS = actorWorkers;
   outputs = [ "out" "evidence" ];
   dontFixup = true;
   buildPhase = ''
