@@ -727,6 +727,21 @@ def check_side_by_side(source, paths, root, env):
         compare(source, programs, root, env, "main", args, expected, module="NativeSideBySide")
 
 
+def check_myers_apply(source, paths, root, env):
+    programs = {"main": paths["myers_apply"]} if paths else None
+    for args, expected in [
+        (("skip",), "nothing"),
+        (("insert",), "nothingman"),
+        (("ascii",), "this is Test!"),
+        (("utf8", "café"), "café🙂λ"),
+        (("utf8", ""), "🙂λ"),
+        (("empty",), ""),
+        (("short-input",), "match error"),
+        (("short-script",), "function clause error"),
+    ]:
+        compare(source, programs, root, env, "main", args, lines([expected]), module="NativeMyersApply")
+
+
 if __name__ == "__main__":
     source = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -739,6 +754,7 @@ if __name__ == "__main__":
         check_additional_samples(source.with_name("more-samples.ex"), paths, root, env)
         check_deep_values(source.with_name("find-deep-values.ex"), paths, root, env)
         check_side_by_side(source.with_name("side-by-side.ex"), paths, root, env)
+        check_myers_apply(source.with_name("myers-diff-apply.ex"), paths, root, env)
         check_recursive_layouts(source.with_name("recursive_layouts.ex"), paths, root, env)
         check_numbers_to_words(source.with_name("numbers-to-words.ex"), paths, root, env)
         check_printable(source.with_name("printable.ex"), paths, root, env)

@@ -336,6 +336,8 @@ The original suffix matcher, Halton sequence, and cookie-header matcher are exer
 
 The original side-by-side cluster checker from sibling commit `5f9a5e3` runs with `Enum.dedup/1` over typed proper lists. Tests compare all four original examples, runtime binary arguments, and exact adjacent equality for mixed integers, floats, atoms, and tuples. Repeated values in separated runs are retained. [Side-by-side fixture](../tests/snippets/side-by-side.ex)
 
+The original `MyersDiff.apply/2` from sibling commit `5f9a5e3` consumes typed skip, insertion, and deletion tuples. Literal lists and recursive prepends retain the tuple tags needed to narrow the command arguments. Tests compare ASCII and UTF-8 scripts, empty input, and failures when the script or the input runs out. `String.myers_difference/2`, which generates the scripts, remains open. [Myers apply fixture](../tests/snippets/myers-diff-apply.ex)
+
 The original deep-value search from sibling commit `5f9a5e3` runs natively with `Enum.flat_map/2` over typed maps. The differential fixture checks a nested match, a top-level match, and an absent value. The adapter traverses each mapper result before invoking the mapper again. The tests cover mapper effects, empty lists, one-level flattening that retains nested lists, and integer ranges. [Deep-value fixture](../tests/snippets/find-deep-values.ex)
 
 | Snippet | First observed blocker |

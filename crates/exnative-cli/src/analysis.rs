@@ -3425,15 +3425,22 @@ impl Analyzer<'_> {
                         },
                     )
                 } else {
-                    let mut elements: Vec<_> = items.iter().map(|item| item.ty).collect();
+                    let mut elements: Vec<_> = items
+                        .iter()
+                        .map(|item| (item.ty, item.first_tuple_atom()))
+                        .collect();
                     if let Some(tail) = &tail {
                         for &member in self.shapes.alternatives(&tail.ty) {
                             elements.extend(
-                                self.shapes.list_element(member).expect("typed proper list"),
+                                self.shapes
+                                    .list_element(member)
+                                    .expect("typed proper list")
+                                    .map(|element| (element, None)),
                             );
                         }
                     }
-                    let element = (!elements.is_empty()).then(|| self.shapes.union(elements));
+                    let element =
+                        (!elements.is_empty()).then(|| self.shapes.union_with_tags(elements));
                     let layout = if let Some(tail) = &tail {
                         self.shapes
                             .cons_list(element, items.iter().map(|item| item.ty), tail.ty)

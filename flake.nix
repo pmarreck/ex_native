@@ -847,6 +847,9 @@
         deep_values = applicationFor snippetFixtures "find-deep-values" "NativeDeepValues.main/0" null;
         flat_map_effects = applicationFor snippetFixtures "find-deep-values" "NativeDeepValues.effects/0" null;
         side_by_side = applicationFor snippetFixtures "side-by-side" "NativeSideBySide.main/0" null;
+        myers_apply = applicationWith snippetFixtures "myers-diff-apply" "NativeMyersApply.main/0" {
+          cargoVendor = bigintGraphemeVendor;
+        };
         tails = applicationFor snippetFixtures "more-samples" "NativeAdditionalSamples.tails/0" null;
         halton = applicationFor snippetFixtures "more-samples" "NativeAdditionalSamples.halton/0" bigintVendor;
         cookie = applicationFor snippetFixtures "more-samples" "NativeAdditionalSamples.cookie/0" null;
