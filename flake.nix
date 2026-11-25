@@ -655,11 +655,14 @@
         elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeStructInspect.main()" > struct-beam.out
         ${applicationFor ./tests/upstream "inspect-scalars" "NativeStructInspect.main/0" null} > struct-native.out
         diff -u struct-beam.out struct-native.out
-        if exn check ${./tests/upstream/inspect-scalars.ex} --native --entry NativeStructInspect.custom/0 > custom-inspect.out 2> custom-inspect.err; then
-          echo "custom inspection unexpectedly used the default struct presentation" >&2
+        elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeStructInspect.custom()" > custom-inspect-beam.out
+        ${applicationFor ./tests/upstream "inspect-scalars" "NativeStructInspect.custom/0" null} > custom-inspect-native.out
+        diff -u custom-inspect-beam.out custom-inspect-native.out
+        if exn check ${./tests/upstream/inspect-scalars.ex} --native --entry NativeStructInspect.custom_raising/0 > custom-inspect.out 2> custom-inspect.err; then
+          echo "raising custom inspection unexpectedly compiled without Inspect.Error formatting" >&2
           exit 1
         fi
-        grep -F 'Kernel.inspect/1 requires a supported value layout' custom-inspect.err
+        grep -F 'must return a binary document without raising' custom-inspect.err
         for size in 0 1 198 199 200 201 4096 4097 5000; do
           elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeStructuredInspect.main()" -- "$size" > collection-beam.out
           ${applicationWith ./tests/upstream "inspect-scalars" "NativeStructuredInspect.main/0" {
@@ -828,6 +831,7 @@
         recursive_lists = applicationFor snippetFixtures "numbers-to-words" "NativeNumbersToWords.recursive_lists/0" bigintVendor;
         deep_values = applicationFor snippetFixtures "find-deep-values" "NativeDeepValues.main/0" null;
         flat_map_effects = applicationFor snippetFixtures "find-deep-values" "NativeDeepValues.effects/0" null;
+        side_by_side = applicationFor snippetFixtures "side-by-side" "NativeSideBySide.main/0" null;
         tails = applicationFor snippetFixtures "more-samples" "NativeAdditionalSamples.tails/0" null;
         halton = applicationFor snippetFixtures "more-samples" "NativeAdditionalSamples.halton/0" bigintVendor;
         cookie = applicationFor snippetFixtures "more-samples" "NativeAdditionalSamples.cookie/0" null;

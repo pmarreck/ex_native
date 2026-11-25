@@ -1,0 +1,164 @@
+use super::{Analyzer, ExprKind, FunctionId, Projection, Type, TypedExpr};
+use crate::diagnostic::Diagnostic;
+use crate::shapes::Shape;
+use std::collections::BTreeSet;
+
+impl Analyzer<'_> {
+    pub(super) fn inspect_value(
+        &mut self,
+        value: TypedExpr,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        if let Some(Shape::Struct { module, .. }) = self.shapes.get(value.ty) {
+            let module = module.strip_prefix("Elixir.").unwrap_or(module);
+            let implementation = FunctionId::new(&format!("Inspect.{module}"), "inspect", 2);
+            if self.definitions.contains_key(&implementation) {
+                let options = self.inspect_defaults(&value);
+                let span = value.span.clone();
+                let id = format!("{}.inspect", value.id);
+                let (ty, kind) =
+                    self.lower_call(implementation.clone(), None, vec![value, options], &span)?;
+                let result = TypedExpr { id, span, ty, kind };
+                let ExprKind::Call(target, _) = &result.kind else {
+                    unreachable!("custom inspection is a source implementation");
+                };
+                let safe = self.lowered.get(target).is_some_and(|function| {
+                    self.binary_document(&function.body, &mut BTreeSet::from([target.clone()]))
+                });
+                if result.ty != Type::Binary || !safe {
+                    return Err(self.reject(
+                        "EXN-PROTOCOL",
+                        format!("{implementation} must return a binary document without raising"),
+                        &result.span,
+                    ));
+                }
+                self.record_capability("custom-inspect", &implementation.to_string());
+                return Ok((Type::Binary, result.kind));
+            }
+        }
+
+        let name = "Kernel.inspect/1";
+        let mut layouts = BTreeSet::new();
+        if !self.shapes.inspect_layouts(value.ty, &mut layouts) {
+            return Err(self.reject(
+                "EXN-TYPE",
+                "native Kernel.inspect/1 requires a supported value layout",
+                &value.span,
+            ));
+        }
+        if layouts.contains(&Type::Float) {
+            self.record_capability("float-formatting", name);
+        }
+        let inspected = if self.shapes.is_scalar(value.ty) {
+            ExprKind::InspectScalar(Box::new(value))
+        } else {
+            self.record_capability("structured-inspection", name);
+            ExprKind::InspectValue(Box::new(value))
+        };
+        Ok((Type::Binary, inspected))
+    }
+
+    fn inspect_defaults(&mut self, value: &TypedExpr) -> TypedExpr {
+        let function = self
+            .shapes
+            .function(FunctionId::new("Inspect", "inspect", 2), true);
+        let empty = self.shapes.list(None);
+        let atom = |name: &str| (Type::Atom, ExprKind::Atom(name.into()));
+        let integer = |value| (Type::Integer, ExprKind::Integer(value));
+        let list = || {
+            (
+                empty,
+                ExprKind::List {
+                    items: Vec::new(),
+                    tail: None,
+                },
+            )
+        };
+        // The pinned Inspect.Opts.new([]) layout, excluding runtime overrides
+        // of the default inspection function.
+        let options = [
+            ("base", atom("decimal")),
+            ("binaries", atom("infer")),
+            ("char_lists", atom("infer")),
+            ("charlists", atom("infer")),
+            ("custom_options", list()),
+            ("inspect_fun", (function, ExprKind::FunctionRef)),
+            ("limit", integer(200)),
+            ("pretty", atom("false")),
+            ("printable_limit", integer(4096)),
+            ("safe", atom("true")),
+            ("structs", atom("true")),
+            ("syntax_colors", list()),
+            ("width", integer(80)),
+        ];
+        let names: Vec<_> = options.iter().map(|(name, _)| (*name).to_owned()).collect();
+        let fields = options
+            .iter()
+            .map(|(name, (ty, _))| ((*name).to_owned(), *ty))
+            .collect();
+        let ty = self
+            .shapes
+            .struct_type("Elixir.Inspect.Opts".into(), fields, &names);
+        let values = options
+            .into_iter()
+            .enumerate()
+            .map(|(index, (name, (ty, kind)))| {
+                (
+                    index,
+                    TypedExpr {
+                        id: format!("{}.options.{name}", value.id),
+                        span: value.span.clone(),
+                        ty,
+                        kind,
+                    },
+                )
+            })
+            .collect();
+        TypedExpr {
+            id: format!("{}.options", value.id),
+            span: value.span.clone(),
+            ty,
+            kind: ExprKind::Struct(values),
+        }
+    }
+
+    // Elixir formats failing Inspect implementations through Inspect.Error.
+    // Admit reached binary documents whose construction cannot raise.
+    fn binary_document(&self, expr: &TypedExpr, active: &mut BTreeSet<FunctionId>) -> bool {
+        let defined = match &expr.kind {
+            ExprKind::Call(id, _) => {
+                if !active.insert(id.clone()) {
+                    return false;
+                }
+                let proven = self
+                    .lowered
+                    .get(id)
+                    .is_some_and(|function| self.binary_document(&function.body, active));
+                active.remove(id);
+                proven
+            }
+            ExprKind::Case {
+                exhaustive: true, ..
+            }
+            | ExprKind::Project {
+                projection: Projection::StructField(_),
+                ..
+            }
+            | ExprKind::Block(_)
+            | ExprKind::Tuple(_)
+            | ExprKind::Compare(..)
+            | ExprKind::Atom(_)
+            | ExprKind::Integer(_)
+            | ExprKind::Binary(_)
+            | ExprKind::Variable(_)
+            | ExprKind::CaseValue { .. }
+            | ExprKind::Struct(_)
+            | ExprKind::List { tail: None, .. }
+            | ExprKind::FunctionRef => true,
+            _ => false,
+        };
+        defined
+            && expr
+                .children()
+                .all(|child| self.binary_document(child, active))
+    }
+}

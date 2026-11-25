@@ -60,7 +60,22 @@ defmodule NativeInspectCustom do
 end
 
 defimpl Inspect, for: NativeInspectCustom do
-  def inspect(%NativeInspectCustom{value: value}, _options), do: value
+  def inspect(%NativeInspectCustom{value: value}, options), do: document(value, options)
+
+  defp document(value, options) do
+    case {options.limit, options.pretty, options.width} do
+      {200, false, 80} -> value
+      _ -> "unexpected inspect options"
+    end
+  end
+end
+
+defmodule NativeInspectRaises do
+  defstruct []
+end
+
+defimpl Inspect, for: NativeInspectRaises do
+  def inspect(_term, _options), do: raise("cannot inspect")
 end
 
 defmodule NativeStructInspect do
@@ -76,6 +91,15 @@ defmodule NativeStructInspect do
   end
 
   def custom do
-    IO.puts(inspect(%NativeInspectCustom{value: "chosen by implementation"}))
+    IO.puts(inspect(%NativeInspectCustom{value: custom_value()}))
+  end
+
+  def custom_raising do
+    IO.puts(inspect(%NativeInspectRaises{}))
+  end
+
+  defp custom_value do
+    IO.puts("value evaluated")
+    "chosen by implementation"
   end
 end

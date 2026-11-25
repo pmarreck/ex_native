@@ -3405,6 +3405,22 @@ fn expression<'a>(
             let search = list_member("&_list", list.ty, needle.ty, representation.shapes);
             write!(rust, "; if {search} {{ \"true\" }} else {{ \"false\" }} }}").unwrap();
         }
+        ExprKind::ListDedup {
+            value,
+            domain,
+            element,
+        } => {
+            rust.push_str("{ let _source = ");
+            expression(value, indices, rust, line, mappings, representation);
+            if let Some(item) = element {
+                let compare = equality::function_name(true, *item, *item);
+                rust.push_str("; let mut _items = Vec::new(); for item in ");
+                list_iteration(rust, value.ty, domain, representation.shapes);
+                write!(rust, " {{ if _items.last().is_none_or(|previous| !{compare}(previous, &item)) {{ _items.push(item); }} }} List::from_values(_items.into_iter()) }}").unwrap();
+            } else {
+                rust.push_str("; List::from_array([]) }");
+            }
+        }
         ExprKind::ListPredicate {
             operation,
             source,

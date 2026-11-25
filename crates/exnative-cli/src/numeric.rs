@@ -421,6 +421,7 @@ impl Proof<'_> {
             | ExprKind::ForLoop { .. }
             | ExprKind::ForFilter { .. }
             | ExprKind::ListPredicate { .. }
+            | ExprKind::ListDedup { .. }
             | ExprKind::BitLengthCheck { .. }
             | ExprKind::BitLiteralCheck { .. }
             | ExprKind::BitBuild(_)

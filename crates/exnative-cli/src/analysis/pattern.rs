@@ -816,6 +816,12 @@ impl Analyzer<'_> {
                     let key = static_field_key(key).expect("checked literal struct field keys");
                     let mut field = subject.clone();
                     if key == "__struct__" {
+                        if let Some(tag) = pattern_atom(expected) {
+                            if tag != module {
+                                return Ok(false);
+                            }
+                            continue;
+                        }
                         field.ty = Type::Atom;
                         field.steps.push(MatchStep::StructModule(module.clone()));
                     } else {

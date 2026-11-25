@@ -1,6 +1,7 @@
 pub mod atom_words;
 mod bit_build;
 mod etf;
+mod inspection;
 mod pattern;
 mod supervisor;
 mod tail;
@@ -199,6 +200,7 @@ pub enum Adapter {
     ListMember,
     ListWrap,
     ListImproper,
+    ListDedup,
     Transfer(TransferKind),
     IntegerUnary(Unary),
     IntegerBinary(BinaryOp),
@@ -425,6 +427,7 @@ impl Adapter {
             ("lists", "member", 2) => Some(Self::ListMember),
             ("List", "wrap", 1) => Some(Self::ListWrap),
             ("List", "improper?", 1) => Some(Self::ListImproper),
+            ("Enum", "dedup", 1) => Some(Self::ListDedup),
             ("Enum", "find_index", 2) => Some(Self::ListPredicate(ListPredicate::FindIndex)),
             ("Enum", "split_with", 2) => Some(Self::ListPredicate(ListPredicate::SplitWith)),
             ("Enum", "reduce", 3) => Some(Self::EnumReduce),
@@ -637,6 +640,7 @@ impl Adapter {
             Self::ListMember => ":lists.member/2",
             Self::ListWrap => "List.wrap/1",
             Self::ListImproper => "List.improper?/1",
+            Self::ListDedup => "Enum.dedup/1",
             Self::ListPredicate(ListPredicate::SplitWith) => "Enum.split_with/2",
             Self::Transfer(TransferKind::Throw) => "Kernel.throw/1",
             Self::Transfer(TransferKind::Exit) => "Kernel.exit/1",
@@ -828,6 +832,7 @@ impl Adapter {
             Self::ListMember => "list-membership",
             Self::ListWrap => "typed-list",
             Self::ListImproper => "improper-list-test",
+            Self::ListDedup => "enum-dedup",
             Self::ListPredicate(ListPredicate::SplitWith) => "enum-split-with",
             Self::Transfer(TransferKind::Throw) => "throw",
             Self::Transfer(TransferKind::Exit) => "exit",
@@ -1264,6 +1269,7 @@ impl TypedExpr {
             | ExprKind::SplitWords(value)
             | ExprKind::ListWrap { value, .. }
             | ExprKind::ListImproper(value)
+            | ExprKind::ListDedup { value, .. }
             | ExprKind::AtomWords(value)
             | ExprKind::TrimWhitespace(_, value)
             | ExprKind::ListAccess(_, value)
@@ -1784,6 +1790,11 @@ pub enum ExprKind {
     BadFunction(Box<TypedExpr>),
     ListMember(Box<TypedExpr>, Box<TypedExpr>),
     ListImproper(Box<TypedExpr>),
+    ListDedup {
+        value: Box<TypedExpr>,
+        domain: ListDomain,
+        element: Option<Type>,
+    },
     ListWrap {
         value: Box<TypedExpr>,
         results: Vec<Type>,
@@ -4480,24 +4491,7 @@ impl Analyzer<'_> {
             }
             Adapter::Inspect => {
                 let value = args.next().expect("resolved inspect arity");
-                let mut layouts = BTreeSet::new();
-                if !self.shapes.inspect_layouts(value.ty, &mut layouts) {
-                    return Err(self.reject(
-                        "EXN-TYPE",
-                        "native Kernel.inspect/1 requires a supported value layout",
-                        &value.span,
-                    ));
-                }
-                if layouts.contains(&Type::Float) {
-                    self.record_capability("float-formatting", adapter.name());
-                }
-                let inspected = if self.shapes.is_scalar(value.ty) {
-                    ExprKind::InspectScalar(Box::new(value))
-                } else {
-                    self.record_capability("structured-inspection", adapter.name());
-                    ExprKind::InspectValue(Box::new(value))
-                };
-                (Type::Binary, inspected)
+                return self.inspect_value(value);
             }
             Adapter::ExceptionMessage => {
                 let value = args.next().expect("resolved Exception.message arity");
@@ -5074,6 +5068,24 @@ impl Analyzer<'_> {
                     args.next().expect("resolved List.improper? arity"),
                 )),
             ),
+            Adapter::ListDedup => {
+                let value = args.next().expect("resolved Enum.dedup arity");
+                let Some((domain, element)) = self.list_domain(value.ty) else {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "Enum.dedup/1 requires a typed proper list",
+                        &value.span,
+                    ));
+                };
+                (
+                    self.shapes.list(element),
+                    ExprKind::ListDedup {
+                        value: Box::new(value),
+                        domain,
+                        element,
+                    },
+                )
+            }
             Adapter::ListWrap => {
                 let value = args.next().expect("resolved List.wrap arity");
                 let members = self.shapes.alternatives(&value.ty).to_vec();

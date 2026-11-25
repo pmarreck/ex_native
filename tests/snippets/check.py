@@ -714,6 +714,19 @@ def check_deep_values(source, paths, root, env):
             lines(["empty", "nested", "values", "true", "true"]), module="NativeDeepValues")
 
 
+def check_side_by_side(source, paths, root, env):
+    programs = {"main": paths["side_by_side"]} if paths else None
+    for args, passes in [
+        ((), "true"),
+        (("x", "x", "y", "y", "x", "x"), "true"),
+        (("x", "y", "x", "y"), "false"),
+        (("", "", "é", "é", ""), "true"),
+        (("é", "é", "é", "é"), "false"),
+    ]:
+        expected = lines(["true", "false", "true", "true", passes, "true"])
+        compare(source, programs, root, env, "main", args, expected, module="NativeSideBySide")
+
+
 if __name__ == "__main__":
     source = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -725,6 +738,7 @@ if __name__ == "__main__":
         check_additional(source.with_name("additional.ex"), paths, root, env)
         check_additional_samples(source.with_name("more-samples.ex"), paths, root, env)
         check_deep_values(source.with_name("find-deep-values.ex"), paths, root, env)
+        check_side_by_side(source.with_name("side-by-side.ex"), paths, root, env)
         check_recursive_layouts(source.with_name("recursive_layouts.ex"), paths, root, env)
         check_numbers_to_words(source.with_name("numbers-to-words.ex"), paths, root, env)
         check_printable(source.with_name("printable.ex"), paths, root, env)
