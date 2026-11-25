@@ -75,7 +75,7 @@ fn exs64_next(state: u64) -> (u64, u64) {
     (state.wrapping_mul(2_685_821_657_736_338_717), state)
 }
 
-fn uniform() -> f64 {
+pub fn uniform() -> f64 {
     RAND.with(|cell| {
         let state = cell.get().unwrap_or_else(|| {
             let random = RandomState::new();

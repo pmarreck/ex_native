@@ -103,7 +103,17 @@ defmodule NativeUpstreamExtract do
              "myers_difference/2",
              "starts_with?/2",
              "ends_with?/2",
-             "contains?/2"
+             "contains?/2",
+             "upcase/1",
+             "upcase/1 with UTF-8",
+             "upcase/1 with UTF-8 multibyte",
+             "upcase/1 with ascii",
+             "upcase/1 with turkic",
+             "downcase/1",
+             "downcase/1 with UTF-8",
+             "downcase/1 with greek final sigma",
+             "downcase/1 with ascii",
+             "downcase/1 with turkic"
            ]},
           {"kernel/sigils", NativeUpstreamSigils,
            [
@@ -161,7 +171,8 @@ defmodule NativeUpstreamExtract do
              {:ListTest, "non printable"},
              {:ListTest, "codepoints"},
              {:ListTest, "empty"},
-             {:MapTest, "keyword"}
+             {:MapTest, "keyword"},
+             {:MapTest, "with limit"}
            ]}
         ] do
       path = Path.join(test_root, file <> "_test.exs")

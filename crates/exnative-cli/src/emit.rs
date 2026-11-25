@@ -15,8 +15,8 @@ use crate::analysis::{
     ExprKind, ForDomain, FunctionId, FunctionTail, GraphemeOp, GraphemeRange, ListAccess,
     ListDomain, ListEnd, ListFallback, ListOperation, ListPredicate, MatchStep, Program,
     Projection, RadixOp, RaiseKind, RandomAlgorithm, RegexCapture, RegexRun, RescueMessage,
-    SpawnSignal, StringMatch, Target, TransferKind, TrimOp, Type, TypedExpr, actor_division_name,
-    puts_types,
+    SpawnSignal, StringCaseMode, StringMatch, Target, TransferKind, TrimOp, Type, TypedExpr,
+    actor_division_name, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -229,6 +229,8 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         .reachability
         .capabilities
         .contains_key("trim-pattern");
+    let capabilities = &program.reachability.capabilities;
+    let string_case = capabilities.contains_key("string-case-conversion");
     let regex = program.uses_regex();
     let etf_worker = program.reachability.capabilities.contains_key("etf-worker");
     let random = program.reachability.capabilities.contains_key("random");
@@ -327,6 +329,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
             || split_pattern
             || trim_whitespace
             || trim_pattern
+            || string_case
             || argv
             || join
             || formatting
@@ -485,6 +488,28 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
     if trim_pattern {
         rust.push_str(include_str!("runtime/trim_pattern.rs"));
         rust.push('\n');
+    }
+    if string_case {
+        rust.push_str(include_str!("runtime/binary_case.rs"));
+        rust.push('\n');
+        for (capability, data) in [
+            (
+                "unicode-upcase",
+                include_str!(concat!(env!("EXN_UNICODE_CASE_DATA"), "/uppercase.rs")),
+            ),
+            (
+                "unicode-downcase",
+                include_str!(concat!(env!("EXN_UNICODE_CASE_DATA"), "/lowercase.rs")),
+            ),
+            (
+                "greek-final-sigma",
+                include_str!(concat!(env!("EXN_UNICODE_CASE_DATA"), "/greek.rs")),
+            ),
+        ] {
+            if capabilities.contains_key(capability) {
+                rust.push_str(data);
+            }
+        }
     }
     if replace_prefix {
         rust.push_str(include_str!("runtime/replace_prefix.rs"));
@@ -2998,6 +3023,28 @@ fn expression<'a>(
             expression(pattern, indices, rust, line, mappings, representation);
             write!(rust, "), {parts:?}, {trim})").unwrap();
         }
+        ExprKind::StringCase {
+            value,
+            uppercase,
+            mode,
+        } => {
+            if *mode == StringCaseMode::Ascii {
+                rust.push_str("ascii_case(&(");
+                expression(value, indices, rust, line, mappings, representation);
+                write!(rust, "), {uppercase})").unwrap();
+            } else {
+                let turkic = *mode == StringCaseMode::Turkic;
+                write!(rust, "unicode_case::<{uppercase}, {turkic}>(&(").unwrap();
+                expression(value, indices, rust, line, mappings, representation);
+                let table = if *uppercase { "UPPERCASE" } else { "LOWERCASE" };
+                let greek = if *mode == StringCaseMode::Greek && !uppercase {
+                    "Some(GreekCase { cased: CASED, ignorable: IGNORABLE })"
+                } else {
+                    "None"
+                };
+                write!(rust, "), {table}_SCALARS, {table}_EXPANSIONS, {greek})").unwrap();
+            }
+        }
         ExprKind::TrimWhitespace(operation, value) => {
             rust.push_str("trim_whitespace(&(");
             expression(value, indices, rust, line, mappings, representation);
@@ -4544,6 +4591,7 @@ fn expression<'a>(
                 rust.push_str("(_unit * (_range as f64)).trunc() as i64 + 1 }");
             }
         }
+        ExprKind::RandomUniform => rust.push_str("Float(random_runtime::uniform().to_bits())"),
         ExprKind::SeedRandom(algorithm, seed) => {
             rust.push_str("{ let _seed = ");
             expression(seed, indices, rust, line, mappings, representation);

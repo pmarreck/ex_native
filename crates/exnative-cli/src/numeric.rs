@@ -453,6 +453,7 @@ impl Proof<'_> {
             | ExprKind::SplitPattern { .. }
             | ExprKind::RegexSplit { .. }
             | ExprKind::TrimWhitespace(..)
+            | ExprKind::StringCase { .. }
             | ExprKind::TrimPattern(..)
             | ExprKind::ListAccess(..)
             | ExprKind::StringChars(_)
@@ -461,6 +462,7 @@ impl Proof<'_> {
             | ExprKind::GraphemeRange { .. }
             | ExprKind::LegacyRandomSeed(..)
             | ExprKind::LegacyRandomUniform(..)
+            | ExprKind::RandomUniform
             | ExprKind::SeedRandom(..)
             | ExprKind::Shuffle(..)
             | ExprKind::ChardataToBinary { .. }

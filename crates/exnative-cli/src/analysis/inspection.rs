@@ -48,7 +48,7 @@ impl Analyzer<'_> {
         name: &str,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let mut settings = self.inspect_options(options, true)?;
-        settings.sorted_maps |= self.singleton_map(&value);
+        settings.sorted_maps |= self.ordered_map_literal(&value);
         // A one-subject case already keeps a value live while rendering and
         // returning it. Both reads are projections of that one evaluation.
         let subject = || TypedExpr {
@@ -89,13 +89,25 @@ impl Analyzer<'_> {
         Ok(self.case_expression(vec![value], vec![clause], true, MatchFailure::Unreachable))
     }
 
-    fn singleton_map(&self, value: &TypedExpr) -> bool {
-        matches!(&value.kind, ExprKind::Map(entries)
-        if entries.len() <= 1 && entries.iter().all(|(key, value)| {
-            let mut layouts = BTreeSet::new();
-            self.shapes.inspect_layouts(key.ty, &mut layouts, false)
-                && self.shapes.inspect_layouts(value.ty, &mut layouts, false)
-        }))
+    fn ordered_map_literal(&self, value: &TypedExpr) -> bool {
+        let ExprKind::Map(entries) = &value.kind else {
+            return false;
+        };
+        // OTP 28 stores up to 32 entries in a flat map. For integer and
+        // binary keys its enumeration agrees with the exact term order.
+        const FLAT_MAP_LIMIT: usize = 32;
+        let ordered = entries.len() <= 1
+            || (entries.len() <= FLAT_MAP_LIMIT
+                && matches!(
+                    self.shapes.get(value.ty),
+                    Some(Shape::Map(Some((Type::Integer | Type::Binary, _)), _))
+                ));
+        ordered
+            && entries.iter().all(|(key, value)| {
+                let mut layouts = BTreeSet::new();
+                self.shapes.inspect_layouts(key.ty, &mut layouts, false)
+                    && self.shapes.inspect_layouts(value.ty, &mut layouts, false)
+            })
     }
 
     fn inspect_document(
@@ -104,7 +116,7 @@ impl Analyzer<'_> {
         options: InspectionOptions,
         name: &str,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        let sorted_maps = options.sorted_maps || self.singleton_map(&value);
+        let sorted_maps = options.sorted_maps || self.ordered_map_literal(&value);
         if let Some(Shape::Struct { module, .. }) = self.shapes.get(value.ty) {
             let module = module.strip_prefix("Elixir.").unwrap_or(module);
             let implementation = FunctionId::new(&format!("Inspect.{module}"), "inspect", 2);

@@ -888,6 +888,39 @@ def check_streaming_pi(source, paths, root, env):
             assert native.stdout == oracle.stdout and native.stderr == b"", native
 
 
+def check_for_syntax(source, paths, root, env):
+    programs = {"main": paths["for_syntax"]} if paths else None
+    expected = [
+        "[2, 4, 6, 8]", "[2, 3, 4, 6]", "[2, 4, 6]", '["JOHN", "MEG"]',
+        "[{213, 45, 132}, {64, 76, 32}, {76, 0, 0}, {234, 32, 15}]", '"helloworld"',
+    ]
+    compare(source, programs, root, env, "main", (), lines(expected), module="NativeForSyntax")
+
+
+def check_gambling(source, paths, root, env):
+    cases = {
+        "ruin": ["Ran out of money with 3 games left to play.", "Win odds: 0.0%", "Bet per game: $1"],
+        "survive": ["We didn't go bankrupt!", "Win odds: 100.0%", "Bet per game: $1", "Cash left: $7"],
+        "original": ["We didn't go bankrupt!", "Win odds: 49.0%", "Bet per game: $1", "Cash left: $44"],
+    }
+    programs = {"main": paths["gambling"]} if paths else None
+    for mode, expected in cases.items():
+        compare(source, programs, root, env, "main", (mode,), lines(expected), module="NativeGambling")
+
+    for algorithm in ("exs64", "exsss", "unseeded"):
+        oracle = run(["elixir", "-r", source, "-e", "NativeRandomDraws.main()", "--", algorithm], root, env)
+        assert oracle.stderr == b"", oracle
+        if algorithm == "unseeded":
+            assert oracle.stdout == b"true\n" * 100, oracle
+        else:
+            values = oracle.stdout.splitlines()
+            assert len(values) == 17 and sorted(values[8].split(b",")) == [b"1", b"2", b"3", b"4", b"5"]
+            assert all(0 <= int(bits) < 0x3ff0000000000000 for bits in values[:8] + values[9:]), values
+        if paths:
+            native = run([paths["random_draws"]["executable"], algorithm], root, env)
+            assert native.stdout == oracle.stdout and native.stderr == b"", native
+
+
 if __name__ == "__main__":
     source = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -919,5 +952,7 @@ if __name__ == "__main__":
         check_rle(source.with_name("rle.ex"), paths, root, env)
         check_regex_exercise(source.with_name("regex-exercise.ex"), paths, root, env)
         check_random(source.with_name("random.ex"), paths, root, env)
+        check_gambling(source.with_name("gambling.ex"), paths, root, env)
+        check_for_syntax(source.with_name("for-syntax.ex"), paths, root, env)
         check_maze_generation(source.with_name("maze-generation.ex"), paths, root, env)
     print("Original Elixir snippets matched the native executables" if paths else "Elixir snippet outputs verified")

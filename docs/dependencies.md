@@ -50,6 +50,9 @@ and shared objects carry their own terms.
   their respective source distributions.
   The Myers string diff runtime adapts the pinned Elixir list search and
   edit compaction, with the upstream Apache-2.0 attribution in the source.
+  The native case tables are generated from Elixir's Unicode 17.0 casing
+  implementation. The source distribution includes the Unicode data and
+  associated notices.
 - The upstream differential extractor retains the SPDX headers from the
   Apache-2.0 Elixir test sources. The separately retained snippets use their
   [BSD 3-Clause license](../tests/snippets/LICENSE).

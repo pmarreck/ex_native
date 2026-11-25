@@ -130,6 +130,7 @@ pub enum EtfSchema {
 pub enum RandomOp {
     LegacySeed,
     LegacyUniform,
+    Uniform,
     Seed,
     Shuffle,
 }
@@ -174,6 +175,7 @@ pub enum Adapter {
     ReplacePrefix,
     SplitPattern { options: bool, regex_first: bool },
     TrimWhitespace(TrimOp),
+    StringCase { uppercase: bool, has_mode: bool },
     TrimPattern(TrimOp),
     Iterate(Iteration),
     EnumReduce,
@@ -338,6 +340,7 @@ impl Adapter {
             ("random", "seed", 1) => Some(Self::Random(RandomOp::LegacySeed)),
             ("random", "uniform", 1) => Some(Self::Random(RandomOp::LegacyUniform)),
             ("rand", "seed", 2) => Some(Self::Random(RandomOp::Seed)),
+            ("rand", "uniform", 0) => Some(Self::Random(RandomOp::Uniform)),
             ("Enum", "shuffle", 1) => Some(Self::Random(RandomOp::Shuffle)),
             ("erlang" | "Kernel", "max", 2) => Some(Self::Extremum { max: true }),
             ("erlang" | "Kernel", "min", 2) => Some(Self::Extremum { max: false }),
@@ -427,6 +430,14 @@ impl Adapter {
             (module @ ("Regex" | "String"), "split", arity @ (2 | 3)) => Some(Self::SplitPattern {
                 options: arity == 3,
                 regex_first: module == "Regex",
+            }),
+            ("String", "upcase", arity @ (1 | 2)) => Some(Self::StringCase {
+                uppercase: true,
+                has_mode: arity == 2,
+            }),
+            ("String", "downcase", arity @ (1 | 2)) => Some(Self::StringCase {
+                uppercase: false,
+                has_mode: arity == 2,
             }),
             ("String", "trim", 1) => Some(Self::TrimWhitespace(TrimOp::Both)),
             ("String", "trim_leading", 1) => Some(Self::TrimWhitespace(TrimOp::Leading)),
@@ -631,6 +642,15 @@ impl Adapter {
                 options: true,
                 regex_first: true,
             } => "Regex.split/3",
+            Self::StringCase {
+                uppercase,
+                has_mode,
+            } => match (uppercase, has_mode) {
+                (true, false) => "String.upcase/1",
+                (true, true) => "String.upcase/2",
+                (false, false) => "String.downcase/1",
+                (false, true) => "String.downcase/2",
+            },
             Self::TrimWhitespace(operation) => match operation {
                 TrimOp::Both => "String.trim/1",
                 TrimOp::Leading => "String.trim_leading/1",
@@ -677,6 +697,7 @@ impl Adapter {
             Self::Random(RandomOp::LegacySeed) => "random.seed/1",
             Self::Random(RandomOp::LegacyUniform) => "random.uniform/1",
             Self::Random(RandomOp::Seed) => "rand.seed/2",
+            Self::Random(RandomOp::Uniform) => "rand.uniform/0",
             Self::Random(RandomOp::Shuffle) => "Enum.shuffle/1",
             Self::Extremum { max: true } => "Kernel.max/2",
             Self::Extremum { max: false } => "Kernel.min/2",
@@ -815,6 +836,7 @@ impl Adapter {
             Self::ReplacePrefix => "binary-replace-prefix",
             Self::SplitPattern { .. } => "split-pattern",
             Self::TrimWhitespace(_) => "trim-whitespace",
+            Self::StringCase { .. } => "string-case-conversion",
             Self::TrimPattern(_) => "trim-pattern",
             Self::Iterate(Iteration::ListMap) => "map-list",
             Self::Iterate(Iteration::EnumMap) => "enum-map",
@@ -889,6 +911,14 @@ impl Adapter {
             Self::BinaryPart | Self::BinaryPartPair => "binary-part",
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum StringCaseMode {
+    Default,
+    Ascii,
+    Greek,
+    Turkic,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1324,6 +1354,7 @@ impl TypedExpr {
             | ExprKind::ListDedup { value, .. }
             | ExprKind::AtomWords(value)
             | ExprKind::TrimWhitespace(_, value)
+            | ExprKind::StringCase { value, .. }
             | ExprKind::ListAccess(_, value)
             | ExprKind::StringChars(value)
             | ExprKind::FloatParse { value, .. }
@@ -1589,6 +1620,7 @@ impl TypedExpr {
             | ExprKind::RegexReplacement
             | ExprKind::RegexReplacementCapture(_)
             | ExprKind::Argv
+            | ExprKind::RandomUniform
             | ExprKind::ForItem { .. }
             | ExprKind::ForSource { .. }
             | ExprKind::EnumerableField(_)
@@ -1930,6 +1962,11 @@ pub enum ExprKind {
         regex_first: bool,
     },
     TrimWhitespace(TrimOp, Box<TypedExpr>),
+    StringCase {
+        value: Box<TypedExpr>,
+        uppercase: bool,
+        mode: StringCaseMode,
+    },
     TrimPattern(TrimOp, Box<TypedExpr>, Box<TypedExpr>),
     ListAccess(ListAccess, Box<TypedExpr>),
     StringChars(Box<TypedExpr>),
@@ -2170,6 +2207,7 @@ pub enum ExprKind {
     Argv,
     LegacyRandomSeed(Box<TypedExpr>, Type),
     LegacyRandomUniform(Box<TypedExpr>),
+    RandomUniform,
     SeedRandom(RandomAlgorithm, Box<TypedExpr>),
     Shuffle(Box<TypedExpr>),
     Join {
@@ -5419,6 +5457,49 @@ impl Analyzer<'_> {
                     ExprKind::StringToCharlist(Box::new(value)),
                 )
             }
+            Adapter::StringCase { uppercase, .. } => {
+                let value = args.next().expect("resolved string case arity");
+                if value.ty != Type::Binary {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        format!("{} requires a binary", adapter.name()),
+                        &value.span,
+                    ));
+                }
+                let mode = match args.next() {
+                    None => StringCaseMode::Default,
+                    Some(option) => match &option.kind {
+                        ExprKind::Atom(mode) if mode == "default" => StringCaseMode::Default,
+                        ExprKind::Atom(mode) if mode == "ascii" => StringCaseMode::Ascii,
+                        ExprKind::Atom(mode) if mode == "greek" => StringCaseMode::Greek,
+                        ExprKind::Atom(mode) if mode == "turkic" => StringCaseMode::Turkic,
+                        _ => return Err(self.reject(
+                            "EXN-UNSUPPORTED",
+                            "native string case conversion requires a literal :default, :ascii, :greek, or :turkic mode",
+                            &option.span,
+                        )),
+                    }
+                };
+                if mode != StringCaseMode::Ascii {
+                    let tables = if uppercase {
+                        "unicode-upcase"
+                    } else {
+                        "unicode-downcase"
+                    };
+                    self.record_capability(tables, adapter.name());
+                    if !uppercase && mode == StringCaseMode::Greek {
+                        self.record_capability("greek-final-sigma", adapter.name());
+                    }
+                }
+                (
+                    Type::Binary,
+                    ExprKind::StringCase {
+                        value: Box::new(value),
+                        uppercase,
+                        mode,
+                    },
+                )
+            }
             Adapter::TrimWhitespace(operation) => {
                 let value = args.next().expect("resolved String trim arity");
                 if value.ty != Type::Binary {
@@ -5698,6 +5779,10 @@ impl Analyzer<'_> {
                 if self.target == Target::Actor {
                     return Err(self.actor_error(adapter.name(), span));
                 }
+                if operation == RandomOp::Uniform {
+                    self.record_capability("float-arithmetic", adapter.name());
+                    return Ok((Type::Float, ExprKind::RandomUniform));
+                }
                 let algorithm = if operation == RandomOp::Seed {
                     let choice = args.next().expect("resolved RNG algorithm");
                     let algorithm =
@@ -5742,6 +5827,7 @@ impl Analyzer<'_> {
                             ExprKind::LegacyRandomUniform(Box::new(input)),
                         )
                     }
+                    RandomOp::Uniform => unreachable!("uniform/0 has no input"),
                     RandomOp::Shuffle => {
                         if !self.shapes.is_list_domain(input.ty) {
                             return Err(self.reject(

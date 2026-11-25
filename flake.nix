@@ -102,6 +102,12 @@
         fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./crates ];
       };
       compilerVendor = pkgs.rustPlatform.importCargoLock { lockFile = ./Cargo.lock; };
+      unicodeCaseData = pkgs.runCommand "exnative-unicode-case-data" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        elixir ${./nix/unicode-case.exs} "$out"
+      '';
       compiler = pkgs.stdenv.mkDerivation {
         pname = "exnative";
         version = "0.1.0";
@@ -110,6 +116,7 @@
         nativeBuildInputs = [ rust ];
         EXN_FRONTEND = ./frontend;
         EXN_ELIXIR = "${elixir}/bin/elixir";
+        EXN_UNICODE_CASE_DATA = unicodeCaseData;
         EXN_ERLANG_BIN = "${beam.erlang}/bin";
         EXN_APP_BUILDER = appBuilder;
         EXN_BUILD_REVISION =
@@ -620,6 +627,7 @@
         elixir ${./tests/upstream/extract.exs} ${elixir.src}/lib/elixir/test/elixir "$out"
       '';
       upstreamCodepoints = applicationFor ./tests/upstream "grapheme-range" "NativeUtf8Traversal.codepoints/0" null;
+      upstreamAsciiCase = applicationFor ./tests/upstream "string-case" "NativeStringCase.ascii/0" null;
       upstream = pkgs.runCommand "exnative-upstream-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
@@ -656,6 +664,17 @@
         diff -u names-beam.out names-native.out
         diff -u ${upstreamFixtures}/list.cases list.out
         diff -u ${upstreamFixtures}/string.cases string.out
+        args=("" "olá Straße" "İIİıi" "Σ ΣΣ AΣ́ Σ’Α' AΣ'" "ⅠΣ ⅠΣⅠ" "ὈΔΥΣΣΕΎΣ" "ﬄ ﬃ ᲊ Ᲊ")
+        elixir -r ${./tests/upstream/string-case.ex} -e "NativeStringCase.main()" -- "''${args[@]}" > string-case-beam.out
+        ${applicationFor ./tests/upstream "string-case" "NativeStringCase.main/0" null} "''${args[@]}" > string-case-native.out
+        diff -u string-case-beam.out string-case-native.out
+        ${upstreamAsciiCase} "aZßé" > ascii-case.out
+        printf '%s\n' "AZßé" "azßé" > ascii-case-expected.out
+        diff -u ascii-case-expected.out ascii-case.out
+        if grep -E 'static (UPPERCASE|LOWERCASE|CASED|IGNORABLE)' ${upstreamAsciiCase.evidence}/main.rs; then
+          echo "ASCII case conversion unexpectedly embedded Unicode tables" >&2
+          exit 1
+        fi
         elixir -r ${./tests/upstream/grapheme-range.ex} -e "NativeStringMatch.borrowed()" > affix-beam.out
         ${applicationFor ./tests/upstream "grapheme-range" "NativeStringMatch.borrowed/0" null} > affix-native.out
         diff -u affix-beam.out affix-native.out
@@ -672,6 +691,11 @@
         elixir -r ${./tests/upstream/inspect-options.ex} -e "NativeInspectOptions.main()" -- "é🍊more" > inspect-options-beam.out
         ${applicationFor ./tests/upstream "inspect-options" "NativeInspectOptions.main/0" null} "é🍊more" > inspect-options-native.out
         diff -u inspect-options-beam.out inspect-options-native.out
+        if exn check ${./tests/upstream/inspect-options.ex} --native --entry NativeInspectOptions.hashed_map/0 > hash-map.out 2> hash-map.err; then
+          echo "hashed map inspection unexpectedly compiled without an explicit ordering" >&2
+          exit 1
+        fi
+        grep -F 'requires a supported value layout' hash-map.err
         for argument in unicode decomposed number float decimal-limit exponent-limit negative-zero bits binary nil; do
           elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeScalarInspect.main()" -- "$argument" > inspect-beam.out
           ${applicationWith ./tests/upstream "inspect-scalars" "NativeScalarInspect.main/0" {
@@ -893,6 +917,7 @@
           cargoVendor = bigintVendor;
         };
         streaming_pi = applicationFor snippetFixtures "streaming-pi" "NativeStreamingPi.main/0" bigintVendor;
+        for_syntax = applicationFor snippetFixtures "for-syntax" "NativeForSyntax.main/0" bigintVendor;
         string_myers = applicationFor snippetFixtures "myers-diff-apply" "NativeStringMyers.main/0" graphemeVendor;
         tails = applicationFor snippetFixtures "more-samples" "NativeAdditionalSamples.tails/0" null;
         halton = applicationFor snippetFixtures "more-samples" "NativeAdditionalSamples.halton/0" bigintVendor;
@@ -908,6 +933,11 @@
         rle = applicationFor snippetFixtures "rle" "NativeRle.main/0" bigintVendor;
         regex_exercise = applicationFor snippetFixtures "regex-exercise" "NativeRegexExercise.main/0" null;
         random = applicationFor snippetFixtures "random" "NativeRandomFixture.main/0" bigintVendor;
+        gambling = applicationWith snippetFixtures "gambling" "NativeGambling.main/0" {
+          cargoVendor = bigintVendor;
+          ryu = floatShort;
+        };
+        random_draws = applicationFor snippetFixtures "gambling" "NativeRandomDraws.main/0" bigintVendor;
         maze_generation = applicationFor snippetFixtures "maze-generation" "NativeMazeGeneration.main/0" bigintVendor;
         maze_benchmark = applicationFor snippetFixtures "maze-generation" "NativeMazeGeneration.benchmark/0" bigintVendor;
         maze_benchmark_fast = applicationWith snippetFixtures "maze-generation" "NativeMazeGeneration.benchmark/0" {
