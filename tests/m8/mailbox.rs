@@ -1,0 +1,184 @@
+#[cfg(test)]
+#[path = "actor.rs"]
+mod actor;
+
+#[cfg(test)]
+mod tests {
+    use super::actor::{ActorId, Deadline, Inbox};
+    use std::future::{Future, poll_fn};
+    use std::pin::pin;
+    use std::sync::Arc;
+    use std::task::Poll;
+    use std::time::Duration;
+    use tokio::time::{Instant, advance, pause};
+
+    fn run(test: impl Future<Output = ()>) {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(async {
+                pause();
+                test.await;
+            });
+    }
+
+    #[test]
+    fn earliest_matching_message_wins_and_other_messages_keep_order() {
+        run(async {
+            let (mut inbox, pid) = Inbox::new(ActorId {
+                runtime: 1,
+                process: 1,
+            });
+            for value in ["keep-first", "second-clause", "first-clause", "keep-last"] {
+                assert_eq!(pid.send(value), value);
+            }
+            assert_eq!(
+                inbox
+                    .receive(Deadline::Immediate, |value| match *value {
+                        "first-clause" => Some(1),
+                        "second-clause" => Some(2),
+                        _ => None,
+                    })
+                    .await,
+                Some(2),
+            );
+            for expected in ["keep-first", "first-clause", "keep-last"] {
+                assert_eq!(
+                    inbox
+                        .receive(Deadline::Immediate, |value| Some(*value))
+                        .await,
+                    Some(expected)
+                );
+            }
+            assert_eq!(
+                inbox
+                    .receive(Deadline::Immediate, |value| Some(*value))
+                    .await,
+                None
+            );
+        });
+    }
+
+    #[test]
+    fn zero_timeout_has_a_fixed_snapshot() {
+        run(async {
+            let (mut inbox, pid) = Inbox::new(ActorId {
+                runtime: 1,
+                process: 1,
+            });
+            pid.send(1);
+            assert_eq!(
+                inbox
+                    .receive(Deadline::Immediate, |value| {
+                        if *value == 1 {
+                            pid.send(2);
+                            None
+                        } else {
+                            Some(*value)
+                        }
+                    })
+                    .await,
+                None,
+            );
+            for expected in [1, 2] {
+                assert_eq!(
+                    inbox
+                        .receive(Deadline::Immediate, |value| Some(*value))
+                        .await,
+                    Some(expected)
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn unmatched_arrivals_preserve_the_deadline_and_are_retained() {
+        run(async {
+            let (mut inbox, pid) = Inbox::new(ActorId {
+                runtime: 1,
+                process: 1,
+            });
+            let at = Instant::now() + Duration::from_millis(10);
+            {
+                let mut waiting =
+                    pin!(inbox.receive(Deadline::At(at), |value| (*value == 9).then_some(*value)));
+                poll_fn(|cx| {
+                    assert!(waiting.as_mut().poll(cx).is_pending());
+                    Poll::Ready(())
+                })
+                .await;
+                advance(Duration::from_millis(4)).await;
+                pid.send(1);
+                poll_fn(|cx| {
+                    assert!(waiting.as_mut().poll(cx).is_pending());
+                    Poll::Ready(())
+                })
+                .await;
+                advance(Duration::from_millis(7)).await;
+                pid.send(9);
+                assert_eq!(waiting.await, None);
+            }
+            for expected in [1, 9] {
+                assert_eq!(
+                    inbox
+                        .receive(Deadline::Immediate, |value| Some(*value))
+                        .await,
+                    Some(expected)
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn eligible_send_wakes_a_suspended_receiver_even_if_polled_after_deadline() {
+        run(async {
+            let (mut inbox, pid) = Inbox::new(ActorId {
+                runtime: 1,
+                process: 1,
+            });
+            let at = Instant::now() + Duration::from_millis(10);
+            let mut waiting = pin!(inbox.receive(Deadline::At(at), |value| Some(*value)));
+            poll_fn(|cx| {
+                assert!(waiting.as_mut().poll(cx).is_pending());
+                Poll::Ready(())
+            })
+            .await;
+            advance(Duration::from_millis(3)).await;
+            pid.send(123);
+            advance(Duration::from_millis(10)).await;
+            assert_eq!(waiting.await, Some(123));
+        });
+    }
+
+    #[test]
+    fn stale_pid_preserves_result_and_does_not_keep_queued_values_alive() {
+        let (inbox, old) = Inbox::new(ActorId {
+            runtime: 1,
+            process: 1,
+        });
+        let (_other_inbox, other) = Inbox::new(ActorId {
+            runtime: 2,
+            process: 1,
+        });
+        assert_eq!(
+            old.id(),
+            ActorId {
+                runtime: 1,
+                process: 1
+            }
+        );
+        assert!(old == old.clone());
+        assert!(old != other);
+        let message = Arc::new(String::from("payload"));
+        let weak = Arc::downgrade(&message);
+        assert!(Arc::ptr_eq(&message, &old.send(message.clone())));
+        drop(message);
+        assert!(weak.upgrade().is_some());
+        drop(inbox);
+        assert!(weak.upgrade().is_none());
+        let message = Arc::new(String::from("after exit"));
+        assert!(Arc::ptr_eq(&message, &old.send(message.clone())));
+        assert_eq!(Arc::strong_count(&message), 1);
+    }
+}

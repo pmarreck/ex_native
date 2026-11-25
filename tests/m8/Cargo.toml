@@ -1,0 +1,11 @@
+[package]
+name = "exnative-actor-runtime-check"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "mailbox.rs"
+
+[dependencies]
+tokio = { version = "=1.48.0", default-features = false, features = ["rt", "sync", "time", "test-util"] }

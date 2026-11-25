@@ -261,6 +261,20 @@ The [M7 check](../tests/m7/check.py) builds the same filtering entry with and wi
 
 The same check exercises an accumulator that starts as an integer and then becomes a tuple. The compiler follows calls in the final typed program from the entry and drops abandoned function specializations before recursion lowering and code generation. The check verifies that only the surviving specialization is emitted, that its source function remains reachable, and that the executable matches Elixir.
 
+For the `r147-d08b38` sources on linux-amd64, the stripped, statically linked musl builds of three sample programs matched precompiled Elixir 1.20.5. The byte counts describe executable files. Each timing includes launching the process, running the example with its default input, and exiting.
+
+| Example | Release bytes | Small bytes | Release, 1 / 12 CPUs (ms) | Small, 1 / 12 CPUs (ms) | Elixir, 1 / 12 CPUs (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Binary codec | 465,024 | 116,160 | 0.450 / 0.628 | 0.427 / 0.543 | 252.251 / 244.693 |
+| Grapheme clip | 452,544 | 106,304 | 0.451 / 0.495 | 0.416 / 0.467 | 262.576 / 258.479 |
+| Event index | 461,536 | 107,232 | 0.464 / 0.627 | 0.434 / 0.505 | 252.410 / 240.980 |
+
+Hyperfine 1.20.0 measured 15 runs after three warmups for each command, with Linux CPU affinity and the corresponding number of Elixir schedulers. The Rust nightly 2026-11-15 builds use size optimization, full LTO, rust-lld, and symbol stripping. The small profile uses a rebuilt standard library and immediate aborts on Rust panics. For the codec, the `.text` section was 356,790 bytes in release and 84,159 bytes in small. The launch measurements include only a few operations per sample. Sustained processing measurements for individual workloads are listed with their fixtures.
+
+## M8 actor runtime
+
+The [mailbox tests](../tests/m8/mailbox.rs) exercise typed messages over Tokio 1.48. Each inbox has one receiver. PIDs hold weak mailbox references, and closing an inbox releases its queued messages while preserving the source return value of a send to a stale PID. Receives leave unmatched messages in order. A zero timeout scans the queue present at entry. A finite deadline applies to the enqueue time, and incoming nonmatches leave that deadline intact. Virtual-time cases exercise both sides of the deadline after suspension. Connecting the runtime to source actor entries, process creation, and receive clauses remains open.
+
 ## Planned BEAM interoperability
 
 A BEAM-supervised worker will exchange framed Erlang External Term Format (ETF) requests and replies. The worker will decode typed data for native computation and preserve encoded BEAM PIDs and closures as opaque fields, including fields nested in a request. The originating BEAM will decode and use the returned values. [Erlang External Term Format](https://www.erlang.org/docs/28/apps/erts/erl_ext_dist.html)

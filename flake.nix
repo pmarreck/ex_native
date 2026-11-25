@@ -456,6 +456,26 @@
         }}
         touch "$out"
       '';
+      actorTestVendor = pkgs.rustPlatform.importCargoLock { lockFile = ./tests/m8/Cargo.lock; };
+      m8Mailbox = pkgs.runCommand "exnative-m8-mailbox-check" {
+        nativeBuildInputs = [ rust ];
+      } ''
+        cp ${./tests/m8/Cargo.toml} Cargo.toml
+        cp ${./tests/m8/Cargo.lock} Cargo.lock
+        cp ${./tests/m8/mailbox.rs} mailbox.rs
+        cp ${./crates/exnative-cli/src/runtime/actor.rs} actor.rs
+        export CARGO_HOME="$TMPDIR/cargo"
+        mkdir "$CARGO_HOME"
+        cat > "$CARGO_HOME/config.toml" <<'EOF'
+        [source.crates-io]
+        replace-with = "vendored"
+        [source.vendored]
+        directory = "${actorTestVendor}"
+        EOF
+        export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes"
+        timeout 60s cargo test --frozen --target ${target}
+        touch "$out"
+      '';
       snippetFixtures = ./tests/snippets;
       snippetApplications = {
         population = applicationFor snippetFixtures "workloads" "NativeSnippetWorkloads.population/0" bigintVendor;
@@ -525,6 +545,6 @@
         host-check = hostCheck;
         release-check = releaseCheck;
       };
-      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning snippets; };
+      checks.${system} = { inherit m0 m1 m2Numeric m2Values m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox snippets; };
     };
 }
