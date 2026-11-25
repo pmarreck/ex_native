@@ -8,9 +8,6 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 - [ ] Extend structural matching and guard narrowing across multiple compatible shapes and complete source errors.
 - [ ] Extend M3 control flow to nested binding expressions, closures, and exception handling.
 
-## M5
-
-
 ## M6
 
 - [ ] Resolve custom `Enumerable` and `Collectable` implementations through reachable functions and cleanup, and qualify remaining collector and accumulator types.
@@ -19,9 +16,6 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 - [ ] Stabilize recursive result layouts in `Xml.element/2` and qualify the original XML parser.
 - [ ] Support typed improper lists.
 - [ ] Survey the remaining Elixir snippets and add differential coverage for compilable workloads.
-
-## M7
-
 
 ## M9
 
@@ -35,4 +29,3 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 ## C interoperability
 
 - [ ] Support declared shared libraries in a loader-enabled build profile and verify symbol resolution and loader errors.
-- [ ] Support C callbacks with explicit lifetimes and thread behavior.

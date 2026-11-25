@@ -18,7 +18,7 @@ use crate::analysis::{
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
-use crate::ffi::{Parameter, Prototype, Scalar, Value as CValue};
+use crate::ffi::{Callback, Parameter, Prototype, Scalar, Value as CValue};
 use crate::shapes::{Shape, Shapes};
 use crate::type_predicate::TypePredicate;
 use crate::wire::{BitOrder, RegexOption};
@@ -134,11 +134,28 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
                 Parameter::BorrowedArray { scalar, .. } => {
                     format!("arg{index}: *const {}", scalar.rust())
                 }
+                Parameter::Callback(signature) => format!(
+                    "arg{index}: {}, context{index}: *mut std::ffi::c_void",
+                    signature.rust()
+                ),
             })
             .collect::<Vec<_>>()
             .join(", ");
         writeln!(rust, "unsafe extern \"C\" {{\n    #[link_name = {:?}]\n    fn exn_c_{}({parameters}) -> {};\n}}\n",
             prototype.symbol, prototype.symbol, prototype.result.rust()).unwrap();
+        for parameter in &prototype.parameters {
+            if let Parameter::Callback(signature) = parameter {
+                emit_callback_bridge(&mut rust, &prototype.symbol, signature);
+            }
+        }
+    }
+    if program
+        .reachability
+        .capabilities
+        .contains_key("scoped-c-callback")
+    {
+        rust.push_str(include_str!("runtime/foreign_callback.rs"));
+        rust.push('\n');
     }
     if program
         .reachability
@@ -1779,12 +1796,55 @@ fn expression<'a>(
         ExprKind::ForeignCall {
             prototype,
             arguments,
+            callback,
         } => {
             rust.push_str("{ ");
             for (index, argument) in arguments.iter().enumerate() {
                 write!(rust, "let _arg{index} = ").unwrap();
                 expression(argument, indices, rust, line, mappings, representation);
                 rust.push_str("; ");
+            }
+            if let Some(callback) = callback {
+                let Parameter::Callback(signature) = &prototype.parameters[callback.index] else {
+                    unreachable!("foreign invocation corresponds to the callback parameter");
+                };
+                rust.push_str("let mut _ffi_scope = ScopedCallback::new(|");
+                for (index, scalar) in signature.args.iter().enumerate() {
+                    write!(rust, "_encoded{index}: {}, ", scalar.rust()).unwrap();
+                }
+                write!(
+                    rust,
+                    "| -> Result<{}, RuntimeError> {{ let _ffi_callback = _arg{}.clone(); ",
+                    signature.result.rust(),
+                    callback.index
+                )
+                .unwrap();
+                for (index, &scalar) in signature.args.iter().enumerate() {
+                    let value = scalar_from_c(&format!("_encoded{index}"), scalar, representation);
+                    write!(rust, "let _callback_arg{index} = {value}; ").unwrap();
+                }
+                rust.push_str("let _callback_result = ");
+                expression(
+                    &callback.body,
+                    indices,
+                    rust,
+                    line,
+                    mappings,
+                    representation,
+                );
+                let result = if signature.result == Scalar::Void {
+                    "()".into()
+                } else {
+                    let name = signature.result.name();
+                    let error = format!("RuntimeError::ForeignCallbackResult({name:?})");
+                    checked_scalar_to_c(
+                        "_callback_result",
+                        signature.result,
+                        &error,
+                        representation,
+                    )
+                };
+                write!(rust, "; Ok({result}) }}); let (_ffi_trampoline, _ffi_context) = exn_callback_for_{}(&mut _ffi_scope); ", prototype.symbol).unwrap();
             }
             emit_foreign_call(rust, prototype, representation);
         }
@@ -1815,6 +1875,9 @@ fn expression<'a>(
             if needs_clone(expr.ty, representation) {
                 rust.push_str(".clone()");
             }
+        }
+        ExprKind::ForeignCallbackArg(index) => {
+            write!(rust, "_callback_arg{index}.clone()").unwrap()
         }
         ExprKind::ForeignResource => rust.push_str("_ffi_resource"),
         ExprKind::EtfInput(payload) => rust.push_str(match payload {
@@ -3970,6 +4033,15 @@ fn scalar_to_c(
 ) -> String {
     let name = scalar.name();
     let error = format!("RuntimeError::ForeignArgument({argument}, {name:?})");
+    checked_scalar_to_c(value, scalar, &error, representation)
+}
+
+fn checked_scalar_to_c(
+    value: &str,
+    scalar: Scalar,
+    error: &str,
+    representation: Representation<'_>,
+) -> String {
     match scalar {
         Scalar::I32 | Scalar::U32 | Scalar::I64 | Scalar::U64 => {
             let ty = scalar.rust();
@@ -3988,6 +4060,43 @@ fn scalar_to_c(
         ),
         Scalar::Void => unreachable!("void can only be a return type"),
     }
+}
+
+fn emit_callback_bridge(rust: &mut String, symbol: &str, signature: &Callback) {
+    let pointer_type = signature.rust();
+    let result = signature.result.rust();
+    let types = signature
+        .args
+        .iter()
+        .map(|scalar| scalar.rust())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let binding = signature
+        .args
+        .iter()
+        .enumerate()
+        .map(|(index, scalar)| format!("value{index}: {}", scalar.rust()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let args = (0..signature.args.len())
+        .map(|index| format!("value{index}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    writeln!(rust, r#"
+fn exn_callback_for_{symbol}<F>(scope: &mut ScopedCallback<F>) -> ({pointer_type}, *mut std::ffi::c_void)
+where
+    F: FnMut({types}) -> Result<{result}, RuntimeError>,
+{{
+    unsafe extern "C" fn trampoline<F>(context: *mut std::ffi::c_void, {binding}) -> {result}
+    where
+        F: FnMut({types}) -> Result<{result}, RuntimeError>,
+    {{
+        // The linked C function returns the live scope pointer supplied with this trampoline.
+        unsafe {{ ScopedCallback::<F>::invoke(context, |closure| closure({args})) }}
+    }}
+    (trampoline::<F>, std::ptr::from_mut(scope).cast())
+}}
+"#).unwrap();
 }
 
 fn scalar_from_c(value: &str, scalar: Scalar, representation: Representation<'_>) -> String {
@@ -4026,6 +4135,10 @@ fn emit_foreign_call(rust: &mut String, prototype: &Prototype, representation: R
                 }
                 rust.push_str("]; ");
                 arguments.push(format!("_native{index}.as_ptr()"));
+                continue;
+            }
+            Parameter::Callback(_) => {
+                arguments.push("_ffi_trampoline, _ffi_context".into());
                 continue;
             }
             Parameter::Value(CValue::Scalar(scalar)) => {
@@ -4071,6 +4184,13 @@ fn emit_foreign_call(rust: &mut String, prototype: &Prototype, representation: R
         prototype.symbol
     )
     .unwrap();
+    if prototype
+        .parameters
+        .iter()
+        .any(|parameter| matches!(parameter, Parameter::Callback(_)))
+    {
+        rust.push_str("_ffi_scope.finish()?; ");
+    }
     match &prototype.result {
         CValue::Scalar(scalar) => rust.push_str(&scalar_from_c("_result", *scalar, representation)),
         CValue::Handle(_) => rust.push_str("ForeignHandle(_result)"),

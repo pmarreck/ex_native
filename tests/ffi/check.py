@@ -78,8 +78,48 @@ def check(compiler, source, executable, evidence, oracle, work):
     assert diagnostic["message"] == "scoped C handles require the native target", diagnostic
 
 
+def check_callbacks(compiler, source, executable, oracle, work):
+    env = {
+        "PATH": os.environ["PATH"], "HOME": work, "LANG": "C.UTF-8",
+        "ERL_FLAGS": "+S 2:2",
+    }
+    reference = run([oracle, "callbacks"], work, env)
+    native = run([executable], work, env)
+    expected = b"callback factory\n-2\n-1\n0\n27\nvoid callback\n3.875\n"
+    assert reference.returncode == native.returncode == 0, (reference, native)
+    assert reference.stderr == native.stderr == b"", (reference, native)
+    assert reference.stdout == native.stdout == expected, (reference, native)
+    for argument, status, stdout, stderr in [
+        ("raise", 0, b"0\n1\nraised by callback\n3\n", b""),
+        ("throw", 0, b"0\n1\ncaught callback\n3\n", b""),
+        ("exit", 0, b"0\n1\n7\n3\n", b""),
+        ("thread", 1, b"", b"** (ArgumentError) C callback ran on a different thread\n"),
+        ("reentry", 1, b"entered callback\n", b"** (ArgumentError) C callback reentered its own context\n"),
+        ("overflow", 1, b"0\n", b"** (ArgumentError) C callback result does not fit int64_t\n"),
+    ]:
+        result = run([executable, argument], work, env)
+        assert (result.returncode, result.stdout, result.stderr) == (status, stdout, stderr), result
+
+    for target, entry, expected in [
+        ("native", "bad_arity", "C callback must resolve to a function of arity 2"),
+        ("native", "bad_result", "C callback must return an Elixir Integer for int64_t"),
+        ("native", "missing_context", "a C callback parameter must be followed by void * context"),
+        ("actor", "main", "scoped C callbacks require a native direct C call"),
+    ]:
+        result = run([
+            compiler, "check", source, f"--{target}", "--entry", f"NativeCCallback.{entry}/0",
+            "--diagnostics", "json",
+        ], work, env)
+        assert result.returncode == 1, result
+        diagnostic = json.loads(result.stderr.splitlines()[-1])
+        assert diagnostic["code"] == "EXN-FFI" and diagnostic["message"] == expected, diagnostic
+
+
 if __name__ == "__main__":
-    compiler, source, executable, evidence, oracle = (Path(argument).resolve() for argument in sys.argv[1:])
+    compiler, source, executable, evidence, oracle, callback_source, callbacks = (
+        Path(argument).resolve() for argument in sys.argv[1:]
+    )
     with tempfile.TemporaryDirectory(prefix="exnative-c-scalars-") as work:
         check(compiler, source, executable, evidence, oracle, work)
-    print("C scalars, arrays, structs, and scoped handles matched independent musl output")
+        check_callbacks(compiler, callback_source, callbacks, oracle, work)
+    print("C scalars, arrays, structs, handles, and scoped callbacks passed the musl checks")

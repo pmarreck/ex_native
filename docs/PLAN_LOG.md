@@ -75,3 +75,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [M9] Preserve anonymous function frame identities when the compiled BEAM metadata provides a unique candidate per parent and captured arity.
 - [x] [M3] Fix anonymous struct patterns and preserve bound WithClauseError terms found by the pinned Kernel.WithTest suite.
 - [x] [M5] Support finite atom domains in interpolated word sigils.
+- [x] [C interoperability] Support scoped synchronous C callbacks with explicit lifetimes and verified thread behavior.

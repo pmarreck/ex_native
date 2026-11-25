@@ -83,6 +83,23 @@ pub enum Parameter {
     Value(Value),
     BorrowedBytes,
     BorrowedArray { scalar: Scalar, count: usize },
+    Callback(Callback),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Callback {
+    pub args: Vec<Scalar>,
+    pub result: Scalar,
+}
+
+impl Callback {
+    pub fn rust(&self) -> String {
+        let args = std::iter::once("*mut std::ffi::c_void")
+            .chain(self.args.iter().map(|scalar| scalar.rust()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("unsafe extern \"C\" fn({args}) -> {}", self.result.rust())
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -176,12 +193,13 @@ impl Value {
 }
 
 impl Parameter {
-    pub fn elixir(&self, shapes: &mut Shapes) -> Type {
-        match self {
+    pub fn elixir(&self, shapes: &mut Shapes) -> Option<Type> {
+        Some(match self {
             Self::Value(value) => value.elixir(shapes),
             Self::BorrowedBytes => Type::Binary,
             Self::BorrowedArray { scalar, count } => shapes.tuple(vec![scalar.elixir(); *count]),
-        }
+            Self::Callback(_) => return None,
+        })
     }
 
     pub fn name(&self) -> String {
@@ -189,6 +207,7 @@ impl Parameter {
             Self::Value(value) => value.name(),
             Self::BorrowedBytes => "const uint8_t *, size_t".into(),
             Self::BorrowedArray { scalar, count } => format!("const {}[{count}]", scalar.name()),
+            Self::Callback(_) => "a scoped C function pointer".into(),
         }
     }
 }
@@ -235,7 +254,9 @@ impl Prototype {
                     .iter()
                     .filter_map(|parameter| match parameter {
                         Parameter::Value(value) => Some(value),
-                        Parameter::BorrowedBytes | Parameter::BorrowedArray { .. } => None,
+                        Parameter::BorrowedBytes
+                        | Parameter::BorrowedArray { .. }
+                        | Parameter::Callback(_) => None,
                     }),
             )
             .filter_map(|value| match value {
@@ -323,8 +344,9 @@ fn parse_parameters(
     parameters: &str,
     records: &BTreeMap<String, Record>,
 ) -> Result<Vec<Parameter>, &'static str> {
-    let mut fields = parameters.split(',');
+    let mut fields = parameter_declarations(parameters)?.into_iter();
     let mut result = Vec::new();
+    let mut seen_callback = false;
     while let Some(field) = fields.next() {
         let normalized = field.replace('*', " * ");
         let words: Vec<_> = normalized.split_whitespace().collect();
@@ -337,7 +359,17 @@ fn parse_parameters(
             matches!(words.strip_prefix(*prefix), Some([]))
                 || matches!(words.strip_prefix(*prefix), Some([name]) if identifier(name))
         });
-        let parameter = if is_byte_pointer {
+        let parameter = if field.contains('(') {
+            if seen_callback {
+                return Err("a C call supports one scoped callback");
+            }
+            let callback = parse_callback(field)?;
+            if !fields.next().is_some_and(void_pointer) {
+                return Err("a C callback parameter must be followed by void * context");
+            }
+            seen_callback = true;
+            Parameter::Callback(callback)
+        } else if is_byte_pointer {
             let length: Vec<_> = fields
                 .next()
                 .unwrap_or_default()
@@ -361,6 +393,72 @@ fn parse_parameters(
         result.push(parameter);
     }
     Ok(result)
+}
+
+fn parameter_declarations(parameters: &str) -> Result<Vec<&str>, &'static str> {
+    let mut fields = Vec::new();
+    let mut start = 0;
+    let mut depth = 0usize;
+    for (index, byte) in parameters.bytes().enumerate() {
+        match byte {
+            b'(' => depth += 1,
+            b')' => {
+                depth = depth
+                    .checked_sub(1)
+                    .ok_or("unbalanced C parameter parentheses")?;
+            }
+            b',' if depth == 0 => {
+                fields.push(&parameters[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    if depth != 0 {
+        return Err("unbalanced C parameter parentheses");
+    }
+    fields.push(&parameters[start..]);
+    Ok(fields)
+}
+
+fn void_pointer(declaration: &str) -> bool {
+    let normalized = declaration.replace('*', " * ");
+    let terms: Vec<_> = normalized.split_whitespace().collect();
+    matches!(terms.as_slice(), ["void", "*"])
+        || matches!(terms.as_slice(), ["void", "*", name] if identifier(name))
+}
+
+fn parse_callback(declaration: &str) -> Result<Callback, &'static str> {
+    let (result, rest) = declaration
+        .split_once('(')
+        .ok_or("expected a C function pointer")?;
+    let result = Scalar::parse(result).ok_or("a C callback requires a scalar or void result")?;
+    let (binding, fields) = rest
+        .split_once(')')
+        .ok_or("expected a C function pointer")?;
+    let name = binding.trim().strip_prefix('*').unwrap_or_default().trim();
+    if !identifier(name) {
+        return Err("expected (*name) in the C callback declaration");
+    }
+    let fields = fields
+        .trim()
+        .strip_prefix('(')
+        .and_then(|fields| fields.strip_suffix(')'))
+        .ok_or("expected C callback parameters")?;
+    let mut args = fields.split(',');
+    if !args.next().is_some_and(void_pointer) {
+        return Err("the first C callback parameter must be void * context");
+    }
+    let scalars = BTreeMap::new();
+    let args = args
+        .map(
+            |declaration| match parse_parameter(declaration, &scalars)? {
+                Value::Scalar(scalar) => Ok(scalar),
+                _ => Err("C callback parameters must be scalar"),
+            },
+        )
+        .collect::<Result<_, _>>()?;
+    Ok(Callback { args, result })
 }
 
 fn parse_borrowed_array(declaration: &str, count: &str) -> Result<Parameter, &'static str> {

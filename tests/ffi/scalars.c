@@ -1,7 +1,9 @@
 #include <inttypes.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static int32_t stored_value;
 
@@ -115,8 +117,100 @@ int32_t exnative_fixture_live(void) {
     return active_handles;
 }
 
+typedef int64_t (*int_callback)(void *, int32_t, uint64_t);
+
+static int32_t callback_attempts;
+static int_callback active_callback;
+static void *active_context;
+
+int64_t exnative_fixture_fold(int32_t count, int_callback callback, void *context, int32_t start) {
+    callback_attempts = 0;
+    int64_t total = 0;
+    for (int32_t i = 0; i < count; ++i) {
+        ++callback_attempts;
+        total += callback(context, start + i, UINT64_MAX - (uint32_t)i);
+    }
+    return total;
+}
+
+int32_t exnative_fixture_callback_attempts(void) {
+    return callback_attempts;
+}
+
+void exnative_fixture_callback_void(void (*callback)(void *), void *context) {
+    callback(context);
+}
+
+double exnative_fixture_callback_float(double (*callback)(void *, float, double), void *context) {
+    return callback(context, 1.25f, 2.125);
+}
+
+struct thread_work {
+    int_callback callback;
+    void *context;
+};
+
+static void *callback_worker(void *input) {
+    const struct thread_work *work = input;
+    work->callback(work->context, 0, 0);
+    return NULL;
+}
+
+int64_t exnative_fixture_callback_thread(int_callback callback, void *context) {
+    struct thread_work work = {callback, context};
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, callback_worker, &work) != 0 ||
+        pthread_join(thread, NULL) != 0) {
+        abort();
+    }
+    return callback(context, 1, 0);
+}
+
+int64_t exnative_fixture_callback_reenter(void) {
+    return active_callback(active_context, 0, 0);
+}
+
+int64_t exnative_fixture_callback_scope(int_callback callback, void *context) {
+    active_callback = callback;
+    active_context = context;
+    int64_t result = callback(context, 1, 0);
+    active_callback = NULL;
+    active_context = NULL;
+    return result;
+}
+
 #ifdef EXN_C_ORACLE
-int main(void) {
+static int64_t oracle_callback(void *context, int32_t value, uint64_t large) {
+    const int32_t *bias = context;
+    printf("%" PRId32 "\n", value);
+    return value + *bias + (int64_t)(large - (UINT64_MAX - 4));
+}
+
+static void oracle_void(void *context) {
+    puts(context);
+}
+
+static double oracle_float(void *context, float left, double right) {
+    const double *bias = context;
+    return left + right + *bias;
+}
+
+static void oracle_callbacks(void) {
+    int32_t bias = 7;
+    puts("callback factory");
+    int64_t total = exnative_fixture_fold(3, oracle_callback, &bias, -2);
+    printf("%" PRId64 "\n", total);
+    char label[] = "void callback";
+    exnative_fixture_callback_void(oracle_void, label);
+    double float_bias = 0.5;
+    printf("%.3f\n", exnative_fixture_callback_float(oracle_float, &float_bias));
+}
+
+int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "callbacks") == 0) {
+        oracle_callbacks();
+        return 0;
+    }
     printf("%" PRId32 "\n", exnative_fixture_i32(INT32_MIN, 17));
     printf("%" PRId64 "\n", exnative_fixture_i64(INT64_MIN));
     printf("%" PRIu32 "\n", exnative_fixture_u32(UINT32_MAX));

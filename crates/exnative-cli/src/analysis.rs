@@ -8,7 +8,7 @@ mod tail;
 use crate::compare::Comparison;
 use crate::contracts::Contract;
 use crate::diagnostic::{Diagnostic, Span};
-use crate::ffi::{Parameter, Prototype, Scalar, Value as CValue};
+use crate::ffi::{Callback, Parameter, Prototype, Scalar, Value as CValue};
 use crate::int_checked::{BinaryOp, Unary};
 use crate::numeric;
 use crate::shapes::{Shape, Shapes};
@@ -1117,9 +1117,6 @@ impl TypedExpr {
         use std::slice::from_ref;
         let (left, right, default): (&[Self], &[Self], Option<&Self>) = match &self.kind {
             ExprKind::Call(_, items)
-            | ExprKind::ForeignCall {
-                arguments: items, ..
-            }
             | ExprKind::TailCall { args: items, .. }
             | ExprKind::Block(items)
             | ExprKind::Tuple(items)
@@ -1127,6 +1124,15 @@ impl TypedExpr {
             | ExprKind::Case {
                 subjects: items, ..
             } => (items, &[], None),
+            ExprKind::ForeignCall {
+                arguments,
+                callback,
+                ..
+            } => (
+                arguments,
+                &[],
+                callback.as_deref().map(|callback| &callback.body),
+            ),
             ExprKind::ForeignScope {
                 arguments,
                 callback,
@@ -1411,6 +1417,7 @@ impl TypedExpr {
             | ExprKind::SupervisorStart(_)
             | ExprKind::ActorMessage
             | ExprKind::ForeignCallback
+            | ExprKind::ForeignCallbackArg(_)
             | ExprKind::ForeignResource
             | ExprKind::EtfCallback
             | ExprKind::EtfInput(_)
@@ -1580,10 +1587,16 @@ pub enum SpawnSignal {
     Exit(Type),
 }
 
+pub struct ForeignInvocation {
+    pub index: usize,
+    pub body: TypedExpr,
+}
+
 pub enum ExprKind {
     ForeignCall {
         prototype: Prototype,
         arguments: Vec<TypedExpr>,
+        callback: Option<Box<ForeignInvocation>>,
     },
     ForeignScope {
         acquire: Prototype,
@@ -1593,6 +1606,7 @@ pub enum ExprKind {
         body: Box<TypedExpr>,
     },
     ForeignCallback,
+    ForeignCallbackArg(usize),
     ForeignResource,
     EtfCallback,
     EtfInput(EtfPayload),
@@ -6295,8 +6309,25 @@ impl Analyzer<'_> {
                 &arguments.span,
             ));
         }
+        let mut callback = None;
         for (index, (item, parameter)) in items.iter().zip(&prototype.parameters).enumerate() {
-            let expected = parameter.elixir(&mut self.shapes);
+            if let Parameter::Callback(signature) = parameter {
+                if scoped || self.target == Target::Actor {
+                    return Err(self.reject(
+                        "EXN-FFI",
+                        "scoped C callbacks require a native direct C call",
+                        &item.span,
+                    ));
+                }
+                callback = Some(Box::new(ForeignInvocation {
+                    index,
+                    body: self.foreign_callback(item, signature)?,
+                }));
+                continue;
+            }
+            let expected = parameter
+                .elixir(&mut self.shapes)
+                .expect("checked callback parameter");
             if item.ty != expected {
                 let expected = match parameter {
                     Parameter::Value(CValue::Record(_)) | Parameter::BorrowedArray { .. } => {
@@ -6328,8 +6359,75 @@ impl Analyzer<'_> {
             ExprKind::ForeignCall {
                 prototype,
                 arguments: items,
+                callback,
             },
         ))
+    }
+
+    fn foreign_callback(
+        &mut self,
+        callback: &TypedExpr,
+        signature: &Callback,
+    ) -> Result<TypedExpr, Diagnostic> {
+        if !self
+            .shapes
+            .alternatives(&callback.ty)
+            .iter()
+            .all(|&ty| self.shapes.function_arity(ty) == Some(signature.args.len()))
+        {
+            return Err(self.reject(
+                "EXN-FFI",
+                format!(
+                    "C callback must resolve to a function of arity {}",
+                    signature.args.len()
+                ),
+                &callback.span,
+            ));
+        }
+        let reference = TypedExpr {
+            id: format!("{}.ffi.callback", callback.id),
+            span: callback.span.clone(),
+            ty: callback.ty,
+            kind: ExprKind::ForeignCallback,
+        };
+        let mut args = Vec::new();
+        for (index, &scalar) in signature.args.iter().enumerate() {
+            match scalar {
+                Scalar::U64 => {
+                    self.record_capability("c-ffi-unsigned", "uint64_t callback argument")
+                }
+                Scalar::F32 | Scalar::F64 => {
+                    self.record_capability("float-arithmetic", "C floating-point callback argument")
+                }
+                _ => {}
+            }
+            args.push(TypedExpr {
+                id: format!("{}.ffi.callback.arg{index}", callback.id),
+                span: callback.span.clone(),
+                ty: scalar.elixir(),
+                kind: ExprKind::ForeignCallbackArg(index),
+            });
+        }
+        let id = format!("{}.ffi.invoke", callback.id);
+        let (ty, kind) = self.invoke_values(&id, &callback.span, reference, args)?;
+        if signature.result != Scalar::Void && ty != signature.result.elixir() {
+            return Err(self.reject(
+                "EXN-FFI",
+                format!(
+                    "C callback must return an Elixir {:?} for {}",
+                    signature.result.elixir(),
+                    signature.result.name()
+                ),
+                &callback.span,
+            ));
+        }
+        self.record_capability("scoped-c-callback", "synchronous C callback");
+        Ok(TypedExpr {
+            id,
+            span: callback.span.clone(),
+            ty,
+            kind,
+        })
     }
 
     fn foreign_scope(
@@ -6344,6 +6442,7 @@ impl Analyzer<'_> {
         let ExprKind::ForeignCall {
             prototype: acquire,
             arguments,
+            callback: None,
         } = acquire
         else {
             unreachable!("validated acquisition call");

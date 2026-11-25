@@ -426,6 +426,7 @@ impl Proof<'_> {
                 Ok(None)
             }
             ExprKind::Binary(_)
+            | ExprKind::ForeignCallbackArg(_)
             | ExprKind::RegexProgram { .. }
             | ExprKind::FunctionRef
             | ExprKind::TryValue

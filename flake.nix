@@ -697,9 +697,9 @@
         dontUnpack = true;
         strictDeps = true;
         buildPhase = ''
-          "$CC" -std=c11 -O2 -c ${./tests/ffi/scalars.c} -o scalars.o
+          "$CC" -std=c11 -O2 -pthread -c ${./tests/ffi/scalars.c} -o scalars.o
           "$AR" rcs libexnative-fixture.a scalars.o
-          "$CC" -std=c11 -O2 -static -DEXN_C_ORACLE ${./tests/ffi/scalars.c} -o oracle
+          "$CC" -std=c11 -O2 -static -pthread -DEXN_C_ORACLE ${./tests/ffi/scalars.c} -o oracle
         '';
         installPhase = ''
           mkdir -p "$out"
@@ -711,12 +711,17 @@
         ryu = floatShort;
         cArchives = [ "${cFixtures}/libexnative-fixture.a" ];
       };
+      cCallbacks = applicationWith ./tests/ffi "callbacks" "NativeCCallback.main/0" {
+        cargoVendor = bigintVendor;
+        ryu = floatShort;
+        cArchives = [ "${cFixtures}/libexnative-fixture.a" ];
+      };
       ffi = pkgs.runCommand "exnative-c-scalar-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
         passthru = { inherit cFixtures; };
       } ''
         python3 -B ${./tests/ffi/check.py} ${compiler}/bin/exn ${./tests/ffi/scalars.ex} \
-          ${cScalars} ${cScalars.evidence} ${cFixtures}/oracle
+          ${cScalars} ${cScalars.evidence} ${cFixtures}/oracle ${./tests/ffi/callbacks.ex} ${cCallbacks}
         touch "$out"
       '';
       snippetFixtures = ./tests/snippets;
