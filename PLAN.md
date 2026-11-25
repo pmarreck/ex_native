@@ -6,6 +6,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 - [ ] Extend structural matching and guard narrowing across multiple compatible shapes and complete source errors.
 - [ ] Extend M3 control flow to nested binding expressions, closures, and exception handling.
+- [ ] Match or improve pinned Elixir diagnostics in the supported subset, including exception messages, argument values, failed clauses and guards, and source locations (context: docs/plan_context/diagnostics.md).
 
 ## M6
 
@@ -24,9 +25,12 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 - [ ] Make the shipped `exn` compiler, application build pipeline, and generated executables independent of Nix and its store.
 
-## Benchmarking
+## Networking and benchmarking
 
+- [ ] Implement and qualify actor `:gen_tcp` sockets, including the passive binary operations needed to serve HTTP (context: docs/plan_context/networking-and-benchmarks.md).
+- [ ] Implement and qualify actor `:gen_udp` sockets against pinned Elixir.
 - [ ] Qualify an ExNative HTTP workload and compare it with an equivalent Phoenix endpoint under the same client and server limits.
+- [ ] After scoped compatibility, profile prime counting, binary record decoding, and mailbox round trips, then optimize against pinned Elixir.
 
 ## Platform delivery
 
