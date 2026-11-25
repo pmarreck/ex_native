@@ -594,6 +594,7 @@
       } ''
         set -eu
         ${applicationFor upstreamFixtures "bitwise" "NativeUpstreamBitwise.main/0" null} > bitwise.out
+        ${applicationFor upstreamFixtures "kernel" "NativeUpstreamKernel.main/0" null} > kernel.out
         ${applicationWith upstreamFixtures "integer" "NativeUpstreamInteger.main/0" { cargoVendor = bigintVendor; ryu = floatShort; }} > integer.out
         ${applicationFor upstreamFixtures "list" "NativeUpstreamList.main/0" null} > list.out
         ${applicationFor upstreamFixtures "string" "NativeUpstreamString.main/0" graphemeVendor} > string.out
@@ -601,6 +602,7 @@
         ${applicationFor upstreamFixtures "with" "NativeUpstreamWith.main/0" bigintVendor} > with.out
         ${applicationWith upstreamFixtures "inspect" "NativeUpstreamInspect.main/0" { ryu = floatShort; }} > inspect.out
         diff -u ${upstreamFixtures}/bitwise.cases bitwise.out
+        diff -u ${upstreamFixtures}/kernel.cases kernel.out
         diff -u ${upstreamFixtures}/integer.cases integer.out
         diff -u ${upstreamFixtures}/list.cases list.out
         diff -u ${upstreamFixtures}/string.cases string.out
@@ -684,7 +686,7 @@
           echo "UTF-8 code point traversal unexpectedly linked grapheme segmentation" >&2
           exit 1
         fi
-        echo "Pinned Elixir Bitwise and selected Integer, List, String, sigil, with, and Inspect tests passed as native programs"
+        echo "Pinned Elixir Bitwise and selected Kernel, Integer, List, String, sigil, with, and Inspect tests passed as native programs"
         touch "$out"
       '';
       etf = pkgs.runCommand "exnative-etf-check" {

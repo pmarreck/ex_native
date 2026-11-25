@@ -5,6 +5,20 @@ defmodule NativeUpstreamExtract do
 
     for {file, module, cases} <- [
           {"bitwise", NativeUpstreamBitwise, :all},
+          {"kernel", NativeUpstreamKernel,
+           [
+             "op ambiguity",
+             "^",
+             "match?/2",
+             "binding/0 and binding/1",
+             "then/2",
+             "=/2 can be reassigned",
+             "=/2 can be reassigned inside a list",
+             "=/2 can be reassigned inside a keyword list",
+             "=/2 can be reassigned inside a call",
+             "=/2 can be reassigned inside a multi-argument call",
+             "=/2 ++/2 works in matches"
+           ]},
           {"integer", NativeUpstreamInteger,
            [
              "is_odd/1",
@@ -116,6 +130,7 @@ defmodule NativeUpstreamExtract do
       suites =
         originals
         |> reference_modules(file)
+        |> qualify_reference(file, cases)
         |> Enum.map(fn {:defmodule, _, [name, [do: {:__block__, _, forms}]]} = original ->
           Code.compile_quoted(original, path)
           {:__aliases__, _, parts} = name
@@ -247,6 +262,34 @@ defmodule NativeUpstreamExtract do
   end
 
   defp native_declarations(forms, _file), do: forms
+
+  # KernelTest has fixtures that write BEAM files and start external commands.
+  # Register only the selected tests and their local helpers with real ExUnit.
+  defp qualify_reference(modules, "kernel", cases) do
+    for {:defmodule, meta, [name, [do: {:__block__, block, forms}]]} <- modules do
+      declarations =
+        Enum.filter(forms, fn
+          {:use, _, [{:__aliases__, _, [:ExUnit, :Case]} | _]} -> true
+          {:def, _, [{:id, _, _} | _]} -> true
+          _ -> false
+        end)
+
+      tests =
+        forms
+        |> Enum.flat_map(fn
+          {:describe, _, [group, [do: {:__block__, _, tests}]]} ->
+            for {:test, meta, [name, body]} <- tests, do: {:test, meta, [group <> " " <> name, body]}
+
+          {:test, _, _} = test -> [test]
+          _ -> []
+        end)
+        |> Enum.filter(fn {:test, _, [name, _]} -> name in cases end)
+
+      {:defmodule, meta, [name, [do: {:__block__, block, declarations ++ tests}]]}
+    end
+  end
+
+  defp qualify_reference(modules, _file, _cases), do: modules
 
   defp reference_modules(modules, "inspect") do
     Enum.filter(modules, fn
