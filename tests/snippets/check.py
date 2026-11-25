@@ -761,6 +761,44 @@ def check_myers_apply(source, paths, root, env):
             assert actual == expected, (samples[index], actual, expected)
 
 
+def check_do_block(source, paths, root, env):
+    programs = {"main": paths["do_block"]} if paths else None
+    compare(source, programs, root, env, "main", (), lines(["Now", '"what is the meaning"']),
+            module="OriginalDoWhat")
+    programs = {"main": paths["keyword_lookup"]} if paths else None
+    for option, matched, name in [
+        ("binary", '"binary"', '"binary"'),
+        ("mixed", "30", '"written"'),
+        ("empty", ":fallback", "nil"),
+    ]:
+        expected = lines(["list", "key", "default", matched, "true", name,
+                          '%{"' + option + '" => :single}', "entry", '"once"'])
+        compare(source, programs, root, env, "main", (option,), expected, module="NativeKeywordLookup")
+
+
+def check_upto100(source, paths, root, env):
+    expressions = []
+    for operators in product(("", "+", "-"), repeat=8):
+        expression = "1" + "".join(op + str(number) for number, op in enumerate(operators, 2))
+        if sum(map(int, re.findall(r"[+-]?\d+", expression))) == 100:
+            expressions.append(expression)
+    assert len(expressions) == 11
+    programs = {"go": paths["upto100"]} if paths else None
+    compare(source, programs, root, env, "go", (), lines(expressions), module="Upto100")
+
+
+def check_streaming_fizzbuzz(source, paths, root, env):
+    def label(value):
+        return "fizzbuzz" if value % 15 == 0 else "fizz" if value % 3 == 0 else "buzz" if value % 5 == 0 else str(value)
+
+    programs = {"main": paths["streaming_fizzbuzz"]} if paths else None
+    for start, count in [(0, 0), (0, 10), (0, 15), (20, 10), (-17, 17)]:
+        tuples = "[" + ", ".join(f'{{{value}, "{label(value)}"}}' for value in range(start + 1, start + count + 1)) + "]"
+        binary_labels = "[" + ", ".join(json.dumps(label(value)) for value in range(1, count + 1)) + "]"
+        compare(source, programs, root, env, "main", (str(start), str(count)), lines([tuples, binary_labels]),
+                module="OriginalStreamingFizzBuzz")
+
+
 if __name__ == "__main__":
     source = Path(sys.argv[1]).resolve()
     paths = json.loads(Path(sys.argv[2]).read_text()) if len(sys.argv) > 2 else None
@@ -774,6 +812,9 @@ if __name__ == "__main__":
         check_deep_values(source.with_name("find-deep-values.ex"), paths, root, env)
         check_side_by_side(source.with_name("side-by-side.ex"), paths, root, env)
         check_myers_apply(source.with_name("myers-diff-apply.ex"), paths, root, env)
+        check_do_block(source.with_name("do-block.ex"), paths, root, env)
+        check_upto100(source.with_name("upto100.ex"), paths, root, env)
+        check_streaming_fizzbuzz(source.with_name("streaming-fizzbuzz.ex"), paths, root, env)
         check_recursive_layouts(source.with_name("recursive_layouts.ex"), paths, root, env)
         check_numbers_to_words(source.with_name("numbers-to-words.ex"), paths, root, env)
         check_printable(source.with_name("printable.ex"), paths, root, env)

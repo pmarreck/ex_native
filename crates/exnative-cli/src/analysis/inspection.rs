@@ -1,4 +1,6 @@
-use super::{Analyzer, ExprKind, FunctionId, Projection, Type, TypedExpr};
+use super::{
+    Adapter, Analyzer, CaseClause, ExprKind, FunctionId, MatchFailure, Projection, Type, TypedExpr,
+};
 use crate::diagnostic::Diagnostic;
 use crate::shapes::Shape;
 use std::collections::BTreeSet;
@@ -12,7 +14,69 @@ impl Analyzer<'_> {
         let sorted_maps = options
             .map(|options| self.inspect_sort_maps(options))
             .transpose()?
-            .unwrap_or(false);
+            .unwrap_or(false)
+            || self.singleton_map(&value);
+        self.inspect_document(value, sorted_maps)
+    }
+
+    pub(super) fn inspect_to_stdout(
+        &mut self,
+        value: TypedExpr,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        // A one-subject case already keeps a value live while rendering and
+        // returning it. Both reads are projections of that one evaluation.
+        let subject = || TypedExpr {
+            id: format!("{}.inspected", value.id),
+            span: value.span.clone(),
+            ty: value.ty,
+            kind: ExprKind::CaseValue {
+                subject: 0,
+                steps: Vec::new(),
+            },
+        };
+        let (ty, kind) = self.inspect_document(subject(), self.singleton_map(&value))?;
+        let rendered = TypedExpr {
+            id: format!("{}.rendered", value.id),
+            span: value.span.clone(),
+            ty,
+            kind,
+        };
+        self.record_adapter(Adapter::Puts);
+        self.record_capability("scalar-inspection", "IO.inspect/1");
+        let print = TypedExpr {
+            id: format!("{}.print", value.id),
+            span: value.span.clone(),
+            ty: Type::Atom,
+            kind: ExprKind::Puts(Box::new(rendered)),
+        };
+        let clause = CaseClause {
+            checks: Vec::new(),
+            bindings: Vec::new(),
+            guards: Vec::new(),
+            body: TypedExpr {
+                id: format!("{}.io-inspect", value.id),
+                span: value.span.clone(),
+                ty: value.ty,
+                kind: ExprKind::Block(vec![print, subject()]),
+            },
+        };
+        Ok(self.case_expression(vec![value], vec![clause], true, MatchFailure::Unreachable))
+    }
+
+    fn singleton_map(&self, value: &TypedExpr) -> bool {
+        matches!(&value.kind, ExprKind::Map(entries)
+        if entries.len() <= 1 && entries.iter().all(|(key, value)| {
+            let mut layouts = BTreeSet::new();
+            self.shapes.inspect_layouts(key.ty, &mut layouts, false)
+                && self.shapes.inspect_layouts(value.ty, &mut layouts, false)
+        }))
+    }
+
+    fn inspect_document(
+        &mut self,
+        value: TypedExpr,
+        sorted_maps: bool,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
         if let Some(Shape::Struct { module, .. }) = self.shapes.get(value.ty) {
             let module = module.strip_prefix("Elixir.").unwrap_or(module);
             let implementation = FunctionId::new(&format!("Inspect.{module}"), "inspect", 2);
@@ -50,13 +114,6 @@ impl Analyzer<'_> {
 
         let name = "Kernel.inspect/1";
         let mut layouts = BTreeSet::new();
-        let singleton = matches!(&value.kind, ExprKind::Map(entries)
-        if entries.len() <= 1 && entries.iter().all(|(key, value)| {
-            let mut layouts = BTreeSet::new();
-            self.shapes.inspect_layouts(key.ty, &mut layouts, false)
-                && self.shapes.inspect_layouts(value.ty, &mut layouts, false)
-        }));
-        let sorted_maps = sorted_maps || singleton;
         if !self
             .shapes
             .inspect_layouts(value.ty, &mut layouts, sorted_maps)

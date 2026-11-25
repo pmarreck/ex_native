@@ -3590,6 +3590,57 @@ fn expression<'a>(
             }
             rust.push('}');
         }
+        ExprKind::KeywordGet {
+            list,
+            key,
+            default,
+            domain,
+            element,
+        } => {
+            rust.push_str("{ let _source = ");
+            expression(list, indices, rust, line, mappings, representation);
+            rust.push_str("; let _key = ");
+            expression(key, indices, rust, line, mappings, representation);
+            rust.push_str("; let _fallback = ");
+            if let Some(default) = default {
+                expression(default, indices, rust, line, mappings, representation);
+            } else {
+                rust.push_str("\"nil\"");
+            }
+            rust.push_str("; 'lookup: { ");
+            if let Some(element) = element {
+                rust.push_str("for _entry in ");
+                if matches!(domain, ListDomain::Direct) {
+                    rust.push_str("_source.iter()");
+                } else {
+                    list_iteration(rust, list.ty, domain, representation.shapes);
+                }
+                rust.push_str(" { ");
+                let visit = |ty| {
+                    let Some(Shape::Tuple(fields)) = representation.shapes.get(ty) else {
+                        unreachable!("analyzed keyword tuple");
+                    };
+                    let output =
+                        coerce("_pair.1.clone()", fields[1], expr.ty, representation.shapes);
+                    format!("if _pair.0 == _key {{ break 'lookup {output}; }}")
+                };
+                if let (Type::Shape(id), Some(Shape::Union(items))) =
+                    (element, representation.shapes.get(*element))
+                {
+                    rust.push_str("match &_entry { ");
+                    for (index, &item) in items.iter().enumerate() {
+                        write!(rust, "Shape{id}::V{index}(_pair) => {}, ", visit(item)).unwrap();
+                    }
+                    rust.push_str("} ");
+                } else {
+                    write!(rust, "let _pair = _entry; {} ", visit(*element)).unwrap();
+                }
+                rust.push_str("} ");
+            }
+            let fallback = default.as_ref().map_or(Type::Atom, |value| value.ty);
+            let fallback = coerce("_fallback", fallback, expr.ty, representation.shapes);
+            write!(rust, "{fallback} }} }}").unwrap();
+        }
         ExprKind::MapGet { map, key, default } => {
             let shapes = representation.shapes;
             let union = match (map.ty, shapes.get(map.ty)) {

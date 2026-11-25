@@ -161,6 +161,7 @@ pub enum Adapter {
     ActorSend,
     SupervisorStart,
     Puts,
+    IoInspect,
     Inspect { options: bool },
     ExceptionMessage,
     Argv,
@@ -220,6 +221,7 @@ pub enum Adapter {
     MapGet,
     MapGetDefault,
     AccessGet { default: bool },
+    KeywordGet { default: bool },
     MapFetch { key_first: bool },
     MapPut { map_first: bool },
     MapHasKey(MapKeyCall),
@@ -341,6 +343,7 @@ impl Adapter {
             ("ExNative.FFI", "call_shared", 3) => Some(Self::ForeignSharedCall),
             ("ExNative.FFI", "with_handle", 4) => Some(Self::ForeignWithHandle),
             ("IO", "puts", 1) => Some(Self::Puts),
+            ("IO", "inspect", 1) => Some(Self::IoInspect),
             ("Kernel", "inspect", arity @ (1 | 2)) => Some(Self::Inspect {
                 options: arity == 2,
             }),
@@ -499,6 +502,8 @@ impl Adapter {
             ("Map", "get", 3) => Some(Self::MapGetDefault),
             ("Access", "get", 2) => Some(Self::AccessGet { default: false }),
             ("Access", "get", 3) => Some(Self::AccessGet { default: true }),
+            ("Keyword", "get", 2) => Some(Self::KeywordGet { default: false }),
+            ("Keyword", "get", 3) => Some(Self::KeywordGet { default: true }),
             ("Map", "fetch", 2) => Some(Self::MapFetch { key_first: false }),
             ("maps", "find", 2) => Some(Self::MapFetch { key_first: true }),
             ("Map", "put", 3) => Some(Self::MapPut { map_first: true }),
@@ -564,6 +569,7 @@ impl Adapter {
     pub fn name(self) -> &'static str {
         match self {
             Self::Puts => "IO.puts/1",
+            Self::IoInspect => "IO.inspect/1",
             Self::Inspect { options: false } => "Kernel.inspect/1",
             Self::Inspect { options: true } => "Kernel.inspect/2",
             Self::ExceptionMessage => "Exception.message/1",
@@ -730,6 +736,8 @@ impl Adapter {
             Self::MapGetDefault => "Map.get/3",
             Self::AccessGet { default: false } => "Access.get/2",
             Self::AccessGet { default: true } => "Access.get/3",
+            Self::KeywordGet { default: false } => "Keyword.get/2",
+            Self::KeywordGet { default: true } => "Keyword.get/3",
             Self::MapFetch { key_first: false } => "Map.fetch/2",
             Self::MapFetch { key_first: true } => "maps.find/2",
             Self::MapPut { map_first: true } => "Map.put/3",
@@ -772,6 +780,8 @@ impl Adapter {
     pub fn capability(self) -> &'static str {
         match self {
             Self::Puts => "stdout",
+            Self::IoInspect => "io-inspection",
+            Self::KeywordGet { .. } => "keyword-lookup",
             Self::Inspect { .. } => "scalar-inspection",
             Self::ExceptionMessage => "exception-message",
             Self::StringToCharlist | Self::ListToString | Self::ListToCharlist => "utf8-chardata",
@@ -1528,6 +1538,9 @@ impl TypedExpr {
                 from_ref(key.as_ref()),
                 default.as_deref(),
             ),
+            ExprKind::KeywordGet {
+                list, key, default, ..
+            } => (from_ref(list), from_ref(key), default.as_deref()),
             ExprKind::Binary(_)
             | ExprKind::RegexProgram { .. }
             | ExprKind::Bitstring { .. }
@@ -2022,6 +2035,13 @@ pub enum ExprKind {
         map: Box<TypedExpr>,
         key: Box<TypedExpr>,
         default: Option<Box<TypedExpr>>,
+    },
+    KeywordGet {
+        list: Box<TypedExpr>,
+        key: Box<TypedExpr>,
+        default: Option<Box<TypedExpr>>,
+        domain: ListDomain,
+        element: Option<Type>,
     },
     MapFetch {
         map: Box<TypedExpr>,
@@ -4587,6 +4607,9 @@ impl Analyzer<'_> {
                 }
                 (Type::Atom, ExprKind::Puts(Box::new(argument)))
             }
+            Adapter::IoInspect => {
+                return self.inspect_to_stdout(args.next().expect("resolved IO.inspect arity"));
+            }
             Adapter::Inspect { .. } => {
                 let value = args.next().expect("resolved inspect arity");
                 return self.inspect_value(value, args.next().as_ref());
@@ -6029,12 +6052,21 @@ impl Analyzer<'_> {
                     ExprKind::ShortBoolean(operation, Box::new(left), Box::new(right)),
                 )
             }
-            Adapter::MapGet | Adapter::MapGetDefault | Adapter::AccessGet { .. } => {
-                let map = args.next().expect("resolved map arity");
-                let key = args.next().expect("resolved map arity");
+            Adapter::MapGet
+            | Adapter::MapGetDefault
+            | Adapter::AccessGet { .. }
+            | Adapter::KeywordGet { .. } => {
+                let map = args.next().expect("resolved lookup container");
+                let key = args.next().expect("resolved lookup key");
+                let default = args.next().map(Box::new);
+                if matches!(adapter, Adapter::KeywordGet { .. })
+                    || (matches!(adapter, Adapter::AccessGet { .. })
+                        && self.shapes.is_list_domain(map.ty))
+                {
+                    return self.keyword_get(map, key, default);
+                }
                 let entries = self.map_members(&map)?;
                 self.require_map_key(key.ty, "map lookup keys", &key.span)?;
-                let default = args.next().map(Box::new);
                 let fallback = default.as_ref().map_or(Type::Atom, |value| value.ty);
                 let values: Vec<_> = entries
                     .into_iter()
@@ -6960,6 +6992,52 @@ impl Analyzer<'_> {
                 _ => None,
             })
             .collect()
+    }
+
+    fn keyword_get(
+        &mut self,
+        list: TypedExpr,
+        key: TypedExpr,
+        default: Option<Box<TypedExpr>>,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        if key.ty != Type::Atom {
+            return Err(self.reject("EXN-TYPE", "keyword lookup requires an atom key", &key.span));
+        }
+        let (domain, element) = self
+            .list_domain(list.ty)
+            .ok_or_else(|| self.invalid_keyword_list(&list.span))?;
+        let mut values = vec![default.as_ref().map_or(Type::Atom, |value| value.ty)];
+        if let Some(element) = element {
+            for &entry in self.shapes.alternatives(&element) {
+                let Some(Shape::Tuple(fields)) = self.shapes.get(entry) else {
+                    return Err(self.invalid_keyword_list(&list.span));
+                };
+                let [Type::Atom, value] = fields.as_slice() else {
+                    return Err(self.invalid_keyword_list(&list.span));
+                };
+                values.push(*value);
+            }
+        }
+        let output = self.shapes.union(values);
+        self.record_capability("keyword-lookup", "typed keyword lookup");
+        Ok((
+            output,
+            ExprKind::KeywordGet {
+                list: Box::new(list),
+                key: Box::new(key),
+                default,
+                domain,
+                element,
+            },
+        ))
+    }
+
+    fn invalid_keyword_list(&self, span: &Span) -> Diagnostic {
+        self.reject(
+            "EXN-TYPE",
+            "keyword lookup requires a proper list of atom-key pairs",
+            span,
+        )
     }
 
     fn map_insert_layout(

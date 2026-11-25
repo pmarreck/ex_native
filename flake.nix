@@ -853,6 +853,10 @@
         flat_map_effects = applicationFor snippetFixtures "find-deep-values" "NativeDeepValues.effects/0" null;
         side_by_side = applicationFor snippetFixtures "side-by-side" "NativeSideBySide.main/0" null;
         myers_apply = applicationFor snippetFixtures "myers-diff-apply" "NativeMyersApply.main/0" bigintGraphemeVendor;
+        do_block = applicationFor snippetFixtures "do-block" "OriginalDoWhat.main/0" null;
+        keyword_lookup = applicationFor snippetFixtures "do-block" "NativeKeywordLookup.main/0" null;
+        upto100 = applicationFor snippetFixtures "upto100" "Upto100.go/0" bigintVendor;
+        streaming_fizzbuzz = applicationFor snippetFixtures "streaming-fizzbuzz" "OriginalStreamingFizzBuzz.main/0" bigintVendor;
         string_myers = applicationFor snippetFixtures "myers-diff-apply" "NativeStringMyers.main/0" graphemeVendor;
         tails = applicationFor snippetFixtures "more-samples" "NativeAdditionalSamples.tails/0" null;
         halton = applicationFor snippetFixtures "more-samples" "NativeAdditionalSamples.halton/0" bigintVendor;

@@ -473,6 +473,7 @@ impl Proof<'_> {
                 ..
             }
             | ExprKind::MapGet { .. }
+            | ExprKind::KeywordGet { .. }
             | ExprKind::MapFetch { .. }
             | ExprKind::MapPut { .. }
             | ExprKind::MapHasKey { .. }
