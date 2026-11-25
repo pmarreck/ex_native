@@ -158,9 +158,7 @@ defmodule ExNative.Frontend.EnumerableDelegates do
         [] -> {Enum.map(projected, &elem(&1, 0)), domain, nil}
         [completion] -> {Enum.map(projected, &with_completion(&1, completion)), domain, completion}
         completions ->
-          if "result" in completions do
-            nil
-          else
+          if Enum.all?(completions, &(&1 in ["always", "success", "mixed"])) do
             {Enum.map(projected, &with_completion(&1, "mixed")), domain, "mixed"}
           end
       end
@@ -187,6 +185,10 @@ defmodule ExNative.Frontend.EnumerableDelegates do
   defp tag_completion(body, policy) do
     tag = %{body | id: body.id <> ".policy", node: %{kind: "atom", value: policy}}
     %{body | id: body.id <> ".tagged", node: %{kind: "tuple", items: [tag, body]}}
+  end
+
+  defp completion_pair(body, %{scoped: nested}) do
+    completion_pair(completion_pair(body, nested), "always")
   end
 
   defp completion_pair(body, completion) do
@@ -231,10 +233,11 @@ defmodule ExNative.Frontend.EnumerableDelegates do
     {protected, cleanup} = nested_cleanup(protected, cleanup)
 
     with false <- reads_control?(cleanup, control),
-         {source, domain, nil} <- projected_body(protected, control, targets) do
+         {source, domain, inner} <- projected_body(protected, control, targets) do
       acquisition = callback(body, "acquire", source)
       completion = callback(body, "cleanup", cleanup)
-      {%{body | node: %{kind: "tuple", items: [acquisition, completion]}}, domain, "always"}
+      mode = if is_nil(inner), do: "always", else: %{scoped: inner}
+      {%{body | node: %{kind: "tuple", items: [acquisition, completion]}}, domain, mode}
     else
       _ -> nil
     end

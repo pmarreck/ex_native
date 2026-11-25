@@ -27,7 +27,7 @@ enum ForTerminal<'a> {
 
 struct IterationSource {
     source: TypedExpr,
-    completion: Option<IterationCompletion>,
+    completions: Vec<IterationCompletion>,
 }
 
 struct IterationCompletion {
@@ -41,7 +41,7 @@ impl IterationSource {
     fn direct(source: TypedExpr) -> Self {
         Self {
             source,
-            completion: None,
+            completions: Vec::new(),
         }
     }
 
@@ -61,13 +61,15 @@ impl IterationSource {
             },
             None => discard(self.source),
         };
-        match self.completion {
-            Some(completion) => {
+        self.completions
+            .into_iter()
+            .rev()
+            .fold(traversal, |mut body, completion| {
                 debug_assert!(completion.observes_result.is_none());
-                let mut body = traversal;
+                let scope = format!("{}.completion", completion.prepare.id);
                 if let Some(success) = completion.success {
                     body = TypedExpr {
-                        id: format!("{id}.success"),
+                        id: format!("{scope}.success"),
                         span: span.clone(),
                         ty: Type::Atom,
                         kind: ExprKind::Block(vec![body, discard(success)]),
@@ -75,7 +77,7 @@ impl IterationSource {
                 }
                 if let Some(cleanup) = completion.cleanup {
                     body = TypedExpr {
-                        id: format!("{id}.cleanup"),
+                        id: format!("{scope}.cleanup"),
                         span: span.clone(),
                         ty: Type::Atom,
                         kind: ExprKind::TryAfter {
@@ -85,17 +87,15 @@ impl IterationSource {
                     };
                 }
                 TypedExpr {
-                    id,
-                    span,
+                    id: scope,
+                    span: span.clone(),
                     ty: Type::Atom,
                     kind: ExprKind::ForEnumerable {
                         prepare: Box::new(completion.prepare),
                         body: Box::new(body),
                     },
                 }
-            }
-            None => traversal,
-        }
+            })
     }
 }
 
@@ -1448,7 +1448,7 @@ impl Analyzer<'_> {
             if id.module == protocol {
                 function
                     .enumerable_source
-                    .map(|domain| (id.clone(), domain, function.enumerable_completion))
+                    .map(|domain| (id.clone(), domain, function.enumerable_completion.clone()))
             } else {
                 None
             }
@@ -1463,7 +1463,11 @@ impl Analyzer<'_> {
             }
             return Ok(IterationSource::direct(source));
         };
-        if matches!(completion, Some(EnumerableCompletion::Result)) && !can_observe_result {
+        if completion
+            .as_ref()
+            .is_some_and(EnumerableCompletion::observes_result)
+            && !can_observe_result
+        {
             return Err(self.reject(
                 "EXN-PROTOCOL",
                 format!(
@@ -1477,7 +1481,15 @@ impl Analyzer<'_> {
         let (ty, kind) = self.lower_call(delegate, None, vec![source], &span)?;
         let prepared = TypedExpr { id, span, ty, kind };
         let mut iteration = IterationSource::direct(prepared);
-        if let Some(mode) = completion {
+        let mut remaining = completion;
+        while let Some(mode) = remaining.take() {
+            let mode = match mode {
+                EnumerableCompletion::Scoped(nested) => {
+                    remaining = Some(*nested);
+                    EnumerableCompletion::Always
+                }
+                mode => mode,
+            };
             let prepared = iteration.source;
             let invalid = |analyzer: &Self| {
                 analyzer.reject(
@@ -1488,13 +1500,14 @@ impl Analyzer<'_> {
             };
             let mixed = matches!(mode, EnumerableCompletion::Mixed);
             let pairs = if mixed {
-                let tagged = tuple_pair_layouts(&self.shapes, ty).ok_or_else(|| invalid(self))?;
+                let tagged =
+                    tuple_pair_layouts(&self.shapes, prepared.ty).ok_or_else(|| invalid(self))?;
                 if tagged.iter().any(|(policy, _)| *policy != Type::Atom) {
                     return Err(invalid(self));
                 }
                 self.shapes.union(tagged.into_iter().map(|(_, pair)| pair))
             } else {
-                ty
+                prepared.ty
             };
             let fields = tuple_pair_layouts(&self.shapes, pairs).ok_or_else(|| invalid(self))?;
             let source_ty = self.shapes.union(fields.iter().map(|(source, _)| *source));
@@ -1557,15 +1570,13 @@ impl Analyzer<'_> {
                 self.record_capability("enumerable-cleanup", &original.to_string());
             }
             self.record_capability("enumerable-completion", &original.to_string());
-            iteration = IterationSource {
-                source,
-                completion: Some(IterationCompletion {
-                    prepare: prepared,
-                    success,
-                    observes_result,
-                    cleanup,
-                }),
-            };
+            iteration.source = source;
+            iteration.completions.push(IterationCompletion {
+                prepare: prepared,
+                success,
+                observes_result,
+                cleanup,
+            });
         }
         if !self.supports_enumerable_domain(iteration.source.ty, domain) {
             return Err(self.reject(
@@ -1583,7 +1594,7 @@ impl Analyzer<'_> {
         iteration: &mut IterationSource,
         accumulator: Type,
     ) -> Result<(), Diagnostic> {
-        let Some(completion) = &mut iteration.completion else {
+        let Some(completion) = iteration.completions.last_mut() else {
             return Ok(());
         };
         let Some(callback) = completion.observes_result.take() else {

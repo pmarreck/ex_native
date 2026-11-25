@@ -88,13 +88,24 @@ pub enum EnumerableSource {
     ListOrRange,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EnumerableCompletion {
     Success,
     Result,
     Always,
     Mixed,
+    Scoped(Box<EnumerableCompletion>),
+}
+
+impl EnumerableCompletion {
+    pub fn observes_result(&self) -> bool {
+        match self {
+            Self::Scoped(nested) => nested.observes_result(),
+            Self::Result => true,
+            Self::Success | Self::Always | Self::Mixed => false,
+        }
+    }
 }
 
 #[derive(Deserialize)]

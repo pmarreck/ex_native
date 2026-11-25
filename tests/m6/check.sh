@@ -364,6 +364,22 @@ nested_cleanup ok $'source\nfirst\nok\ninner cleanup\nouter cleanup\n["first", "
 nested_cleanup 'source failure' $'source\ninner cleanup\nouter cleanup\nsource failed\n'
 nested_cleanup 'callback failure' $'source\nfirst\ninner cleanup\nouter cleanup\ncallback failed\n'
 nested_cleanup 'both fail' $'source\nfirst\nboth fail\ninner cleanup\nouter cleanup\nouter failed\n'
+scoped_cleanup() {
+    local word=$1 output=$2
+    check scoped-enumerable scoped-enumerable NativeScopedEnumerableEntry.main "$output$output$output" "$word"
+}
+scope=$'inner setup\nsource\nfirst\nok\ninner cleanup\nmiddle cleanup\nouter cleanup\n'
+list=$'["first", "ok"]\n'
+check scoped-enumerable scoped-enumerable NativeScopedEnumerableEntry.main "$scope$list$scope$list$scope"$'"ok"\n' ok
+check scoped-enumerable scoped-enumerable NativeScopedEnumerableEntry.main $'bare\n["bare"]\nbare\n["bare"]\nbare\n"bare"\n' bare
+scoped_cleanup 'setup failure' $'inner setup\nmiddle cleanup\nouter cleanup\nsetup failed\n'
+scoped_cleanup 'source failure' $'inner setup\nsource\ninner cleanup\nmiddle cleanup\nouter cleanup\nsource failed\n'
+scoped_cleanup 'callback failure' $'inner setup\nsource\nfirst\ninner cleanup\nmiddle cleanup\nouter cleanup\ncallback failed\n'
+scoped_cleanup 'cleanup failure' $'inner setup\nsource\nfirst\ncleanup failure\ninner cleanup\nmiddle cleanup\nouter cleanup\nouter failed\n'
+check scoped-result scoped-enumerable NativeScopedResultEntry.main \
+    $'{:done, "b"}\nresult cleanup\n"b"\n{:done, "ab"}\nresult cleanup\n"ab"\n'
+run 1 exn check "$sources/scoped-enumerable.ex" --native --entry NativeScopedResultEntry.unsupported/0 --diagnostics json
+last_diagnostic EXN-PROTOCOL 'Enumerable.NativeScopedResult.reduce/3 observes the native reduction result and requires Enum.reduce/3 or a leading for reduce generator'
 while read -r mode tag initial final; do
     prefix="$mode setup"$'\n'
     printf -v result '1\n2\n3\n{:%s, %s}\n' "$tag" "$final"
@@ -421,6 +437,11 @@ while IFS= read -r name; do
         collector-choice) require_capabilities for-into custom-collectable ;;
         mixed-enumerable) require_capabilities custom-enumerable enumerable-cleanup list-or-range-enumerable ;;
         nested-cleanup) require_capabilities custom-enumerable enumerable-cleanup for-list ;;
+        scoped-enumerable)
+            require_capabilities custom-enumerable enumerable-cleanup for-list
+            graph '["Enumerable.NativeScopedEnumerable.reduce/3", "Enumerable.NativeScopedEnumerable.middle/3", "Enumerable.NativeScopedEnumerable.inner/3"]
+                - [.functions[][]] == []' ;;
+        scoped-result) require_capabilities custom-enumerable enumerable-cleanup for-reduce ;;
         enumerable-cleanup) require_capabilities enumerable-cleanup custom-enumerable custom-collectable ;;
         delegated-enumerable)
             require_capabilities custom-enumerable for-list

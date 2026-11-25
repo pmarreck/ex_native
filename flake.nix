@@ -578,6 +578,8 @@
         enumerable-branches = applicationFor comprehensionFixtures "enumerable-branches" "NativeEnumerableBranches.main/0" bigintVendor;
         enumerable-mixed-cleanup = applicationFor comprehensionFixtures "enumerable-mixed-cleanup" "NativeMixedCleanupEntry.main/0" bigintVendor;
         nested-cleanup = applicationFor comprehensionFixtures "nested-cleanup" "NativeNestedCleanupEntry.main/0" null;
+        scoped-enumerable = applicationFor comprehensionFixtures "scoped-enumerable" "NativeScopedEnumerableEntry.main/0" null;
+        scoped-result = applicationFor comprehensionFixtures "scoped-enumerable" "NativeScopedResultEntry.main/0" null;
         enumerable-result = applicationFor comprehensionFixtures "enumerable-result" "NativeEnumerableResult.main/0" null;
         for-enumerable-result = applicationFor comprehensionFixtures "enumerable-result" "NativeEnumerableResult.comprehension/0" null;
         collector-choice = applicationFor comprehensionFixtures "collector-choice" "NativeCollectorChoiceEntry.main/0" bigintVendor;
