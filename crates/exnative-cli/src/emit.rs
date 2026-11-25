@@ -8,10 +8,10 @@ mod tail;
 
 use crate::analysis::{
     ActorFailures, Adapter, BitPosition, BooleanOp, CollectorValue, EtfPayload, ExprKind,
-    ForDomain, FunctionId, FunctionTail, GraphemeOp, ListAccess, ListDomain, ListEnd, ListFallback,
-    ListOperation, ListPredicate, MatchStep, Program, Projection, RadixOp, RaiseKind, RegexCapture,
-    RegexRun, RescueMessage, SpawnSignal, Target, TransferKind, TrimOp, Type, TypedExpr,
-    puts_types,
+    ForDomain, FunctionId, FunctionTail, GraphemeOp, GraphemeRange, ListAccess, ListDomain,
+    ListEnd, ListFallback, ListOperation, ListPredicate, MatchStep, Program, Projection, RadixOp,
+    RaiseKind, RegexCapture, RegexRun, RescueMessage, SpawnSignal, Target, TransferKind, TrimOp,
+    Type, TypedExpr, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -303,6 +303,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         "function-apply",
         "bad-function",
         "range-step",
+        "grapheme-range",
         "list-enumeration",
         "stream-consumption",
         "resource-consumption",
@@ -1902,6 +1903,31 @@ fn expression<'a>(
             };
             let outcome = grapheme_outcome(*operation, expr.ty, bytes, representation);
             write!(rust, "; {outcome} }}").unwrap();
+        }
+        ExprKind::GraphemeRange {
+            operation,
+            text,
+            index,
+            count,
+        } => {
+            rust.push_str("{ let _grapheme_text = ");
+            expression(text, indices, rust, line, mappings, representation);
+            rust.push_str("; let _grapheme_index = ");
+            expression(index, indices, rust, line, mappings, representation);
+            if let Some(count) = count {
+                rust.push_str("; let _grapheme_count = ");
+                expression(count, indices, rust, line, mappings, representation);
+            }
+            rust.push_str("; ");
+            let outcome = grapheme_range(
+                *operation,
+                text.ty,
+                index.ty,
+                count.as_ref().map(|count| count.ty),
+                expr.ty,
+                representation,
+            );
+            write!(rust, "{outcome} }}").unwrap();
         }
         ExprKind::TryValue => rust.push_str("_try_value"),
         ExprKind::TryReason => rust.push_str("_try_reason"),
@@ -3797,6 +3823,84 @@ fn grapheme_outcome(
     let found = coerce(&found, content, result, representation.shapes);
     let nil = coerce("\"nil\"", Type::Atom, result, representation.shapes);
     format!("match {width} {{ Some(width) => {found}, None => {nil} }}")
+}
+
+fn grapheme_operand(
+    value: &str,
+    source: Type,
+    expected: Type,
+    representation: Representation<'_>,
+) -> String {
+    if source == expected {
+        return format!("Some({value})");
+    }
+    if let (Type::Shape(id), Some(Shape::Union(members))) =
+        (source, representation.shapes.get(source))
+        && let Some(index) = members.iter().position(|&ty| ty == expected)
+    {
+        return format!("match {value} {{ Shape{id}::V{index}(value) => Some(value), _ => None }}");
+    }
+    format!("None::<{}>", type_name(expected, representation))
+}
+
+fn grapheme_range(
+    operation: GraphemeRange,
+    text_type: Type,
+    index_type: Type,
+    count_type: Option<Type>,
+    result: Type,
+    representation: Representation<'_>,
+) -> String {
+    let error = format!("RuntimeError::FunctionClause({:?})", operation.name());
+    let coordinate = |value: &str| {
+        let small = "let magnitude = usize::try_from(number.unsigned_abs()).unwrap_or(usize::MAX); (number < 0, magnitude)";
+        if representation.bigint {
+            format!(
+                "match {value} {{ Integer::Small(number) => {{ {small} }}, Integer::Big(number) => (number.as_ref() < &IBig::from(0), usize::MAX) }}"
+            )
+        } else {
+            format!("{{ let number = {value}; {small} }}")
+        }
+    };
+    let text = grapheme_operand("_grapheme_text", text_type, Type::Binary, representation);
+    let index = grapheme_operand("_grapheme_index", index_type, Type::Integer, representation);
+    let mut result_code = String::new();
+    if let Some(count) = count_type {
+        let count = grapheme_operand("_grapheme_count", count, Type::Integer, representation);
+        let size = coordinate("_length");
+        write!(result_code, "let _length = ({count}).ok_or({error})?; let (_negative, _count) = {size}; if _negative {{ return Err({error}); }} if _count == 0 {{ Binary::Literal(&[]) }} else {{ ").unwrap();
+    }
+    let position = coordinate("_start");
+    let (width, clamp) = match operation {
+        GraphemeRange::At => ("1", false),
+        GraphemeRange::SplitAt => ("0", true),
+        GraphemeRange::Slice => ("_count", true),
+    };
+    write!(result_code, "let _text = ({text}).ok_or({error})?; let _start = ({index}).ok_or({error})?; let _position = {position}; let _view = grapheme_window(_text.as_bytes(), _position, {width}, {clamp}); ").unwrap();
+    match operation {
+        GraphemeRange::At => {
+            let shapes = representation.shapes;
+            let hit = coerce(
+                "_text.byte_slice(start, width)",
+                Type::Binary,
+                result,
+                shapes,
+            );
+            let nil = coerce("\"nil\"", Type::Atom, result, shapes);
+            write!(
+                result_code,
+                "match _view {{ Some((start, width)) if width > 0 => {hit}, _ => {nil} }}"
+            )
+            .unwrap();
+        }
+        GraphemeRange::SplitAt => {
+            result_code.push_str("let (start, _) = _view.expect(\"a split position is clamped\"); crate::ExnShared::new((_text.byte_slice(0, start), _text.byte_slice(start, _text.byte_length() - start)))");
+        }
+        GraphemeRange::Slice => {
+            result_code.push_str("let (start, width) = _view.expect(\"a slice position is clamped\"); _text.byte_slice(start, width) }");
+        }
+    }
+    result_code
 }
 
 fn emit_protected<'a>(

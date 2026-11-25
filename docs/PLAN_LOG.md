@@ -58,3 +58,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 ## Retired 2026-11-25
 
 - [x] [BEAM interoperability] Extend typed ETF payloads to tuples, lists, and maps.
+- [x] [M5] Qualify grapheme indexing, splitting, and slicing against selected pinned Elixir String tests.

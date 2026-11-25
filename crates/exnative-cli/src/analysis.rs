@@ -150,6 +150,7 @@ pub enum Adapter {
     ListAccess(ListAccess),
     StringToCharlist,
     Grapheme(GraphemeOp),
+    GraphemeRange(GraphemeRange),
     Regex(RegexCall),
     RegexReplace { options: bool },
     CompileRegex { raising: bool, options: bool },
@@ -324,6 +325,9 @@ impl Adapter {
             ("String", "last", 1) => Some(Self::Grapheme(GraphemeOp::Last)),
             ("String", "next_grapheme", 1) => Some(Self::Grapheme(GraphemeOp::Next)),
             ("String", "next_grapheme_size", 1) => Some(Self::Grapheme(GraphemeOp::NextSize)),
+            ("String", "at", 2) => Some(Self::GraphemeRange(GraphemeRange::At)),
+            ("String", "split_at", 2) => Some(Self::GraphemeRange(GraphemeRange::SplitAt)),
+            ("String", "slice", 3) => Some(Self::GraphemeRange(GraphemeRange::Slice)),
             ("Regex", "match?", 2) => Some(Self::Regex(RegexCall::RegexFirst)),
             ("Regex", "run", 2) => Some(Self::Regex(RegexCall::Run)),
             ("Regex", "replace", 3) => Some(Self::RegexReplace { options: false }),
@@ -484,6 +488,7 @@ impl Adapter {
             Self::InspectBinary => "Kernel.inspect/1",
             Self::StringToCharlist => "String.to_charlist/1",
             Self::Grapheme(operation) => operation.name(),
+            Self::GraphemeRange(operation) => operation.name(),
             Self::Regex(RegexCall::RegexFirst) => "Regex.match?/2",
             Self::Regex(RegexCall::Run) => "Regex.run/2",
             Self::RegexReplace { options: false } => "Regex.replace/3",
@@ -649,7 +654,7 @@ impl Adapter {
             Self::Puts => "stdout",
             Self::InspectBinary => "binary-inspection",
             Self::StringToCharlist | Self::ListToString => "utf8-chardata",
-            Self::Grapheme(_) => "unicode-grapheme",
+            Self::Grapheme(_) | Self::GraphemeRange(_) => "unicode-grapheme",
             Self::Regex(_) | Self::RegexReplace { .. } => "regex",
             Self::CompileRegex { .. } => "regex-compile",
             Self::StringChars => "string-interpolation",
@@ -764,6 +769,23 @@ impl GraphemeOp {
             Self::Last => "String.last/1",
             Self::Next => "String.next_grapheme/1",
             Self::NextSize => "String.next_grapheme_size/1",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum GraphemeRange {
+    At,
+    SplitAt,
+    Slice,
+}
+
+impl GraphemeRange {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::At => "String.at/2",
+            Self::SplitAt => "String.split_at/2",
+            Self::Slice => "String.slice/3",
         }
     }
 }
@@ -1062,6 +1084,9 @@ impl TypedExpr {
             ExprKind::ListEndpoint { list, default, .. } => {
                 (from_ref(list.as_ref()), &[], default.as_deref())
             }
+            ExprKind::GraphemeRange {
+                text, index, count, ..
+            } => (from_ref(text), from_ref(index), count.as_deref()),
             ExprKind::ListSequence { list, index, .. } => {
                 (from_ref(list.as_ref()), &[], index.as_deref())
             }
@@ -1566,6 +1591,12 @@ pub enum ExprKind {
     },
     RoundFloat(Box<TypedExpr>),
     Grapheme(GraphemeOp, Box<TypedExpr>),
+    GraphemeRange {
+        operation: GraphemeRange,
+        text: Box<TypedExpr>,
+        index: Box<TypedExpr>,
+        count: Option<Box<TypedExpr>>,
+    },
     ChardataToBinary {
         value: Box<TypedExpr>,
         io: bool,
@@ -3824,6 +3855,27 @@ impl Analyzer<'_> {
                     self.record_capability("grapheme-slices", operation.name());
                 }
                 (ty, ExprKind::Grapheme(operation, Box::new(value)))
+            }
+            Adapter::GraphemeRange(operation) => {
+                let text = args.next().expect("resolved grapheme source");
+                let index = args.next().expect("resolved grapheme index");
+                let count = args.next().map(Box::new);
+                let ty = match operation {
+                    GraphemeRange::At => self.shapes.union([Type::Atom, Type::Binary]),
+                    GraphemeRange::SplitAt => self.shapes.tuple(vec![Type::Binary, Type::Binary]),
+                    GraphemeRange::Slice => Type::Binary,
+                };
+                self.record_capability("grapheme-range", operation.name());
+                self.record_capability("grapheme-slices", operation.name());
+                (
+                    ty,
+                    ExprKind::GraphemeRange {
+                        operation,
+                        text: Box::new(text),
+                        index: Box::new(index),
+                        count,
+                    },
+                )
             }
             Adapter::Regex(call) => {
                 let first = args.next().expect("resolved regex arity");

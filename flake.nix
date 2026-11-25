@@ -589,9 +589,11 @@
         ${applicationFor upstreamFixtures "bitwise" "NativeUpstreamBitwise.main/0" null} > bitwise.out
         ${applicationFor upstreamFixtures "integer" "NativeUpstreamInteger.main/0" bigintVendor} > integer.out
         ${applicationFor upstreamFixtures "list" "NativeUpstreamList.main/0" null} > list.out
+        ${applicationFor upstreamFixtures "string" "NativeUpstreamString.main/0" graphemeVendor} > string.out
         diff -u ${upstreamFixtures}/bitwise.cases bitwise.out
         diff -u ${upstreamFixtures}/integer.cases integer.out
         diff -u ${upstreamFixtures}/list.cases list.out
+        diff -u ${upstreamFixtures}/string.cases string.out
         for argument in integer float; do
           elixir -r ${./tests/upstream/floor-div.ex} -e "NativeUpstreamFloorDiv.main()" -- "$argument" > floor-beam.out
           ${applicationFor ./tests/upstream "floor-div" "NativeUpstreamFloorDiv.main/0" bigintVendor} "$argument" > floor-native.out
@@ -604,7 +606,13 @@
           ${applicationFor ./tests/upstream "list-effects" "NativeListEffects.main/0" null} "''${args[@]}" > list-native.out
           diff -u list-beam.out list-native.out
         done
-        echo "Pinned Elixir Bitwise and selected Integer and List tests passed as native programs"
+        for pair in "0 0" "-2 2" "-4 1" "-7000000000000000000000 2" "8000000000000000000000 2" "1 9000000000000000000000" "-2 -1"; do
+          read -r index width <<< "$pair"
+          elixir -r ${./tests/upstream/grapheme-range.ex} -e "NativeGraphemeRange.main()" -- "$index" "$width" > text-beam.out
+          ${applicationFor ./tests/upstream "grapheme-range" "NativeGraphemeRange.main/0" bigintGraphemeVendor} "$index" "$width" > text-native.out
+          diff -u text-beam.out text-native.out
+        done
+        echo "Pinned Elixir Bitwise and selected Integer, List, and String tests passed as native programs"
         touch "$out"
       '';
       etf = pkgs.runCommand "exnative-etf-check" {

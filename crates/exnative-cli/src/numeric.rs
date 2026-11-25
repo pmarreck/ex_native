@@ -378,6 +378,7 @@ impl Proof<'_> {
             | ExprKind::ListAccess(..)
             | ExprKind::StringChars(_)
             | ExprKind::Grapheme(..)
+            | ExprKind::GraphemeRange { .. }
             | ExprKind::ChardataToBinary { .. }
             | ExprKind::FloatUnary(_, _)
             | ExprKind::TypePredicate(_, _)

@@ -27,6 +27,18 @@ defmodule NativeUpstreamExtract do
              "last/1",
              "last/2",
              "last!/1"
+           ]},
+          {"string", NativeUpstreamString,
+           [
+             "split_at/2",
+             "split_at/2 with malformed",
+             "graphemes/1",
+             "next_grapheme/1",
+             "first/1",
+             "last/1",
+             "length/1",
+             "at/2",
+             "slice/3"
            ]}
         ] do
       path = Path.join(test_root, file <> "_test.exs")
