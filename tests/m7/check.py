@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -46,10 +47,32 @@ def check(source, paths, cwd, env):
     assert set(reached["dependencies"]) == {"ibig", "pcre2", "unicode-segmentation"}, reached
 
 
+def check_specialization(source, paths, cwd, env):
+    evidence = Path(paths["specialization"]["evidence"])
+    report = json.loads((evidence / "reachability.json").read_text())
+    entry = "NativePrunedLayouts.main/0"
+    extend = "NativePrunedLayouts.extend/2"
+    assert entry in report["functions"], report
+    assert extend not in report["functions"] and extend not in report["excluded_functions"], report
+    specialized = [name for name in report["functions"] if name.startswith("NativePrunedLayouts.extend$native")]
+    assert len(specialized) == 1 and len(report["functions"]) == 2, report
+    assert report["functions"][specialized[0]] == [entry, extend], report
+
+    generated = (evidence / "main.rs").read_text()
+    assert len(re.findall(r"^fn exn_\d+\(", generated, re.MULTILINE)) == 2
+    executable = Path(paths["specialization"]["executable"])
+    for args, expected in [((), b"0\n0\n"), (("ab", "c", ""), b"3\n3\n"), (("é",), b"2\n1\n")]:
+        oracle = run("elixir", "-r", source, "-e", "NativePrunedLayouts.main()", "--", *args, cwd=cwd, env=env)
+        assert oracle == expected, oracle
+        assert run(executable, *args, cwd=cwd, env=env) == oracle
+
+
 if __name__ == "__main__":
     source = Path(sys.argv[1]).resolve()
-    paths = json.loads(Path(sys.argv[2]).read_text())
+    specialization = Path(sys.argv[2]).resolve()
+    paths = json.loads(Path(sys.argv[3]).read_text())
     with tempfile.TemporaryDirectory(prefix="exnative-pruning-") as work:
         env = {"PATH": os.environ["PATH"], "HOME": work, "ERL_FLAGS": "+S 2:2", "LANG": "C.UTF-8"}
         check(source, paths, work, env)
+        check_specialization(specialization, paths, work, env)
     print("Expanded native reachability and pruning checks passed")

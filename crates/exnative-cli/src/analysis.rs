@@ -1492,7 +1492,14 @@ pub fn analyze(definitions: &[Function], entry: FunctionId) -> Result<Program, D
     let mut analyzer = lower_functions(&functions, &entry, &function.span)?;
     analyzer.reachability.excluded_functions = functions
         .iter()
-        .filter(|(id, function)| !function.lifted && !analyzer.lowered.contains_key(*id))
+        .filter(|(id, function)| {
+            !function.lifted
+                && !analyzer.instances.get(*id).is_some_and(|layouts| {
+                    layouts
+                        .values()
+                        .any(|instance| analyzer.lowered.contains_key(instance))
+                })
+        })
         .map(|(id, _)| id.to_string())
         .collect();
     let mut reasons = BTreeSet::new();
@@ -1571,6 +1578,7 @@ fn lower_functions<'a>(
             },
         };
         analyzer.visit(entry, &[], span)?;
+        analyzer.retain_reached_functions(entry);
         if analyzer.recursive.is_empty() {
             return Ok(analyzer);
         }
@@ -1643,6 +1651,30 @@ struct Analyzer<'a> {
 }
 
 impl Analyzer<'_> {
+    fn retain_reached_functions(&mut self, entry: &FunctionId) {
+        let mut reached = BTreeSet::new();
+        let mut pending = vec![entry.clone()];
+        while let Some(id) = pending.pop() {
+            if !reached.insert(id.clone()) {
+                continue;
+            }
+            self.lowered[&id].body.walk(&mut |expr| {
+                if let ExprKind::Call(target, _) = &expr.kind {
+                    pending.push(target.clone());
+                }
+            });
+        }
+        if reached.len() == self.lowered.len() {
+            return;
+        }
+        self.lowered.retain(|id, _| reached.contains(id));
+        self.recursive.retain(|id| reached.contains(id));
+        let reached_names: BTreeSet<_> = reached.iter().map(ToString::to_string).collect();
+        self.reachability
+            .functions
+            .retain(|name, _| reached_names.contains(name));
+    }
+
     fn path(&self, end: &str) -> Vec<String> {
         self.stack
             .iter()

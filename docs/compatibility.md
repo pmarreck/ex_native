@@ -259,6 +259,8 @@ The original Sparkline uses regex splitting, `Float.parse/1`, `Enum.min/1`, `Enu
 
 The [M7 check](../tests/m7/check.py) builds the same filtering entry with and without an extra module that defines a second `Enumerable` implementation, an unused recursive function, and a pipeline that reaches regex, grapheme segmentation, and arbitrary-precision integers. The two builds produce identical emitted Rust, Cargo manifests and lockfiles, and executable bytes. The expanded build still matches Elixir output and reports the original closure and enumerable paths. Selecting the extra pipeline as the entry makes its enumerable path and all three dependencies appear in the reachability report.
 
+The same check exercises an accumulator that starts as an integer and then becomes a tuple. The compiler follows calls in the final typed program from the entry and drops abandoned function specializations before recursion lowering and code generation. The check verifies that only the surviving specialization is emitted, that its source function remains reachable, and that the executable matches Elixir.
+
 ## Planned BEAM interoperability
 
 A BEAM-supervised worker will exchange framed Erlang External Term Format (ETF) requests and replies. The worker will decode typed data for native computation and preserve encoded BEAM PIDs and closures as opaque fields, including fields nested in a request. The originating BEAM will decode and use the returned values. [Erlang External Term Format](https://www.erlang.org/docs/28/apps/erts/erl_ext_dist.html)

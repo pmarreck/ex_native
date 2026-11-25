@@ -449,9 +449,10 @@
       m7Pruning = pkgs.runCommand "exnative-m7-pruning-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
       } ''
-        python3 -B ${./tests/m7/check.py} ${pruningFixtures}/collectable.ex ${applicationPaths "m7-pruning" {
+        python3 -B ${./tests/m7/check.py} ${pruningFixtures}/collectable.ex ${./tests/m7/specialization.ex} ${applicationPaths "m7-pruning" {
           original = comprehensionApplications.enum-filter;
           expanded = applicationFor pruningFixtures "collectable" "NativeCustomCollection.filtering/0" null;
+          specialization = applicationFor ./tests/m7 "specialization" "NativePrunedLayouts.main/0" bigintVendor;
         }}
         touch "$out"
       '';

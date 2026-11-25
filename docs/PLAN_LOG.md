@@ -38,3 +38,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [M6] Lower regex scans and typed `Map.new/2` and qualify XML attribute extraction (done 2026-11-24 19:56 EST, commit e6fa1f7).
 - [x] [M6] Qualify binary prefix matching and replacement with byte slices and argument order (done 2026-11-24 20:02 EST, commit 723709b).
 - [x] [M6] Lower lazy `Stream.iterate/2` through `Enum.take/2` and `Enum.fetch/2` and qualify streaming Fibonacci (done 2026-11-24 20:10 EST, commit c10f866).
+- [x] [M6] Lower lazy `Stream.resource/3` through `Enum.take/2` and `Enum.fetch/2`, and verify early termination and resource cleanup against Elixir with the Halton example. Verified in d80cfa5.
