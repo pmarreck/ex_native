@@ -71,7 +71,7 @@ struct Representation<'a> {
     integer_runtime: bool,
     shapes: &'a Shapes,
     transfer_type: Type,
-    with_clause_terms: &'a [Type],
+    match_exception_terms: &'a [Type],
     atom_words: &'a Domains,
     suspending: &'a BTreeSet<FunctionId>,
     boxed_futures: &'a BTreeSet<FunctionId>,
@@ -295,7 +295,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         .reachability
         .capabilities
         .contains_key("exception-message");
-    let with_clause_terms = program.with_clause_terms();
+    let match_exception_terms = program.match_exception_terms();
     let finite_atom_words = !program.atom_words.is_empty();
     let actor_frames = actor_frames::collect(program);
     let persistent_maps = program.updates_maps();
@@ -360,7 +360,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
                 .contains_key("integer-arithmetic"),
         shapes: &program.shapes,
         transfer_type: program.transfer_type,
-        with_clause_terms: &with_clause_terms,
+        match_exception_terms: &match_exception_terms,
         atom_words: &program.atom_words,
         suspending: &program.suspending,
         boxed_futures: &program.boxed_futures,
@@ -587,7 +587,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
     }
     if runtime_errors {
         rust.push_str(include_str!("runtime/int_error.rs"));
-        emit_with_clause_terms(&mut rust, representation);
+        emit_match_exception_terms(&mut rust, representation);
         let ty = program.transfer_type;
         let type_text = type_name(ty, representation);
         let text = case::value_text("&self.0", ty, representation);
@@ -3918,9 +3918,9 @@ fn expression<'a>(
                             rust.push_str("{ ");
                             "Binary::from_buffer(_try_error.argument_message())"
                         }
-                        RescueMessage::WithClause(term) => {
-                            rust.push_str("{ let RuntimeError::TypedWithClause(_term) = _try_error.source_error() else { return Err(_try_error); }; ");
-                            let value = with_clause_value(term, representation);
+                        RescueMessage::MatchException(term) => {
+                            rust.push_str("{ let RuntimeError::TypedMatchException { term: _term, .. } = _try_error.source_error() else { return Err(_try_error); }; ");
+                            let value = match_exception_value(term, representation);
                             write!(rust, "let _term = {value}; ").unwrap();
                             "_term"
                         }
@@ -4019,13 +4019,14 @@ fn expression<'a>(
             let name = inspect::function(value.ty);
             write!(rust, "; let mut _out = ValueInspection::new(); {name}(&mut _out, &_inspected); Binary::from_buffer(_out.text.into_bytes()) }}").unwrap();
         }
-        ExprKind::WithClauseMessage(value) => {
+        ExprKind::MatchExceptionMessage(exception, value) => {
             rust.push_str("{ let _term = ");
             expression(value, indices, rust, line, mappings, representation);
             let text = case::value_text("&_term", value.ty, representation);
+            let description = exception.description();
             write!(
                 rust,
-                "; Binary::from_buffer(with_clause_message(&({text})).into_bytes()) }}"
+                "; Binary::from_buffer(match_exception_message({description:?}, &({text})).into_bytes()) }}"
             )
             .unwrap();
         }
@@ -5310,13 +5311,13 @@ fn tuple_exit_status(
     }
 }
 
-fn emit_with_clause_terms(rust: &mut String, representation: Representation<'_>) {
-    rust.push_str("\nenum WithClauseTerm {\n");
-    for (member, &ty) in representation.with_clause_terms.iter().enumerate() {
+fn emit_match_exception_terms(rust: &mut String, representation: Representation<'_>) {
+    rust.push_str("\nenum MatchExceptionTerm {\n");
+    for (member, &ty) in representation.match_exception_terms.iter().enumerate() {
         writeln!(rust, "    V{member}({}),", type_name(ty, representation)).unwrap();
     }
-    rust.push_str("}\n\nimpl std::fmt::Debug for WithClauseTerm {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {\n        match *self {\n");
-    for (member, &ty) in representation.with_clause_terms.iter().enumerate() {
+    rust.push_str("}\n\nimpl std::fmt::Debug for MatchExceptionTerm {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {\n        match *self {\n");
+    for (member, &ty) in representation.match_exception_terms.iter().enumerate() {
         let text = case::value_text("_term", ty, representation);
         writeln!(
             rust,
@@ -5327,18 +5328,18 @@ fn emit_with_clause_terms(rust: &mut String, representation: Representation<'_>)
     rust.push_str("        }\n    }\n}\n");
 }
 
-fn with_clause_value(ty: Type, representation: Representation<'_>) -> String {
+fn match_exception_value(ty: Type, representation: Representation<'_>) -> String {
     let shapes = representation.shapes;
     let allowed = shapes.alternatives(&ty);
     let mut value = String::from("match _term.as_ref() { ");
-    for (member, &source) in representation.with_clause_terms.iter().enumerate() {
+    for (member, &source) in representation.match_exception_terms.iter().enumerate() {
         if shapes
             .alternatives(&source)
             .iter()
             .all(|ty| allowed.contains(ty))
         {
             let term = coerce("_term.clone()", source, ty, shapes);
-            write!(value, "WithClauseTerm::V{member}(_term) => {term}, ").unwrap();
+            write!(value, "MatchExceptionTerm::V{member}(_term) => {term}, ").unwrap();
         }
     }
     value.push_str("_ => return Err(_try_error), }");

@@ -405,27 +405,30 @@ fn emit_case<'a>(
     } else if !exhaustive {
         let error = if let MatchFailure::Function(id) = failure {
             format!("FunctionClause({:?})", id.to_string())
-        } else if matches!(failure, MatchFailure::WithElse)
-            && let Ok(member) = representation
-                .with_clause_terms
-                .binary_search(&subjects[0].ty)
-        {
-            format!("TypedWithClause(Box::new(WithClauseTerm::V{member}(_case_subject0.clone())))")
         } else {
-            let variant = match failure {
-                MatchFailure::Case => "CaseClause",
-                MatchFailure::Assignment => "Match",
-                MatchFailure::WithElse => "WithClause",
-                MatchFailure::TryElse => "TryClause",
-                MatchFailure::Function(_)
-                | MatchFailure::Comprehension
-                | MatchFailure::BinaryFrame
-                | MatchFailure::TryCatch
-                | MatchFailure::Receive
-                | MatchFailure::Unreachable => unreachable!(),
-            };
-            let value = value_text("_case_subject0", subjects[0].ty, representation);
-            format!("{variant}({value})")
+            let exception = failure
+                .exception()
+                .expect("non-exception alternatives handled");
+            if let Ok(member) = representation
+                .match_exception_terms
+                .binary_search(&subjects[0].ty)
+            {
+                let class = exception.class();
+                let description = exception.description();
+                format!(
+                    "TypedMatchException {{ class: {class:?}, description: {description:?}, term: Box::new(MatchExceptionTerm::V{member}(_case_subject0.clone())) }}"
+                )
+            } else {
+                let variant = match failure {
+                    MatchFailure::Case => "CaseClause",
+                    MatchFailure::Assignment => "Match",
+                    MatchFailure::WithElse => "WithClause",
+                    MatchFailure::TryElse => "TryClause",
+                    _ => unreachable!(),
+                };
+                let value = value_text("_case_subject0", subjects[0].ty, representation);
+                format!("{variant}({value})")
+            }
         };
         write!(rust, "return Err(RuntimeError::{error}); ").unwrap();
     }

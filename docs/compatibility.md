@@ -115,6 +115,8 @@ A bound `WithClauseError` retains the term that missed the `else` clauses. The a
 
 The `%_{}`, `%module{}`, and pinned module patterns require an atom-valued `:__struct__` field. Tests cover a declared struct, a map carrying a custom atom tag, a non-atom tag, and a missing tag. `Kernel.struct/1` constructs defaults for a literal module with a compiler-generated constructor captured from source or installed BEAM metadata. This also preserves the behavior of `struct/1` on definitions with enforced keys. The runtime module-selection and field-update forms remain open.
 
+Rescue bindings for source `CaseClauseError`, `MatchError`, and `TryClauseError` preserve the original typed `term`, along with the existing `WithClauseError` binding. The differential fixtures exercise a binary and tuple returned by a reached helper, preserve single evaluation, and verify cleanup order when an inner `try` has no matching `else`. The message fixture checks the exception text for these short terms. [Rescue and cleanup fixtures](../tests/m3/cleanup.ex)
+
 ## Nested assignments
 
 Assignments in eager operands and `case` subjects use the binding versions assigned by the Elixir compiler. Tests cover reads of the previous binding in a sibling operand, visibility after the expression, a pin in the following `case` clause, and the effect order before a nested match fails. In `with`, bindings created inside the right side of `<-` stay there. Ordinary assignment and effect steps make their bindings available to later steps and the success body. Tests exercise both rules and the outer binding visible in `else`. Bindings within bit syntax, comprehension steps, and conditional guards still need coverage.

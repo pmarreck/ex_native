@@ -351,6 +351,30 @@ def check_cleanup(source, paths, root, env):
             native = run(paths["cleanup-rescue-value"]["executable"], *args, root=root, env=env)
             assert native.stdout == oracle.stdout
 
+    for failure, prefix in [
+        ("case", b"no case clause matching:"),
+        ("assignment", b"no match of right hand side value:"),
+        ("else", b"no try clause matching:"),
+        ("normal", b""),
+    ]:
+        for layout, displayed in [("binary", b'"bad"'), ("tuple", b'{:lost, 12, "word"}')]:
+            args = (failure, layout)
+            expected = b"evaluated value\n"
+            if failure == "else":
+                expected += b"inner cleanup\n"
+            if prefix:
+                expected += b"true\n" + prefix + b"\n\n    " + displayed + b"\n\n"
+            else:
+                expected += b"normal\n"
+            expected += b"outer cleanup\n"
+
+            oracle = run("elixir", "-r", source, "-e", "NativeCleanup.rescued_match_terms()",
+                         "--", *args, root=root, env=env)
+            assert oracle.stdout == expected, (args, oracle.stdout)
+            if paths:
+                native = run(paths["cleanup-match-terms"]["executable"], *args, root=root, env=env)
+                assert native.stdout == oracle.stdout, (args, native.stdout)
+
     for args, stdout, message in [
         ((), b"skip\ncatch skip\ncleanup\nskipped\n", b""),
         (("retry",), b"retry\ncatch retry\ncleanup\nretrying\n", b""),

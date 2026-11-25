@@ -266,6 +266,58 @@ defmodule NativeCleanup do
     end
   end
 
+  def rescued_match_terms do
+    [kind, layout] = System.argv()
+    payload = if layout == "tuple", do: {:lost, 12, "word"}, else: "bad"
+
+    try do
+      match_probe(kind, payload)
+      IO.puts("normal")
+    rescue
+      error in CaseClauseError ->
+        %CaseClauseError{term: term} = error
+        IO.puts(term === payload)
+        IO.puts(Exception.message(error))
+
+      error in MatchError ->
+        %MatchError{term: term} = error
+        IO.puts(term === payload)
+        IO.puts(Exception.message(error))
+
+      error in TryClauseError ->
+        %TryClauseError{term: term} = error
+        IO.puts(term === payload)
+        IO.puts(Exception.message(error))
+    after
+      IO.puts("outer cleanup")
+    end
+  end
+
+  defp match_probe("case", value) do
+    case observed_value(value) do
+      "ok" -> :ready
+    end
+  end
+
+  defp match_probe("assignment", value), do: "ok" = observed_value(value)
+
+  defp match_probe("else", value) do
+    try do
+      observed_value(value)
+    else
+      "ok" -> :ready
+    after
+      IO.puts("inner cleanup")
+    end
+  end
+
+  defp match_probe("normal", value), do: observed_value(value)
+
+  defp observed_value(value) do
+    IO.puts("evaluated value")
+    value
+  end
+
   def uncaught_argument_error do
     raise ArgumentError, message: raise_message("bad argument")
   end

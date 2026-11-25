@@ -219,6 +219,65 @@ pub enum MatchFailure {
     Unreachable,
 }
 
+impl MatchFailure {
+    pub fn exception(&self) -> Option<MatchException> {
+        Some(match self {
+            Self::Case => MatchException::Case,
+            Self::Assignment => MatchException::Assignment,
+            Self::WithElse => MatchException::With,
+            Self::TryElse => MatchException::Try,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MatchException {
+    Case,
+    Assignment,
+    With,
+    Try,
+}
+
+impl MatchException {
+    pub fn from_class(class: &str) -> Option<Self> {
+        Some(match class {
+            "CaseClauseError" => Self::Case,
+            "MatchError" => Self::Assignment,
+            "WithClauseError" => Self::With,
+            "TryClauseError" => Self::Try,
+            _ => return None,
+        })
+    }
+
+    pub fn class(self) -> &'static str {
+        match self {
+            Self::Case => "CaseClauseError",
+            Self::Assignment => "MatchError",
+            Self::With => "WithClauseError",
+            Self::Try => "TryClauseError",
+        }
+    }
+
+    pub fn binding_capability(self) -> &'static str {
+        match self {
+            Self::Case => "rescue-case-clause-error",
+            Self::Assignment => "rescue-match-error",
+            Self::With => "rescue-with-clause-error",
+            Self::Try => "rescue-try-clause-error",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Case => "no case clause matching:",
+            Self::Assignment => "no match of right hand side value:",
+            Self::With => "no with clause matching:",
+            Self::Try => "no try clause matching:",
+        }
+    }
+}
+
 #[derive(Clone)]
 pub enum MatchStep {
     Field(usize),
