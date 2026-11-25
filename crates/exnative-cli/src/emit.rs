@@ -13,10 +13,10 @@ use crate::analysis::atom_words::{self, Domains, WordError};
 use crate::analysis::{
     ActorFailures, Adapter, BitPosition, BooleanOp, CollectionArm, CollectorValue, EtfPayload,
     ExprKind, ForDomain, FunctionId, FunctionTail, GraphemeOp, GraphemeRange, ListAccess,
-    ListDomain, ListEnd, ListFallback, ListOperation, ListPredicate, MatchStep, Program,
-    Projection, RadixOp, RaiseKind, RandomAlgorithm, RegexCapture, RegexRun, RescueMessage,
-    SpawnSignal, StringCaseMode, StringMatch, Target, TransferKind, TrimOp, Type, TypedExpr,
-    actor_division_name, puts_types,
+    ListDomain, ListEnd, ListFallback, ListOperation, ListPredicate, MatchStep, OutputChannel,
+    Program, Projection, RadixOp, RaiseKind, RandomAlgorithm, RegexCapture, RegexRun,
+    RescueMessage, SpawnSignal, StringCaseMode, StringMatch, Target, TransferKind, TrimOp, Type,
+    TypedExpr, actor_division_name, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -429,8 +429,10 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
     .iter()
     .any(|capability| program.reachability.capabilities.contains_key(*capability));
     let mut output_types = puts_types(program);
-    if output_types.contains(&Type::Float) {
-        output_types.insert(Type::Binary);
+    for channel in [OutputChannel::Stdout, OutputChannel::Stderr] {
+        if output_types.contains(&(channel, Type::Float)) {
+            output_types.insert((channel, Type::Binary));
+        }
     }
     let runtime_errors = regex
         || etf_worker
@@ -450,7 +452,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         || formatting
         || pattern_runtime
         || chardata
-        || output_types.contains(&Type::Binary);
+        || output_types.iter().any(|(_, ty)| *ty == Type::Binary);
     if representation.owned_binary {
         rust.push_str(include_str!("runtime/binary.rs"));
         rust.push('\n');
@@ -801,64 +803,8 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         };
         writeln!(rust, "type PutsResult = {result};\n").unwrap();
     }
-    for ty in output_types {
-        if ty == Type::Integer && bigint {
-            rust.push_str(
-                r#"fn puts_integer(value: Integer) -> PutsResult {
-    use std::io::Write;
-    writeln!(std::io::stdout().lock(), "{value}")?;
-    Ok("ok")
-}
-
-"#,
-            );
-            continue;
-        }
-        rust.push_str(match ty {
-            Type::Binary => {
-                r#"fn puts_binary(value: &[u8]) -> PutsResult {
-    use std::io::Write;
-    if std::str::from_utf8(value).is_err() {
-        return Err(RuntimeError::InvalidChardata);
-    }
-    let mut stdout = std::io::stdout().lock();
-    stdout.write_all(value)?;
-    stdout.write_all(b"\n")?;
-    Ok("ok")
-}
-
-"#
-            }
-            Type::Atom => {
-                r#"fn puts_atom(value: &str) -> PutsResult {
-    use std::io::Write;
-    let text = if value == "nil" { "" } else { value };
-    writeln!(std::io::stdout().lock(), "{text}")?;
-    Ok("ok")
-}
-
-"#
-            }
-            Type::Integer => {
-                r#"fn puts_integer(value: i64) -> PutsResult {
-    use std::io::Write;
-    writeln!(std::io::stdout().lock(), "{value}")?;
-    Ok("ok")
-}
-
-"#
-            }
-            Type::Float => {
-                r#"fn puts_float(value: Float) -> PutsResult {
-    with_float_text(f64::from_bits(value.0), puts_binary)
-}
-
-"#
-            }
-            Type::BinaryList | Type::Bitstring | Type::Shape(_) => {
-                unreachable!("unsupported output type rejected during analysis")
-            }
-        });
+    for (channel, ty) in output_types {
+        emit_puts(&mut rust, channel, ty, representation);
     }
     tail::dispatchers(
         program,
@@ -1743,16 +1689,77 @@ fn project(
     }
 }
 
-fn puts_function(ty: Type) -> &'static str {
+fn puts_function(channel: OutputChannel, ty: Type) -> String {
+    let prefix = match channel {
+        OutputChannel::Stdout => "puts",
+        OutputChannel::Stderr => "puts_stderr",
+    };
+    let name = match ty {
+        Type::Binary => "binary",
+        Type::Atom => "atom",
+        Type::Integer => "integer",
+        Type::Float => "float",
+        _ => unreachable!("unsupported output type rejected during analysis"),
+    };
+    format!("{prefix}_{name}")
+}
+
+fn emit_puts(
+    rust: &mut String,
+    channel: OutputChannel,
+    ty: Type,
+    representation: Representation<'_>,
+) {
+    let name = puts_function(channel, ty);
+    let stream = channel.name();
+    let value_type = match ty {
+        Type::Binary => "&[u8]",
+        Type::Atom => "&str",
+        Type::Integer if representation.bigint => "Integer",
+        Type::Integer => "i64",
+        Type::Float => "Float",
+        _ => unreachable!("unsupported output type rejected during analysis"),
+    };
+    writeln!(rust, "fn {name}(value: {value_type}) -> PutsResult {{").unwrap();
     match ty {
-        Type::Binary => "puts_binary",
-        Type::Atom => "puts_atom",
-        Type::Integer => "puts_integer",
-        Type::Float => "puts_float",
-        Type::BinaryList | Type::Bitstring | Type::Shape(_) => {
-            unreachable!("unsupported output type rejected during analysis")
+        Type::Binary => writeln!(
+            rust,
+            r#"    use std::io::Write;
+    if std::str::from_utf8(value).is_err() {{
+        return Err(RuntimeError::InvalidChardata);
+    }}
+    let mut output = std::io::{stream}().lock();
+    output.write_all(value)?;
+    output.write_all(b"\n")?;
+    Ok("ok")"#
+        )
+        .unwrap(),
+        Type::Atom => writeln!(
+            rust,
+            r#"    use std::io::Write;
+    let text = if value == "nil" {{ "" }} else {{ value }};
+    writeln!(std::io::{stream}().lock(), "{{text}}")?;
+    Ok("ok")"#
+        )
+        .unwrap(),
+        Type::Integer => writeln!(
+            rust,
+            r#"    use std::io::Write;
+    writeln!(std::io::{stream}().lock(), "{{value}}")?;
+    Ok("ok")"#
+        )
+        .unwrap(),
+        Type::Float => {
+            let binary = puts_function(channel, Type::Binary);
+            writeln!(
+                rust,
+                "    with_float_text(f64::from_bits(value.0), {binary})"
+            )
+            .unwrap();
         }
+        _ => unreachable!("unsupported output type rejected during analysis"),
     }
+    rust.push_str("}\n\n");
 }
 
 fn type_test(predicate: TypePredicate, ty: Type, shapes: &Shapes) -> String {
@@ -1971,6 +1978,15 @@ fn required_radix(value: {integer}) -> Result<u32, RuntimeError> {{
             r#"
 fn parse_integer(text: &[u8], base: {integer}) -> Result<{integer}, RuntimeError> {{
     parse_integer_digits(text, required_radix(base)?)
+}}
+
+fn parse_integer_optional_binary(text: Option<&[u8]>, base: {integer}) -> Result<{integer}, RuntimeError> {{
+    match (text, required_radix(base)) {{
+        (Some(text), Ok(radix)) => parse_integer_digits(text, radix),
+        (Some(_), Err(error)) => Err(error),
+        (None, Ok(_)) => Err(RuntimeError::NonbinaryArgument),
+        (None, Err(_)) => Err(RuntimeError::RaisedArgument(b"errors were found at the given arguments:\n\n  * 1st argument: not a binary\n  * 2nd argument: not an integer in the range 2 through 36\n".to_vec())),
+    }}
 }}
 
 fn parse_integer_digits(text: &[u8], radix: u32) -> Result<{integer}, RuntimeError> {{
@@ -3191,6 +3207,28 @@ fn expression<'a>(
                 write!(rust, "; format_integer_arguments({number}, {base})? }}").unwrap();
                 return;
             }
+            if *operation == RadixOp::Parse && value.ty != Type::Binary {
+                rust.push_str("{ let _input = ");
+                expression(value, indices, rust, line, mappings, representation);
+                rust.push_str("; let _base = ");
+                if let Some(radix) = radix {
+                    expression(radix, indices, rust, line, mappings, representation);
+                } else if representation.bigint {
+                    rust.push_str("Integer::Small(10)");
+                } else {
+                    rust.push_str("10i64");
+                }
+                let pattern =
+                    member_pattern("_binary", value.ty, Type::Binary, representation.shapes)
+                        .expect("analysis admits a binary alternative");
+                let text = if representation.owned_binary {
+                    "_binary.as_bytes()"
+                } else {
+                    "*_binary"
+                };
+                write!(rust, "; let _text = match &_input {{ {pattern} => Some({text}), _ => None }}; parse_integer_optional_binary(_text, _base)? }}").unwrap();
+                return;
+            }
             let borrow = *operation == RadixOp::Parse && representation.owned_binary;
             match operation {
                 RadixOp::Parse => rust.push_str("parse_integer("),
@@ -4319,7 +4357,7 @@ fn expression<'a>(
                     .iter()
                     .position(|member| *member == Type::Binary)
                     .expect("validated binary_part subject");
-                write!(rust, "let Shape{id}::V{binary}(_part_0) = _part_0 else {{ return Err(RuntimeError::BinaryPartType); }}; ").unwrap();
+                write!(rust, "let Shape{id}::V{binary}(_part_0) = _part_0 else {{ return Err(RuntimeError::NonbinaryArgument); }}; ").unwrap();
             }
             let pair = args.len() == 2;
             let (start, len) = if pair {
@@ -4549,7 +4587,7 @@ fn expression<'a>(
             };
             write!(rust, "; Binary::from_buffer({message}.into_bytes()) }}").unwrap();
         }
-        ExprKind::Puts(value) => {
+        ExprKind::Puts(value, channel) => {
             if let (Type::Shape(id), Some(Shape::Union(members))) =
                 (value.ty, representation.shapes.get(value.ty))
             {
@@ -4557,7 +4595,7 @@ fn expression<'a>(
                 expression(value, indices, rust, line, mappings, representation);
                 rust.push_str(" { ");
                 for (index, ty) in members.iter().enumerate() {
-                    let function = puts_function(*ty);
+                    let function = puts_function(*channel, *ty);
                     let suffix = if representation.owned_binary && *ty == Type::Binary {
                         ".as_bytes()"
                     } else {
@@ -4571,7 +4609,7 @@ fn expression<'a>(
                 }
                 rust.push_str("})?");
             } else {
-                write!(rust, "{}(", puts_function(value.ty)).unwrap();
+                write!(rust, "{}(", puts_function(*channel, value.ty)).unwrap();
                 expression(value, indices, rust, line, mappings, representation);
                 if representation.owned_binary && value.ty == Type::Binary {
                     rust.push_str(".as_bytes()");

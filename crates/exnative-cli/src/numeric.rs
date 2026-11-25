@@ -383,7 +383,7 @@ impl Proof<'_> {
                 self.expression(cleanup, bindings)?;
                 Ok(result)
             }
-            ExprKind::Puts(value)
+            ExprKind::Puts(value, _)
             | ExprKind::InspectScalar(value)
             | ExprKind::InspectValue { value, .. }
             | ExprKind::MatchExceptionMessage(_, value)

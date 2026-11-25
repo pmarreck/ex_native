@@ -162,7 +162,7 @@ pub enum Adapter {
     ActorExitSignal,
     ActorSend,
     SupervisorStart,
-    Puts,
+    Puts { device: bool },
     IoInspect { options: bool },
     Inspect { options: bool },
     ExceptionMessage,
@@ -347,7 +347,8 @@ impl Adapter {
             ("ExNative.FFI", "call", 2) => Some(Self::ForeignCall),
             ("ExNative.FFI", "call_shared", 3) => Some(Self::ForeignSharedCall),
             ("ExNative.FFI", "with_handle", 4) => Some(Self::ForeignWithHandle),
-            ("IO", "puts", 1) => Some(Self::Puts),
+            ("IO", "puts", 1) => Some(Self::Puts { device: false }),
+            ("IO", "puts", 2) => Some(Self::Puts { device: true }),
             ("IO", "inspect", 1) => Some(Self::IoInspect { options: false }),
             ("IO", "inspect", 2) => Some(Self::IoInspect { options: true }),
             ("Kernel", "inspect", arity @ (1 | 2)) => Some(Self::Inspect {
@@ -587,7 +588,8 @@ impl Adapter {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Puts => "IO.puts/1",
+            Self::Puts { device: false } => "IO.puts/1",
+            Self::Puts { device: true } => "IO.puts/2",
             Self::IoInspect { options: false } => "IO.inspect/1",
             Self::IoInspect { options: true } => "IO.inspect/2",
             Self::Inspect { options: false } => "Kernel.inspect/1",
@@ -812,7 +814,8 @@ impl Adapter {
 
     pub fn capability(self) -> &'static str {
         match self {
-            Self::Puts => "stdout",
+            Self::Puts { device: false } => "stdout",
+            Self::Puts { device: true } => "explicit-io-device",
             Self::IoInspect { .. } => "io-inspection",
             Self::KeywordGet { .. } => "keyword-lookup",
             Self::Inspect { .. } => "scalar-inspection",
@@ -1320,7 +1323,7 @@ impl TypedExpr {
             } => (arguments, from_ref(callback.as_ref()), Some(body.as_ref())),
             ExprKind::List { items, tail } => (items, &[], tail.as_deref()),
             ExprKind::ConsVariants { items, tail, .. } => (items, &[], Some(tail.as_ref())),
-            ExprKind::Puts(value)
+            ExprKind::Puts(value, _)
             | ExprKind::ActorAlive(value)
             | ExprKind::ActorUnregister(value)
             | ExprKind::ActorWhereis(value, _)
@@ -1774,6 +1777,21 @@ pub enum RescueMessage {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum OutputChannel {
+    Stdout,
+    Stderr,
+}
+
+impl OutputChannel {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Stdout => "stdout",
+            Self::Stderr => "stderr",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TransferKind {
     Throw,
     Exit,
@@ -2189,7 +2207,7 @@ pub enum ExprKind {
     },
     Block(Vec<TypedExpr>),
     Call(FunctionId, Vec<TypedExpr>),
-    Puts(Box<TypedExpr>),
+    Puts(Box<TypedExpr>, OutputChannel),
     ConsVariants {
         items: Vec<TypedExpr>,
         tail: Box<TypedExpr>,
@@ -2430,7 +2448,9 @@ pub fn analyze(
             let mut invalid = None;
             function.body.walk(&mut |expr| {
                 let error = match &expr.kind {
-                    ExprKind::Puts(_) => Some("the ETF worker reserves stdout for framed replies"),
+                    ExprKind::Puts(_, OutputChannel::Stdout) => {
+                        Some("the ETF worker reserves stdout for framed replies")
+                    }
                     ExprKind::EtfServe { body, .. } if body.suspends(&program.suspending) => {
                         Some("the ETF worker handler must complete synchronously")
                     }
@@ -4896,7 +4916,26 @@ impl Analyzer<'_> {
         self.record_adapter(adapter);
         let mut args = args.into_iter();
         let kind = match adapter {
-            Adapter::Puts => {
+            Adapter::Puts { device } => {
+                let channel = if device {
+                    let value = args.next().expect("resolved IO.puts device");
+                    match value.kind {
+                        ExprKind::Atom(name) if name == "stdio" => OutputChannel::Stdout,
+                        ExprKind::Atom(name) if name == "stderr" => OutputChannel::Stderr,
+                        _ => {
+                            return Err(self.reject(
+                                "EXN-UNSUPPORTED",
+                                "native IO.puts/2 requires a literal :stdio or :stderr device",
+                                &value.span,
+                            ));
+                        }
+                    }
+                } else {
+                    OutputChannel::Stdout
+                };
+                if device {
+                    self.record_capability(channel.name(), adapter.name());
+                }
                 let argument = args.next().expect("resolved IO.puts arity");
                 let argument = if self.shapes.is_list_domain(argument.ty) {
                     self.chardata_value(argument, true)?
@@ -4911,7 +4950,10 @@ impl Analyzer<'_> {
                 {
                     return Err(self.reject(
                         "EXN-TYPE",
-                        "IO.puts/1 requires a binary, chardata list, atom, integer, or float",
+                        format!(
+                            "{} requires a binary, chardata list, atom, integer, or float",
+                            adapter.name()
+                        ),
                         span,
                     ));
                 }
@@ -4922,7 +4964,7 @@ impl Analyzer<'_> {
                 {
                     self.record_capability("float-formatting", adapter.name());
                 }
-                (Type::Atom, ExprKind::Puts(Box::new(argument)))
+                (Type::Atom, ExprKind::Puts(Box::new(argument), channel))
             }
             Adapter::IoInspect { .. } => {
                 let value = args.next().expect("resolved IO.inspect arity");
@@ -6220,7 +6262,7 @@ impl Analyzer<'_> {
                 let value = args.next().expect("resolved radix conversion arity");
                 let (operation, result) = match adapter {
                     Adapter::ParseInteger | Adapter::ParseIntegerRadix => {
-                        if value.ty != Type::Binary {
+                        if !self.shapes.alternatives(&value.ty).contains(&Type::Binary) {
                             return Err(self.reject(
                                 "EXN-TYPE",
                                 format!("{} requires a binary", adapter.name()),
@@ -8121,12 +8163,18 @@ fn decode_hex(encoded: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-pub fn puts_types(program: &Program) -> BTreeSet<Type> {
+pub fn puts_types(program: &Program) -> BTreeSet<(OutputChannel, Type)> {
     let mut types = BTreeSet::new();
     for function in program.functions.values() {
         function.body.walk(&mut |expr| {
-            if let ExprKind::Puts(value) = &expr.kind {
-                types.extend(program.shapes.alternatives(&value.ty).iter().copied());
+            if let ExprKind::Puts(value, channel) = &expr.kind {
+                types.extend(
+                    program
+                        .shapes
+                        .alternatives(&value.ty)
+                        .iter()
+                        .map(|ty| (*channel, *ty)),
+                );
             }
         });
     }

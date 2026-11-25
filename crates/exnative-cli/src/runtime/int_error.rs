@@ -14,7 +14,7 @@ enum RuntimeError {
     EnumerableAtom(&'static str),
     InvalidBinaryPart,
     BinaryCopyCount,
-    BinaryPartType,
+    NonbinaryArgument,
     BitSizeType,
     TupleElementType,
     ArgumentRange(&'static str),
@@ -130,11 +130,15 @@ impl RuntimeError {
             error => error,
         };
         let message = error.to_string();
-        message
+        let mut message = message
             .strip_prefix("** (ArgumentError) ")
             .expect("argument error display has an exception prefix")
             .as_bytes()
-            .to_vec()
+            .to_vec();
+        if matches!(error, Self::NonbinaryArgument | Self::InvalidIntegerText | Self::InvalidRadix) {
+            message.push(b'\n');
+        }
+        message
     }
 
     fn class(&self) -> Option<&'static str> {
@@ -150,7 +154,7 @@ impl RuntimeError {
             | Self::InvalidListLength
             | Self::InvalidBinaryPart
             | Self::BinaryCopyCount
-            | Self::BinaryPartType
+            | Self::NonbinaryArgument
             | Self::BitSizeType
             | Self::TupleElementType
             | Self::ArgumentRange(_)
@@ -239,7 +243,7 @@ impl std::fmt::Display for RuntimeError {
                 "** (Protocol.UndefinedError) protocol Enumerable not implemented for Atom\n\nGot value:\n\n    {}\n",
                 inspect_atom(value)
             ),
-            Self::BinaryPartType => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a binary"),
+            Self::NonbinaryArgument => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a binary"),
             Self::BitSizeType => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a bitstring"),
             Self::TupleElementType => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 2nd argument: not a tuple\n"),
             Self::ArgumentRange(argument) => write!(formatter,

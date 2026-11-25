@@ -705,6 +705,28 @@
           ${applicationFor ./tests/upstream "inspect-width" "NativeInspectWidth.main/0" null} "$word" > width-native.out
           diff -u width-beam.out width-native.out
         done
+        elixir -r ${./tests/upstream/stdio.ex} -e "NativeStdioPuts.main()" -- "café🍊" > stdio-beam.out 2> stdio-beam.err
+        ${applicationWith ./tests/upstream "stdio" "NativeStdioPuts.main/0" {
+          cargoVendor = bigintVendor;
+          ryu = floatShort;
+        }} "café🍊" > stdio-native.out 2> stdio-native.err
+        diff -u stdio-beam.out stdio-native.out
+        diff -u stdio-beam.err stdio-native.err
+        if exn check ${./tests/upstream/stdio.ex} --native --entry NativeStdioPuts.invalid/0 > invalid-device.out 2> invalid-device.err; then
+          echo "unsupported IO device unexpectedly compiled" >&2
+          exit 1
+        fi
+        grep -F 'requires a literal :stdio or :stderr device' invalid-device.err
+        for mode in binary absent; do
+          for radix in 16 1; do
+            elixir -r ${./tests/upstream/stdio.ex} -e "NativeOptionalIntegerText.main()" -- "$mode" café "$radix" > parse-beam.out
+            ${applicationFor ./tests/upstream "stdio" "NativeOptionalIntegerText.main/0" bigintVendor} "$mode" café "$radix" > parse-native.out
+            diff -u parse-beam.out parse-native.out
+          done
+        done
+        elixir -r ${./tests/upstream/stdio.ex} -e "NativeOptionalIntegerText.main()" -- binary BEEF 16 > parse-beam.out
+        ${applicationFor ./tests/upstream "stdio" "NativeOptionalIntegerText.main/0" bigintVendor} binary BEEF 16 > parse-native.out
+        diff -u parse-beam.out parse-native.out
         for argument in unicode decomposed number float decimal-limit exponent-limit negative-zero bits binary nil; do
           elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeScalarInspect.main()" -- "$argument" > inspect-beam.out
           ${applicationWith ./tests/upstream "inspect-scalars" "NativeScalarInspect.main/0" {
@@ -933,6 +955,7 @@
           cargoVendor = bigintVendor;
         };
         streaming_pi = applicationFor snippetFixtures "streaming-pi" "NativeStreamingPi.main/0" bigintVendor;
+        streaming_pi_cli = applicationFor snippetFixtures "streaming-pi" "NativeStreamingPiCli.main/0" bigintVendor;
         for_syntax = applicationWith snippetFixtures "for-syntax" "NativeForSyntax.main/0" {
           cargoVendor = bigintVendor;
           ryu = floatShort;

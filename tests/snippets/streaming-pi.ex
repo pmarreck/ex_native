@@ -44,3 +44,15 @@ defmodule NativeStreamingPi do
     IO.inspect(digits, width: :infinity)
   end
 end
+
+defmodule NativeStreamingPiCli do
+  alias StreamingPi, as: Pi
+
+  def main do
+    count = System.argv() |> List.first() |> String.to_integer()
+    IO.puts(:stderr, "Computing first #{count} digits of Pi...")
+    raw_string = Pi.stream() |> Enum.take(count) |> Enum.join()
+    <<_three, rest::binary>> = raw_string
+    IO.puts "3.#{rest}"
+  end
+end

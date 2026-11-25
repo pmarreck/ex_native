@@ -1,5 +1,6 @@
 use super::{
-    Adapter, Analyzer, CaseClause, ExprKind, FunctionId, MatchFailure, Projection, Type, TypedExpr,
+    Adapter, Analyzer, CaseClause, ExprKind, FunctionId, MatchFailure, OutputChannel, Projection,
+    Type, TypedExpr,
 };
 use crate::diagnostic::Diagnostic;
 use crate::shapes::Shape;
@@ -69,13 +70,13 @@ impl Analyzer<'_> {
             ty,
             kind,
         };
-        self.record_adapter(Adapter::Puts);
+        self.record_adapter(Adapter::Puts { device: false });
         self.record_capability("scalar-inspection", name);
         let print = TypedExpr {
             id: format!("{}.print", value.id),
             span: value.span.clone(),
             ty: Type::Atom,
-            kind: ExprKind::Puts(Box::new(rendered)),
+            kind: ExprKind::Puts(Box::new(rendered), OutputChannel::Stdout),
         };
         let clause = CaseClause {
             checks: Vec::new(),

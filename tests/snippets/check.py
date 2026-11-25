@@ -887,6 +887,24 @@ def check_streaming_pi(source, paths, root, env):
             native = run([paths["streaming_pi"]["executable"], *arguments], root, env)
             assert native.stdout == oracle.stdout and native.stderr == b"", native
 
+    command = ["elixir", "-r", source, "-e", "NativeStreamingPiCli.main()", "--"]
+    for count in (1, 6, len(digits)):
+        arguments = [str(count)]
+        oracle = run([*command, *arguments], root, env)
+        assert oracle.stdout.splitlines()[-1] == f"{digits[0]}.{digits[1:count]}".encode(), oracle
+        assert oracle.stderr == f"Computing first {count} digits of Pi...\n".encode(), oracle
+        if paths:
+            native = run([paths["streaming_pi_cli"]["executable"], *arguments], root, env)
+            assert native.stdout == oracle.stdout and native.stderr == oracle.stderr, native
+
+    error = b"** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a binary\n"
+    oracle = subprocess.run(command, cwd=root, env=env, capture_output=True, timeout=30)
+    assert oracle.returncode == 1 and oracle.stdout == b"" and oracle.stderr.startswith(error), oracle
+    if paths:
+        native = subprocess.run([paths["streaming_pi_cli"]["executable"]], cwd=root, env=env,
+                                capture_output=True, timeout=30)
+        assert native.returncode == 1 and native.stdout == b"" and native.stderr == error, native
+
 
 def check_for_syntax(source, paths, root, env):
     programs = {"main": paths["for_syntax"]} if paths else None
