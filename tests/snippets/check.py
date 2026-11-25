@@ -203,6 +203,31 @@ def check_additional(source, paths, root, env):
                   b"true\ntrue\nfalse\nfalse\nfalse\nfalse\n")
 
 
+def check_stream_iterate(source, paths, root, env):
+    elixir = ["elixir", "-r", source, "-e", "NativeStreamIterate.main()", "--"]
+    native = [paths["stream_iterate"]["executable"]] if paths else None
+    indexes = (0, 1, 12, 93, 100, 1000)
+    setup = b"seed\ncallback\nconstructed\ntrue\n2\ntrue\n10\n"
+    for args, expected in [
+        (("fib", *map(str, indexes)), lines(map(fibonacci, indexes))),
+        (("effects", "0"), setup + b"taken\nnext\nnext\n12\n"),
+        (("effects", "1"), setup + b"taken\n10\nnext\nnext\n12\n"),
+        (("effects", "4"), setup + b"next\nnext\nnext\ntaken\n10\n11\n12\n13\nnext\nnext\n12\n"),
+        (("layouts",), b"true\n"),
+    ]:
+        oracle = run([*elixir, *args], root, env)
+        assert oracle.stdout == expected and oracle.stderr == b"", (args, oracle)
+        if native:
+            actual = run([*native, *args], root, env)
+            assert actual.stdout == expected and actual.stderr == b"", (args, actual)
+    for operation in ("take", "fetch"):
+        for command in [elixir, native] if native else [elixir]:
+            result = subprocess.run([*command, "negative", operation], cwd=root, env=env,
+                                    capture_output=True, timeout=30)
+            assert result.returncode == 1 and result.stdout == b"0\n1\n2\n", (operation, result)
+            assert result.stderr.startswith(b"** (RuntimeError) past boundary\n"), result.stderr
+
+
 def check_sparkline(source, paths, root, env):
     elixir = ["elixir", "-r", source, "-e", "NativeFloatParse.main()", "--"]
     native = [paths["sparkline"]["executable"]] if paths else None
@@ -340,4 +365,5 @@ if __name__ == "__main__":
         check_recursive_layouts(source.with_name("recursive_layouts.ex"), paths, root, env)
         check_printable(source.with_name("printable.ex"), paths, root, env)
         check_sparkline(source.with_name("sparkline.ex"), paths, root, env)
+        check_stream_iterate(source.with_name("stream.ex"), paths, root, env)
     print("Original Elixir snippets matched the native executables" if paths else "Elixir snippet outputs verified")

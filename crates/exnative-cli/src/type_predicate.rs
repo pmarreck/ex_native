@@ -60,7 +60,7 @@ impl TypePredicate {
             Self::Float => ty == Type::Float,
             Self::Function => matches!(
                 shapes.get(ty),
-                Some(Shape::Function { .. } | Shape::Closure { .. })
+                Some(Shape::Function { .. } | Shape::Closure { .. } | Shape::StreamIterate { .. })
             ),
             Self::Integer => ty == Type::Integer,
             Self::List => shapes.list_element(ty).is_some(),

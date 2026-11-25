@@ -512,6 +512,7 @@ fn native_name(ty: Type, shapes: &Shapes) -> &'static str {
             Shape::Function { .. } => "a named function capture",
             Shape::Closure { .. } => "an anonymous function",
             Shape::RegexProgram => "a compiled regex pattern",
+            Shape::StreamIterate { .. } => "a lazy stream",
             Shape::Union(_) => "a finite union",
         },
     }

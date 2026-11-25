@@ -1,7 +1,59 @@
-use super::{Mapping, Representation, coerce, expression, finish_bit_writer, type_name};
-use crate::analysis::{ExprKind, ForCollection, FunctionId, Type, TypedExpr};
+use super::{
+    Mapping, Representation, coerce, expression, finish_bit_writer, signed_offset, type_name,
+};
+use crate::analysis::{ExprKind, ForCollection, FunctionId, StreamOperation, Type, TypedExpr};
+use crate::shapes::Shape;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+
+pub(super) fn consume_stream<'a>(
+    expr: &'a TypedExpr,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    let ExprKind::StreamConsume {
+        operation,
+        stream,
+        bound,
+        state,
+        next,
+    } = &expr.kind
+    else {
+        unreachable!("stream emitter requires an enumeration");
+    };
+    let shapes = representation.shapes;
+    let Some(Shape::StreamIterate { initial, .. }) = shapes.get(stream.ty) else {
+        unreachable!("stream enumeration retains the source layout");
+    };
+    let state_type = type_name(*state, representation);
+    let initial = coerce("_for_source.0.clone()", *initial, *state, shapes);
+    rust.push_str("{ let _for_source = ");
+    expression(stream, indices, rust, line, mappings, representation);
+    rust.push_str("; let _number = ");
+    expression(bound, indices, rust, line, mappings, representation);
+    rust.push_str(signed_offset(representation.bigint));
+    write!(rust, "let mut _stream_state: {state_type} = {initial}; let _advance = |_for_item: {state_type}| -> Result<{state_type}, RuntimeError> {{ ").unwrap();
+    if next.diverges() {
+        expression(next, indices, rust, line, mappings, representation);
+    } else {
+        rust.push_str("let _next = ");
+        expression(next, indices, rust, line, mappings, representation);
+        let next = coerce("_next", next.ty, *state, shapes);
+        write!(rust, "; Ok({next})").unwrap();
+    }
+    rust.push_str(" }; if _negative { loop { _stream_state = _advance(_stream_state)?; } } let _limit = _offset.map_err(|_| RuntimeError::SystemLimit)?; ");
+    match operation {
+        StreamOperation::Take => {
+            rust.push_str("let mut _items = Vec::new(); if _limit != 0 { _items.push(_stream_state.clone()); for _ in 1.._limit { _stream_state = _advance(_stream_state)?; _items.push(_stream_state.clone()); } } List::from_values(_items.into_iter()) }");
+        }
+        StreamOperation::Fetch => {
+            rust.push_str("for _ in 0.._limit { _stream_state = _advance(_stream_state)?; } std::rc::Rc::new((\"ok\", _stream_state)) }");
+        }
+    }
+}
 
 pub(super) fn custom_collect<'a>(
     expr: &'a TypedExpr,

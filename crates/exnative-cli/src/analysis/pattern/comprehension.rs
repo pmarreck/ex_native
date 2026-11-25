@@ -3,7 +3,7 @@ use super::{
 };
 use crate::analysis::{
     Adapter, CollectorValue, CustomCollector, ForCollection, ForDomain, Iteration, ListDomain,
-    ListPredicate,
+    ListPredicate, StreamOperation,
 };
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
@@ -25,6 +25,77 @@ enum ForTerminal<'a> {
 }
 
 impl Analyzer<'_> {
+    pub(in crate::analysis) fn stream_iterate(
+        &mut self,
+        initial: TypedExpr,
+        next: TypedExpr,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        self.iteration_callback(&next, Adapter::StreamIterate.name(), 1)?;
+        let layout = self.shapes.stream_iterate(initial.ty, next.ty);
+        Ok((layout, ExprKind::Tuple(vec![initial, next])))
+    }
+
+    pub(in crate::analysis) fn consume_stream(
+        &mut self,
+        operation: StreamOperation,
+        stream: TypedExpr,
+        bound: TypedExpr,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        if bound.ty != Type::Integer {
+            return Err(self.reject(
+                "EXN-TYPE",
+                "stream enumeration requires an integer bound",
+                &bound.span,
+            ));
+        }
+        let Some(Shape::StreamIterate { initial, next }) = self.shapes.get(stream.ty) else {
+            unreachable!("stream consumer requires a stream");
+        };
+        let (initial, callback_type) = (*initial, *next);
+        let local = |label, ty, kind| TypedExpr {
+            id: format!("{}.stream.{label}", stream.id),
+            span: span.clone(),
+            ty,
+            kind,
+        };
+        let (state, next) =
+            self.stable_accumulator(initial, span, "Stream.iterate/2", |analyzer, state| {
+                let callback = local("callback", callback_type, ExprKind::StreamNext);
+                let value = local(
+                    "state",
+                    state,
+                    ExprKind::ForItem {
+                        bit_frame: false,
+                        preserve: false,
+                    },
+                );
+                let id = format!("{}.stream.next", stream.id);
+                let (ty, kind) = analyzer.invoke_values(&id, span, callback, vec![value])?;
+                Ok(TypedExpr {
+                    id,
+                    span: span.clone(),
+                    ty,
+                    kind,
+                })
+            })?;
+        let result = match operation {
+            StreamOperation::Take => self.shapes.list(Some(state)),
+            StreamOperation::Fetch => self.shapes.tuple(vec![Type::Atom, state]),
+        };
+        self.record_capability("stream-consumption", Adapter::StreamIterate.name());
+        Ok((
+            result,
+            ExprKind::StreamConsume {
+                operation,
+                stream: Box::new(stream),
+                bound: Box::new(bound),
+                state,
+                next: Box::new(next),
+            },
+        ))
+    }
+
     pub(in crate::analysis) fn list_predicate(
         &mut self,
         operation: ListPredicate,

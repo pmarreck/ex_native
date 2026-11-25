@@ -21,7 +21,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 ## M6
 
 - [ ] Resolve custom `Enumerable` and `Collectable` implementations through reachable functions and cleanup, and qualify remaining collector and accumulator types.
-- [ ] Lower lazy `Stream.iterate/2` and `Stream.resource/3` through `Enum.take/2` and `Enum.fetch/2`, and verify early termination and resource cleanup against Elixir with the Fibonacci and Halton examples.
+- [ ] Lower lazy `Stream.resource/3` through `Enum.take/2` and `Enum.fetch/2`, and verify early termination and resource cleanup against Elixir with the Halton example.
 - [ ] Extend `Kernel.inspect/1` to remaining typed values and native protocol implementations.
 - [ ] Stabilize recursive nested list results and qualify numbers-to-words.
 - [ ] Stabilize recursive result layouts in `Xml.element/2` and qualify the original XML parser.

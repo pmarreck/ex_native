@@ -187,6 +187,8 @@ The same split calls also accept a compiled regex. The tests compare retained em
 
 `Map.new/2` runs a callback over a typed enumerable and builds the map directly from its key-value pairs. The tests verify callback effects in source order, replacement of duplicate keys, distinct integer and float keys, and empty input. The original XML attribute extraction uses `Regex.scan/3` and `Map.new/2` together.
 
+`Stream.iterate/2` works with `Enum.take/2` and `Enum.fetch/2` for a finite set of inferred state layouts. Each enumeration starts from the stored seed. Taking zero values and fetching index zero leave the step callback untouched, and fetching a later index retains only the current state. The tests verify step effects, repeated enumeration, layout changes, and errors from a callback encountered during negative traversal. The original streaming Fibonacci fixture compares indexes through 1,000 with pinned Elixir.
+
 `Enum.reduce/3` supports the same sources with a known two-argument callback. The source, seed, and callback expressions run in that order before traversal. Tests exercise a callback that matches partial-byte bitstrings and moves its accumulator among atom, tuple, and bitstring layouts, including empty input and a custom enumerable.
 
 ## Comprehension generators and reductions
@@ -246,7 +248,7 @@ The original Sparkline uses regex splitting, `Float.parse/1`, `Enum.min/1`, `Enu
 | Snippet | First observed blocker |
 | --- | --- |
 | RLE | Recursive list layout specialization reaches its limit after lowering `Enum.reverse/1` |
-| Halton and streaming Fibonacci | `Stream.resource/3` and `Stream.iterate/2`, respectively, upstream of `Enum.take/2` and `Enum.fetch/2` |
+| Halton | `Stream.resource/3` upstream of `Enum.take/2` |
 | Numbers to words with its integer-power dependency | Recursive nested list results do not settle on a finite layout after lowering mixed-element `Enum.join/2` |
 | Functional FizzBuzz currying | `:erlang.apply/2` after lowering `:erlang.fun_info/2` for `:arity` |
 | Regex exercise | An improper list |

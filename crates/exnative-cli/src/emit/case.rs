@@ -572,7 +572,9 @@ pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'
                 )
             }
             Shape::Function { id, .. } => format!("{:?}.to_owned()", format!("&{id}")),
-            Shape::Closure { .. } => "\"anonymous function\".to_owned()".into(),
+            Shape::Closure { .. } | Shape::StreamIterate { .. } => {
+                "\"anonymous function\".to_owned()".into()
+            }
             Shape::RegexProgram => "\"compiled regex pattern\".to_owned()".into(),
         },
         Type::BinaryList => list_text(value, Type::Binary, representation),

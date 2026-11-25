@@ -136,6 +136,7 @@ pub enum Adapter {
     ListFlatten,
     ListDuplicate,
     ListSequence(ListOperation),
+    StreamIterate,
     BinaryCopy,
     TupleSize,
     TupleElement,
@@ -150,6 +151,12 @@ pub enum ListOperation {
     Reverse,
     Min,
     Max,
+    Take,
+    Fetch,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum StreamOperation {
     Take,
     Fetch,
 }
@@ -326,6 +333,7 @@ impl Adapter {
             ("Enum", "max", 1) => Some(Self::ListSequence(ListOperation::Max)),
             ("Enum", "take", 2) => Some(Self::ListSequence(ListOperation::Take)),
             ("Enum", "fetch", 2) => Some(Self::ListSequence(ListOperation::Fetch)),
+            ("Stream", "iterate", 2) => Some(Self::StreamIterate),
             ("String", "duplicate", 2) | ("binary", "copy", 2) => Some(Self::BinaryCopy),
             ("erlang" | "Kernel", "tuple_size", 1) => Some(Self::TupleSize),
             ("Kernel", "elem", 2) => Some(Self::TupleElement),
@@ -476,6 +484,7 @@ impl Adapter {
             Self::ListSequence(ListOperation::Max) => "Enum.max/1",
             Self::ListSequence(ListOperation::Take) => "Enum.take/2",
             Self::ListSequence(ListOperation::Fetch) => "Enum.fetch/2",
+            Self::StreamIterate => "Stream.iterate/2",
             Self::BinaryCopy => "binary.copy/2",
             Self::TupleSize => "Kernel.tuple_size/1",
             Self::TupleElement => "Kernel.elem/2",
@@ -541,6 +550,7 @@ impl Adapter {
             | Self::ListAppend
             | Self::ListFlatten => "typed-list",
             Self::ListSequence(_) | Self::ListDuplicate => "list-enumeration",
+            Self::StreamIterate => "stream-iterate",
             Self::BinaryCopy => "binary-copy",
             Self::TupleSize | Self::TupleElement => "typed-tuple",
             Self::BitSize | Self::ByteSize => "bit-segments",
@@ -934,6 +944,16 @@ impl TypedExpr {
                 from_ref(initial.as_ref()),
                 Some(body.as_ref()),
             ),
+            ExprKind::StreamConsume {
+                stream,
+                bound,
+                next,
+                ..
+            } => (
+                from_ref(stream.as_ref()),
+                from_ref(bound.as_ref()),
+                Some(next.as_ref()),
+            ),
             ExprKind::RegexReplace {
                 regex,
                 subject,
@@ -964,6 +984,7 @@ impl TypedExpr {
             | ExprKind::Argv
             | ExprKind::ForItem { .. }
             | ExprKind::ForSource { .. }
+            | ExprKind::StreamNext
             | ExprKind::ForAccumulator
             | ExprKind::CollectorValue(_)
             | ExprKind::BitOffset(_)
@@ -1238,6 +1259,13 @@ pub enum ExprKind {
         initial: Box<TypedExpr>,
         body: Box<TypedExpr>,
     },
+    StreamConsume {
+        operation: StreamOperation,
+        stream: Box<TypedExpr>,
+        bound: Box<TypedExpr>,
+        state: Type,
+        next: Box<TypedExpr>,
+    },
     ForUpdate {
         value: Box<TypedExpr>,
         destination: Type,
@@ -1246,6 +1274,7 @@ pub enum ExprKind {
     ForSource {
         plain_map: bool,
     },
+    StreamNext,
     ForLoop {
         source: Box<TypedExpr>,
         domain: ForDomain,
@@ -3286,6 +3315,9 @@ impl Analyzer<'_> {
                     .alternatives(&function.ty)
                     .iter()
                     .map(|&ty| {
+                        if matches!(self.shapes.get(ty), Some(Shape::StreamIterate { .. })) {
+                            return Ok(2);
+                        }
                         let callable = self.callable(ty, &function.span)?;
                         Ok((callable.target.arity - callable.captures.len()) as i64)
                     })
@@ -3709,8 +3741,24 @@ impl Analyzer<'_> {
                     ExprKind::ListDuplicate(Box::new(item), Box::new(count)),
                 )
             }
+            Adapter::StreamIterate => {
+                let initial = args.next().expect("resolved Stream.iterate initial value");
+                let next = args.next().expect("resolved Stream.iterate callback");
+                return self.stream_iterate(initial, next);
+            }
             Adapter::ListSequence(operation) => {
                 let list = args.next().expect("resolved list enumeration arity");
+                if matches!(operation, ListOperation::Take | ListOperation::Fetch)
+                    && matches!(self.shapes.get(list.ty), Some(Shape::StreamIterate { .. }))
+                {
+                    let bound = args.next().expect("resolved stream bound");
+                    let operation = if operation == ListOperation::Take {
+                        StreamOperation::Take
+                    } else {
+                        StreamOperation::Fetch
+                    };
+                    return self.consume_stream(operation, list, bound, span);
+                }
                 if !self.shapes.is_list_domain(list.ty) {
                     return Err(self.reject(
                         "EXN-TYPE",

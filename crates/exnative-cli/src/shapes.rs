@@ -16,6 +16,10 @@ pub enum Shape {
         captures: Vec<Type>,
     },
     RegexProgram,
+    StreamIterate {
+        initial: Type,
+        next: Type,
+    },
     Struct {
         module: String,
         fields: Vec<(String, Type)>,
@@ -95,7 +99,7 @@ impl Shapes {
             Some(Shape::List(field)) => field.is_none_or(|field| self.has_exact_hash(field)),
             Some(Shape::Map(_)) => false,
             Some(Shape::Closure { .. }) => false,
-            Some(Shape::RegexProgram) => false,
+            Some(Shape::RegexProgram | Shape::StreamIterate { .. }) => false,
             Some(Shape::Function { .. }) => true,
             None => ty.comparison_rank().is_some() || ty == Type::BinaryList,
         }
@@ -173,6 +177,10 @@ impl Shapes {
 
     pub fn regex_program(&mut self) -> Type {
         self.intern(Shape::RegexProgram)
+    }
+
+    pub fn stream_iterate(&mut self, initial: Type, next: Type) -> Type {
+        self.intern(Shape::StreamIterate { initial, next })
     }
 
     fn intern(&mut self, shape: Shape) -> Type {

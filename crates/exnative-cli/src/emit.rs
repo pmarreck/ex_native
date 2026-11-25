@@ -245,6 +245,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         "exit",
         "list-access",
         "list-enumeration",
+        "stream-consumption",
     ]
     .iter()
     .any(|capability| program.reachability.capabilities.contains_key(*capability));
@@ -828,6 +829,15 @@ fn emit_shapes(rust: &mut String, representation: Representation<'_>) {
                 emit_product(rust, representation, id, captures.iter().copied());
             }
             Shape::RegexProgram => writeln!(rust, "type Shape{id} = RegexProgram;\n").unwrap(),
+            Shape::StreamIterate { initial, next } => {
+                writeln!(
+                    rust,
+                    "type Shape{id} = std::rc::Rc<({}, {})>;\n",
+                    type_name(*initial, representation),
+                    type_name(*next, representation)
+                )
+                .unwrap();
+            }
             Shape::List(element) => {
                 let element =
                     element.map_or(Cow::Borrowed("()"), |ty| type_name(ty, representation));
@@ -1907,6 +1917,9 @@ fn expression<'a>(
             }
             rust.push_str("\"nil\" }");
         }
+        ExprKind::StreamConsume { .. } => {
+            comprehension::consume_stream(expr, indices, rust, line, mappings, representation)
+        }
         ExprKind::ForReduce {
             source,
             initial,
@@ -1937,6 +1950,7 @@ fn expression<'a>(
             rust.push_str("; _for_accumulator }");
         }
         ExprKind::ForSource { .. } => rust.push_str("_for_source"),
+        ExprKind::StreamNext => rust.push_str("_for_source.1.clone()"),
         ExprKind::ForUpdate { value, .. } if value.diverges() => {
             expression(value, indices, rust, line, mappings, representation);
         }
