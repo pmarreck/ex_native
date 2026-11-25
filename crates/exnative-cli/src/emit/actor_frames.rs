@@ -1,4 +1,4 @@
-use crate::analysis::{ExprKind, FunctionId, Program, TypedExpr};
+use crate::analysis::{ExprKind, FunctionId, Program, TypedExpr, actor_division_name};
 use std::collections::BTreeMap;
 use std::ptr;
 
@@ -29,6 +29,7 @@ fn collect_calls<'a>(
     frames: &mut Frames<'a>,
 ) {
     if (!tail && matches!(expression.kind, ExprKind::Call(..)))
+        || actor_division_name(&expression.kind).is_some()
         || matches!(&expression.kind, ExprKind::Case { exhaustive: false, failure, .. }
             if failure.exception().is_some_and(|exception| exception.actor_tag().is_some()))
     {

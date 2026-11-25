@@ -19,19 +19,33 @@ defmodule ExNative.Frontend.Closures do
 
   defp assign_origins(lifted, origins) do
     source_arities = Enum.frequencies_by(lifted, & &1.arity)
+    source_locations = Enum.frequencies_by(lifted, &{&1.arity, location(&1)})
     beam_origins = Enum.group_by(origins, & &1.arity)
 
     Enum.map(lifted, fn function ->
       arity = function.arity
+      location = location(function)
+      candidates = Map.get(beam_origins, arity, [])
 
-      # Only attach an identity when the compiled module and the source
-      # lowering each contain a single occurrence at this captured arity.
-      case {source_arities[arity], beam_origins[arity]} do
-        {1, [origin]} -> Map.put(function, :stack_origin, origin)
-        _ -> function
-      end
+      origin =
+        case {source_arities[arity], candidates} do
+          {1, [origin]} ->
+            origin
+
+          _ ->
+            positions = Enum.filter(candidates, &(Map.get(&1, :location) == location))
+
+            case {source_locations[{arity, location}], positions} do
+              {1, [origin]} -> origin
+              _ -> nil
+            end
+        end
+
+      if origin, do: Map.put(function, :stack_origin, Map.take(origin, [:name, :arity])), else: function
     end)
   end
+
+  defp location(function), do: {Path.expand(function.span.file), function.span.line}
 
   defp lower(%{node: %{kind: "anonymous", clauses: clauses}} = expr, {module, module_atom} = identity, state) do
     environment = free_variables(clauses)

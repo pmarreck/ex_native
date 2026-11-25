@@ -1035,12 +1035,19 @@ pub struct Program {
 
 pub struct ActorFailures {
     pub stack: Type,
+    pub frame_argument: Type,
     pub location_value: Type,
     pub file: Type,
     pub error_info: Type,
     pub raised: BTreeMap<RaiseKind, FailureLayout>,
     pub thrown: BTreeMap<Type, FailureLayout>,
     pub matched: BTreeMap<(MatchException, Type), FailureLayout>,
+    pub arithmetic: Option<ArithmeticFailureLayout>,
+}
+
+pub struct ArithmeticFailureLayout {
+    pub operands: Type,
+    pub reason: Type,
 }
 
 pub struct FailureLayout {
@@ -2446,6 +2453,9 @@ fn lower_functions<'a>(
                         .chain(failures.matched.values())
                         .map(|layout| layout.reason),
                 );
+                if let Some(arithmetic) = &failures.arithmetic {
+                    reasons.insert(arithmetic.reason);
+                }
                 analyzer.actor_failures = Some(failures);
             }
             let refined = (!messages.is_empty()).then(|| analyzer.shapes.union(messages));
@@ -2573,6 +2583,7 @@ impl Analyzer<'_> {
         let mut raised = BTreeSet::new();
         let mut thrown = BTreeSet::new();
         let mut matched = BTreeSet::new();
+        let mut has_arithmetic = false;
         while let Some(body) = pending.pop() {
             body.walk(&mut |expr| match &expr.kind {
                 ExprKind::Call(target, _) if checked.insert(target.clone()) => {
@@ -2587,6 +2598,7 @@ impl Analyzer<'_> {
                     thrown.extend(self.shapes.alternatives(&value.ty).iter().copied());
                 }
                 kind => {
+                    has_arithmetic |= actor_division_name(kind).is_some();
                     if let Some((exception, ty)) = match_exception_term(kind)
                         && exception.actor_tag().is_some()
                         && self.shapes.is_sendable(ty)
@@ -2596,7 +2608,7 @@ impl Analyzer<'_> {
                 }
             });
         }
-        if raised.is_empty() && thrown.is_empty() && matched.is_empty() {
+        if raised.is_empty() && thrown.is_empty() && matched.is_empty() && !has_arithmetic {
             return None;
         }
 
@@ -2605,10 +2617,18 @@ impl Analyzer<'_> {
         let location_value = self.shapes.union([file, Type::Integer, error_info]);
         let property = self.shapes.tuple(vec![Type::Atom, location_value]);
         let location = self.shapes.list(Some(property));
+        let operands = has_arithmetic.then(|| self.shapes.list(Some(Type::Integer)));
+        let frame_argument = self
+            .shapes
+            .union([Type::Integer].into_iter().chain(operands));
         let frame = self
             .shapes
-            .tuple(vec![Type::Atom, Type::Atom, Type::Integer, location]);
+            .tuple(vec![Type::Atom, Type::Atom, frame_argument, location]);
         let stack = self.shapes.list(Some(frame));
+        let arithmetic = operands.map(|operands| ArithmeticFailureLayout {
+            operands,
+            reason: self.shapes.tuple(vec![Type::Atom, stack]),
+        });
         let raised = raised
             .into_iter()
             .map(|kind| {
@@ -2639,12 +2659,14 @@ impl Analyzer<'_> {
             .collect();
         Some(ActorFailures {
             stack,
+            frame_argument,
             location_value,
             file,
             error_info,
             raised,
             thrown,
             matched,
+            arithmetic,
         })
     }
 
@@ -6959,6 +6981,24 @@ impl Analyzer<'_> {
                 signal,
             },
         ))
+    }
+}
+
+pub fn actor_division_name(kind: &ExprKind) -> Option<&'static str> {
+    match kind {
+        ExprKind::IntegerBinary(operation, left, right)
+            if left.ty == Type::Integer
+                && right.ty == Type::Integer
+                && !matches!(right.kind, ExprKind::Integer(n) if n != 0)
+                && !matches!(right.kind, ExprKind::LargeInteger(_)) =>
+        {
+            match operation {
+                BinaryOp::Divide => Some("div"),
+                BinaryOp::Remainder => Some("rem"),
+                _ => None,
+            }
+        }
+        _ => None,
     }
 }
 

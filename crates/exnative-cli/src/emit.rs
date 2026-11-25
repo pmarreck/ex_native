@@ -15,7 +15,7 @@ use crate::analysis::{
     ForDomain, FunctionId, FunctionTail, GraphemeOp, GraphemeRange, ListAccess, ListDomain,
     ListEnd, ListFallback, ListOperation, ListPredicate, MatchStep, Program, Projection, RadixOp,
     RaiseKind, RandomAlgorithm, RegexCapture, RegexRun, RescueMessage, SpawnSignal, Target,
-    TransferKind, TrimOp, Type, TypedExpr, puts_types,
+    TransferKind, TrimOp, Type, TypedExpr, actor_division_name, puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -588,6 +588,19 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         );
     }
     if runtime_errors {
+        let arithmetic_operand = if representation
+            .actor_failures
+            .is_some_and(|failures| failures.arithmetic.is_some())
+        {
+            type_name(Type::Integer, representation)
+        } else {
+            Cow::Borrowed("()")
+        };
+        writeln!(
+            rust,
+            "struct ArithmeticOperands([{arithmetic_operand}; 2]);"
+        )
+        .unwrap();
         rust.push_str(include_str!("runtime/int_error.rs"));
         emit_match_exception_terms(&mut rust, representation);
         let ty = program.transfer_type;
@@ -2850,6 +2863,35 @@ fn expression<'a>(
             } else {
                 rust.push_str("; return Err(RuntimeError::Arithmetic); }");
             }
+        }
+        ExprKind::IntegerBinary(operation, left, right)
+            if representation
+                .actor_failures
+                .is_some_and(|failures| failures.arithmetic.is_some())
+                && let Some(name) = actor_division_name(&expr.kind)
+                && let Some(origin) = representation
+                    .actor_frames
+                    .get(&actor_frames::site(expr))
+                    .copied() =>
+        {
+            rust.push_str("{ let _left = ");
+            expression(left, indices, rust, line, mappings, representation);
+            rust.push_str("; let _right = ");
+            expression(right, indices, rust, line, mappings, representation);
+            let zero = if representation.bigint {
+                "matches!(&_right, Integer::Small(0))"
+            } else {
+                "_right == 0"
+            };
+            let error = sourced_error(
+                format!(
+                    "RuntimeError::ArithmeticCall({name:?}, ArithmeticOperands([_left, _right]))"
+                ),
+                Some(origin),
+                &expr.span,
+                representation,
+            );
+            write!(rust, "; if {zero} {{ return Err({error}); }} integer_binary(BinaryOp::{operation:?}, _left, _right)? }}").unwrap();
         }
         ExprKind::IntegerBinary(operation, left, right) => {
             write!(rust, "integer_binary(BinaryOp::{operation:?}, ").unwrap();
@@ -5242,7 +5284,12 @@ fn emit_actor_failures(
         failures.location_value,
         shapes,
     );
-    let arity = integer("origin.arity");
+    let arity = coerce(
+        &integer("origin.arity"),
+        Type::Integer,
+        failures.frame_argument,
+        shapes,
+    );
     let file = coerce("file", failures.file, failures.location_value, shapes);
     let error_info = coerce(
         "error_info",
@@ -5250,7 +5297,27 @@ fn emit_actor_failures(
         failures.location_value,
         shapes,
     );
-    writeln!(rust, "fn actor_source_stack(failure: &SourceFailure, exception_info: bool) -> {stack} {{\n    let mut frames = Vec::with_capacity(1 + failure.callers.len());\n    for (depth, origin) in std::iter::once(&failure.origin).chain(&failure.callers).enumerate() {{\n        let file = List::from_values(origin.file.chars().map(|point| {point}).collect::<Vec<_>>().into_iter());\n        let mut properties = vec![crate::ExnShared::new((\"file\", {file})), crate::ExnShared::new((\"line\", {line}))];\n        if depth == 0 && exception_info {{ let error_info = crate::ExnShared::new(NativeMap::from([(\"module\", \"Elixir.Exception\")])); properties.push(crate::ExnShared::new((\"error_info\", {error_info}))); }}\n        frames.push(crate::ExnShared::new((origin.module, origin.function, {arity}, List::from_values(properties.into_iter()))));\n    }}\n    List::from_values(frames.into_iter())\n}}").unwrap();
+    let builtin_frame = failures
+        .arithmetic
+        .as_ref()
+        .map_or_else(String::new, |layout| {
+            let operands = coerce(
+                "List::from_array(operands.0.clone())",
+                layout.operands,
+                failures.frame_argument,
+                shapes,
+            );
+            format!(
+                r#"
+    if let RuntimeError::ArithmeticCall(name, operands) = &failure.cause {{
+        let error_info = crate::ExnShared::new(NativeMap::from([("module", "erl_erts_errors")]));
+        let location = List::from_array([crate::ExnShared::new(("error_info", {error_info}))]);
+        frames.push(crate::ExnShared::new(("erlang", *name, {operands}, location)));
+    }}
+"#
+            )
+        });
+    writeln!(rust, "fn actor_source_stack(failure: &SourceFailure, exception_info: bool) -> {stack} {{\n    let mut frames = Vec::with_capacity(1 + failure.callers.len());{builtin_frame}\n    for (depth, origin) in std::iter::once(&failure.origin).chain(&failure.callers).enumerate() {{\n        let file = List::from_values(origin.file.chars().map(|point| {point}).collect::<Vec<_>>().into_iter());\n        let mut properties = vec![crate::ExnShared::new((\"file\", {file})), crate::ExnShared::new((\"line\", {line}))];\n        if depth == 0 && exception_info {{ let error_info = crate::ExnShared::new(NativeMap::from([(\"module\", \"Elixir.Exception\")])); properties.push(crate::ExnShared::new((\"error_info\", {error_info}))); }}\n        frames.push(crate::ExnShared::new((origin.module, origin.function, {arity}, List::from_values(properties.into_iter()))));\n    }}\n    List::from_values(frames.into_iter())\n}}").unwrap();
 
     let target = representation.actor_exit;
     let generic = actor_exit_reason(
@@ -5270,6 +5337,10 @@ fn emit_actor_failures(
         let payload = type_name(layout.payload, representation);
         let reason = coerce("reason", layout.reason, target, shapes);
         writeln!(rust, "        RuntimeError::{variant}(bytes) => {{ let exception: {payload} = crate::ExnShared::new((\"true\", Binary::from_buffer(bytes.clone()))); let reason = crate::ExnShared::new((exception, actor_source_stack(failure, {metadata}))); {reason} }},").unwrap();
+    }
+    if let Some(layout) = &failures.arithmetic {
+        let reason = coerce("reason", layout.reason, target, shapes);
+        writeln!(rust, r#"        RuntimeError::ArithmeticCall(..) => {{ let reason = crate::ExnShared::new(("badarith", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
     }
     if !failures.matched.is_empty() {
         rust.push_str("        RuntimeError::TypedMatchException { class, term, .. } => match (*class, term.as_ref()) {\n");

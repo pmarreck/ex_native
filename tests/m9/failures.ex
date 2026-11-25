@@ -84,6 +84,59 @@ defmodule NativeActorFailures do
     end
   end
 
+  def arithmetic do
+    [operation, text] = System.argv()
+    value = String.to_integer(text)
+
+    {operator, {pid, reference}} =
+      case operation do
+        "div" -> {:div, spawn_monitor(__MODULE__, :divide, [{value, 0}])}
+        "rem" -> {:rem, spawn_monitor(__MODULE__, :remainder, [{value, 0}])}
+      end
+
+    receive do
+      {:DOWN, ^reference, :process, ^pid,
+       {:badarith, [{:erlang, ^operator, [^value, 0], [error_info: %{module: :erl_erts_errors}]}, frame]}} ->
+        IO.puts(operator)
+        print_frame(frame, false)
+
+      {:DOWN, ^reference, :process, ^pid, reason} when is_atom(reason) ->
+        IO.puts(reason)
+    after
+      3_000 -> raise "missing arithmetic failure"
+    end
+  end
+
+  def divide({left, right}), do: div(left, right)
+  def remainder({left, right}), do: rem(left, right)
+
+  def distinct_frames do
+    [first, second] = System.argv()
+    {left, right} = launch_distinct(first, second)
+    observe_failure(left)
+    observe_failure(right)
+  end
+
+  defp launch_distinct(first, second) do
+    left = spawn_monitor(fn -> raise(first) end)
+
+    right = spawn_monitor(fn ->
+      raise(second)
+    end)
+
+    {left, right}
+  end
+
+  defp observe_failure({pid, reference}) do
+    receive do
+      {:DOWN, ^reference, :process, ^pid, {%RuntimeError{message: message}, [frame]}} ->
+        IO.puts(message)
+        print_frame(frame, true)
+    after
+      3_000 -> raise "missing anonymous failure"
+    end
+  end
+
   def matched do
     payload = {:payload, "a typed value"}
 

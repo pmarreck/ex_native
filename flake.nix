@@ -558,6 +558,13 @@
           races = applicationTargetWith "actor" ./tests/m9 "races" "NativeActorRaces.main/0" {
             inherit actorVendor;
           };
+          arithmetic-failures = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.arithmetic/0" {
+            inherit actorVendor;
+            cargoVendor = bigintVendor;
+          };
+          anonymous-frames = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.distinct_frames/0" {
+            inherit actorVendor;
+          };
           match-failures = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.matched/0" {
             inherit actorVendor;
           };

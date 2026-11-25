@@ -114,6 +114,28 @@ def check_races(source, application, work, env):
         assert result.stdout == b"registration and monitor races passed\n", result
 
 
+def check_arithmetic_failures(source, application, work, env):
+    oracle = ["elixir", "-r", source, "-e", "Logger.configure(level: :none); NativeActorFailures.arithmetic()"]
+    for operator, function in [("div", "divide"), ("rem", "remainder")]:
+        for value in (17, -(2**80), 2**80):
+            arguments = (operator, str(value))
+            beam = run(oracle, arguments, work, env)
+            built = run([application["executable"]], arguments, work, env)
+            assert beam.returncode == built.returncode == 0 and beam.stderr == b"", (beam, built)
+            assert beam.stdout.startswith(f"{operator}\n{function}\n".encode()), beam
+            assert beam.stdout == built.stdout, (beam, built)
+
+
+def check_anonymous_frames(source, application, work, env):
+    oracle = ["elixir", "-r", source, "-e", "Logger.configure(level: :none); NativeActorFailures.distinct_frames()"]
+    arguments = ("first", "second")
+    beam = run(oracle, arguments, work, env)
+    built = run([application["executable"]], arguments, work, env)
+    assert beam.returncode == built.returncode == 0 and beam.stderr == b"", (beam, built)
+    assert b"-launch_distinct/2-fun-0-" in beam.stdout and b"-launch_distinct/2-fun-1-" in beam.stdout, beam
+    assert beam.stdout == built.stdout, (beam, built)
+
+
 def check_match_failures(source, application, work, env):
     oracle = ["elixir", "-r", source, "-e", "Logger.configure(level: :none); NativeActorFailures.matched()"]
     for argument, tag, function in [
@@ -176,5 +198,7 @@ if __name__ == "__main__":
         check_reasons(source / "reasons.ex", paths["reasons"], work, env)
         check_failures(source / "failures.ex", paths["failures"], work, env)
         check_match_failures(source / "failures.ex", paths["match-failures"], work, env)
+        check_arithmetic_failures(source / "failures.ex", paths["arithmetic-failures"], work, env)
+        check_anonymous_frames(source / "failures.ex", paths["anonymous-frames"], work, env)
         check_races(source / "races.ex", paths["races"], work, env)
     print("Local actor references, name registration, monitors, and typed exit signals passed")
