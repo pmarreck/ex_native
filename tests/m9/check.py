@@ -111,7 +111,7 @@ def check_races(source, application, work, env):
     for command in (oracle, [application["executable"]]):
         result = run(command, (), work, env)
         assert result.returncode == 0 and result.stderr == b"", result
-        assert result.stdout == b"registration and monitor races passed\n", result
+        assert result.stdout == b"registration, monitor, and unlink races passed\n", result
 
 
 def check_arithmetic_failures(source, application, work, env):

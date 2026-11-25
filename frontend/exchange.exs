@@ -548,13 +548,26 @@ defmodule ExNative.Frontend.Exchange do
     version = if wildcard, do: nil, else: parameter(variable)
 
     if (wildcard or is_integer(version)) and (is_nil(classes) or Enum.all?(classes, &is_atom/1)) do
+      body = expression(body, id <> ".body", file, origin)
+      binding = if is_integer(version) and reads_binding?(body, version), do: version, else: nil
+
       %{
         classes: classes && Enum.map(classes, &module_name/1),
-        version: version,
-        body: expression(body, id <> ".body", file, origin)
+        version: binding,
+        body: body
       }
     end
   end
+
+  defp reads_binding?(%{kind: kind, version: version}, version) when kind in ["variable", "pin"], do: true
+
+  defp reads_binding?(term, version) when is_map(term),
+    do: term |> Map.values() |> reads_binding?(version)
+
+  defp reads_binding?(items, version) when is_list(items),
+    do: Enum.any?(items, &reads_binding?(&1, version))
+
+  defp reads_binding?(_term, _version), do: false
 
   defp catch_clause({:->, meta, [heads, body]}, id, file, fallback) do
     origin = span(file, meta, fallback)

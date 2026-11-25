@@ -12,6 +12,10 @@ defmodule NativeUpstreamExtract do
              "match?/2",
              "binding/0 and binding/1",
              "then/2",
+             "and/2",
+             "or/2",
+             "tl/1",
+             "hd/1",
              "=/2 can be reassigned",
              "=/2 can be reassigned inside a list",
              "=/2 can be reassigned inside a keyword list",
@@ -162,6 +166,7 @@ defmodule NativeUpstreamExtract do
 
       functions =
         Enum.with_index(tests, fn {name, body}, index ->
+          body = native_test_body(body, file, name)
           function = String.to_atom("upstream_case_#{index}")
 
           definition =
@@ -254,14 +259,20 @@ defmodule NativeUpstreamExtract do
 
   # The WithTest helpers always read the default value. Other than removing the
   # process dictionary reads, the selected declarations and assertions are exact.
-  defp native_declarations(forms, "kernel/with") do
-    Macro.prewalk(forms, fn
+  defp native_declarations(forms, "kernel/with"), do: substitute_process_defaults(forms)
+  defp native_declarations(forms, _file), do: forms
+
+  defp native_test_body(body, "kernel", name) when name in ["and/2", "or/2", "hd/1", "tl/1"],
+    do: substitute_process_defaults(body)
+
+  defp native_test_body(body, _file, _name), do: body
+
+  defp substitute_process_defaults(ast) do
+    Macro.prewalk(ast, fn
       {{:., _, [{:__aliases__, _, [:Process]}, :get]}, _, [:unused, default]} -> default
       node -> node
     end)
   end
-
-  defp native_declarations(forms, _file), do: forms
 
   # KernelTest has fixtures that write BEAM files and start external commands.
   # Register only the selected tests and their local helpers with real ExUnit.

@@ -1,6 +1,7 @@
 defmodule NativeActorRaces do
   def main do
     owner = self()
+    Process.flag(:trap_exit, true)
     sibling = spawn(fn ->
       receive do
         :probe -> send(owner, {:alive, self()})
@@ -10,12 +11,20 @@ defmodule NativeActorRaces do
     for _ <- 1..128 do
       registration_race()
       monitor_race()
+      unlink_race(true)
+      unlink_race(false)
+    end
+
+    receive do
+      {:EXIT, _, _} -> raise "unexpected late link signal"
+    after
+      0 -> :ok
     end
 
     send(sibling, :probe)
 
     receive do
-      {:alive, ^sibling} -> IO.puts("registration and monitor races passed")
+      {:alive, ^sibling} -> IO.puts("registration, monitor, and unlink races passed")
     after
       3_000 -> raise "sibling lost progress"
     end
@@ -101,6 +110,34 @@ defmodule NativeActorRaces do
 
     late = Process.monitor(child)
     await_down(late, child, :noproc)
+  end
+
+  defp unlink_race(detach_first) do
+    child = spawn_link(fn -> receive do :go -> exit(:finished) end end)
+    retained = Process.monitor(child)
+
+    if detach_first do
+      true = Process.unlink(child)
+      send(child, :go)
+    else
+      send(child, :go)
+      true = Process.unlink(child)
+    end
+
+    await_down(retained, child, :finished)
+
+    receive do
+      {:EXIT, ^child, :finished} ->
+        if detach_first, do: raise("unlinked child delivered a signal")
+    after
+      0 -> :ok
+    end
+
+    receive do
+      {:EXIT, ^child, _reason} -> raise "duplicate link signal"
+    after
+      0 -> :ok
+    end
   end
 
   defp await_down(reference, pid, reason) do

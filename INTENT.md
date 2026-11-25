@@ -20,3 +20,6 @@ subset, exclusions, milestones, and acceptance evidence.
 
 The [dependency license inventory](docs/dependencies.md) covers the pinned
 compiler, application profiles, and test inputs.
+
+The [runnable examples](examples/README.md) cover standalone executables,
+actors, ETF exchange with BEAM, and C calls.
