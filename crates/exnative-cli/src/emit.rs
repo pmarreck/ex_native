@@ -2485,7 +2485,13 @@ fn expression<'a>(
         ExprKind::Binary(bytes) if representation.owned_binary => {
             write!(rust, "Binary::Literal(&{bytes:?})").unwrap()
         }
-        ExprKind::Binary(bytes) => write!(rust, "&{bytes:?}").unwrap(),
+        ExprKind::Binary(bytes) => {
+            write!(
+                rust,
+                "{{ let _binary: &'static [u8] = &{bytes:?}; _binary }}"
+            )
+            .unwrap();
+        }
         ExprKind::RegexProgram {
             source,
             options,

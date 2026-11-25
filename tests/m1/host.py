@@ -15,7 +15,7 @@ def run(*command, cwd, env, status=0):
     return result
 
 
-def check(export, fixture, ffi_source, ffi_fixture, shared_source, shared_libraries, scratch):
+def check(export, fixture, ffi_source, ffi_fixture, shared_source, shared_libraries, actor_source, scratch):
     local_bin = scratch / "bin"
     local_bin.mkdir()
     compiler = local_bin / "exn"
@@ -179,6 +179,22 @@ def check(export, fixture, ffi_source, ffi_fixture, shared_source, shared_librar
         cwd=scratch, env=env, status=1,
     )
     assert b"execvp" in negative.stderr and b"No such file or directory" in negative.stderr, negative.stderr
+
+    run(
+        compiler, "build", actor_source, "--entry", "ExNativeActorLifecycle.main/0",
+        "--actor", "--release", "--out", "actor release", cwd=scratch, env=env,
+    )
+    actor_executable = (scratch / "actor release").resolve(strict=True)
+    assert run("nix-store", "-q", "--references", actor_executable, cwd=scratch, env=env).stdout == b""
+    beam_actor = run("elixir", "-r", actor_source, "-e", "ExNativeActorLifecycle.main()", cwd=scratch, env=env)
+    isolated = run(
+        "bwrap", "--unshare-all", "--die-with-parent", "--ro-bind", actor_executable, "/actor",
+        "--clearenv", "--setenv", "PATH", "/unavailable", "/actor",
+        cwd=scratch, env=env,
+    )
+    assert isolated.stdout == beam_actor.stdout == b"worker ready\nhellohello\nworker stopped\n"
+    assert isolated.stderr == beam_actor.stderr == b""
+
     sentinel = scratch / "existing"
     sentinel.write_bytes(b"retain me")
     rejected = run(

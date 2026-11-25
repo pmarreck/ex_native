@@ -10,13 +10,13 @@ The matrix tracks full requirements and gates. The [M0 report](m0.md) records th
 | R02 | verified | Checked small arithmetic, overflow promotion, demotion, and separate Cargo graphs pass the M2 integer fixtures. G03 includes further numeric operations. |
 | R03 | verified | The native target passes G07. The Tokio target runs typed actor applications and passes the G08 mailbox and source fixtures. |
 | R04 | verified | G08–G10 cover selective receive, lifecycle signals, fault isolation, race outcomes, and supervisor startup, restart, and shutdown. |
-| R05 | implemented | G07 verifies that unused functions and modules leave emitted code, dependencies, and binary bytes unchanged for hello and for an application with closures and custom enumerable dispatch. Actor reachability and broader fixed-point coverage remain open. |
+| R05 | verified | G07 covers pruning for hello, native closures and protocol dispatch, and an actor application with selective receive. The expanded actor source leaves emitted Rust, the dependency graph, and executable bytes unchanged. |
 | R06 | planned | G04–G05 with the required language corpus and comprehension fixtures |
 | R07 | verified | G06 covers native loops, explicit tail transfers, typed dispatchers, and sustained actor transfers with bounded retained memory. |
 | R08 | verified | Finite unions, typed dynamic-key maps, tuples, proper lists, and struct literals pass differential checks. Reached `@spec` contracts check arguments and returns for the admitted forms. |
 | R09 | implemented | Human and JSON diagnostics report Elixir source positions and reachable call paths. G01 verifies compiler warnings and compile failures. Runtime traces remain open. |
 | R10 | planned | G00–G11 through the complete `./test` and an Elixir differential oracle |
-| R11 | planned | Deployment independence under G07 and runtime qualification under G08–G10 |
+| R11 | verified | Linux amd64 builds run both native and Tokio-backed programs with only their executable mounted in an empty filesystem root. G08–G10 qualify the cooperative actor runtime on unmodified Tokio. |
 | R12 | verified | The M1 hello-world graph, selected features, build trace, generated Rust, and deployment tests pass. |
 
 ## Gates
@@ -398,6 +398,8 @@ An explicit `RuntimeError` or `ArgumentError` in a spawned function delivers the
 The registry lock orders link changes, process exit, and signal posting. If peer exit wins the race and converts the signal to a message, unlinking leaves that message queued. A fatal signal wakes a suspended actor and takes effect at the next poll of its task. A task that keeps running without yielding can defer termination. A monitor receives one terminal notification after the process releases its name. Supported source exceptions and throws preserve their typed reasons as described above. Other runtime failures use the coarse `:error` reason. [Erlang process reference](https://www.erlang.org/doc/system/ref_man_processes.html#receiving-exit-signals) · [Elixir process tests](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/test/elixir/process_test.exs#L122-L147)
 
 An unwinding Rust panic in an actor stops that actor with reason `:exnative_panic`. The runtime logs its PID and conceals the panic payload. The host test triggers a real panic after suspension, observes one terminal monitor message, and exchanges messages with an unaffected sibling. Actor builds retain panic unwinding. Aborts and native memory faults can still stop the executable. [Panic isolation test](../tests/m8/mailbox.rs)
+
+The host check builds the public actor lifecycle example with `exn build` and verifies the executable has no Nix store references. It mounts only that executable in an empty filesystem root and matches the request, reply, and shutdown output from pinned Elixir. [Host deployment check](../tests/m1/host.py)
 
 ## Supervisor trees
 

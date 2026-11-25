@@ -74,12 +74,38 @@ def check_specialization(source, paths, cwd, env):
         assert run(executable, *args, cwd=cwd, env=env) == oracle
 
 
+def check_actors(source, paths, cwd, env):
+    original = paths["actor-original"]
+    expanded = paths["actor-expanded"]
+    for name in ("main.rs", "Cargo.toml", "Cargo.lock"):
+        assert (Path(original["evidence"]) / name).read_bytes() == (Path(expanded["evidence"]) / name).read_bytes(), name
+    assert Path(original["executable"]).read_bytes() == Path(expanded["executable"]).read_bytes()
+    oracle = run("elixir", "-r", source, "-e", "NativePrunedActor.main()", cwd=cwd, env=env)
+    assert oracle == run(expanded["executable"], cwd=cwd, env=env) == b"reached worker\n"
+
+    baseline, extended = (
+        json.loads((Path(application["evidence"]) / "reachability.json").read_text())
+        for application in (original, expanded)
+    )
+    for key in ("functions", "adapters", "capabilities", "dependencies"):
+        assert extended[key] == baseline[key], key
+    assert extended["dependencies"] == ["tokio"], extended
+    assert "NativeUnreachedActor.main/0" in extended["excluded_functions"], extended
+
+    reached = json.loads(run(
+        "exn", "explain-reachability", source, "--actor", "--entry", "NativeUnreachedActor.main/0",
+        cwd=cwd, env=env,
+    ))
+    assert set(reached["dependencies"]) == {"tokio", "ibig", "pcre2", "unicode-segmentation"}, reached
+
+
 if __name__ == "__main__":
     source = Path(sys.argv[1]).resolve()
     specialization = Path(sys.argv[2]).resolve()
     paths = json.loads(Path(sys.argv[3]).read_text())
     with tempfile.TemporaryDirectory(prefix="exnative-pruning-") as work:
         env = {"PATH": os.environ["PATH"], "HOME": work, "ERL_FLAGS": "+S 2:2", "LANG": "C.UTF-8"}
-        check(source, paths, work, env)
+        check(source / "collectable.ex", paths, work, env)
         check_specialization(specialization, paths, work, env)
-    print("Expanded native reachability and pruning checks passed")
+        check_actors(source / "actors.ex", paths, work, env)
+    print("Expanded native and actor reachability and pruning checks passed")

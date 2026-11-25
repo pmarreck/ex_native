@@ -448,14 +448,17 @@
       pruningFixtures = pkgs.runCommand "exnative-expanded-pruning-fixtures" { } ''
         mkdir "$out"
         cat ${comprehensionFixtures}/collectable.ex ${./tests/m7/unreached.ex} > "$out/collectable.ex"
+        cat ${./tests/m7/actors.ex} ${./tests/m7/unreached-actors.ex} > "$out/actors.ex"
       '';
       m7Pruning = pkgs.runCommand "exnative-m7-pruning-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.python3 ];
       } ''
-        python3 -B ${./tests/m7/check.py} ${pruningFixtures}/collectable.ex ${./tests/m7/specialization.ex} ${applicationPaths "m7-pruning" {
+        python3 -B ${./tests/m7/check.py} ${pruningFixtures} ${./tests/m7/specialization.ex} ${applicationPaths "m7-pruning" {
           original = comprehensionApplications.enum-filter;
           expanded = applicationFor pruningFixtures "collectable" "NativeCustomCollection.filtering/0" null;
           specialization = applicationFor ./tests/m7 "specialization" "NativePrunedLayouts.main/0" bigintVendor;
+          actor-original = applicationTargetWith "actor" ./tests/m7 "actors" "NativePrunedActor.main/0" { inherit actorVendor; };
+          actor-expanded = applicationTargetWith "actor" pruningFixtures "actors" "NativePrunedActor.main/0" { inherit actorVendor; };
         }}
         touch "$out"
       '';
@@ -871,7 +874,7 @@
         runtimeInputs = [ pkgs.python3 pkgs.bubblewrap pkgs.binutils elixir beam.erlang ];
         text = ''
           exec python3 -B ${./tests/m1/host.py} ${pathExport} ${fixtures}/hello.ex ${./tests/ffi/scalars.ex} ${cFixtures} \
-            ${./tests/ffi/shared.ex} ${sharedLibraries}
+            ${./tests/ffi/shared.ex} ${sharedLibraries} ${./examples/actor-lifecycle.ex}
         '';
       };
       releaseCheck = pkgs.runCommand "exnative-release-completeness" {
