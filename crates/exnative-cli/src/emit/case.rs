@@ -1,7 +1,7 @@
 use super::{
     Mapping, Representation, actor_frames, bit_position, bit_width, borrow_expression, coerce,
-    expression, little_endian, map_lookup, match_value, needs_clone, scalar_order, source_frame,
-    sourced_error, type_name,
+    expression, improper_remainder, little_endian, map_lookup, match_value, needs_clone,
+    scalar_order, source_frame, sourced_error, type_name,
 };
 use crate::analysis::{
     BitDecoder, BitWidth, ExprKind, FunctionId, MapFieldAccess, MatchCheck, MatchFailure,
@@ -185,12 +185,22 @@ fn emit_case<'a>(
                                 rust.push_str("_list => ");
                             }
                             let count = member.heads.len();
-                            let proper =
-                                representation.shapes.list_element(member.layout).is_some();
-                            if proper {
+                            let shapes = representation.shapes;
+                            let improper = match shapes.get(member.layout) {
+                                Some(Shape::ImproperList { terminal, .. }) => Some(*terminal),
+                                _ => None,
+                            };
+                            let list =
+                                improper.is_some() || shapes.list_element(member.layout).is_some();
+                            if list {
+                                let prefix = if improper.is_some() {
+                                    "_list.0"
+                                } else {
+                                    "_list"
+                                };
                                 write!(
                                     rust,
-                                    "_list.match_prefix::<{count}>(false).map(|(_items, _rest)| ("
+                                    "{prefix}.match_prefix::<{count}>(false).map(|(_items, _rest)| ("
                                 )
                                 .unwrap();
                             } else {
@@ -199,7 +209,7 @@ fn emit_case<'a>(
                             for (index, (&head, &target)) in
                                 member.heads.iter().zip(output).enumerate()
                             {
-                                let field = if proper {
+                                let field = if list {
                                     format!("(*_items[{index}]).clone()")
                                 } else {
                                     format!("_list{}.0.clone()", ".1".repeat(index))
@@ -211,13 +221,23 @@ fn emit_case<'a>(
                                 )
                                 .unwrap();
                             }
-                            let tail = if proper {
-                                "_rest".into()
+                            let result = if let Some(terminal) = improper {
+                                improper_remainder(
+                                    "_list",
+                                    "_rest",
+                                    member.layout,
+                                    terminal,
+                                    output[count],
+                                    shapes,
+                                )
                             } else {
-                                format!("_list{}.clone()", ".1".repeat(count))
+                                let tail = if list {
+                                    "_rest".into()
+                                } else {
+                                    format!("_list{}.clone()", ".1".repeat(count))
+                                };
+                                coerce(&tail, member.tail, output[count], shapes)
                             };
-                            let result =
-                                coerce(&tail, member.tail, output[count], representation.shapes);
                             write!(rust, "{result}, )), ").unwrap();
                         }
                         if union.is_some() {
@@ -719,6 +739,13 @@ pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'
             Shape::RecursiveList(leaf) => {
                 let leaf = value_text("_leaf", *leaf, representation);
                 format!("inspect_recursive_list({value}, &|_leaf| {leaf})")
+            }
+            Shape::ImproperList { item, terminal } => {
+                let head = value_text("_head", *item, representation);
+                let terminal = value_text(&format!("&({value}).1"), *terminal, representation);
+                format!(
+                    r#"format!("[{{}} | {{}}]", ({value}).0.iter().map(|_head| {head}).collect::<Vec<_>>().join(", "), {terminal})"#
+                )
             }
             Shape::Map(Some((key, item)), _) => map_text(value, *key, *item, representation),
             Shape::Map(None, _) => "\"%{}\".to_owned()".into(),

@@ -1322,9 +1322,9 @@ impl TypedExpr {
             ExprKind::ListSequence { list, index, .. } => {
                 (from_ref(list.as_ref()), &[], index.as_deref())
             }
-            ExprKind::ListAppend(left, right) | ExprKind::ListDuplicate(left, right) => {
-                (from_ref(left), from_ref(right), None)
-            }
+            ExprKind::ListAppend(left, right)
+            | ExprKind::ListAppendTail { left, right, .. }
+            | ExprKind::ListDuplicate(left, right) => (from_ref(left), from_ref(right), None),
             ExprKind::TrimPattern(_, value, pattern) => (from_ref(value), from_ref(pattern), None),
             ExprKind::BinaryCopy(text, count) => (from_ref(text), from_ref(count), None),
             ExprKind::ListFlatten { list, tail } => (from_ref(list), &[], tail.as_deref()),
@@ -2024,6 +2024,12 @@ pub enum ExprKind {
         default: Option<Box<TypedExpr>>,
     },
     ListAppend(Box<TypedExpr>, Box<TypedExpr>),
+    ListAppendTail {
+        left: Box<TypedExpr>,
+        right: Box<TypedExpr>,
+        element: Type,
+        layouts: Vec<Type>,
+    },
     ListFlatten {
         list: Box<TypedExpr>,
         tail: Option<Box<TypedExpr>>,
@@ -2589,6 +2595,9 @@ fn lower_functions<'a>(
                             let leaf = analyzer.shapes.union(leaves);
                             layout = analyzer.shapes.recursive_list(leaf);
                         }
+                    }
+                    if extends_recursive_tail(body, instance) {
+                        layout = widen_improper_return(&mut analyzer.shapes, layout);
                     }
                     analyzer
                         .return_layouts
@@ -3350,6 +3359,15 @@ impl Analyzer<'_> {
                             &tail.span,
                         ));
                     }
+                    let terminals: BTreeMap<_, _> = members
+                        .iter()
+                        .filter_map(|&member| match self.shapes.get(member) {
+                            Some(Shape::ImproperList { item, terminal }) => {
+                                Some((*terminal, *item))
+                            }
+                            _ => None,
+                        })
+                        .collect();
                     let layouts: Vec<_> = members
                         .iter()
                         .map(|&member| {
@@ -3362,6 +3380,16 @@ impl Analyzer<'_> {
                                     items.iter().map(|item| item.ty),
                                     member,
                                 )
+                            } else if let Some((item, terminal)) = match self.shapes.get(member) {
+                                Some(Shape::ImproperList { item, terminal }) => {
+                                    Some((*item, *terminal))
+                                }
+                                _ => terminals.get(&member).map(|&item| (item, member)),
+                            } {
+                                let item = self
+                                    .shapes
+                                    .union(items.iter().map(|item| item.ty).chain([item]));
+                                self.shapes.improper_list(item, terminal)
                             } else {
                                 items.iter().rev().fold(member, |tail, item| {
                                     self.shapes.improper_cons(item.ty, tail)
@@ -5073,24 +5101,26 @@ impl Analyzer<'_> {
             }
             Adapter::ListAccess(operation) => {
                 let value = args.next().expect("resolved list access arity");
-                let output: Vec<_> = self
-                    .shapes
-                    .alternatives(&value.ty)
-                    .iter()
-                    .filter_map(|&member| {
-                        if let Some(Shape::ImproperCons { head, tail }) = self.shapes.get(member) {
-                            return Some(match operation {
-                                ListAccess::Head => *head,
-                                ListAccess::Tail => *tail,
+                let mut output = Vec::new();
+                for &member in self.shapes.alternatives(&value.ty) {
+                    match self.shapes.get(member) {
+                        Some(Shape::ImproperList { item, terminal }) => match operation {
+                            ListAccess::Head => output.push(*item),
+                            ListAccess::Tail => output.extend([member, *terminal]),
+                        },
+                        Some(Shape::ImproperCons { head, tail }) => output.push(match operation {
+                            ListAccess::Head => *head,
+                            ListAccess::Tail => *tail,
+                        }),
+                        _ if let Some(element) = self.shapes.list_element(member).flatten() => {
+                            output.push(match operation {
+                                ListAccess::Head => element,
+                                ListAccess::Tail => member,
                             });
                         }
-                        let element = self.shapes.list_element(member).flatten()?;
-                        Some(match operation {
-                            ListAccess::Head => element,
-                            ListAccess::Tail => member,
-                        })
-                    })
-                    .collect();
+                        _ => {}
+                    }
+                }
                 let ty = if output.is_empty() {
                     Type::Atom
                 } else {
@@ -6109,18 +6139,28 @@ impl Analyzer<'_> {
             Adapter::ListAppend => {
                 let left = args.next().expect("resolved list append arity");
                 let right = args.next().expect("resolved list append arity");
-                let mut elements = Vec::new();
-                for list in [&left, &right] {
-                    if !self.shapes.is_list_domain(list.ty) {
-                        return Err(self.reject("EXN-TYPE", "expected a proper list", &list.span));
-                    }
-                    elements.extend(
-                        self.shapes
-                            .alternatives(&list.ty)
-                            .iter()
-                            .filter_map(|ty| self.shapes.list_element(*ty).flatten()),
-                    );
+                if !self.shapes.is_list_domain(left.ty) {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "++ requires a proper left list",
+                        &left.span,
+                    ));
                 }
+                let mut elements: Vec<_> = self
+                    .shapes
+                    .alternatives(&left.ty)
+                    .iter()
+                    .filter_map(|&ty| self.shapes.list_element(ty).flatten())
+                    .collect();
+                if !self.shapes.is_list_domain(right.ty) {
+                    return self.list_append_tail(left, right, elements);
+                }
+                elements.extend(
+                    self.shapes
+                        .alternatives(&right.ty)
+                        .iter()
+                        .filter_map(|&ty| self.shapes.list_element(ty).flatten()),
+                );
                 let element = (!elements.is_empty()).then(|| self.shapes.union(elements));
                 (
                     self.shapes.list(element),
@@ -6170,7 +6210,10 @@ impl Analyzer<'_> {
                     .iter()
                     .filter_map(|&ty| {
                         if end == ListEnd::First
-                            && let Some(Shape::ImproperCons { head, .. }) = self.shapes.get(ty)
+                            && let Some(
+                                Shape::ImproperCons { head, .. }
+                                | Shape::ImproperList { item: head, .. },
+                            ) = self.shapes.get(ty)
                         {
                             Some(*head)
                         } else {
@@ -6670,6 +6713,68 @@ impl Analyzer<'_> {
             ]),
         );
         (result.ty, ExprKind::Block(vec![source, result]))
+    }
+
+    fn list_append_tail(
+        &mut self,
+        left: TypedExpr,
+        right: TypedExpr,
+        mut elements: Vec<Type>,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        if elements.is_empty() {
+            return Ok((right.ty, ExprKind::Block(vec![left, right])));
+        }
+        let alternatives = self.shapes.alternatives(&right.ty).to_vec();
+        let mut terminals = Vec::with_capacity(alternatives.len());
+        for &ty in &alternatives {
+            let terminal = match self.shapes.get(ty) {
+                Some(Shape::ImproperCons { .. }) => {
+                    let (heads, terminal) = self.shapes.cons_prefix(ty);
+                    elements.extend(heads);
+                    Some(terminal)
+                }
+                Some(Shape::ImproperList { item, terminal }) => {
+                    elements.push(*item);
+                    Some(*terminal)
+                }
+                Some(Shape::RecursiveList(_)) => {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "++ requires a finite element layout for a recursive right list",
+                        &right.span,
+                    ));
+                }
+                _ => match self.shapes.list_element(ty) {
+                    Some(element) => {
+                        elements.extend(element);
+                        None
+                    }
+                    None => Some(ty),
+                },
+            };
+            terminals.push(terminal);
+        }
+        let element = self.shapes.union(elements);
+        let layouts: Vec<_> = terminals
+            .into_iter()
+            .map(|terminal| match terminal {
+                Some(terminal) => self.shapes.improper_list(element, terminal),
+                None => self.shapes.list(Some(element)),
+            })
+            .collect();
+        let ty = self
+            .shapes
+            .union(alternatives.into_iter().chain(layouts.iter().copied()));
+        self.record_capability("list-append-tail", "++");
+        Ok((
+            ty,
+            ExprKind::ListAppendTail {
+                left: Box::new(left),
+                right: Box::new(right),
+                element,
+                layouts,
+            },
+        ))
     }
 
     fn map_insert(
@@ -7268,6 +7373,53 @@ fn wraps_recursive_call(expr: &TypedExpr, target: &FunctionId, nested: bool) -> 
         }
         _ => false,
     }
+}
+
+fn extends_recursive_tail(expr: &TypedExpr, target: &FunctionId) -> bool {
+    match &expr.kind {
+        ExprKind::Case { clauses, .. } => clauses
+            .iter()
+            .any(|clause| extends_recursive_tail(&clause.body, target)),
+        ExprKind::Cond(clauses) => clauses
+            .iter()
+            .any(|(_, body)| extends_recursive_tail(body, target)),
+        ExprKind::Block(items) => items
+            .last()
+            .is_some_and(|item| extends_recursive_tail(item, target)),
+        ExprKind::ConsVariants { tail, .. } => {
+            matches!(&tail.kind, ExprKind::Call(callee, _) if callee == target)
+        }
+        _ => false,
+    }
+}
+
+fn widen_improper_return(shapes: &mut Shapes, layout: Type) -> Type {
+    let mut leaves = BTreeSet::new();
+    let mut terminals = BTreeSet::new();
+    let mut base = Vec::new();
+    for &member in shapes.alternatives(&layout) {
+        match shapes.get(member) {
+            Some(Shape::ImproperCons { .. }) => {
+                let (prefix, terminal) = shapes.cons_prefix(member);
+                leaves.extend(prefix);
+                terminals.insert(terminal);
+            }
+            Some(Shape::ImproperList { item, terminal }) => {
+                leaves.insert(*item);
+                terminals.insert(*terminal);
+            }
+            _ => base.push(member),
+        }
+    }
+    let Some(terminal) = terminals.pop_first() else {
+        return layout;
+    };
+    if !terminals.is_empty() || terminal.comparison_rank().is_none() {
+        return layout;
+    }
+    let item = shapes.union(leaves);
+    let list = shapes.improper_list(item, terminal);
+    shapes.union(base.into_iter().chain([list]))
 }
 
 fn is_actor_operation(id: &FunctionId) -> bool {

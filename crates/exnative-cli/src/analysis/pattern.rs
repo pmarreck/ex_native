@@ -977,11 +977,12 @@ impl Analyzer<'_> {
         outer: &[(u32, Type)],
     ) -> Result<bool, Diagnostic> {
         if let Some(tail) = tail
-            && self
-                .shapes
-                .alternatives(&subject.ty)
-                .iter()
-                .any(|&member| matches!(self.shapes.get(member), Some(Shape::ImproperCons { .. })))
+            && self.shapes.alternatives(&subject.ty).iter().any(|&member| {
+                matches!(
+                    self.shapes.get(member),
+                    Some(Shape::ImproperCons { .. } | Shape::ImproperList { .. })
+                )
+            })
         {
             return self.cons_pattern(items, tail, span, subject, plan, caller, outer);
         }
@@ -1107,6 +1108,10 @@ impl Analyzer<'_> {
                     layout
                 };
                 (vec![element; count], tail)
+            } else if let Some(Shape::ImproperList { item, terminal }) = self.shapes.get(layout) {
+                let items = vec![*item; count];
+                let tail = self.shapes.union([layout, *terminal]);
+                (items, tail)
             } else {
                 let mut tail = layout;
                 let mut heads = Vec::new();

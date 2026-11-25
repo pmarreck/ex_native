@@ -107,6 +107,11 @@ fn render(ty: Type, representation: Representation<'_>) -> String {
                 }});").unwrap();
                 body
             }
+            Shape::ImproperList { item, terminal } => {
+                let item = function(*item);
+                let terminal = function(*terminal);
+                format!("let mut _items = value.0.iter(); out.cons(value.0.len(), |out, _| {item}(out, _items.next().expect(\"cons cell index\")), |out| {terminal}(out, &value.1));")
+            }
             _ => unreachable!("analysis admitted a supported inspection layout"),
         },
     }

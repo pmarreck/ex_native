@@ -113,6 +113,44 @@ impl Equality {
                 [(*left_head, *right_head), (*left_tail, *right_tail)].into_iter(),
                 representation,
             ),
+            (
+                Some(Shape::ImproperList {
+                    item: left_item,
+                    terminal: left_terminal,
+                }),
+                Some(Shape::ImproperList {
+                    item: right_item,
+                    terminal: right_terminal,
+                }),
+            ) => {
+                let item = self.require(exact, *left_item, *right_item, representation);
+                let terminal = self.require(exact, *left_terminal, *right_terminal, representation);
+                format!(
+                    "_left.0.len() == _right.0.len() && _left.0.iter().zip(_right.0.iter()).all(|(left, right)| {item}(left, right)) && {terminal}(&_left.1, &_right.1)"
+                )
+            }
+            (Some(Shape::ImproperList { item, terminal }), Some(Shape::ImproperCons { .. })) => {
+                let (heads, tail) = shapes.cons_prefix(right);
+                let mut test = format!("_left.0.len() == {} ", heads.len());
+                let mut depth = String::new();
+                for head in heads {
+                    let compare = self.require(exact, *item, head, representation);
+                    write!(
+                        test,
+                        "&& {compare}(_items.next().expect(\"cons cell index\"), &_right{depth}.0) "
+                    )
+                    .unwrap();
+                    depth.push_str(".1");
+                }
+                let compare = self.require(exact, *terminal, tail, representation);
+                format!(
+                    "{{ let mut _items = _left.0.iter(); {test}&& {compare}(&_left.1, &_right{depth}) }}"
+                )
+            }
+            (Some(Shape::ImproperCons { .. }), Some(Shape::ImproperList { .. })) => {
+                let compare = self.require(exact, right, left, representation);
+                format!("{compare}(_right, _left)")
+            }
             (Some(Shape::RecursiveList(leaf)), _) => {
                 self.recursive_list(exact, *leaf, right, "_left", "_right", representation)
             }

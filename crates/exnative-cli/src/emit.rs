@@ -1187,6 +1187,15 @@ fn emit_shape(rust: &mut String, id: usize, shape: &Shape, representation: Repre
         Shape::ImproperCons { head, tail } => {
             emit_product(rust, representation, id, [*head, *tail].into_iter());
         }
+        Shape::ImproperList { item, terminal } => {
+            let item = type_name(*item, representation);
+            let terminal = type_name(*terminal, representation);
+            writeln!(
+                rust,
+                "type Shape{id} = crate::ExnShared<(List<{item}>, {terminal})>;\n"
+            )
+            .unwrap();
+        }
         Shape::Struct { fields, .. } => {
             emit_product(rust, representation, id, fields.iter().map(|(_, ty)| *ty));
         }
@@ -1467,6 +1476,22 @@ fn list_access(
         };
         return coerce(&format!("{value}.{index}.clone()"), ty, result, shapes);
     }
+    if let Some(Shape::ImproperList { item, terminal }) = shapes.get(source) {
+        return match operation {
+            ListAccess::Head => coerce(
+                &format!("{value}.0.first().expect(\"nonempty improper list\").clone()"),
+                *item,
+                result,
+                shapes,
+            ),
+            ListAccess::Tail => {
+                let tail = improper_remainder(value, "_rest", source, *terminal, result, shapes);
+                format!(
+                    "{{ let (_, _rest) = {value}.0.match_prefix::<1>(false).expect(\"nonempty improper list\"); {tail} }}"
+                )
+            }
+        };
+    }
     let Some(element) = shapes.list_element(source).flatten() else {
         return "return Err(RuntimeError::NonemptyList)".into();
     };
@@ -1481,6 +1506,24 @@ fn list_access(
         ),
     };
     coerce(&read, ty, result, shapes)
+}
+
+fn improper_remainder(
+    value: &str,
+    rest: &str,
+    source: Type,
+    terminal: Type,
+    result: Type,
+    shapes: &Shapes,
+) -> String {
+    let empty = coerce(&format!("{value}.1.clone()"), terminal, result, shapes);
+    let nonempty = coerce(
+        &format!("crate::ExnShared::new(({rest}, {value}.1.clone()))"),
+        source,
+        result,
+        shapes,
+    );
+    format!("if {rest}.len() == 0 {{ {empty} }} else {{ {nonempty} }}")
 }
 
 fn list_endpoint(
@@ -1501,9 +1544,16 @@ fn list_endpoint(
         dispatch.push('}');
         return dispatch;
     }
-    if let Some(Shape::ImproperCons { head, .. }) = shapes.get(source) {
+    if let Some(Shape::ImproperCons { head, .. } | Shape::ImproperList { item: head, .. }) =
+        shapes.get(source)
+    {
         if end == ListEnd::First {
-            return coerce(&format!("{value}.0.clone()"), *head, result, shapes);
+            let head_value = if matches!(shapes.get(source), Some(Shape::ImproperList { .. })) {
+                format!("{value}.0.first().expect(\"nonempty improper list\").clone()")
+            } else {
+                format!("{value}.0.clone()")
+            };
+            return coerce(&head_value, *head, result, shapes);
         }
         let function = if empty == ListFallback::Raise {
             "List.last!/1"
@@ -3837,6 +3887,43 @@ fn expression<'a>(
                 rust.push_str("List::from_values(_items.into_iter()) }");
             }
         }
+        ExprKind::ListAppendTail {
+            left,
+            right,
+            element,
+            layouts,
+        } => {
+            let shapes = representation.shapes;
+            rust.push_str("{ let _left = ");
+            expression(left, indices, rust, line, mappings, representation);
+            write!(
+                rust,
+                "; let _right: {} = ",
+                type_name(right.ty, representation)
+            )
+            .unwrap();
+            expression(right, indices, rust, line, mappings, representation);
+            rust.push_str("; let mut _items = Vec::new(); ");
+            collect_list_items(rust, "&_left", left.ty, *element, false, shapes);
+            let empty = coerce("_right", right.ty, expr.ty, shapes);
+            write!(
+                rust,
+                "if _items.is_empty() {{ {empty} }} else {{ let items = _items; "
+            )
+            .unwrap();
+            if let (Type::Shape(id), Some(Shape::Union(members))) = (right.ty, shapes.get(right.ty))
+            {
+                rust.push_str("match _right { ");
+                for (index, (&member, &layout)) in members.iter().zip(layouts).enumerate() {
+                    let result = append_tail(member, layout, expr.ty, shapes);
+                    write!(rust, "Shape{id}::V{index}(_right) => {result}, ").unwrap();
+                }
+                rust.push('}');
+            } else {
+                rust.push_str(&append_tail(right.ty, layouts[0], expr.ty, shapes));
+            }
+            rust.push_str(" } }");
+        }
         ExprKind::ListFlatten { list, tail } => {
             let shapes = representation.shapes;
             rust.push_str("{ let _list = ");
@@ -4728,7 +4815,7 @@ fn improper_test(value: &str, ty: Type, shapes: &Shapes) -> String {
         return result;
     }
     match shapes.get(ty) {
-        Some(Shape::ImproperCons { .. }) => "\"true\"".into(),
+        Some(Shape::ImproperCons { .. } | Shape::ImproperList { .. }) => "\"true\"".into(),
         _ if shapes.is_flattenable_list(ty) => "\"false\"".into(),
         _ => "return Err(RuntimeError::FunctionClause(\"List.improper?/1\"))".into(),
     }
@@ -4757,6 +4844,17 @@ fn list_length(value: &str, ty: Type, representation: Representation<'_>) -> Str
 }
 
 fn prepend_cons(items: &[TypedExpr], tail: Type, result: Type, shapes: &Shapes) -> String {
+    if let Some(Shape::ImproperList { item, terminal }) = shapes.get(result) {
+        let mut text = String::from("{ let _prefix = [");
+        for (index, value) in items.iter().enumerate() {
+            let converted = coerce(&format!("_head{index}"), value.ty, *item, shapes);
+            write!(text, "{converted}, ").unwrap();
+        }
+        text.push_str("]; ");
+        let result = prepend_improper("_prefix", "_tail", tail, *item, *terminal, shapes);
+        write!(text, "{result} }}").unwrap();
+        return text;
+    }
     if let Some(element) = shapes.list_element(result).flatten() {
         let mut result_text = String::from("{ let items = [");
         for (index, item) in items.iter().enumerate() {
@@ -4774,6 +4872,63 @@ fn prepend_cons(items: &[TypedExpr], tail: Type, result: Type, shapes: &Shapes) 
         .fold("_tail".to_owned(), |tail, (index, _)| {
             format!("crate::ExnShared::new((_head{index}, {tail}))")
         })
+}
+
+fn prepend_improper(
+    items: &str,
+    tail: &str,
+    source: Type,
+    item: Type,
+    terminal: Type,
+    shapes: &Shapes,
+) -> String {
+    match shapes.get(source) {
+        Some(Shape::ImproperList { item: old, .. }) => {
+            let prefix = if *old == item {
+                format!("_existing.prepend({items}.into_iter())")
+            } else {
+                let existing = coerce("value.clone()", *old, item, shapes);
+                format!(
+                    "List::from_values({items}.into_iter().chain(_existing.iter().map(|value| {existing})).collect::<Vec<_>>().into_iter())"
+                )
+            };
+            format!(
+                "{{ let (_existing, _terminal) = crate::ExnShared::unwrap_or_clone({tail}); crate::ExnShared::new(({prefix}, _terminal)) }}"
+            )
+        }
+        Some(Shape::ImproperCons { .. }) => {
+            let (heads, original_terminal) = shapes.cons_prefix(source);
+            let mut offset = String::new();
+            let mut prefix = String::new();
+            for head in heads {
+                let value = coerce(&format!("{tail}{offset}.0.clone()"), head, item, shapes);
+                write!(prefix, "{value}, ").unwrap();
+                offset.push_str(".1");
+            }
+            let terminal = coerce(
+                &format!("{tail}{offset}.clone()"),
+                original_terminal,
+                terminal,
+                shapes,
+            );
+            format!(
+                "{{ let mut _extended = {items}; _extended.extend([{prefix}]); crate::ExnShared::new((List::from_values(_extended.into_iter()), {terminal})) }}"
+            )
+        }
+        _ => {
+            let terminal = coerce(tail, source, terminal, shapes);
+            format!("crate::ExnShared::new((List::from_values({items}.into_iter()), {terminal}))")
+        }
+    }
+}
+
+fn append_tail(source: Type, layout: Type, result: Type, shapes: &Shapes) -> String {
+    let appended = if let Some(Shape::ImproperList { item, terminal }) = shapes.get(layout) {
+        prepend_improper("items", "_right", source, *item, *terminal, shapes)
+    } else {
+        list_prepend("_right", source, layout, shapes)
+    };
+    coerce(&appended, layout, result, shapes)
 }
 
 fn list_wrap(value: &str, source: Type, target: Type) -> String {

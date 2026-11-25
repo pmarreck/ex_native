@@ -12,6 +12,10 @@ pub enum Shape {
         head: Type,
         tail: Type,
     },
+    ImproperList {
+        item: Type,
+        terminal: Type,
+    },
     ListPrefix {
         element: Type,
         facts: ListFacts,
@@ -98,9 +102,13 @@ impl Shapes {
     pub fn contains_foreign_handle(&self, ty: Type) -> bool {
         match self.get(ty) {
             Some(Shape::ForeignHandle(_)) => true,
-            Some(Shape::ImproperCons { head, tail }) => {
-                self.contains_foreign_handle(*head) || self.contains_foreign_handle(*tail)
-            }
+            Some(
+                Shape::ImproperCons { head, tail }
+                | Shape::ImproperList {
+                    item: head,
+                    terminal: tail,
+                },
+            ) => self.contains_foreign_handle(*head) || self.contains_foreign_handle(*tail),
             Some(
                 Shape::Union(fields)
                 | Shape::Tuple(fields)
@@ -195,6 +203,9 @@ impl Shapes {
                     .chain([tail])
                     .all(|field| self.inspect_layouts(field, layouts))
             }
+            Some(Shape::ImproperList { item, terminal }) => {
+                self.inspect_layouts(*item, layouts) && self.inspect_layouts(*terminal, layouts)
+            }
             Some(Shape::Struct { module, fields, .. })
                 if let Some(inspection) = self.struct_inspection(module) =>
             {
@@ -256,7 +267,9 @@ impl Shapes {
             }
             Some(Shape::List(field)) => field.is_none_or(|field| self.has_exact_hash(field)),
             Some(Shape::ListPrefix { element, .. }) => self.has_exact_hash(*element),
-            Some(Shape::RecursiveList(_) | Shape::ImproperCons { .. }) => false,
+            Some(
+                Shape::RecursiveList(_) | Shape::ImproperCons { .. } | Shape::ImproperList { .. },
+            ) => false,
             Some(Shape::Map(..)) => false,
             Some(Shape::Closure { .. }) => false,
             Some(
@@ -287,9 +300,13 @@ impl Shapes {
             Some(Shape::List(inner)) => inner.is_none_or(|ty| self.is_sendable(ty)),
             Some(Shape::ListPrefix { element, .. }) => self.is_sendable(*element),
             Some(Shape::RecursiveList(element)) => self.is_sendable(*element),
-            Some(Shape::ImproperCons { head, tail }) => {
-                self.is_sendable(*head) && self.is_sendable(*tail)
-            }
+            Some(
+                Shape::ImproperCons { head, tail }
+                | Shape::ImproperList {
+                    item: head,
+                    terminal: tail,
+                },
+            ) => self.is_sendable(*head) && self.is_sendable(*tail),
             Some(Shape::Map(fields, _)) => {
                 fields.is_none_or(|(key, value)| self.is_sendable(key) && self.is_sendable(value))
             }
@@ -428,12 +445,20 @@ impl Shapes {
         self.intern(Shape::ImproperCons { head, tail })
     }
 
+    pub fn improper_list(&mut self, item: Type, terminal: Type) -> Type {
+        self.intern(Shape::ImproperList { item, terminal })
+    }
+
     pub fn is_elixir_list(&self, ty: Type) -> bool {
         self.alternatives(&ty).iter().all(|&member| {
             self.list_element(member).is_some()
                 || matches!(
                     self.get(member),
-                    Some(Shape::RecursiveList(_) | Shape::ImproperCons { .. })
+                    Some(
+                        Shape::RecursiveList(_)
+                            | Shape::ImproperCons { .. }
+                            | Shape::ImproperList { .. }
+                    )
                 )
         })
     }

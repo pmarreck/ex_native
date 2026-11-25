@@ -713,6 +713,11 @@
           ${applicationFor ./tests/upstream "list-effects" "NativeListEffects.improper/0" null} "$argument" > cons-native.out
           diff -u cons-beam.out cons-native.out
         done
+        for count in 0 1 2 3 16 256; do
+          elixir -r ${./tests/upstream/list-effects.ex} -e "NativeListEffects.variable_improper()" -- "$count" > variable-beam.out
+          ${applicationWith ./tests/upstream "list-effects" "NativeListEffects.variable_improper/0" { cargoVendor = bigintVendor; ryu = floatShort; }} "$count" > variable-native.out
+          diff -u variable-beam.out variable-native.out
+        done
         for pair in "0 0" "-2 2" "-4 1" "-7000000000000000000000 2" "8000000000000000000000 2" "1 9000000000000000000000" "-2 -1"; do
           read -r index width <<< "$pair"
           elixir -r ${./tests/upstream/grapheme-range.ex} -e "NativeGraphemeRange.main()" -- "$index" "$width" > text-beam.out

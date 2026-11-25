@@ -521,6 +521,7 @@ fn native_name(ty: Type, shapes: &Shapes) -> &'static str {
             Shape::RecursiveList(_) => "a recursive proper list",
             Shape::ImproperCons { .. } => "an improper list",
             Shape::Tuple(_) => "a fixed-shape tuple",
+            Shape::ImproperList { .. } => "an improper list",
             Shape::Map(..) => "a typed map",
             Shape::Struct { .. } => "a struct",
             Shape::Function { .. } => "a named function capture",

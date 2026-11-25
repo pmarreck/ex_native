@@ -1,4 +1,51 @@
 defmodule NativeListEffects do
+  def variable_improper do
+    [argument] = System.argv()
+    count = String.to_integer(argument)
+    value = improper_chain(count)
+    IO.puts(is_list(value))
+    try do
+      IO.puts(List.improper?(value))
+    rescue
+      FunctionClauseError -> IO.puts("improper? error")
+    end
+    IO.puts(inspect(value))
+    IO.puts(inspect(List.wrap(value)))
+    IO.puts(value === [2, 1 | :terminal])
+    IO.puts([0 | value] == [0, 2.0, 1.0 | :terminal])
+
+    prefix = List.duplicate(:prefix, rem(count, 3))
+    IO.puts(inspect(mark("left", prefix) ++ mark("right", value)))
+    suffix = if count == 3, do: ["proper"], else: [:one, :two | 17]
+    IO.puts(inspect(prefix ++ suffix))
+
+    case value do
+      [first, second | rest] ->
+        IO.puts(first)
+        IO.puts(second)
+        IO.puts(inspect(rest))
+      [first | rest] ->
+        IO.puts(first)
+        IO.puts(inspect(rest))
+      :terminal -> IO.puts("empty")
+    end
+
+    if is_list(value) do
+      IO.puts(hd(value))
+      IO.puts(inspect(tl(value)))
+      IO.puts(List.first(value))
+    end
+
+    try do
+      IO.puts(length(value))
+    rescue
+      ArgumentError -> IO.puts("length error")
+    end
+  end
+
+  defp improper_chain(0), do: :terminal
+  defp improper_chain(number), do: [number | improper_chain(number - 1)]
+
   def main do
     input = System.argv()
     list = if List.first(input) == "missing", do: :bad, else: input
