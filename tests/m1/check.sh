@@ -142,6 +142,50 @@ check_application calls Calls.main/0 'from a cross-module call\n'
 check_application defaults Defaults.main/0 'from a default argument\nfrom an explicit argument\n'
 check_application sigil NativeSigil.main/0 'CAFÉ\n'
 
+run 0 exnative explain-reachability "$fixtures/hello.ex" --native
+check_json "$stdout" '.entry == "Hello.main/0"'
+
+cat >ambiguous.ex <<'ELIXIR'
+defmodule FirstEntry do
+  def main, do: IO.puts("first")
+end
+
+defmodule SecondEntry do
+  def main, do: IO.puts("second")
+end
+ELIXIR
+run 1 exnative check ambiguous.ex --native --diagnostics json
+check_json "$stderr" '
+    .code == "EXN-ENTRY" and (.message | contains("FirstEntry.main/0, SecondEntry.main/0"))
+'
+run 0 exnative explain-reachability ambiguous.ex --native --entry SecondEntry.main/0
+check_json "$stdout" '.entry == "SecondEntry.main/0"'
+
+cat >no-entry.ex <<'ELIXIR'
+defmodule NoEntry do
+  def main(_), do: :wrong_arity
+  defp main, do: :private
+  def other, do: main()
+end
+ELIXIR
+run 1 exnative check no-entry.ex --native --diagnostics json
+check_json "$stderr" '.code == "EXN-ENTRY" and (.message | contains("no public main/0"))'
+
+cat >script.exs <<'ELIXIR'
+defmodule ScriptEntry do
+  def main, do: IO.puts("main entry")
+  def start, do: IO.puts("script entry")
+end
+
+ScriptEntry.start()
+ELIXIR
+run 0 exnative explain-reachability script.exs --native
+expect_bytes "$stderr" ''
+check_json "$stdout" '.entry == "ScriptEntry.start/0"'
+compiler 0 explain-reachability script.exs ScriptEntry.main/0
+expect_bytes "$stderr" ''
+check_json "$stdout" '.entry == "ScriptEntry.main/0"'
+
 hello=$(artifact hello executable) && pruned=$(artifact pruned executable) || exit
 cmp -s "$hello" "$pruned" || die 'unreached code changed the executable'
 hello_evidence=$(artifact hello evidence) && pruned_evidence=$(artifact pruned evidence) || exit

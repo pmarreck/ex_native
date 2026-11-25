@@ -136,6 +136,27 @@ for profile in --release --fast; do
     output "$args_output"
 done
 
+cat >entry-script.exs <<'ELIXIR'
+defmodule EntryScript do
+  def main, do: IO.puts("alternate entry")
+  def start, do: IO.puts(Enum.join(System.argv(), "|"))
+end
+
+EntryScript.start()
+ELIXIR
+run 0 elixir entry-script.exs 'two words' café
+output $'two words|café\n'
+run 0 exn run entry-script.exs --native --release -- 'two words' café
+output $'two words|café\n'
+if grep -Fq '[EXN-FRONTEND-OUTPUT]' "$stderr"; then fail 'script entry ran during compilation'; fi
+run 0 exn run entry-script.exs --entry EntryScript.main/0 --native --release -- 'two words' café
+output $'alternate entry\n'
+if grep -Fq '[EXN-FRONTEND-OUTPUT]' "$stderr"; then fail 'explicit entry allowed script compile-time output'; fi
+cp entry-script.exs entry-script.exn || fail 'could not prepare .exn fixture'
+run 0 exn run entry-script.exn --native --release -- 'two words' café
+output $'two words|café\n'
+if grep -Fq '[EXN-FRONTEND-OUTPUT]' "$stderr"; then fail '.exn entry ran during compilation'; fi
+
 worker_args=(arguments.ex --entry Arguments.wait/0 --actor --release)
 run 0 exn build "${worker_args[@]}" --workers 3 --out 'argument workers'
 direct=(./'argument workers' --workers 42)

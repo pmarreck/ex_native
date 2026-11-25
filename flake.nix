@@ -519,10 +519,25 @@
         timeout 60s cargo test --frozen --target ${target}
         touch "$out"
       '';
+      actorPanicSource = pkgs.runCommand "exnative-generated-actor-panic-probe" {
+        nativeBuildInputs = [ compiler ];
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        exnative emit-rust ${./examples/actor-lifecycle.ex} --entry ExNativeActorLifecycle.main/0 --actor --out-dir "$out"
+        substituteInPlace "$out/src/main.rs" --replace-fail 'fn main() ->' 'fn source_main() ->'
+        printf '\n' >> "$out/src/main.rs"
+        cat ${./tests/m8/release-panic.rs} >> "$out/src/main.rs"
+      '';
+      actorPanic = builder {
+        src = actorPanicSource;
+        inherit actorVendor;
+        cargoVendor = bigintVendor;
+      };
       m8Actors = pkgs.runCommand "exnative-m8-actor-source-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
         bash ${./tests/m8/check.sh} ${./tests/m8} ${./examples} ${applicationPaths "m8-actors" {
+          panic = actorPanic;
           wait = applicationTargetWith "actor" ./tests/m8 "wait" "NativeActorWait.main/0" {
             inherit actorVendor;
             cargoVendor = bigintVendor;
@@ -1132,6 +1147,14 @@
             ${./tests/ffi/shared.ex} ${sharedLibraries} ${./examples/actor-lifecycle.ex}
         '';
       };
+      benchmark = pkgs.writeShellApplication {
+        name = "exnative-benchmark";
+        runtimeInputs = [ compiler elixir beam.erlang pkgs.util-linux ];
+        text = ''
+          export ERL_FLAGS="+S 2:2"
+          exec elixir ${./benchmarks/run.exs} ${./benchmarks/sequential.ex} ${./benchmarks/mailbox.ex} ${./examples/parallel-mandelbrot.ex} "$@"
+        '';
+      };
       applicationNotices = import ./nix/application-notices.nix {
         inherit pkgs rust elixir regexPcre2 fastAllocator;
         erlang = beam.erlang;
@@ -1154,6 +1177,7 @@
         inherit m0;
         hello = applications.hello;
         host-check = hostCheck;
+        bench = benchmark;
         release-check = releaseCheck;
         application-notices = applicationNotices;
       };

@@ -12,6 +12,13 @@ defmodule ExNativeParallelMandelbrot do
     IO.puts(checksum(side, limit, actors))
   end
 
+  def benchmark do
+    [warm_side, warm_limit, side, limit, actors] = Enum.map(System.argv(), &String.to_integer/1)
+    IO.puts("ready")
+    IO.puts(checksum(warm_side, warm_limit, actors))
+    IO.puts(checksum(side, limit, actors))
+  end
+
   @spec checksum(integer(), integer(), integer()) :: integer()
   defp checksum(side, limit, actors) do
     parent = self()
@@ -60,8 +67,14 @@ defmodule ExNativeParallelMandelbrot do
     if real_squared + imaginary_squared > 4.0 do
       count
     else
-      escape(real_squared - imaginary_squared + real, 2.0 * zr * zi + imaginary,
-        real, imaginary, limit, count + 1)
+      escape(
+        real_squared - imaginary_squared + real,
+        2.0 * zr * zi + imaginary,
+        real,
+        imaginary,
+        limit,
+        count + 1
+      )
     end
   end
 end

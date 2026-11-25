@@ -1022,6 +1022,9 @@ fn runtime_package(
         )),
     ];
     let mut manifest = [MANIFEST, WORKSPACE].concat();
+    if actors {
+        manifest = manifest.replace("panic = \"abort\"", "panic = \"unwind\"");
+    }
     if dependencies.iter().all(Option::is_none) {
         return (manifest, LOCK.into());
     }

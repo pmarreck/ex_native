@@ -132,4 +132,10 @@ for actors in 1 17 64; do
     done
 done
 
-printf 'Actor identities, selective receives, timeouts, bounded-stack transfers, and parallel computation passed\n'
+panic=$(artifact panic executable) || exit
+ulimit -c 0 || fail 'could not disable core dumps'
+run 0 native.out "$panic"
+require_output native.out $'actor panic isolated\n'
+require_output diagnostics $'actor #PID<0.3.0> panicked\n'
+
+printf 'Actor identities, selective receives, timeouts, bounded-stack transfers, parallel computation, and release panic isolation passed\n'

@@ -36,15 +36,16 @@ use std::rc::Rc as ExnShared;
 const HELP: &str = "ExNative compiles a static subset of Elixir through Rust.
 
 Usage:
-  exn check SOURCE --entry Module.function/0 --target native
-  exn build SOURCE --entry Module.function/0 --target native|actor [--release|--small|--fast] [--workers N] [--out FILE]
-  exn run SOURCE --entry Module.function/0 --target native|actor [--release|--small|--fast] [--workers N] [-- ARGS...]
-  exn emit-rust SOURCE --entry Module.function/0 --target native --out-dir DIRECTORY
-  exn explain-reachability SOURCE --entry Module.function/0 --target native
+  exn check SOURCE --target native [--entry Module.function/0]
+  exn build SOURCE --target native|actor [--entry Module.function/0] [--release|--small|--fast] [--workers N] [--out FILE]
+  exn run SOURCE --target native|actor [--entry Module.function/0] [--release|--small|--fast] [--workers N] [-- ARGS...]
+  exn emit-rust SOURCE --target native [--entry Module.function/0] --out-dir DIRECTORY
+  exn explain-reachability SOURCE --target native [--entry Module.function/0]
   exn version [--verbose]
 
 Options:
   --native, --actor         Short forms of --target native and --target actor
+  --entry Module.function/0 Override the script call or unique public main/0
   --diagnostics human|json   Diagnostic format (default human)
   --release, --debug        Application build profile (default debug)
   --small                  Release profile with a smaller Rust standard library
@@ -106,7 +107,7 @@ struct Options {
     action: Action,
     target: Target,
     source: PathBuf,
-    entry: FunctionId,
+    entry: Option<FunctionId>,
     output: Option<PathBuf>,
     profile: ApplicationProfile,
     dynamic: bool,
@@ -149,13 +150,13 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
     }
 
     let options = parse(args)?;
-    let definitions = capture(&options.source, json)
+    let (definitions, script_entry) = capture(&options.source, json)
         .map_err(|(status, error)| (status, error.source_excerpt(&options.source, json)))?;
-    let program =
-        analysis::analyze(&definitions, options.entry, options.target).map_err(|error| {
-            let status = if error.code == "EXN-INTERNAL" { 70 } else { 1 };
-            (status, error.source_excerpt(&options.source, json))
-        })?;
+    let entry = select_entry(options.entry, script_entry, &definitions, &options.source)?;
+    let program = analysis::analyze(&definitions, entry, options.target).map_err(|error| {
+        let status = if error.code == "EXN-INTERNAL" { 70 } else { 1 };
+        (status, error.source_excerpt(&options.source, json))
+    })?;
     match options.action {
         Action::Check => {}
         Action::Explain => {
@@ -318,8 +319,7 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
     if target != Target::Actor && workers.is_some() {
         return Err(invocation("--workers requires the actor target"));
     }
-    let entry =
-        parse_entry(entry.ok_or_else(|| invocation("expected --entry Module.function/0"))?)?;
+    let entry = entry.map(parse_entry).transpose()?;
     let source = source.ok_or_else(|| invocation("expected an Elixir source file"))?;
     let profile = profile.unwrap_or_default();
     if dynamic
@@ -361,7 +361,58 @@ fn parse_entry(value: &str) -> Result<FunctionId, Failure> {
     Ok(FunctionId::new(module, name, 0))
 }
 
-fn capture(source: &Path, json: bool) -> Result<Vec<wire::Function>, Failure> {
+fn select_entry(
+    explicit: Option<FunctionId>,
+    script: Option<wire::ScriptEntry>,
+    definitions: &[wire::Function],
+    source: &Path,
+) -> Result<FunctionId, Failure> {
+    if let Some(entry) = explicit {
+        return Ok(entry);
+    }
+    if let Some(entry) = script {
+        return Ok(FunctionId::new(&entry.module, &entry.name, 0));
+    }
+    let candidates: Vec<_> = definitions
+        .iter()
+        .filter(|function| {
+            function.public
+                && function.name == "main"
+                && function.arity == 0
+                && Path::new(&function.span.file) == source
+        })
+        .map(|function| FunctionId::new(&function.module, &function.name, 0))
+        .collect();
+    match candidates.as_slice() {
+        [entry] => Ok(entry.clone()),
+        [] => Err((
+            1,
+            Diagnostic::error(
+                "EXN-ENTRY",
+                "no public main/0 found, pass --entry Module.function/0",
+            ),
+        )),
+        candidates => Err((
+            1,
+            Diagnostic::error(
+                "EXN-ENTRY",
+                format!(
+                    "multiple public entries, choose with --entry ({})",
+                    candidates
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            ),
+        )),
+    }
+}
+
+fn capture(
+    source: &Path,
+    json: bool,
+) -> Result<(Vec<wire::Function>, Option<wire::ScriptEntry>), Failure> {
     fs::metadata(source)
         .and_then(|metadata| {
             if metadata.is_file() {
@@ -425,11 +476,12 @@ fn capture(source: &Path, json: bool) -> Result<Vec<wire::Function>, Failure> {
         wire::Packet::Ok {
             functions,
             diagnostics,
+            script_entry,
         } => {
             for diagnostic in diagnostics {
                 diagnostic.source_excerpt(source, json).print(json);
             }
-            Ok(functions)
+            Ok((functions, script_entry))
         }
         wire::Packet::SourceError { mut diagnostics } => {
             let last = diagnostics

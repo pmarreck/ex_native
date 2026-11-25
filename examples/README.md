@@ -8,7 +8,16 @@ example executables.
 work=$(mktemp -d)
 ```
 
+Compare ExNative and Elixir startup and warmed execution with [`./bm`](../benchmarks/README.md).
+
 ## Native executable
+
+A source file can use `.ex`, `.exs`, or `.exn`. With a unique public
+`main/0`, `exn run SOURCE --native` infers the entry. An `.exs` or `.exn`
+file can end in a direct zero-argument call to a module defined in that file,
+such as `MyScript.start()`. ExNative uses that call as the entry and executes
+it with the application's arguments. An explicit `--entry` takes precedence.
+Use `.exn` to identify code that calls ExNative-specific APIs such as FFI.
 
 The binary codec encodes and decodes a packet with a bit-packed header and a
 checksum. Build it once and run the resulting executable directly.

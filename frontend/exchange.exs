@@ -22,8 +22,13 @@ defmodule ExNative.Frontend.Exchange do
 
     packet =
       case result do
-        {:ok, %{modules: modules}} ->
-          %{status: "ok", functions: definitions(modules, source_path), diagnostics: diagnostics}
+        {:ok, %{modules: modules, script_entry: entry}} ->
+          packet = %{status: "ok", functions: definitions(modules, source_path), diagnostics: diagnostics}
+
+          case entry do
+            {module, name} -> Map.put(packet, :script_entry, %{module: module_name(module), name: Atom.to_string(name)})
+            nil -> packet
+          end
 
         {:error, error} ->
           %{status: "source_error", diagnostics: add_error(diagnostics, error, source_path)}

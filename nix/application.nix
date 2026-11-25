@@ -12,6 +12,7 @@ let
   linkerFlags = if dynamic
     then "-Clinker=cc -Ctarget-feature=-crt-static"
     else "-Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes";
+  releasePanic = if actorVendor != null then "unwind" else "abort";
   vendors = builtins.filter (vendor: vendor != null) [ cargoVendor actorVendor smallAllocatorVendor ];
   vendor =
     if vendors == [ ] then null
@@ -42,7 +43,7 @@ environment.mkDerivation {
       EOF
     ''}
     ${pkgs.lib.optionalString (smallSysroot != null) ''
-      substituteInPlace Cargo.toml --replace-fail 'panic = "abort"' 'panic = "immediate-abort"'
+      substituteInPlace Cargo.toml --replace-fail 'panic = "${releasePanic}"' 'panic = "immediate-abort"'
     ''}
     ${pkgs.lib.optionalString (fastAllocator != null) ''
       cat ${allocatorSource} >> src/main.rs

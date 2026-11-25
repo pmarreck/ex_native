@@ -2,10 +2,6 @@
 
 See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compatibility.md).
 
-## Test and build tooling
-
-- [ ] Replace all Python test runners and build helpers, use Bash for CLI checks, and verify the complete Nix suite with no direct Python dependency.
-
 ## M3
 
 - [ ] Extend structural matching and guard narrowing across multiple compatible shapes and complete source errors.

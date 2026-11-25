@@ -8,20 +8,44 @@ defmodule ExNative.Frontend.Capture do
       Code.with_diagnostics(fn ->
         try do
           quoted = Code.string_to_quoted!(source, file: file, columns: true, token_metadata: true)
-          {:ok, quoted, Code.compile_quoted(quoted, file)}
+          {compilation, entry} = split_script_entry(quoted, file)
+          {:ok, quoted, Code.compile_quoted(compilation, file), entry}
         rescue
           error -> {:error, error}
         end
       end)
 
     case result do
-      {:ok, quoted, modules} ->
-        {{:ok, %{quoted: quoted, modules: Map.new(modules, &debug_info!/1)}}, diagnostics}
+      {:ok, quoted, modules, entry} ->
+        {{:ok, %{quoted: quoted, modules: Map.new(modules, &debug_info!/1), script_entry: entry}}, diagnostics}
 
       {:error, error} ->
         {{:error, error}, diagnostics}
     end
   end
+
+  defp split_script_entry({:__block__, metadata, forms} = quoted, file) do
+    with true <- Path.extname(file) in [".exs", ".exn"],
+         [{{:., _, [alias_ast, name]}, call_metadata, []} | earlier] <- Enum.reverse(forms),
+         true <- is_atom(name) and Keyword.has_key?(call_metadata, :closing),
+         module when is_atom(module) and not is_nil(module) <- static_alias(alias_ast),
+         true <- Enum.any?(earlier, &defines_module?(&1, module)) do
+      {{:__block__, metadata, Enum.reverse(earlier)}, {module, name}}
+    else
+      _ -> {quoted, nil}
+    end
+  end
+
+  defp split_script_entry(quoted, _file), do: {quoted, nil}
+
+  defp static_alias({:__aliases__, _, parts}) do
+    if Enum.all?(parts, &is_atom/1), do: Module.concat(parts)
+  end
+
+  defp static_alias(_), do: nil
+
+  defp defines_module?({:defmodule, _, [alias_ast, _]}, module), do: static_alias(alias_ast) == module
+  defp defines_module?(_, _), do: false
 
   def static_struct(module, modules) do
     with %{struct: declared, definitions: definitions} when is_list(declared) <-

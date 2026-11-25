@@ -12,10 +12,19 @@ pub enum Packet {
     Ok {
         functions: Vec<Function>,
         diagnostics: Vec<Diagnostic>,
+        #[serde(default)]
+        script_entry: Option<ScriptEntry>,
     },
     SourceError {
         diagnostics: Vec<Diagnostic>,
     },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptEntry {
+    pub module: String,
+    pub name: String,
 }
 
 #[derive(Deserialize)]
