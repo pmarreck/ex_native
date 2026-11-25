@@ -265,10 +265,11 @@ The original printable-binary codec matches Elixir's encoded text and round-trip
 
 The original Sparkline uses regex splitting, `Float.parse/1`, `Enum.min/1`, `Enum.max/1`, and `round/1`. The fixture compares printed sparklines for integer, fractional, signed, and exponent input. It also checks the error when every value is equal and the numeric representation retained for equal extrema.
 
+The regex exercise from sibling commit `8d6e1ed` runs natively. The compiler retains each literal atom-key field's layout while storing the map in the existing homogeneous table. A pattern can therefore recover the proper list at `:stack` even when `:debug` is an atom. The fixture compares the original scanner's result and debug output, including Unicode character sets, missing delimiters, and malformed sets. [Regex exercise fixture](../tests/snippets/regex-exercise.ex)
+
 | Snippet | First observed blocker |
 | --- | --- |
 | Numbers to words with its integer-power dependency | Recursive nested list results do not settle on a finite layout after lowering mixed-element `Enum.join/2` |
-| Regex exercise | An improper list |
 | XML | Recursive return layout inference in `Xml.element/2` after lowering prefix tests and replacement |
 
 ## M7 reachability and pruning

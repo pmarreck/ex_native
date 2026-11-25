@@ -454,8 +454,35 @@ fn field_lookup(
     representation: Representation<'_>,
 ) -> String {
     match access {
-        MapFieldAccess::Map { domain, field } => {
+        MapFieldAccess::Map {
+            domain,
+            storage,
+            field,
+        } => {
             let lookup = map_lookup(subject, "&_key", key, *domain, representation);
+            let shapes = representation.shapes;
+            if storage != field {
+                let (Type::Shape(id), Some(Shape::Union(members))) =
+                    (*storage, shapes.get(*storage))
+                else {
+                    unreachable!("literal map field has a subset of the storage layout");
+                };
+                let allowed = shapes.alternatives(field);
+                let mut branches = format!("({lookup}).and_then(|value| match value {{ ");
+                for (index, &member) in members.iter().enumerate() {
+                    if allowed.contains(&member) {
+                        let field = if needs_clone(member, representation) {
+                            "value.clone()"
+                        } else {
+                            "*value"
+                        };
+                        let field = coerce(field, member, output, shapes);
+                        write!(branches, "Shape{id}::V{index}(value) => Some({field}), ").unwrap();
+                    }
+                }
+                branches.push_str("_ => None, })");
+                return branches;
+            }
             let owned = if needs_clone(*field, representation) {
                 "field.clone()"
             } else {
@@ -586,8 +613,8 @@ pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'
             Shape::List(Some(element)) => list_text(value, *element, representation),
             Shape::ListPrefix { element, .. } => list_text(value, *element, representation),
             Shape::List(None) => "\"[]\".to_owned()".into(),
-            Shape::Map(Some((key, item))) => map_text(value, *key, *item, representation),
-            Shape::Map(None) => "\"%{}\".to_owned()".into(),
+            Shape::Map(Some((key, item)), _) => map_text(value, *key, *item, representation),
+            Shape::Map(None, _) => "\"%{}\".to_owned()".into(),
             Shape::Struct {
                 module,
                 fields,

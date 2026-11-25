@@ -18,7 +18,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 - [ ] Extend `Kernel.inspect/1` to remaining typed values and native protocol implementations.
 - [ ] Stabilize recursive nested list results and qualify numbers-to-words.
 - [ ] Stabilize recursive result layouts in `Xml.element/2` and qualify the original XML parser.
-- [ ] Support typed improper lists and qualify the regex exercise.
+- [ ] Support typed improper lists.
 - [ ] Compile the original map-based maze and verify seeded output, topology, startup, and traversal time.
 - [ ] Survey the remaining Elixir snippets and add differential coverage for compilable workloads.
 

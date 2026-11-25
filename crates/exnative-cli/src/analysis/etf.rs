@@ -102,7 +102,7 @@ impl Analyzer<'_> {
             Some(Shape::Tuple(fields) | Shape::Union(fields)) => {
                 fields.iter().all(|&field| self.etf_output_type(field))
             }
-            Some(Shape::Map(fields)) => fields.is_none_or(|(key, value)| {
+            Some(Shape::Map(fields, _)) => fields.is_none_or(|(key, value)| {
                 self.etf_output_type(key) && self.etf_output_type(value)
             }),
             None => matches!(ty, Type::Integer | Type::Binary | Type::Atom),

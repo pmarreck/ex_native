@@ -2890,7 +2890,16 @@ impl Analyzer<'_> {
                     Some((keys, values))
                 };
                 self.record_capability("typed-map", "map literal");
-                (self.shapes.map(fields), ExprKind::Map(typed))
+                let atoms = typed
+                    .iter()
+                    .map(|(key, field)| {
+                        let ExprKind::Atom(name) = &key.kind else {
+                            return None;
+                        };
+                        Some((name.clone(), field.ty))
+                    })
+                    .collect::<Option<_>>();
+                (self.shapes.map_literal(fields, atoms), ExprKind::Map(typed))
             }
             Node::MapUpdate { map, key, value } => {
                 let map = self.expression(map, caller, params)?;
@@ -5657,7 +5666,7 @@ impl Analyzer<'_> {
 
     fn require_map(&self, value: &TypedExpr) -> Result<Option<(Type, Type)>, Diagnostic> {
         match self.shapes.get(value.ty) {
-            Some(Shape::Map(entries)) => Ok(*entries),
+            Some(Shape::Map(entries, _)) => Ok(*entries),
             _ => Err(self.reject("EXN-TYPE", "expected a typed map", &value.span)),
         }
     }

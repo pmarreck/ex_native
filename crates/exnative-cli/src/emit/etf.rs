@@ -79,13 +79,13 @@ pub(super) fn encode(rust: &mut String, value: &str, ty: Type, representation: R
                     encode(rust, &format!("&({value}).{index}"), field, representation);
                 }
             }
-            (_, Some(Shape::Map(Some((key, item))))) => {
+            (_, Some(Shape::Map(Some((key, item)), _))) => {
                 write!(rust, "etf_runtime::append_arity(_etf_reply, 116, ({value}).len())?; for (key, item) in ({value}).iter() {{ ").unwrap();
                 encode(rust, "key", *key, representation);
                 encode(rust, "item", *item, representation);
                 rust.push_str("} ");
             }
-            (_, Some(Shape::Map(None))) => {
+            (_, Some(Shape::Map(None, _))) => {
                 rust.push_str("etf_runtime::append_arity(_etf_reply, 116, 0)?; ")
             }
             (Type::Shape(id), Some(Shape::Union(members))) => {

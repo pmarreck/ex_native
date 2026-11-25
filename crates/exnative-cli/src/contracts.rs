@@ -273,12 +273,12 @@ impl SpecType {
             Self::Number => matches!(actual, Type::Integer | Type::Float),
             Self::AnyMap => matches!(
                 shapes.get(actual),
-                Some(Shape::Map(_) | Shape::Struct { .. })
+                Some(Shape::Map(..) | Shape::Struct { .. })
             ),
-            Self::EmptyMap => matches!(shapes.get(actual), Some(Shape::Map(None))),
+            Self::EmptyMap => matches!(shapes.get(actual), Some(Shape::Map(None, _))),
             Self::Map { key, value } => match shapes.get(actual) {
-                Some(Shape::Map(None)) => true,
-                Some(Shape::Map(Some((keys, values)))) => {
+                Some(Shape::Map(None, _)) => true,
+                Some(Shape::Map(Some((keys, values)), _)) => {
                     key.accepts(*keys, shapes) && value.accepts(*values, shapes)
                 }
                 Some(Shape::Struct { fields, .. }) => {
@@ -519,7 +519,7 @@ fn native_name(ty: Type, shapes: &Shapes) -> &'static str {
         Type::Shape(_) => match shapes.get(ty).expect("interned native type") {
             Shape::List(_) | Shape::ListPrefix { .. } => "a proper list",
             Shape::Tuple(_) => "a fixed-shape tuple",
-            Shape::Map(_) => "a typed map",
+            Shape::Map(..) => "a typed map",
             Shape::Struct { .. } => "a struct",
             Shape::Function { .. } => "a named function capture",
             Shape::Closure { .. } => "an anonymous function",

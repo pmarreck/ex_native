@@ -10,7 +10,7 @@ pub enum Shape {
         element: Type,
         facts: ListFacts,
     },
-    Map(Option<(Type, Type)>),
+    Map(Option<(Type, Type)>, Option<BTreeMap<String, Type>>),
     Function {
         id: FunctionId,
         remote: bool,
@@ -129,7 +129,7 @@ impl Shapes {
             }
             Some(Shape::List(field)) => field.is_none_or(|field| self.has_exact_hash(field)),
             Some(Shape::ListPrefix { element, .. }) => self.has_exact_hash(*element),
-            Some(Shape::Map(_)) => false,
+            Some(Shape::Map(..)) => false,
             Some(Shape::Closure { .. }) => false,
             Some(
                 Shape::RegexProgram | Shape::StreamIterate { .. } | Shape::StreamResource { .. },
@@ -155,7 +155,7 @@ impl Shapes {
             }
             Some(Shape::List(inner)) => inner.is_none_or(|ty| self.is_sendable(ty)),
             Some(Shape::ListPrefix { element, .. }) => self.is_sendable(*element),
-            Some(Shape::Map(fields)) => {
+            Some(Shape::Map(fields, _)) => {
                 fields.is_none_or(|(key, value)| self.is_sendable(key) && self.is_sendable(value))
             }
             Some(Shape::StreamIterate { initial, next }) => {
@@ -216,7 +216,18 @@ impl Shapes {
     }
 
     pub fn map(&mut self, fields: Option<(Type, Type)>) -> Type {
-        self.intern(Shape::Map(fields))
+        self.intern(Shape::Map(fields, None))
+    }
+
+    pub fn map_literal(
+        &mut self,
+        fields: Option<(Type, Type)>,
+        atoms: Option<BTreeMap<String, Type>>,
+    ) -> Type {
+        let facts = atoms.filter(|atoms| {
+            fields.is_some_and(|(_, storage)| atoms.values().any(|&field| field != storage))
+        });
+        self.intern(Shape::Map(fields, facts))
     }
 
     pub fn tuple(&mut self, fields: Vec<Type>) -> Type {

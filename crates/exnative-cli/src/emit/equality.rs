@@ -119,10 +119,11 @@ impl Equality {
                     representation,
                 )
             }
-            (Some(Shape::Struct { module, fields, .. }), Some(Shape::Map(Some((key, value))))) => {
-                self.struct_map(exact, module, fields, (*key, *value), representation)
-            }
-            (Some(Shape::Map(Some(_))), Some(Shape::Struct { .. })) => {
+            (
+                Some(Shape::Struct { module, fields, .. }),
+                Some(Shape::Map(Some((key, value)), _)),
+            ) => self.struct_map(exact, module, fields, (*key, *value), representation),
+            (Some(Shape::Map(Some(_), _)), Some(Shape::Struct { .. })) => {
                 let compare = self.require(exact, right, left, representation);
                 format!("{compare}(_right, _left)")
             }
@@ -160,7 +161,7 @@ impl Equality {
                 left.iter().copied().zip(right.iter().copied()),
                 representation,
             ),
-            (Some(Shape::Map(left)), Some(Shape::Map(right))) => {
+            (Some(Shape::Map(left, _)), Some(Shape::Map(right, _))) => {
                 let (Some((left_key, left_value)), Some((right_key, right_value))) = (left, right)
                 else {
                     return "_left.len() == _right.len()".into();

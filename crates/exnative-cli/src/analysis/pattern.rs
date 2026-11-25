@@ -27,7 +27,7 @@ fn alias_layout(pattern: &Pattern, ty: Type, shapes: &Shapes) -> bool {
             matches!(shapes.get(ty), Some(Shape::Tuple(fields)) if fields.len() == items.len())
         }
         PatternNode::Fields { entries } => match shapes.get(ty) {
-            Some(Shape::Map(_)) => true,
+            Some(Shape::Map(..)) => true,
             Some(Shape::Struct { module, fields, .. }) => {
                 entries.iter().all(|(key, value)| match pattern_atom(key) {
                     Some("__struct__") => pattern_atom(value).is_none_or(|tag| tag == module),
@@ -148,7 +148,11 @@ impl MatchCheck {
 }
 
 pub enum MapFieldAccess {
-    Map { domain: Type, field: Type },
+    Map {
+        domain: Type,
+        storage: Type,
+        field: Type,
+    },
     Struct(Vec<(String, StructFieldAccess)>),
 }
 
@@ -645,12 +649,12 @@ impl Analyzer<'_> {
         if entries.is_empty() {
             return Ok(self
                 .narrow_subject(subject, plan, span, |ty, shapes| {
-                    matches!(shapes.get(ty), Some(Shape::Map(_) | Shape::Struct { .. }))
+                    matches!(shapes.get(ty), Some(Shape::Map(..) | Shape::Struct { .. }))
                 })
                 .is_some());
         }
         match self.shapes.get(subject.ty).cloned() {
-            Some(Shape::Map(Some((domain, value_type)))) => {
+            Some(Shape::Map(Some((domain, value_type)), None)) => {
                 for (key, expected) in entries {
                     let key = self.map_pattern_key(key, caller, outer)?;
                     if !self.shapes.overlaps(domain, key.ty) {
@@ -700,7 +704,7 @@ impl Analyzer<'_> {
                 }
                 Ok(true)
             }
-            Some(Shape::Union(_) | Shape::Struct { .. }) => {
+            Some(Shape::Union(_) | Shape::Struct { .. } | Shape::Map(_, Some(_))) => {
                 self.field_variants(entries, span, subject, plan, caller, outer)
             }
             _ => Ok(false),
@@ -759,15 +763,25 @@ impl Analyzer<'_> {
             let mut result = Vec::new();
             for (member, &ty) in self.shapes.alternatives(&subject.ty).iter().enumerate() {
                 match self.shapes.get(ty) {
-                    Some(Shape::Map(Some((domain, field))))
+                    Some(Shape::Map(Some((domain, storage)), literals))
                         if self.shapes.overlaps(*domain, key.ty) =>
                     {
-                        result.push(*field);
+                        let field =
+                            if let (Some(literals), ExprKind::Atom(name)) = (literals, &key.kind) {
+                                let Some(&field) = literals.get(name) else {
+                                    continue;
+                                };
+                                field
+                            } else {
+                                *storage
+                            };
+                        result.push(field);
                         members.push((
                             member,
                             MapFieldAccess::Map {
                                 domain: *domain,
-                                field: *field,
+                                storage: *storage,
+                                field,
                             },
                         ));
                     }

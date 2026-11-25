@@ -62,3 +62,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [M9] Preserve supported non-tail caller frames in typed actor exit notifications.
 - [x] [M10] Implement supervised child lifecycles, restart policies, all three strategies, intensity windows, and escalation.
 - [x] [M10] Qualify a request-and-reply service with monitored failure, restart, and cooperative shutdown under G10.
+- [x] [M6] Preserve literal atom-key map layouts in patterns and qualify the original regex exercise.

@@ -897,7 +897,7 @@ fn has_float(expr: &TypedExpr) -> bool {
 fn emit_shapes(rust: &mut String, representation: Representation<'_>) {
     for (id, shape) in representation.shapes.iter() {
         match shape {
-            Shape::Map(fields) => {
+            Shape::Map(fields, _) => {
                 let (key, value) = fields.map_or_else(
                     || (Cow::Borrowed("()"), Cow::Borrowed("()")),
                     |(key, value)| {
@@ -1045,7 +1045,7 @@ fn coerce(value: &str, source: Type, destination: Type, shapes: &Shapes) -> Stri
 
 fn map_fields(ty: Type, shapes: &Shapes) -> Option<(Type, Type)> {
     match shapes.get(ty) {
-        Some(Shape::Map(fields)) => *fields,
+        Some(Shape::Map(fields, _)) => *fields,
         _ => unreachable!("analysis requires a map"),
     }
 }

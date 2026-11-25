@@ -862,7 +862,7 @@ impl Analyzer<'_> {
                 )),
             };
         }
-        if let Some(Shape::Map(seed_entry)) = self.shapes.get(seed.ty) {
+        if let Some(Shape::Map(seed_entry, _)) = self.shapes.get(seed.ty) {
             let Some(element) = element else {
                 return Ok((seed.ty, ForCollection::Seed));
             };
@@ -1238,7 +1238,7 @@ impl Analyzer<'_> {
         if let Some((list, element)) = self.list_domain(source.ty) {
             return Ok((ForDomain::List(list), element));
         }
-        if let Some(Shape::Map(entries)) = self.shapes.get(source.ty) {
+        if let Some(Shape::Map(entries, _)) = self.shapes.get(source.ty) {
             if !self.source_is_plain_map(source) {
                 return Err(self.reject(
                     "EXN-PROTOCOL",
@@ -1270,7 +1270,7 @@ impl Analyzer<'_> {
     }
 
     fn source_is_plain_map(&self, source: &TypedExpr) -> bool {
-        let Some(Shape::Map(entries)) = self.shapes.get(source.ty) else {
+        let Some(Shape::Map(entries, _)) = self.shapes.get(source.ty) else {
             return false;
         };
         let has_atom = |ty| self.shapes.alternatives(&ty).contains(&Type::Atom);

@@ -242,6 +242,47 @@ def check_rle(source, paths, root, env):
             assert built.stdout == beam.stdout and built.stderr == beam.stderr, (len(values), built)
 
 
+def check_regex_exercise(source, paths, root, env):
+    beam = ["elixir", "-r", source, "-e", "NativeRegexExercise.main()", "--"]
+    native = [paths["regex_exercise"]["executable"]] if paths else None
+    cases = [
+        ("/abc/", "abc", True), ("/a/", "abc", True),
+        ("/fox/", "the quick brown fox", True), ("/a/", "a", True), ("/a/", "b", False),
+        ("/ab?c/", "abc", True), ("/ab?c/", "ac", True),
+        ("/ab+c/", "ac", False), ("/ab+c/", "abc", True), ("/ab+c/", "abbbc", True),
+        ("/ab+/", "abbb", True), ("/ab*c/", "ac", True), ("/ab*c/", "abc", True),
+        ("/ab*c/", "abbbc", True), ("/abb*/", "abbb", True),
+        ("/.Rc/", "aRc", True), ("/a.c/", "aRc", True), ("/aR./", "aRc", True),
+        ("/a[bc]d/", "acd", True), ("/a[bc]d/", "abd", True), ("/a[bc]d/", "aed", False),
+        ("/[αβ]z/", "βz", True), ("/[αβ]z/", "δz", False),
+    ]
+    for pattern, text, matched in cases:
+        expected = b"[]\n" if matched else b"false\n"
+        reference = run([*beam, pattern, text], root, env)
+        assert reference.stdout == expected and reference.stderr == b"", (pattern, text, reference)
+        if native:
+            built = run([*native, pattern, text], root, env)
+            assert built.stdout == reference.stdout and built.stderr == reference.stderr, (pattern, text, built)
+
+    debug = b"Beginning regex context\nDefault match on character a in both regex and string\n"
+    debug += b"Ending regex context\nNo regex context left. Returning matches\n[]\n"
+    commands = [beam, native] if native else [beam]
+    for command in commands:
+        result = run([*command, "debug", "/a/", "a"], root, env)
+        assert result.stdout == debug and result.stderr == b"", result
+        for pattern, message in [
+            ("ab", b"no regex state to match on (missing / at start and/or end)"),
+            ("/[]/", b"empty character set"),
+            ("/[a", b"unterminated character set"),
+        ]:
+            result = subprocess.run(
+                [*command, pattern, "ab"], cwd=root, env=env, capture_output=True, timeout=30,
+            )
+            banners = [line for line in result.stderr.splitlines() if line.startswith(b"** ")]
+            assert result.returncode == 1 and result.stdout == b"", (pattern, result)
+            assert banners == [b"** (RuntimeError) " + message], (pattern, result)
+
+
 def check_resource_stream(source, paths, root, env):
     elixir = ["elixir", "-r", source, "-e", "NativeResourceStream.main()", "--"]
     native = [paths["stream_resource"]["executable"]] if paths else None
@@ -468,4 +509,5 @@ if __name__ == "__main__":
         check_resource_stream(source.with_name("resource.ex"), paths, root, env)
         check_functional_fizzbuzz(source.with_name("functional-fizzbuzz.ex"), paths, root, env)
         check_rle(source.with_name("rle.ex"), paths, root, env)
+        check_regex_exercise(source.with_name("regex-exercise.ex"), paths, root, env)
     print("Original Elixir snippets matched the native executables" if paths else "Elixir snippet outputs verified")
