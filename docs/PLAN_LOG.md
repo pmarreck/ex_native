@@ -69,3 +69,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [M5] Qualify Unicode grapheme operations and the admitted built-in sigils including regex and ISO calendar literals.
 - [x] [M7] Extend fixed-point pruning qualification to additional dispatch and typed runtime layouts, and verify binary size and startup time on representative workloads.
 - [x] [M7] Beat pinned Elixir’s steady-state maze traversal time with an allocation-optimized native profile.
+- [x] [C interoperability] Extend C declarations to standalone borrowed arrays and owned handles with explicit cleanup.

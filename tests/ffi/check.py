@@ -17,7 +17,7 @@ def check(compiler, source, executable, evidence, oracle, work):
     }
     c = run([oracle], work, env)
     native = run([executable], work, env)
-    expected = b"-2147483631\n-9223372036854775737\n4294967294\n18446744073709551614\n-2.5\n-5.75\n93\n33463\n5\n68\n-2.5\n18446744073709551608\n23\n2147483647\n-14\n-2147483647\n1.5\n18446744073709551615\n"
+    expected = b"-2147483631\n-9223372036854775737\n4294967294\n18446744073709551614\n-2.5\n-5.75\n93\n33463\n5\n68\n-2.5\n18446744073709551608\n23\n2147483647\n-14\n-2147483647\n1.5\n18446744073709551615\n81\n0\n49\n0\n0\n0\n"
     assert c.returncode == native.returncode == 0 and c.stderr == native.stderr == b"", (c, native)
     assert c.stdout == native.stdout == expected, (c, native)
     for command in ("overflow", "array-overflow"):
@@ -25,6 +25,9 @@ def check(compiler, source, executable, evidence, oracle, work):
         assert overflow.returncode == 1 and overflow.stdout == b"", overflow
         assert overflow.stderr == b"** (ArgumentError) C argument 1 does not fit int32_t\n", overflow
 
+    null = run([executable, "null"], work, env)
+    assert null.returncode == 1 and null.stdout == b"", null
+    assert null.stderr == b"** (RuntimeError) C acquisition function exnative_fixture_open returned null\n", null
     graph = json.loads((evidence / "reachability.json").read_text())
     emitted = (evidence / "main.rs").read_text()
     assert "ExNative.FFI.call/2" in graph["adapters"], graph
@@ -33,6 +36,9 @@ def check(compiler, source, executable, evidence, oracle, work):
     assert emitted.startswith("#![feature(explicit_tail_calls)]\n"), emitted[:240]
     assert emitted.count("#[repr(C)]\nstruct ExnCRecord_exn_window") == 1
     assert "f1: [i32; 3]," in emitted
+    assert "fn exn_c_exnative_fixture_array(arg0: *const i32, arg1: i32)" in emitted
+    assert "ExNative.FFI.with_handle/4" in graph["adapters"]
+    assert '#[link_name = "exnative_fixture_close"]' in emitted
     assert "arg0: *const u8, len0: usize, arg1: u32, arg2: *const u8, len2: usize" in emitted
 
     for entry, expected in [
@@ -40,11 +46,19 @@ def check(compiler, source, executable, evidence, oracle, work):
         ("conflicting_records", "conflicting C definitions for struct exn_pair"),
         ("flexible_array", "C struct arrays require a fixed length from 1 to 256"),
         ("wrong_record", "C argument 1 requires a matching tuple for struct exn_window"),
+        ("wrong_array", "C argument 1 requires a matching tuple for const int32_t[4]"),
+        ("mutable_array", "borrowed C arrays require a const scalar element type"),
+        ("unspecified_array", "borrowed C arrays require a fixed length from 1 to 256"),
         ("pointer", "unsupported C return type"),
         ("missing_length", "a borrowed C byte pointer must be followed by size_t"),
         ("wrong_length", "a borrowed C byte pointer must be followed by size_t"),
         ("mutable_pointer", "unsupported C parameter type"),
         ("wrong_binary", "C argument 1 requires an Elixir Binary for const uint8_t *, size_t"),
+        ("handle_result", "a C handle result requires ExNative.FFI.with_handle/4"),
+        ("handle_escape", "a borrowed C handle cannot escape its callback"),
+        ("handle_throw", "a borrowed C handle cannot leave its scope through a throw or exit"),
+        ("handle_release", "a scoped C release function can only be invoked by ExNative.FFI.with_handle/4"),
+        ("wrong_release", "a C release function must return void and take the acquired handle type"),
     ]:
         result = run([
             compiler, "check", source, "--native", "--entry", f"NativeCScalars.{entry}/0",
@@ -54,9 +68,18 @@ def check(compiler, source, executable, evidence, oracle, work):
         diagnostic = json.loads(result.stderr.splitlines()[-1])
         assert diagnostic["code"] == "EXN-FFI" and diagnostic["message"] == expected, diagnostic
 
+    actor = run([
+        compiler, "check", source, "--actor", "--entry", "NativeCScalars.main/0",
+        "--diagnostics", "json",
+    ], work, env)
+    assert actor.returncode == 1, actor
+    diagnostic = json.loads(actor.stderr.splitlines()[-1])
+    assert diagnostic["code"] == "EXN-FFI", diagnostic
+    assert diagnostic["message"] == "scoped C handles require the native target", diagnostic
+
 
 if __name__ == "__main__":
     compiler, source, executable, evidence, oracle = (Path(argument).resolve() for argument in sys.argv[1:])
     with tempfile.TemporaryDirectory(prefix="exnative-c-scalars-") as work:
         check(compiler, source, executable, evidence, oracle, work)
-    print("C scalars, borrowed binaries, and struct arrays matched independent musl output")
+    print("C scalars, arrays, structs, and scoped handles matched independent musl output")

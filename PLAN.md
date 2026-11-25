@@ -36,6 +36,5 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## C interoperability
 
-- [ ] Extend C declarations to standalone borrowed arrays and owned handles with explicit cleanup.
 - [ ] Support declared shared libraries in a loader-enabled build profile and verify symbol resolution and loader errors.
 - [ ] Support C callbacks with explicit lifetimes and thread behavior.

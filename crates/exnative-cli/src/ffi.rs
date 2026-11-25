@@ -82,12 +82,14 @@ pub struct Prototype {
 pub enum Parameter {
     Value(Value),
     BorrowedBytes,
+    BorrowedArray { scalar: Scalar, count: usize },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Value {
     Scalar(Scalar),
     Record(Record),
+    Handle(String),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -118,6 +120,9 @@ impl Value {
         if let Some(scalar) = Scalar::parse(text) {
             return Some(Self::Scalar(scalar));
         }
+        if let Some(tag) = handle_tag(text, false) {
+            return Some(Self::Handle(tag));
+        }
         let words: Vec<_> = text.split_whitespace().collect();
         let ["struct", tag] = words.as_slice() else {
             return None;
@@ -129,6 +134,7 @@ impl Value {
         match self {
             Self::Scalar(scalar) => scalar.rust().into(),
             Self::Record(record) => record.rust(),
+            Self::Handle(_) => "*mut std::ffi::c_void".into(),
         }
     }
 
@@ -136,6 +142,7 @@ impl Value {
         match self {
             Self::Scalar(scalar) => scalar.name().into(),
             Self::Record(record) => record.name(),
+            Self::Handle(tag) => format!("struct {tag} *"),
         }
     }
 
@@ -155,6 +162,7 @@ impl Value {
                     .collect();
                 shapes.tuple(fields)
             }
+            Self::Handle(tag) => shapes.foreign_handle(tag),
         }
     }
 
@@ -162,6 +170,7 @@ impl Value {
         match self {
             Self::Scalar(value) => *value == scalar,
             Self::Record(record) => record.fields.iter().any(|field| field.scalar == scalar),
+            Self::Handle(_) => false,
         }
     }
 }
@@ -171,6 +180,7 @@ impl Parameter {
         match self {
             Self::Value(value) => value.elixir(shapes),
             Self::BorrowedBytes => Type::Binary,
+            Self::BorrowedArray { scalar, count } => shapes.tuple(vec![scalar.elixir(); *count]),
         }
     }
 
@@ -178,6 +188,7 @@ impl Parameter {
         match self {
             Self::Value(value) => value.name(),
             Self::BorrowedBytes => "const uint8_t *, size_t".into(),
+            Self::BorrowedArray { scalar, count } => format!("const {}[{count}]", scalar.name()),
         }
     }
 }
@@ -224,12 +235,12 @@ impl Prototype {
                     .iter()
                     .filter_map(|parameter| match parameter {
                         Parameter::Value(value) => Some(value),
-                        Parameter::BorrowedBytes => None,
+                        Parameter::BorrowedBytes | Parameter::BorrowedArray { .. } => None,
                     }),
             )
             .filter_map(|value| match value {
                 Value::Record(record) => Some(record),
-                Value::Scalar(_) => None,
+                Value::Scalar(_) | Value::Handle(_) => None,
             })
     }
 }
@@ -338,6 +349,12 @@ fn parse_parameters(
                 return Err("a borrowed C byte pointer must be followed by size_t");
             }
             Parameter::BorrowedBytes
+        } else if let Some((head, count)) = field
+            .trim()
+            .strip_suffix(']')
+            .and_then(|text| text.rsplit_once('['))
+        {
+            parse_borrowed_array(head, count)?
         } else {
             Parameter::Value(parse_parameter(field, records)?)
         };
@@ -346,7 +363,49 @@ fn parse_parameters(
     Ok(result)
 }
 
+fn parse_borrowed_array(declaration: &str, count: &str) -> Result<Parameter, &'static str> {
+    let (ty, name) = declaration
+        .trim_end()
+        .rsplit_once(char::is_whitespace)
+        .ok_or("a borrowed C array needs a scalar type and parameter name")?;
+    if !identifier(name) {
+        return Err("expected a C identifier for the array parameter");
+    }
+    let ty = ty.split_whitespace().collect::<Vec<_>>().join(" ");
+    let scalar = ty
+        .strip_prefix("const ")
+        .or_else(|| ty.strip_suffix(" const"))
+        .ok_or("borrowed C arrays require a const scalar element type")?;
+    let scalar = Scalar::parse(scalar)
+        .filter(|scalar| *scalar != Scalar::Void)
+        .ok_or("unsupported C array element type")?;
+    let count = count.split_whitespace().collect::<Vec<_>>();
+    let size = match count.as_slice() {
+        ["static", size] | [size] => size.parse::<usize>().ok(),
+        _ => None,
+    };
+    let count = size
+        .filter(|count| (1..=256).contains(count))
+        .ok_or("borrowed C arrays require a fixed length from 1 to 256")?;
+    Ok(Parameter::BorrowedArray { scalar, count })
+}
+
+fn handle_tag(text: &str, parameter: bool) -> Option<String> {
+    let normalized = text.replace('*', " * ");
+    let words: Vec<_> = normalized.split_whitespace().collect();
+    match words.as_slice() {
+        ["struct", tag, "*"] if identifier(tag) => Some((*tag).into()),
+        ["struct", tag, "*", name] if parameter && identifier(tag) && identifier(name) => {
+            Some((*tag).into())
+        }
+        _ => None,
+    }
+}
+
 fn parse_parameter(text: &str, records: &BTreeMap<String, Record>) -> Result<Value, &'static str> {
+    if let Some(tag) = handle_tag(text, true) {
+        return Ok(Value::Handle(tag));
+    }
     let ty = Value::parse(text, records).or_else(|| {
         let (ty, name) = text.trim().rsplit_once(char::is_whitespace)?;
         identifier(name)

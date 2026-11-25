@@ -171,12 +171,12 @@ def check(export, fixture, ffi_source, ffi_fixture, scratch):
 
     archive = scratch / "foreign library.a"
     archive.symlink_to(ffi_fixture / "libexnative-fixture.a")
-    arguments = (
-        ffi_source, "--entry", "NativeCScalars.main/0", "--native", "--release", "--link-static",
-    )
-    run(compiler, "build", *arguments, archive, "--out", "foreign", cwd=scratch, env=env)
+    base_arguments = (ffi_source, "--entry", "NativeCScalars.main/0", "--native")
     expected = run(ffi_fixture / "oracle", cwd=scratch, env=env).stdout
-    assert run(scratch / "foreign", cwd=scratch, env=env).stdout == expected
+    for profile, name in (("--release", "foreign"), ("--fast", "fast foreign")):
+        run(compiler, "build", *base_arguments, profile, "--link-static", archive, "--out", name, cwd=scratch, env=env)
+        assert run(scratch / name, cwd=scratch, env=env).stdout == expected
+    arguments = (*base_arguments, "--release", "--link-static")
     invalid = scratch / "invalid.a"
     invalid.write_bytes(b"invalid library data")
     rejected = run(compiler, "build", *arguments, invalid, "--out", "failed-foreign", cwd=scratch, env=env, status=1)

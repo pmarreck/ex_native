@@ -150,6 +150,11 @@ impl Equality {
             (Some(Shape::RegexProgram), Some(Shape::RegexProgram)) => {
                 "_left.same_pattern(_right)".into()
             }
+            (Some(Shape::ForeignHandle(left)), Some(Shape::ForeignHandle(right)))
+                if left == right =>
+            {
+                "_left == _right".into()
+            }
             (Some(Shape::ActorPid), Some(Shape::ActorPid))
             | (Some(Shape::ActorReference), Some(Shape::ActorReference)) => {
                 "_left == _right".into()

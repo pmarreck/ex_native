@@ -22,6 +22,7 @@ pub enum Shape {
     RegexProgram,
     ActorPid,
     ActorReference,
+    ForeignHandle(String),
     StreamIterate {
         initial: Type,
         next: Type,
@@ -68,6 +69,49 @@ impl Shapes {
         match ty {
             Type::Shape(id) => Some(&self.shapes[id]),
             _ => None,
+        }
+    }
+
+    pub fn foreign_handle(&mut self, tag: &str) -> Type {
+        self.intern(Shape::ForeignHandle(tag.into()))
+    }
+
+    pub fn contains_foreign_handle(&self, ty: Type) -> bool {
+        match self.get(ty) {
+            Some(Shape::ForeignHandle(_)) => true,
+            Some(
+                Shape::Union(fields)
+                | Shape::Tuple(fields)
+                | Shape::Closure {
+                    captures: fields, ..
+                },
+            ) => fields
+                .iter()
+                .any(|&field| self.contains_foreign_handle(field)),
+            Some(Shape::Struct { fields, .. }) => fields
+                .iter()
+                .any(|&(_, field)| self.contains_foreign_handle(field)),
+            Some(Shape::Map(Some((key, value)), _)) => {
+                self.contains_foreign_handle(*key) || self.contains_foreign_handle(*value)
+            }
+            Some(Shape::List(Some(value)) | Shape::ListPrefix { element: value, .. }) => {
+                self.contains_foreign_handle(*value)
+            }
+            Some(Shape::StreamIterate { initial, next }) => {
+                self.contains_foreign_handle(*initial) || self.contains_foreign_handle(*next)
+            }
+            Some(Shape::StreamResource { start, next, after }) => [*start, *next, *after]
+                .into_iter()
+                .any(|value| self.contains_foreign_handle(value)),
+            Some(
+                Shape::ActorPid
+                | Shape::ActorReference
+                | Shape::Function { .. }
+                | Shape::List(None)
+                | Shape::Map(None, _)
+                | Shape::RegexProgram,
+            )
+            | None => false,
         }
     }
 
@@ -135,14 +179,14 @@ impl Shapes {
                 Shape::RegexProgram | Shape::StreamIterate { .. } | Shape::StreamResource { .. },
             ) => false,
             Some(Shape::Function { .. }) => true,
-            Some(Shape::ActorPid | Shape::ActorReference) => false,
+            Some(Shape::ActorPid | Shape::ActorReference | Shape::ForeignHandle(_)) => false,
             None => ty.comparison_rank().is_some() || ty == Type::BinaryList,
         }
     }
 
     pub fn is_sendable(&self, ty: Type) -> bool {
         match self.get(ty) {
-            Some(Shape::RegexProgram) => false,
+            Some(Shape::RegexProgram | Shape::ForeignHandle(_)) => false,
             Some(
                 Shape::Union(types)
                 | Shape::Tuple(types)

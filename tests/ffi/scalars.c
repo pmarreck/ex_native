@@ -1,6 +1,7 @@
 #include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 static int32_t stored_value;
 
@@ -78,6 +79,42 @@ struct exn_window exnative_fixture_window(struct exn_window input, uint32_t offs
     return result;
 }
 
+int32_t exnative_fixture_array(const int32_t values[static 4], int32_t offset) {
+    return values[0] + 2 * values[1] + 3 * values[2] + 4 * values[3] + offset;
+}
+
+struct exn_handle {
+    int32_t value;
+};
+
+static int32_t active_handles;
+
+struct exn_handle *exnative_fixture_open(int32_t value) {
+    if (value < 0) {
+        return NULL;
+    }
+    struct exn_handle *handle = malloc(sizeof *handle);
+    if (handle != NULL) {
+        handle->value = value;
+        ++active_handles;
+    }
+    return handle;
+}
+
+int32_t exnative_fixture_update(struct exn_handle *handle, int32_t increment) {
+    handle->value += increment;
+    return handle->value;
+}
+
+void exnative_fixture_close(struct exn_handle *handle) {
+    --active_handles;
+    free(handle);
+}
+
+int32_t exnative_fixture_live(void) {
+    return active_handles;
+}
+
 #ifdef EXN_C_ORACLE
 int main(void) {
     printf("%" PRId32 "\n", exnative_fixture_i32(INT32_MIN, 17));
@@ -103,6 +140,28 @@ int main(void) {
     );
     printf("%" PRIu32 "\n%" PRId32 "\n%" PRId32 "\n%" PRId32 "\n%.1f\n%" PRIu64 "\n",
         window.id, window.samples[0], window.samples[1], window.samples[2], window.scale, window.mask);
+    const int32_t values[] = {-13, 0, 17, 9};
+    printf("%" PRId32 "\n", exnative_fixture_array(values, 7));
+    printf("%" PRId32 "\n", exnative_fixture_live());
+    struct exn_handle *handle = exnative_fixture_open(42);
+    if (handle == NULL) {
+        return 1;
+    }
+    printf("%" PRId32 "\n", exnative_fixture_update(handle, 7));
+    exnative_fixture_close(handle);
+    printf("%" PRId32 "\n", exnative_fixture_live());
+    handle = exnative_fixture_open(17);
+    if (handle == NULL) {
+        return 1;
+    }
+    exnative_fixture_close(handle);
+    printf("%" PRId32 "\n", exnative_fixture_live());
 
+    handle = exnative_fixture_open(19);
+    if (handle == NULL) {
+        return 1;
+    }
+    exnative_fixture_close(handle);
+    printf("%" PRId32 "\n", exnative_fixture_live());
 }
 #endif

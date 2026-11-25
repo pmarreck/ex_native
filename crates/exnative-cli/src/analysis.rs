@@ -137,6 +137,7 @@ pub enum RandomAlgorithm {
 pub enum Adapter {
     Random(RandomOp),
     ForeignCall,
+    ForeignWithHandle,
     EtfServe(EtfPayload),
     ActorSelf,
     ActorMakeRef,
@@ -313,6 +314,7 @@ impl Adapter {
             ("erlang" | "Kernel", "max", 2) => Some(Self::Extremum { max: true }),
             ("erlang" | "Kernel", "min", 2) => Some(Self::Extremum { max: false }),
             ("ExNative.FFI", "call", 2) => Some(Self::ForeignCall),
+            ("ExNative.FFI", "with_handle", 4) => Some(Self::ForeignWithHandle),
             ("IO", "puts", 1) => Some(Self::Puts),
             ("Kernel", "inspect", 1) => Some(Self::InspectBinary),
             ("System", "argv", 0) => Some(Self::Argv),
@@ -592,6 +594,7 @@ impl Adapter {
             Self::Extremum { max: true } => "Kernel.max/2",
             Self::Extremum { max: false } => "Kernel.min/2",
             Self::ForeignCall => "ExNative.FFI.call/2",
+            Self::ForeignWithHandle => "ExNative.FFI.with_handle/4",
             Self::ActorSelf => "erlang.self/0",
             Self::ActorMakeRef => "erlang.make_ref/0",
             Self::ActorAlive => "Process.alive?/1",
@@ -722,7 +725,7 @@ impl Adapter {
             Self::EtfServe(_) => "etf-worker",
             Self::Random(_) => "random",
             Self::Extremum { .. } => "comparison",
-            Self::ForeignCall => "c-ffi",
+            Self::ForeignCall | Self::ForeignWithHandle => "c-ffi",
             Self::ActorSelf
             | Self::ActorSpawn { .. }
             | Self::ActorLink { .. }
@@ -1071,6 +1074,12 @@ impl TypedExpr {
             | ExprKind::Case {
                 subjects: items, ..
             } => (items, &[], None),
+            ExprKind::ForeignScope {
+                arguments,
+                callback,
+                body,
+                ..
+            } => (arguments, from_ref(callback.as_ref()), Some(body.as_ref())),
             ExprKind::List { items, tail } => (items, &[], tail.as_deref()),
             ExprKind::Puts(value)
             | ExprKind::ActorAlive(value)
@@ -1345,6 +1354,8 @@ impl TypedExpr {
             | ExprKind::SupervisorArgument(_)
             | ExprKind::SupervisorStart(_)
             | ExprKind::ActorMessage
+            | ExprKind::ForeignCallback
+            | ExprKind::ForeignResource
             | ExprKind::EtfCallback
             | ExprKind::EtfInput(_)
             | ExprKind::RegexReplacement
@@ -1517,6 +1528,15 @@ pub enum ExprKind {
         prototype: Prototype,
         arguments: Vec<TypedExpr>,
     },
+    ForeignScope {
+        acquire: Prototype,
+        release: Prototype,
+        arguments: Vec<TypedExpr>,
+        callback: Box<TypedExpr>,
+        body: Box<TypedExpr>,
+    },
+    ForeignCallback,
+    ForeignResource,
     EtfCallback,
     EtfInput(EtfPayload),
     EtfServe {
@@ -2086,11 +2106,32 @@ pub fn analyze(
         }
     }
     if program.reachability.capabilities.contains_key("c-ffi") {
+        let mut release_symbols = BTreeSet::new();
+        for function in program.functions.values() {
+            function.body.walk(&mut |expr| {
+                if let ExprKind::ForeignScope { release, .. } = &expr.kind {
+                    release_symbols.insert(release.symbol.as_str());
+                }
+            });
+        }
         let mut records = BTreeMap::new();
         for function in program.functions.values() {
             let mut conflict = None;
             function.body.walk(&mut |expr| {
-                if let ExprKind::ForeignCall { prototype, .. } = &expr.kind {
+                let prototypes = match &expr.kind {
+                    ExprKind::ForeignCall { prototype, .. } => {
+                        if release_symbols.contains(prototype.symbol.as_str()) {
+                            conflict.get_or_insert_with(|| Diagnostic::error(
+                                "EXN-FFI",
+                                "a scoped C release function can only be invoked by ExNative.FFI.with_handle/4",
+                            ).at(&expr.span));
+                        }
+                        [Some(prototype), None]
+                    }
+                    ExprKind::ForeignScope { acquire, release, .. } => [Some(acquire), Some(release)],
+                    _ => [None, None],
+                };
+                for prototype in prototypes.into_iter().flatten() {
                     let previous = program
                         .foreign
                         .entry(prototype.symbol.clone())
@@ -4555,6 +4596,13 @@ impl Analyzer<'_> {
             }
             Adapter::Transfer(kind) => {
                 let value = args.next().expect("resolved transfer arity");
+                if self.shapes.contains_foreign_handle(value.ty) {
+                    return Err(self.reject(
+                        "EXN-FFI",
+                        "a borrowed C handle cannot leave its scope through a throw or exit",
+                        &value.span,
+                    ));
+                }
                 if kind == TransferKind::Exit && self.target == Target::Actor {
                     self.require_sendable(&value)?;
                     self.observed_exits.insert(value.ty);
@@ -4643,7 +4691,21 @@ impl Analyzer<'_> {
             Adapter::ForeignCall => {
                 let prototype = args.next().expect("resolved C declaration");
                 let arguments = args.next().expect("resolved C arguments");
-                self.foreign_call(prototype, arguments)?
+                self.foreign_call(prototype, arguments, false)?
+            }
+            Adapter::ForeignWithHandle => {
+                if self.target != Target::Native {
+                    return Err(self.reject(
+                        "EXN-FFI",
+                        "scoped C handles require the native target",
+                        span,
+                    ));
+                }
+                let acquire = args.next().expect("resolved C acquisition declaration");
+                let arguments = args.next().expect("resolved C acquisition arguments");
+                let release = args.next().expect("resolved C release declaration");
+                let callback = args.next().expect("resolved C callback");
+                self.foreign_scope(acquire, arguments, release, callback, span)?
             }
             Adapter::EtfServe(payload) => {
                 let atoms = if payload == EtfPayload::Atom {
@@ -5991,6 +6053,7 @@ impl Analyzer<'_> {
         &mut self,
         declaration: TypedExpr,
         arguments: TypedExpr,
+        scoped: bool,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let ExprKind::Binary(source) = &declaration.kind else {
             return Err(self.reject(
@@ -6001,6 +6064,23 @@ impl Analyzer<'_> {
         };
         let prototype = Prototype::parse(source)
             .map_err(|message| self.reject("EXN-FFI", message, &declaration.span))?;
+        match (&prototype.result, scoped) {
+            (CValue::Handle(_), false) => {
+                return Err(self.reject(
+                    "EXN-FFI",
+                    "a C handle result requires ExNative.FFI.with_handle/4",
+                    &declaration.span,
+                ));
+            }
+            (CValue::Scalar(_) | CValue::Record(_), true) => {
+                return Err(self.reject(
+                    "EXN-FFI",
+                    "a C handle acquisition must return a named struct pointer",
+                    &declaration.span,
+                ));
+            }
+            _ => {}
+        }
         let ExprKind::List { items, tail: None } = arguments.kind else {
             return Err(self.reject(
                 "EXN-FFI",
@@ -6024,7 +6104,10 @@ impl Analyzer<'_> {
             let expected = parameter.elixir(&mut self.shapes);
             if item.ty != expected {
                 let expected = match parameter {
-                    Parameter::Value(CValue::Record(_)) => "a matching tuple".into(),
+                    Parameter::Value(CValue::Record(_)) | Parameter::BorrowedArray { .. } => {
+                        "a matching tuple".into()
+                    }
+                    Parameter::Value(CValue::Handle(_)) => "a borrowed handle".into(),
                     _ => format!("an Elixir {expected:?}"),
                 };
                 return Err(self.reject(
@@ -6050,6 +6133,79 @@ impl Analyzer<'_> {
             ExprKind::ForeignCall {
                 prototype,
                 arguments: items,
+            },
+        ))
+    }
+
+    fn foreign_scope(
+        &mut self,
+        acquisition: TypedExpr,
+        arguments: TypedExpr,
+        cleanup: TypedExpr,
+        callback: TypedExpr,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let (handle_type, acquire) = self.foreign_call(acquisition, arguments, true)?;
+        let ExprKind::ForeignCall {
+            prototype: acquire,
+            arguments,
+        } = acquire
+        else {
+            unreachable!("validated acquisition call");
+        };
+        let ExprKind::Binary(source) = &cleanup.kind else {
+            return Err(self.reject(
+                "EXN-FFI",
+                "expected a literal C release declaration",
+                &cleanup.span,
+            ));
+        };
+        let release = Prototype::parse(source)
+            .map_err(|message| self.reject("EXN-FFI", message, &cleanup.span))?;
+        if release.result != CValue::Scalar(Scalar::Void)
+            || release.parameters != [Parameter::Value(acquire.result.clone())]
+        {
+            return Err(self.reject(
+                "EXN-FFI",
+                "a C release function must return void and take the acquired handle type",
+                &cleanup.span,
+            ));
+        }
+        let captured = TypedExpr {
+            id: format!("{}.ffi.callback", callback.id),
+            span: callback.span.clone(),
+            ty: callback.ty,
+            kind: ExprKind::ForeignCallback,
+        };
+        let resource = TypedExpr {
+            id: format!("{}.ffi.handle", callback.id),
+            span: span.clone(),
+            ty: handle_type,
+            kind: ExprKind::ForeignResource,
+        };
+        let (ty, kind) = self.invoke_values(&callback.id, span, captured, vec![resource])?;
+        if self.shapes.contains_foreign_handle(ty) {
+            return Err(self.reject(
+                "EXN-FFI",
+                "a borrowed C handle cannot escape its callback",
+                &callback.span,
+            ));
+        }
+        let body = TypedExpr {
+            id: format!("{}.ffi.body", callback.id),
+            span: span.clone(),
+            ty,
+            kind,
+        };
+        self.record_capability("c-ffi-owned", "scoped C handle");
+        Ok((
+            ty,
+            ExprKind::ForeignScope {
+                acquire,
+                release,
+                arguments,
+                callback: Box::new(callback),
+                body: Box::new(body),
             },
         ))
     }

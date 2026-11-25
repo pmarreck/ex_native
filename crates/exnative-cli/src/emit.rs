@@ -127,11 +127,22 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
             .map(|(index, parameter)| match parameter {
                 Parameter::Value(value) => format!("arg{index}: {}", value.rust()),
                 Parameter::BorrowedBytes => format!("arg{index}: *const u8, len{index}: usize"),
+                Parameter::BorrowedArray { scalar, .. } => {
+                    format!("arg{index}: *const {}", scalar.rust())
+                }
             })
             .collect::<Vec<_>>()
             .join(", ");
         writeln!(rust, "unsafe extern \"C\" {{\n    #[link_name = {:?}]\n    fn exn_c_{}({parameters}) -> {};\n}}\n",
             prototype.symbol, prototype.symbol, prototype.result.rust()).unwrap();
+    }
+    if program
+        .reachability
+        .capabilities
+        .contains_key("c-ffi-owned")
+    {
+        rust.push_str(include_str!("runtime/foreign_handle.rs"));
+        rust.push('\n');
     }
     let actor_context = program
         .reachability
@@ -1067,6 +1078,7 @@ fn emit_shape(rust: &mut String, id: usize, shape: &Shape, representation: Repre
             emit_product(rust, representation, id, captures.iter().copied());
         }
         Shape::RegexProgram => writeln!(rust, "type Shape{id} = RegexProgram;\n").unwrap(),
+        Shape::ForeignHandle(_) => writeln!(rust, "type Shape{id} = ForeignHandle;\n").unwrap(),
         Shape::ActorPid => writeln!(rust, "type Shape{id} = actor_runtime::ActorId;\n").unwrap(),
         Shape::ActorReference => {
             writeln!(rust, "type Shape{id} = actor_runtime::ActorReference;\n").unwrap()
@@ -1706,6 +1718,35 @@ fn expression<'a>(
             }
             emit_foreign_call(rust, prototype, representation);
         }
+        ExprKind::ForeignScope {
+            acquire,
+            release,
+            arguments,
+            callback,
+            body,
+        } => {
+            rust.push_str("{ ");
+            for (index, argument) in arguments.iter().enumerate() {
+                write!(rust, "let _arg{index} = ").unwrap();
+                expression(argument, indices, rust, line, mappings, representation);
+                rust.push_str("; ");
+            }
+            rust.push_str("let _ffi_callback = ");
+            expression(callback, indices, rust, line, mappings, representation);
+            rust.push_str("; let _acquired = { ");
+            emit_foreign_call(rust, acquire, representation);
+            let error = format!("C acquisition function {} returned null", acquire.symbol);
+            write!(rust, "; let _pointer = std::ptr::NonNull::new(_acquired.0).ok_or_else(|| RuntimeError::Raised({error:?}.as_bytes().to_vec()))?; let _guard = ForeignHandleGuard {{ pointer: _pointer, release: exn_c_{} }}; let _ffi_resource = _guard.borrow_handle(); ", release.symbol).unwrap();
+            expression(body, indices, rust, line, mappings, representation);
+            rust.push_str(" }");
+        }
+        ExprKind::ForeignCallback => {
+            rust.push_str("_ffi_callback");
+            if needs_clone(expr.ty, representation) {
+                rust.push_str(".clone()");
+            }
+        }
+        ExprKind::ForeignResource => rust.push_str("_ffi_resource"),
         ExprKind::EtfInput(payload) => rust.push_str(match payload {
             EtfPayload::Binary => "Binary::from_buffer(_etf_input)",
             EtfPayload::Int64 if representation.bigint => "Integer::Small(_etf_input)",
@@ -3818,10 +3859,24 @@ fn emit_foreign_call(rust: &mut String, prototype: &Prototype, representation: R
                 arguments.push(format!("_native{index}, _bytes{index}.len()"));
                 continue;
             }
+            Parameter::BorrowedArray { scalar, count } => {
+                write!(rust, "let _native{index} = [").unwrap();
+                for position in 0..*count {
+                    let value = format!("_arg{index}.{position}");
+                    let item = scalar_to_c(&value, *scalar, argument, representation);
+                    write!(rust, "{item}, ").unwrap();
+                }
+                rust.push_str("]; ");
+                arguments.push(format!("_native{index}.as_ptr()"));
+                continue;
+            }
             Parameter::Value(CValue::Scalar(scalar)) => {
                 let expression =
                     scalar_to_c(&format!("_arg{index}"), *scalar, argument, representation);
                 write!(rust, "let _native{index} = {expression}; ").unwrap();
+            }
+            Parameter::Value(CValue::Handle(_)) => {
+                write!(rust, "let _native{index} = _arg{index}.0; ").unwrap();
             }
             Parameter::Value(CValue::Record(record)) => {
                 write!(rust, "let _native{index} = {} {{ ", record.rust()).unwrap();
@@ -3860,6 +3915,7 @@ fn emit_foreign_call(rust: &mut String, prototype: &Prototype, representation: R
     .unwrap();
     match &prototype.result {
         CValue::Scalar(scalar) => rust.push_str(&scalar_from_c("_result", *scalar, representation)),
+        CValue::Handle(_) => rust.push_str("ForeignHandle(_result)"),
         CValue::Record(record) => {
             rust.push_str("crate::ExnShared::new((");
             for (index, field) in record.fields.iter().enumerate() {

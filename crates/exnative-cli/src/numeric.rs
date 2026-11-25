@@ -353,6 +353,9 @@ impl Proof<'_> {
             | ExprKind::Regex { .. }
             | ExprKind::RegexCompile { .. }
             | ExprKind::ListMember(..)
+            | ExprKind::ForeignScope { .. }
+            | ExprKind::ForeignCallback
+            | ExprKind::ForeignResource
             | ExprKind::ForeignCall { .. }
             | ExprKind::RegexReplace { .. }
             | ExprKind::Cond(_)
