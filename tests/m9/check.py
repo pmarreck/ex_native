@@ -162,6 +162,21 @@ def check_match_failures(source, application, work, env):
         assert beam.stdout.startswith(expected_prefix) and beam.stdout == built.stdout, (beam, built)
 
 
+def check_with_failures(source, application, work, env):
+    oracle = ["elixir", "-r", source, "-e", "Logger.configure(level: :none); NativeActorFailures.with_frames()"]
+    for mode, name, arity, frame_count in [("tail", "with_tail", 1, 1), ("non-tail", "with_non_tail", 2, 2)]:
+        beam = run(oracle, (mode,), work, env)
+        built = run([application["executable"]], (mode,), work, env)
+        assert beam.returncode == built.returncode == 0 and beam.stderr == b"", (beam, built)
+        assert built.stderr == b'** (WithClauseError) no with clause matching:\n\n    {:payload, "with failure"}\n\n', built
+        assert beam.stdout == built.stdout, (beam, built)
+        lines = beam.stdout.decode().splitlines()
+        assert lines[0] == "else_clause" and lines[1].startswith(f"-{name}/"), lines
+        assert lines[2] == str(arity) and len(lines) == 1 + frame_count * 4, lines
+        if frame_count == 2:
+            assert lines[5] == name and lines[4] == lines[8], lines
+
+
 def check_failures(source, application, work, env):
     oracle = ["elixir", "-r", source, "-e", "Logger.configure(level: :none); NativeActorFailures.main()"]
     beam = run(oracle, (), work, env)
@@ -210,6 +225,7 @@ if __name__ == "__main__":
         check_reasons(source / "reasons.ex", paths["reasons"], work, env)
         check_failures(source / "failures.ex", paths["failures"], work, env)
         check_match_failures(source / "failures.ex", paths["match-failures"], work, env)
+        check_with_failures(source / "failures.ex", paths["with-failures"], work, env)
         check_arithmetic_failures(source / "failures.ex", paths["arithmetic-failures"], work, env)
         check_anonymous_frames(source / "failures.ex", paths["anonymous-frames"], work, env)
         check_races(source / "races.ex", paths["races"], work, env)

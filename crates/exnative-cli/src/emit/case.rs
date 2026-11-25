@@ -1,7 +1,7 @@
 use super::{
     Mapping, Representation, actor_frames, bit_position, bit_width, borrow_expression, coerce,
-    expression, little_endian, map_lookup, match_value, needs_clone, scalar_order, sourced_error,
-    type_name,
+    expression, little_endian, map_lookup, match_value, needs_clone, scalar_order, source_frame,
+    sourced_error, type_name,
 };
 use crate::analysis::{
     BitDecoder, BitWidth, ExprKind, FunctionId, MapFieldAccess, MatchCheck, MatchFailure,
@@ -483,7 +483,7 @@ fn emit_case<'a>(
                 let variant = match failure {
                     MatchFailure::Case => "CaseClause",
                     MatchFailure::Assignment => "Match",
-                    MatchFailure::WithElse => "WithClause",
+                    MatchFailure::WithElse(_) => "WithClause",
                     MatchFailure::TryElse => "TryClause",
                     _ => unreachable!(),
                 };
@@ -492,11 +492,23 @@ fn emit_case<'a>(
             }
         };
         let runtime = format!("RuntimeError::{error}");
-        let origin = representation
-            .actor_frames
-            .get(&actor_frames::site(expr))
-            .copied();
-        let runtime = sourced_error(runtime, origin, &expr.span, representation);
+        let runtime = if let MatchFailure::WithElse(Some(frames)) = failure {
+            let error = sourced_error(runtime, Some(&frames.helper), &expr.span, representation);
+            if let Some(caller) = &frames.caller {
+                format!(
+                    "{error}.with_source_frame({})",
+                    source_frame(caller, &expr.span)
+                )
+            } else {
+                error
+            }
+        } else {
+            let origin = representation
+                .actor_frames
+                .get(&actor_frames::site(expr))
+                .copied();
+            sourced_error(runtime, origin, &expr.span, representation)
+        };
         write!(rust, "return Err({runtime}); ").unwrap();
     }
     rust.push_str("} }");

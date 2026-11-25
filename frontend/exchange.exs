@@ -37,6 +37,10 @@ defmodule ExNative.Frontend.Exchange do
           visibility in [:def, :defp] do
         origin = span(file, meta, nil)
         id = "#{module}.#{name}/#{arity}"
+        body = implementation(prepare_struct_calls(clauses, modules), id, file, origin)
+        frames = Map.get(info.with_frames, key, [])
+        {body, with_helpers} = annotate_with_frames(body, frames)
+        origins = Enum.reject(Map.get(info.anonymous_origins, key, []), &MapSet.member?(with_helpers, {&1.name, &1.arity}))
 
         %{
           module: module,
@@ -46,8 +50,8 @@ defmodule ExNative.Frontend.Exchange do
           public: visibility == :def,
           span: origin,
           specs: Map.get(contracts, key, []),
-          anonymous_origins: Map.get(info.anonymous_origins, key, []),
-          implementation: implementation(prepare_struct_calls(clauses, modules), id, file, origin)
+          anonymous_origins: origins,
+          implementation: body
         }
       end
     end)
@@ -55,6 +59,49 @@ defmodule ExNative.Frontend.Exchange do
     |> Closures.lift()
     |> Enum.map(&%{&1 | implementation: Bindings.normalize(&1.implementation)})
   end
+
+  defp annotate_with_frames(body, []), do: {body, MapSet.new()}
+
+  defp annotate_with_frames(body, frames) do
+    counts = body |> with_locations() |> Enum.frequencies()
+    unique =
+      frames
+      |> Enum.group_by(& &1.location)
+      |> Enum.flat_map(fn
+        {location, [frame]} -> if counts[location] == 1, do: [{location, frame}], else: []
+        _ -> []
+      end)
+      |> Map.new()
+
+    helpers = MapSet.new(Map.values(unique), &{&1.name, &1.arity})
+    {attach_with_frames(body, unique), helpers}
+  end
+
+  defp with_locations(value) when is_map(value) do
+    nested = value |> Map.values() |> Enum.flat_map(&with_locations/1)
+    case value do
+      %{span: span, node: %{kind: "with", otherwise: clauses}} when is_list(clauses) ->
+        [{Path.expand(span.file), span.line} | nested]
+      _ -> nested
+    end
+  end
+
+  defp with_locations(items) when is_list(items), do: Enum.flat_map(items, &with_locations/1)
+  defp with_locations(_value), do: []
+
+  defp attach_with_frames(value, frames) when is_map(value) do
+    value = Map.new(value, fn {key, child} -> {key, attach_with_frames(child, frames)} end)
+    with %{span: span, node: %{kind: "with", otherwise: clauses} = node} when is_list(clauses) <- value,
+         {:ok, frame} <- Map.fetch(frames, {Path.expand(span.file), span.line}) do
+      %{value | node: Map.put(node, :failure_frame, Map.take(frame, [:name, :arity, :caller]))}
+    else
+      _ -> value
+    end
+  end
+
+  defp attach_with_frames(items, frames) when is_list(items),
+    do: Enum.map(items, &attach_with_frames(&1, frames))
+  defp attach_with_frames(value, _frames), do: value
 
   defp prepare_struct_calls(clauses, modules) do
     Enum.map(clauses, fn {meta, params, guards, body} ->

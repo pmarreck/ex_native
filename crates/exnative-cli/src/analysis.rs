@@ -2673,8 +2673,9 @@ impl Analyzer<'_> {
                 }
                 kind => {
                     has_arithmetic |= actor_division_name(kind).is_some();
-                    if let Some((exception, ty)) = match_exception_term(kind)
-                        && exception.actor_tag().is_some()
+                    if let ExprKind::Case { failure, .. } = kind
+                        && failure.actor_exception().is_some()
+                        && let Some((exception, ty)) = match_exception_term(kind)
                         && self.shapes.is_sendable(ty)
                     {
                         matched.insert((exception, ty));
@@ -3260,11 +3261,7 @@ impl Analyzer<'_> {
                 self.record_capability("cond", "cond");
                 (ty, ExprKind::Cond(clauses))
             }
-            Node::With {
-                steps,
-                success,
-                otherwise,
-            } => self.with_expression(steps, success, otherwise.as_deref(), caller, params)?,
+            Node::With { .. } => self.with_expression(expr, caller, params)?,
             Node::Try {
                 body,
                 success,

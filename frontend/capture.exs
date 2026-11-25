@@ -53,7 +53,8 @@ defmodule ExNative.Frontend.Capture do
     case :beam_lib.chunks(bytecode, [:debug_info]) do
       {:ok, {^module, [debug_info: {:debug_info_v1, :elixir_erl, {:elixir_v1, info, typespecs}}]}} ->
         origins = anonymous_origins(bytecode, info.definitions)
-        {module, Map.merge(info, %{typespecs: typespecs, anonymous_origins: origins})}
+        with_frames = with_frames(bytecode, info.definitions)
+        {module, Map.merge(info, %{typespecs: typespecs, anonymous_origins: origins, with_frames: with_frames})}
 
       _other ->
         raise ArgumentError, "missing supported Elixir debug information for #{inspect(module)}"
@@ -100,15 +101,113 @@ defmodule ExNative.Frontend.Capture do
   end
 
   defp function_locations(bytecode) do
-    with {:ok, {module, [{~c"Line", chunk}]}} <- :beam_lib.chunks(bytecode, [~c"Line"]),
-         {:ok, lines} <- line_locations(chunk),
-         {:beam_file, ^module, _, _, _, code} <- :beam_disasm.file(bytecode) do
+    with {:ok, _module, code, lines} <- beam_locations(bytecode) do
       for {:function, name, arity, _, [{:line, index} | _]} <- code,
           {:ok, location} <- [Map.fetch(lines, index)],
           into: %{},
           do: {{Atom.to_string(name), arity}, location}
     else
       _ -> %{}
+    end
+  end
+
+  defp beam_locations(bytecode) do
+    with {:ok, {module, [{~c"Line", chunk}]}} <- :beam_lib.chunks(bytecode, [~c"Line"]),
+         {:ok, lines} <- line_locations(chunk),
+         {:beam_file, ^module, _, _, _, code} <- :beam_disasm.file(bytecode) do
+      {:ok, module, code, lines}
+    else
+      _ -> :error
+    end
+  end
+
+  defp with_frames(bytecode, definitions) do
+    parents =
+      for {key, _, _, clauses} <- definitions,
+          Enum.any?(clauses, fn {_, _, _, body} -> has_with_else?(body) end),
+          into: MapSet.new(),
+          do: key
+
+    if MapSet.size(parents) == 0 do
+      %{}
+    else
+      with_frames_from_beam(bytecode, parents)
+    end
+  end
+
+  defp has_with_else?(body) do
+    {_, found} = Macro.prewalk(body, false, fn
+      {:with, _, args} = node, found when is_list(args) ->
+        options = List.last(args)
+        {node, found or (is_list(options) and Keyword.has_key?(options, :else))}
+
+      node, found -> {node, found}
+    end)
+    found
+  end
+
+  defp with_frames_from_beam(bytecode, parents) do
+    with {:ok, module, code, lines} <- beam_locations(bytecode) do
+      helpers =
+        for {:function, name, arity, _, [{:line, line} | _] = instructions} <- code,
+            {:ok, location} <- [Map.fetch(lines, line)],
+            {_, _} <- [Code.Identifier.extract_anonymous_fun_parent(name)],
+            with_failure_helper?(instructions),
+            into: %{},
+            do: {{module, name, arity}, {name, arity, location}}
+
+      for {:function, name, arity, _, instructions} <- code,
+          MapSet.member?(parents, {name, arity}),
+          {location, helper, helper_arity, caller} <- with_calls(instructions, helpers, lines, {name, arity}),
+          reduce: %{} do
+        frames ->
+          frame = %{location: location, name: Atom.to_string(helper), arity: helper_arity, caller: caller}
+          Map.update(frames, {name, arity}, [frame], &[frame | &1])
+      end
+    else
+      _ -> %{}
+    end
+  end
+
+  # Recognize the failure branch emitted by the pinned Elixir compiler.
+  defp with_failure_helper?([
+         {:put_tuple2, {:x, 0}, {:list, [{:atom, :else_clause}, _]}},
+         {:call_ext_only, 1, {:extfunc, :erlang, :error, 1}} | _
+       ]), do: true
+  defp with_failure_helper?([_ | rest]), do: with_failure_helper?(rest)
+  defp with_failure_helper?([]), do: false
+
+  defp with_calls(instructions, helpers, lines, {name, arity}) do
+    {_, calls} =
+      Enum.reduce(instructions, {nil, []}, fn instruction, {location, calls} ->
+        case instruction do
+          {:line, line} -> {Map.get(lines, line), calls}
+          {:call, _, target} ->
+            caller = %{name: Atom.to_string(name), arity: arity}
+            {location, with_call(helpers, target, location, caller, calls)}
+          {:call_only, _, target} -> {location, with_call(helpers, target, :tail, nil, calls)}
+          {:call_last, _, target, _} -> {location, with_call(helpers, target, :tail, nil, calls)}
+          _ -> {location, calls}
+        end
+      end)
+
+    calls
+    |> Enum.uniq()
+    |> Enum.group_by(fn {_, helper, arity, _} -> {helper, arity} end)
+    |> Map.values()
+    |> Enum.flat_map(fn
+      [{location, _, _, _} = call] when is_tuple(location) -> [call]
+      _ -> []
+    end)
+  end
+
+  defp with_call(helpers, target, site, caller, calls) do
+    case Map.get(helpers, target) do
+      {name, arity, location} when location == site or site == :tail ->
+        [{location, name, arity, caller} | calls]
+
+      {name, arity, _location} -> [{:unknown, name, arity, nil} | calls]
+      _ -> calls
     end
   end
 

@@ -57,6 +57,14 @@ pub struct StackOrigin {
     pub arity: usize,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WithFailureFrame {
+    pub name: String,
+    pub arity: usize,
+    pub caller: Option<StackOrigin>,
+}
+
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EnumerableSource {
@@ -197,6 +205,8 @@ pub enum Node {
         steps: Vec<WithStep>,
         success: Box<Expr>,
         otherwise: Option<Vec<Clause>>,
+        #[serde(default)]
+        failure_frame: Option<WithFailureFrame>,
     },
     Try {
         body: Box<Expr>,

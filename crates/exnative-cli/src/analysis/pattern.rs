@@ -227,7 +227,7 @@ pub enum MatchFailure {
     Case,
     Function(FunctionId),
     Assignment,
-    WithElse,
+    WithElse(Option<Box<WithActorFrames>>),
     TryElse,
     TryCatch,
     Comprehension,
@@ -235,15 +235,28 @@ pub enum MatchFailure {
     Unreachable,
 }
 
+#[derive(Clone)]
+pub struct WithActorFrames {
+    pub helper: FunctionId,
+    pub caller: Option<FunctionId>,
+}
+
 impl MatchFailure {
     pub fn exception(&self) -> Option<MatchException> {
         Some(match self {
             Self::Case => MatchException::Case,
             Self::Assignment => MatchException::Assignment,
-            Self::WithElse => MatchException::With,
+            Self::WithElse(_) => MatchException::With,
             Self::TryElse => MatchException::Try,
             _ => return None,
         })
+    }
+
+    pub fn actor_exception(&self) -> Option<MatchException> {
+        if matches!(self, Self::WithElse(None)) {
+            return None;
+        }
+        self.exception()
     }
 }
 
@@ -289,7 +302,7 @@ impl MatchException {
             Self::Case => "case_clause",
             Self::Assignment => "badmatch",
             Self::Try => "try_clause",
-            Self::With => return None,
+            Self::With => "else_clause",
         })
     }
 
@@ -405,7 +418,7 @@ impl Analyzer<'_> {
             MatchFailure::Function(id) => {
                 self.record_capability("function-clauses", &id.to_string())
             }
-            MatchFailure::Assignment | MatchFailure::WithElse => {
+            MatchFailure::Assignment | MatchFailure::WithElse(_) => {
                 self.record_capability("with", "with")
             }
             MatchFailure::TryElse => self.record_capability("try-else", "try else"),

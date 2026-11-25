@@ -575,6 +575,9 @@
           match-failures = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.matched/0" {
             inherit actorVendor;
           };
+          with-failures = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.with_frames/0" {
+            inherit actorVendor;
+          };
           failures = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.main/0" {
             inherit actorVendor;
             cargoVendor = bigintVendor;

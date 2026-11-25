@@ -31,7 +31,7 @@ fn collect_calls<'a>(
     if (!tail && matches!(expression.kind, ExprKind::Call(..)))
         || actor_division_name(&expression.kind).is_some()
         || matches!(&expression.kind, ExprKind::Case { exhaustive: false, failure, .. }
-            if failure.exception().is_some_and(|exception| exception.actor_tag().is_some()))
+            if failure.actor_exception().is_some() && !matches!(failure, crate::analysis::MatchFailure::WithElse(_)))
     {
         frames.insert(site(expression), origin);
     }

@@ -177,6 +177,54 @@ defmodule NativeActorFailures do
     end
   end
 
+  def with_frames do
+    payload = {:payload, "with failure"}
+
+    {pid, reference} =
+      case System.argv() do
+        ["tail"] -> spawn_monitor(__MODULE__, :with_tail, [payload])
+        ["non-tail"] -> spawn_monitor(__MODULE__, :with_non_tail, [payload, :retry])
+      end
+
+    receive do
+      {:DOWN, ^reference, :process, ^pid, {{:else_clause, ^payload}, [helper | callers]}} ->
+        IO.puts("else_clause")
+        print_with_frame(helper)
+        Enum.each(callers, &print_with_frame/1)
+
+      {:DOWN, ^reference, :process, ^pid, reason} when is_atom(reason) ->
+        IO.puts(reason)
+    after
+      3_000 -> raise "missing with failure"
+    end
+  end
+
+  def with_tail(value) do
+    with {:ok, result} <- value do
+      result
+    else
+      :retry -> :matched
+    end
+  end
+
+  def with_non_tail(value, retry) do
+    result =
+      with {:ok, result} <- value do
+        result
+      else
+        ^retry -> :matched
+      end
+
+    {:forwarded, result}
+  end
+
+  defp print_with_frame({__MODULE__, function, arity, [file: file, line: line]}) do
+    IO.puts(function)
+    IO.puts(arity)
+    IO.puts(charlist(file))
+    print_line(line)
+  end
+
   defp spawn_anonymous(message) do
     spawn_monitor(fn -> raise(message) end)
   end
