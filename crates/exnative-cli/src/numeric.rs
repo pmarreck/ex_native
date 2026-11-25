@@ -517,6 +517,7 @@ impl Proof<'_> {
             | ExprKind::EnumerableField { .. }
             | ExprKind::StreamField(_)
             | ExprKind::ForAccumulator
+            | ExprKind::CustomInspectInput
             | ExprKind::CollectorValue(_)
             | ExprKind::BitOffset(_)
             | ExprKind::Argv => Ok(None),

@@ -1349,6 +1349,7 @@ impl TypedExpr {
                 ..
             } => (arguments, from_ref(callback.as_ref()), Some(body.as_ref())),
             ExprKind::List { items, tail } => (items, &[], tail.as_deref()),
+            ExprKind::InspectValue { value, custom, .. } => (from_ref(value), custom, None),
             ExprKind::ConsVariants { items, tail, .. } => (items, &[], Some(tail.as_ref())),
             ExprKind::Puts(value, _)
             | ExprKind::ActorAlive(value)
@@ -1361,7 +1362,6 @@ impl TypedExpr {
                 reference: value, ..
             }
             | ExprKind::InspectScalar(value)
-            | ExprKind::InspectValue { value, .. }
             | ExprKind::RecursiveList(value)
             | ExprKind::RecursiveMapReturn { value, .. }
             | ExprKind::MatchExceptionMessage(_, value)
@@ -1664,6 +1664,7 @@ impl TypedExpr {
             | ExprKind::EnumerableField { .. }
             | ExprKind::StreamField(_)
             | ExprKind::ForAccumulator
+            | ExprKind::CustomInspectInput
             | ExprKind::CollectorValue(_)
             | ExprKind::BitOffset(_)
             | ExprKind::Map(_)
@@ -2277,6 +2278,7 @@ pub enum ExprKind {
         layouts: Vec<Type>,
     },
     InspectScalar(Box<TypedExpr>),
+    CustomInspectInput,
     InspectValue {
         value: Box<TypedExpr>,
         sorted_maps: bool,
@@ -2286,6 +2288,7 @@ pub enum ExprKind {
         modes: InspectModes,
         colors: BTreeMap<InspectColor, String>,
         reset_color: String,
+        custom: Vec<TypedExpr>,
     },
     RecursiveList(Box<TypedExpr>),
     RecursiveMapReturn {

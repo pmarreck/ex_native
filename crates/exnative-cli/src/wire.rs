@@ -28,6 +28,8 @@ pub struct Function {
     pub arity: usize,
     #[serde(default)]
     pub function_mfa: Option<String>,
+    #[serde(default)]
+    pub inspect_ignores_options: bool,
     pub public: bool,
     #[serde(default)]
     pub lifted: bool,

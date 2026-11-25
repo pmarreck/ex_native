@@ -688,7 +688,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         .capabilities
         .contains_key("structured-inspection")
     {
-        inspect::emit(&mut rust, program, representation);
+        inspect::emit(&mut rust, program, indices, &mut mappings, representation);
     }
     if binary_copy {
         rust.push_str(include_str!("runtime/binary_copy.rs"));
@@ -4768,6 +4768,7 @@ fn expression<'a>(
             let printed = inspect_scalar("_inspected", value.ty, representation.shapes);
             write!(rust, "; {printed} }}").unwrap();
         }
+        ExprKind::CustomInspectInput => rust.push_str("(*value).clone()"),
         ExprKind::InspectValue {
             value,
             limit,
@@ -4790,7 +4791,7 @@ fn expression<'a>(
                 .map(|(kind, text)| format!("(InspectColor::{kind:?}, {text:?})"))
                 .collect::<Vec<_>>()
                 .join(", ");
-            write!(rust, "; let mut _out = ValueInspection::new({limit}, {printable_limit}, {width:?}, {styles}, &[{colors}], {reset_color:?}); {name}(&mut _out, &_inspected); Binary::from_buffer(_out.finish().into_bytes()) }}").unwrap();
+            write!(rust, "; let mut _out = ValueInspection::new({limit}, {printable_limit}, {width:?}, {styles}, &[{colors}], {reset_color:?}); {name}(&mut _out, &_inspected); Binary::from_buffer(_out.finish()) }}").unwrap();
         }
         ExprKind::MatchExceptionMessage(exception, value) => {
             rust.push_str("{ let _term = ");

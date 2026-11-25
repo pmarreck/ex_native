@@ -300,29 +300,30 @@ impl Shapes {
         ty: Type,
         layouts: &mut BTreeSet<Type>,
         sorted_maps: bool,
+        custom: &mut impl FnMut(Type) -> bool,
     ) -> bool {
-        if !layouts.insert(ty) {
+        if !layouts.insert(ty) || custom(ty) {
             return true;
         }
         match self.get(ty) {
             Some(Shape::Tuple(fields) | Shape::Union(fields)) => fields
                 .iter()
-                .all(|&field| self.inspect_layouts(field, layouts, sorted_maps)),
+                .all(|&field| self.inspect_layouts(field, layouts, sorted_maps, custom)),
             Some(
                 Shape::List(Some(element))
                 | Shape::ListPrefix { element, .. }
                 | Shape::RecursiveList(element),
-            ) => self.inspect_layouts(*element, layouts, sorted_maps),
+            ) => self.inspect_layouts(*element, layouts, sorted_maps, custom),
             Some(Shape::ImproperCons { .. }) => {
                 let (heads, tail) = self.cons_prefix(ty);
                 heads
                     .into_iter()
                     .chain([tail])
-                    .all(|field| self.inspect_layouts(field, layouts, sorted_maps))
+                    .all(|field| self.inspect_layouts(field, layouts, sorted_maps, custom))
             }
             Some(Shape::ImproperList { item, terminal }) => {
-                self.inspect_layouts(*item, layouts, sorted_maps)
-                    && self.inspect_layouts(*terminal, layouts, sorted_maps)
+                self.inspect_layouts(*item, layouts, sorted_maps, custom)
+                    && self.inspect_layouts(*terminal, layouts, sorted_maps, custom)
             }
             Some(Shape::Map(None, _)) => true,
             Some(Shape::Map(Some((key, value)), fields))
@@ -340,8 +341,8 @@ impl Shapes {
                         _ => false,
                     } =>
             {
-                self.inspect_layouts(*key, layouts, sorted_maps)
-                    && self.inspect_layouts(*value, layouts, sorted_maps)
+                self.inspect_layouts(*key, layouts, sorted_maps, custom)
+                    && self.inspect_layouts(*value, layouts, sorted_maps, custom)
             }
             Some(Shape::Struct { module, fields, .. }) if module == "Elixir.Range" => {
                 fields.len() == 3
@@ -349,12 +350,12 @@ impl Shapes {
                         .iter()
                         .zip(["first", "last", "step"])
                         .all(|((name, ty), field)| name == field && *ty == Type::Integer)
-                    && self.inspect_layouts(Type::Integer, layouts, sorted_maps)
+                    && self.inspect_layouts(Type::Integer, layouts, sorted_maps, custom)
             }
             Some(Shape::Struct { fields, .. })
                 if let Some([_, options]) = self.regex_inspection_fields(ty) =>
             {
-                self.inspect_layouts(fields[options].1, layouts, sorted_maps)
+                self.inspect_layouts(fields[options].1, layouts, sorted_maps, custom)
             }
             Some(Shape::Struct { module, fields, .. })
                 if let Some(inspection) = self.struct_inspection(module) =>
@@ -364,13 +365,13 @@ impl Shapes {
                     .filter(|(field, _)| field != "__exception__")
                     .all(|(field, ty)| {
                         inspection.labels.contains_key(field)
-                            && self.inspect_layouts(*ty, layouts, sorted_maps)
+                            && self.inspect_layouts(*ty, layouts, sorted_maps, custom)
                     })
             }
             Some(Shape::List(None)) => true,
             Some(Shape::Function { remote: true, .. }) => self.function_inspection(ty).is_some(),
             None if ty == Type::BinaryList => {
-                self.inspect_layouts(Type::Binary, layouts, sorted_maps)
+                self.inspect_layouts(Type::Binary, layouts, sorted_maps, custom)
             }
             _ => ty.comparison_rank().is_some(),
         }

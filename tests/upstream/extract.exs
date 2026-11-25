@@ -234,6 +234,8 @@ defmodule NativeUpstreamExtract do
              {:MapTest, "keyword"},
              {:MapTest, "with limit"},
              {:MapTest, "basic"},
+             {:MapTest, "public struct"},
+             {:MapTest, "colors"},
              {:AtomTest, "colors"},
              {:NumberTest, "integer colors"},
              {:NumberTest, "float colors"},
@@ -307,9 +309,12 @@ defmodule NativeUpstreamExtract do
         end)
 
       {definitions, calls} = Enum.unzip(functions)
+      {support_modules, support_aliases} = native_support(suites, file)
 
       program =
         quote do
+          unquote_splicing(support_modules)
+
           defmodule NativeUpstreamAssertions do
             defmacro assert(value) do
               quote do
@@ -366,6 +371,7 @@ defmodule NativeUpstreamExtract do
 
           defmodule unquote(module) do
             import NativeUpstreamAssertions
+            unquote_splicing(support_aliases)
             unquote_splicing(declarations)
             unquote_splicing(definitions)
 
@@ -400,6 +406,19 @@ defmodule NativeUpstreamExtract do
     do: substitute_process_defaults(body)
 
   defp native_test_body(body, _file, _name), do: body
+
+  defp native_support(suites, "inspect") do
+    {:MapTest, forms} = List.keyfind(suites, :MapTest, 0)
+
+    [public_struct] =
+      for {:defmodule, meta, [{:__aliases__, name_meta, [:Public]}, module_body]} <- forms do
+        {:defmodule, meta, [{:__aliases__, name_meta, [:Inspect, :MapTest, :Public]}, module_body]}
+      end
+
+    {[public_struct], [quote(do: alias Inspect.MapTest.Public)]}
+  end
+
+  defp native_support(_suites, _file), do: {[], []}
 
   defp substitute_process_defaults(ast) do
     Macro.prewalk(ast, fn

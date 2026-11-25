@@ -26,8 +26,8 @@ struct ColoredSection {
 }
 
 fn write_colored(
-    output: &mut String,
-    flat: &str,
+    output: &mut Vec<u8>,
+    flat: &[u8],
     mut start: usize,
     end: usize,
     colors: &mut &[ColoredSection],
@@ -36,14 +36,14 @@ fn write_colored(
         && color.start < end
     {
         debug_assert!(start <= color.start && color.end <= end);
-        output.push_str(&flat[start..color.start]);
-        output.push_str(color.open);
-        output.push_str(&flat[color.start..color.end]);
-        output.push_str(color.close);
+        output.extend_from_slice(&flat[start..color.start]);
+        output.extend_from_slice(color.open.as_bytes());
+        output.extend_from_slice(&flat[color.start..color.end]);
+        output.extend_from_slice(color.close.as_bytes());
         start = color.end;
         *colors = rest;
     }
-    output.push_str(&flat[start..end]);
+    output.extend_from_slice(&flat[start..end]);
 }
 
 struct InspectionSection {
@@ -110,19 +110,19 @@ impl InspectionLayout {
         }
     }
 
-    fn format(self, text: String, mut colors: &[ColoredSection]) -> String {
+    fn format(self, text: Vec<u8>, mut colors: &[ColoredSection]) -> Vec<u8> {
         if text.len() <= self.width || self.roots.is_empty() {
             if colors.is_empty() {
                 return text;
             }
-            let mut painted = String::with_capacity(text.len());
+            let mut painted = Vec::with_capacity(text.len());
             write_colored(&mut painted, &text, 0, text.len(), &mut colors);
             return painted;
         }
         let mut output = FormattedInspection {
             flat: &text,
             layout: &self,
-            text: String::with_capacity(text.len()),
+            text: Vec::with_capacity(text.len()),
             column: 0,
             colors,
         };
@@ -133,9 +133,9 @@ impl InspectionLayout {
 }
 
 struct FormattedInspection<'a> {
-    flat: &'a str,
+    flat: &'a [u8],
     layout: &'a InspectionLayout,
-    text: String,
+    text: Vec<u8>,
     column: usize,
     colors: &'a [ColoredSection],
 }
@@ -147,8 +147,8 @@ impl FormattedInspection<'_> {
     }
 
     fn newline(&mut self, indentation: usize) {
-        self.text.push('\n');
-        self.text.extend(std::iter::repeat_n(' ', indentation));
+        self.text.push(b'\n');
+        self.text.extend(std::iter::repeat_n(b' ', indentation));
         self.column = indentation;
     }
 

@@ -774,6 +774,16 @@
         elixir -r ${./tests/upstream/inspect-options.ex} -e "NativeInspectOptions.main()" -- "é🍊more" > inspect-options-beam.out
         ${applicationFor ./tests/upstream "inspect-options" "NativeInspectOptions.main/0" null} "é🍊more" > inspect-options-native.out
         diff -u inspect-options-beam.out inspect-options-native.out
+        for word in ab café "café🍊"; do
+          elixir -r ${./tests/upstream/inspect-nested-protocol.ex} -e "NativeNestedInspection.main()" -- "$word" > nested-inspect-beam.out
+          ${applicationFor ./tests/upstream "inspect-nested-protocol" "NativeNestedInspection.main/0" null} "$word" > nested-inspect-native.out
+          diff -u nested-inspect-beam.out nested-inspect-native.out
+        done
+        if exn check ${./tests/upstream/inspect-nested-protocol.ex} --native --entry NativeNestedInspection.option_sensitive/0 > nested-inspect.out 2> nested-inspect.err; then
+          echo "expected a diagnostic for an option-sensitive nested Inspect implementation" >&2
+          exit 1
+        fi
+        grep -E 'error\[EXN-PROTOCOL\].*must ignore its options argument' nested-inspect.err
         for word in A café "café🍊"; do
           elixir -r ${./tests/upstream/inspect-colors.ex} -e "NativeInspectColors.main()" -- "$word" > inspect-colors-beam.out
           ${applicationWith ./tests/upstream "inspect-colors" "NativeInspectColors.main/0" { pcre2 = regexPcre2.out; }} "$word" > inspect-colors-native.out

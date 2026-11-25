@@ -1,6 +1,6 @@
 use super::{
     Adapter, Analyzer, CaseClause, ExprKind, FunctionId, MatchFailure, OutputChannel, Projection,
-    Type, TypedExpr,
+    Target, Type, TypedExpr,
 };
 use crate::diagnostic::Diagnostic;
 use crate::inspect_modes::{
@@ -118,8 +118,12 @@ impl Analyzer<'_> {
         ordered
             && entries.iter().all(|(key, value)| {
                 let mut layouts = BTreeSet::new();
-                self.shapes.inspect_layouts(key.ty, &mut layouts, false)
-                    && self.shapes.inspect_layouts(value.ty, &mut layouts, false)
+                let mut custom = |ty| self.custom_inspection(ty).is_some();
+                self.shapes
+                    .inspect_layouts(key.ty, &mut layouts, false, &mut custom)
+                    && self
+                        .shapes
+                        .inspect_layouts(value.ty, &mut layouts, false, &mut custom)
             })
     }
 
@@ -142,41 +146,34 @@ impl Analyzer<'_> {
                         &value.span,
                     ));
                 }
-                let options = self.inspect_defaults(&value);
-                let span = value.span.clone();
-                let id = format!("{}.inspect", value.id);
-                let (ty, kind) =
-                    self.lower_call(implementation.clone(), None, vec![value, options], &span)?;
-                let result = TypedExpr { id, span, ty, kind };
-                let ExprKind::Call(target, _) = &result.kind else {
-                    unreachable!("custom inspection is a source implementation");
-                };
-                let safe = self.lowered.get(target).is_some_and(|function| {
-                    self.binary_document(&function.body, &mut BTreeSet::from([target.clone()]))
-                });
-                if result.ty != Type::Binary || !safe {
-                    return Err(self.reject(
-                        "EXN-PROTOCOL",
-                        format!("{implementation} must return a binary document without raising"),
-                        &result.span,
-                    ));
-                }
-                self.record_capability("custom-inspect", &implementation.to_string());
+                let result = self.binary_inspection_call(implementation, value)?;
                 return Ok((Type::Binary, result.kind));
             }
         }
 
         let mut layouts = BTreeSet::new();
-        if !self
-            .shapes
-            .inspect_layouts(value.ty, &mut layouts, sorted_maps)
-        {
+        let mut custom = BTreeMap::new();
+        let supported =
+            self.shapes
+                .inspect_layouts(value.ty, &mut layouts, sorted_maps, &mut |ty| {
+                    if let Some(implementation) = self.custom_inspection(ty) {
+                        custom.insert(ty, implementation);
+                        true
+                    } else {
+                        false
+                    }
+                });
+        if !supported {
             return Err(self.reject(
                 "EXN-TYPE",
                 "native Kernel.inspect/1 requires a supported value layout",
                 &value.span,
             ));
         }
+        let custom = custom
+            .into_iter()
+            .map(|(ty, implementation)| self.nested_binary_document(ty, implementation, &value))
+            .collect::<Result<Vec<_>, _>>()?;
         if layouts.contains(&Type::Float) {
             self.record_capability("float-formatting", name);
         }
@@ -210,9 +207,73 @@ impl Analyzer<'_> {
                 modes: options.modes,
                 colors: options.colors,
                 reset_color: options.reset_color,
+                custom,
             }
         };
         Ok((Type::Binary, inspected))
+    }
+
+    fn custom_inspection(&self, ty: Type) -> Option<FunctionId> {
+        let Shape::Struct { module, .. } = self.shapes.get(ty)? else {
+            return None;
+        };
+        if self.target != Target::Native {
+            return None;
+        }
+        let module = module.strip_prefix("Elixir.").unwrap_or(module);
+        let implementation = FunctionId::new(&format!("Inspect.{module}"), "inspect", 2);
+        self.definitions
+            .contains_key(&implementation)
+            .then_some(implementation)
+    }
+
+    fn nested_binary_document(
+        &mut self,
+        ty: Type,
+        implementation: FunctionId,
+        enclosing: &TypedExpr,
+    ) -> Result<TypedExpr, Diagnostic> {
+        if !self.definitions[&implementation].inspect_ignores_options {
+            return Err(self.reject(
+                "EXN-PROTOCOL",
+                format!("nested {implementation} must ignore its options argument"),
+                &enclosing.span,
+            ));
+        }
+        let value = TypedExpr {
+            id: format!("{}.inspect-input", enclosing.id),
+            span: enclosing.span.clone(),
+            ty,
+            kind: ExprKind::CustomInspectInput,
+        };
+        self.binary_inspection_call(implementation, value)
+    }
+
+    fn binary_inspection_call(
+        &mut self,
+        implementation: FunctionId,
+        value: TypedExpr,
+    ) -> Result<TypedExpr, Diagnostic> {
+        let options = self.inspect_defaults(&value);
+        let span = value.span.clone();
+        let id = format!("{}.inspect-protocol", value.id);
+        let (ty, kind) =
+            self.lower_call(implementation.clone(), None, vec![value, options], &span)?;
+        let ExprKind::Call(target, _) = &kind else {
+            unreachable!("custom inspection is a source implementation");
+        };
+        let safe = self.lowered.get(target).is_some_and(|function| {
+            self.binary_document(&function.body, &mut BTreeSet::from([target.clone()]))
+        });
+        if ty != Type::Binary || !safe {
+            return Err(self.reject(
+                "EXN-PROTOCOL",
+                format!("{implementation} must return a binary document without raising"),
+                &span,
+            ));
+        }
+        self.record_capability("custom-inspect", &implementation.to_string());
+        Ok(TypedExpr { id, span, ty, kind })
     }
 
     fn inspect_options(

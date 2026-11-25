@@ -63,7 +63,7 @@ defmodule ExNative.Frontend.Exchange do
         {body, with_helpers} = annotate_with_frames(body, frames)
         origins = Enum.reject(Map.get(info.anonymous_origins, key, []), &MapSet.member?(with_helpers, {&1.name, &1.arity}))
 
-        %{
+        definition = %{
           module: module,
           module_atom: module_atom,
           name: Atom.to_string(name),
@@ -75,7 +75,39 @@ defmodule ExNative.Frontend.Exchange do
           anonymous_origins: origins,
           implementation: body
         }
+
+        if name == :inspect and arity == 2 and String.starts_with?(module, "Inspect.")
+            and ignores_inspect_options?(clauses) do
+          Map.put(definition, :inspect_ignores_options, true)
+        else
+          definition
+        end
       end
+    end)
+  end
+
+  defp ignores_inspect_options?(clauses) do
+    Enum.all?(clauses, fn
+      {_, [_term, {:_, _, context}], _, _} when is_atom(context) ->
+        true
+
+      {_, [term, {name, meta, context}], guards, body}
+          when is_atom(name) and is_list(meta) and is_atom(context) ->
+        with {:ok, version} <- Keyword.fetch(meta, :version) do
+          not Enum.any?([term, body | guards], fn expression ->
+            {_, used?} = Macro.prewalk(expression, false, fn
+              {^name, meta, ^context} = variable, used? when is_list(meta) ->
+                {variable, used? or Keyword.get(meta, :version) == version}
+
+              ast, used? -> {ast, used?}
+            end)
+            used?
+          end)
+        else
+          :error -> false
+        end
+
+      _ -> false
     end)
   end
 

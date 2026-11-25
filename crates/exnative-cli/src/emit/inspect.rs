@@ -1,8 +1,8 @@
-use super::{Representation, scalar_order, type_name, typed_operand};
-use crate::analysis::{ExprKind, Program, Type};
+use super::{Mapping, Representation, expression, scalar_order, type_name, typed_operand};
+use crate::analysis::{ExprKind, FunctionId, Program, Type};
 use crate::compare::Comparison;
 use crate::shapes::{Shape, Shapes};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 pub(super) fn function(ty: Type) -> String {
@@ -17,19 +17,39 @@ pub(super) fn function(ty: Type) -> String {
     }
 }
 
-pub(super) fn emit(rust: &mut String, program: &Program, representation: Representation<'_>) {
+pub(super) fn emit<'a>(
+    rust: &mut String,
+    program: &'a Program,
+    indices: &BTreeMap<&FunctionId, usize>,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
     rust.push_str(include_str!("../inspect_modes.rs"));
     rust.push_str(include_str!("../runtime/inspect_layout.rs"));
     rust.push_str(include_str!("../runtime/value_inspect.rs"));
     let shapes = representation.shapes;
     let mut layouts = BTreeSet::new();
+    let mut custom_layouts = BTreeMap::new();
     for entry in program.functions.values() {
         entry.body.walk(&mut |expression| {
             if let ExprKind::InspectValue {
-                value, sorted_maps, ..
+                value,
+                sorted_maps,
+                custom,
+                ..
             } = &expression.kind
             {
-                assert!(shapes.inspect_layouts(value.ty, &mut layouts, *sorted_maps));
+                for call in custom {
+                    let ExprKind::Call(_, arguments) = &call.kind else {
+                        unreachable!("nested inspection requires a source call");
+                    };
+                    custom_layouts.entry(arguments[0].ty).or_insert(call);
+                }
+                assert!(
+                    shapes.inspect_layouts(value.ty, &mut layouts, *sorted_maps, &mut |ty| {
+                        custom_layouts.contains_key(&ty)
+                    })
+                );
             }
         });
     }
@@ -46,12 +66,19 @@ pub(super) fn emit(rust: &mut String, program: &Program, representation: Represe
     for ty in layouts {
         let name = function(ty);
         let rust_type = type_name(ty, representation);
-        let body = render(ty, representation, explicit_radix);
-        writeln!(
-            rust,
-            "fn {name}(out: &mut ValueInspection, value: &{rust_type}) {{ {body} }}"
-        )
-        .unwrap();
+        if let Some(&call) = custom_layouts.get(&ty) {
+            let line = rust.lines().count() + 1;
+            write!(rust, "fn {name}(out: &mut ValueInspection, value: &{rust_type}) {{ let document = (|| -> Result<Binary, RuntimeError> {{ Ok(").unwrap();
+            expression(call, indices, rust, line, mappings, representation);
+            rust.push_str(") })().expect(\"verified binary inspection document\"); out.text.extend_from_slice(document.as_bytes()); }\n");
+        } else {
+            let body = render(ty, representation, explicit_radix);
+            writeln!(
+                rust,
+                "fn {name}(out: &mut ValueInspection, value: &{rust_type}) {{ {body} }}"
+            )
+            .unwrap();
+        }
     }
 }
 
@@ -64,7 +91,7 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
                 "i64::from(out.modes.radix.base())"
             };
             format!(r#"out.paint(InspectColor::Number, |out| if out.modes.radix == InspectRadix::Decimal {{
-                use std::fmt::Write as _;
+                use std::io::Write as _;
                 write!(out.text, "{{value}}").unwrap();
             }} else {{
                 let digits = format_integer(value.clone(), {radix}).expect("verified inspect base");
@@ -74,7 +101,7 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
         }
 
         Type::Integer => r#"out.paint(InspectColor::Number, |out| {
-            use std::fmt::Write as _;
+            use std::io::Write as _;
             write!(out.text, "{value}").unwrap();
         });"#.into(),
         Type::Atom => r#"let color = match *value {
@@ -127,7 +154,7 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
                     }
                     let label = &inspection.labels[field];
                     let nested = function(*ty);
-                    write!(arms, "{field_count} => {{ out.colored_text({label:?}, InspectColor::Atom); out.text.push(' '); {nested}(out, &value.{index}); }}, ").unwrap();
+                    write!(arms, "{field_count} => {{ out.colored_text({label:?}, InspectColor::Atom); out.text.push(b' '); {nested}(out, &value.{index}); }}, ").unwrap();
                     field_count += 1;
                 }
                 format!(r#"out.sequence({open:?}, "}}", SectionStyle::Strict, 0..{field_count}, |out, index| match index {{ {arms} _ => unreachable!("struct field index"), }});"#)
@@ -226,7 +253,7 @@ fn regex(
             out.paint(InspectColor::Regex, |out| {{
                 out.text.push_str("~r/");
                 out.text.push_str(&escape_regex_sigil(source));
-                out.text.push('/');
+                out.text.push(b'/');
                 out.text.push_str(&modifiers);
             }});
         }} else {{
@@ -237,7 +264,7 @@ fn regex(
             out.text.push_str(", ");
             {inspect_options}(out, &value.{options});
             out.remaining = remaining;
-            out.text.push(')');
+            out.text.push(b')');
         }}"#
     )
 }

@@ -1,5 +1,15 @@
+trait InspectionText {
+    fn push_str(&mut self, text: &str);
+}
+
+impl InspectionText for Vec<u8> {
+    fn push_str(&mut self, text: &str) {
+        self.extend_from_slice(text.as_bytes());
+    }
+}
+
 struct ValueInspection {
-    text: String,
+    text: Vec<u8>,
     remaining: usize,
     printable_limit: usize,
     layout: Option<InspectionLayout>,
@@ -19,7 +29,7 @@ impl ValueInspection {
         reset_color: &'static str,
     ) -> Self {
         Self {
-            text: String::new(),
+            text: Vec::new(),
             remaining,
             printable_limit,
             layout: width.map(InspectionLayout::new),
@@ -30,13 +40,13 @@ impl ValueInspection {
         }
     }
 
-    fn finish(self) -> String {
+    fn finish(self) -> Vec<u8> {
         if let Some(layout) = self.layout {
             layout.format(self.text, &self.colored)
         } else if self.colored.is_empty() {
             self.text
         } else {
-            let mut painted = String::with_capacity(self.text.len());
+            let mut painted = Vec::with_capacity(self.text.len());
             write_colored(
                 &mut painted,
                 &self.text,
@@ -92,7 +102,7 @@ impl ValueInspection {
         if let Some(layout) = &mut self.layout {
             layout.separator(self.text.len());
         }
-        self.text.push(' ');
+        self.text.push(b' ');
     }
 
     fn items<T>(
@@ -177,7 +187,7 @@ impl ValueInspection {
     }
 
     fn segments(&mut self, bytes: impl Iterator<Item = (u64, usize)>, size: usize) {
-        use std::fmt::Write as _;
+        use std::io::Write as _;
         if size == 0 {
             self.colored_text("<<>>", InspectColor::Binary);
             return;
@@ -207,7 +217,7 @@ impl ValueInspection {
 
     fn number_text(&mut self, digits: &str) {
         let magnitude = if let Some(magnitude) = digits.strip_prefix('-') {
-            self.text.push('-');
+            self.text.push(b'-');
             magnitude
         } else {
             digits
@@ -261,9 +271,9 @@ impl ValueInspection {
             self.paint(InspectColor::Atom, |out| {
                 out.text
                     .push_str(std::str::from_utf8(label).expect("atom inspection is UTF-8"));
-                out.text.push(':');
+                out.text.push(b':');
             });
         }
-        self.text.push(' ');
+        self.text.push(b' ');
     }
 }
