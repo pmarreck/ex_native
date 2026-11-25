@@ -50,7 +50,8 @@ def collect_cargo_notices(output, vendors):
 def main(output, vendors):
     packages = collect_cargo_notices(output, vendors)
     manifest = {
-        "scope": "Third-party notices for the Linux AMD64 application profiles",
+        "scope": "License notices for the Linux AMD64 application profiles",
+        "project": {"license": "MIT", "notice_file": "exnative/LICENSE"},
         "cargo_packages": packages,
     }
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")

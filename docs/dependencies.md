@@ -1,8 +1,8 @@
 # Dependency licenses
 
-This inventory covers the pinned Linux AMD64 compiler, generated applications,
-and differential fixtures. The project source license and the notices shipped
-with a release are separate release decisions.
+ExNative project source is available under the [MIT License](../LICENSE).
+The pinned Linux AMD64 compiler, generated applications, and differential
+fixtures also use components with their own terms, listed below.
 
 ## Generated applications
 
@@ -38,8 +38,8 @@ when preparing the notices for a particular binary. User-supplied C archives
 and shared objects carry their own terms.
 
 Build the application notice bundle with `nix build .#application-notices`.
-It includes the pinned Rust and C runtime notices and the Cargo licenses from
-the four application lock sets. The manifest identifies each crate and
+It contains ExNative's MIT notice, pinned Rust and C runtime notices, and the
+Cargo licenses from the four application lock sets. The manifest identifies each crate and
 `SHA256SUMS` covers every file in the bundle. The casing-table notice uses the
 Unicode 17.0 release source and its database readme.
 [Unicode 17.0 release](https://github.com/unicode-org/unicodetools/releases/tag/final-17.0-20250910)

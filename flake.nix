@@ -1138,7 +1138,8 @@
         inherit src;
         nativeBuildInputs = [ pkgs.python3 ];
       } ''
-        python3 -B "$src/tests/m0/release.py"
+        python3 -B "$src/tests/m0/release.py" ${applicationNotices}
+        (cd ${applicationNotices} && sha256sum --check --strict SHA256SUMS)
         touch "$out"
       '';
     in
