@@ -4743,6 +4743,8 @@ fn expression<'a>(
             printable_limit,
             width,
             modes,
+            colors,
+            reset_color,
             ..
         } => {
             rust.push_str("{ let _inspected = ");
@@ -4752,7 +4754,12 @@ fn expression<'a>(
                 "InspectModes {{ radix: InspectRadix::{:?}, binaries: InspectBinaries::{:?}, charlists: InspectCharlists::{:?} }}",
                 modes.radix, modes.binaries, modes.charlists
             );
-            write!(rust, "; let mut _out = ValueInspection::new({limit}, {printable_limit}, {width:?}, {styles}); {name}(&mut _out, &_inspected); Binary::from_buffer(_out.finish().into_bytes()) }}").unwrap();
+            let colors = colors
+                .iter()
+                .map(|(kind, text)| format!("(InspectColor::{kind:?}, {text:?})"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            write!(rust, "; let mut _out = ValueInspection::new({limit}, {printable_limit}, {width:?}, {styles}, &[{colors}], {reset_color:?}); {name}(&mut _out, &_inspected); Binary::from_buffer(_out.finish().into_bytes()) }}").unwrap();
         }
         ExprKind::MatchExceptionMessage(exception, value) => {
             rust.push_str("{ let _term = ");

@@ -767,6 +767,11 @@
         elixir -r ${./tests/upstream/inspect-options.ex} -e "NativeInspectOptions.main()" -- "é🍊more" > inspect-options-beam.out
         ${applicationFor ./tests/upstream "inspect-options" "NativeInspectOptions.main/0" null} "é🍊more" > inspect-options-native.out
         diff -u inspect-options-beam.out inspect-options-native.out
+        for word in A café "café🍊"; do
+          elixir -r ${./tests/upstream/inspect-colors.ex} -e "NativeInspectColors.main()" -- "$word" > inspect-colors-beam.out
+          ${applicationWith ./tests/upstream "inspect-colors" "NativeInspectColors.main/0" { pcre2 = regexPcre2.out; }} "$word" > inspect-colors-native.out
+          diff -u inspect-colors-beam.out inspect-colors-native.out
+        done
         for number in -9223372036854775808 123456789012345678901234567890 0; do
           elixir -r ${./tests/upstream/inspect-styles.ex} -e "NativeInspectStyles.main()" -- "$number" > inspect-styles-beam.out
           ${applicationFor ./tests/upstream "inspect-styles" "NativeInspectStyles.main/0" bigintVendor} "$number" > inspect-styles-native.out

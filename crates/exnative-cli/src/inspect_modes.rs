@@ -49,3 +49,37 @@ pub enum InspectCharlists {
     AsLists,
     AsCharlists,
 }
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum InspectColor {
+    Atom,
+    Boolean,
+    Nil,
+    Number,
+    String,
+    Binary,
+    Charlist,
+    List,
+    Tuple,
+    Map,
+    Regex,
+}
+
+impl InspectColor {
+    pub fn from_option(key: &str) -> Option<Self> {
+        Some(match key {
+            "atom" => Self::Atom,
+            "boolean" => Self::Boolean,
+            "nil" => Self::Nil,
+            "number" => Self::Number,
+            "string" => Self::String,
+            "binary" => Self::Binary,
+            "charlist" => Self::Charlist,
+            "list" => Self::List,
+            "tuple" => Self::Tuple,
+            "map" => Self::Map,
+            "regex" => Self::Regex,
+            _ => return None,
+        })
+    }
+}

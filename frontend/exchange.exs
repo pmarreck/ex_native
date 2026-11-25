@@ -2,6 +2,18 @@ defmodule ExNative.Frontend.Exchange do
   alias ExNative.Frontend.{Bindings, Capture, Closures, EnumerableDelegates}
 
   @max_frame 16 * 1024 * 1024
+  @ansi_fragments Map.new(
+    Enum.flat_map(IO.ANSI.__info__(:functions), fn
+      {name, 0} ->
+        try do
+          [{name, name |> IO.ANSI.format_fragment(true) |> IO.iodata_to_binary()}]
+        rescue
+          ArgumentError -> []
+        end
+
+      _ -> []
+    end)
+  )
 
   def write(source_path, output) do
     source = File.read!(source_path)
@@ -542,6 +554,7 @@ defmodule ExNative.Frontend.Exchange do
   defp node(value, _id, _file, _origin) when is_atom(value) do
     name = Atom.to_string(value)
     encoded = %{kind: "atom", value: name}
+    encoded = if color = @ansi_fragments[value], do: Map.put(encoded, :ansi, color), else: encoded
 
     if Regex.match?(~r/\A[a-z_][a-zA-Z0-9_]*\z/, name) do
       encoded

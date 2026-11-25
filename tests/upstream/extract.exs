@@ -234,6 +234,14 @@ defmodule NativeUpstreamExtract do
              {:MapTest, "keyword"},
              {:MapTest, "with limit"},
              {:MapTest, "basic"},
+             {:AtomTest, "colors"},
+             {:NumberTest, "integer colors"},
+             {:NumberTest, "float colors"},
+             {:TupleTest, "colors"},
+             {:ListTest, "colors"},
+             {:ListTest, "keyword with colors"},
+             {:ListTest, "limit with colors"},
+             {:OthersTest, "regex"},
              {:OthersTest, "exported regex"},
              {:OthersTest, "external Erlang funs"}
            ]}

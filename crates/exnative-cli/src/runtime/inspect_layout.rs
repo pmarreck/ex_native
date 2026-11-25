@@ -3,7 +3,47 @@ enum SectionStyle {
     Flexible,
     Strict,
     List,
+    Keywords,
     Bitstring,
+}
+
+impl SectionStyle {
+    fn color(self) -> InspectColor {
+        match self {
+            Self::Flexible => InspectColor::Tuple,
+            Self::Strict => InspectColor::Map,
+            Self::List | Self::Keywords => InspectColor::List,
+            Self::Bitstring => InspectColor::Binary,
+        }
+    }
+}
+
+struct ColoredSection {
+    start: usize,
+    end: usize,
+    open: &'static str,
+    close: &'static str,
+}
+
+fn write_colored(
+    output: &mut String,
+    flat: &str,
+    mut start: usize,
+    end: usize,
+    colors: &mut &[ColoredSection],
+) {
+    while let Some((color, rest)) = colors.split_first()
+        && color.start < end
+    {
+        debug_assert!(start <= color.start && color.end <= end);
+        output.push_str(&flat[start..color.start]);
+        output.push_str(color.open);
+        output.push_str(&flat[color.start..color.end]);
+        output.push_str(color.close);
+        start = color.end;
+        *colors = rest;
+    }
+    output.push_str(&flat[start..end]);
 }
 
 struct InspectionSection {
@@ -70,15 +110,21 @@ impl InspectionLayout {
         }
     }
 
-    fn format(self, text: String) -> String {
+    fn format(self, text: String, mut colors: &[ColoredSection]) -> String {
         if text.len() <= self.width || self.roots.is_empty() {
-            return text;
+            if colors.is_empty() {
+                return text;
+            }
+            let mut painted = String::with_capacity(text.len());
+            write_colored(&mut painted, &text, 0, text.len(), &mut colors);
+            return painted;
         }
         let mut output = FormattedInspection {
             flat: &text,
             layout: &self,
             text: String::with_capacity(text.len()),
             column: 0,
+            colors,
         };
         let mut roots = self.roots.iter().copied().peekable();
         output.range(0, text.len(), 0, &mut roots);
@@ -91,11 +137,12 @@ struct FormattedInspection<'a> {
     layout: &'a InspectionLayout,
     text: String,
     column: usize,
+    colors: &'a [ColoredSection],
 }
 
 impl FormattedInspection<'_> {
     fn write(&mut self, start: usize, end: usize) {
-        self.text.push_str(&self.flat[start..end]);
+        write_colored(&mut self.text, self.flat, start, end, &mut self.colors);
         self.column += end - start;
     }
 
@@ -129,7 +176,7 @@ impl FormattedInspection<'_> {
         }
 
         let strict = match section.style {
-            SectionStyle::Strict => true,
+            SectionStyle::Strict | SectionStyle::Keywords => true,
             SectionStyle::List => !section.children.is_empty(),
             SectionStyle::Flexible | SectionStyle::Bitstring => false,
         };

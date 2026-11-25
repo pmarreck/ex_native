@@ -169,6 +169,8 @@ pub enum Node {
         value: String,
         #[serde(default)]
         inspected: Option<String>,
+        #[serde(default)]
+        ansi: Option<String>,
     },
     Integer {
         decimal: String,

@@ -11,7 +11,7 @@ use crate::compare::Comparison;
 use crate::contracts::Contract;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::ffi::{Callback, Parameter, Prototype, Scalar, Value as CValue};
-use crate::inspect_modes::InspectModes;
+use crate::inspect_modes::{InspectColor, InspectModes};
 use crate::int_checked::{BinaryOp, Unary};
 use crate::numeric;
 use crate::shapes::{Shape, Shapes};
@@ -2284,6 +2284,8 @@ pub enum ExprKind {
         printable_limit: usize,
         width: Option<usize>,
         modes: InspectModes,
+        colors: BTreeMap<InspectColor, String>,
+        reset_color: String,
     },
     RecursiveList(Box<TypedExpr>),
     RecursiveMapReturn {
@@ -2702,6 +2704,7 @@ fn lower_functions<'a>(
             observed_messages: BTreeSet::new(),
             observed_exits: BTreeSet::new(),
             atom_inspections: BTreeMap::new(),
+            ansi_inspections: BTreeMap::new(),
             reachability: Reachability {
                 adapter_registry: 1,
                 entry: entry.to_string(),
@@ -2856,6 +2859,7 @@ struct RecursiveMapReturn {
 struct CallFrame {
     source: FunctionId,
     instance: FunctionId,
+    inspection_options: BTreeMap<u32, inspection::InspectionOptions>,
 }
 
 #[derive(Clone)]
@@ -2886,6 +2890,7 @@ struct Analyzer<'a> {
     observed_messages: BTreeSet<Type>,
     observed_exits: BTreeSet<Type>,
     atom_inspections: BTreeMap<String, String>,
+    ansi_inspections: BTreeMap<String, String>,
 }
 
 impl Analyzer<'_> {
@@ -3265,6 +3270,7 @@ impl Analyzer<'_> {
         self.stack.push(CallFrame {
             source: id.clone(),
             instance: instance.clone(),
+            inspection_options: BTreeMap::new(),
         });
         self.active.insert(instance.clone(), Vec::new());
         let implementation = function.implementation.as_ref().ok_or_else(|| {
@@ -3692,7 +3698,16 @@ impl Analyzer<'_> {
             )
         };
         let (ty, kind) = match &expr.node {
-            Node::Atom { value, inspected } => {
+            Node::Atom {
+                value,
+                inspected,
+                ansi,
+            } => {
+                if let Some(color) = ansi {
+                    self.ansi_inspections
+                        .entry(value.clone())
+                        .or_insert_with(|| color.clone());
+                }
                 if let Some(rendered) = inspected
                     && !self.atom_inspections.contains_key(value)
                 {

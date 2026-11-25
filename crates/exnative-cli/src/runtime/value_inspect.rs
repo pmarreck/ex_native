@@ -4,6 +4,9 @@ struct ValueInspection {
     printable_limit: usize,
     layout: Option<InspectionLayout>,
     modes: InspectModes,
+    colors: &'static [(InspectColor, &'static str)],
+    reset_color: &'static str,
+    colored: Vec<ColoredSection>,
 }
 
 impl ValueInspection {
@@ -12,6 +15,8 @@ impl ValueInspection {
         printable_limit: usize,
         width: Option<usize>,
         modes: InspectModes,
+        colors: &'static [(InspectColor, &'static str)],
+        reset_color: &'static str,
     ) -> Self {
         Self {
             text: String::new(),
@@ -19,44 +24,86 @@ impl ValueInspection {
             printable_limit,
             layout: width.map(InspectionLayout::new),
             modes,
+            colors,
+            reset_color,
+            colored: Vec::new(),
         }
     }
 
     fn finish(self) -> String {
-        match self.layout {
-            Some(layout) => layout.format(self.text),
-            None => self.text,
+        if let Some(layout) = self.layout {
+            layout.format(self.text, &self.colored)
+        } else if self.colored.is_empty() {
+            self.text
+        } else {
+            let mut painted = String::with_capacity(self.text.len());
+            write_colored(
+                &mut painted,
+                &self.text,
+                0,
+                self.text.len(),
+                &mut self.colored.as_slice(),
+            );
+            painted
         }
+    }
+
+    fn paint(&mut self, color: InspectColor, render: impl FnOnce(&mut Self)) {
+        let start = self.text.len();
+        render(self);
+        let end = self.text.len();
+        if let Some((_, open)) = self.colors.iter().find(|(kind, _)| *kind == color) {
+            debug_assert!(start < end);
+            self.colored.push(ColoredSection {
+                start,
+                end,
+                open,
+                close: self.reset_color,
+            });
+        }
+    }
+
+    fn colored_text(&mut self, text: &str, color: InspectColor) {
+        self.paint(color, |out| out.text.push_str(text));
     }
 
     fn begin(&mut self, open: &str, style: SectionStyle) {
         let start = self.text.len();
-        self.text.push_str(open);
+        self.colored_text(open, style.color());
         if let Some(layout) = &mut self.layout {
             layout.begin(style, start, self.text.len());
         }
     }
 
-    fn end(&mut self, close: &str) {
+    fn end(&mut self, close: &str, style: SectionStyle) {
         let start = self.text.len();
-        self.text.push_str(close);
+        self.colored_text(close, style.color());
         if let Some(layout) = &mut self.layout {
             layout.end(start, self.text.len());
         }
     }
 
-    fn separator(&mut self, prefix: &str) {
-        self.text.push_str(prefix);
+    fn separator(&mut self, prefix: &str, color: Option<InspectColor>) {
+        if let Some(color) = color {
+            self.colored_text(prefix, color);
+        } else {
+            self.text.push_str(prefix);
+        }
         if let Some(layout) = &mut self.layout {
             layout.separator(self.text.len());
         }
         self.text.push(' ');
     }
 
-    fn items<T>(&mut self, items: impl Iterator<Item = T>, mut render: impl FnMut(&mut Self, T)) {
+    fn items<T>(
+        &mut self,
+        items: impl Iterator<Item = T>,
+        color: InspectColor,
+        mut render: impl FnMut(&mut Self, T),
+    ) {
         for (index, item) in items.enumerate() {
             if index > 0 {
-                self.separator(",");
+                self.separator(",", Some(color));
             }
             if self.remaining == 0 {
                 self.text.push_str("...");
@@ -75,9 +122,14 @@ impl ValueInspection {
         items: impl Iterator<Item = T>,
         render: impl FnMut(&mut Self, T),
     ) {
+        let mut items = items.peekable();
+        if matches!(style, SectionStyle::List | SectionStyle::Keywords) && items.peek().is_none() {
+            self.colored_text("[]", InspectColor::List);
+            return;
+        }
         self.begin(open, style);
-        self.items(items, render);
-        self.end(close);
+        self.items(items, style.color(), render);
+        self.end(close, style);
     }
 
     fn cons(
@@ -88,18 +140,18 @@ impl ValueInspection {
     ) {
         let mut visited = 0;
         self.begin("[", SectionStyle::List);
-        self.items(0..heads, |output, index| {
+        self.items(0..heads, InspectColor::List, |output, index| {
             render_head(output, index);
             visited += 1;
         });
         if visited == heads {
-            self.separator(" |");
+            self.separator(" |", None);
             let remaining = self.remaining;
             self.remaining = remaining.saturating_sub(1);
             render_tail(self);
             self.remaining = remaining;
         }
-        self.end("]");
+        self.end("]", SectionStyle::List);
     }
 
     fn byte_string(&mut self, bytes: &[u8]) {
@@ -115,8 +167,10 @@ impl ValueInspection {
             }
         };
         if quoted {
-            self.text
-                .push_str(&quote_bytes(prefix, self.printable_limit));
+            self.colored_text(
+                &quote_bytes(prefix, self.printable_limit),
+                InspectColor::String,
+            );
         } else {
             self.segments(bytes.iter().map(|&byte| (u64::from(byte), 8)), bytes.len());
         }
@@ -124,26 +178,30 @@ impl ValueInspection {
 
     fn segments(&mut self, bytes: impl Iterator<Item = (u64, usize)>, size: usize) {
         use std::fmt::Write as _;
+        if size == 0 {
+            self.colored_text("<<>>", InspectColor::Binary);
+            return;
+        }
         self.begin("<<", SectionStyle::Bitstring);
         for (index, (value, width)) in bytes.enumerate() {
             if index > 0 {
-                self.separator(",");
+                self.separator(",", None);
             }
             if index >= self.remaining {
                 self.text.push_str("...");
                 break;
             }
-            match self.modes.radix {
-                InspectRadix::Decimal => write!(self.text, "{value}").unwrap(),
-                InspectRadix::Binary => write!(self.text, "0b{value:b}").unwrap(),
-                InspectRadix::Octal => write!(self.text, "0o{value:o}").unwrap(),
-                InspectRadix::Hex => write!(self.text, "0x{value:X}").unwrap(),
-            }
+            self.paint(InspectColor::Number, |out| match out.modes.radix {
+                InspectRadix::Decimal => write!(out.text, "{value}").unwrap(),
+                InspectRadix::Binary => write!(out.text, "0b{value:b}").unwrap(),
+                InspectRadix::Octal => write!(out.text, "0o{value:o}").unwrap(),
+                InspectRadix::Hex => write!(out.text, "0x{value:X}").unwrap(),
+            });
             if width != 8 {
                 write!(self.text, "::size({width})").unwrap();
             }
         }
-        self.end(">>");
+        self.end(">>", SectionStyle::Bitstring);
         self.remaining = self.remaining.saturating_sub(size);
     }
 
@@ -180,27 +238,32 @@ impl ValueInspection {
             return false;
         };
 
-        self.text.push_str("~c");
-        self.text
-            .push_str(&quote_bytes(text.as_bytes(), self.printable_limit));
-        if length > self.printable_limit {
-            self.text.push_str(" ++ ...");
-        }
+        self.paint(InspectColor::Charlist, |out| {
+            out.text.push_str("~c");
+            out.text
+                .push_str(&quote_bytes(text.as_bytes(), out.printable_limit));
+            if length > out.printable_limit {
+                out.text.push_str(" ++ ...");
+            }
+        });
         true
     }
 
     fn keyword(&mut self, atom: &str) {
         if atom == "Elixir" {
-            self.text.push_str("\"Elixir\": ");
+            self.colored_text("\"Elixir\":", InspectColor::Atom);
         } else {
             let literal = inspect_atom_value(atom);
             let label = literal
                 .as_bytes()
                 .strip_prefix(b":")
                 .unwrap_or(literal.as_bytes());
-            self.text
-                .push_str(std::str::from_utf8(label).expect("atom inspection is UTF-8"));
-            self.text.push_str(": ");
+            self.paint(InspectColor::Atom, |out| {
+                out.text
+                    .push_str(std::str::from_utf8(label).expect("atom inspection is UTF-8"));
+                out.text.push(':');
+            });
         }
+        self.text.push(' ');
     }
 }

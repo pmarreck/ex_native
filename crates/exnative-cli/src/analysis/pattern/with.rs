@@ -169,7 +169,9 @@ impl Analyzer<'_> {
             let next = if final_step {
                 subject.expression(&format!("{}.matched", rhs.id), &rhs.span)
             } else {
-                self.match_sequence(remaining, context, &scope)?
+                self.inspection_scope(pattern, &value, |analyzer| {
+                    analyzer.match_sequence(remaining, context, &scope)
+                })?
             };
             clauses.push(plan.clause(guards, next));
         }

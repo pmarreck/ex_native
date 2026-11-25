@@ -63,19 +63,27 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
             } else {
                 "i64::from(out.modes.radix.base())"
             };
-            format!(r#"if out.modes.radix == InspectRadix::Decimal {{
+            format!(r#"out.paint(InspectColor::Number, |out| if out.modes.radix == InspectRadix::Decimal {{
                 use std::fmt::Write as _;
                 write!(out.text, "{{value}}").unwrap();
             }} else {{
                 let digits = format_integer(value.clone(), {radix}).expect("verified inspect base");
                 let digits = std::str::from_utf8(digits.as_bytes()).expect("integer digits are ASCII");
                 out.number_text(digits);
-            }}"#)
+            }});"#)
         }
 
-        Type::Integer => "use std::fmt::Write as _; write!(out.text, \"{value}\").unwrap();".into(),
-        Type::Atom => "out.text.push_str(std::str::from_utf8(inspect_atom_value(value).as_bytes()).expect(\"atom inspection is UTF-8\"));".into(),
-        Type::Float => "out.text.push_str(std::str::from_utf8(inspect_float(f64::from_bits(value.0)).as_bytes()).expect(\"float inspection is ASCII\"));".into(),
+        Type::Integer => r#"out.paint(InspectColor::Number, |out| {
+            use std::fmt::Write as _;
+            write!(out.text, "{value}").unwrap();
+        });"#.into(),
+        Type::Atom => r#"let color = match *value {
+            "true" | "false" => InspectColor::Boolean,
+            "nil" => InspectColor::Nil,
+            _ => InspectColor::Atom,
+        };
+        out.colored_text(std::str::from_utf8(inspect_atom_value(value).as_bytes()).expect("atom inspection is UTF-8"), color);"#.into(),
+        Type::Float => r#"out.colored_text(std::str::from_utf8(inspect_float(f64::from_bits(value.0)).as_bytes()).expect("float inspection is ASCII"), InspectColor::Number);"#.into(),
         Type::Binary => "out.byte_string(value.as_bytes());".into(),
         Type::Bitstring => "let bits = value.bit_view();
             out.segments((0..bits.bits).step_by(8).map(|start| {
@@ -117,9 +125,9 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
                     if field == "__exception__" {
                         continue;
                     }
-                    let label = format!("{} ", inspection.labels[field]);
+                    let label = &inspection.labels[field];
                     let nested = function(*ty);
-                    write!(arms, "{field_count} => {{ out.text.push_str({label:?}); {nested}(out, &value.{index}); }}, ").unwrap();
+                    write!(arms, "{field_count} => {{ out.colored_text({label:?}, InspectColor::Atom); out.text.push(' '); {nested}(out, &value.{index}); }}, ").unwrap();
                     field_count += 1;
                 }
                 format!(r#"out.sequence({open:?}, "}}", SectionStyle::Strict, 0..{field_count}, |out, index| match index {{ {arms} _ => unreachable!("struct field index"), }});"#)
@@ -136,8 +144,8 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
             Shape::List(Some(element)) | Shape::ListPrefix { element, .. } => {
                 list(*element, representation)
             }
-            Shape::List(None) => "out.text.push_str(\"[]\");".into(),
-            Shape::Map(None, _) => "out.text.push_str(\"%{}\");".into(),
+            Shape::List(None) => r#"out.colored_text("[]", InspectColor::List);"#.into(),
+            Shape::Map(None, _) => r#"out.colored_text("%{", InspectColor::Map); out.colored_text("}", InspectColor::Map);"#.into(),
             Shape::Map(Some((key, item)), _) => sorted_map(*key, *item, representation),
             Shape::ImproperCons { .. } => {
                 let (heads, tail) = representation.shapes.cons_prefix(ty);
@@ -215,10 +223,12 @@ fn regex(
     format!(
         r#"let source = value.{source}.as_bytes();
         if let Some(modifiers) = {modifiers} {{
-            out.text.push_str("~r/");
-            out.text.push_str(&escape_regex_sigil(source));
-            out.text.push('/');
-            out.text.push_str(&modifiers);
+            out.paint(InspectColor::Regex, |out| {{
+                out.text.push_str("~r/");
+                out.text.push_str(&escape_regex_sigil(source));
+                out.text.push('/');
+                out.text.push_str(&modifiers);
+            }});
         }} else {{
             let remaining = out.remaining;
             out.text.push_str("Regex.compile!(");
@@ -280,7 +290,9 @@ fn sorted_map(key: Type, item: Type, representation: Representation<'_>) -> Stri
     let order = super::case::map_key_order(key, key, representation);
     let key_fn = function(key);
     let value_fn = function(item);
-    let pair = format!("{key_fn}(out, key); out.text.push_str(\" => \"); {value_fn}(out, value);");
+    let pair = format!(
+        "{key_fn}(out, key); out.colored_text(\" => \", InspectColor::Map); {value_fn}(out, value);"
+    );
     let keyword = if key == Type::Atom {
         "let keywords = entries.iter().all(|(key, _)| !key.starts_with(\"Elixir.\"));"
     } else {
@@ -319,7 +331,7 @@ fn list(element: Type, representation: Representation<'_>) -> String {
         write!(
             body,
             r#"if value.iter().all(|item| {test}) {{
-            out.sequence("[", "]", SectionStyle::Strict, value.iter(), |out, item| {{ {render} }});
+            out.sequence("[", "]", SectionStyle::Keywords, value.iter(), |out, item| {{ {render} }});
             return;
         }} "#
         )

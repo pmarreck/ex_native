@@ -3,18 +3,23 @@ use super::{
     Type, TypedExpr,
 };
 use crate::diagnostic::Diagnostic;
-use crate::inspect_modes::{InspectBinaries, InspectCharlists, InspectModes, InspectRadix};
+use crate::inspect_modes::{
+    InspectBinaries, InspectCharlists, InspectColor, InspectModes, InspectRadix,
+};
 use crate::shapes::Shape;
-use std::collections::BTreeSet;
+use crate::wire::{Pattern, PatternNode};
+use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(PartialEq, Eq)]
-struct InspectionOptions {
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct InspectionOptions {
     sorted_maps: bool,
     limit: usize,
     printable_limit: usize,
     pretty: bool,
     width: usize,
     modes: InspectModes,
+    colors: BTreeMap<InspectColor, String>,
+    reset_color: String,
 }
 
 impl Default for InspectionOptions {
@@ -26,6 +31,8 @@ impl Default for InspectionOptions {
             pretty: false,
             width: 80,
             modes: InspectModes::default(),
+            colors: BTreeMap::new(),
+            reset_color: "\x1b[0m".into(),
         }
     }
 }
@@ -180,7 +187,8 @@ impl Analyzer<'_> {
         let default = InspectionOptions::default();
         let default_display = options.limit == default.limit
             && options.printable_limit == default.printable_limit
-            && options.modes == default.modes;
+            && options.modes == default.modes
+            && options.colors.is_empty();
         let scalar_width_irrelevant =
             !layouts.contains(&Type::Binary) && !layouts.contains(&Type::Bitstring);
         let inspected = if default_display
@@ -200,6 +208,8 @@ impl Analyzer<'_> {
                 printable_limit: options.printable_limit,
                 width,
                 modes: options.modes,
+                colors: options.colors,
+                reset_color: options.reset_color,
             }
         };
         Ok((Type::Binary, inspected))
@@ -216,10 +226,18 @@ impl Analyzer<'_> {
         let unsupported = || {
             self.reject(
                 "EXN-UNSUPPORTED",
-                "native inspection supports literal limit, printable_limit, pretty, width, base, binaries, charlists, and sort_maps options",
+                "native inspection supports literal limit, printable_limit, pretty, width, base, binaries, charlists, syntax_colors, and sort_maps options",
                 &expression.span,
             )
         };
+        if let ExprKind::Variable(version) = expression.kind {
+            return self
+                .stack
+                .last()
+                .and_then(|frame| frame.inspection_options.get(&version))
+                .cloned()
+                .ok_or_else(unsupported);
+        }
         let ExprKind::List { items, tail: None } = &expression.kind else {
             return Err(unsupported());
         };
@@ -259,6 +277,29 @@ impl Analyzer<'_> {
                 ("pretty", ExprKind::Atom(value)) if matches!(value.as_str(), "true" | "false") => {
                     options.pretty = value == "true";
                 }
+                ("syntax_colors", ExprKind::List { items, tail: None }) => {
+                    let mut seen = BTreeSet::new();
+                    options.colors.clear();
+                    options
+                        .reset_color
+                        .clone_from(&InspectionOptions::default().reset_color);
+                    for item in items {
+                        let (key, value) = keyword(item).ok_or_else(&unsupported)?;
+                        if seen.insert(key) {
+                            if key == "reset" {
+                                options.reset_color =
+                                    self.ansi_fragment(value).ok_or_else(&unsupported)?;
+                            } else if let Some(kind) = InspectColor::from_option(key)
+                                && !matches!(value, ExprKind::Atom(word) if matches!(word.as_str(), "nil" | "false"))
+                            {
+                                options.colors.insert(
+                                    kind,
+                                    self.ansi_fragment(value).ok_or_else(&unsupported)?,
+                                );
+                            }
+                        }
+                    }
+                }
                 ("custom_options", ExprKind::List { items, tail: None }) => {
                     options.sorted_maps = match items.as_slice() {
                         [] => false,
@@ -277,6 +318,58 @@ impl Analyzer<'_> {
             }
         }
         Ok(options)
+    }
+
+    pub(super) fn inspection_scope<T>(
+        &mut self,
+        pattern: &Pattern,
+        value: &TypedExpr,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let PatternNode::Variable {
+            version: Some(version),
+        } = pattern.node
+        else {
+            return body(self);
+        };
+        if !matches!(
+            value.kind,
+            ExprKind::List { tail: None, .. } | ExprKind::Variable(_)
+        ) {
+            return body(self);
+        }
+        let Ok(settings) = self.inspect_options(Some(value)) else {
+            return body(self);
+        };
+
+        let frame = self.stack.last_mut().expect("in a source function");
+        let previous = frame.inspection_options.insert(version, settings);
+        let result = body(self);
+        let frame = self.stack.last_mut().expect("in a source function");
+        match previous {
+            Some(settings) => {
+                frame.inspection_options.insert(version, settings);
+            }
+            None => {
+                frame.inspection_options.remove(&version);
+            }
+        }
+        result
+    }
+
+    fn ansi_fragment(&self, value: &ExprKind) -> Option<String> {
+        match value {
+            ExprKind::Atom(atom) => self.ansi_inspections.get(atom).cloned(),
+            ExprKind::Binary(bytes) => String::from_utf8(bytes.clone()).ok(),
+            ExprKind::Integer(number) => {
+                char::from_u32(u32::try_from(*number).ok()?).map(String::from)
+            }
+            ExprKind::List { items, tail: None } => items
+                .iter()
+                .map(|item| self.ansi_fragment(&item.kind))
+                .collect(),
+            _ => None,
+        }
     }
 
     fn inspect_defaults(&mut self, value: &TypedExpr) -> TypedExpr {
