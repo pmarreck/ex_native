@@ -1,0 +1,59 @@
+# Dependency licenses
+
+This inventory covers the pinned Linux AMD64 compiler, generated applications,
+and differential fixtures. The project source license and the notices shipped
+with a release are separate release decisions.
+
+## Generated applications
+
+| Component | Pin | Source license | Where it is used |
+| --- | --- | --- | --- |
+| Rust standard library | Nightly 2026-11-15, commit `5f4effd57950` | MIT or Apache-2.0 | All application profiles |
+| Rust `compiler_builtins` | Same Rust toolchain | `MIT AND Apache-2.0 WITH LLVM-exception AND (MIT OR Apache-2.0)` in the pinned manifest | Low-level runtime routines selected by the toolchain |
+| musl | 1.2.6 | MIT, with additional notices in `COPYRIGHT` | Rust's bundled static libc, and the pinned builds of the native C helpers |
+| glibc | 2.44 | LGPL-2.0-or-later for GNU C Library code, with component-specific terms in `LICENSES` | Shared runtime dependency of the explicit `--dynamic` profile |
+| `ibig` | 0.3.6 | MIT or Apache-2.0 | Reached arbitrary-precision integer paths |
+| `unicode-segmentation` | 1.12.0 | MIT or Apache-2.0 | Reached Unicode grapheme paths |
+| Tokio | 1.48.0 | MIT | Actor target |
+| `dlmalloc` | 0.2.14 | MIT or Apache-2.0 | Small native builds with reached persistent map updates |
+| mimalloc | 3.5.3 | MIT in the pinned source's `LICENSE` and allocator source headers | Static `--fast` allocator |
+| PCRE2 | 10.47 | BSD-3-Clause with the PCRE2 exception | Reached regex paths in either libc profile, with JIT disabled |
+| Ryu from Erlang/OTP | 28.5.0.8 | BSL-1.0 or Apache-2.0, with BSL-1.0 selected in the Nix derivation | Reached float formatting paths in either libc profile |
+
+The application lock fragments also pin `cfg-if` 1.0.5, `libc` 0.2.191,
+`static_assertions` 1.1.0, and `pin-project-lite` 0.2.18 under MIT or Apache-2.0.
+The small allocator fragment includes the platform-conditional `windows-link`
+0.2.1 and `windows-sys` 0.61.2 under the same alternatives. The rebuilt small
+sysroot uses Rust's own standard-library dependency graph. Its source
+distribution has crate manifest licenses and component notices, including Zlib
+for `foldhash`, MIT or Apache-2.0 for `hashbrown`, and the license
+alternatives listed by the manifests for the other target-specific crates.
+
+The compiler's reached dependency report is available from
+`exn explain-reachability SOURCE --entry Module.main/0 --native`. An
+`exn emit-rust` build exposes the generated `Cargo.toml` and `Cargo.lock`.
+The Nix application builder records the Cargo metadata for the chosen program
+in its evidence output. Inspect that graph and the linked native libraries
+when preparing the notices for a particular binary. User-supplied C archives
+and shared objects carry their own terms.
+
+## Compiler and test inputs
+
+- The compiler's [Cargo lockfile](../Cargo.lock) includes its build-time and
+  platform-specific dependencies. The pinned crate manifests are predominantly
+  MIT or Apache-2.0. `zmij` is MIT, `memchr` is Unlicense or MIT,
+  `unicode-ident` also requires Unicode-3.0, and `linux-raw-sys`, `rustix`,
+  `wasip2`, and `wit-bindgen` offer additional Apache-2.0 with LLVM-exception
+  alternatives. `r-efi` also offers LGPL-2.1-or-later.
+- The frontend uses Elixir 1.20.5 and Erlang/OTP 28.5.0.8, each under
+  Apache-2.0 at the project level, with notices for bundled components in
+  their respective source distributions.
+- The upstream differential extractor retains the SPDX headers from the
+  Apache-2.0 Elixir test sources. The separately retained snippets use their
+  [MIT license](../tests/snippets/LICENSE).
+- The [Nix pins](../flake.lock), [Rust toolchain](../rust-toolchain.toml),
+  [C runtime builder](../nix/c-runtime.nix), and
+  [application builder](../nix/application.nix) identify the canonical sources.
+
+The release check still requires a complete compatibility matrix and the
+actual license notices for the distributed artifacts.

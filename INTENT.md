@@ -17,3 +17,6 @@ Measure startup separately from sustained execution on representative workloads.
 
 The [technical specification](docs/ExNative-SPEC.md) defines the supported
 subset, exclusions, milestones, and acceptance evidence.
+
+The [dependency license inventory](docs/dependencies.md) covers the pinned
+compiler, application profiles, and test inputs.
