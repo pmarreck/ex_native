@@ -171,6 +171,8 @@ When `Enum.join/1` immediately consumes `Enum.map/2` with binary results, the ge
 
 `Enum.join/1,2` also accepts typed proper lists with `String.Chars` elements. The tests cover binary values, `nil`, atoms, arbitrary-precision integers, floats, Unicode charlists, and a native struct implementation of `String.Chars`. With nonbinary mapper results, the mapping phase finishes before the string conversions run.
 
+`String.split/2,3` accepts a single binary delimiter and literal `parts` and `trim` options. Nonempty delimiters split by byte position. An empty delimiter splits at grapheme boundaries, including the leading and trailing empty pieces when requested. The tests cover repeated delimiters, invalid UTF-8, Unicode clusters, and early termination at the part limit. A known nonempty delimiter omits the grapheme dependency.
+
 `Enum.reduce/3` supports the same sources with a known two-argument callback. The source, seed, and callback expressions run in that order before traversal. Tests exercise a callback that matches partial-byte bitstrings and moves its accumulator among atom, tuple, and bitstring layouts, including empty input and a custom enumerable.
 
 ## Comprehension generators and reductions
@@ -233,7 +235,7 @@ The original printable-binary codec matches Elixir's encoded text and round-trip
 | Functional FizzBuzz currying | `:erlang.apply/2` after lowering `:erlang.fun_info/2` for `:arity` |
 | Sparkline and RPN text cleanup | `String.split/2` and `Regex.replace/3`, respectively |
 | Regex exercise | An improper list |
-| XML | `String.split/3` |
+| XML | The regex delimiter in `String.split/3` after lowering binary delimiters |
 
 ## M7 reachability and pruning
 

@@ -85,6 +85,7 @@ pub enum Adapter {
     Join { separator: bool },
     RangeNew,
     SplitWords,
+    SplitPattern { options: bool },
     TrimWhitespace(TrimOp),
     TrimPattern(TrimOp),
     Iterate(Iteration),
@@ -221,6 +222,9 @@ impl Adapter {
             }
             ("String", "match?", 2) => Some(Self::Regex(RegexCall::StringFirst)),
             ("String", "split", 1) => Some(Self::SplitWords),
+            ("String", "split", arity @ (2 | 3)) => Some(Self::SplitPattern {
+                options: arity == 3,
+            }),
             ("String", "trim", 1) => Some(Self::TrimWhitespace(TrimOp::Both)),
             ("String", "trim_leading", 1) => Some(Self::TrimWhitespace(TrimOp::Leading)),
             ("String", "trim_trailing", 1) => Some(Self::TrimWhitespace(TrimOp::Trailing)),
@@ -362,6 +366,8 @@ impl Adapter {
             Self::FloatToString { erlang: false } => "Float.to_string/1",
             Self::FloatToString { erlang: true } => "erlang.float_to_binary/2",
             Self::SplitWords => "String.split/1",
+            Self::SplitPattern { options: false } => "String.split/2",
+            Self::SplitPattern { options: true } => "String.split/3",
             Self::TrimWhitespace(operation) => match operation {
                 TrimOp::Both => "String.trim/1",
                 TrimOp::Leading => "String.trim_leading/1",
@@ -466,6 +472,7 @@ impl Adapter {
             Self::StringChars => "string-interpolation",
             Self::FloatToString { .. } => "float-formatting",
             Self::SplitWords => "split-words",
+            Self::SplitPattern { .. } => "split-pattern",
             Self::TrimWhitespace(_) => "trim-whitespace",
             Self::TrimPattern(_) => "trim-pattern",
             Self::Iterate(Iteration::ListMap) => "map-list",
@@ -841,6 +848,11 @@ impl TypedExpr {
                 predicate: right,
                 ..
             }
+            | ExprKind::SplitPattern {
+                text: left,
+                pattern: right,
+                ..
+            }
             | ExprKind::RangeNew {
                 first: left,
                 last: right,
@@ -1071,6 +1083,13 @@ pub enum ExprKind {
     BitBuild(Vec<BitPart>),
     StringToCharlist(Box<TypedExpr>),
     SplitWords(Box<TypedExpr>),
+    SplitPattern {
+        text: Box<TypedExpr>,
+        pattern: Box<TypedExpr>,
+        parts: Option<usize>,
+        trim: bool,
+        empty_pattern: bool,
+    },
     TrimWhitespace(TrimOp, Box<TypedExpr>),
     TrimPattern(TrimOp, Box<TypedExpr>, Box<TypedExpr>),
     ListAccess(ListAccess, Box<TypedExpr>),
@@ -2937,6 +2956,37 @@ impl Analyzer<'_> {
                     ExprKind::SplitWords(Box::new(value)),
                 )
             }
+            Adapter::SplitPattern { .. } => {
+                let text = args.next().expect("resolved String.split text");
+                let pattern = args.next().expect("resolved String.split pattern");
+                if text.ty != Type::Binary || pattern.ty != Type::Binary {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "native String.split requires a binary and a binary pattern",
+                        span,
+                    ));
+                }
+                let (parts, trim) = match args.next() {
+                    Some(options) => self.split_options(&options)?,
+                    None => (None, false),
+                };
+                let empty_pattern =
+                    !matches!(&pattern.kind, ExprKind::Binary(bytes) if !bytes.is_empty());
+                if empty_pattern {
+                    self.record_capability("unicode-grapheme", adapter.name());
+                    self.record_capability("split-grapheme-pattern", adapter.name());
+                }
+                (
+                    self.shapes.list(Some(Type::Binary)),
+                    ExprKind::SplitPattern {
+                        text: Box::new(text),
+                        pattern: Box::new(pattern),
+                        parts,
+                        trim,
+                        empty_pattern,
+                    },
+                )
+            }
             Adapter::BinaryContains => (
                 Type::Atom,
                 ExprKind::BinaryContains(
@@ -3620,6 +3670,48 @@ impl Analyzer<'_> {
             }
         };
         Ok(kind)
+    }
+
+    fn split_options(&self, options: &TypedExpr) -> Result<(Option<usize>, bool), Diagnostic> {
+        let invalid = |span: &Span| {
+            self.reject(
+                "EXN-CALL",
+                "String.split/3 requires literal parts and trim options",
+                span,
+            )
+        };
+        let ExprKind::List { items, tail: None } = &options.kind else {
+            return Err(invalid(&options.span));
+        };
+        let mut parts = None;
+        let mut trim = None;
+        for item in items {
+            let ExprKind::Tuple(pair) = &item.kind else {
+                return Err(invalid(&item.span));
+            };
+            let [key, value] = pair.as_slice() else {
+                return Err(invalid(&item.span));
+            };
+            let ExprKind::Atom(key) = &key.kind else {
+                return Err(invalid(&key.span));
+            };
+            match (key.as_str(), &value.kind) {
+                ("parts", ExprKind::Atom(value)) if value == "infinity" => {
+                    parts.get_or_insert(None);
+                }
+                ("parts", ExprKind::Integer(value)) if *value > 0 => {
+                    parts.get_or_insert(usize::try_from(*value).ok());
+                }
+                ("parts", ExprKind::LargeInteger(value)) if !value.starts_with('-') => {
+                    parts.get_or_insert(value.parse::<usize>().ok());
+                }
+                ("trim", ExprKind::Atom(value)) if matches!(value.as_str(), "true" | "false") => {
+                    trim.get_or_insert(value == "true");
+                }
+                _ => return Err(invalid(&value.span)),
+            }
+        }
+        Ok((parts.flatten(), trim.unwrap_or(false)))
     }
 
     fn string_chars(&mut self, value: TypedExpr) -> Result<(Type, ExprKind), Diagnostic> {

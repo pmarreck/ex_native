@@ -412,6 +412,8 @@
           cargoVendor = bigintVendor;
           ryu = floatShort;
         };
+        string-split = applicationFor comprehensionFixtures "string-split" "NativeStringSplit.main/0" graphemeVendor;
+        string-split-literal = applicationFor comprehensionFixtures "string-split" "NativeStringSplit.literal/0" null;
         enum-each = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.each/0" null;
         enum-filter = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.filtering/0" null;
         enum-find-index = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.finding_index/0" null;

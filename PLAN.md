@@ -24,7 +24,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 - [ ] Lower lazy `Stream.iterate/2` and `Stream.resource/3` through `Enum.take/2` and `Enum.fetch/2`, and verify early termination and resource cleanup against Elixir with the Fibonacci and Halton examples.
 - [ ] Extend `Kernel.inspect/1` to remaining typed values and native protocol implementations.
 - [ ] Stabilize recursive nested list results and qualify numbers-to-words.
-- [ ] Lower the `String.split/2,3` forms used by sparkline and XML.
+- [ ] Lower regex-delimited `String.split/2,3` and qualify sparkline and XML.
 - [ ] Support typed improper lists and qualify the regex exercise.
 - [ ] Compile the original map-based maze and verify seeded output, topology, startup, and traversal time.
 - [ ] Survey the remaining Elixir snippets and add differential coverage for compilable workloads.

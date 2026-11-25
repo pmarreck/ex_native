@@ -323,6 +323,30 @@ def check_string_join(source, paths, root, env):
             assert run(paths["enum-string-join"]["executable"], *args, root=root, env=env) == oracle
 
 
+def check_string_split(source, paths, root, env):
+    for entry, args, expected in [
+        ("main", ("binary",), b'4\n<<255>>\n<<3>>\n""\n""\n'),
+        ("main", ("", ""), b'2\n""\n""\n'),
+        ("main", ("", "x"), b'1\n""\n'),
+        ("main", ("one", "", ""), b"0\n"),
+        ("main", ("one", "a<b", "<"), b'1\n"a<b"\n'),
+        ("main", ("trim", " a  b  c  ", " "), b'3\n"a"\n"b"\n" c  "\n'),
+        ("main", ("first", "|a||b", "|"), b'2\n""\n"a||b"\n'),
+        ("main", ("huge", "1|2||3"), b'4\n"1"\n"2"\n""\n"3"\n'),
+        ("main", ("effects", "left:right:rest", ":"), b'source\npattern\n2\n"left"\n"right:rest"\n'),
+        ("main", ("abababcabab", "abab"), b'3\n""\n"abc"\n""\n'),
+        ("main", ("aaaaa", "aa"), b'3\n""\n""\n"a"\n'),
+        ("main", ("é👩‍🔬\r\n", ""), '5\n""\n"é"\n"👩\\u200D🔬"\n"\\r\\n"\n""\n'.encode()),
+        ("literal", ("left<tag<tail",), b'2\n"left"\n"tag<tail"\n'),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", f"NativeStringSplit.{entry}()", "--", *args,
+                     root=root, env=env)
+        assert oracle == expected, (args, oracle)
+        if paths:
+            key = "string-split" if entry == "main" else "string-split-literal"
+            assert run(paths[key]["executable"], *args, root=root, env=env) == oracle
+
+
 def check_graphs(paths):
     if paths:
         for name, app in paths.items():
@@ -333,6 +357,8 @@ def check_graphs(paths):
             expected = ["ibig"] if name in bigint else []
             if name == "enum-string-join":
                 expected = ["ibig", "otp-ryu"]
+            if name == "string-split":
+                expected = ["unicode-segmentation"]
             assert report["dependencies"] == expected, (name, report["dependencies"])
             if name in {"reductions", "reduce-mismatch", "reduce-layouts"}:
                 assert "for-reduce" in report["capabilities"]
@@ -373,6 +399,9 @@ def check_graphs(paths):
             elif name == "enum-string-join":
                 assert "String.Chars.NativeJoinedWord.to_string/1" in report["functions"]
                 assert "enum-map-join" not in report["capabilities"]
+            elif name in {"string-split", "string-split-literal"}:
+                assert "split-pattern" in report["capabilities"]
+                assert ("split-grapheme-pattern" in report["capabilities"]) == (name == "string-split")
             elif name == "enum-reduce":
                 assert {"enum-reduce", "enum-reduce-layouts", "custom-enumerable", "bit-segments"} <= report["capabilities"].keys()
             elif name == "into-bits":
@@ -399,6 +428,7 @@ if __name__ == "__main__":
         check_enum_map(fixtures / "collectable.ex", paths, root, env)
         check_enum_map_join(fixtures / "collectable.ex", paths, root, env)
         check_string_join(fixtures / "string-join.ex", paths, root, env)
+        check_string_split(fixtures / "string-split.ex", paths, root, env)
         check_enum_each(fixtures / "collectable.ex", paths, root, env)
         check_enum_filter(fixtures / "collectable.ex", paths, root, env)
         check_find_index(fixtures / "collectable.ex", paths, root, env)

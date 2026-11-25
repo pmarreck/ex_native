@@ -30,3 +30,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [M6] Traverse unions of compatible proper list layouts in comprehensions and `Enum` callbacks (done 2026-11-24 18:53 EST, commit 08fa636).
 - [x] [M4] Qualify matrix transpose and the distance-one edit generator with runtime inputs (done 2026-11-24 18:59 EST, commit ddb785a).
 - [x] [M6] Qualify the original printable-binary codec and its invalid-character errors (done 2026-11-24 19:07 EST, commit 6d4742e).
+- [x] [M6] Join typed proper lists through `String.Chars` and verify mapper and conversion order (done 2026-11-24 19:14 EST, commit 2169f18).

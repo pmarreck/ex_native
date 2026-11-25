@@ -100,6 +100,14 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .reachability
         .capabilities
         .contains_key("split-words");
+    let split_pattern = program
+        .reachability
+        .capabilities
+        .contains_key("split-pattern");
+    let split_grapheme_pattern = program
+        .reachability
+        .capabilities
+        .contains_key("split-grapheme-pattern");
     let trim_whitespace = program
         .reachability
         .capabilities
@@ -148,6 +156,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         owned_binary: chardata
             || binary_inspection
             || split_words
+            || split_pattern
             || trim_whitespace
             || trim_pattern
             || argv
@@ -239,6 +248,14 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
     }
     if split_words {
         rust.push_str(include_str!("runtime/split_words.rs"));
+        rust.push('\n');
+    }
+    if split_pattern {
+        rust.push_str(include_str!("runtime/split_pattern.rs"));
+        rust.push('\n');
+    }
+    if split_grapheme_pattern {
+        rust.push_str(include_str!("runtime/split_grapheme_pattern.rs"));
         rust.push('\n');
     }
     if trim_whitespace {
@@ -1482,6 +1499,24 @@ fn expression<'a>(
             rust.push_str("split_words(&(");
             expression(value, indices, rust, line, mappings, representation);
             rust.push_str("))");
+        }
+        ExprKind::SplitPattern {
+            text,
+            pattern,
+            parts,
+            trim,
+            empty_pattern,
+        } => {
+            let function = if *empty_pattern {
+                "split_grapheme_pattern"
+            } else {
+                "split_pattern"
+            };
+            write!(rust, "{function}(&(").unwrap();
+            expression(text, indices, rust, line, mappings, representation);
+            rust.push_str("), &(");
+            expression(pattern, indices, rust, line, mappings, representation);
+            write!(rust, "), {parts:?}, {trim})").unwrap();
         }
         ExprKind::TrimWhitespace(operation, value) => {
             rust.push_str("trim_whitespace(&(");

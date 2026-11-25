@@ -286,6 +286,7 @@ impl Proof<'_> {
             | ExprKind::BinaryPart(_)
             | ExprKind::StringToCharlist(_)
             | ExprKind::SplitWords(_)
+            | ExprKind::SplitPattern { .. }
             | ExprKind::TrimWhitespace(..)
             | ExprKind::TrimPattern(..)
             | ExprKind::ListAccess(..)
