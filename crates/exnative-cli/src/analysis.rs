@@ -886,8 +886,23 @@ pub struct Program {
     pub boxed_futures: BTreeSet<FunctionId>,
     pub actor_message: Option<Type>,
     pub actor_exit: Type,
+    pub actor_failures: Option<ActorFailures>,
     pub foreign: BTreeMap<String, Prototype>,
     pub transfer_type: Type,
+}
+
+pub struct ActorFailures {
+    pub stack: Type,
+    pub location_value: Type,
+    pub file: Type,
+    pub error_info: Type,
+    pub raised: BTreeMap<RaiseKind, FailureLayout>,
+    pub thrown: BTreeMap<Type, FailureLayout>,
+}
+
+pub struct FailureLayout {
+    pub payload: Type,
+    pub reason: Type,
 }
 
 impl Program {
@@ -1000,8 +1015,8 @@ impl TypedExpr {
             }
             | ExprKind::BadFunction(value)
             | ExprKind::BadBoolean { value, .. }
-            | ExprKind::Raise(_, value)
-            | ExprKind::Transfer(_, value)
+            | ExprKind::Raise(_, value, _)
+            | ExprKind::Transfer(_, value, _)
             | ExprKind::ForUpdate { value, .. }
             | ExprKind::Project { value, .. } => (from_ref(value.as_ref()), &[], None),
             ExprKind::ForCollect { body, seed, .. } => {
@@ -1306,7 +1321,7 @@ impl TypedExpr {
             }))
     }
 
-    pub fn walk(&self, visit: &mut impl FnMut(&Self)) {
+    pub fn walk<'a>(&'a self, visit: &mut impl FnMut(&'a Self)) {
         visit(self);
         for child in self.children() {
             child.walk(visit);
@@ -1374,7 +1389,7 @@ pub enum TransferKind {
     Exit,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RaiseKind {
     Runtime,
     Argument,
@@ -1471,8 +1486,8 @@ pub enum ExprKind {
     },
     TryValue,
     TryReason,
-    Raise(RaiseKind, Box<TypedExpr>),
-    Transfer(TransferKind, Box<TypedExpr>),
+    Raise(RaiseKind, Box<TypedExpr>, Option<FunctionId>),
+    Transfer(TransferKind, Box<TypedExpr>, Option<FunctionId>),
     Binary(Vec<u8>),
     RegexProgram {
         source: Vec<u8>,
@@ -1830,7 +1845,7 @@ pub fn analyze(
     let mut reasons = BTreeSet::new();
     for function in analyzer.lowered.values() {
         function.body.walk(&mut |expr| {
-            if let ExprKind::Transfer(_, reason) = &expr.kind {
+            if let ExprKind::Transfer(_, reason, _) = &expr.kind {
                 reasons.insert(reason.ty);
             }
         });
@@ -1861,6 +1876,7 @@ pub fn analyze(
         reachability: analyzer.reachability,
         actor_message: analyzer.actor_message,
         actor_exit: analyzer.actor_exit,
+        actor_failures: analyzer.actor_failures,
         foreign: BTreeMap::new(),
         shapes: analyzer.shapes,
         dispatchers: Vec::new(),
@@ -2000,6 +2016,7 @@ fn lower_functions<'a>(
             return_layouts,
             actor_message,
             actor_exit,
+            actor_failures: None,
             observed_messages: BTreeSet::new(),
             observed_exits: BTreeSet::new(),
             reachability: Reachability {
@@ -2039,11 +2056,21 @@ fn lower_functions<'a>(
                         reasons.insert(reason.ty);
                         messages.insert(*message);
                     }
-                    ExprKind::Transfer(TransferKind::Exit, reason) => {
+                    ExprKind::Transfer(TransferKind::Exit, reason, _) => {
                         reasons.insert(reason.ty);
                     }
                     _ => {}
                 });
+            }
+            if let Some(failures) = analyzer.actor_failures() {
+                reasons.extend(
+                    failures
+                        .raised
+                        .values()
+                        .chain(failures.thrown.values())
+                        .map(|layout| layout.reason),
+                );
+                analyzer.actor_failures = Some(failures);
             }
             let refined = (!messages.is_empty()).then(|| analyzer.shapes.union(messages));
             let refined_exit = analyzer.shapes.union(reasons);
@@ -2136,11 +2163,100 @@ struct Analyzer<'a> {
     return_layouts: ReturnLayouts,
     actor_message: Option<Type>,
     actor_exit: Type,
+    actor_failures: Option<ActorFailures>,
     observed_messages: BTreeSet<Type>,
     observed_exits: BTreeSet<Type>,
 }
 
 impl Analyzer<'_> {
+    fn actor_failures(&mut self) -> Option<ActorFailures> {
+        let mut pending = Vec::new();
+        for function in self.lowered.values() {
+            function.body.walk(&mut |expr| {
+                if let ExprKind::ActorSpawn { body, .. } = &expr.kind {
+                    pending.push(body.as_ref());
+                }
+            });
+        }
+
+        let mut checked = BTreeSet::new();
+        let mut raised = BTreeSet::new();
+        let mut thrown = BTreeSet::new();
+        while let Some(body) = pending.pop() {
+            body.walk(&mut |expr| match &expr.kind {
+                ExprKind::Call(target, _) if checked.insert(target.clone()) => {
+                    pending.push(&self.lowered[target].body);
+                }
+                ExprKind::Raise(kind, _, Some(_)) => {
+                    raised.insert(*kind);
+                }
+                ExprKind::Transfer(TransferKind::Throw, value, Some(_))
+                    if self.shapes.is_sendable(value.ty) =>
+                {
+                    thrown.extend(self.shapes.alternatives(&value.ty).iter().copied());
+                }
+                _ => {}
+            });
+        }
+        if raised.is_empty() && thrown.is_empty() {
+            return None;
+        }
+
+        let file = self.shapes.list(Some(Type::Integer));
+        let error_info = self.shapes.map(Some((Type::Atom, Type::Atom)));
+        let location_value = self.shapes.union([file, Type::Integer, error_info]);
+        let property = self.shapes.tuple(vec![Type::Atom, location_value]);
+        let location = self.shapes.list(Some(property));
+        let frame = self
+            .shapes
+            .tuple(vec![Type::Atom, Type::Atom, Type::Integer, location]);
+        let stack = self.shapes.list(Some(frame));
+        let raised = raised
+            .into_iter()
+            .map(|kind| {
+                let class = match kind {
+                    RaiseKind::Runtime => "RuntimeError",
+                    RaiseKind::Argument => "ArgumentError",
+                };
+                let payload = self.exception_shape(class);
+                let reason = self.shapes.tuple(vec![payload, stack]);
+                (kind, FailureLayout { payload, reason })
+            })
+            .collect();
+        let thrown = thrown
+            .into_iter()
+            .map(|ty| {
+                let payload = self.shapes.tuple(vec![Type::Atom, ty]);
+                let reason = self.shapes.tuple(vec![payload, stack]);
+                (ty, FailureLayout { payload, reason })
+            })
+            .collect();
+        Some(ActorFailures {
+            stack,
+            location_value,
+            file,
+            error_info,
+            raised,
+            thrown,
+        })
+    }
+
+    fn source_origin(&self) -> Option<FunctionId> {
+        if self.target != Target::Actor {
+            return None;
+        }
+        let source = &self
+            .stack
+            .last()
+            .expect("lowering a source function")
+            .source;
+        let module = self.definitions[source]
+            .module_atom
+            .as_deref()
+            .unwrap_or(&source.module);
+        Some(FunctionId::new(module, &source.name, source.arity))
+    }
+
     fn retain_reached_functions(&mut self, entry: &FunctionId) {
         let mut reached = BTreeSet::new();
         let mut pending = vec![entry.clone()];
@@ -2605,7 +2721,7 @@ impl Analyzer<'_> {
                 self.record_capability("raise", "raise RuntimeError");
                 (
                     Type::Atom,
-                    ExprKind::Raise(RaiseKind::Runtime, Box::new(message)),
+                    ExprKind::Raise(RaiseKind::Runtime, Box::new(message), self.source_origin()),
                 )
             }
             Node::For { steps, result } => self.comprehension(steps, result, caller, params)?,
@@ -3133,7 +3249,7 @@ impl Analyzer<'_> {
         while let Some(body) = pending.pop() {
             let mut unresolved = None;
             body.walk(&mut |expr| match &expr.kind {
-                ExprKind::Transfer(kind, reason) if *kind == transfer => {
+                ExprKind::Transfer(kind, reason, _) if *kind == transfer => {
                     reasons.insert(reason.ty);
                 }
                 ExprKind::Call(id, _) | ExprKind::TailCall { target: id, .. }
@@ -4151,7 +4267,11 @@ impl Analyzer<'_> {
                     self.record_capability("raise", "raise ArgumentError");
                     return Ok((
                         Type::Atom,
-                        ExprKind::Raise(RaiseKind::Argument, Box::new(message)),
+                        ExprKind::Raise(
+                            RaiseKind::Argument,
+                            Box::new(message),
+                            self.source_origin(),
+                        ),
                     ));
                 }
                 let unsupported = || {
@@ -4190,7 +4310,15 @@ impl Analyzer<'_> {
                     self.require_sendable(&value)?;
                     self.observed_exits.insert(value.ty);
                 }
-                (Type::Atom, ExprKind::Transfer(kind, Box::new(value)))
+                let origin = if kind == TransferKind::Throw {
+                    self.source_origin()
+                } else {
+                    None
+                };
+                (
+                    Type::Atom,
+                    ExprKind::Transfer(kind, Box::new(value), origin),
+                )
             }
             Adapter::Argv => (Type::BinaryList, ExprKind::Argv),
             Adapter::ForeignCall => {

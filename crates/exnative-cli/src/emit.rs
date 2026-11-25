@@ -6,10 +6,11 @@ mod resource;
 mod tail;
 
 use crate::analysis::{
-    Adapter, BitPosition, BooleanOp, CollectorValue, EtfPayload, ExprKind, ForDomain, FunctionId,
-    FunctionTail, GraphemeOp, ListAccess, ListDomain, ListEnd, ListFallback, ListOperation,
-    ListPredicate, MatchStep, Program, Projection, RadixOp, RaiseKind, RegexCapture, RegexRun,
-    RescueMessage, SpawnSignal, Target, TransferKind, TrimOp, Type, TypedExpr, puts_types,
+    ActorFailures, Adapter, BitPosition, BooleanOp, CollectorValue, EtfPayload, ExprKind,
+    ForDomain, FunctionId, FunctionTail, GraphemeOp, ListAccess, ListDomain, ListEnd, ListFallback,
+    ListOperation, ListPredicate, MatchStep, Program, Projection, RadixOp, RaiseKind, RegexCapture,
+    RegexRun, RescueMessage, SpawnSignal, Target, TransferKind, TrimOp, Type, TypedExpr,
+    puts_types,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -69,6 +70,7 @@ struct Representation<'a> {
     actor_context: bool,
     actor_message: Option<Type>,
     actor_exit: Type,
+    actor_failures: Option<&'a ActorFailures>,
 }
 
 #[derive(Serialize)]
@@ -265,6 +267,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         actor_context,
         actor_message: program.actor_message,
         actor_exit: program.actor_exit,
+        actor_failures: program.actor_failures.as_ref(),
     };
     let equality = Equality::collect(program, representation);
     let float_runtime = ["float-arithmetic", "bit-float-construction"]
@@ -1878,7 +1881,7 @@ fn expression<'a>(
         }
         ExprKind::TryValue => rust.push_str("_try_value"),
         ExprKind::TryReason => rust.push_str("_try_reason"),
-        ExprKind::Transfer(kind, value) => {
+        ExprKind::Transfer(kind, value, origin) => {
             write!(
                 rust,
                 "{{ let _reason: {} = ",
@@ -1893,13 +1896,15 @@ fn expression<'a>(
                 representation.shapes,
             );
             let variant = transfer_variant(*kind);
-            write!(
-                rust,
-                "; return Err(RuntimeError::{variant}(TransferReason({reason}))); }}"
-            )
-            .unwrap();
+            let error = sourced_error(
+                format!("RuntimeError::{variant}(TransferReason({reason}))"),
+                origin.as_ref(),
+                &expr.span,
+                representation,
+            );
+            write!(rust, "; return Err({error}); }}").unwrap();
         }
-        ExprKind::Raise(kind, message) => {
+        ExprKind::Raise(kind, message, origin) => {
             rust.push_str("{ let _message = ");
             expression(message, indices, rust, line, mappings, representation);
             let bytes = if representation.owned_binary {
@@ -1911,11 +1916,13 @@ fn expression<'a>(
                 RaiseKind::Runtime => "Raised",
                 RaiseKind::Argument => "RaisedArgument",
             };
-            write!(
-                rust,
-                "; return Err(RuntimeError::{variant}({bytes}.to_vec())); }}"
-            )
-            .unwrap();
+            let error = sourced_error(
+                format!("RuntimeError::{variant}({bytes}.to_vec())"),
+                origin.as_ref(),
+                &expr.span,
+                representation,
+            );
+            write!(rust, "; return Err({error}); }}").unwrap();
         }
         ExprKind::Binary(bytes) if representation.owned_binary => {
             write!(rust, "Binary::Literal(&{bytes:?})").unwrap()
@@ -3214,7 +3221,7 @@ fn expression<'a>(
                 };
                 let reason = caught_value(subjects[0].ty, representation);
                 let variant = transfer_variant(*kind);
-                write!(rust, "if let RuntimeError::{variant}(TransferReason(_reason)) = &_try_error {{ let _try_reason = {reason}; ").unwrap();
+                write!(rust, "if let RuntimeError::{variant}(TransferReason(_reason)) = _try_error.source_error() {{ let _try_reason = {reason}; ").unwrap();
                 emit_rescue_result(
                     handler,
                     expr.ty,
@@ -3241,8 +3248,8 @@ fn expression<'a>(
                     let ty = type_name(binding.ty, representation);
                     let message = match binding.message {
                         RescueMessage::Raised => {
-                            rust.push_str("{ let RuntimeError::Raised(bytes) = _try_error else { unreachable!(\"RuntimeError has a message\") }; ");
-                            "Binary::Owned(bytes.into())"
+                            rust.push_str("{ let RuntimeError::Raised(bytes) = _try_error.source_error() else { unreachable!(\"RuntimeError has a message\") }; ");
+                            "Binary::from_buffer(bytes.clone())"
                         }
                         RescueMessage::Arithmetic => {
                             rust.push_str("{ ");
@@ -3891,9 +3898,15 @@ fn emit_actor_exit_reason(rust: &mut String, representation: Representation<'_>)
     };
     let text = case::value_text("&self.0", ty, representation);
     writeln!(rust, "#[derive(Clone)]\nstruct ActorExitReason({type_text});\nimpl actor_runtime::ExitReason for ActorExitReason {{\n    fn atom(name: &'static str) -> Self {{ Self({atom}) }}\n    fn atom_name(&self) -> Option<&'static str> {{ {atom_name} }}\n}}\nimpl ActorExitReason {{\n    fn inspect(&self) -> String {{ {text} }}\n}}\ntype ActorContext = actor_runtime::Actor<ActorMessage, ActorExitReason>;").unwrap();
+    if let Some(failures) = representation.actor_failures {
+        emit_actor_failures(rust, failures, representation);
+    }
 }
 
 fn actor_exit_reason(error: &str, representation: Representation<'_>) -> String {
+    if representation.actor_failures.is_some() {
+        return format!("actor_failure_reason(&({error}))");
+    }
     let source = representation.transfer_type;
     let destination = representation.actor_exit;
     let shapes = representation.shapes;
@@ -3920,6 +3933,105 @@ fn actor_exit_reason(error: &str, representation: Representation<'_>) -> String 
     format!(
         "ActorExitReason(match &({error}) {{ RuntimeError::Exited(TransferReason(reason)) => {value}, _ => {fallback} }})"
     )
+}
+
+fn sourced_error(
+    error: String,
+    origin: Option<&FunctionId>,
+    span: &Span,
+    representation: Representation<'_>,
+) -> String {
+    match origin {
+        Some(origin) if representation.actor_failures.is_some() => {
+            format!(
+                "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: SourceFrame {{ module: {:?}, function: {:?}, arity: {}, file: {:?}, line: {} }} }}))",
+                origin.module, origin.name, origin.arity, span.file, span.line
+            )
+        }
+        _ => error,
+    }
+}
+
+fn emit_actor_failures(
+    rust: &mut String,
+    failures: &ActorFailures,
+    representation: Representation<'_>,
+) {
+    let shapes = representation.shapes;
+    let stack = type_name(failures.stack, representation);
+    let integer = |text: &str| {
+        if representation.bigint {
+            format!("Integer::Small({text})")
+        } else {
+            text.to_owned()
+        }
+    };
+    let point = integer("i64::from(point as u32)");
+    let line = coerce(
+        &integer("origin.line"),
+        Type::Integer,
+        failures.location_value,
+        shapes,
+    );
+    let arity = integer("origin.arity");
+    let file = coerce("file", failures.file, failures.location_value, shapes);
+    let error_info = coerce(
+        "error_info",
+        failures.error_info,
+        failures.location_value,
+        shapes,
+    );
+    writeln!(rust, "fn actor_source_stack(origin: &SourceFrame, exception_info: bool) -> {stack} {{\n    let file = List::from_values(origin.file.chars().map(|point| {point}).collect::<Vec<_>>().into_iter());\n    let mut properties = vec![crate::ExnShared::new((\"file\", {file})), crate::ExnShared::new((\"line\", {line}))];\n    if exception_info {{ let error_info = crate::ExnShared::new(std::collections::HashMap::from([(\"module\", \"Elixir.Exception\")])); properties.push(crate::ExnShared::new((\"error_info\", {error_info}))); }}\n    List::from_array([crate::ExnShared::new((origin.module, origin.function, {arity}, List::from_values(properties.into_iter())))])\n}}").unwrap();
+
+    let target = representation.actor_exit;
+    let generic = actor_exit_reason(
+        "error",
+        Representation {
+            actor_failures: None,
+            ..representation
+        },
+    );
+    let fallback = coerce("\"error\"", Type::Atom, target, shapes);
+    rust.push_str("fn actor_failure_reason(error: &RuntimeError) -> ActorExitReason {\n    if let RuntimeError::Source(failure) = error { let origin = &failure.origin; return ActorExitReason(match &failure.cause {\n");
+    for (&kind, layout) in &failures.raised {
+        let (variant, metadata) = match kind {
+            RaiseKind::Runtime => ("Raised", true),
+            RaiseKind::Argument => ("RaisedArgument", false),
+        };
+        let payload = type_name(layout.payload, representation);
+        let reason = coerce("reason", layout.reason, target, shapes);
+        writeln!(rust, "        RuntimeError::{variant}(bytes) => {{ let exception: {payload} = crate::ExnShared::new((\"true\", Binary::from_buffer(bytes.clone()))); let reason = crate::ExnShared::new((exception, actor_source_stack(origin, {metadata}))); {reason} }},").unwrap();
+    }
+    if !failures.thrown.is_empty() {
+        let source = representation.transfer_type;
+        let thrown = |ty, value: &str| {
+            failures.thrown.get(&ty).map_or(fallback.clone(), |layout| {
+                let payload = type_name(layout.payload, representation);
+                let reason = coerce("reason", layout.reason, target, shapes);
+                format!("{{ let payload: {payload} = crate::ExnShared::new((\"nocatch\", ({value}).clone())); let reason = crate::ExnShared::new((payload, actor_source_stack(origin, false))); {reason} }}")
+            })
+        };
+        rust.push_str("        RuntimeError::Thrown(TransferReason(value)) => ");
+        if let (Type::Shape(id), Some(Shape::Union(members))) = (source, shapes.get(source)) {
+            rust.push_str("match value { ");
+            for (index, &ty) in members.iter().enumerate() {
+                write!(
+                    rust,
+                    "Shape{id}::V{index}(item) => {}, ",
+                    thrown(ty, "*item")
+                )
+                .unwrap();
+            }
+            rust.push_str("},\n");
+        } else {
+            writeln!(rust, "{},", thrown(source, "*value")).unwrap();
+        }
+    }
+    writeln!(
+        rust,
+        "        _ => {fallback},\n    }}); }}\n    {generic}\n}}"
+    )
+    .unwrap();
 }
 
 fn monitor_message_matches(value: &str, ty: Type, shapes: &Shapes) -> String {

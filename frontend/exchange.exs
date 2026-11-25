@@ -30,6 +30,7 @@ defmodule ExNative.Frontend.Exchange do
   defp definitions(modules, file) do
     Enum.flat_map(Enum.sort(modules), fn {module, info} ->
       contracts = specs(info.typespecs, file)
+      module_atom = Atom.to_string(module)
       module = module_name(module)
 
       for {{name, arity} = key, visibility, meta, clauses} <- Enum.sort(info.definitions),
@@ -39,6 +40,7 @@ defmodule ExNative.Frontend.Exchange do
 
         %{
           module: module,
+          module_atom: module_atom,
           name: Atom.to_string(name),
           arity: arity,
           public: visibility == :def,

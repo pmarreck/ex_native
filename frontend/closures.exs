@@ -4,22 +4,24 @@ defmodule ExNative.Frontend.Closures do
 
     {functions, state} =
       Enum.map_reduce(functions, %{next: 0, used: used, lifted: []}, fn function, state ->
-        {implementation, state} = lower(function.implementation, function.module, state)
+        {implementation, state} =
+          lower(function.implementation, {function.module, function.module_atom}, state)
         {%{function | implementation: implementation}, state}
       end)
 
     functions ++ Enum.reverse(state.lifted)
   end
 
-  defp lower(%{node: %{kind: "anonymous", clauses: clauses}} = expr, module, state) do
+  defp lower(%{node: %{kind: "anonymous", clauses: clauses}} = expr, {module, module_atom} = identity, state) do
     environment = free_variables(clauses)
     arity = length(hd(clauses).patterns)
     total_arity = arity + length(environment)
     {name, state} = fresh_name(module, total_arity, state)
-    {clauses, state} = lower(clauses, module, state)
+    {clauses, state} = lower(clauses, identity, state)
 
     function = %{
       module: module,
+      module_atom: module_atom,
       name: name,
       arity: total_arity,
       public: false,

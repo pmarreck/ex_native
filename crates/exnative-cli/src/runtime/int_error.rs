@@ -24,6 +24,7 @@ enum RuntimeError {
     RaisedArgument(Vec<u8>),
     Thrown(TransferReason),
     Exited(TransferReason),
+    Source(Box<SourceFailure>),
     RegexCompile(i32, usize),
     RegexPattern(String, usize),
     RegexOptions,
@@ -55,6 +56,21 @@ enum RuntimeError {
     IntegerInvariant,
 }
 
+#[derive(Debug)]
+struct SourceFailure {
+    cause: RuntimeError,
+    origin: SourceFrame,
+}
+
+#[derive(Debug)]
+struct SourceFrame {
+    module: &'static str,
+    function: &'static str,
+    arity: i64,
+    file: &'static str,
+    line: i64,
+}
+
 const ARITHMETIC_ERROR_MESSAGE: &str = "bad argument in arithmetic expression";
 
 impl From<std::io::Error> for RuntimeError {
@@ -64,11 +80,20 @@ impl From<std::io::Error> for RuntimeError {
 }
 
 impl RuntimeError {
-    fn argument_message(self) -> Vec<u8> {
-        if let Self::RaisedArgument(bytes) = self {
-            return bytes;
+    fn source_error(&self) -> &Self {
+        match self {
+            Self::Source(failure) => &failure.cause,
+            other => other,
         }
-        let message = self.to_string();
+    }
+
+    fn argument_message(self) -> Vec<u8> {
+        let error = match self {
+            Self::RaisedArgument(bytes) => return bytes,
+            Self::Source(failure) => return failure.cause.argument_message(),
+            error => error,
+        };
+        let message = error.to_string();
         message
             .strip_prefix("** (ArgumentError) ")
             .expect("argument error display has an exception prefix")
@@ -123,6 +148,7 @@ impl RuntimeError {
             | Self::Exited(_)
             | Self::ActorPanicked
             | Self::ActorTerminated(_) => return None,
+            Self::Source(failure) => return failure.cause.class(),
         })
     }
 
@@ -141,6 +167,7 @@ impl std::fmt::Display for RuntimeError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Io(error) => error.fmt(formatter),
+            Self::Source(failure) => failure.cause.fmt(formatter),
             Self::Arithmetic => {
                 write!(formatter, "** (ArithmeticError) {ARITHMETIC_ERROR_MESSAGE}")
             }

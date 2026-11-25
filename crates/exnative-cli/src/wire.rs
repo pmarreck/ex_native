@@ -21,6 +21,8 @@ pub enum Packet {
 #[serde(deny_unknown_fields)]
 pub struct Function {
     pub module: String,
+    #[serde(default)]
+    pub module_atom: Option<String>,
     pub name: String,
     pub arity: usize,
     pub public: bool,

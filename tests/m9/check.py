@@ -106,6 +106,27 @@ def check_reasons(source, application, work, env):
     assert beam.returncode == built.returncode == 0 and beam.stderr == built.stderr == b"", (beam, built)
     assert beam.stdout == built.stdout == b"caught throw\nreason payload\ntrue\n17\nlinked reason\n", (beam, built)
 
+def check_failures(source, application, work, env):
+    oracle = ["elixir", "-r", source, "-e", "Logger.configure(level: :none); NativeActorFailures.main()"]
+    beam = run(oracle, (), work, env)
+    built = run([application["executable"]], (), work, env)
+    assert beam.returncode == built.returncode == 0 and beam.stderr == b"", (beam, built)
+    assert built.stderr == (
+        b"** (RuntimeError) runtime message\n"
+        b"** (ArgumentError) argument message\n"
+        b"** (throw) {:data, [17, 32]}\n"
+    ), built
+    assert beam.stdout == built.stdout, (beam, built)
+    lines = beam.stdout.splitlines()
+    assert lines[0:2] == [b"runtime message", b"runtime_failure"], lines
+    assert lines[4:6] == [b"argument message", b"argument_failure"], lines
+    assert lines[8:10] == [b"uncaught throw", b"transfer"], lines
+    definitions = source.read_text().splitlines()
+    for name, location, line in zip(lines[1:12:4], lines[2:12:4], lines[3:12:4]):
+        assert Path(os.fsdecode(location)).name == source.name, location
+        assert f"def {name.decode()}(" in definitions[int(line) - 1], line
+    assert lines[12:] == [b"sibling progressed", b"rescued in the parent", b"parent cleanup", b"caught"], lines
+
 
 if __name__ == "__main__":
     source = Path(sys.argv[1]).resolve()
@@ -120,4 +141,5 @@ if __name__ == "__main__":
         check_monitors(source / "monitors.ex", paths["monitors"], work, env)
         check_signals(source / "signals.ex", paths["signals"], work, env)
         check_reasons(source / "reasons.ex", paths["reasons"], work, env)
+        check_failures(source / "failures.ex", paths["failures"], work, env)
     print("Local actor references, name registration, monitors, and typed exit signals passed")

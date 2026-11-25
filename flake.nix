@@ -562,6 +562,9 @@
           reasons = applicationTargetWith "actor" ./tests/m9 "reasons" "NativeActorReasons.main/0" {
             inherit actorVendor;
           };
+          failures = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.main/0" {
+            inherit actorVendor;
+          };
         }}
         touch "$out"
       '';

@@ -1,0 +1,72 @@
+defmodule NativeActorFailures do
+  def main do
+    parent = self()
+    sibling = spawn(fn -> receive do :continue -> send(parent, :sibling_progress) end end)
+
+    {child, raised} = spawn_monitor(__MODULE__, :tail_to_error, ["runtime message"])
+    receive do
+      {:DOWN, ^raised, :process, ^child, {%RuntimeError{message: message}, [frame]}} ->
+        IO.puts(message)
+        print_frame(frame, true)
+    after
+      3_000 -> raise "missing RuntimeError notification"
+    end
+
+    Process.flag(:trap_exit, true)
+    linked = spawn_link(__MODULE__, :argument_failure, ["argument message"])
+    receive do
+      {:EXIT, ^linked, {%ArgumentError{message: message}, [frame]}} ->
+        IO.puts(message)
+        print_frame(frame, false)
+    after
+      3_000 -> raise "missing ArgumentError signal"
+    end
+
+    {child, thrown} = spawn_monitor(__MODULE__, :transfer, [{:data, [17, 32]}])
+    receive do
+      {:DOWN, ^thrown, :process, ^child, {{:nocatch, {:data, [17, 32]}}, [frame]}} ->
+        IO.puts("uncaught throw")
+        print_frame(frame, false)
+    after
+      3_000 -> raise "missing throw notification"
+    end
+
+    send(sibling, :continue)
+    receive do :sibling_progress -> IO.puts("sibling progressed") end
+
+    try do
+      raise "rescued in the parent"
+    rescue
+      error in RuntimeError -> IO.puts(error.message)
+    after
+      IO.puts("parent cleanup")
+    end
+
+    try do
+      throw(:caught)
+    catch
+      value -> IO.puts(value)
+    end
+  end
+
+  def tail_to_error(message), do: runtime_failure(message)
+  def runtime_failure(message), do: raise(message)
+  def argument_failure(message), do: raise(ArgumentError, message: message)
+  def transfer(payload), do: throw(payload)
+
+  defp print_frame({__MODULE__, function, 1, details}, exception_info) do
+    {:file, file} = hd(details)
+    {:line, line} = hd(tl(details))
+    if exception_info do
+      [{:error_info, %{module: Exception}}] = tl(tl(details))
+    else
+      [] = tl(tl(details))
+    end
+    IO.puts(function)
+    IO.puts(charlist(file))
+    print_line(line)
+  end
+
+  defp charlist(value) when is_list(value), do: List.to_string(value)
+  defp print_line(value) when is_integer(value), do: IO.puts(value)
+end

@@ -31,7 +31,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## M9
 
-- [ ] Preserve typed exceptions, uncaught throws, and source frames in actor exit notifications.
+- [ ] Extend actor exit reasons to other source exceptions and preserve supported non-tail caller frames.
 - [ ] Verify actor failure isolation and lifecycle races against Elixir under G09.
 
 ## M10
