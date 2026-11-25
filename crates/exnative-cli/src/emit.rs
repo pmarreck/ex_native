@@ -8,6 +8,7 @@ mod resource;
 mod supervisor;
 mod tail;
 
+use crate::analysis::atom_words::{self, Domains, WordError};
 use crate::analysis::{
     ActorFailures, Adapter, BitPosition, BooleanOp, CollectorValue, EtfPayload, ExprKind,
     ForDomain, FunctionId, FunctionTail, GraphemeOp, GraphemeRange, ListAccess, ListDomain,
@@ -70,6 +71,7 @@ struct Representation<'a> {
     shapes: &'a Shapes,
     transfer_type: Type,
     with_clause_terms: &'a [Type],
+    atom_words: &'a Domains,
     suspending: &'a BTreeSet<FunctionId>,
     boxed_futures: &'a BTreeSet<FunctionId>,
     asynchronous_push: bool,
@@ -259,6 +261,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         .capabilities
         .contains_key("exception-message");
     let with_clause_terms = program.with_clause_terms();
+    let finite_atom_words = !program.atom_words.is_empty();
     let actor_frames = actor_frames::collect(program);
     let persistent_maps = program.updates_maps();
     let representation = Representation {
@@ -274,6 +277,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
                 .contains_key("etf-owned-binary")
             || binary_inspection
             || exception_message
+            || finite_atom_words
             || split_words
             || replace_prefix
             || split_pattern
@@ -321,6 +325,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         shapes: &program.shapes,
         transfer_type: program.transfer_type,
         with_clause_terms: &with_clause_terms,
+        atom_words: &program.atom_words,
         suspending: &program.suspending,
         boxed_futures: &program.boxed_futures,
         asynchronous_push: false,
@@ -378,6 +383,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         || !program.suspending.is_empty()
         || binary_inspection
         || exception_message
+        || finite_atom_words
         || binary_part
         || binary_copy
         || trim_pattern
@@ -2523,6 +2529,20 @@ fn expression<'a>(
             rust.push_str("split_words(&(");
             expression(value, indices, rust, line, mappings, representation);
             rust.push_str("))");
+        }
+        ExprKind::AtomWords(value) => {
+            rust.push_str("{ let _words = ");
+            expression(value, indices, rust, line, mappings, representation);
+            rust.push_str("; match _words.as_bytes() { ");
+            for input in &representation.atom_words[&expr.id] {
+                write!(rust, "{input:?} => ").unwrap();
+                match atom_words::atoms(input) {
+                    Ok(words) => write!(rust, "List::from_array({words:?}), ").unwrap(),
+                    Err(WordError::InvalidEncoding) => rust.push_str("return Err(RuntimeError::RaisedArgument(b\"errors were found at the given arguments:\\n\\n  * 1st argument: invalid UTF8 encoding\\n\".to_vec())), "),
+                    Err(WordError::LongAtom) => rust.push_str("return Err(RuntimeError::SystemLimit), "),
+                }
+            }
+            rust.push_str("_ => return Err(RuntimeError::AtomWordInvariant), } }");
         }
         ExprKind::RegexSplit {
             text,

@@ -10,7 +10,6 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## M5
 
-- [ ] Support finite atom domains in interpolated word sigils.
 
 ## M6
 

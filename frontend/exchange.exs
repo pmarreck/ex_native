@@ -314,6 +314,13 @@ defmodule ExNative.Frontend.Exchange do
       args: children(args, id, file, origin)}
   end
 
+  defp node({{:., _, [:lists, :map]}, _, [
+             {:&, _, [{:/, _, [{{:., _, [:erlang, :binary_to_atom]}, _, []}, 1]}]},
+             {{:., _, [String, :split]}, _, [value]}
+           ]}, id, file, origin) do
+    %{kind: "atom_words", value: expression(value, id <> ".words", file, origin)}
+  end
+
   defp node({{:., _, [:erlang, :error]}, _, [{{:., _, [module, name]}, _, [message]} | rest]},
          id, file, origin)
        when {module, name} in [{RuntimeError, :exception}, {Kernel.Utils, :raise}]

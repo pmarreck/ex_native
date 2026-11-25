@@ -55,6 +55,7 @@ enum RuntimeError {
     ProcessRegistration(String, &'static str),
     BadBoolean(&'static str, String),
     IntegerInvariant,
+    AtomWordInvariant,
 }
 
 #[derive(Debug)]
@@ -158,6 +159,7 @@ impl RuntimeError {
             Self::InvalidTimeout | Self::ProcessNoProc => "ErlangError",
             Self::Io(_)
             | Self::IntegerInvariant
+            | Self::AtomWordInvariant
             | Self::Thrown(_)
             | Self::Exited(_)
             | Self::ActorPanicked
@@ -276,6 +278,9 @@ impl std::fmt::Display for RuntimeError {
             Self::BadBoolean(operation, value) => write!(formatter, "** (BadBooleanError) expected a boolean on left-side of {operation:?}, got:\n\n    {value}\n"),
             Self::IntegerInvariant => {
                 formatter.write_str("error[EXN-INTERNAL]: invalid integer constant or range proof")
+            }
+            Self::AtomWordInvariant => {
+                formatter.write_str("error[EXN-INTERNAL]: word sigil escaped its inferred atom domain")
             }
         }
     }

@@ -46,6 +46,8 @@ The upstream floor division test found that a float caused the compiler to rejec
 
 The list endpoint adapters evaluate explicit defaults before selecting a value or raising `FunctionClauseError`. `List.first!/1` and `List.last!/1` raise `ArgumentError` on an empty list, and a rescue can bind and inspect the exception message. `List.flatten/2` flattens the first list and appends the second as a suffix, preserving nested values in that suffix. [List evaluation fixture](../tests/upstream/list-effects.ex)
 
+Interpolated `~w(...)a` works with literals and local bindings whose possible text values can be inferred from the branch results and interpolation parts. The compiler builds the atom lists ahead of time and evaluates the original expression once at runtime. The fixtures cover the order of words and effects, duplicate atoms, Unicode whitespace, the 255-codepoint atom limit, and invalid UTF-8. Text read directly from argv receives a located diagnostic. [Sigil fixture](../tests/upstream/sigils.ex)
+
 ## Native executable size
 
 The optional `--small` profile uses a shared standard library built from the pinned Rust sources with `panic = "immediate-abort"` and without Cargo's default standard-library features. Both profiles use stripped static musl executables on linux-amd64.

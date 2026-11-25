@@ -1,4 +1,35 @@
 defmodule NativeBuiltinSigils do
+  def atom_words do
+    argument = List.first(System.argv(), "empty")
+    text =
+      case argument do
+        "latin" ->
+          IO.puts("selected latin")
+          "café\u2003next"
+        "with_nbsp" -> "first\u00a0second"
+        "alias" -> URI
+        "integer" -> -42
+        "invalid" -> <<255>>
+        "long" -> "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+        _ -> nil
+      end
+
+    try do
+      words = ~w(first #{text} #{if argument == "duplicate", do: "first", else: ""} last)a
+      IO.puts(hd(words) == :first)
+      IO.puts(List.last(words) == :last)
+      Enum.each(words, &IO.puts/1)
+      IO.puts(~w(Foo.#{Bar}.Baz)a == [:"Foo.Elixir.Bar.Baz"])
+    rescue
+      error in ArgumentError -> IO.puts(error.message)
+      SystemLimitError -> IO.puts("system limit")
+    end
+  end
+
+  def unrestricted_atom_word do
+    ~w(#{List.first(System.argv(), "")})a
+  end
+
   def main do
     [word] = System.argv()
     IO.puts(~w(alpha #{word})s == ["alpha", word])

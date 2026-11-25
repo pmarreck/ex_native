@@ -381,6 +381,7 @@ impl Proof<'_> {
             | ExprKind::BinaryPart(_)
             | ExprKind::StringToCharlist(_)
             | ExprKind::SplitWords(_)
+            | ExprKind::AtomWords(_)
             | ExprKind::ReplacePrefix { .. }
             | ExprKind::FloatParse { .. }
             | ExprKind::RoundFloat(_)

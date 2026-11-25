@@ -1,3 +1,4 @@
+pub mod atom_words;
 mod bit_build;
 mod etf;
 mod pattern;
@@ -1002,6 +1003,7 @@ pub struct Program {
     pub actor_failures: Option<ActorFailures>,
     pub foreign: BTreeMap<String, Prototype>,
     pub transfer_type: Type,
+    pub atom_words: atom_words::Domains,
 }
 
 pub struct ActorFailures {
@@ -1153,6 +1155,7 @@ impl TypedExpr {
             | ExprKind::ForYield { value, .. }
             | ExprKind::StringToCharlist(value)
             | ExprKind::SplitWords(value)
+            | ExprKind::AtomWords(value)
             | ExprKind::TrimWhitespace(_, value)
             | ExprKind::ListAccess(_, value)
             | ExprKind::StringChars(value)
@@ -1711,6 +1714,7 @@ pub enum ExprKind {
     BitBuild(Vec<BitPart>),
     StringToCharlist(Box<TypedExpr>),
     SplitWords(Box<TypedExpr>),
+    AtomWords(Box<TypedExpr>),
     StartsWith(Box<TypedExpr>, Box<TypedExpr>),
     ReplacePrefix {
         subject: Box<TypedExpr>,
@@ -2110,6 +2114,7 @@ pub fn analyze(
         suspending,
         boxed_futures: BTreeSet::new(),
         transfer_type,
+        atom_words: BTreeMap::new(),
     };
     if program.reachability.capabilities.contains_key("etf-worker") {
         for function in program.functions.values() {
@@ -2219,6 +2224,13 @@ pub fn analyze(
                 return Err(error);
             }
         }
+    }
+    if program
+        .reachability
+        .capabilities
+        .contains_key("finite-atom-words")
+    {
+        program.atom_words = atom_words::resolve(&program)?;
     }
     tail::lower(&mut program, &analyzer.recursive)?;
     if let Some(path) = numeric::bigint_reason(&program) {
@@ -3126,6 +3138,21 @@ impl Analyzer<'_> {
                 self.record_capability("typed-map", "map update");
                 self.record_capability("map-update", "map update");
                 update
+            }
+            Node::AtomWords { value } => {
+                let value = self.expression(value, caller, params)?;
+                if value.ty != Type::Binary {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "atom word sigils require a binary",
+                        &value.span,
+                    ));
+                }
+                self.record_capability("finite-atom-words", "interpolated atom word sigil");
+                (
+                    self.shapes.list(Some(Type::Atom)),
+                    ExprKind::AtomWords(Box::new(value)),
+                )
             }
             Node::Struct {
                 module,

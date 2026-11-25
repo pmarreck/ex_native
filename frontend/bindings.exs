@@ -162,6 +162,11 @@ defmodule ExNative.Frontend.Bindings do
     {prefix, %{expr | node: %{node | message: message}}, next}
   end
 
+  defp prepare(%{node: %{kind: "atom_words", value: value} = node} = expr, next) do
+    {prefix, value, next} = operand(value, next)
+    {prefix, %{expr | node: %{node | value: value}}, next}
+  end
+
   defp prepare(expr, next), do: {[], expr, next}
 
   defp clauses(clauses, next) do

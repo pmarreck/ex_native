@@ -13,3 +13,27 @@ fn whitespace_width(bytes: &[u8], include_nonbreaking: bool) -> usize {
         _ => 0,
     }
 }
+
+fn word_ranges(input: &[u8]) -> impl Iterator<Item = std::ops::Range<usize>> {
+    let mut cursor = 0;
+    std::iter::from_fn(move || {
+        while cursor < input.len() {
+            let width = whitespace_width(&input[cursor..], false);
+            if width == 0 {
+                break;
+            }
+            cursor += width;
+        }
+        let start = cursor;
+        while cursor < input.len() {
+            let width = whitespace_width(&input[cursor..], false);
+            if width != 0 {
+                let end = cursor;
+                cursor += width;
+                return Some(start..end);
+            }
+            cursor += 1;
+        }
+        (start < cursor).then_some(start..cursor)
+    })
+}
