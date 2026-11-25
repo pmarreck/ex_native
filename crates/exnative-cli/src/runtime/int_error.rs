@@ -340,6 +340,7 @@ impl std::fmt::Display for RuntimeError {
                 let term = format!("{term:?}");
                 let message = match (*class, description) {
                     ("BadMapError", _) => bad_map_message(&term),
+                    ("BadFunctionError", _) => bad_function_message(&term),
                     (_, Some(description)) => match_exception_message(description, &term),
                     (_, None) => key_error_message(&term),
                 };
@@ -354,7 +355,7 @@ impl std::fmt::Display for RuntimeError {
             Self::InvalidTrapExit => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 2nd argument: invalid value for this process flag\n"),
             Self::ActorTerminated(reason) => write!(formatter, "** (exit) {reason}"),
             Self::ActorPanicked => formatter.write_str("actor application root panicked"),
-            Self::BadFunction(value) => write!(formatter, "** (BadFunctionError) expected a function, got: {value}"),
+            Self::BadFunction(value) => write!(formatter, "** (BadFunctionError) {}", bad_function_message(value)),
             Self::BadArity { function, arity, count, arguments } => {
                 write!(formatter, "** (BadArityError) {function} with arity {arity} called with ")?;
                 match count {
@@ -382,6 +383,10 @@ impl std::fmt::Display for RuntimeError {
 
 fn key_error_message(key: &str) -> String {
     format!("key {key} not found")
+}
+
+fn bad_function_message(term: &str) -> String {
+    format!("expected a function, got: {term}")
 }
 
 fn bad_map_message(term: &str) -> String {

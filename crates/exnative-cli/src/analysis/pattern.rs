@@ -57,6 +57,74 @@ fn subject_layout(pattern: &Pattern, ty: Type, shapes: &Shapes) -> bool {
     }
 }
 
+fn case_root_versions(pattern: &Pattern, versions: &mut Vec<u32>) {
+    match &pattern.node {
+        PatternNode::Variable {
+            version: Some(version),
+        } => versions.push(*version),
+        PatternNode::Alias { left, right } => {
+            case_root_versions(left, versions);
+            case_root_versions(right, versions);
+        }
+        _ => {}
+    }
+}
+
+fn case_pattern_covers(pattern: &Pattern, ty: Type, shapes: &Shapes) -> bool {
+    match &pattern.node {
+        PatternNode::Variable { .. } | PatternNode::Wildcard => true,
+        PatternNode::Fields { entries } => {
+            entries.is_empty() && TypePredicate::Map.result_for(ty, shapes) == Some(true)
+        }
+        PatternNode::Alias { left, right } => {
+            case_pattern_covers(left, ty, shapes) && case_pattern_covers(right, ty, shapes)
+        }
+        _ => false,
+    }
+}
+
+// Only decisive predicates over the subject count as evidence that a later
+// clause cannot see this layout. Unknown guards may fail or raise.
+fn case_guard_result(guard: &Expr, versions: &[u32], ty: Type, shapes: &Shapes) -> Option<bool> {
+    if let Node::Atom { value, .. } = &guard.node {
+        return matches!(value.as_str(), "true" | "false").then(|| value == "true");
+    }
+    let Node::Call {
+        module: Some(module),
+        name,
+        args,
+    } = &guard.node
+    else {
+        return None;
+    };
+    if !matches!(module.as_str(), "erlang" | "Kernel") {
+        return None;
+    }
+    match args.as_slice() {
+        [left, right] if matches!(name.as_str(), "and" | "andalso") => {
+            if case_guard_result(left, versions, ty, shapes)? {
+                case_guard_result(right, versions, ty, shapes)
+            } else {
+                Some(false)
+            }
+        }
+        [left, right] if matches!(name.as_str(), "or" | "orelse") => {
+            if case_guard_result(left, versions, ty, shapes)? {
+                Some(true)
+            } else {
+                case_guard_result(right, versions, ty, shapes)
+            }
+        }
+        [
+            Expr {
+                node: Node::Variable { version },
+                ..
+            },
+        ] if versions.contains(version) => TypePredicate::from_call(name)?.result_for(ty, shapes),
+        _ => None,
+    }
+}
+
 fn pattern_atom(pattern: &Pattern) -> Option<&str> {
     let PatternNode::Literal { value } = &pattern.node else {
         return None;
@@ -283,6 +351,7 @@ pub enum MatchException {
     Try,
     Key,
     BadMap,
+    BadFunction,
 }
 
 impl MatchException {
@@ -294,6 +363,7 @@ impl MatchException {
             "TryClauseError" => Self::Try,
             "KeyError" => Self::Key,
             "BadMapError" => Self::BadMap,
+            "BadFunctionError" => Self::BadFunction,
             _ => return None,
         })
     }
@@ -306,6 +376,7 @@ impl MatchException {
             Self::Try => "TryClauseError",
             Self::Key => "KeyError",
             Self::BadMap => "BadMapError",
+            Self::BadFunction => "BadFunctionError",
         }
     }
 
@@ -317,6 +388,7 @@ impl MatchException {
             Self::Try => "rescue-try-clause-error",
             Self::Key => "rescue-key-error",
             Self::BadMap => "rescue-bad-map-error",
+            Self::BadFunction => "rescue-bad-function-error",
         }
     }
 
@@ -328,6 +400,7 @@ impl MatchException {
             Self::With => "else_clause",
             Self::Key => "badkey",
             Self::BadMap => "badmap",
+            Self::BadFunction => "badfun",
         }
     }
 
@@ -337,7 +410,7 @@ impl MatchException {
             Self::Assignment => "no match of right hand side value:",
             Self::With => "no with clause matching:",
             Self::Try => "no try clause matching:",
-            Self::Key | Self::BadMap => return None,
+            Self::Key | Self::BadMap | Self::BadFunction => return None,
         })
     }
 }
@@ -439,7 +512,10 @@ impl Analyzer<'_> {
             .collect();
         let mut lowered = Vec::new();
         let mut exhaustive = false;
-        let mut maps_covered = false;
+        let mut remaining = match (&failure, roots.as_slice()) {
+            (MatchFailure::Case, [subject]) => Some(self.shapes.alternatives(&subject.ty).to_vec()),
+            _ => None,
+        };
         match &failure {
             MatchFailure::Case => self.record_capability("ordered-case", "case"),
             MatchFailure::Function(id, _, _) => {
@@ -463,13 +539,24 @@ impl Analyzer<'_> {
                 ));
             }
             let mut plan = PatternPlan::default();
+            let mut root_versions = Vec::new();
+            if remaining.is_some() {
+                case_root_versions(&clause.patterns[0], &mut root_versions);
+                if let ExprKind::Variable(version) = subjects[0].kind {
+                    root_versions.push(version);
+                }
+            }
             for ((pattern, subject), value) in clause.patterns.iter().zip(&roots).zip(&subjects) {
-                let narrowed = if matches!(failure, MatchFailure::Case) {
+                let narrowed = if let Some(remaining) = &remaining {
                     let Some(narrowed) =
                         self.narrow_subject(subject, &mut plan, &pattern.span, |ty, shapes| {
-                            (!maps_covered
-                                || TypePredicate::Map.result_for(ty, shapes) == Some(false))
+                            remaining.contains(&ty)
                                 && subject_layout(pattern, ty, shapes)
+                                && (clause.guards.is_empty()
+                                    || clause.guards.iter().any(|guard| {
+                                        case_guard_result(guard, &root_versions, ty, shapes)
+                                            != Some(false)
+                                    }))
                         })
                     else {
                         continue 'clauses;
@@ -519,17 +606,17 @@ impl Analyzer<'_> {
                 self.seed_return(id, body.ty);
             }
             exhaustive = plan.checks.is_empty() && guards.is_empty();
-            if matches!(failure, MatchFailure::Case)
-                && clause.guards.is_empty()
-                && let [
-                    Pattern {
-                        node: PatternNode::Fields { entries },
-                        ..
-                    },
-                ] = clause.patterns.as_slice()
-                && entries.is_empty()
-            {
-                maps_covered = true;
+            if let Some(remaining) = &mut remaining {
+                let shapes = &self.shapes;
+                remaining.retain(|&ty| {
+                    let covers = case_pattern_covers(&clause.patterns[0], ty, shapes)
+                        && (clause.guards.is_empty()
+                            || clause.guards.iter().any(|guard| {
+                                case_guard_result(guard, &root_versions, ty, shapes) == Some(true)
+                            }));
+                    !covers
+                });
+                exhaustive |= remaining.is_empty();
             }
             lowered.push(plan.clause(guards, body));
             if exhaustive {

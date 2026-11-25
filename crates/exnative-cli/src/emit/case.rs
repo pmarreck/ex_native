@@ -467,7 +467,13 @@ fn emit_case<'a>(
             rust.push_str("} ");
         }
     }
-    if select {
+    if *exhaustive
+        && clauses
+            .last()
+            .is_some_and(|clause| !clause.checks.is_empty() || !clause.guards.is_empty())
+    {
+        rust.push_str("unreachable!(\"all native variants handled\"); ");
+    } else if select {
         if !exhaustive {
             rust.push_str("None ");
         }

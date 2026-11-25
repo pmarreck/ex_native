@@ -304,6 +304,34 @@ def check_map_key(source, paths, work, env):
                 assert banner(native.stderr) == stderr, native
 
 
+def check_bad_function(source, paths, work, env):
+    command = ["elixir", "-r", source, "-e"]
+    caught = [*command, "NativeBadFunction.caught()", "--"]
+    monitored = [*command, "Logger.configure(level: :none); NativeBadFunction.monitored()", "--"]
+    error_message = 'expected a function, got: {:invalid, "café"}'
+    rescue_struct = '%BadFunctionError{term: {:invalid, "café"}}'
+    for mode, output in {
+        "valid": "27\ncleanup\n",
+        "rescue": f"{rescue_struct}\n{error_message}\ncleanup\n",
+        "catch": '{:invalid, "café"}\ncleanup\n',
+    }.items():
+        oracle = run(caught, (mode, "café"), work, env)
+        native = run([paths["catch-bad-function"]["executable"]], (mode, "café"), work, env)
+        assert oracle.returncode == native.returncode == 0 and oracle.stderr == native.stderr == b"", (oracle, native)
+        assert oracle.stdout == native.stdout == output.encode(), (oracle, native)
+
+    definitions = source.read_text().splitlines()
+    origin = next(line for line, text in enumerate(definitions, 1) if "target.(27)" in text)
+    caller = next(line for line, text in enumerate(definitions, 1) if "result = invoke(" in text)
+    for mode, output in {"valid": b"27\nnormal\n", "invalid": f"{origin}\n{caller}\n".encode()}.items():
+        oracle = run(monitored, (mode, "café"), work, env)
+        native = run([paths["monitor-bad-function"]["executable"]], (mode, "café"), work, env)
+        expected_error = f"** (BadFunctionError) {error_message}\n".encode() if mode == "invalid" else b""
+        assert oracle.returncode == native.returncode == 0 and oracle.stderr == b"", (oracle, native)
+        assert oracle.stdout == native.stdout == output, (oracle, native)
+        assert native.stderr == expected_error, native
+
+
 def check_map_key_argument(source, application, work, env):
     definitions = source.read_text().splitlines()
     oracle = ["elixir", "-r", source, "-e",
@@ -395,6 +423,7 @@ if __name__ == "__main__":
         check_with_failures(source / "failures.ex", paths["with-failures"], work, env)
         check_bad_boolean(source / "bad-boolean.ex", paths, work, env)
         check_map_key(source / "map-key.ex", paths, work, env)
+        check_bad_function(source / "bad-function.ex", paths, work, env)
         check_map_key_argument(source / "map-key-argument.ex", paths["monitor-map-key-argument"], work, env)
         check_cond_clause(source / "cond-clause.ex", paths, work, env)
         check_function_clause(source / "function-clause.ex", paths, work, env)

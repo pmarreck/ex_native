@@ -686,6 +686,23 @@ def check_function_clause_rescue(source, paths, root, env):
             assert native.stdout == oracle.stdout and native.stderr == b"", (mode, value, native)
 
 
+def check_guard_coverage(source, paths, work, env):
+    cases = {
+        ("main", "guard-coverage"): {"binary": b"caf\xc3\xa9\n", "atom": b"selected\n", "integer": b"25\n"},
+        ("aliases", "guard-aliases"): {"binary": b"caf\xc3\xa9\n", "atom": b"selected\n", "integer": b"25\n25\n"},
+        ("overlap", "guard-overlap"): {"binary": b"caf\xc3\xa9\n", "integer": b"25\n", "positive": b"positive\n"},
+    }
+    for (entry, fixture), inputs in cases.items():
+        command = ["elixir", "-r", source, "-e", f"NativeGuardCoverage.{entry}()", "--"]
+        for mode, expected in inputs.items():
+            args = (mode, "  café  ")
+            oracle = run(*command, *args, root=work, env=env)
+            assert oracle.stdout == expected, (entry, args, oracle)
+            if paths:
+                native = run(paths[fixture]["executable"], *args, root=work, env=env)
+                assert native.stdout == oracle.stdout and native.stderr == b"", (oracle, native)
+
+
 def check_raw_catch(source, paths, root, env):
     def compare(entry, name, arguments, expected, status=0, banner=b""):
         oracle = run("elixir", "-r", source, "-e", f"NativeRawCatch.{entry}()", "--",
@@ -744,6 +761,7 @@ if __name__ == "__main__":
         check_conditionals(fixtures / "conditionals.ex", paths, root, env)
         check_function_clause_rescue(fixtures / "function-clause.ex", paths, root, env)
         check_raw_catch(fixtures / "raw-catch.ex", paths, root, env)
+        check_guard_coverage(fixtures / "guard-coverage.ex", paths, root, env)
         check_cond_scope(fixtures / "conditionals.ex", paths, root, env)
         check_bindings(fixtures / "bindings.ex", paths, root, env)
         check_captures(fixtures / "captures.ex", paths, root, env)

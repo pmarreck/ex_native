@@ -1348,7 +1348,13 @@ fn map_has_key(
     }
 }
 
-fn bad_map_error(value: &str, ty: Type, term: Type, representation: Representation<'_>) -> String {
+fn match_term_error(
+    exception: MatchException,
+    value: &str,
+    ty: Type,
+    term: Type,
+    representation: Representation<'_>,
+) -> String {
     if let Ok(member) = representation.match_exception_terms.binary_search(&term) {
         let value = coerce(
             &format!("(*({value})).clone()"),
@@ -1356,12 +1362,19 @@ fn bad_map_error(value: &str, ty: Type, term: Type, representation: Representati
             term,
             representation.shapes,
         );
+        let class = exception.class();
+        let description = exception.description();
         format!(
-            "RuntimeError::TypedMatchException {{ class: \"BadMapError\", description: None, term: Box::new(MatchExceptionTerm::V{member}({value})) }}"
+            "RuntimeError::TypedMatchException {{ class: {class:?}, description: {description:?}, term: Box::new(MatchExceptionTerm::V{member}({value})) }}"
         )
     } else {
         let term = case::value_text(value, ty, representation);
-        format!("RuntimeError::BadMap({term})")
+        let variant = match exception {
+            MatchException::BadMap => "BadMap",
+            MatchException::BadFunction => "BadFunction",
+            _ => unreachable!("term error uses a supported late check"),
+        };
+        format!("RuntimeError::{variant}({term})")
     }
 }
 
@@ -2359,14 +2372,31 @@ fn expression<'a>(
             expression(value, indices, rust, line, mappings, representation);
             rust.push_str("; let _ = ");
             expression(arguments, indices, rust, line, mappings, representation);
-            let error = bad_map_error("&_term", value.ty, value.ty, representation);
+            let error = match_term_error(
+                MatchException::BadMap,
+                "&_term",
+                value.ty,
+                value.ty,
+                representation,
+            );
             write!(rust, "; return Err({error}); }}").unwrap();
         }
         ExprKind::BadFunction(value) => {
             rust.push_str("{ let _invalid = ");
             expression(value, indices, rust, line, mappings, representation);
-            let text = case::value_text("&_invalid", value.ty, representation);
-            write!(rust, "; return Err(RuntimeError::BadFunction({text})); }}").unwrap();
+            let error = match_term_error(
+                MatchException::BadFunction,
+                "&_invalid",
+                value.ty,
+                value.ty,
+                representation,
+            );
+            let origin = representation
+                .actor_frames
+                .get(&actor_frames::site(expr))
+                .copied();
+            let error = sourced_error(error, origin, &expr.span, representation);
+            write!(rust, "; return Err({error}); }}").unwrap();
         }
         ExprKind::BadArity {
             function,
@@ -4091,7 +4121,8 @@ fn expression<'a>(
             }
             let raise = |value: &str, ty| {
                 let term = bad_map.expect("invalid map layout recorded");
-                let error = bad_map_error(value, ty, term, representation);
+                let error =
+                    match_term_error(MatchException::BadMap, value, ty, term, representation);
                 if let Some(arguments) = *actor_arguments
                     && let Some(failures) = representation.actor_failures
                     && failures.builtin_arguments.contains(&arguments)
@@ -4767,6 +4798,7 @@ fn expression<'a>(
             let text = case::value_text("&_term", value.ty, representation);
             let message = match exception {
                 MatchException::BadMap => format!("bad_map_message(&({text}))"),
+                MatchException::BadFunction => format!("bad_function_message(&({text}))"),
                 MatchException::Key => format!("key_error_message(&({text}))"),
                 _ => {
                     let description = exception

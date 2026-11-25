@@ -30,7 +30,10 @@ fn collect_calls<'a>(
 ) {
     if (!tail && matches!(expression.kind, ExprKind::Call(..)))
         || actor_division_name(&expression.kind).is_some()
-        || matches!(&expression.kind, ExprKind::Cond(_))
+        || matches!(
+            &expression.kind,
+            ExprKind::Cond(_) | ExprKind::BadFunction(_)
+        )
         || matches!(
             &expression.kind,
             ExprKind::MapHasKey {

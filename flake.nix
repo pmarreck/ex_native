@@ -268,6 +268,9 @@
         functions = applicationFor patternFixtures "functions" "NativeFunctionClauses.main/0" null;
         function-missing = applicationFor patternFixtures "functions" "NativeFunctionClauses.missing/0" null;
         function-clause-rescue = applicationFor patternFixtures "function-clause" "NativeFunctionClauseRescue.main/0" bigintVendor;
+        guard-coverage = applicationFor patternFixtures "guard-coverage" "NativeGuardCoverage.main/0" null;
+        guard-aliases = applicationFor patternFixtures "guard-coverage" "NativeGuardCoverage.aliases/0" null;
+        guard-overlap = applicationFor patternFixtures "guard-coverage" "NativeGuardCoverage.overlap/0" null;
         raw-catch = applicationFor patternFixtures "raw-catch" "NativeRawCatch.main/0" bigintVendor;
         narrowed-catch = applicationFor patternFixtures "raw-catch" "NativeRawCatch.narrow/0" bigintVendor;
         dynamic-catch = applicationFor patternFixtures "raw-catch" "NativeRawCatch.dynamic/0" bigintVendor;
@@ -618,6 +621,10 @@
           };
           rescue-bad-boolean = applicationFor ./tests/m9 "bad-boolean" "NativeBadBoolean.rescue_bindings/0" null;
           monitor-map-key = applicationTargetWith "actor" ./tests/m9 "map-key" "NativeMapKey.monitor_key/0" {
+            inherit actorVendor;
+          };
+          catch-bad-function = applicationFor ./tests/m9 "bad-function" "NativeBadFunction.caught/0" null;
+          monitor-bad-function = applicationTargetWith "actor" ./tests/m9 "bad-function" "NativeBadFunction.monitored/0" {
             inherit actorVendor;
           };
           monitor-map-key-argument = applicationTargetWith "actor" ./tests/m9 "map-key-argument" "NativeMapKeyArgument.main/0" {

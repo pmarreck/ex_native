@@ -2952,7 +2952,7 @@ impl Analyzer<'_> {
                     has_arithmetic |= actor_division_name(kind).is_some();
                     has_cond_clause |= cond_failure_span(kind, &self.shapes).is_some();
                     if let Some((exception, ty)) = match_exception_term(kind)
-                        && (exception == MatchException::Key
+                        && (matches!(exception, MatchException::Key | MatchException::BadFunction)
                             || matches!(kind, ExprKind::Case { failure, .. } if failure.actor_exception().is_some()))
                         && self.shapes.is_sendable(ty)
                     {
@@ -8413,6 +8413,9 @@ fn bad_boolean_term(kind: &ExprKind) -> Option<Type> {
 }
 
 fn match_exception_term(kind: &ExprKind) -> Option<(MatchException, Type)> {
+    if let ExprKind::BadFunction(value) = kind {
+        return Some((MatchException::BadFunction, value.ty));
+    }
     if let ExprKind::BadMap { value, .. } = kind {
         return Some((MatchException::BadMap, value.ty));
     }

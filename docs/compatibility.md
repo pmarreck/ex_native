@@ -168,6 +168,8 @@ The compiler combines type restrictions from both sides of a guard conjunction a
 
 `bit_size/1` and `byte_size/1` accept inputs selected from a finite union containing bitstrings. In a guard or a computed pattern width, a nonbitstring fails the match. Ordinary calls report the pinned `ArgumentError`. Tests cover zero width, bounds beyond the input, a width computed from a pinned bitstring, and rounding a three-bit value up to one byte.
 
+A case narrows a typed subject and its root aliases for guards that test the subject's layout. Once an earlier pattern and guard cover a layout, later clauses work with the remaining layouts. Predicates that may depend on the value leave that layout available to later clauses. Tests cover integer, atom, and binary branches, bound aliases, and an overlapping integer condition. [Guard coverage fixture](../tests/m3/guard-coverage.ex)
+
 ## Function captures
 
 A named capture can be stored, returned, and passed to a function. The tests cover a local private function, a captured `IO.puts/1` adapter, and a tail call through a capture. Anonymous functions retain the values of their lexical captures, including captures used in pins. Fixtures exercise nested closures, multiple clauses and guards, capture shorthand, and exact and loose equality of captured values. A call can choose among several typed targets at runtime if each accepts the supplied arity. It evaluates the receiver before the arguments and evaluates each argument once. A source function can have distinct native bodies for different reachable argument layouts, including separately typed recursive loops. Runtime errors for non-callable values remain open.
@@ -490,6 +492,8 @@ The host check builds the public actor lifecycle example with `exn build` and ve
 A strict boolean failure retains its original typed term and operator. Rescue binds `%BadBooleanError{term: term, operator: operator}` with Elixir's field order for default inspection. Actors report `{{:badbool, operator, term}, stack}` to monitors when the error term is sendable. The differential fixture compares both operators, successful boolean operands, the original tuple with a UTF-8 value, and the named failure frame. [Strict boolean fixture](../tests/m9/bad-boolean.ex)
 
 A missing key in `%{map | key => value}` retains the original typed key. A rescue binds `%KeyError{key: key, term: nil, message: nil}` and `Exception.message/1` produces the pinned message. Monitors receive `{{:badkey, key}, frames}` with the map-update source frame. The tests cover binary and tuple keys and successful updates. [Map-key error fixture](../tests/m9/map-key.ex)
+
+Calling a non-function alternative of a typed value retains the original term. Rescue binds `%BadFunctionError{term: term}`, raw catches receive `{:badfun, term}`, and actor monitors receive that reason with the source stack when the term is sendable. The fixture compares cleanup, the error message, a non-tail caller, and the valid call. [Bad function fixture](../tests/m9/bad-function.ex)
 
 A non-map argument to `Kernel.is_map_key/2`, `Map.has_key?/2`, or `:erlang.is_map_key/2` delivers `{{:badmap, term}, frames}` when the key and invalid term are sendable. The first frame contains the original arguments in Erlang order and the pinned OTP error metadata. The following frames record the source call and any non-tail callers. The fixture matches the full shape with a tuple key and a tuple containing UTF-8 text. [Bad map argument fixture](../tests/m9/map-key-argument.ex)
 
