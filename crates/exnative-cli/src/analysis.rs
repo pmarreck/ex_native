@@ -2197,6 +2197,7 @@ pub enum ExprKind {
         sorted_maps: bool,
         limit: usize,
         printable_limit: usize,
+        width: Option<usize>,
     },
     RecursiveList(Box<TypedExpr>),
     RecursiveMapReturn {

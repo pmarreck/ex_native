@@ -4501,12 +4501,13 @@ fn expression<'a>(
             value,
             limit,
             printable_limit,
+            width,
             ..
         } => {
             rust.push_str("{ let _inspected = ");
             expression(value, indices, rust, line, mappings, representation);
             let name = inspect::function(value.ty);
-            write!(rust, "; let mut _out = ValueInspection::new({limit}, {printable_limit}); {name}(&mut _out, &_inspected); Binary::from_buffer(_out.text.into_bytes()) }}").unwrap();
+            write!(rust, "; let mut _out = ValueInspection::new({limit}, {printable_limit}, {width:?}); {name}(&mut _out, &_inspected); Binary::from_buffer(_out.finish().into_bytes()) }}").unwrap();
         }
         ExprKind::MatchExceptionMessage(exception, value) => {
             rust.push_str("{ let _term = ");

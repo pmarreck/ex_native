@@ -163,8 +163,12 @@ defmodule NativeUpstreamExtract do
              {:BitStringTest, "unprintable with limit"},
              {:BitStringTest, "printable limit"},
              {:TupleTest, "empty"},
+             {:TupleTest, "basic"},
              {:TupleTest, "with limit"},
              {:ListTest, "printable"},
+             {:ListTest, "basic"},
+             {:ListTest, "keyword"},
+             {:ListTest, "improper"},
              {:ListTest, "printable limit"},
              {:ListTest, "with limit"},
              {:ListTest, "keyword operators"},
@@ -172,7 +176,8 @@ defmodule NativeUpstreamExtract do
              {:ListTest, "codepoints"},
              {:ListTest, "empty"},
              {:MapTest, "keyword"},
-             {:MapTest, "with limit"}
+             {:MapTest, "with limit"},
+             {:MapTest, "basic"}
            ]}
         ] do
       path = Path.join(test_root, file <> "_test.exs")

@@ -1,0 +1,166 @@
+#[derive(Clone, Copy)]
+enum SectionStyle {
+    Flexible,
+    Strict,
+    List,
+    Bitstring,
+}
+
+struct InspectionSection {
+    start: usize,
+    opening_end: usize,
+    closing_start: usize,
+    end: usize,
+    style: SectionStyle,
+    separators: Vec<usize>,
+    children: Vec<usize>,
+}
+
+struct InspectionLayout {
+    width: usize,
+    sections: Vec<InspectionSection>,
+    active: Vec<usize>,
+    roots: Vec<usize>,
+}
+
+impl InspectionLayout {
+    fn new(width: usize) -> Self {
+        Self {
+            width,
+            sections: Vec::new(),
+            active: Vec::new(),
+            roots: Vec::new(),
+        }
+    }
+
+    fn begin(&mut self, style: SectionStyle, start: usize, opening_end: usize) {
+        self.active.push(self.sections.len());
+        self.sections.push(InspectionSection {
+            start,
+            opening_end,
+            closing_start: opening_end,
+            end: opening_end,
+            style,
+            separators: Vec::new(),
+            children: Vec::new(),
+        });
+    }
+
+    fn separator(&mut self, offset: usize) {
+        let index = *self
+            .active
+            .last()
+            .expect("separator belongs to a container");
+        self.sections[index].separators.push(offset);
+    }
+
+    fn end(&mut self, closing_start: usize, end: usize) {
+        let index = self.active.pop().expect("container was started");
+        let current = &mut self.sections[index];
+        if current.opening_end == closing_start {
+            self.sections.pop();
+            return;
+        }
+        current.closing_start = closing_start;
+        current.end = end;
+        if let Some(&parent) = self.active.last() {
+            self.sections[parent].children.push(index);
+        } else {
+            self.roots.push(index);
+        }
+    }
+
+    fn format(self, text: String) -> String {
+        if text.len() <= self.width || self.roots.is_empty() {
+            return text;
+        }
+        let mut output = FormattedInspection {
+            flat: &text,
+            layout: &self,
+            text: String::with_capacity(text.len()),
+            column: 0,
+        };
+        let mut roots = self.roots.iter().copied().peekable();
+        output.range(0, text.len(), 0, &mut roots);
+        output.text
+    }
+}
+
+struct FormattedInspection<'a> {
+    flat: &'a str,
+    layout: &'a InspectionLayout,
+    text: String,
+    column: usize,
+}
+
+impl FormattedInspection<'_> {
+    fn write(&mut self, start: usize, end: usize) {
+        self.text.push_str(&self.flat[start..end]);
+        self.column += end - start;
+    }
+
+    fn newline(&mut self, indentation: usize) {
+        self.text.push('\n');
+        self.text.extend(std::iter::repeat_n(' ', indentation));
+        self.column = indentation;
+    }
+
+    fn range(
+        &mut self,
+        mut start: usize,
+        end: usize,
+        indentation: usize,
+        children: &mut std::iter::Peekable<impl Iterator<Item = usize>>,
+    ) {
+        while let Some(index) = children.next_if(|&index| self.layout.sections[index].start < end) {
+            let section = &self.layout.sections[index];
+            self.write(start, section.start);
+            self.section(section, indentation);
+            start = section.end;
+        }
+        self.write(start, end);
+    }
+
+    fn section(&mut self, section: &InspectionSection, indentation: usize) {
+        let width = self.layout.width;
+        if self.column.saturating_add(section.end - section.start) <= width {
+            self.write(section.start, section.end);
+            return;
+        }
+
+        let strict = match section.style {
+            SectionStyle::Strict => true,
+            SectionStyle::List => !section.children.is_empty(),
+            SectionStyle::Flexible | SectionStyle::Bitstring => false,
+        };
+        let inner = indentation
+            + if strict || matches!(section.style, SectionStyle::Bitstring) {
+                2
+            } else {
+                1
+            };
+        self.write(section.start, section.opening_end);
+        if strict {
+            self.newline(inner);
+        }
+
+        let mut start = section.opening_end;
+        let mut children = section.children.iter().copied().peekable();
+        let mut separators = section.separators.iter().copied().peekable();
+        while let Some(separator) = separators.next() {
+            self.range(start, separator, inner, &mut children);
+            let next = separators.peek().copied().unwrap_or(section.end);
+            if strict || self.column.saturating_add(next - separator) > width {
+                self.newline(inner);
+            } else {
+                self.write(separator, separator + 1);
+            }
+            start = separator + 1;
+        }
+        self.range(start, section.closing_start, inner, &mut children);
+        if strict {
+            self.newline(indentation);
+        }
+        self.write(section.closing_start, section.end);
+    }
+}

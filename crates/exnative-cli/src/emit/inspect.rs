@@ -17,6 +17,7 @@ pub(super) fn function(ty: Type) -> String {
 }
 
 pub(super) fn emit(rust: &mut String, program: &Program, representation: Representation<'_>) {
+    rust.push_str(include_str!("../runtime/inspect_layout.rs"));
     rust.push_str(include_str!("../runtime/value_inspect.rs"));
     let shapes = representation.shapes;
     let mut layouts = BTreeSet::new();
@@ -47,8 +48,8 @@ fn render(ty: Type, representation: Representation<'_>) -> String {
         Type::Integer => "use std::fmt::Write as _; write!(out.text, \"{value}\").unwrap();".into(),
         Type::Atom => "out.text.push_str(std::str::from_utf8(inspect_atom_value(value).as_bytes()).expect(\"atom inspection is UTF-8\"));".into(),
         Type::Float => "out.text.push_str(std::str::from_utf8(inspect_float(f64::from_bits(value.0)).as_bytes()).expect(\"float inspection is ASCII\"));".into(),
-        Type::Binary => "out.text.push_str(&inspect_binary_with_limit(value.as_bytes(), &mut out.remaining, out.printable_limit));".into(),
-        Type::Bitstring => "let bits = value.bit_view(); out.text.push_str(&bits.inspect_segments_with_limit(out.remaining)); out.remaining = out.remaining.saturating_sub(bits.bits.div_ceil(8));".into(),
+        Type::Binary => "let rendered = inspect_binary_with_limit(value.as_bytes(), &mut out.remaining, out.printable_limit); out.binary(&rendered);".into(),
+        Type::Bitstring => "let bits = value.bit_view(); out.binary(&bits.inspect_segments_with_limit(out.remaining)); out.remaining = out.remaining.saturating_sub(bits.bits.div_ceil(8));".into(),
         Type::BinaryList => list(Type::Binary, representation),
         Type::Shape(id) => match representation.shapes.get(ty).expect("initialized shape") {
             Shape::Tuple(fields) => tuple(fields),
@@ -67,7 +68,7 @@ fn render(ty: Type, representation: Representation<'_>) -> String {
                     write!(arms, "{field_count} => {{ out.text.push_str({label:?}); {nested}(out, &value.{index}); }}, ").unwrap();
                     field_count += 1;
                 }
-                format!(r#"out.sequence({open:?}, "}}", 0..{field_count}, |out, index| match index {{ {arms} _ => unreachable!("struct field index"), }});"#)
+                format!(r#"out.sequence({open:?}, "}}", SectionStyle::Strict, 0..{field_count}, |out, index| match index {{ {arms} _ => unreachable!("struct field index"), }});"#)
             }
             Shape::Union(members) => {
                 let mut body = String::from("match value { ");
@@ -118,7 +119,7 @@ fn render(ty: Type, representation: Representation<'_>) -> String {
                     "None".into()
                 };
                 let mut body = format!("if out.ascii_list(value.iter(), value.len(), |item| {ascii}) {{ return; }} ");
-                write!(body, "out.sequence(\"[\", \"]\", value.iter(), |out, item| match item {{
+                write!(body, "out.sequence(\"[\", \"]\", SectionStyle::List, value.iter(), |out, item| match item {{
                     RecursiveItem::Leaf(leaf) => {nested}(out, leaf),
                     RecursiveItem::Branch(list) => {current}(out, list),
                 }});").unwrap();
@@ -155,13 +156,13 @@ fn sorted_map(key: Type, item: Type, representation: Representation<'_>) -> Stri
         pair
     };
     format!(
-        "let mut entries: Vec<_> = value.iter().collect(); entries.sort_unstable_by(|(_left, _), (_right, _)| {order}); {keyword} out.sequence(\"%{{\", \"}}\", entries.into_iter(), |out, (key, value)| {{ {render} }});"
+        "let mut entries: Vec<_> = value.iter().collect(); entries.sort_unstable_by(|(_left, _), (_right, _)| {order}); {keyword} out.sequence(\"%{{\", \"}}\", SectionStyle::Strict, entries.into_iter(), |out, (key, value)| {{ {render} }});"
     )
 }
 
 fn tuple(fields: &[Type]) -> String {
     let mut body = format!(
-        "out.sequence(\"{{\", \"}}\", 0..{}, |out, index| match index {{ ",
+        "out.sequence(\"{{\", \"}}\", SectionStyle::Flexible, 0..{}, |out, index| match index {{ ",
         fields.len()
     );
     for (index, &ty) in fields.iter().enumerate() {
@@ -182,14 +183,18 @@ fn list(element: Type, representation: Representation<'_>) -> String {
         write!(
             body,
             r#"if value.iter().all(|item| {test}) {{
-            out.sequence("[", "]", value.iter(), |out, item| {{ {render} }});
+            out.sequence("[", "]", SectionStyle::Strict, value.iter(), |out, item| {{ {render} }});
             return;
         }} "#
         )
         .unwrap();
     }
     let nested = function(element);
-    write!(body, "out.sequence(\"[\", \"]\", value.iter(), {nested});").unwrap();
+    write!(
+        body,
+        "out.sequence(\"[\", \"]\", SectionStyle::List, value.iter(), {nested});"
+    )
+    .unwrap();
     body
 }
 

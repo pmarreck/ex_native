@@ -893,6 +893,11 @@ def check_for_syntax(source, paths, root, env):
     expected = [
         "[2, 4, 6, 8]", "[2, 3, 4, 6]", "[2, 4, 6]", '["JOHN", "MEG"]',
         "[{213, 45, 132}, {64, 76, 32}, {76, 0, 0}, {234, 32, 15}]", '"helloworld"',
+        "[",
+        '  {2, "Table", "21b2de86-7c75-11e7-8acc-00218628f526", 4, 105.0, nil},',
+        '  {3, "Chair", "21b2de86-7c75-11e7-8acc-00218628f526", 4, 35.0, nil},',
+        '  {8, "Buffet", "21b2de86-7c75-11e7-8acc-00218628f526", 4, 210.0, nil}',
+        "]",
     ]
     compare(source, programs, root, env, "main", (), lines(expected), module="NativeForSyntax")
 

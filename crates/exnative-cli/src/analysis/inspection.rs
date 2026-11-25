@@ -32,13 +32,14 @@ impl Analyzer<'_> {
         value: TypedExpr,
         options: Option<&TypedExpr>,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        let options = self.inspect_options(options, false)?;
+        let options = self.inspect_options(options)?;
         let name = if options == InspectionOptions::default() {
             "Kernel.inspect/1"
         } else {
             "Kernel.inspect/2"
         };
-        self.inspect_document(value, options, name)
+        let width = (options.pretty && options.width != usize::MAX).then_some(options.width);
+        self.inspect_document(value, options, name, width)
     }
 
     pub(super) fn inspect_to_stdout(
@@ -47,7 +48,8 @@ impl Analyzer<'_> {
         options: Option<&TypedExpr>,
         name: &str,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        let mut settings = self.inspect_options(options, true)?;
+        let mut settings = self.inspect_options(options)?;
+        let width = (settings.width != usize::MAX).then_some(settings.width);
         settings.sorted_maps |= self.ordered_map_literal(&value);
         // A one-subject case already keeps a value live while rendering and
         // returning it. Both reads are projections of that one evaluation.
@@ -60,7 +62,7 @@ impl Analyzer<'_> {
                 steps: Vec::new(),
             },
         };
-        let (ty, kind) = self.inspect_document(subject(), settings, name)?;
+        let (ty, kind) = self.inspect_document(subject(), settings, name, width)?;
         let rendered = TypedExpr {
             id: format!("{}.rendered", value.id),
             span: value.span.clone(),
@@ -115,6 +117,7 @@ impl Analyzer<'_> {
         value: TypedExpr,
         options: InspectionOptions,
         name: &str,
+        width: Option<usize>,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let sorted_maps = options.sorted_maps || self.ordered_map_literal(&value);
         if let Some(Shape::Struct { module, .. }) = self.shapes.get(value.ty) {
@@ -169,7 +172,12 @@ impl Analyzer<'_> {
         let default = InspectionOptions::default();
         let default_limits =
             options.limit == default.limit && options.printable_limit == default.printable_limit;
-        let inspected = if default_limits && self.shapes.is_scalar(value.ty) {
+        let scalar_width_irrelevant =
+            !layouts.contains(&Type::Binary) && !layouts.contains(&Type::Bitstring);
+        let inspected = if default_limits
+            && self.shapes.is_scalar(value.ty)
+            && (width.is_none() || scalar_width_irrelevant)
+        {
             ExprKind::InspectScalar(Box::new(value))
         } else {
             self.record_capability("structured-inspection", name);
@@ -181,6 +189,7 @@ impl Analyzer<'_> {
                 sorted_maps,
                 limit: options.limit,
                 printable_limit: options.printable_limit,
+                width,
             }
         };
         Ok((Type::Binary, inspected))
@@ -189,7 +198,6 @@ impl Analyzer<'_> {
     fn inspect_options(
         &self,
         expression: Option<&TypedExpr>,
-        stdout: bool,
     ) -> Result<InspectionOptions, Diagnostic> {
         let mut options = InspectionOptions::default();
         let Some(expression) = expression else {
@@ -232,13 +240,6 @@ impl Analyzer<'_> {
                 }
                 _ => return Err(unsupported()),
             }
-        }
-        if (options.pretty || (stdout && !items.is_empty())) && options.width != usize::MAX {
-            return Err(self.reject(
-                "EXN-UNSUPPORTED",
-                "native inspection with these options requires width: :infinity",
-                &expression.span,
-            ));
         }
         Ok(options)
     }

@@ -696,6 +696,11 @@
           exit 1
         fi
         grep -F 'requires a supported value layout' hash-map.err
+        for word in "a deliberately long word" "é漢🍊"; do
+          elixir -r ${./tests/upstream/inspect-width.ex} -e "NativeInspectWidth.main()" -- "$word" > width-beam.out
+          ${applicationFor ./tests/upstream "inspect-width" "NativeInspectWidth.main/0" null} "$word" > width-native.out
+          diff -u width-beam.out width-native.out
+        done
         for argument in unicode decomposed number float decimal-limit exponent-limit negative-zero bits binary nil; do
           elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeScalarInspect.main()" -- "$argument" > inspect-beam.out
           ${applicationWith ./tests/upstream "inspect-scalars" "NativeScalarInspect.main/0" {
@@ -917,7 +922,10 @@
           cargoVendor = bigintVendor;
         };
         streaming_pi = applicationFor snippetFixtures "streaming-pi" "NativeStreamingPi.main/0" bigintVendor;
-        for_syntax = applicationFor snippetFixtures "for-syntax" "NativeForSyntax.main/0" bigintVendor;
+        for_syntax = applicationWith snippetFixtures "for-syntax" "NativeForSyntax.main/0" {
+          cargoVendor = bigintVendor;
+          ryu = floatShort;
+        };
         string_myers = applicationFor snippetFixtures "myers-diff-apply" "NativeStringMyers.main/0" graphemeVendor;
         tails = applicationFor snippetFixtures "more-samples" "NativeAdditionalSamples.tails/0" null;
         halton = applicationFor snippetFixtures "more-samples" "NativeAdditionalSamples.halton/0" bigintVendor;
