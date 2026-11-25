@@ -42,6 +42,29 @@ defmodule NativeRegexEffects do
     end
   end
 
+  def inspection do
+    [pattern] = System.argv()
+    IO.puts(inspect(~r[\\\#{2,}]iu))
+    IO.puts(inspect(~r" \\/ "))
+    IO.puts(inspect(Regex.compile!(<<0, 7, 8, 27, 127, 255, "/">>)))
+    IO.puts(inspect(Regex.compile!("\u200B\u2061\uFFFEé", "u")))
+    IO.puts(inspect(Regex.compile!(pattern, "im")))
+
+    fallback = Regex.compile!(pattern, [:ucp, {:newline, :anycrlf}])
+    IO.puts(inspect(fallback))
+    IO.puts(inspect(fallback, printable_limit: 1, limit: 1))
+    IO.puts(inspect(fallback, binaries: :as_binaries, base: :hex, limit: 10))
+    IO.puts(inspect(fallback, pretty: true, width: 12))
+    IO.puts(inspect({:wrapped, fallback}, pretty: true, width: 16))
+    IO.puts(inspect(Regex.compile!(pattern, newline: :anycrlf)))
+  end
+
+  def inspection_metadata do
+    source = List.first(System.argv(), "a\\/b")
+    IO.puts(inspect(%Regex{source: source, opts: [:caseless, :multiline]}))
+    IO.puts(inspect(%Regex{source: source, opts: [:dotall, {:newline, :anycrlf}]}))
+  end
+
   defp show(marker, value) do
     IO.puts(marker)
     value

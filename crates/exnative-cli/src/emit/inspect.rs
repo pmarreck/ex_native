@@ -1,4 +1,4 @@
-use super::{Representation, scalar_order, type_name};
+use super::{Representation, scalar_order, type_name, typed_operand};
 use crate::analysis::{ExprKind, Program, Type};
 use crate::compare::Comparison;
 use crate::shapes::{Shape, Shapes};
@@ -37,6 +37,12 @@ pub(super) fn emit(rust: &mut String, program: &Program, representation: Represe
         .reachability
         .capabilities
         .contains_key("inspect-integer-radix");
+    if layouts
+        .iter()
+        .any(|&ty| shapes.regex_inspection_fields(ty).is_some())
+    {
+        rust.push_str(include_str!("../runtime/inspect_regex.rs"));
+    }
     for ty in layouts {
         let name = function(ty);
         let rust_type = type_name(ty, representation);
@@ -79,6 +85,11 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
         Type::BinaryList => list(Type::Binary, representation),
         Type::Shape(id) => match representation.shapes.get(ty).expect("initialized shape") {
             Shape::Tuple(fields) => tuple(fields),
+            Shape::Struct { fields, .. }
+                if let Some([source, options]) = representation.shapes.regex_inspection_fields(ty) =>
+            {
+                regex(source, options, fields[options].1, representation)
+            }
             Shape::Struct { module, .. } if module == "Elixir.Range" => {
                 let compare = scalar_order(Comparison::LessEqual, Type::Integer, Type::Integer, representation);
                 let one = if representation.bigint { "Integer::Small(1)" } else { "1" };
@@ -176,6 +187,88 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
             }
             _ => unreachable!("analysis admitted a supported inspection layout"),
         },
+    }
+}
+
+fn regex(
+    source: usize,
+    options: usize,
+    options_ty: Type,
+    representation: Representation<'_>,
+) -> String {
+    let opts = representation
+        .shapes
+        .list_element(options_ty)
+        .expect("regex options list");
+    let modifiers = match opts {
+        Some(ty) => {
+            let option = regex_option(ty, "_option", representation);
+            format!("regex_modifiers(value.{options}.iter().map(|_option| {option}))")
+        }
+        None => "Some(String::new())".into(),
+    };
+    let inspect_options = function(options_ty);
+    format!(
+        r#"let source = value.{source}.as_bytes();
+        if let Some(modifiers) = {modifiers} {{
+            out.text.push_str("~r/");
+            out.text.push_str(&escape_regex_sigil(source));
+            out.text.push('/');
+            out.text.push_str(&modifiers);
+        }} else {{
+            let remaining = out.remaining;
+            out.text.push_str("Regex.compile!(");
+            out.byte_string(source);
+            out.remaining = remaining;
+            out.text.push_str(", ");
+            {inspect_options}(out, &value.{options});
+            out.remaining = remaining;
+            out.text.push(')');
+        }}"#
+    )
+}
+
+fn regex_option(ty: Type, value: &str, representation: Representation<'_>) -> String {
+    match representation.shapes.get(ty) {
+        None if ty == Type::Atom => format!("RegexInspectOption::Atom(*{value})"),
+        Some(Shape::Union(options)) => {
+            let Type::Shape(id) = ty else { unreachable!() };
+            let mut output = format!("match {value} {{ ");
+            for (index, &option) in options.iter().enumerate() {
+                let tag = regex_option(option, "_option", representation);
+                write!(output, "Shape{id}::V{index}(_option) => {tag}, ").unwrap();
+            }
+            output.push('}');
+            output
+        }
+        Some(Shape::Tuple(fields))
+            if fields.len() == 2
+                && fields.iter().all(|field| {
+                    representation
+                        .shapes
+                        .alternatives(field)
+                        .contains(&Type::Atom)
+                }) =>
+        {
+            let first = typed_operand(
+                &format!("&{value}.0"),
+                fields[0],
+                Type::Atom,
+                representation,
+            );
+            let second = typed_operand(
+                &format!("&{value}.1"),
+                fields[1],
+                Type::Atom,
+                representation,
+            );
+            format!(
+                r#"if matches!(({first}, {second}), (Some(&"newline"), Some(&"anycrlf"))) {{
+                RegexInspectOption::NewlineAnyCrlf
+            }} else {{ RegexInspectOption::Other }}"#
+            )
+        }
+        _ => "RegexInspectOption::Other".into(),
     }
 }
 

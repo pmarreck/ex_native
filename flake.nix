@@ -658,7 +658,7 @@
         ${applicationFor upstreamFixtures "string" "NativeUpstreamString.main/0" graphemeVendor} > string.out
         ${applicationFor upstreamFixtures "sigils" "NativeUpstreamSigils.main/0" null} > sigils.out
         ${applicationFor upstreamFixtures "with" "NativeUpstreamWith.main/0" bigintVendor} > with.out
-        ${applicationWith upstreamFixtures "inspect" "NativeUpstreamInspect.main/0" { ryu = floatShort; }} > inspect.out
+        ${applicationWith upstreamFixtures "inspect" "NativeUpstreamInspect.main/0" { pcre2 = regexPcre2.out; ryu = floatShort; }} > inspect.out
         diff -u ${upstreamFixtures}/bitwise.cases bitwise.out
         diff -u ${upstreamFixtures}/range.cases range.out
         for range in "1 9 1" "5 1 1" "7 3 -2" "-5 -5 1" "147573952589676412928 -147573952589676412928 -7"; do
@@ -711,6 +711,14 @@
         diff -u ${upstreamFixtures}/sigils.cases sigils.out
         diff -u ${upstreamFixtures}/with.cases with.out
         diff -u ${upstreamFixtures}/inspect.cases inspect.out
+        for pattern in abc "a\\/b" "é🍊long pattern"; do
+          elixir -r ${./tests/upstream/regex-effects.ex} -e "NativeRegexEffects.inspection()" -- "$pattern" > inspect-regex-beam.out
+          ${applicationWith ./tests/upstream "regex-effects" "NativeRegexEffects.inspection/0" { pcre2 = regexPcre2.out; }} "$pattern" > inspect-regex-native.out
+          diff -u inspect-regex-beam.out inspect-regex-native.out
+        done
+        elixir -r ${./tests/upstream/regex-effects.ex} -e "NativeRegexEffects.inspection_metadata()" > inspect-regex-metadata-beam.out
+        ${applicationFor ./tests/upstream "regex-effects" "NativeRegexEffects.inspection_metadata/0" null} > inspect-regex-metadata-native.out
+        diff -u inspect-regex-metadata-beam.out inspect-regex-metadata-native.out
         elixir -r ${./tests/upstream/inspect-options.ex} -e "NativeInspectOptions.main()" -- "é🍊more" > inspect-options-beam.out
         ${applicationFor ./tests/upstream "inspect-options" "NativeInspectOptions.main/0" null} "é🍊more" > inspect-options-native.out
         diff -u inspect-options-beam.out inspect-options-native.out

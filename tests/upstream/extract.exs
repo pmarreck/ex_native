@@ -188,7 +188,8 @@ defmodule NativeUpstreamExtract do
              {:ListTest, "empty"},
              {:MapTest, "keyword"},
              {:MapTest, "with limit"},
-             {:MapTest, "basic"}
+             {:MapTest, "basic"},
+             {:OthersTest, "exported regex"}
            ]}
         ] do
       path = Path.join(test_root, file <> "_test.exs")
@@ -372,12 +373,29 @@ defmodule NativeUpstreamExtract do
     end
   end
 
+  defp qualify_reference(modules, "inspect", cases) do
+    Enum.map(modules, fn
+      {:defmodule, meta, [{:__aliases__, _, [:Inspect, :OthersTest]} = name,
+                        [do: {:__block__, block, forms}]]} ->
+        forms = Enum.filter(forms, fn
+          {:use, _, [{:__aliases__, _, [:ExUnit, :Case]} | _]} -> true
+          {:@, _, [{:tag, _, [:re_import]}]} -> true
+          {:test, _, [name, _]} -> {:OthersTest, name} in cases
+          _ -> false
+        end)
+        {:defmodule, meta, [name, [do: {:__block__, block, forms}]]}
+
+      module ->
+        module
+    end)
+  end
+
   defp qualify_reference(modules, _file, _cases), do: modules
 
   defp reference_modules(modules, "inspect") do
     Enum.filter(modules, fn
       {:defmodule, _, [{:__aliases__, _, [:Inspect, suite]}, _]} ->
-        suite in [:AtomTest, :NumberTest, :BitStringTest, :TupleTest, :ListTest, :MapTest]
+        suite in [:AtomTest, :NumberTest, :BitStringTest, :TupleTest, :ListTest, :MapTest, :OthersTest]
 
       _ ->
         false

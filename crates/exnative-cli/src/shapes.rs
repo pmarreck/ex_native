@@ -266,6 +266,22 @@ impl Shapes {
         self.struct_inspections.get(module)
     }
 
+    pub fn regex_inspection_fields(&self, ty: Type) -> Option<[usize; 2]> {
+        let Shape::Struct { module, fields, .. } = self.get(ty)? else {
+            return None;
+        };
+        if module != "Elixir.Regex" {
+            return None;
+        }
+        let source = fields
+            .iter()
+            .position(|(name, ty)| name == "source" && *ty == Type::Binary)?;
+        let options = fields
+            .iter()
+            .position(|(name, ty)| name == "opts" && self.list_element(*ty).is_some())?;
+        Some([source, options])
+    }
+
     pub fn inspect_layouts(
         &self,
         ty: Type,
@@ -321,6 +337,11 @@ impl Shapes {
                         .zip(["first", "last", "step"])
                         .all(|((name, ty), field)| name == field && *ty == Type::Integer)
                     && self.inspect_layouts(Type::Integer, layouts, sorted_maps)
+            }
+            Some(Shape::Struct { fields, .. })
+                if let Some([_, options]) = self.regex_inspection_fields(ty) =>
+            {
+                self.inspect_layouts(fields[options].1, layouts, sorted_maps)
             }
             Some(Shape::Struct { module, fields, .. })
                 if let Some(inspection) = self.struct_inspection(module) =>

@@ -135,7 +135,10 @@ impl RuntimeError {
             .expect("argument error display has an exception prefix")
             .as_bytes()
             .to_vec();
-        if matches!(error, Self::NonbinaryArgument | Self::InvalidIntegerText | Self::InvalidRadix) {
+        if matches!(
+            error,
+            Self::NonbinaryArgument | Self::InvalidIntegerText | Self::InvalidRadix
+        ) {
             message.push(b'\n');
         }
         message
@@ -393,7 +396,6 @@ fn quote_bytes(bytes: &[u8], limit: usize) -> String {
             }
         };
         let escape = match ch {
-            '\0' => "\\0",
             '\u{7}' => "\\a",
             '\u{8}' => "\\b",
             '\t' => "\\t",
@@ -409,28 +411,8 @@ fn quote_bytes(bytes: &[u8], limit: usize) -> String {
                 items.next();
                 "\\#{"
             }
-            '\u{a0}'
-            | '\u{34f}'
-            | '\u{61c}'
-            | '\u{2000}'..='\u{200f}'
-            | '\u{2028}'..='\u{202e}'
-            | '\u{205f}'..='\u{2064}'
-            | '\u{2066}'..='\u{2069}'
-            | '\u{feff}'
-            | '\u{fff9}'..='\u{fffc}' => {
-                write!(result, "\\u{:04X}", u32::from(ch)).unwrap();
-                continue;
-            }
-            ch if printable_codepoint(ch) => {
-                result.push(ch);
-                continue;
-            }
-            ch if ch <= '\u{ff}' => {
-                write!(result, "\\x{:02X}", u32::from(ch)).unwrap();
-                continue;
-            }
             ch => {
-                write!(result, "\\x{{{:04X}}}", u32::from(ch)).unwrap();
+                escape_identifier_codepoint(&mut result, ch);
                 continue;
             }
         };
@@ -441,6 +423,62 @@ fn quote_bytes(bytes: &[u8], limit: usize) -> String {
         result.push_str(" <> ...");
     }
     result
+}
+
+fn escape_identifier_codepoint(output: &mut String, ch: char) {
+    use std::fmt::Write as _;
+    match ch {
+        '\0' => output.push_str("\\0"),
+        '\u{a0}'
+        | '\u{34f}'
+        | '\u{61c}'
+        | '\u{2000}'..='\u{200f}'
+        | '\u{2028}'..='\u{202e}'
+        | '\u{205f}'..='\u{2064}'
+        | '\u{2066}'..='\u{2069}'
+        | '\u{feff}'
+        | '\u{fff9}'..='\u{fffc}' => write!(output, "\\u{:04X}", u32::from(ch)).unwrap(),
+        ch if ch >= ' ' && ch != '\u{7f}' && printable_codepoint(ch) => output.push(ch),
+        ch if ch <= '\u{ff}' => write!(output, "\\x{:02X}", u32::from(ch)).unwrap(),
+        ch => write!(output, "\\x{{{:04X}}}", u32::from(ch)).unwrap(),
+    }
+}
+
+fn escape_regex_sigil(source: &[u8]) -> String {
+    use std::fmt::Write as _;
+
+    let mut normalized = Vec::with_capacity(source.len());
+    let mut rest = source;
+    while let [byte, tail @ ..] = rest {
+        match rest {
+            [b'\\', b'\\', tail @ ..] => {
+                normalized.extend_from_slice(b"\\\\");
+                rest = tail;
+            }
+            [b'\\', b'/', ..] | [b'\\', b'#', b'{', ..] => rest = tail,
+            _ => {
+                normalized.push(*byte);
+                rest = tail;
+            }
+        }
+    }
+    let mut escaped = String::with_capacity(normalized.len());
+    let mut chars = utf8_items(&normalized).peekable();
+    while let Some(item) = chars.next() {
+        match item {
+            Ok('/') => escaped.push_str("\\/"),
+            Ok('#') if chars.peek() == Some(&Ok('{')) => escaped.push_str("\\#"),
+            Ok('\u{7}') => escaped.push_str("\\a"),
+            Ok('\u{b}') => escaped.push_str("\\v"),
+            Ok('\u{c}') => escaped.push_str("\\f"),
+            Ok('\n') => escaped.push_str("\\n"),
+            Ok('\r') => escaped.push_str("\\r"),
+            Ok('\t') => escaped.push_str("\\t"),
+            Ok(character) => escape_identifier_codepoint(&mut escaped, character),
+            Err(byte) => write!(escaped, "\\x{byte:02X}").unwrap(),
+        }
+    }
+    escaped
 }
 
 fn printable_byte(byte: u8) -> bool {

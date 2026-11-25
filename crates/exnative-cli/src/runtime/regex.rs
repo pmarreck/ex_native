@@ -108,45 +108,6 @@ fn capture_range(pair: &[usize]) -> Option<Range<usize>> {
     (start != usize::MAX).then_some(start..end)
 }
 
-fn escape_sigil(source: &[u8]) -> String {
-    use std::fmt::Write as _;
-
-    let mut normalized = Vec::with_capacity(source.len());
-    let mut rest = source;
-    while let [byte, tail @ ..] = rest {
-        match rest {
-            [b'\\', b'\\', tail @ ..] => {
-                normalized.extend_from_slice(b"\\\\");
-                rest = tail;
-            }
-            [b'\\', b'/', ..] | [b'\\', b'#', b'{', ..] => rest = tail,
-            _ => {
-                normalized.push(*byte);
-                rest = tail;
-            }
-        }
-    }
-    let mut escaped = String::with_capacity(normalized.len());
-    let mut chars = super::utf8_items(&normalized).peekable();
-    while let Some(item) = chars.next() {
-        match item {
-            Ok('/') => escaped.push_str("\\/"),
-            Ok('#') if chars.peek() == Some(&Ok('{')) => escaped.push_str("\\#"),
-            Ok('\0') => escaped.push_str("\\0"),
-            Ok('\u{7}') => escaped.push_str("\\a"),
-            Ok('\u{b}') => escaped.push_str("\\v"),
-            Ok('\u{c}') => escaped.push_str("\\f"),
-            Ok('\n') => escaped.push_str("\\n"),
-            Ok('\r') => escaped.push_str("\\r"),
-            Ok('\t') => escaped.push_str("\\t"),
-            Ok(character) if super::printable_codepoint(character) => escaped.push(character),
-            Ok(character) => write!(escaped, "\\u{:04X}", u32::from(character)).unwrap(),
-            Err(byte) => write!(escaped, "\\x{byte:02X}").unwrap(),
-        }
-    }
-    escaped
-}
-
 struct RegexCode {
     pointer: NonNull<c_void>,
     source: Cow<'static, [u8]>,
@@ -308,7 +269,10 @@ impl RegexProgram {
     fn inspect(&self) -> String {
         match self.0.display {
             RegexDisplay::Sigil(modifiers) => {
-                format!("~r/{}/{modifiers}", escape_sigil(&self.0.source))
+                format!(
+                    "~r/{}/{modifiers}",
+                    super::escape_regex_sigil(&self.0.source)
+                )
             }
             RegexDisplay::CompileOptions(options) => {
                 format!(

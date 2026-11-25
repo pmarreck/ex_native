@@ -471,7 +471,11 @@ fn build(
     let scratch = tempfile::tempdir().map_err(internal)?;
     let small_allocator = profile == ApplicationProfile::Small
         && program.target == Target::Native
-        && program.updates_maps();
+        && (program.updates_maps()
+            || program
+                .reachability
+                .capabilities
+                .contains_key("enum-map-join"));
     emit::package(program, scratch.path(), small_allocator).map_err(internal)?;
     let mut command = Command::new("nix");
     command

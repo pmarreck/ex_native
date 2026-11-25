@@ -136,6 +136,23 @@ def check(export, fixture, ffi_source, ffi_fixture, shared_source, shared_librar
     assert run("nix-store", "-q", "--references", small_map, cwd=scratch, env=env).stdout == b""
     result = run(small_map, "9223372036854775808", cwd=scratch, env=env)
     assert result.stdout == b"9223372036854775808\n" and result.stderr == b"", result
+    join_source = scratch / "join.ex"
+    join_source.write_text(
+        'defmodule JoinBuild do\n'
+        '  def main do\n'
+        '    IO.puts(Enum.map(System.argv(), &String.duplicate(&1, 2)) |> Enum.join())\n'
+        '  end\n'
+        'end\n'
+    )
+    run(
+        compiler, "build", "join.ex", "--entry", "JoinBuild.main/0",
+        "--native", "--small", "--out", "small join", cwd=scratch, env=env,
+    )
+    small_join = (scratch / "small join").resolve(strict=True)
+    assert run("nix-store", "-q", "--references", small_join, cwd=scratch, env=env).stdout == b""
+    for arguments, expected in [((), b"\n"), (("é", "🍊"), "éé🍊🍊\n".encode())]:
+        result = run(small_join, *arguments, cwd=scratch, env=env)
+        assert result.stdout == expected and result.stderr == b"", result
     error_source = scratch / "arithmetic-error.ex"
     error_source.write_text(
         'defmodule ArithmeticErrorCase do\n  def main, do: IO.puts(quotient(1, 0))\n'
