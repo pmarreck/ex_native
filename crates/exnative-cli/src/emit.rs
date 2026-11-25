@@ -3222,6 +3222,22 @@ fn expression<'a>(
             rust.push_str("; _for_accumulator }");
         }
         ExprKind::ForSource { .. } => rust.push_str("_for_source"),
+        ExprKind::ForEnumerable {
+            prepare,
+            traversal,
+            completion,
+        } => {
+            rust.push_str("{ let _enumerable_prepared = ");
+            expression(prepare, indices, rust, line, mappings, representation);
+            rust.push_str("; let _ = ");
+            expression(traversal, indices, rust, line, mappings, representation);
+            rust.push_str("; let _ = ");
+            expression(completion, indices, rust, line, mappings, representation);
+            rust.push_str("; \"nil\" }");
+        }
+        ExprKind::EnumerableField(index) => {
+            write!(rust, "_enumerable_prepared.{index}.clone()").unwrap();
+        }
         ExprKind::StreamField(index) => write!(rust, "_for_source.{index}.clone()").unwrap(),
         ExprKind::ForUpdate { value, .. } if value.diverges() => {
             expression(value, indices, rust, line, mappings, representation);

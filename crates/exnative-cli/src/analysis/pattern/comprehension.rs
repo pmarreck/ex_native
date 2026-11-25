@@ -24,6 +24,51 @@ enum ForTerminal<'a> {
     },
 }
 
+struct IterationSource {
+    source: TypedExpr,
+    completion: Option<(TypedExpr, TypedExpr)>,
+}
+
+impl IterationSource {
+    fn direct(source: TypedExpr) -> Self {
+        Self {
+            source,
+            completion: None,
+        }
+    }
+
+    fn traverse(self, domain: ForDomain, body: Option<TypedExpr>) -> TypedExpr {
+        let id = format!("{}.traverse", self.source.id);
+        let span = self.source.span.clone();
+        let traversal = match body {
+            Some(body) => TypedExpr {
+                id: id.clone(),
+                span: span.clone(),
+                ty: Type::Atom,
+                kind: ExprKind::ForLoop {
+                    source: Box::new(self.source),
+                    domain,
+                    body: Box::new(body),
+                },
+            },
+            None => discard(self.source),
+        };
+        match self.completion {
+            Some((prepare, completion)) => TypedExpr {
+                id,
+                span,
+                ty: Type::Atom,
+                kind: ExprKind::ForEnumerable {
+                    prepare: Box::new(prepare),
+                    traversal: Box::new(traversal),
+                    completion: Box::new(completion),
+                },
+            },
+            None => traversal,
+        }
+    }
+}
+
 impl Analyzer<'_> {
     pub(in crate::analysis) fn stream_sequence(
         &mut self,
@@ -419,38 +464,26 @@ impl Analyzer<'_> {
                 (value, None)
             } else if flatten {
                 let projected = self.delegated_enumerable(value)?;
-                let (domain, element) = self.generator_domain(&projected)?;
-                let step = match element {
-                    Some(element) => {
-                        let item = local(
-                            "nested-item",
-                            element,
-                            ExprKind::ForItem {
-                                bit_frame: false,
-                                preserve: false,
-                            },
-                        );
-                        let yield_item = local(
-                            "nested-yield",
-                            Type::Atom,
-                            ExprKind::ForYield {
-                                value: Box::new(item),
-                                unique: false,
-                            },
-                        );
-                        local(
-                            "nested-loop",
-                            Type::Atom,
-                            ExprKind::ForLoop {
-                                source: Box::new(projected),
-                                body: Box::new(yield_item),
-                                domain,
-                            },
-                        )
-                    }
-                    None => projected,
-                };
-                (step, element)
+                let (domain, element) = self.generator_domain(&projected.source)?;
+                let body = element.map(|element| {
+                    let item = local(
+                        "nested-item",
+                        element,
+                        ExprKind::ForItem {
+                            bit_frame: false,
+                            preserve: false,
+                        },
+                    );
+                    local(
+                        "nested-yield",
+                        Type::Atom,
+                        ExprKind::ForYield {
+                            value: Box::new(item),
+                            unique: false,
+                        },
+                    )
+                });
+                (projected.traverse(domain, body), element)
             } else {
                 let (condition, value) = if filter {
                     (Some(value), item("kept-item", false))
@@ -480,15 +513,7 @@ impl Analyzer<'_> {
                 };
                 (step, collected)
             };
-            let loop_body = local(
-                "loop",
-                Type::Atom,
-                ExprKind::ForLoop {
-                    source: Box::new(projected),
-                    body: Box::new(step),
-                    domain,
-                },
-            );
+            let loop_body = projected.traverse(domain, Some(step));
             if each {
                 local("result", Type::Atom, ExprKind::Block(vec![loop_body, ok()]))
             } else {
@@ -532,7 +557,7 @@ impl Analyzer<'_> {
             local(
                 "result",
                 result.ty,
-                ExprKind::Block(vec![projected, result]),
+                ExprKind::Block(vec![projected.traverse(domain, None), result]),
             )
         };
         let clause = CaseClause {
@@ -608,19 +633,10 @@ impl Analyzer<'_> {
                     destination: ty,
                 },
             );
-            let body = local(
-                "loop",
-                Type::Atom,
-                ExprKind::ForLoop {
-                    source: Box::new(projected),
-                    body: Box::new(step),
-                    domain,
-                },
-            );
-            (ty, body)
+            (ty, projected.traverse(domain, Some(step)))
         } else {
             self.iteration_callback(callee, "Enum.reduce/3", 2)?;
-            (initial.ty, projected)
+            (initial.ty, projected.traverse(domain, None))
         };
         let body = local(
             "result",
@@ -648,12 +664,12 @@ impl Analyzer<'_> {
         &mut self,
         source: &TypedExpr,
         reference: TypedExpr,
-    ) -> Result<(TypedExpr, ForDomain, Option<Type>), Diagnostic> {
+    ) -> Result<(IterationSource, ForDomain, Option<Type>), Diagnostic> {
         let projected = self.delegated_enumerable(reference)?;
-        let domain_source = if source.ty == projected.ty {
+        let domain_source = if source.ty == projected.source.ty {
             source
         } else {
-            &projected
+            &projected.source
         };
         let (domain, element) = self.generator_domain(domain_source)?;
         Ok((projected, domain, element))
@@ -1104,17 +1120,17 @@ impl Analyzer<'_> {
                     None => self.expression(value, caller, scope)?,
                 };
                 let source = if *binary {
-                    source
+                    IterationSource::direct(source)
                 } else {
                     self.delegated_enumerable(source)?
                 };
                 let (domain, element) = if *binary {
-                    self.bit_generator(&source, pattern, caller, scope)?
+                    self.bit_generator(&source.source, pattern, caller, scope)?
                 } else {
-                    self.generator_domain(&source)?
+                    self.generator_domain(&source.source)?
                 };
                 let Some(ty) = element else {
-                    return Ok((None, discard(source)));
+                    return Ok((None, source.traverse(domain, None)));
                 };
                 let subject = Subject {
                     index: 0,
@@ -1125,7 +1141,7 @@ impl Analyzer<'_> {
                 if !self.pattern(pattern, &subject, &mut plan, caller, scope)?
                     || !self.refine_guard(guards, &mut plan)
                 {
-                    return Ok((None, discard(source)));
+                    return Ok((None, source.traverse(domain, None)));
                 }
                 let scope = plan.scope(scope);
                 let guards = self.collection_items(guards, caller, &scope)?;
@@ -1147,18 +1163,7 @@ impl Analyzer<'_> {
                     exhaustive,
                     MatchFailure::Comprehension,
                 );
-                let body = Box::new(flow(value, matched));
-                Ok((
-                    element,
-                    flow(
-                        value,
-                        ExprKind::ForLoop {
-                            source: Box::new(source),
-                            domain,
-                            body,
-                        },
-                    ),
-                ))
+                Ok((element, source.traverse(domain, Some(flow(value, matched)))))
             }
         }
     }
@@ -1247,12 +1252,12 @@ impl Analyzer<'_> {
         ))
     }
 
-    fn delegated_enumerable(&mut self, source: TypedExpr) -> Result<TypedExpr, Diagnostic> {
+    fn delegated_enumerable(&mut self, source: TypedExpr) -> Result<IterationSource, Diagnostic> {
         let Some(Shape::Struct { module, .. }) = self.shapes.get(source.ty) else {
-            return Ok(source);
+            return Ok(IterationSource::direct(source));
         };
         if module == "Elixir.Range" {
-            return Ok(source);
+            return Ok(IterationSource::direct(source));
         }
         let module = module.strip_prefix("Elixir.").unwrap_or(module);
         let protocol = format!("Enumerable.{module}");
@@ -1261,12 +1266,12 @@ impl Analyzer<'_> {
             if id.module == protocol {
                 function
                     .enumerable_source
-                    .map(|domain| (id.clone(), domain))
+                    .map(|domain| (id.clone(), domain, function.enumerable_completion))
             } else {
                 None
             }
         });
-        let Some((delegate, domain)) = delegate else {
+        let Some((delegate, domain, completion)) = delegate else {
             if self.definitions.contains_key(&original) {
                 return Err(self.reject(
                     "EXN-PROTOCOL",
@@ -1274,25 +1279,55 @@ impl Analyzer<'_> {
                     &source.span,
                 ));
             }
-            return Ok(source);
+            return Ok(IterationSource::direct(source));
         };
         let id = format!("{}.enumerable", source.id);
         let span = source.span.clone();
         let (ty, kind) = self.lower_call(delegate, None, vec![source], &span)?;
+        let prepared = TypedExpr { id, span, ty, kind };
+        let mut iteration = IterationSource::direct(prepared);
+        if completion {
+            let Some(Shape::Tuple(fields)) = self.shapes.get(ty) else {
+                return Err(self.reject(
+                    "EXN-PROTOCOL",
+                    format!("{original} has an incompatible completion layout"),
+                    &iteration.source.span,
+                ));
+            };
+            let [source_ty, callback_ty] = fields[..] else {
+                unreachable!("the frontend prepares an enumerable from a source and completion");
+            };
+            let prepared = iteration.source;
+            let field = |index, ty| TypedExpr {
+                id: format!("{}.field.{index}", prepared.id),
+                span: prepared.span.clone(),
+                ty,
+                kind: ExprKind::EnumerableField(index),
+            };
+            let callback = field(1, callback_ty);
+            let id = format!("{}.complete", prepared.id);
+            let span = prepared.span.clone();
+            let (ty, kind) = self.invoke_values(&id, &span, callback, Vec::new())?;
+            self.record_capability("enumerable-completion", &original.to_string());
+            iteration = IterationSource {
+                source: field(0, source_ty),
+                completion: Some((prepared, TypedExpr { id, span, ty, kind })),
+            };
+        }
         let correct_domain = match domain {
-            EnumerableSource::List => self.shapes.is_list_domain(ty),
-            EnumerableSource::Range => matches!(self.shapes.get(ty),
+            EnumerableSource::List => self.shapes.is_list_domain(iteration.source.ty),
+            EnumerableSource::Range => matches!(self.shapes.get(iteration.source.ty),
                 Some(Shape::Struct { module, .. }) if module == "Elixir.Range"),
         };
         if !correct_domain {
             return Err(self.reject(
                 "EXN-PROTOCOL",
                 format!("{original} delegates with an incompatible source type"),
-                &span,
+                &iteration.source.span,
             ));
         }
         self.record_capability("custom-enumerable", &original.to_string());
-        Ok(TypedExpr { id, span, ty, kind })
+        Ok(iteration)
     }
 
     pub(in crate::analysis) fn list_domain(

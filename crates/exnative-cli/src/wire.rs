@@ -34,6 +34,8 @@ pub struct Function {
     #[serde(default)]
     pub enumerable_source: Option<EnumerableSource>,
     #[serde(default)]
+    pub enumerable_completion: bool,
+    #[serde(default)]
     pub enumerable_origin: Option<String>,
     pub span: Span,
     #[serde(default)]

@@ -156,8 +156,20 @@ def check_custom_collectable(source, paths, root, env):
                            b"seed\ninto\nwrapper\nreduce\nitems\nc\ndone\nc\n"
                            b"wrapper\nreduce\nitems\n0\nrange\n2\n2\n"
                            b"wrapper\nreduce seed\nreduce\nitems\ns\n")
-    post_effect = run("elixir", "-r", source, "-e", "NativeCustomCollection.post_effect()", root=root, env=env)
-    assert post_effect == b"value\nafter reduce\n"
+    for args, expected, error in [
+        ((), b"value\nafter reduce\n", None),
+        (("empty",), b"empty complete\n", None),
+        (("skip",), b"skip complete\n", None),
+        (("error",), b"", b"** (RuntimeError) body failed\n"),
+        (("reduce",), b"1\n2\nreduce complete\n3\n", None),
+        (("flat",), b"inner a\ninner b\naabb\n", None),
+    ]:
+        post_effect = run("elixir", "-r", source, "-e", "NativeCustomCollection.post_effect()", "--", *args,
+                          root=root, env=env, error=error)
+        assert post_effect == expected, post_effect
+        if paths:
+            assert run(paths["enumerable-completion"]["executable"], *args, root=root, env=env,
+                       error=error) == post_effect
     for mode, expected in [
         ("left", b"guarded clause\na\nb\n2\n"),
         ("right", b"choose source\nright branch\nc\n1\n"),
@@ -189,7 +201,7 @@ def check_custom_collectable(source, paths, root, env):
         assert run(paths["custom-empty"]["executable"], root=root, env=env) == empty
         assert run(paths["custom-enumerable"]["executable"], root=root, env=env) == enumeration
         rejected = subprocess.run(
-            ["exn", "check", source, "--native", "--entry", "NativeCustomCollection.post_effect/0",
+            ["exn", "check", source, "--native", "--entry", "NativeCustomCollection.result_read/0",
              "--diagnostics", "json"], cwd=root, env=env, capture_output=True, timeout=30,
         )
         assert rejected.returncode == 1, rejected.stderr
@@ -463,6 +475,7 @@ def check_graphs(paths):
             report = json.loads((Path(app["evidence"]) / "reachability.json").read_text())
             bigint = {
                 "wide-ranges", "reductions", "map-generators", "event-index", "external-width", "list-layouts",
+                "enumerable-completion",
             }
             expected = ["ibig"] if name in bigint else []
             if name == "enum-string-join":
@@ -488,6 +501,8 @@ def check_graphs(paths):
                     assert {"custom-enumerable", "for-range"} <= report["capabilities"].keys()
             elif name == "guarded-enumerable":
                 assert {"custom-enumerable", "for-list"} <= report["capabilities"].keys()
+            elif name == "enumerable-completion":
+                assert {"custom-enumerable", "enumerable-completion", "for-list"} <= report["capabilities"].keys()
             elif name == "delegated-enumerable":
                 assert {"custom-enumerable", "for-list"} <= report["capabilities"].keys()
                 reached_sources = {entry for path in report["functions"].values() for entry in path}

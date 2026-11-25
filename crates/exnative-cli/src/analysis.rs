@@ -1231,6 +1231,11 @@ impl TypedExpr {
                 (from_ref(body.as_ref()), &[], seed.as_deref())
             }
             ExprKind::ForCustomCollect { body, .. } => (from_ref(body.as_ref()), &[], None),
+            ExprKind::ForEnumerable {
+                prepare,
+                traversal,
+                completion,
+            } => (from_ref(prepare), from_ref(traversal), Some(completion)),
             ExprKind::ActorReceive { matcher, after } => {
                 let (duration, body) =
                     after.as_ref().map_or((&[][..], None), |(duration, body)| {
@@ -1469,6 +1474,7 @@ impl TypedExpr {
             | ExprKind::Argv
             | ExprKind::ForItem { .. }
             | ExprKind::ForSource { .. }
+            | ExprKind::EnumerableField(_)
             | ExprKind::StreamField(_)
             | ExprKind::ForAccumulator
             | ExprKind::CollectorValue(_)
@@ -1898,6 +1904,12 @@ pub enum ExprKind {
     ForSource {
         plain_map: bool,
     },
+    ForEnumerable {
+        prepare: Box<TypedExpr>,
+        traversal: Box<TypedExpr>,
+        completion: Box<TypedExpr>,
+    },
+    EnumerableField(usize),
     StreamField(usize),
     ForLoop {
         source: Box<TypedExpr>,

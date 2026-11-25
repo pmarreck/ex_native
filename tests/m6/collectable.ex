@@ -132,13 +132,33 @@ defimpl Enumerable, for: NativeGuardedSource do
 end
 
 defmodule NativePostEffectSource do
-  defstruct values: ["value"]
+  defstruct values: ["value"], ending: "after reduce"
 end
 
 defimpl Enumerable, for: NativePostEffectSource do
-  def reduce(%NativePostEffectSource{values: items}, accumulator, reducer) do
+  def reduce(%NativePostEffectSource{values: items, ending: ending}, accumulator, reducer) do
+    result = traverse(items, accumulator, reducer)
+    IO.puts(ending)
+    result
+  end
+
+  defp traverse(items, accumulator, reducer) do
+    Enumerable.List.reduce(items, accumulator, reducer)
+  end
+
+  def count(_value), do: {:error, __MODULE__}
+  def member?(_value, _item), do: {:error, __MODULE__}
+  def slice(_value), do: {:error, __MODULE__}
+end
+
+defmodule NativeChangedReductionResult do
+  defstruct values: ["value"]
+end
+
+defimpl Enumerable, for: NativeChangedReductionResult do
+  def reduce(%NativeChangedReductionResult{values: items}, accumulator, reducer) do
     result = Enumerable.List.reduce(items, accumulator, reducer)
-    IO.puts("after reduce")
+    IO.inspect(result)
     result
   end
 
@@ -229,7 +249,39 @@ defmodule NativeCustomCollection do
   end
 
   def post_effect do
-    for item <- %NativePostEffectSource{}, do: IO.puts(item)
+    case System.argv() do
+      ["empty"] ->
+        source = %NativePostEffectSource{values: [], ending: "empty complete"}
+        for item <- source, do: IO.puts(item)
+
+      ["skip"] ->
+        source = %NativePostEffectSource{ending: "skip complete"}
+        for 7 <- source, do: IO.puts("unreachable")
+
+      ["error"] ->
+        for _ <- %NativePostEffectSource{}, do: raise("body failed")
+
+      ["reduce"] ->
+        source = %NativePostEffectSource{values: [1, 2], ending: "reduce complete"}
+        sum = Enum.reduce(source, 0, fn item, sum ->
+          IO.puts(item)
+          item + sum
+        end)
+        IO.puts(sum)
+
+      ["flat"] ->
+        nested = Enum.flat_map(["a", "b"], fn label ->
+          %NativePostEffectSource{values: [label, label], ending: "inner " <> label}
+        end)
+        IO.puts(Enum.join(nested))
+
+      _ ->
+        for item <- %NativePostEffectSource{}, do: IO.puts(item)
+    end
+  end
+
+  def result_read do
+    for item <- %NativeChangedReductionResult{}, do: IO.puts(item)
   end
 
   def delegated_enum do

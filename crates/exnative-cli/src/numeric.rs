@@ -412,6 +412,7 @@ impl Proof<'_> {
             | ExprKind::ForCustomCollect { .. }
             | ExprKind::ForYield { .. }
             | ExprKind::ForReduce { .. }
+            | ExprKind::ForEnumerable { .. }
             | ExprKind::StreamConsume { .. }
             | ExprKind::ResourceConsume { .. }
             | ExprKind::ForUpdate { .. }
@@ -481,6 +482,7 @@ impl Proof<'_> {
             | ExprKind::Float(_)
             | ExprKind::ForItem { .. }
             | ExprKind::ForSource { .. }
+            | ExprKind::EnumerableField(_)
             | ExprKind::StreamField(_)
             | ExprKind::ForAccumulator
             | ExprKind::CollectorValue(_)
