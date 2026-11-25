@@ -13,6 +13,7 @@ enum RuntimeError {
     BinaryCopyCount,
     BinaryPartType,
     BitSizeType,
+    TupleElementType,
     ArgumentRange(&'static str),
     BitConstruction(usize, &'static str, String),
     ZeroWidthGenerator,
@@ -60,6 +61,7 @@ impl RuntimeError {
             | Self::BinaryCopyCount
             | Self::BinaryPartType
             | Self::BitSizeType
+            | Self::TupleElementType
             | Self::ArgumentRange(_)
             | Self::RegexOptions
             | Self::DuplicateRegexNames
@@ -115,6 +117,7 @@ impl std::fmt::Display for RuntimeError {
             Self::EmptyEnumeration => formatter.write_str("** (Enum.EmptyError) empty error"),
             Self::BinaryPartType => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a binary"),
             Self::BitSizeType => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a bitstring"),
+            Self::TupleElementType => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 2nd argument: not a tuple\n"),
             Self::ArgumentRange(argument) => write!(formatter,
                 "** (ArgumentError) errors were found at the given arguments:\n\n  * {argument} argument: out of range\n"
             ),

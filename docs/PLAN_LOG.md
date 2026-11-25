@@ -33,3 +33,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [M6] Join typed proper lists through `String.Chars` and verify mapper and conversion order (done 2026-11-24 19:14 EST, commit 2169f18).
 - [x] [M6] Lower binary-delimited `String.split/2,3` with part limits, trimming, and empty-delimiter grapheme handling (done 2026-11-24 19:22 EST, commit f1bfb99).
 - [x] [M5] Lower `Regex.replace/3` with binary replacements and qualify RPN text cleanup (done 2026-11-24 19:38 EST, commit 61cabf3).
+- [x] [M6] Lower regex-delimited `String.split/2,3` with part limits and trimming (done 2026-11-24 19:42 EST, commit 1aa2750).

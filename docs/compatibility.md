@@ -151,6 +151,8 @@ Native `Float.to_string/1`, `:erlang.float_to_binary/2` with `[:short]`, and flo
 
 `IO.puts/1` writes formatted floats from a stack buffer. The same corpus checks direct output and a runtime choice between integer and float layouts.
 
+`Float.parse/1` returns the parsed float and a slice for the remaining bytes, or `:error` for an invalid prefix. Differential tests cover signed zero, incomplete exponents, underflow, overflow, non-UTF-8 remainders, and 256 seeded decimal prefixes. `round/1` rounds ties away from zero and promotes results that exceed a signed 64-bit integer. `elem/2` on a union with a tuple member reports the Elixir argument error when the runtime value belongs to a non-tuple member.
+
 `Regex.compile/1` and `/2` accept the same supported options and return `{:ok, regex}` or `{:error, {reason, byte_position}}` for pattern syntax errors. The reason is a charlist. The tests match both forms, check an offset after a non-ASCII character, and use the compiled regex directly through an alias in the success pattern. [Elixir `Regex.compile`](https://elixir.hexdocs.pm/1.20.5/Regex.html#compile/2)
 
 ## Custom collectors
@@ -233,13 +235,14 @@ The original `Collection.divide/2` matches Elixir for runtime bucket counts and 
 
 The original printable-binary codec matches Elixir's encoded text and round-trips all 256 byte values. Its invalid-character errors exercise `Kernel.inspect/1` on binary values. The binary inspection tests cover escaped characters, invalid UTF-8, Unicode, and both default output limits. Integer bit segments accept a typed union containing integers and report the segment error when given another value. The tests also check error precedence when the segment size is invalid.
 
+The original Sparkline uses regex splitting, `Float.parse/1`, `Enum.min/1`, `Enum.max/1`, and `round/1`. The fixture compares printed sparklines for integer, fractional, signed, and exponent input. It also checks the error when every value is equal and the numeric representation retained for equal extrema.
+
 | Snippet | First observed blocker |
 | --- | --- |
 | RLE | Recursive list layout specialization reaches its limit after lowering `Enum.reverse/1` |
 | Halton and streaming Fibonacci | `Stream.resource/3` and `Stream.iterate/2`, respectively, upstream of `Enum.take/2` and `Enum.fetch/2` |
 | Numbers to words with its integer-power dependency | Recursive nested list results do not settle on a finite layout after lowering mixed-element `Enum.join/2` |
 | Functional FizzBuzz currying | `:erlang.apply/2` after lowering `:erlang.fun_info/2` for `:arity` |
-| Sparkline | `Float.parse/1` after lowering regex-delimited `String.split/2` |
 | Regex exercise | An improper list |
 | XML | `Map.new/2` after lowering binary and regex delimiters in `String.split/3` |
 

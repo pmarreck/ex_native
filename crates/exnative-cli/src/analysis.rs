@@ -98,6 +98,8 @@ pub enum Adapter {
     CompileRegex { raising: bool, options: bool },
     BinaryContains,
     StringChars,
+    FloatParse,
+    Round,
     FloatToString { erlang: bool },
     ListToString,
     BooleanNot,
@@ -144,6 +146,7 @@ pub enum Adapter {
 pub enum ListOperation {
     Reverse,
     Min,
+    Max,
     Take,
     Fetch,
 }
@@ -243,6 +246,8 @@ impl Adapter {
             ("erlang" | "Kernel", "hd", 1) => Some(Self::ListAccess(ListAccess::Head)),
             ("erlang" | "Kernel", "tl", 1) => Some(Self::ListAccess(ListAccess::Tail)),
             ("String.Chars", "to_string", 1) => Some(Self::StringChars),
+            ("Float", "parse", 1) => Some(Self::FloatParse),
+            ("erlang" | "Kernel", "round", 1) => Some(Self::Round),
             ("Float", "to_string", 1) => Some(Self::FloatToString { erlang: false }),
             ("erlang", "float_to_binary", 2) => Some(Self::FloatToString { erlang: true }),
             ("Kernel", "=~", 2) => Some(Self::Regex(RegexCall::Operator)),
@@ -310,6 +315,7 @@ impl Adapter {
             ("List", "duplicate", 2) => Some(Self::ListDuplicate),
             ("Enum", "reverse", 1) => Some(Self::ListSequence(ListOperation::Reverse)),
             ("Enum", "min", 1) => Some(Self::ListSequence(ListOperation::Min)),
+            ("Enum", "max", 1) => Some(Self::ListSequence(ListOperation::Max)),
             ("Enum", "take", 2) => Some(Self::ListSequence(ListOperation::Take)),
             ("Enum", "fetch", 2) => Some(Self::ListSequence(ListOperation::Fetch)),
             ("String", "duplicate", 2) | ("binary", "copy", 2) => Some(Self::BinaryCopy),
@@ -366,6 +372,8 @@ impl Adapter {
                 (true, true) => "Regex.compile!/2",
             },
             Self::StringChars => "String.Chars.to_string/1",
+            Self::FloatParse => "Float.parse/1",
+            Self::Round => "Kernel.round/1",
             Self::FloatToString { erlang: false } => "Float.to_string/1",
             Self::FloatToString { erlang: true } => "erlang.float_to_binary/2",
             Self::SplitWords => "String.split/1",
@@ -452,6 +460,7 @@ impl Adapter {
             Self::ListDuplicate => "List.duplicate/2",
             Self::ListSequence(ListOperation::Reverse) => "Enum.reverse/1",
             Self::ListSequence(ListOperation::Min) => "Enum.min/1",
+            Self::ListSequence(ListOperation::Max) => "Enum.max/1",
             Self::ListSequence(ListOperation::Take) => "Enum.take/2",
             Self::ListSequence(ListOperation::Fetch) => "Enum.fetch/2",
             Self::BinaryCopy => "binary.copy/2",
@@ -473,6 +482,8 @@ impl Adapter {
             Self::Regex(_) | Self::RegexReplace => "regex",
             Self::CompileRegex { .. } => "regex-compile",
             Self::StringChars => "string-interpolation",
+            Self::FloatParse => "float-parsing",
+            Self::Round => "round",
             Self::FloatToString { .. } => "float-formatting",
             Self::SplitWords => "split-words",
             Self::SplitPattern { .. } => "split-pattern",
@@ -753,6 +764,8 @@ impl TypedExpr {
             | ExprKind::TrimWhitespace(_, value)
             | ExprKind::ListAccess(_, value)
             | ExprKind::StringChars(value)
+            | ExprKind::FloatParse { value, .. }
+            | ExprKind::RoundFloat(value)
             | ExprKind::Grapheme(_, value)
             | ExprKind::ChardataToBinary { value, .. }
             | ExprKind::BooleanNot(value)
@@ -1122,6 +1135,11 @@ pub enum ExprKind {
     TrimPattern(TrimOp, Box<TypedExpr>, Box<TypedExpr>),
     ListAccess(ListAccess, Box<TypedExpr>),
     StringChars(Box<TypedExpr>),
+    FloatParse {
+        value: Box<TypedExpr>,
+        parsed: Type,
+    },
+    RoundFloat(Box<TypedExpr>),
     Grapheme(GraphemeOp, Box<TypedExpr>),
     ChardataToBinary {
         value: Box<TypedExpr>,
@@ -2948,6 +2966,44 @@ impl Analyzer<'_> {
                 let value = args.next().expect("resolved String.Chars arity");
                 return self.string_chars(value);
             }
+            Adapter::FloatParse => {
+                let value = args.next().expect("resolved Float.parse arity");
+                if value.ty != Type::Binary {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "Float.parse/1 requires a binary",
+                        &value.span,
+                    ));
+                }
+                let parsed = self.shapes.tuple(vec![Type::Float, Type::Binary]);
+                (
+                    self.shapes.union([Type::Atom, parsed]),
+                    ExprKind::FloatParse {
+                        value: Box::new(value),
+                        parsed,
+                    },
+                )
+            }
+            Adapter::Round => {
+                let value = args.next().expect("resolved round arity");
+                if value.ty == Type::Integer {
+                    return Ok((value.ty, value.kind));
+                }
+                if !self
+                    .shapes
+                    .alternatives(&value.ty)
+                    .iter()
+                    .all(|ty| matches!(ty, Type::Float | Type::Integer))
+                {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "Kernel.round/1 requires a number",
+                        &value.span,
+                    ));
+                }
+                self.record_capability("float-round", adapter.name());
+                (Type::Integer, ExprKind::RoundFloat(Box::new(value)))
+            }
             Adapter::FloatToString { erlang } => {
                 let value = args.next().expect("resolved float formatting arity");
                 if value.ty != Type::Float {
@@ -3582,9 +3638,13 @@ impl Analyzer<'_> {
                 let ty = match operation {
                     ListOperation::Reverse | ListOperation::Take => self.shapes.list(element),
                     ListOperation::Fetch => self.shapes.union(hit.into_iter().chain([Type::Atom])),
-                    ListOperation::Min => {
+                    ListOperation::Min | ListOperation::Max => {
                         let ty = element.unwrap_or(Type::Atom);
-                        self.require_scalar_domain(ty, "Enum.min/1 list elements", &list.span)?;
+                        self.require_scalar_domain(
+                            ty,
+                            &format!("{} list elements", adapter.name()),
+                            &list.span,
+                        )?;
                         ty
                     }
                 };
@@ -3680,14 +3740,12 @@ impl Analyzer<'_> {
                             )),
                         })
                         .transpose()?;
+                let mut invalid_layout = false;
                 let mut members = Vec::new();
                 for ty in self.shapes.alternatives(&tuple.ty) {
                     let Some(Shape::Tuple(fields)) = self.shapes.get(*ty) else {
-                        return Err(self.reject(
-                            "EXN-TYPE",
-                            "expected a fixed-shape tuple",
-                            &tuple.span,
-                        ));
+                        invalid_layout = true;
+                        continue;
                     };
                     let member = match index {
                         Some(index) => fields.get(index).copied().ok_or_else(|| {
@@ -3703,6 +3761,16 @@ impl Analyzer<'_> {
                         None => Type::Integer,
                     };
                     members.push(member);
+                }
+                if members.is_empty() || (invalid_layout && index.is_none()) {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "expected a fixed-shape tuple",
+                        &tuple.span,
+                    ));
+                }
+                if invalid_layout {
+                    self.record_capability("tuple-element-type-check", adapter.name());
                 }
                 let ty = self.shapes.union(members);
                 (

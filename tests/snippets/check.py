@@ -2,6 +2,7 @@ import json
 import math
 import os
 from pathlib import Path
+import random
 import subprocess
 import sys
 import tempfile
@@ -202,6 +203,55 @@ def check_additional(source, paths, root, env):
                   b"true\ntrue\nfalse\nfalse\nfalse\nfalse\n")
 
 
+def check_sparkline(source, paths, root, env):
+    elixir = ["elixir", "-r", source, "-e", "NativeFloatParse.main()", "--"]
+    native = [paths["sparkline"]["executable"]] if paths else None
+    largest = int(float("1.7976931348623157e308"))
+    for args, expected in [
+        (("sparkline", "1 2 3", "0.1,1e0,2.5", "-3 -2 -1 0 1 2 3", "1,100,2,50,80"),
+         lines(["▁▅█", "▁▄█", "▁▂▃▅▆▇█", "▁█▁▄▇"])),
+        (("parse", "", ".5", "-0", "1.e2", "1e+", "1.23e3!", "1e400", "0e40000", "-1e-400",
+          "+2E-5suffix", "5e-324", "2.2250738585072014e-308", "1.7976931348623157e308", "1_000", " a"),
+         b'error\nerror\n-0.0\n""\n1.0\n".e2"\n1.0\n"e+"\n1230.0\n"!"\nerror\n0.0\n""\n-0.0\n""\n'
+         b'2.0e-5\n"suffix"\n5.0e-324\n""\n2.2250738585072014e-308\n""\n1.7976931348623157e308\n""\n1.0\n"_000"\nerror\n'),
+        (("raw",), b"1.0\n<<0, 255>>\n"),
+        (("round", "-1.5", "-0.5", "-0.49999999999999994", "0.49999999999999994", "0.5", "1.5",
+          "-9.223372036854776e18", "9.223372036854776e18", "1.7976931348623157e308", "-1.7976931348623157e308"),
+         lines([-2, -1, 0, 0, 1, 2, -(2**63), 2**63, largest, -largest])),
+        (("max",), b"1.0\n1\n"),
+    ]:
+        oracle = run([*elixir, *args], root, env)
+        assert oracle.stdout == expected and oracle.stderr == b"", (args, oracle)
+        if native:
+            actual = run([*native, *args], root, env)
+            assert actual.stdout == expected and actual.stderr == b"", (args, actual)
+
+    generator = random.Random(37)
+    decimals = []
+    for _ in range(256):
+        digits = "".join(generator.choices("0123456789", k=generator.randrange(1, 110)))
+        dot = generator.randrange(0, len(digits) + 1)
+        sign = generator.choice(["", "+", "-"])
+        exponent = generator.randrange(-370, 350)
+        tail = generator.choice(["", "e+", " note", ".next", "_"])
+        decimals.append(f"{sign}{digits[:dot]}.{digits[dot:]}e{exponent}{tail}")
+    oracle = run([*elixir, "parse", *decimals], root, env)
+    assert oracle.stderr == b""
+    if native:
+        actual = run([*native, "parse", *decimals], root, env)
+        assert actual.stdout == oracle.stdout and actual.stderr == b""
+
+    for args, error in [
+        (("empty",), b"** (Enum.EmptyError) empty error\n"),
+        (("round", "bad"), b"** (ArgumentError) errors were found at the given arguments:\n\n  * 2nd argument: not a tuple\n"),
+        (("sparkline", "1 1 1"), b"** (ArithmeticError) bad argument in arithmetic expression\n"),
+    ]:
+        for command in [elixir, native] if native else [elixir]:
+            failed = subprocess.run([*command, *args], cwd=root, env=env, capture_output=True, timeout=30)
+            assert failed.returncode == 1 and failed.stdout == b"", (args, failed)
+            assert failed.stderr.startswith(error), (args, failed.stderr)
+
+
 def check_printable(source, paths, root, env):
     elixir = ["elixir", "-r", source, "-e", "NativePrintableSnippet.main()", "--"]
     native = [paths["printable"]["executable"]] if paths else None
@@ -289,4 +339,5 @@ if __name__ == "__main__":
         check_additional(source.with_name("additional.ex"), paths, root, env)
         check_recursive_layouts(source.with_name("recursive_layouts.ex"), paths, root, env)
         check_printable(source.with_name("printable.ex"), paths, root, env)
+        check_sparkline(source.with_name("sparkline.ex"), paths, root, env)
     print("Original Elixir snippets matched the native executables" if paths else "Elixir snippet outputs verified")

@@ -126,6 +126,14 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .capabilities
         .contains_key("regex-split");
     let float_text = program.uses_float_text();
+    let float_parsing = program
+        .reachability
+        .capabilities
+        .contains_key("float-parsing");
+    let float_round = program
+        .reachability
+        .capabilities
+        .contains_key("float-round");
     let binary_part = program
         .reachability
         .capabilities
@@ -171,6 +179,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
             || join
             || formatting
             || float_text
+            || float_parsing
             || bit_runtime
             || regex_replace
             || regex_split
@@ -220,6 +229,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         "enum-map-join",
         "bit-construction",
         "bit-size-type-check",
+        "tuple-element-type-check",
         "try-after",
         "try-else",
         "try-rescue",
@@ -440,6 +450,12 @@ fn narrow_binary_length(length: &Integer) -> Option<i64> {
     if float_text {
         rust.push_str(include_str!("runtime/float_text.rs"));
     }
+    if float_parsing {
+        rust.push_str(include_str!("runtime/float_parse.rs"));
+    }
+    if float_round {
+        rust.push_str(include_str!("runtime/float_round.rs"));
+    }
     if representation.integer_runtime {
         rust.push_str("\nmod int_checked {\n");
         rust.push_str(include_str!("runtime/int_checked.rs"));
@@ -482,10 +498,11 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             rust.push('\n');
         }
     }
-    if program
-        .functions
-        .values()
-        .any(|function| has_float(&function.body))
+    if float_parsing
+        || program
+            .functions
+            .values()
+            .any(|function| has_float(&function.body))
     {
         rust.push_str("#[derive(Clone, Copy, PartialEq, Eq, Hash)]\nstruct Float(u64);\n\n");
     }
@@ -1029,6 +1046,7 @@ fn project(
             read.push('}');
             read
         }
+        (_, Projection::TupleElement(_)) => "return Err(RuntimeError::TupleElementType)".into(),
         _ => unreachable!("invalid field projection"),
     }
 }
@@ -1086,7 +1104,7 @@ fn has_mixed_numeric_comparison(program: &Program) -> bool {
                     (left.ty, right.ty)
                 }
                 ExprKind::ListSequence {
-                    operation: ListOperation::Min,
+                    operation: ListOperation::Min | ListOperation::Max,
                     element: Some(ty),
                     ..
                 } => (*ty, *ty),
@@ -1526,6 +1544,40 @@ fn expression<'a>(
             expression(value, indices, rust, line, mappings, representation);
             let formatted = string_chars("_item", value.ty, representation);
             write!(rust, "; {formatted} }}").unwrap();
+        }
+        ExprKind::FloatParse { value, parsed } => {
+            rust.push_str("{ let _source = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let hit = coerce(
+                "std::rc::Rc::new((_parsed, _source.byte_slice(_end, _source.byte_length() - _end)))",
+                *parsed,
+                expr.ty,
+                representation.shapes,
+            );
+            let missing = coerce("\"error\"", Type::Atom, expr.ty, representation.shapes);
+            write!(rust, "; match parse_float(_source.as_bytes()) {{ Some((_parsed, _end)) => {hit}, None => {missing} }} }}").unwrap();
+        }
+        ExprKind::RoundFloat(value) => {
+            if let (Type::Shape(id), Some(Shape::Union(members))) =
+                (value.ty, representation.shapes.get(value.ty))
+            {
+                rust.push_str("match ");
+                expression(value, indices, rust, line, mappings, representation);
+                rust.push_str(" { ");
+                for (index, ty) in members.iter().enumerate() {
+                    let rounded = if *ty == Type::Float {
+                        "round_float(number)"
+                    } else {
+                        "number"
+                    };
+                    write!(rust, "Shape{id}::V{index}(number) => {rounded}, ").unwrap();
+                }
+                rust.push('}');
+            } else {
+                rust.push_str("round_float(");
+                expression(value, indices, rust, line, mappings, representation);
+                rust.push(')');
+            }
         }
         ExprKind::SplitWords(value) => {
             rust.push_str("split_words(&(");
@@ -2726,7 +2778,7 @@ fn list_sequence(
                 None => "List::<()>::from_array([])".into(),
             },
             ListOperation::Fetch => missing(),
-            ListOperation::Min => format!(
+            ListOperation::Min | ListOperation::Max => format!(
                 "Err::<{}, _>(RuntimeError::EmptyEnumeration)?",
                 type_name(result, representation)
             ),
@@ -2748,10 +2800,15 @@ fn list_sequence(
                 "let _start = if _negative {{ _list.len().checked_sub(_offset) }} else {{ Some(_offset) }}; match _start.and_then(|start| ({items}).nth(start)) {{ Some(item) => {found}, None => {missing} }}"
             )
         }
-        ListOperation::Min => {
-            let less = scalar_test(Comparison::Less, element, element, representation);
+        ListOperation::Min | ListOperation::Max => {
+            let ordering = if operation == ListOperation::Min {
+                Comparison::Less
+            } else {
+                Comparison::Greater
+            };
+            let compare = scalar_test(ordering, element, element, representation);
             format!(
-                "({items}).reduce(|kept, candidate| {{ let (_left, _right) = (&candidate, &kept); if {less} {{ candidate }} else {{ kept }} }}).ok_or(RuntimeError::EmptyEnumeration)?"
+                "({items}).reduce(|kept, candidate| {{ let (_left, _right) = (&candidate, &kept); if {compare} {{ candidate }} else {{ kept }} }}).ok_or(RuntimeError::EmptyEnumeration)?"
             )
         }
     }

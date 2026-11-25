@@ -10,6 +10,14 @@ use std::collections::BTreeMap;
 const MAX_VISITS: usize = 32_768;
 
 pub fn bigint_reason(program: &Program) -> Option<Vec<String>> {
+    if let Some(path) = program.reachability.capabilities.get("float-round") {
+        return Some(
+            path.iter()
+                .cloned()
+                .chain(["rounded float may exceed i64".into(), "bigint".into()])
+                .collect(),
+        );
+    }
     if program
         .reachability
         .capabilities
@@ -287,6 +295,8 @@ impl Proof<'_> {
             | ExprKind::BinaryPart(_)
             | ExprKind::StringToCharlist(_)
             | ExprKind::SplitWords(_)
+            | ExprKind::FloatParse { .. }
+            | ExprKind::RoundFloat(_)
             | ExprKind::SplitPattern { .. }
             | ExprKind::RegexSplit { .. }
             | ExprKind::TrimWhitespace(..)

@@ -464,6 +464,11 @@
         quicksort = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.quicksort/0" bigintVendor;
         collection_division = applicationFor snippetFixtures "additional" "NativeAdditionalSnippets.collection_division/0" bigintVendor;
         printable = applicationFor snippetFixtures "printable" "NativePrintableSnippet.main/0" bigintVendor;
+        sparkline = applicationWith snippetFixtures "sparkline" "NativeFloatParse.main/0" {
+          cargoVendor = bigintVendor;
+          pcre2 = regexPcre2.out;
+          ryu = floatShort;
+        };
         transpose = applicationFor snippetFixtures "recursive_layouts" "NativeRecursiveSnippets.transpose/0" bigintVendor;
         distance_one = applicationWith snippetFixtures "recursive_layouts" "NativeRecursiveSnippets.distance_one/0" {
           cargoVendor = graphemeVendor;
