@@ -125,6 +125,7 @@ pub fn package(program: &Program, directory: &Path) -> io::Result<()> {
         .reachability
         .capabilities
         .contains_key("regex-split");
+    let regex_scan = program.reachability.capabilities.contains_key("regex-scan");
     let float_text = program.uses_float_text();
     let float_parsing = program
         .reachability
@@ -436,7 +437,7 @@ fn narrow_binary_length(length: &Integer) -> Option<i64> {
     if regex {
         rust.push_str("\nmod regex_runtime {\nuse super::RuntimeError;\n");
         rust.push_str(include_str!("runtime/regex.rs"));
-        if regex_replace || regex_split {
+        if regex_replace || regex_split || regex_scan {
             rust.push_str(include_str!("runtime/regex_scan.rs"));
         }
         if regex_replace {
@@ -1482,17 +1483,34 @@ fn expression<'a>(
                 } else {
                     "0"
                 };
-                let shapes = representation.shapes;
-                let captures_type = shapes
-                    .alternatives(&expr.ty)
-                    .iter()
-                    .copied()
-                    .find(|&ty| ty != Type::Atom)
-                    .expect("capture result includes a collection");
-                let none = coerce("\"nil\"", Type::Atom, expr.ty, shapes);
-                let some = coerce("_captures", captures_type, expr.ty, shapes);
-                let captures = regex_capture_result(run, program, subject, representation.bigint);
-                write!(rust, "; match {program}.match_subject({subject}.as_bytes(), {offset})? {{ None => {none}, Some(_found) => {{ let _captures = {captures}; {some} }} }} }}").unwrap();
+                if call.scans_all() {
+                    if matches!(run.capture, RegexCapture::None) {
+                        write!(rust, "; {program}.scan_subject({subject}.as_bytes(), {offset}, |_| Ok(()))?; List::from_array([]) }}").unwrap();
+                    } else {
+                        let captures =
+                            regex_capture_result(run, program, subject, representation.bigint);
+                        write!(rust, "; let mut _rows = Vec::new(); {program}.scan_subject({subject}.as_bytes(), {offset}, |_found| {{ let _captures = {captures}; ").unwrap();
+                        if matches!(run.capture, RegexCapture::AllNames) {
+                            rust.push_str("if _captures.len() != 0 { _rows.push(_captures); } ");
+                        } else {
+                            rust.push_str("_rows.push(_captures); ");
+                        }
+                        rust.push_str("Ok(()) })?; List::from_values(_rows.into_iter()) }");
+                    }
+                } else {
+                    let shapes = representation.shapes;
+                    let captures_type = shapes
+                        .alternatives(&expr.ty)
+                        .iter()
+                        .copied()
+                        .find(|&ty| ty != Type::Atom)
+                        .expect("capture result includes a collection");
+                    let none = coerce("\"nil\"", Type::Atom, expr.ty, shapes);
+                    let some = coerce("_captures", captures_type, expr.ty, shapes);
+                    let captures =
+                        regex_capture_result(run, program, subject, representation.bigint);
+                    write!(rust, "; match {program}.match_subject({subject}.as_bytes(), {offset})? {{ None => {none}, Some(_matched) => {{ let _found = _matched.captures(); let _captures = {captures}; {some} }} }} }}").unwrap();
+                }
             } else if representation.owned_binary {
                 write!(rust, "; {program}.is_match({subject}.as_bytes())? }}").unwrap();
             } else {

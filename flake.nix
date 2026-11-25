@@ -416,6 +416,14 @@
         string-split = applicationFor comprehensionFixtures "string-split" "NativeStringSplit.main/0" graphemeVendor;
         string-split-literal = applicationFor comprehensionFixtures "string-split" "NativeStringSplit.literal/0" null;
         regex-split = applicationWith comprehensionFixtures "regex-split" "NativeRegexSplit.main/0" { pcre2 = regexPcre2.out; };
+        regex-scan = applicationWith comprehensionFixtures "regex-scan" "NativeRegexScan.main/0" {
+          cargoVendor = bigintVendor;
+          pcre2 = regexPcre2.out;
+        };
+        map-new = applicationWith comprehensionFixtures "regex-scan" "NativeMapBuild.main/0" {
+          cargoVendor = bigintVendor;
+          pcre2 = regexPcre2.out;
+        };
         enum-each = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.each/0" null;
         enum-filter = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.filtering/0" null;
         enum-find-index = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.finding_index/0" null;

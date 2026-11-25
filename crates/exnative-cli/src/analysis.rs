@@ -75,6 +75,7 @@ pub enum Iteration {
     EnumMap,
     EnumEach,
     EnumFilter,
+    MapNew,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -217,6 +218,8 @@ impl Adapter {
             ("Regex", "run", 2) => Some(Self::Regex(RegexCall::Run)),
             ("Regex", "replace", 3) => Some(Self::RegexReplace),
             ("Regex", "run", 3) => Some(Self::Regex(RegexCall::RunOptions)),
+            ("Regex", "scan", 2) => Some(Self::Regex(RegexCall::Scan)),
+            ("Regex", "scan", 3) => Some(Self::Regex(RegexCall::ScanOptions)),
             ("Regex", "named_captures", 2) => Some(Self::Regex(RegexCall::Named)),
             ("Regex", "named_captures", 3) => Some(Self::Regex(RegexCall::NamedOptions)),
             ("Regex", name @ ("compile" | "compile!"), arity @ (1 | 2)) => {
@@ -240,6 +243,7 @@ impl Adapter {
             ("Enum", "map", 2) => Some(Self::Iterate(Iteration::EnumMap)),
             ("Enum", "each", 2) => Some(Self::Iterate(Iteration::EnumEach)),
             ("Enum", "filter", 2) => Some(Self::Iterate(Iteration::EnumFilter)),
+            ("Map", "new", 2) => Some(Self::Iterate(Iteration::MapNew)),
             ("Enum", "find_index", 2) => Some(Self::ListPredicate(ListPredicate::FindIndex)),
             ("Enum", "split_with", 2) => Some(Self::ListPredicate(ListPredicate::SplitWith)),
             ("Enum", "reduce", 3) => Some(Self::EnumReduce),
@@ -363,6 +367,8 @@ impl Adapter {
             Self::Regex(RegexCall::Run) => "Regex.run/2",
             Self::RegexReplace => "Regex.replace/3",
             Self::Regex(RegexCall::RunOptions) => "Regex.run/3",
+            Self::Regex(RegexCall::Scan) => "Regex.scan/2",
+            Self::Regex(RegexCall::ScanOptions) => "Regex.scan/3",
             Self::Regex(RegexCall::Named) => "Regex.named_captures/2",
             Self::Regex(RegexCall::NamedOptions) => "Regex.named_captures/3",
             Self::CompileRegex { raising, options } => match (raising, options) {
@@ -393,6 +399,7 @@ impl Adapter {
             Self::Iterate(Iteration::EnumMap) => "Enum.map/2",
             Self::Iterate(Iteration::EnumEach) => "Enum.each/2",
             Self::Iterate(Iteration::EnumFilter) => "Enum.filter/2",
+            Self::Iterate(Iteration::MapNew) => "Map.new/2",
             Self::EnumReduce => "Enum.reduce/3",
             Self::ListAccess(ListAccess::Head) => "Kernel.hd/1",
             Self::ListAccess(ListAccess::Tail) => "Kernel.tl/1",
@@ -493,6 +500,7 @@ impl Adapter {
             Self::Iterate(Iteration::EnumMap) => "enum-map",
             Self::Iterate(Iteration::EnumEach) => "enum-each",
             Self::Iterate(Iteration::EnumFilter) => "enum-filter",
+            Self::Iterate(Iteration::MapNew) => "map-new",
             Self::EnumReduce => "enum-reduce",
             Self::ListAccess(_) => "list-access",
             Self::BinaryContains => "binary-search",
@@ -583,6 +591,8 @@ pub enum RegexCall {
     Operator,
     Run,
     RunOptions,
+    Scan,
+    ScanOptions,
     Named,
     NamedOptions,
 }
@@ -591,8 +601,18 @@ impl RegexCall {
     pub fn regex_first(self) -> bool {
         matches!(
             self,
-            Self::RegexFirst | Self::Run | Self::RunOptions | Self::Named | Self::NamedOptions
+            Self::RegexFirst
+                | Self::Run
+                | Self::RunOptions
+                | Self::Scan
+                | Self::ScanOptions
+                | Self::Named
+                | Self::NamedOptions
         )
+    }
+
+    pub fn scans_all(self) -> bool {
+        matches!(self, Self::Scan | Self::ScanOptions)
     }
 }
 
@@ -2865,8 +2885,10 @@ impl Analyzer<'_> {
                     (subject, regex)
                 };
                 let mut run = match call {
-                    RegexCall::Run | RegexCall::Named => Some(RegexRun::default()),
-                    RegexCall::RunOptions | RegexCall::NamedOptions => {
+                    RegexCall::Run | RegexCall::Scan | RegexCall::Named => {
+                        Some(RegexRun::default())
+                    }
+                    RegexCall::RunOptions | RegexCall::ScanOptions | RegexCall::NamedOptions => {
                         self.record_capability("regex-run-options", adapter.name());
                         let options = args.next().expect("resolved regex options arity");
                         Some(self.regex_run_options(options)?)
@@ -2893,7 +2915,13 @@ impl Analyzer<'_> {
                     } else {
                         self.shapes.list(element)
                     };
-                    self.shapes.union([Type::Atom, captures])
+                    if call.scans_all() {
+                        self.record_capability("regex-scan", adapter.name());
+                        self.shapes
+                            .list((!matches!(run.capture, RegexCapture::None)).then_some(captures))
+                    } else {
+                        self.shapes.union([Type::Atom, captures])
+                    }
                 } else {
                     Type::Atom
                 };

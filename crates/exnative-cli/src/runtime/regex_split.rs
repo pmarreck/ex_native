@@ -9,7 +9,7 @@ impl RegexProgram {
         let mut result = Vec::new();
         let mut offset = 0;
         if !input.is_empty() {
-            self.scan(input, |captures| {
+            self.scan(input, 0, |captures| {
                 let (start, end) = (captures[0], captures[1]);
                 if start < offset
                     || parts.is_some_and(|limit| result.len() + 1 >= limit)

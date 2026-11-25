@@ -371,6 +371,53 @@ def check_regex_split(source, paths, root, env):
             assert run(paths["regex-split"]["executable"], *args, root=root, env=env) == oracle
 
 
+def check_regex_scan(source, paths, root, env):
+    elixir = ["elixir", "-r", source, "-e", "NativeRegexScan.main()", "--"]
+    native = [paths["regex-scan"]["executable"]] if paths else None
+    for args, expected in [
+        (("plain", "ab|bc|cd", "abbccd"), b'3\nrow\n"ab"\nrow\n"bc"\nrow\n"cd"\n'),
+        (("plain", "^|$", "abc"), b'2\nrow\n""\nrow\n""\n'),
+        (("plain", "not", "abc"), b"0\n"),
+        (("groups", "(a)?b", "b ab b"), b'3\nrow\nrow\n"a"\nrow\n'),
+        (("groups", "b", "b b"), b"2\nrow\nrow\n"),
+        (("all-names", "b", "b b"), b"0\n"),
+        (("all-names", "(?<word>a)?b", "b ab b"), b'3\nrow\n""\nrow\n"a"\nrow\n""\n'),
+        (("selected", "(?<word>a)?b", "b ab b"), b'3\nrow\n""\n""\nrow\n""\n"a"\nrow\n""\n""\n'),
+        (("none", "b", "b b"), b"0\n"),
+        (("indices", "=+", "=ü†ƒ8===", "0"), b"2\n0\n1\n9\n3\n"),
+        (("indices", "=+", "=ü†ƒ8===", "1"), b"1\n9\n3\n"),
+        (("indices", "=+", "=ü†ƒ8===", "100"), b"0\n"),
+        (("indices", "", "café🙂", "0"), b"6\n0\n0\n1\n0\n2\n0\n3\n0\n5\n0\n9\n0\n"),
+    ]:
+        assert run(*elixir, *args, root=root, env=env) == expected, args
+        if native:
+            assert run(*native, *args, root=root, env=env) == expected, args
+    for offset, error in [
+        ("-1", b"** (ArgumentError) errors were found at the given arguments:\n\n  * 3rd argument: invalid options"),
+        ("2", b"** (ArgumentError) argument error"),
+    ]:
+        for command in [elixir, native] if native else [elixir]:
+            assert run(*command, "indices", "=+", "=ü†ƒ8===", offset, root=root, env=env,
+                       error=error) == b""
+
+
+def check_map_new(source, paths, root, env):
+    for args, expected in [
+        (("list", "first", "last"), b"callback\nfirst\nlast\n1\nlast\n"),
+        (("list",), b"callback\n0\n\n"),
+        (("empty",), b"callback\ntrue\n"),
+        (("range",), b"4\n3\n"),
+        (("exact",), b"integer\nfloat\n"),
+        (("attributes", 'id="early" label="café" id="late"'), "2\nlate\ncafé\n".encode()),
+        (("attributes", ""), b"0\n\n\n"),
+    ]:
+        oracle = run("elixir", "-r", source, "-e", "NativeMapBuild.main()", "--", *args,
+                     root=root, env=env)
+        assert oracle == expected, (args, oracle)
+        if paths:
+            assert run(paths["map-new"]["executable"], *args, root=root, env=env) == oracle
+
+
 def check_graphs(paths):
     if paths:
         for name, app in paths.items():
@@ -385,6 +432,8 @@ def check_graphs(paths):
                 expected = ["unicode-segmentation"]
             elif name == "regex-split":
                 expected = ["pcre2"]
+            elif name in {"regex-scan", "map-new"}:
+                expected = ["ibig", "pcre2"]
             assert report["dependencies"] == expected, (name, report["dependencies"])
             if name in {"reductions", "reduce-mismatch", "reduce-layouts"}:
                 assert "for-reduce" in report["capabilities"]
@@ -431,6 +480,9 @@ def check_graphs(paths):
             elif name == "regex-split":
                 assert {"regex", "regex-split", "split-pattern"} <= report["capabilities"].keys()
                 assert "split-binary-pattern" not in report["capabilities"]
+            elif name in {"regex-scan", "map-new"}:
+                assert {"regex", "regex-scan", "regex-captures"} <= report["capabilities"].keys()
+                assert ("map-new" in report["capabilities"]) == (name == "map-new")
             elif name == "enum-reduce":
                 assert {"enum-reduce", "enum-reduce-layouts", "custom-enumerable", "bit-segments"} <= report["capabilities"].keys()
             elif name == "into-bits":
@@ -459,6 +511,8 @@ if __name__ == "__main__":
         check_string_join(fixtures / "string-join.ex", paths, root, env)
         check_string_split(fixtures / "string-split.ex", paths, root, env)
         check_regex_split(fixtures / "regex-split.ex", paths, root, env)
+        check_regex_scan(fixtures / "regex-scan.ex", paths, root, env)
+        check_map_new(fixtures / "regex-scan.ex", paths, root, env)
         check_enum_each(fixtures / "collectable.ex", paths, root, env)
         check_enum_filter(fixtures / "collectable.ex", paths, root, env)
         check_find_index(fixtures / "collectable.ex", paths, root, env)

@@ -131,6 +131,7 @@ impl Analyzer<'_> {
         let list_map = operation == Iteration::ListMap;
         let each = operation == Iteration::EnumEach;
         let filter = operation == Iteration::EnumFilter;
+        let map = operation == Iteration::MapNew;
         let (source_index, callee_index) = if list_map { (1, 0) } else { (0, 1) };
         let source = &args[source_index];
         let callee = &args[callee_index];
@@ -219,7 +220,9 @@ impl Analyzer<'_> {
             if each {
                 local("result", Type::Atom, ExprKind::Block(vec![loop_body, ok()]))
             } else {
-                let (ty, collection) = if join && mapped == Type::Binary {
+                let (ty, collection) = if map {
+                    self.map_collection(None, mapped, span)?
+                } else if join && mapped == Type::Binary {
                     (Type::Binary, ForCollection::Binary)
                 } else {
                     (self.shapes.list(Some(collected)), ForCollection::List)
@@ -240,6 +243,8 @@ impl Analyzer<'_> {
             self.iteration_callback(callee, function, 1)?;
             let result = if each {
                 ok()
+            } else if map {
+                local("empty", self.shapes.map(None), ExprKind::Map(Vec::new()))
             } else if join {
                 local("empty", Type::Binary, ExprKind::Binary(Vec::new()))
             } else {
@@ -673,40 +678,50 @@ impl Analyzer<'_> {
             let Some(element) = element else {
                 return Ok((seed.ty, ForCollection::Seed));
             };
-            let seed_entry = *seed_entry;
-            if let Some(Shape::Tuple(fields)) = self.shapes.get(element)
-                && let [item_key, item_value] = fields.as_slice()
-                && self.shapes.is_map_key(*item_key)
-            {
-                let item_entry = (*item_key, *item_value);
-                let (key, value) = match seed_entry {
-                    Some((key, value)) => (
-                        self.shapes.union([key, item_entry.0]),
-                        self.shapes.union([value, item_entry.1]),
-                    ),
-                    None => item_entry,
-                };
-                let ty = self.shapes.map(Some((key, value)));
-                return Ok((
-                    ty,
-                    ForCollection::Map {
-                        key,
-                        value,
-                        seed_entry,
-                        item_entry,
-                    },
-                ));
-            }
-            return Err(self.reject(
-                "EXN-TYPE-UNRESOLVED",
-                "map collector requires a key-value pair with a scalar or fixed-layout tuple key",
-                body_span,
-            ));
+            return self.map_collection(*seed_entry, element, body_span);
         }
         Err(self.reject(
             "EXN-TYPE-UNRESOLVED",
             "comprehension collector requires an empty list, binary, or typed map",
             &seed.span,
+        ))
+    }
+
+    fn map_collection(
+        &mut self,
+        seed_entry: Option<(Type, Type)>,
+        element: Type,
+        span: &Span,
+    ) -> Result<(Type, ForCollection), Diagnostic> {
+        let item_entry = match self.shapes.get(element) {
+            Some(Shape::Tuple(fields)) => match fields.as_slice() {
+                [key, value] if self.shapes.is_map_key(*key) => Some((*key, *value)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some((item_key, item_value)) = item_entry else {
+            return Err(self.reject(
+                "EXN-TYPE-UNRESOLVED",
+                "map collector requires a key-value pair with a scalar or fixed-layout tuple key",
+                span,
+            ));
+        };
+        let (key, value) = match seed_entry {
+            Some((key, value)) => (
+                self.shapes.union([key, item_key]),
+                self.shapes.union([value, item_value]),
+            ),
+            None => (item_key, item_value),
+        };
+        Ok((
+            self.shapes.map(Some((key, value))),
+            ForCollection::Map {
+                key,
+                value,
+                seed_entry,
+                item_entry: (item_key, item_value),
+            },
         ))
     }
 

@@ -83,7 +83,7 @@ impl RegexProgram {
         let mut parts = None;
         let mut output = Vec::new();
         let mut cursor = 0;
-        self.scan(input, |captures| {
+        self.scan(input, 0, |captures| {
             let (start, end) = (captures[0], captures[1]);
             if start < cursor || end < start {
                 return Err(RuntimeError::RegexOptions);

@@ -13,9 +13,19 @@ fn advance_match_offset(subject: &[u8], start: usize, utf8: bool, crlf: bool) ->
 }
 
 impl RegexProgram {
+    pub(super) fn scan_subject(
+        &self,
+        subject: &[u8],
+        offset: usize,
+        mut visit: impl FnMut(RegexCaptures<'_>) -> Result<(), RuntimeError>,
+    ) -> Result<(), RuntimeError> {
+        self.scan(subject, offset, |offsets| visit(RegexCaptures(offsets)))
+    }
+
     fn scan(
         &self,
         subject: &[u8],
+        mut offset: usize,
         mut visit: impl FnMut(&[usize]) -> Result<(), RuntimeError>,
     ) -> Result<(), RuntimeError> {
         const INFO_ALLOPTIONS: u32 = 0;
@@ -36,7 +46,6 @@ impl RegexProgram {
             }
             Ok(())
         };
-        let mut offset = 0;
         let mut validated_utf8 = false;
         while offset <= subject.len() {
             // The first match validates the subject. Later offsets must still

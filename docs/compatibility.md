@@ -145,6 +145,8 @@ The frontend extracts source bytes and options from literal `~r` and `~R` values
 
 `Regex.replace/3` accepts a binary replacement with numbered captures and escaped backslashes. The tests compare the original RPN comment cleanup, empty matches, CRLF and Unicode offsets, missing captures, and malformed replacement diagnostics with pinned Elixir. Template errors are reported only if a match exists. [Elixir replacement semantics](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/lib/regex.ex#L809-L973)
 
+`Regex.scan/2,3` returns capture rows for every match and uses the same typed capture selection and byte offsets as `Regex.run/3`. Tests distinguish an empty scan from empty rows, cover missing and named groups, and verify Unicode byte offsets and offset errors.
+
 The native regex scan reuses match storage and validates a UTF-8 subject once on ordinary character boundaries. For two native release builds running on one logical CPU, replacing every `é` in a 16 KiB subject fell from 95.36 ms to 3.60 ms after removing repeated validation. The 64 KiB case fell from 887.49 ms to 8.00 ms. Each median uses five interleaved measurements after two warm-up runs per build, includes process startup and output, and checks the full result.
 
 Native `Float.to_string/1`, `:erlang.float_to_binary/2` with `[:short]`, and float interpolation link the shortest decimal formatter from the pinned OTP source. The differential corpus decodes unaligned 64-bit fields and compares the exact spelling for positive and negative zero, subnormals, finite extremes, and 2,048 seeded bit patterns. It also checks that NaN and infinity fail the float pattern and that regex interpolation preserves the float text. The hello-world fixture omits the formatter. [OTP shortest float conversion](https://github.com/erlang/otp/blob/OTP-28.5.0.8/erts/emulator/ryu/d2s.c)
@@ -180,6 +182,8 @@ When `Enum.join/1` immediately consumes `Enum.map/2` with binary results, the ge
 `String.split/2,3` accepts a single binary delimiter and literal `parts` and `trim` options. Nonempty delimiters split by byte position. An empty delimiter splits at grapheme boundaries, including the leading and trailing empty pieces when requested. The tests cover repeated delimiters, invalid UTF-8, Unicode clusters, and early termination at the part limit. A known nonempty delimiter omits the grapheme dependency.
 
 The same split calls also accept a compiled regex. The tests compare retained empty pieces, zero-width matches, Unicode and CRLF offsets, and the remaining bytes at the part limit. Regex splitting shares the native match loop used by replacement and returns slices of the original input.
+
+`Map.new/2` runs a callback over a typed enumerable and builds the map directly from its key-value pairs. The tests verify callback effects in source order, replacement of duplicate keys, distinct integer and float keys, and empty input. The original XML attribute extraction uses `Regex.scan/3` and `Map.new/2` together.
 
 `Enum.reduce/3` supports the same sources with a known two-argument callback. The source, seed, and callback expressions run in that order before traversal. Tests exercise a callback that matches partial-byte bitstrings and moves its accumulator among atom, tuple, and bitstring layouts, including empty input and a custom enumerable.
 
@@ -244,7 +248,7 @@ The original Sparkline uses regex splitting, `Float.parse/1`, `Enum.min/1`, `Enu
 | Numbers to words with its integer-power dependency | Recursive nested list results do not settle on a finite layout after lowering mixed-element `Enum.join/2` |
 | Functional FizzBuzz currying | `:erlang.apply/2` after lowering `:erlang.fun_info/2` for `:arity` |
 | Regex exercise | An improper list |
-| XML | `Map.new/2` after lowering binary and regex delimiters in `String.split/3` |
+| XML | `String.starts_with?/2` after lowering regex scans and typed `Map.new/2` |
 
 ## M7 reachability and pruning
 

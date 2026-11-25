@@ -86,10 +86,18 @@ pub(super) struct RegexMatch {
 }
 
 impl RegexMatch {
+    pub(super) fn captures(&self) -> RegexCaptures<'_> {
+        RegexCaptures(self.data.offsets(self.count))
+    }
+}
+
+pub(super) struct RegexCaptures<'a>(&'a [usize]);
+
+impl RegexCaptures<'_> {
     pub(super) fn capture_ranges(
         &self,
     ) -> impl ExactSizeIterator<Item = Option<Range<usize>>> + DoubleEndedIterator + '_ {
-        self.data.offsets(self.count).chunks_exact(2).map(capture_range)
+        self.0.chunks_exact(2).map(capture_range)
     }
 }
 
@@ -243,7 +251,7 @@ impl RegexProgram {
 
     pub(super) fn named_ranges(
         &self,
-        found: &RegexMatch,
+        found: &RegexCaptures<'_>,
         selection: Option<&[&[u8]]>,
     ) -> Result<Vec<Option<Range<usize>>>, RuntimeError> {
         let names = self.capture_names()?;
@@ -266,7 +274,7 @@ impl RegexProgram {
 
     pub(super) fn named_entries<'a>(
         &'a self,
-        found: &'a RegexMatch,
+        found: &'a RegexCaptures<'a>,
     ) -> Result<impl Iterator<Item = (&'a [u8], Option<Range<usize>>)> + 'a, RuntimeError> {
         Ok(self
             .capture_names()?
