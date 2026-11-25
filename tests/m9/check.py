@@ -126,6 +126,18 @@ def check_arithmetic_failures(source, application, work, env):
             assert beam.stdout == built.stdout, (beam, built)
 
 
+def check_isolation(source, application, work, env):
+    oracle = ["elixir", "-r", source, "-e", "Logger.configure(level: :none); NativeActorIsolation.main()"]
+    beam = run(oracle, (), work, env)
+    built = run([application["executable"]], (), work, env)
+    assert beam.returncode == built.returncode == 0 and beam.stderr == b"", (beam, built)
+    assert built.stderr == b"** (RuntimeError) worker failed\n", built
+    assert beam.stdout == built.stdout == (
+        b"worker failed\nworker failed\ntrue\noriginal\nfirst,second\n"
+        b"true\nsibling finished\n"
+    ), (beam, built)
+
+
 def check_anonymous_frames(source, application, work, env):
     oracle = ["elixir", "-r", source, "-e", "Logger.configure(level: :none); NativeActorFailures.distinct_frames()"]
     arguments = ("first", "second")
@@ -201,4 +213,5 @@ if __name__ == "__main__":
         check_arithmetic_failures(source / "failures.ex", paths["arithmetic-failures"], work, env)
         check_anonymous_frames(source / "failures.ex", paths["anonymous-frames"], work, env)
         check_races(source / "races.ex", paths["races"], work, env)
+        check_isolation(source / "isolation.ex", paths["isolation"], work, env)
     print("Local actor references, name registration, monitors, and typed exit signals passed")

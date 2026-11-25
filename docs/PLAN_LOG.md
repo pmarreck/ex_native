@@ -78,3 +78,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [C interoperability] Support scoped synchronous C callbacks with explicit lifetimes and verified thread behavior.
 - [x] [C interoperability] Support declared shared libraries in a loader-enabled build profile and verify symbol resolution and loader errors.
 - [x] [M6] Stabilize recursive nested list results and qualify numbers-to-words.
+- [x] [M9] Verify actor failure isolation and lifecycle races against Elixir under G09.

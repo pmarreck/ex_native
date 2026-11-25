@@ -559,6 +559,9 @@
           races = applicationTargetWith "actor" ./tests/m9 "races" "NativeActorRaces.main/0" {
             inherit actorVendor;
           };
+          isolation = applicationTargetWith "actor" ./tests/m9 "isolation" "NativeActorIsolation.main/0" {
+            inherit actorVendor;
+          };
           arithmetic-failures = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.arithmetic/0" {
             inherit actorVendor;
             cargoVendor = bigintVendor;
