@@ -4,7 +4,7 @@ use super::{
 };
 use crate::analysis::{
     Adapter, CollectionArm, CollectorValue, CustomCollector, ForCollection, ForDomain, Iteration,
-    ListDomain, ListPredicate, Projection, ResourceMode, StreamOperation,
+    ListDomain, ListOperation, ListPredicate, Projection, ResourceMode, StreamOperation,
 };
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::{Shape, Shapes};
@@ -918,8 +918,24 @@ impl Analyzer<'_> {
             ty,
             kind,
         };
+        // Keep the already evaluated enumerable in the first subject.
+        let source_reference = || {
+            local(
+                "source",
+                source.ty,
+                ExprKind::CaseValue {
+                    subject: 0,
+                    steps: Vec::new(),
+                },
+            )
+        };
         let adapter = self.resolve_call(&implementation, true, &source.span)?;
-        let (ty, kind) = self.lower_call(implementation.clone(), adapter, vec![source], span)?;
+        let (ty, kind) = self.lower_call(
+            implementation.clone(),
+            adapter,
+            vec![source_reference()],
+            span,
+        )?;
         let ExprKind::Call(target, _) = &kind else {
             unreachable!("declared slice is a source call");
         };
@@ -941,7 +957,7 @@ impl Analyzer<'_> {
             "result",
             descriptor.ty,
             ExprKind::CaseValue {
-                subject: 0,
+                subject: 1,
                 steps: Vec::new(),
             },
         );
@@ -952,7 +968,19 @@ impl Analyzer<'_> {
             span,
         )?;
         let callback = local("callback", ty, kind);
-        self.iteration_callback(&callback, &implementation.to_string(), 3)?;
+        let callable = self.callable(self.shapes.alternatives(&callback.ty)[0], &callback.span)?;
+        let arity = callable.target.arity - callable.captures.len();
+        if !matches!(arity, 1 | 3) {
+            return Err(self.reject(
+                "EXN-CALL",
+                format!("{implementation} requires a function of arity 1 or 3"),
+                &callback.span,
+            ));
+        }
+        self.iteration_callback(&callback, &implementation.to_string(), arity)?;
+        // Callback dispatch can introduce another case. A local binding keeps
+        // the original source accessible after that case shadows its subjects.
+        let source_binding = u32::MAX;
         let body = if size == 0 {
             local(
                 "empty",
@@ -966,11 +994,19 @@ impl Analyzer<'_> {
             // The proven size is nonnegative and amount is negative, so this
             // sum is exact even for the minimum signed amount.
             let start = (size + amount).max(0);
-            let args = vec![
-                integer("start", start),
-                integer("amount", size - start),
-                integer("step", 1),
-            ];
+            let args = if arity == 1 {
+                vec![local(
+                    "callback_source",
+                    source.ty,
+                    ExprKind::Variable(source_binding),
+                )]
+            } else {
+                vec![
+                    integer("start", start),
+                    integer("amount", size - start),
+                    integer("step", 1),
+                ]
+            };
             let (ty, kind) = self.invoke_values(&id, span, callback, args)?;
             if !self.shapes.is_list_domain(ty) {
                 return Err(self.reject(
@@ -979,17 +1015,31 @@ impl Analyzer<'_> {
                     span,
                 ));
             }
-            local("output", ty, kind)
+            let result = local("output", ty, kind);
+            if arity == 1 && start > 0 {
+                let (ty, kind) = self.lower_adapter(
+                    Adapter::ListSequence(ListOperation::DropExact(start as u64)),
+                    vec![result],
+                    span,
+                )?;
+                local("suffix", ty, kind)
+            } else {
+                result
+            }
         };
         self.record_capability("enumerable-slice", &implementation.to_string());
         let clause = CaseClause {
             checks: Vec::new(),
-            bindings: Vec::new(),
+            bindings: if arity == 1 && size != 0 {
+                vec![(source_binding, source_reference())]
+            } else {
+                Vec::new()
+            },
             guards: Vec::new(),
             body,
         };
         let (ty, kind) = self.case_expression(
-            vec![descriptor],
+            vec![source, descriptor],
             vec![clause],
             true,
             MatchFailure::Unreachable,

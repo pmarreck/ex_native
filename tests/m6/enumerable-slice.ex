@@ -54,16 +54,53 @@ defimpl Enumerable, for: NativeEmptySlice do
 end
 
 defmodule NativeListSliceCallback do
-  defstruct [:item]
+  defstruct [:mode, :items]
 end
 
 defimpl Enumerable, for: NativeListSliceCallback do
-  def slice(_), do: {:ok, 1, fn source -> [source.item] end}
+  def slice(%{mode: mode}) do
+    IO.puts("list slice")
+    if mode == "slice-error", do: raise("list slice failed")
+    {:ok, 3, callback(mode)}
+  end
 
-  def reduce(%NativeListSliceCallback{item: item}, state, reducer),
-    do: Enumerable.List.reduce([item], state, reducer)
+  defp callback(mode) do
+    IO.puts("list callback prepared")
 
-  def count(_), do: {:ok, 1}
+    fn %NativeListSliceCallback{items: items} ->
+      IO.puts("list callback")
+      if mode == "callback-error", do: raise("list callback failed")
+      items
+    end
+  end
+
+  def reduce(%NativeListSliceCallback{items: items}, state, reducer) do
+    IO.puts("list reduce")
+    Enumerable.List.reduce(items, state, reducer)
+  end
+
+  def count(_), do: {:ok, 3}
+  def member?(_, _), do: {:error, __MODULE__}
+end
+
+defmodule NativeEmptyListSlice do
+  defstruct []
+end
+
+defimpl Enumerable, for: NativeEmptyListSlice do
+  def slice(_) do
+    IO.puts("empty list slice")
+    {:ok, 0, callback()}
+  end
+
+  defp callback do
+    IO.puts("empty list callback prepared")
+    &empty_result/1
+  end
+
+  defp empty_result(_source), do: raise("unexpected empty list callback")
+  def reduce(_, state, reducer), do: Enumerable.List.reduce([], state, reducer)
+  def count(_), do: {:ok, 0}
   def member?(_, _), do: {:error, __MODULE__}
 end
 
@@ -89,7 +126,45 @@ defmodule NativeEnumerableSlice do
   end
 
   def list_callback do
-    IO.puts(inspect(Enum.take(%NativeListSliceCallback{item: "tail"}, -1)))
+    [amount, mode, word | _] = System.argv()
+
+    try do
+      result =
+        case amount do
+          "empty" -> Enum.take(empty_list_source(), -2)
+          "argv" -> Enum.take(%NativeListSliceCallback{mode: mode, items: System.argv()}, -1)
+          "argv-tail" ->
+            [_ | arguments] = System.argv()
+            Enum.take(%NativeListSliceCallback{mode: mode, items: arguments}, -1)
+
+          "last" -> Enum.take(list_source(mode, word), -1)
+          "two" -> Enum.take(list_source(mode, word), -2)
+          _ -> Enum.take(list_source(mode, word), -9)
+        end
+
+      IO.puts(inspect(result))
+    rescue
+      error in RuntimeError -> IO.puts(error.message)
+    end
+  end
+
+  defp list_source(mode, word) do
+    IO.puts("list argument")
+    if mode == "argument-error", do: raise("list argument failed")
+    items =
+      case mode do
+        "short" -> [word]
+        "missing" -> []
+        "argv-mixed" -> System.argv()
+        _ -> ["first", "second", word]
+      end
+
+    %NativeListSliceCallback{mode: mode, items: items}
+  end
+
+  defp empty_list_source do
+    IO.puts("list argument")
+    %NativeEmptyListSlice{}
   end
 
   defp source(mode, word) do

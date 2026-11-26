@@ -47,6 +47,18 @@ impl<T> List<T> {
         self.len
     }
 
+    fn drop_prefix(&self, count: usize) -> Option<Self> {
+        let len = self.len.checked_sub(count)?;
+        let mut next = self.head.as_ref();
+        for _ in 0..count {
+            next = next.expect("checked prefix length").next.as_ref();
+        }
+        Some(Self {
+            head: next.cloned(),
+            len,
+        })
+    }
+
     fn match_prefix<const N: usize>(&self, exact: bool) -> Option<([&T; N], Self)> {
         if self.len < N || (exact && self.len != N) {
             return None;

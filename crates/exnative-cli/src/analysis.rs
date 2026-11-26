@@ -288,6 +288,7 @@ pub enum ListOperation {
     Min,
     Max,
     Take,
+    DropExact(u64),
     Fetch,
 }
 
@@ -846,6 +847,7 @@ impl Adapter {
             Self::ListSequence(ListOperation::Min) => "Enum.min/1",
             Self::ListSequence(ListOperation::Max) => "Enum.max/1",
             Self::ListSequence(ListOperation::Take) => "Enum.take/2",
+            Self::ListSequence(ListOperation::DropExact(_)) => "Enum.drop_exact/2",
             Self::ListSequence(ListOperation::Fetch) => "Enum.fetch/2",
             Self::StreamIterate => "Stream.iterate/2",
             Self::StreamUnfold => "Stream.unfold/2",
@@ -2456,6 +2458,7 @@ pub enum ExprKind {
         index: Option<Box<TypedExpr>>,
         element: Option<Type>,
         hit: Option<Type>,
+        origin: Option<FunctionId>,
     },
     BinaryCopy(Box<TypedExpr>, Box<TypedExpr>),
     Variable(u32),
@@ -7730,7 +7733,10 @@ impl Analyzer<'_> {
                     None
                 };
                 let ty = match operation {
-                    ListOperation::Reverse | ListOperation::Take => self.shapes.list(element),
+                    ListOperation::DropExact(_) if list.ty == Type::BinaryList => Type::BinaryList,
+                    ListOperation::Reverse | ListOperation::Take | ListOperation::DropExact(_) => {
+                        self.shapes.list(element)
+                    }
                     ListOperation::Fetch => self.shapes.union(hit.into_iter().chain([Type::Atom])),
                     ListOperation::Min | ListOperation::Max => {
                         let ty = element.unwrap_or(Type::Atom);
@@ -7750,6 +7756,8 @@ impl Analyzer<'_> {
                         index,
                         element,
                         hit,
+                        origin: matches!(operation, ListOperation::DropExact(_))
+                            .then(|| self.stack_origin()),
                     },
                 )
             }

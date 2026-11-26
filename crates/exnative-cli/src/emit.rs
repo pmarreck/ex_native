@@ -4882,6 +4882,7 @@ fn expression<'a>(
             index,
             element,
             hit,
+            origin,
         } => {
             rust.push_str("{ let _list = ");
             expression(list, indices, rust, line, mappings, representation);
@@ -4893,7 +4894,15 @@ fn expression<'a>(
             } else {
                 rust.push_str("; ");
             }
-            let read = list_sequence(*operation, list.ty, *element, *hit, expr.ty, representation);
+            let read = list_sequence(
+                *operation,
+                list.ty,
+                *element,
+                *hit,
+                expr.ty,
+                representation,
+                origin.as_ref().map(|origin| (origin, &expr.span)),
+            );
             write!(rust, "{read} }}").unwrap();
         }
         ExprKind::Variable(binding) => {
@@ -6081,12 +6090,21 @@ fn list_sequence(
     hit: Option<Type>,
     result: Type,
     representation: Representation<'_>,
+    origin: Option<(&FunctionId, &Span)>,
 ) -> String {
     let shapes = representation.shapes;
     if let (Type::Shape(id), Some(Shape::Union(members))) = (source, shapes.get(source)) {
         let mut selected = String::from("match _list { ");
         for (index, &member) in members.iter().enumerate() {
-            let arm = list_sequence(operation, member, element, hit, result, representation);
+            let arm = list_sequence(
+                operation,
+                member,
+                element,
+                hit,
+                result,
+                representation,
+                origin,
+            );
             write!(selected, "Shape{id}::V{index}(_list) => {{ {arm} }}, ").unwrap();
         }
         selected.push('}');
@@ -6094,6 +6112,25 @@ fn list_sequence(
     }
 
     let missing = || coerce("\"error\"", Type::Atom, result, shapes);
+    let drop_exact = |count| {
+        let function = builtin_function_info("Enum.drop_exact/2");
+        let (owner, span) = origin.expect("exact drop has a source location");
+        let error = located_error(
+            format!(
+                "RuntimeError::SourceFunctionClause({function}, Some(Box::new(NativeClauseReport {{ \
+             arguments: Box::new([\"[]\".into(), ({count}u64 - _list.len() as u64).to_string()]), \
+             attempts: Box::new([ \
+                 NativeClauseAttempt {{ text: \"defp drop_exact(+list+, -0-)\".into(), unexamined: false }}, \
+                 NativeClauseAttempt {{ text: \"defp drop_exact(-[_ | tail]-, +amount+)\".into(), unexamined: false }}, \
+             ]), total: 2 }})))"
+            ),
+            owner,
+            span,
+        );
+        format!(
+            "usize::try_from({count}u64).ok().and_then(|count| _list.drop_prefix(count)).ok_or_else(|| {error})?"
+        )
+    };
     let Some(source_element) = list_element(source, shapes) else {
         return match operation {
             ListOperation::Reverse | ListOperation::Take => match element {
@@ -6101,6 +6138,14 @@ fn list_sequence(
                 None => "List::<()>::from_array([])".into(),
             },
             ListOperation::Fetch => missing(),
+            ListOperation::DropExact(count) => {
+                let item = element
+                    .map_or_else(|| "()".into(), |element| type_name(element, representation));
+                format!(
+                    "let _ = {}; List::<{item}>::from_array([])",
+                    drop_exact(count)
+                )
+            }
             ListOperation::Min | ListOperation::Max => format!(
                 "Err::<{}, _>(RuntimeError::EmptyEnumeration)?",
                 type_name(result, representation)
@@ -6114,6 +6159,16 @@ fn list_sequence(
         ListOperation::Reverse => format!("List::reversed({items})"),
         ListOperation::Take => format!(
             "let _skip = if _negative {{ _list.len().saturating_sub(_offset) }} else {{ 0 }}; List::from_values(({items}).skip(_skip).take(_offset).collect::<Vec<_>>().into_iter())"
+        ),
+        ListOperation::DropExact(count)
+            if source_element == element
+                && (source != Type::BinaryList || result == Type::BinaryList) =>
+        {
+            drop_exact(count)
+        }
+        ListOperation::DropExact(count) => format!(
+            "let _list = {}; List::from_values(({items}).collect::<Vec<_>>().into_iter())",
+            drop_exact(count)
         ),
         ListOperation::Fetch => {
             let hit = hit.expect("nonempty layout can produce a tuple");
@@ -6778,6 +6833,11 @@ fn tagged_failure_payload(exception: MatchException, value: &str) -> String {
 }
 
 fn builtin_function_clause(formatted: &str) -> String {
+    let function = builtin_function_info(formatted);
+    format!("RuntimeError::SourceFunctionClause({function}, None)")
+}
+
+fn builtin_function_info(formatted: &str) -> String {
     let (qualified, arity) = formatted.rsplit_once('/').expect("builtin signature arity");
     let (module, name) = qualified.split_once('.').expect("builtin signature name");
     let module = module
@@ -6785,7 +6845,7 @@ fn builtin_function_clause(formatted: &str) -> String {
         .map_or_else(|| format!("Elixir.{module}"), str::to_owned);
     let name = name.trim_matches('"');
     format!(
-        "RuntimeError::SourceFunctionClause(&FunctionClauseInfo {{ module: {module:?}, name: {name:?}, arity: {arity}, formatted: {formatted:?} }}, None)"
+        "&FunctionClauseInfo {{ module: {module:?}, name: {name:?}, arity: {arity}, formatted: {formatted:?} }}"
     )
 }
 

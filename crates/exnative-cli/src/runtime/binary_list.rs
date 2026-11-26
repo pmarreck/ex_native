@@ -27,6 +27,13 @@ impl BinaryList {
         self.as_slice().len()
     }
 
+    fn drop_prefix(&self, count: usize) -> Option<Self> {
+        (count <= self.len()).then(|| Self {
+            items: self.items.clone(),
+            start: self.start + count,
+        })
+    }
+
     fn first(&self) -> Option<&Binary> {
         self.as_slice().first()
     }

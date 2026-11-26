@@ -1046,6 +1046,7 @@
         enumerable-completion = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.post_effect/0" bigintVendor;
         enumerable-take = applicationFor comprehensionFixtures "enumerable-take" "NativeEnumerableTake.main/0" null;
         enumerable-slice = applicationFor comprehensionFixtures "enumerable-slice" "NativeEnumerableSlice.main/0" null;
+        enumerable-list-slice = applicationFor comprehensionFixtures "enumerable-slice" "NativeEnumerableSlice.list_callback/0" null;
         enumerable-cleanup = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.enumerable_cleanup/0" null;
         changing-collector = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.changing_collector/0" null;
         enum-map = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.mapping/0" null;

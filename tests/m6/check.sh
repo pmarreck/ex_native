@@ -382,9 +382,45 @@ enum_slice empty ok $'argument\nempty slice\nempty callback prepared\n[]\n'
 enum_slice last argument-error $'argument\nargument failed\n'
 enum_slice last slice-error $'argument\nslice\nslice failed\n'
 enum_slice last callback-error "$slice_prefix"$'callback 2 1 1\ncallback failed\n'
-reference 0 enumerable-slice NativeEnumerableSlice.list_callback
-expect_bytes "$stdout" $'["tail"]\n'
-diagnostic enumerable-slice NativeEnumerableSlice.list_callback EXN-CALL 'requires a function of arity 3'
+
+enum_list_slice() {
+    check enumerable-list-slice enumerable-slice NativeEnumerableSlice.list_callback "$3" "$1" "$2" café
+}
+
+list_slice_prefix=$'list argument\nlist slice\nlist callback prepared\nlist callback\n'
+enum_list_slice last ok "$list_slice_prefix"$'["café"]\n'
+enum_list_slice two ok "$list_slice_prefix"$'["second", "café"]\n'
+enum_list_slice clamp ok "$list_slice_prefix"$'["first", "second", "café"]\n'
+enum_list_slice last argv-mixed "$list_slice_prefix"$'["café"]\n'
+argv_slice_prefix=$'list slice\nlist callback prepared\nlist callback\n'
+enum_list_slice argv ok "$argv_slice_prefix"$'["café"]\n'
+check enumerable-list-slice enumerable-slice NativeEnumerableSlice.list_callback "$argv_slice_prefix"$'["tail"]\n' argv-tail ok café tail
+enum_list_slice empty ok $'list argument\nempty list slice\nempty list callback prepared\n[]\n'
+enum_list_slice last argument-error $'list argument\nlist argument failed\n'
+enum_list_slice last slice-error $'list argument\nlist slice\nlist slice failed\n'
+enum_list_slice last callback-error "$list_slice_prefix"$'list callback failed\n'
+
+slice_clause_details() {
+    awk '
+        /The following arguments were given to Enum.drop_exact/ { details = 1 }
+        details { sub(/[[:blank:]]+$/, ""); print }
+        /^ +defp drop_exact\(-\[/ { exit }
+    ' "$stderr"
+}
+
+error='** (FunctionClauseError) no function clause matching in Enum.drop_exact/2'
+executable=$(artifact enumerable-list-slice executable) || exit
+for mode in short missing; do
+    reference 1 enumerable-slice NativeEnumerableSlice.list_callback last "$mode" café
+    expect_bytes "$stdout" "$list_slice_prefix"
+    starts_with_error "$error"
+    details=$(slice_clause_details) || exit
+    [[ -n $details ]] || die 'missing Elixir slice clause details'
+    run 1 "$executable" last "$mode" café
+    expect_bytes "$stdout" "$list_slice_prefix"
+    starts_with_error "$error"
+    [[ $(slice_clause_details) == "$details" ]] || { cat "$stderr" >&2; die 'wrong slice clause details'; }
+done
 
 for policy in always success; do
     for mode in range list empty; do
@@ -537,6 +573,12 @@ while IFS= read -r name; do
                 and has("Enumerable.NativeEmptySlice.callback/0")
                 and (has("Enumerable.NativeDeclaredSlice.reduce/3") | not)
                 and (has("Enumerable.NativeEmptySlice.empty_result/3") | not)' ;;
+        enumerable-list-slice)
+            require_capabilities enumerable-slice
+            graph '.functions | has("Enumerable.NativeListSliceCallback.callback/1")
+                and has("Enumerable.NativeEmptyListSlice.callback/0")
+                and (has("Enumerable.NativeListSliceCallback.reduce/3") | not)
+                and (has("Enumerable.NativeEmptyListSlice.empty_result/1") | not)' ;;
         for-enumerable-result) require_capabilities custom-enumerable enumerable-completion for-reduce for-reduce-layouts list-or-range-enumerable ;;
         enumerable-branches|enumerable-mixed-cleanup)
             require_capabilities custom-enumerable enumerable-cleanup enumerable-completion list-or-range-enumerable ;;
