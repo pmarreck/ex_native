@@ -2162,6 +2162,7 @@
         '';
       };
       phoenixBenchmark = import ./benchmarks/http/phoenix/bench-package.nix { inherit pkgs; };
+      phoenixAcceptance = import ./nix/phoenix-acceptance.nix { inherit pkgs; };
       httpBenchmark = pkgs.writeShellApplication {
         name = "exnative-http-benchmark";
         runtimeInputs = [ pkgs.bash pkgs.bubblewrap pkgs.coreutils pkgs.util-linux ];
@@ -2216,6 +2217,11 @@
         windows-arm64-wine-check = windowsArm64WineCheck;
         bench = benchmark;
         bench-http = httpBenchmark;
+        phoenix-generated-source = phoenixAcceptance.source;
+        phoenix-generator = phoenixAcceptance.generator;
+        phoenix-dependencies = phoenixAcceptance.dependencies;
+        phoenix-beam-check = phoenixAcceptance.beamCheck;
+        phoenix-reference = phoenixAcceptance.reference;
         release-check = releaseCheck;
         cross-application-probes = crossApplications;
         compiler-linux-arm64 = arm64Compiler;
@@ -2252,6 +2258,7 @@
         sdk-link = macosSdkLinkCheck;
       };
       checks.${system} = {
+        phoenixBeam = phoenixAcceptance.beamCheck;
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;

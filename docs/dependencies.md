@@ -81,6 +81,14 @@ Unicode 17.0 release source and its database readme.
   uses Apache-2.0 with the LLVM exception and is a development test input.
 - QEMU 11.1.2 runs the Linux arm64 application fixture during qualification.
   The pinned user-mode package is a development test input under GPL-2.0-or-later.
+- The Phoenix reference uses the MIT-licensed `phx_new` 1.8.17 generator and
+  the dependency versions in [its Mix lockfile](../tests/phoenix/mix.lock).
+  These inputs support the BEAM reference and compatibility tests; they are
+  not added to every ExNative executable. The reference release retains a
+  link to its dependency source bundle and those packages' license records.
+  LazyHTML's test parser builds against the Apache-2.0 Lexbor revision
+  `244b84956a6dc7eec293781d051354f351274c46`, pinned in the
+  [reference builder](../nix/phoenix-acceptance.nix).
 - The [Nix pins](../flake.lock), [Rust toolchain](../rust-toolchain.toml),
   [C runtime builder](../nix/c-runtime.nix), and
   [application builder](../nix/application.nix) identify the canonical sources.

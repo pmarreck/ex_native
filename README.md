@@ -115,6 +115,11 @@ example does not reproduce Phoenix's application framework, routing features,
 ecosystem, or operational capabilities. Its throughput result is not evidence
 that ExNative can replace Phoenix or compile a Phoenix application.
 
+The [LiveView counter reference](examples/phoenix-counter/README.md) defines a
+full generated Phoenix application with PostgreSQL-backed shared state. It runs
+on BEAM as the behavioral reference for the planned native implementation.
+Native Mix/Phoenix application compilation is not implemented.
+
 ExNative uses the same `:math` implementation across both Linux link
 modes. Stock OTP uses the platform math library. The linked Elixir example
 shows six inputs with a one-ULP result difference between pinned glibc and

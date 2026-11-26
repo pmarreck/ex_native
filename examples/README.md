@@ -12,6 +12,11 @@ Compare ExNative and Elixir startup and warmed execution with [`./bm`](../benchm
 
 The [math libc comparison](math-libc.md) runs an ordinary Elixir script with two pinned OTP builds and shows their exact float input and output bits.
 
+The [LiveView counter reference](phoenix-counter/README.md) adds a PostgreSQL-backed
+interactive page to a generated Phoenix application. It currently runs on BEAM
+as a reference for future ExNative compatibility; native Mix/Phoenix compilation
+is not implemented.
+
 ## Native executable
 
 A source file can use `.ex`, `.exs`, or `.exn`. In `.ex` and `.exs`,

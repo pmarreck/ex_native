@@ -28,6 +28,29 @@ cookies and sessions, configuration, and application supervision. Inventory
 development server, rebuild/reload, migrations, and Mix task requirements.
 Explicitly classify each as verified, unsupported, or deferred with a reason.
 
+The owner requested a concrete LiveView example. The acceptance source adds
+a `/counter` page to the generated application. Its value lives in PostgreSQL;
+an atomic update increments it, and PubSub broadcasts changes to connected
+visitors. Cover connected events, cross-visitor updates, a new connection
+reading saved data, concurrent increments, and transaction rollback. Keep this
+same source as the native acceptance target. A passing BEAM reference is a
+prerequisite, not completion of native Phoenix support.
+
+The reference source is generated with pinned `phx_new` 1.8.17. Retain the
+default LiveView, Ecto/PostgreSQL, assets, mailer, dashboard, and development
+dependencies. Normalize only test secrets and the framework version pin;
+compare independent generations for reproducibility. Lock development and
+test dependencies as well as production dependencies. Build native test tools
+from declared sources and provide pinned asset executables, with no downloads
+during ordinary compilation.
+
+The current compiler rejects a project directory with `EXN-BUILD` and
+`expected an ordinary file`. Source inspection confirms a single-file capture
+path and a small explicit library-definition fallback list. The next compiler
+work must add project/dependency loading and preserve source diagnostics before
+the runtime compatibility gaps can be assessed from this application. Do not
+replace its framework modules with a minimal HTTP server to pass the checks.
+
 Database acceptance must exercise an actual database through the application's
 ordinary adapter stack. Start with pinned Ecto/PostgreSQL and cover connection
 pooling, parameter binding, queries, transactions and rollback, migrations,
