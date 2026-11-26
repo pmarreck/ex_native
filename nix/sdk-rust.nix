@@ -1,15 +1,17 @@
-{ pkgs, rustSpec }:
+{ pkgs, rustSpec, hostPackages ? pkgs.pkgsMusl }:
 let
-  target = "x86_64-unknown-linux-musl";
-  release = pkgs.pkgsMusl.rust-bin.nightly.${pkgs.lib.removePrefix "nightly-" rustSpec.channel};
+  host = hostPackages.stdenv.hostPlatform;
+  target = host.config;
+  platform = if host.isAarch64 then "linux-arm64" else "linux-amd64";
+  release = hostPackages.rust-bin.nightly.${pkgs.lib.removePrefix "nightly-" rustSpec.channel};
   names = [ "cargo" "rustc" "rust-std" ];
   archives = pkgs.lib.genAttrs names (name: let source = release.${name}.src; in pkgs.fetchurl {
     inherit (source) url;
     sha256 = source.outputHash;
   });
   sources = map (name: archives.${name}) names;
-  musl = pkgs.pkgsMusl.musl;
-  gcc = pkgs.pkgsMusl.gccForLibs;
+  musl = hostPackages.musl;
+  gcc = hostPackages.gccForLibs;
   libgcc = gcc.libgcc;
   provenance = pkgs.writeText "rust-components.json" (builtins.toJSON {
     channel = rustSpec.channel;
@@ -33,9 +35,9 @@ let
   });
 in
 assert pkgs.lib.hasPrefix "nightly-" rustSpec.channel;
-assert builtins.elem target rustSpec.targets;
+assert host.isLinux && host.isMusl && (host.isAarch64 || host.isx86_64);
 assert builtins.all (name: release.${name}.platform == target) names;
-pkgs.runCommand "exnative-sdk-rust-linux-amd64" {
+pkgs.runCommand "exnative-sdk-rust-${platform}" {
   inherit sources;
   allowedReferences = [ ];
   nativeBuildInputs = [ pkgs.gnutar pkgs.xz pkgs.patchelf ];

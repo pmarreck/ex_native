@@ -13,7 +13,8 @@ test_all() {
   nix build "${checks[@]}" --no-link -L &&
     nix run .#host-check &&
     nix run .#sdk-linux-amd64-host-check &&
-    nix run .#sdk-linux-amd64-gnu-host-check
+    nix run .#sdk-linux-amd64-gnu-host-check &&
+    nix run .#sdk-linux-arm64-host-check
 }
 if [[ $# == 0 ]]; then
   test_all

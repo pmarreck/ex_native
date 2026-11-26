@@ -246,8 +246,10 @@
           };
         }
       ));
-      sdkLinuxAmd64 = import ./nix/sdk-linux-amd64.nix {
+      sdkLinuxAmd64 = import ./nix/sdk-linux.nix {
         inherit pkgs smallSysroot fastAllocator;
+        platform = "linux-amd64";
+        triple = target;
         compiler = portableCompiler;
         layout = sdkFullLayout;
         frontend = ./frontend;
@@ -261,7 +263,7 @@
         ryu = floatShort;
         notices = applicationNotices;
       };
-      sdkLinuxAmd64Archive = pkgs.runCommand "exnative-sdk-linux-amd64-archive" {
+      sdkLinuxArchive = platform: sdk: pkgs.runCommand "exnative-sdk-${platform}-archive" {
         allowedReferences = [ ];
         nativeBuildInputs = [ pkgs.gnutar pkgs.zstd ];
       } ''
@@ -269,9 +271,10 @@
         mkdir "$out"
         tar --format=posix --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
           --pax-option=exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime \
-          -C ${sdkLinuxAmd64} -cf - . |
-          zstd -q -T1 -3 -o "$out/exnative-sdk-linux-amd64.tar.zst"
+          -C ${sdk} -cf - . |
+          zstd -q -T1 -3 -o "$out/exnative-sdk-${platform}.tar.zst"
       '';
+      sdkLinuxAmd64Archive = sdkLinuxArchive "linux-amd64" sdkLinuxAmd64;
       sdkHostFixtures = pkgs.runCommand "exnative-sdk-host-fixtures" { allowedReferences = [ ]; } ''
         mkdir "$out"
         install -m644 ${./tests/m1/sdk-macro.ex} "$out/macro.ex"
@@ -311,12 +314,81 @@
         done
         ln -s ${crossRust} sdk/lib/exnative/rust
       '';
+      arm64Target = "aarch64-unknown-linux-musl";
       arm64Compiler = compilerFor {
-        triple = "aarch64-unknown-linux-musl";
+        triple = arm64Target;
         platform = "linux-arm64";
         toolchain = crossRust;
         portable = true;
         runner = "${pkgs.qemu-user}/bin/qemu-aarch64";
+      };
+      crossMuslArm64 = pkgs.pkgsCross.aarch64-multiplatform-musl;
+      arm64Otp = import ./nix/arm64-otp-cross.nix { inherit pkgs crossMuslArm64; };
+      arm64Pcre2 = cRuntime.buildRegexPcre2 crossMuslArm64;
+      arm64Ryu = cRuntime.buildFloatShort crossMuslArm64;
+      arm64FastAllocator = crossMuslArm64.mimalloc.overrideAttrs (old: {
+        cmakeFlags = (old.cmakeFlags or [ ]) ++ [ "-DMI_OVERRIDE=OFF" "-DMI_BUILD_SHARED=OFF" "-DMI_BUILD_TESTS=OFF" ];
+        doCheck = false;
+      });
+      arm64SmallSysroot = import ./nix/small-sysroot.nix {
+        inherit pkgs;
+        rust = crossRust;
+        rustWithSources = pkgs.rust-bin.fromRustupToolchain (rustSpec // {
+          targets = rustSpec.targets ++ [ arm64Target ];
+          components = rustSpec.components ++ [ "rust-src" ];
+        });
+        target = arm64Target;
+      };
+      sdkLinuxArm64 = import ./nix/sdk-linux.nix {
+        inherit pkgs;
+        platform = "linux-arm64";
+        triple = arm64Target;
+        smallSysroot = arm64SmallSysroot;
+        fastAllocator = arm64FastAllocator;
+        compiler = arm64Compiler;
+        layout = pkgs.writeText "exnative-toolchain.json" (builtins.toJSON (
+          sdkLayoutContent // { native = sdkLayoutContent.native // { triple = arm64Target; }; }
+        ));
+        frontend = ./frontend;
+        beam = import ./nix/portable-otp.nix {
+          inherit pkgs elixir;
+          muslPackages = crossMuslArm64;
+          erlang = arm64Otp;
+        };
+        rust = import ./nix/sdk-rust.nix {
+          inherit pkgs rustSpec;
+          hostPackages = crossMuslArm64;
+        };
+        vendor = sdkVendor;
+        pcre2 = arm64Pcre2.out;
+        ryu = arm64Ryu;
+        notices = import ./nix/application-notices.nix {
+          inherit pkgs rust elixir;
+          erlang = arm64Otp;
+          regexPcre2 = arm64Pcre2;
+          fastAllocator = arm64FastAllocator;
+          vendors = [ bigintVendor graphemeVendor mathVendor smallAllocatorVendor networkVendor ];
+          platformLabel = "Linux ARM64";
+          includeGlibc = false;
+        };
+      };
+      sdkLinuxArm64Archive = sdkLinuxArchive "linux-arm64" sdkLinuxArm64;
+      sdkLinuxArm64Fixtures = pkgs.runCommand "exnative-sdk-arm64-host-fixtures" {
+        allowedReferences = [ ];
+      } ''
+        mkdir "$out"
+        install -m644 ${./tests/m1/sdk-arm64-macro.ex} "$out/nif-macro.ex"
+        install -m644 ${./tests/m1/sdk-macro.ex} "$out/macro.ex"
+        install -m644 ${./examples/actor-lifecycle.ex} "$out/actor.ex"
+        install -m644 ${./examples/http-loopback.ex} "$out/http.ex"
+      '';
+      sdkLinuxArm64HostCheck = pkgs.writeShellApplication {
+        name = "exnative-sdk-linux-arm64-host-check";
+        runtimeInputs = [ pkgs.bubblewrap pkgs.binutils pkgs.coreutils pkgs.diffutils pkgs.findutils pkgs.gnugrep pkgs.gnused ];
+        text = ''
+          exec bash ${./tests/m1/sdk-arm64-host.sh} ${sdkLinuxArm64} \
+            ${pkgs.pkgsStatic.qemu-user}/bin/qemu-aarch64 ${pkgs.pkgsStatic.busybox}/bin/busybox ${sdkLinuxArm64Fixtures} "$@"
+        '';
       };
       arm64CompilerProbe = pkgs.runCommand "exnative-linux-arm64-compiler-check" {
         nativeBuildInputs = [ pkgs.binutils pkgs.jq pkgs.qemu-user ];
@@ -1549,6 +1621,9 @@
         compiler-linux-arm64 = arm64Compiler;
         application-notices = applicationNotices;
         sdk-linux-amd64 = sdkLinuxAmd64;
+        sdk-linux-arm64 = sdkLinuxArm64;
+        sdk-linux-arm64-archive = sdkLinuxArm64Archive;
+        sdk-linux-arm64-host-check = sdkLinuxArm64HostCheck;
         sdk-linux-amd64-archive = sdkLinuxAmd64Archive;
         sdk-linux-amd64-gnu-sources = sdkGnu.correspondingSources;
         sdk-linux-amd64-gnu-host-check = sdkLinuxAmd64GnuHostCheck;

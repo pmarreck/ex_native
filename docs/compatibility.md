@@ -613,3 +613,11 @@ The release FFI fixture requires `GLIBC_2.34` and `GCC_4.2.0` from the host's `l
 The deployment check runs the GNU application in an empty filesystem root with the declared ABI libraries and the two FFI test libraries. The fixture's ELF has no RUNPATH, RPATH, or Nix store references. The development build retains a link to the compiled artifact in the Nix store, so deployment from a development build requires copying the executable bytes.
 
 The linux-amd64 SDK contains the frontend, linker, Rust toolchain, vendored crates, and libraries. It builds static native and actor executables and dynamically linked GNU executables without invoking Nix. The SDK host checks build from an installation path with spaces and run without access to the host's Nix store. The GNU check runs the outputs separately on Debian 12 without the SDK. [Static SDK check](../tests/m1/sdk-host.sh) [GNU SDK check](../tests/m1/sdk-gnu-host.sh)
+
+The linux-arm64 SDK builds static AArch64 applications. The isolated
+user-mode QEMU check runs the AArch64 compiler, pinned frontend, Cargo, and
+Rust. It checks release, small, fast, and a one-worker actor application.
+The test invokes AArch64 executables through the emulator. Direct child
+execution and Cargo build scripts require native ARM64 or kernel support for
+nested execution. Native hardware qualification remains open.
+[Arm64 SDK check](../tests/m1/sdk-arm64-host.sh)

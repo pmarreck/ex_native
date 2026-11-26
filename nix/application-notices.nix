@@ -1,4 +1,8 @@
-{ pkgs, rust, elixir, erlang, regexPcre2, fastAllocator, vendors }:
+{
+  pkgs, rust, elixir, erlang, regexPcre2, fastAllocator, vendors,
+  platformLabel ? "Linux AMD64",
+  includeGlibc ? true,
+}:
 let
   unicodeLicense = pkgs.fetchurl {
     url = "https://raw.githubusercontent.com/unicode-org/unicodetools/ecd26be2e82be37609090942c14e518e57e905d8/LICENSE";
@@ -17,11 +21,14 @@ pkgs.runCommand "exnative-application-notices" {
   mkdir -p "$out/rust/licenses"
   cp -L ${rust}/share/doc/rust/licenses/*.txt "$out/rust/licenses/"
 
-  mkdir -p "$out/musl" "$out/glibc" "$out/pcre2"
+  mkdir -p "$out/musl" "$out/pcre2"
   tar -xOf ${pkgs.musl.src} musl-${pkgs.musl.version}/COPYRIGHT > "$out/musl/COPYRIGHT"
-  glibc="glibc-${pkgs.glibc.version}"
-  tar -xf ${pkgs.glibc.src} "$glibc"/{COPYING.LESSERv2,COPYING.LIB,COPYINGv2,COPYINGv3,LICENSES}
-  cp -L "$glibc"/{COPYING.LESSERv2,COPYING.LIB,COPYINGv2,COPYINGv3,LICENSES} "$out/glibc/"
+  ${pkgs.lib.optionalString includeGlibc ''
+    mkdir -p "$out/glibc"
+    glibc="glibc-${pkgs.glibc.version}"
+    tar -xf ${pkgs.glibc.src} "$glibc"/{COPYING.LESSERv2,COPYING.LIB,COPYINGv2,COPYINGv3,LICENSES}
+    cp -L "$glibc"/{COPYING.LESSERv2,COPYING.LIB,COPYINGv2,COPYINGv3,LICENSES} "$out/glibc/"
+  ''}
   for file in LICENCE.md COPYING; do
     tar -xOf ${regexPcre2.src} "pcre2-${regexPcre2.version}/$file" > "$out/pcre2/$file"
   done
@@ -34,5 +41,5 @@ pkgs.runCommand "exnative-application-notices" {
   install -Dm644 ${unicodeLicense} "$out/unicode-17.0/LICENSE"
   install -Dm644 ${unicodeReadme} "$out/unicode-17.0/ReadMe.txt"
 
-  bash ${./application-notices.sh} "$out" ${pkgs.lib.escapeShellArgs vendors}
+  bash ${./application-notices.sh} "$out" ${pkgs.lib.escapeShellArg platformLabel} ${pkgs.lib.escapeShellArgs vendors}
 ''

@@ -7,7 +7,8 @@ die() {
 }
 
 output=$1
-shift
+platform=$2
+shift 2
 work=$(mktemp -d -t exnative-notices-XXXXXXXX) || exit
 trap 'rm -rf -- "$work"' EXIT
 export LC_ALL=C CARGO_HOME="$work/cargo"
@@ -59,9 +60,10 @@ for vendor in "$@"; do
     done <"$work/manifests"
 done
 (( ${#package_records[@]} > 0 )) || die 'no Cargo packages found'
-printf '%s\n' "${package_records[@]}" | jq -sS '
+printf '%s\n' "${package_records[@]}" |
+    jq -sS --arg scope "License notices for the $platform application profiles" '
     {cargo_packages: from_entries, project: {license: "MIT", notice_file: "exnative/LICENSE"},
-     scope: "License notices for the Linux AMD64 application profiles"}
+     $scope}
 ' >"$output/manifest.json" || exit
 
 cd -- "$output" || exit

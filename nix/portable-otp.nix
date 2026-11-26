@@ -1,7 +1,12 @@
-{ pkgs, elixir }:
+{
+  pkgs,
+  elixir,
+  muslPackages ? pkgs.pkgsMusl,
+  erlang ? muslPackages.beamMinimal28Packages.erlang,
+}:
 let
-  muslPackages = pkgs.pkgsMusl;
-  erlang = muslPackages.beamMinimal28Packages.erlang;
+  target = muslPackages.stdenv.hostPlatform;
+  architecture = target.parsed.cpu.name;
   gcc = muslPackages.stdenv.cc.cc;
   openssl = muslPackages.stdenv.mkDerivation {
     pname = "exnative-portable-otp-openssl";
@@ -12,7 +17,7 @@ let
     enableParallelBuilding = true;
     configurePhase = ''
       runHook preConfigure
-      ./Configure linux-x86_64 shared no-tests no-docs --prefix=/usr \
+      ./Configure linux-${architecture} shared no-tests no-docs --prefix=/usr \
         --openssldir=/etc/ssl --libdir=lib
       runHook postConfigure
     '';
@@ -25,16 +30,21 @@ let
     '';
   };
 in
+assert target.isLinux && target.isMusl && (target.isx86_64 || target.isAarch64);
 pkgs.runCommand "exnative-portable-otp" {
   nativeBuildInputs = [ pkgs.binutils pkgs.patchelf pkgs.luajit pkgs.gnugrep ];
   inherit elixir erlang openssl;
+  loaderName = "ld-musl-${architecture}.so.1";
+  normalizeParserBeams = if target.system == pkgs.stdenv.hostPlatform.system then "0" else "1";
+  bundleLibatomic = if target.isAarch64 then "1" else "0";
+  erlcPackage = if target.system == pkgs.stdenv.hostPlatform.system then erlang else pkgs.beamMinimal28Packages.erlang;
   libc = muslPackages.stdenv.cc.libc;
   ncurses = pkgs.lib.getLib muslPackages.ncurses;
   zlib = pkgs.lib.getLib muslPackages.zlib;
   gcc = pkgs.lib.getLib gcc;
   allowedReferences = [ ];
 } ''
-  bash ${./stage-portable-otp.sh} ${./relocate-otp-metadata.lua}
+  bash ${./stage-portable-otp.sh} ${./relocate-otp-metadata.lua} ${./relocate-otp-parser-beams.exs}
 
   notices="$out/share/licenses/exnative-sdk-otp"
   mkdir -p "$notices"
