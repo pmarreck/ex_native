@@ -5,7 +5,6 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 ## M3
 
 - [ ] Extend structural matching and guard narrowing across multiple compatible shapes and complete source errors.
-- [ ] Extend M3 control flow to nested binding expressions, closures, and exception handling.
 - [ ] Match or improve pinned Elixir diagnostics in the supported subset, including exception messages, argument values, failed clauses and guards, and source locations (context: docs/plan_context/diagnostics.md).
 
 ## M6

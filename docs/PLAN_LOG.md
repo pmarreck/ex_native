@@ -93,3 +93,7 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [Networking and benchmarking] Qualify an ExNative HTTP workload and compare it with an equivalent Phoenix endpoint under the same client and server limits. The sequential loopback comparison verified every timed response and recorded startup, throughput, and latency (done 2026-11-25 20:47 EST; commit 62dc076).
 - [x] [Platform delivery] Add native application output for the supported desktop and server platforms, and define and qualify a WebAssembly application target. (done 2026-11-25 21:32 EST; commit 240835a)
 - [x] [Platform delivery] Deliver Linux AMD64 and ARM64 SDKs and qualify offline application builds, including a full ARM64 Linux guest (done 2026-11-25 23:34 EST; commit fcf01c3).
+
+## Retired 2026-11-26
+
+- [x] [M3] Extend M3 control flow to nested binding expressions, closures, and exception handling. The canonical suite and five focused comparisons verified earlier bindings, closure captures, cross-module defaults, and exception cleanup (done 2026-11-26 01:01 EST, commit 21855e8).
