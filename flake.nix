@@ -1743,14 +1743,18 @@
             diff -u algebra-nest-beam.out algebra-nest-native.out
           done
         done
-        for entry in cursor reset negative dynamic mode inner_group; do
+        exn explain-reachability ${./tests/upstream/inspect-algebra-nest.ex} --native --entry NativeNestInspect.main/0 > algebra-nest-graph.json
+        jq -e '(.capabilities | has("custom-inspect")) and
+          (.adapters | has("Inspect.Algebra.nest/2") and has("Inspect.Algebra.nest/3")) and
+          .dependencies == []' algebra-nest-graph.json >/dev/null
+        for entry in cursor reset negative dynamic dynamic_mode invalid_mode inner_group; do
           if exn check ${./tests/upstream/inspect-algebra-nest.ex} --native --entry "NativeNestInspect.$entry/0" > algebra-nest-check.out 2> algebra-nest-check.err; then
             echo "unsupported nested Inspect document unexpectedly compiled: $entry" >&2
             exit 1
           fi
           case "$entry" in
             cursor|reset|negative|dynamic) grep -F 'requires a supported nonnegative literal indentation' algebra-nest-check.err ;;
-            mode) grep -F 'no native definition or adapter for Inspect.Algebra.nest/3' algebra-nest-check.err ;;
+            dynamic_mode|invalid_mode) grep -F 'requires a literal :always or :break mode' algebra-nest-check.err ;;
             inner_group) grep -F 'strict breaks without inner groups' algebra-nest-check.err ;;
           esac
         done

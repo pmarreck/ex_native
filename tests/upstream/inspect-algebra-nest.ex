@@ -31,6 +31,30 @@ defimpl Inspect, for: NativeNestedFlat do
   def inspect(_term, _opts), do: A.group(A.concat("before", A.nest("flat", 4)))
 end
 
+defmodule NativeNestedModes do
+  defstruct [:word, :separator]
+end
+
+defimpl Inspect, for: NativeNestedModes do
+  alias Inspect.Algebra, as: A
+
+  def inspect(%NativeNestedModes{word: word, separator: separator}, _opts) do
+    A.group(
+      A.concat(
+        word,
+        A.concat(A.nest(later(separator), 3, :always), A.concat(A.break("~"), "after"))
+      )
+    )
+  end
+
+  defp later(separator) do
+    A.concat(
+      A.break(separator),
+      A.concat("right", A.nest(A.concat(A.break(""), "tail"), 2, :break))
+    )
+  end
+end
+
 defmodule NativeNestInspect do
   alias Inspect.Algebra, as: A
 
@@ -52,6 +76,16 @@ defmodule NativeNestInspect do
     IO.puts(inspect(A.nest("plain", 0)))
     IO.puts(inspect(A.nest("plain", 4)))
     IO.puts(IO.inspect(nested, width: 6).word)
+
+    modes = %NativeNestedModes{word: word, separator: separator}
+    IO.puts(inspect(modes, pretty: true, width: 0))
+    IO.puts(inspect(modes, pretty: true, width: 20))
+    IO.puts(inspect(modes, pretty: true, width: 80))
+    IO.puts(inspect(modes, pretty: true, width: :infinity))
+    IO.puts(inspect({:prefix, modes, :suffix}, pretty: true, width: 9))
+    IO.puts(inspect(A.nest("plain", 2, :always)))
+    IO.puts(inspect(mode()))
+    IO.puts(inspect(A.nest("plain", 0, :break)))
   end
 
   def cursor, do: A.nest("plain", :cursor)
@@ -71,6 +105,13 @@ defmodule NativeNestInspect do
   end
 
   def mode, do: A.nest("plain", 2, :break)
+
+  def dynamic_mode do
+    mode = if System.argv() == [], do: :always, else: :break
+    A.nest("plain", 2, mode)
+  end
+
+  def invalid_mode, do: A.nest("plain", 2, :flat)
 
   def inner_group, do: A.nest(A.group("plain"), 2)
 end

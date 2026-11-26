@@ -69,6 +69,13 @@ fn literal_nesting(value: &TypedExpr) -> Option<u32> {
     u32::try_from(level).ok().filter(|&level| level < u32::MAX)
 }
 
+fn literal_nesting_mode(value: &TypedExpr) -> Option<&str> {
+    let ExprKind::Atom(mode) = &value.kind else {
+        return None;
+    };
+    matches!(mode.as_str(), "always" | "break").then_some(mode.as_str())
+}
+
 #[derive(Clone)]
 pub(super) struct InspectionOptions {
     sorted_maps: bool,
@@ -156,28 +163,48 @@ impl Analyzer<'_> {
         &mut self,
         document: TypedExpr,
         level: TypedExpr,
+        mode: Option<&TypedExpr>,
     ) -> Result<(Type, ExprKind), Diagnostic> {
+        let name = if mode.is_some() {
+            "Inspect.Algebra.nest/3"
+        } else {
+            "Inspect.Algebra.nest/2"
+        };
         let Some(padding) = literal_nesting(&level) else {
             return Err(self.reject(
                 "EXN-UNSUPPORTED",
-                "native Inspect.Algebra.nest/2 requires a supported nonnegative literal indentation",
+                format!("native {name} requires a supported nonnegative literal indentation"),
                 &level.span,
             ));
         };
+        let mode = mode
+            .map(|mode| {
+                literal_nesting_mode(mode).ok_or_else(|| {
+                    self.reject(
+                        "EXN-UNSUPPORTED",
+                        "native Inspect.Algebra.nest/3 requires a literal :always or :break mode",
+                        &mode.span,
+                    )
+                })
+            })
+            .transpose()?
+            .unwrap_or("always");
         if self
             .inspection_document_layout(&document, &mut BTreeSet::new(), padding)
             .is_none_or(|layout| layout.contains_group())
         {
             return Err(self.reject(
                 "EXN-UNSUPPORTED",
-                "native Inspect.Algebra.nest/2 supports binary fragments and strict breaks without inner groups",
+                format!(
+                    "native {name} supports binary fragments and strict breaks without inner groups"
+                ),
                 &document.span,
             ));
         }
         if padding == 0 {
             return Ok((document.ty, document.kind));
         }
-        Ok(self.inspection_algebra_tuple("doc_nest", document, Some(level), "always"))
+        Ok(self.inspection_algebra_tuple("doc_nest", document, Some(level), mode))
     }
 
     fn inspection_algebra_tuple(
@@ -216,8 +243,10 @@ impl Analyzer<'_> {
             ExprKind::Tuple(fields) => {
                 if let [tag, document, level, mode] = fields.as_slice()
                     && matches!(&tag.kind, ExprKind::Atom(tag) if tag == "doc_nest")
-                    && matches!(&mode.kind, ExprKind::Atom(mode) if mode == "always")
+                    && literal_nesting_mode(mode).is_some()
                 {
+                    // In this subset indentation is used only by broken strict breaks.
+                    // Both modes apply it there and flat output ignores the padding.
                     // A nested group can inherit one more column from a tuple.
                     // Leave room for that column on 32-bit targets.
                     let padding = padding.checked_add(literal_nesting(level)?)?;
