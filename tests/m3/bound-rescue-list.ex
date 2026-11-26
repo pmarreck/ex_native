@@ -63,11 +63,74 @@ defmodule NativeBoundRescueList do
     IO.puts(result)
   end
 
+  def typed do
+    mode = List.first(System.argv(), "assignment")
+
+    try do
+      fail_with_term(mode)
+    rescue
+      error in [CondClauseError, MatchError, CaseClauseError, KeyError] ->
+        IO.inspect(error)
+        IO.puts(Exception.message(error))
+    after
+      IO.puts("term cleanup")
+    end
+  end
+
+  def shadowed do
+    [mode, word] = System.argv()
+
+    try do
+      if mode == "runtime", do: raise(word), else: fail_with_term(mode)
+    rescue
+      MatchError ->
+        IO.puts("preceding match rescue")
+
+      error in [MatchError, RuntimeError] ->
+        render = fn -> error.message end
+        IO.puts(render.())
+    after
+      IO.puts("shadow cleanup")
+    end
+  end
+
+  defp fail_with_term(mode) do
+    IO.puts("term body")
+
+    case mode do
+      "assignment" ->
+        {:ok, result} = term(mode)
+        IO.puts(result)
+
+      "case" ->
+        case term(mode) do
+          {:ok, result} -> IO.puts(result)
+        end
+
+      "cond" ->
+        cond do
+          mode === "ordinary" -> IO.puts("returned")
+        end
+
+      "key" ->
+        IO.inspect(receiver(mode).key)
+
+      _ ->
+        IO.puts("returned")
+    end
+  end
+
+  defp term("ordinary"), do: {:ok, "ordinary"}
+  defp term(value), do: {:unexpected, value}
+
+  defp receiver("ordinary"), do: %{key: 31}
+  defp receiver(_), do: %{other: 47}
+
   def unadmitted do
     try do
       fail("arithmetic")
     rescue
-      error in [ArithmeticError, CondClauseError] -> IO.puts(Exception.message(error))
+      error in [ArithmeticError, UndefinedFunctionError] -> IO.puts(Exception.message(error))
     end
   end
 

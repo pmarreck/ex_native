@@ -359,11 +359,27 @@ check_clean bound-rescue-mixed bound-rescue-list NativeBoundRescueList.mixed \
     $'body\nbad argument in arithmetic expression\ntrue\nmixed cleanup\narithmetic bad argument in arithmetic expression\n' arithmetic
 check_clean bound-rescue-mixed bound-rescue-list NativeBoundRescueList.mixed $'body\nruntime café\nmixed cleanup\nruntime runtime café\n' runtime
 check_clean bound-rescue-mixed bound-rescue-list NativeBoundRescueList.mixed $'body\nargument café\nmixed cleanup\nargument argument café\n' argument
+check_clean bound-rescue-typed bound-rescue-list NativeBoundRescueList.typed \
+    $'term body\nreturned\nterm cleanup\n' ordinary
+check_clean bound-rescue-typed bound-rescue-list NativeBoundRescueList.typed \
+    $'term body\n%MatchError{term: {:unexpected, "assignment"}}\nno match of right hand side value:\n\n    {:unexpected, "assignment"}\n\nterm cleanup\n' assignment
+check_clean bound-rescue-typed bound-rescue-list NativeBoundRescueList.typed \
+    $'term body\n%CaseClauseError{term: {:unexpected, "case"}}\nno case clause matching:\n\n    {:unexpected, "case"}\n\nterm cleanup\n' case
+check_clean bound-rescue-typed bound-rescue-list NativeBoundRescueList.typed \
+    $'term body\n%CondClauseError{}\nno cond clause evaluated to a truthy value\nterm cleanup\n' cond
+check_clean bound-rescue-typed bound-rescue-list NativeBoundRescueList.typed \
+    $'term body\n%KeyError{key: :key, term: %{other: 47}, message: nil}\nkey :key not found in:\n\n    %{other: 47}\n\nterm cleanup\n' key
+check_clean bound-rescue-shadowed bound-rescue-list NativeBoundRescueList.shadowed \
+    $'term body\npreceding match rescue\nshadow cleanup\n' assignment café
+check_clean bound-rescue-shadowed bound-rescue-list NativeBoundRescueList.shadowed \
+    $'café\nshadow cleanup\n' runtime café
+check_clean bound-rescue-shadowed bound-rescue-list NativeBoundRescueList.shadowed \
+    $'term body\nreturned\nshadow cleanup\n' ordinary café
 run 0 elixir -r "$sources/bound-rescue-list.ex" -e 'NativeBoundRescueList.unadmitted()'
 expect_bytes "$stdout" $'body\nbad argument in arithmetic expression\n'
 run 1 exn check "$sources/bound-rescue-list.ex" --native --entry NativeBoundRescueList.unadmitted/0 --diagnostics json
 tail -n 1 "$stderr" | jq -e --arg file "$sources/bound-rescue-list.ex" '
-    .code == "EXN-UNSUPPORTED" and (.message | contains("list containing only RuntimeError, ArgumentError, and ArithmeticError"))
+    .code == "EXN-UNSUPPORTED" and (.message | contains("UndefinedFunctionError"))
     and .span.file == $file and (.span.line > 0) and .path == ["NativeBoundRescueList.unadmitted/0"]
 ' >/dev/null || die 'wrong unsupported bound rescue list diagnostic'
 for failure in case assignment else normal; do

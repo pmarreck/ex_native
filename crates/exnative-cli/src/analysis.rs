@@ -4721,12 +4721,6 @@ impl Analyzer<'_> {
                 if rescue.version.is_some()
                     && let Some(classes) = classes
                     && classes.len() > 1
-                    && classes.iter().all(|class| {
-                        matches!(
-                            class.as_str(),
-                            "RuntimeError" | "ArgumentError" | "ArithmeticError"
-                        )
-                    })
                 {
                     // Lower each body with the concrete exception struct it can bind.
                     return classes
@@ -4736,8 +4730,19 @@ impl Analyzer<'_> {
                 }
                 vec![(rescue, classes)]
             });
-            let mut handlers = Vec::new();
+            let mut handlers: Vec<RescueHandler> = Vec::new();
             for (rescue, classes) in rescue_arms {
+                // A split binding only sees classes that can reach this clause.
+                if let (Some([class]), Some([_, _, ..])) = (classes, rescue.classes.as_deref())
+                    && handlers.iter().any(|handler| {
+                        handler
+                            .classes
+                            .as_deref()
+                            .is_none_or(|classes| classes.contains(class))
+                    })
+                {
+                    continue;
+                }
                 let binding = if let Some(version) = rescue.version {
                     let (ty, source, capability, class) = match classes {
                         Some([class]) if class == "RuntimeError" => (
@@ -4877,10 +4882,17 @@ impl Analyzer<'_> {
                             };
                             (ty, message, exception.binding_capability(), class)
                         }
+                        Some([class]) => {
+                            return Err(self.reject(
+                                "EXN-UNSUPPORTED",
+                                format!("rescue bindings do not support {class}"),
+                                &rescue.body.span,
+                            ));
+                        }
                         _ => {
                             return Err(self.reject(
                                 "EXN-UNSUPPORTED",
-                                "rescue bindings require one supported exception class or a list containing only RuntimeError, ArgumentError, and ArithmeticError",
+                                "rescue bindings require named exception classes",
                                 &rescue.body.span,
                             ));
                         }

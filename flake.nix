@@ -833,6 +833,8 @@
         cleanup-rescue-value = applicationFor patternFixtures "cleanup" "NativeCleanup.rescued_value/0" bigintVendor;
         bound-rescue-list = applicationFor patternFixtures "bound-rescue-list" "NativeBoundRescueList.main/0" bigintVendor;
         bound-rescue-mixed = applicationFor patternFixtures "bound-rescue-list" "NativeBoundRescueList.mixed/0" bigintVendor;
+        bound-rescue-typed = applicationFor patternFixtures "bound-rescue-list" "NativeBoundRescueList.typed/0" bigintVendor;
+        bound-rescue-shadowed = applicationFor patternFixtures "bound-rescue-list" "NativeBoundRescueList.shadowed/0" bigintVendor;
         cleanup-match-terms = applicationFor patternFixtures "cleanup" "NativeCleanup.rescued_match_terms/0" null;
         cleanup-throw = applicationFor patternFixtures "cleanup" "NativeCleanup.caught_throw/0" null;
         cleanup-throw-payload = applicationFor patternFixtures "cleanup" "NativeCleanup.caught_payload/0" bigintVendor;
