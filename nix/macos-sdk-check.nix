@@ -1,0 +1,89 @@
+{ pkgs, sdk, cargoChannel, withDevelopmentLinker ? false }:
+let
+  files = {
+    macro = ../tests/m1/macos-arm64-macro.ex;
+    argv = ../tests/m1/sdk-macro.ex;
+    runtime = ../tests/m1/macos-sdk-runtime.ex;
+  };
+in
+pkgs.runCommand (if withDevelopmentLinker then "exnative-macos-sdk-link-check" else "exnative-macos-sdk-check") {
+  nativeBuildInputs = [ pkgs.cctools pkgs.file ];
+  allowSubstitutes = false;
+  allowedReferences = [ ];
+} (''
+  test "$(uname -s -m)" = 'Darwin arm64'
+  root="$PWD/moved macOS SDK"
+  sdk="$root/lib/exnative"
+  rust="$sdk/rust"
+  exn="$root/bin/exn"
+  mkdir -p "$out" "$root" home temp
+  cp -pR ${sdk}/. "$root/"
+  cp -p ${files.macro} macro.ex
+  cp -p ${files.argv} argv.ex
+  cp -p ${files.runtime} runtime.ex
+  home="$PWD/home"
+  temp="$PWD/temp"
+  clean() {
+    env -i PATH=/usr/bin:/bin HOME="$home" TMPDIR="$temp" LANG=en_US.UTF-8 \
+      ERL_FLAGS='+S 2:2' ERL_CRASH_DUMP_SECONDS=0 CARGO_NET_OFFLINE=true "$@"
+  }
+  if clean /bin/sh -c 'command -v nix'; then
+    printf '%s\n' 'Nix is on the application PATH.' >&2
+    exit 1
+  fi
+  clean "$exn" --about > "$out/about.txt"
+  grep -F 'PF=macos-arm64 VARIANT=system' "$out/about.txt"
+  clean "$rust/bin/rustc" --version --verbose > "$out/rustc.txt"
+  clean "$rust/bin/cargo" --version > "$out/cargo.txt"
+  grep -F 'host: aarch64-apple-darwin' "$out/rustc.txt"
+  grep -F '${cargoChannel}' "$out/rustc.txt"
+  actual_sysroot=$(clean "$rust/bin/rustc" --print sysroot)
+  expected_sysroot=$(realpath -- "$rust")
+  if [[ $actual_sysroot != "$expected_sysroot" ]]; then
+    printf 'Unexpected Rust sysroot %s, expected %s\n' "$actual_sysroot" "$expected_sysroot" >&2
+    exit 1
+  fi
+  clean "$exn" check macro.ex --native > "$out/check.txt"
+  clean "$exn" emit-rust macro.ex --native --out-dir generated > "$out/emit.txt"
+  literal=$(printf '%s' 'café🍊|f5d41c656499b4c459bf1e3f6c13e2bc4425ca9c7058a720ca7ba45483c4a136' |
+    od -An -v -t u1 | xargs | sed 's/ /, /g')
+  if ! grep -F "&[$literal]" generated/src/main.rs > "$out/captured-literal.txt"; then
+    grep -F "&[" generated/src/main.rs | head -n 8 >&2 || true
+    exit 1
+  fi
+  /usr/bin/codesign --verify --strict "$exn"
+  otool -L "$exn" | tail -n +2 > "$out/exn.dylibs.txt"
+  for tool in "$rust/bin/rustc" "$rust/bin/cargo"; do
+    /usr/bin/codesign --verify --strict "$tool"
+    name=$(basename "$tool")
+    otool -l "$tool" |
+      awk '/cmd LC_BUILD_VERSION/{show=1} show && /platform|minos|sdk/{print} show && /ntools/{show=0}' \
+      > "$out/$name.build-version.txt"
+  done
+'' + pkgs.lib.optionalString withDevelopmentLinker ''
+  # The probe supplies the existing development linker. It stays outside the SDK.
+  development() {
+    env -i PATH=${pkgs.lib.makeBinPath [ pkgs.stdenv.cc ]}:/usr/bin:/bin \
+      HOME="$home" TMPDIR="$temp" LANG=en_US.UTF-8 \
+      ERL_FLAGS='+S 2:2' ERL_CRASH_DUMP_SECONDS=0 CARGO_NET_OFFLINE=true \
+      DEVELOPER_DIR=${pkgs.apple-sdk} SDKROOT=${pkgs.apple-sdk.sdkroot} \
+      MACOSX_DEPLOYMENT_TARGET=${pkgs.stdenv.hostPlatform.darwinMinVersion} "$@"
+  }
+  development "$exn" build macro.ex --native --release --out macro-app
+  clean ./macro-app > "$out/macro.txt"
+  text='café🍊'
+  hash=$(printf '%s' "$text" | sha256sum)
+  printf '%s|%s\n' "$text" "''${hash%% *}" | diff -u - "$out/macro.txt"
+
+  development "$exn" run argv.ex --native --release -- café > "$out/argv.txt"
+  printf '%s\n' 'café!' | diff -u - "$out/argv.txt"
+  development "$exn" run runtime.ex --native --release -- café > "$out/runtime.txt"
+  printf '%s\n' true 1.25 | diff -u - "$out/runtime.txt"
+  /usr/bin/codesign --verify --strict macro-app
+  file -b macro-app | grep -E 'Mach-O.*arm64' > "$out/app.format.txt"
+  otool -L macro-app | tail -n +2 > "$out/app.dylibs.txt"
+  if grep -aFq '/nix/store/' macro-app; then
+    printf '%s\n' 'Compiled application contains a Nix store path.' >&2
+    exit 1
+  fi
+'')

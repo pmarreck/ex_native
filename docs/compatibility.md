@@ -643,3 +643,9 @@ without a Nix store or system compiler. It verifies direct child execution,
 Cargo build scripts, and the exact HTTP response from the compiled TCP
 application. Native hardware qualification remains open.
 [Arm64 SDK check](../tests/m1/sdk-arm64-host.sh)
+
+The macOS ARM64 SDK archive includes the relocated pinned frontend, compiler,
+Rust, Cargo, PCRE2, and Ryu. Native Darwin checks exercise a moved SDK, a
+Unicode macro using OTP crypto, and application builds using the development
+linker. Qualification with Apple's system tools on a Mac without Nix remains
+open. [macOS SDK qualification](macos-sdk.md)

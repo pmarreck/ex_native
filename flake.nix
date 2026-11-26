@@ -22,6 +22,32 @@
         case "$(uname -m)" in arm64|aarch64) ;; *) exit 1 ;; esac
         uname -sm > "$out"
       '';
+      macosSdkHost = darwin.runCommand "exnative-macos-sdk-native-prerequisites" {
+        allowSubstitutes = false;
+        allowedReferences = [ ];
+      } ''
+        mkdir "$out"
+        uname -sm >"$out/platform.txt"
+        /usr/bin/sw_vers -productVersion >"$out/product-version.txt"
+        developer=$(/usr/bin/xcode-select -p 2>/dev/null || true)
+        if [[ -n $developer && -x $developer/usr/bin/clang ]]; then
+          /usr/bin/xcrun --sdk macosx --show-sdk-version >"$out/clt-sdk-version.txt"
+          /usr/bin/xcrun --sdk macosx clang --version >"$out/clt-clang.txt"
+        else
+          printf 'system Apple command-line development tools unavailable\n' >"$out/clt-status.txt"
+        fi
+        policy='(version 1) (allow default) (deny file-read* (subpath "/nix/store"))'
+        printf 'visible before confinement\n' > local-sentinel
+        test -r ${./Cargo.toml}
+        if /usr/bin/sandbox-exec -p "$policy" /bin/cat local-sentinel > /dev/null 2> isolation.err &&
+          ! /usr/bin/sandbox-exec -p "$policy" /bin/cat ${./Cargo.toml} > /dev/null 2> denied.err &&
+          grep -Fq 'Operation not permitted' denied.err; then
+          printf 'native sandbox read control passed\n' >"$out/isolation.txt"
+        else
+          printf 'native nested sandbox check unavailable\n' >"$out/isolation.txt"
+          sed -E 's@/nix/store/[^ ]+@<store-input>@g' isolation.err denied.err 2>/dev/null || true
+        fi
+      '';
       beam = pkgs.beam28Packages;
       elixir = beam.elixir_1_20;
       mathLibcExample = pkgs.runCommand "exnative-math-libc-example" {
@@ -241,6 +267,19 @@
       macosRustFlags = [ "-Clinker=cc" "-Clink-arg=-Wl,-adhoc_codesign" "-Clink-arg=-Wl,-dead_strip_dylibs" ];
       macosRust = darwin.rust-bin.fromRustupToolchain (rustSpec // { targets = [ macosArm64Target ]; });
       macosBeam = darwin.beamMinimal28Packages;
+      macosPortableOtp = import ./nix/portable-macos-otp.nix {
+        pkgs = darwin;
+        elixir = macosBeam.elixir_1_20;
+        erlang = macosBeam.erlang;
+      };
+      macosPortableRust = import ./nix/sdk-rust-darwin.nix { pkgs = darwin; inherit rustSpec; };
+      macosPortableFrontendCheck = import ./nix/macos-sdk-frontend-check.nix {
+        pkgs = darwin;
+        portableOtp = macosPortableOtp;
+        elixirVersion = macosBeam.elixir_1_20.version;
+        erlangVersion = macosBeam.erlang.version;
+        stockSentinel = "${macosBeam.erlang}/lib/erlang/erts-16.4.0.7/bin/beam.smp";
+      };
       macosArm64Compiler = compilerFor {
         buildPkgs = darwin;
         triple = macosArm64Target;
@@ -249,6 +288,30 @@
         toolchain = macosRust;
         rustflags = macosRustFlags;
         portable = true;
+      };
+      macosCRuntime = import ./nix/c-runtime.nix { pkgs = darwin; erlang = macosBeam.erlang; };
+      macosSdk = import ./nix/sdk-macos-arm64.nix {
+        pkgs = darwin;
+        compiler = macosArm64Compiler;
+        frontend = ./frontend;
+        beam = macosPortableOtp;
+        rust = macosPortableRust;
+        vendor = sdkVendor;
+        pcre2 = (macosCRuntime.buildRegexPcre2 darwin).out;
+        ryu = macosCRuntime.buildFloatShort darwin;
+        notices = applicationNotices;
+        rustflags = macosRustFlags;
+      };
+      macosSdkCheck = import ./nix/macos-sdk-check.nix {
+        pkgs = darwin;
+        sdk = macosSdk;
+        cargoChannel = "release: 1.102.0-nightly";
+      };
+      macosSdkLinkCheck = import ./nix/macos-sdk-check.nix {
+        pkgs = darwin;
+        sdk = macosSdk;
+        cargoChannel = "release: 1.102.0-nightly";
+        withDevelopmentLinker = true;
       };
       macosArm64App = import ./nix/macos-arm64-probe.nix {
         pkgs = darwin;
@@ -369,9 +432,9 @@
         ryu = floatShort;
         notices = applicationNotices;
       };
-      sdkLinuxArchive = platform: sdk: pkgs.runCommand "exnative-sdk-${platform}-archive" {
+      sdkArchive = archivePkgs: platform: sdk: archivePkgs.runCommand "exnative-sdk-${platform}-archive" {
         allowedReferences = [ ];
-        nativeBuildInputs = [ pkgs.gnutar pkgs.zstd ];
+        nativeBuildInputs = [ archivePkgs.gnutar archivePkgs.zstd ];
       } ''
         set -o pipefail
         mkdir "$out"
@@ -380,7 +443,7 @@
           -C ${sdk} -cf - . |
           zstd -q -T1 -3 -o "$out/exnative-sdk-${platform}.tar.zst"
       '';
-      sdkLinuxAmd64Archive = sdkLinuxArchive "linux-amd64" sdkLinuxAmd64;
+      sdkLinuxAmd64Archive = sdkArchive pkgs "linux-amd64" sdkLinuxAmd64;
       sdkHostFixtures = pkgs.runCommand "exnative-sdk-host-fixtures" { allowedReferences = [ ]; } ''
         mkdir "$out"
         install -m644 ${./tests/m1/sdk-macro.ex} "$out/macro.ex"
@@ -478,7 +541,7 @@
           includeGlibc = false;
         };
       };
-      sdkLinuxArm64Archive = sdkLinuxArchive "linux-arm64" sdkLinuxArm64;
+      sdkLinuxArm64Archive = sdkArchive pkgs "linux-arm64" sdkLinuxArm64;
       sdkLinuxArm64Fixtures = pkgs.runCommand "exnative-sdk-arm64-host-fixtures" {
         allowedReferences = [ ];
       } ''
@@ -1759,17 +1822,28 @@
         bash ${./tests/m0/release.sh} "$src" ${./LICENSE} ${./crates/exnative-cli/Cargo.toml} ${applicationNotices}
         touch "$out"
       '';
-    in
-    {
-      devShells.${system}.default = pkgs.mkShell { packages = tools; };
-      packages.${system} = {
-        math-libc-example = mathLibcExample;
+      macosPackages = {
         macos-arm64-host = macosArm64Host;
+        macos-arm64-sdk-host = macosSdkHost;
+        portable-macos-arm64-otp = macosPortableOtp;
+        portable-macos-arm64-frontend-check = macosPortableFrontendCheck;
+        portable-macos-arm64-rust = macosPortableRust;
+        sdk-macos-arm64 = macosSdk;
+        sdk-macos-arm64-archive = sdkArchive darwin "macos-arm64" macosSdk;
+        sdk-macos-arm64-check = macosSdkCheck;
+        sdk-macos-arm64-link-check = macosSdkLinkCheck;
         compiler-macos-arm64 = macosArm64Compiler;
         macos-arm64-app-probe = macosArm64App;
         macos-arm64-dependencies = macosArm64Dependencies;
         macos-arm64-development = macosArm64App.development;
         macos-arm64-development-check = macosArm64App.developmentCheck;
+      };
+    in
+    {
+      devShells.${system}.default = pkgs.mkShell { packages = tools; };
+      packages.aarch64-darwin = macosPackages // { default = macosArm64Compiler; };
+      packages.${system} = macosPackages // {
+        math-libc-example = mathLibcExample;
         default = compiler;
         path-export = pathExport;
         inherit m0;
@@ -1792,6 +1866,11 @@
         sdk-linux-amd64-gnu-sources = sdkGnu.correspondingSources;
         sdk-linux-amd64-gnu-host-check = sdkLinuxAmd64GnuHostCheck;
         sdk-linux-amd64-host-check = sdkLinuxAmd64HostCheck;
+      };
+      checks.aarch64-darwin = {
+        frontend = macosPortableFrontendCheck;
+        sdk = macosSdkCheck;
+        sdk-link = macosSdkLinkCheck;
       };
       checks.${system} = { inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe; };
     };
