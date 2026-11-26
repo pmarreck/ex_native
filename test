@@ -6,6 +6,7 @@ checks=(.#checks.x86_64-linux.m0 .#checks.x86_64-linux.m1 .#checks.x86_64-linux.
 checks+=(.#checks.x86_64-linux.portableBuilds)
 checks+=(.#checks.x86_64-linux.m2Math)
 checks+=(.#checks.x86_64-linux.crossApplications)
+checks+=(.#checks.x86_64-linux.wasiCompilerProbe)
 checks+=(.#checks.x86_64-linux.arm64CompilerProbe)
 checks+=(.#checks.x86_64-linux.sdkLinuxAmd64)
 checks+=(.#checks.x86_64-linux.actorNetworking)

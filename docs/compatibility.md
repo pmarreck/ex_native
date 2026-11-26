@@ -111,8 +111,9 @@ and outputs. [Rust target contract](https://doc.rust-lang.org/rustc/platform-sup
 The public build target covers native-mode applications with the debug and
 release profiles. It diagnoses actor mode, native C FFI, and the host-only
 allocator profiles. The application target runs the compiled Elixir program.
-Running the ExNative compiler itself in WebAssembly still requires a design
-for calling the pinned Elixir frontend and application toolchain.
+The separate `compiler-wasi` command analyzes and emits Rust from a frame
+created by the pinned Elixir frontend. The host expands the source and links
+and launches applications. [WASI compiler interface](decisions/0005-portable-tooling.md#wasi-compiler-backend)
 
 ## Native executable size
 

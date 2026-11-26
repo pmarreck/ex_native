@@ -111,26 +111,30 @@ mod tests {
 
     #[test]
     fn drops_long_lists_iteratively_and_leaves_shared_tails_intact() {
+        let check_drop = || {
+            let tail = List::from_values(0..100_000);
+            let prefix = tail.clone().prepend([-1].into_iter());
+            let suffix = prefix.head.as_ref().unwrap().next.as_ref().unwrap();
+            assert!(Rc::ptr_eq(suffix, tail.head.as_ref().unwrap()));
+            let small = List::from_array([1, 2]);
+            assert_eq!(small.first(), Some(&1));
+            assert!(small.iter().eq([&1, &2]));
+            assert!(small.match_prefix::<1>(true).is_none());
+            let (head, shared) = small.match_prefix::<1>(false).unwrap();
+            assert_eq!(head, [&1]);
+            drop(small);
+            assert_eq!(shared.first(), Some(&2));
+            assert_eq!(prefix.clone().first(), Some(&-1));
+            drop(prefix);
+            assert_eq!(tail.first(), Some(&0));
+            drop(tail);
+        };
+        #[cfg(target_os = "wasi")]
+        check_drop(); // Wasmtime sets the test runner's guest stack limit.
+        #[cfg(not(target_os = "wasi"))]
         std::thread::Builder::new()
             .stack_size(64 * 1024)
-            .spawn(|| {
-                let tail = List::from_values(0..100_000);
-                let prefix = tail.clone().prepend([-1].into_iter());
-                let suffix = prefix.head.as_ref().unwrap().next.as_ref().unwrap();
-                assert!(Rc::ptr_eq(suffix, tail.head.as_ref().unwrap()));
-                let small = List::from_array([1, 2]);
-                assert_eq!(small.first(), Some(&1));
-                assert!(small.iter().eq([&1, &2]));
-                assert!(small.match_prefix::<1>(true).is_none());
-                let (head, shared) = small.match_prefix::<1>(false).unwrap();
-                assert_eq!(head, [&1]);
-                drop(small);
-                assert_eq!(shared.first(), Some(&2));
-                assert_eq!(prefix.clone().first(), Some(&-1));
-                drop(prefix);
-                assert_eq!(tail.first(), Some(&0));
-                drop(tail);
-            })
+            .spawn(check_drop)
             .unwrap()
             .join()
             .unwrap();

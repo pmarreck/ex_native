@@ -60,6 +60,19 @@ Options:
 
 Actor worker settings can also be set with EXN_WORKER_THREADS.";
 
+const WASI_HELP: &str = "ExNative compiler for a WASI Preview 1 host.
+
+Usage:
+  exn check SOURCE --native --frontend-frame FILE
+  exn emit-rust SOURCE --native --frontend-frame FILE --out-dir DIRECTORY
+  exn explain-reachability SOURCE --native --frontend-frame FILE
+  exn version [--verbose]
+
+Generate the EXNF frame with the pinned Elixir frontend and give the WASI
+module access to the source, frame, and output directory. The host links and
+runs applications. Use --entry to choose an entry point explicitly and
+--diagnostics json for JSON diagnostics.";
+
 type Failure = (u8, Diagnostic);
 
 fn main() -> ExitCode {
@@ -118,6 +131,7 @@ struct Options {
     action: Action,
     target: Target,
     source: PathBuf,
+    frontend_frame: Option<PathBuf>,
     entry: Option<FunctionId>,
     output: Option<PathBuf>,
     profile: ApplicationProfile,
@@ -137,7 +151,14 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
         .as_slice()
     {
         ["--help"] | ["-h"] => {
-            println!("{HELP}");
+            println!(
+                "{}",
+                if cfg!(target_os = "wasi") {
+                    WASI_HELP
+                } else {
+                    HELP
+                }
+            );
             return Ok(ExitCode::SUCCESS);
         }
         ["--about"] => {
@@ -164,10 +185,19 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
     }
 
     let options = parse(args)?;
-    let sdk = toolchain::Toolchain::discover()
-        .map_err(|error| invocation(format!("cannot load the ExNative toolchain: {error}")))?;
-    let (definitions, script_entry) = capture(&options.source, sdk.as_ref(), json)
-        .map_err(|(status, error)| (status, error.source_excerpt(&options.source, json)))?;
+    let sdk = if cfg!(target_os = "wasi") {
+        None
+    } else {
+        toolchain::Toolchain::discover()
+            .map_err(|error| invocation(format!("cannot load the ExNative toolchain: {error}")))?
+    };
+    let (definitions, script_entry) = capture(
+        &options.source,
+        options.frontend_frame.as_deref(),
+        sdk.as_ref(),
+        json,
+    )
+    .map_err(|(status, error)| (status, error.source_excerpt(&options.source, json)))?;
     let entry = select_entry(options.entry, script_entry, &definitions, &options.source)?;
     let program = analysis::analyze(&definitions, entry, options.target).map_err(|error| {
         let status = if error.code == "EXN-INTERNAL" { 70 } else { 1 };
@@ -281,7 +311,13 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
         "explain-reachability" => Action::Explain,
         _ => return Err(invocation(format!("unknown command {command}"))),
     };
+    if cfg!(target_os = "wasi") && matches!(action, Action::Build | Action::Run) {
+        return Err(invocation(
+            "use emit-rust in the WASI compiler and link or run on the host",
+        ));
+    }
     let mut source = None;
+    let mut frontend_frame = None;
     let mut entry = None;
     let mut target = None;
     let mut output = None;
@@ -300,6 +336,9 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
         };
         match argument {
             "--entry" if entry.is_none() => entry = Some(read_value()?),
+            "--frontend-frame" if cfg!(target_os = "wasi") && frontend_frame.is_none() => {
+                frontend_frame = Some(PathBuf::from(read_value()?));
+            }
             "--target" if target.is_none() => target = Some(read_value()?),
             "--native" if target.is_none() => target = Some("native"),
             "--actor" if target.is_none() => target = Some("actor"),
@@ -367,6 +406,16 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
         Some("actor") => Target::Actor,
         _ => return Err(invocation("choose --native or --actor (or use --target)")),
     };
+    if cfg!(target_os = "wasi") {
+        if frontend_frame.is_none() {
+            return Err(invocation(
+                "the WASI compiler requires --frontend-frame FILE",
+            ));
+        }
+        if target != Target::Native {
+            return Err(invocation("the WASI compiler requires --native"));
+        }
+    }
     if target != Target::Actor && workers.is_some() {
         return Err(invocation("--workers requires the actor target"));
     }
@@ -395,6 +444,7 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
         target,
         entry,
         source,
+        frontend_frame,
         output,
         profile,
         link_target,
@@ -469,6 +519,7 @@ fn select_entry(
 
 fn capture(
     source: &Path,
+    supplied_frame: Option<&Path>,
     sdk: Option<&toolchain::Toolchain>,
     json: bool,
 ) -> Result<(Vec<wire::Function>, Option<wire::ScriptEntry>), Failure> {
@@ -481,6 +532,9 @@ fn capture(
             }
         })
         .map_err(|error| build_error(format!("cannot read {}: {error}", source.display())))?;
+    if let Some(frame) = supplied_frame {
+        return read_frame(frame, source, json);
+    }
     let scratch = tempfile::tempdir().map_err(internal)?;
     let frame = scratch.path().join("frontend.frame");
     let (frontend, elixir, erlang) = if let Some(sdk) = sdk {
@@ -540,6 +594,14 @@ fn capture(
             ),
         ));
     }
+    read_frame(&frame, source, json)
+}
+
+fn read_frame(
+    frame: &Path,
+    source: &Path,
+    json: bool,
+) -> Result<(Vec<wire::Function>, Option<wire::ScriptEntry>), Failure> {
     let packet = wire::decode(fs::File::open(frame).map_err(internal)?).map_err(internal)?;
     match packet {
         wire::Packet::Ok {

@@ -14,6 +14,14 @@
       system = "x86_64-linux";
       pkgs = import nixpkgs { inherit system; overlays = [ rust-overlay.overlays.default ]; };
       rust = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+      darwin = import nixpkgs { system = "aarch64-darwin"; overlays = [ rust-overlay.overlays.default ]; };
+      macosArm64Host = darwin.runCommand "exnative-dfd97c8-macos-arm64-native-host" {
+        allowSubstitutes = false;
+      } ''
+        test "$(uname -s)" = Darwin
+        case "$(uname -m)" in arm64|aarch64) ;; *) exit 1 ;; esac
+        uname -sm > "$out"
+      '';
       beam = pkgs.beam28Packages;
       elixir = beam.elixir_1_20;
       mathLibcExample = pkgs.runCommand "exnative-math-libc-example" {
@@ -130,15 +138,19 @@
       } ''
         elixir ${./nix/unicode-case.exs} "$out"
       '';
-      compilerFor = { triple, platform, toolchain, portable ? false, runner ? null }:
+      compilerFor = {
+        triple, platform, toolchain, portable ? false, runner ? null,
+        buildPkgs ? pkgs, rustflags ? muslRustFlags, variant ? "musl",
+      }:
       let
-        targetEnv = pkgs.lib.toUpper (builtins.replaceStrings [ "-" ] [ "_" ] triple);
-      in pkgs.stdenv.mkDerivation {
+        targetEnv = buildPkgs.lib.toUpper (builtins.replaceStrings [ "-" ] [ "_" ] triple);
+        suffix = buildPkgs.lib.optionalString (triple == "wasm32-wasip1") ".wasm";
+      in buildPkgs.stdenv.mkDerivation ({
         pname = "exnative";
         version = "0.1.0";
         src = compilerSources;
         strictDeps = true;
-        nativeBuildInputs = [ toolchain ];
+        nativeBuildInputs = [ toolchain ] ++ buildPkgs.lib.optional buildPkgs.stdenv.hostPlatform.isDarwin buildPkgs.cctools;
         EXN_FRONTEND = if portable then null else ./frontend;
         EXN_ELIXIR = if portable then null else "${elixir}/bin/elixir";
         EXN_UNICODE_CASE_DATA = unicodeCaseData;
@@ -146,7 +158,7 @@
         EXN_APP_BUILDER = if portable then null else appBuilder;
         EXN_BUILD_TARGET = triple;
         EXN_BUILD_PLATFORM = platform;
-        EXN_BUILD_VARIANT = "musl";
+        EXN_BUILD_VARIANT = variant;
         allowedReferences = if portable then [ ] else null;
         EXN_BUILD_REVISION =
           if self ? revCount && self ? shortRev
@@ -161,7 +173,7 @@
           [source.vendored]
           directory = "${compilerVendor}"
           EOF
-          export CARGO_TARGET_${targetEnv}_RUSTFLAGS="${pkgs.lib.concatStringsSep " " muslRustFlags}${pkgs.lib.optionalString portable " --remap-path-prefix=${compilerVendor}=/exnative-compiler-vendor"}"
+          export CARGO_TARGET_${targetEnv}_RUSTFLAGS="${buildPkgs.lib.concatStringsSep " " rustflags}${buildPkgs.lib.optionalString portable " --remap-path-prefix=${compilerVendor}=/exnative-compiler-vendor"}"
         '';
         buildPhase = ''
           cargo build --frozen --release --target ${triple}
@@ -173,10 +185,17 @@
           cargo test --frozen --target ${triple}
         '';
         installPhase = ''
-          install -Dm755 target/${triple}/release/exnative "$out/bin/exn"
-          ln -s exn "$out/bin/exnative"
+          install -Dm755 target/${triple}/release/exnative${suffix} "$out/bin/exn${suffix}"
+          ln -s exn${suffix} "$out/bin/exnative${suffix}"
         '';
-      };
+      } // buildPkgs.lib.optionalAttrs buildPkgs.stdenv.hostPlatform.isDarwin {
+        postFixup = ''
+          otool -L "$out/bin/exn"
+          otool -l "$out/bin/exn" | awk '/cmd LC_RPATH/{show=1} show && /path /{print; show=0}'
+          /usr/bin/codesign --force --sign - "$out/bin/exn"
+          /usr/bin/codesign --verify --strict "$out/bin/exn"
+        '';
+      });
       compiler = compilerFor { triple = target; platform = "linux-amd64"; toolchain = rust; };
       pathExport = pkgs.runCommand "exnative-path-export" {
         nativeBuildInputs = [ pkgs.gnutar ];
@@ -192,6 +211,76 @@
         toolchain = rust;
         portable = true;
       };
+      wasiCompiler = compilerFor {
+        triple = "wasm32-wasip1";
+        platform = "wasm32-wasip1";
+        variant = "wasi";
+        toolchain = crossRust;
+        rustflags = [ ];
+        runner = "${pkgs.wasmtime}/bin/wasmtime run -C cache=n -W max-wasm-stack=65536";
+        portable = true;
+      };
+      wasiCompilerBundle = pkgs.runCommand "exnative-wasi-compiler" {
+        allowedReferences = [ ];
+      } ''
+        install -Dm755 ${wasiCompiler}/bin/exn.wasm "$out/bin/exn.wasm"
+        mkdir -p "$out/share/exnative"
+        cp -R -- ${./frontend} "$out/share/exnative/frontend"
+        install -m644 ${./LICENSE} "$out/share/exnative/LICENSE"
+      '';
+      wasiCompilerProbe = pkgs.runCommand "exnative-wasi-compiler-check" {
+        nativeBuildInputs = [ compiler crossRust elixir beam.erlang pkgs.wasmtime ];
+        allowedReferences = [ ];
+        LANG = "C.UTF-8";
+      } ''
+        bash ${./tests/m1/wasi-compiler.sh} ${wasiCompilerBundle}/bin/exn.wasm \
+          ${wasiCompilerBundle}/share/exnative/frontend ${./tests/m1/sdk-macro.ex}
+        touch "$out"
+      '';
+      macosArm64Target = "aarch64-apple-darwin";
+      macosRustFlags = [ "-Clinker=cc" "-Clink-arg=-Wl,-adhoc_codesign" "-Clink-arg=-Wl,-dead_strip_dylibs" ];
+      macosRust = darwin.rust-bin.fromRustupToolchain (rustSpec // { targets = [ macosArm64Target ]; });
+      macosBeam = darwin.beamMinimal28Packages;
+      macosArm64Compiler = compilerFor {
+        buildPkgs = darwin;
+        triple = macosArm64Target;
+        platform = "macos-arm64";
+        variant = "system";
+        toolchain = macosRust;
+        rustflags = macosRustFlags;
+        portable = true;
+      };
+      macosArm64App = import ./nix/macos-arm64-probe.nix {
+        pkgs = darwin;
+        rust = macosRust;
+        compiler = macosArm64Compiler;
+        elixir = macosBeam.elixir_1_20;
+        erlang = macosBeam.erlang;
+        frontend = ./frontend;
+        vendor = sdkVendor;
+        triple = macosArm64Target;
+        rustflags = macosRustFlags;
+      };
+      macosArm64Dependencies = darwin.runCommand "exnative-macos-arm64-dependency-evidence" {
+        nativeBuildInputs = [ darwin.cctools ];
+        allowSubstitutes = false;
+        allowedReferences = [ ];
+      } ''
+        mkdir "$out"
+        erts=(${macosBeam.erlang}/lib/erlang/erts-*/bin/beam.smp)
+        crypto=(${macosBeam.erlang}/lib/erlang/lib/crypto-*/priv/lib/crypto.so)
+        ((''${#erts[@]} == 1 && ''${#crypto[@]} == 1))
+        report() {
+          otool -L "$1" | tail -n +2 |
+            sed -E 's@/nix/store/[a-z0-9]+-@<nix>:@g'
+        }
+        report "''${erts[0]}" >"$out/beam-dylibs.txt"
+        report "''${crypto[0]}" >"$out/crypto-dylibs.txt"
+        grep -q '<nix>:' "$out/beam-dylibs.txt"
+        grep -q '<nix>:openssl' "$out/crypto-dylibs.txt"
+        head -1 ${macosBeam.elixir_1_20}/bin/elixir |
+          sed -E 's@/nix/store/[a-z0-9]+-@<nix>:@g' >"$out/elixir-shebang.txt"
+      '';
       sdkVendor = pkgs.symlinkJoin {
         name = "exnative-sdk-vendor";
         paths = [ bigintVendor networkVendor graphemeVendor mathVendor smallAllocatorVendor ];
@@ -1675,6 +1764,12 @@
       devShells.${system}.default = pkgs.mkShell { packages = tools; };
       packages.${system} = {
         math-libc-example = mathLibcExample;
+        macos-arm64-host = macosArm64Host;
+        compiler-macos-arm64 = macosArm64Compiler;
+        macos-arm64-app-probe = macosArm64App;
+        macos-arm64-dependencies = macosArm64Dependencies;
+        macos-arm64-development = macosArm64App.development;
+        macos-arm64-development-check = macosArm64App.developmentCheck;
         default = compiler;
         path-export = pathExport;
         inherit m0;
@@ -1685,6 +1780,8 @@
         release-check = releaseCheck;
         cross-application-probes = crossApplications;
         compiler-linux-arm64 = arm64Compiler;
+        compiler-wasi = wasiCompilerBundle;
+        wasi-compiler-probe = wasiCompilerProbe;
         application-notices = applicationNotices;
         sdk-linux-amd64 = sdkLinuxAmd64;
         sdk-linux-arm64 = sdkLinuxArm64;
@@ -1696,6 +1793,6 @@
         sdk-linux-amd64-gnu-host-check = sdkLinuxAmd64GnuHostCheck;
         sdk-linux-amd64-host-check = sdkLinuxAmd64HostCheck;
       };
-      checks.${system} = { inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking; };
+      checks.${system} = { inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe; };
     };
 }

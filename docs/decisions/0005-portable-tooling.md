@@ -61,17 +61,44 @@ and `:math` through the ordinary system loader. Those fixtures require at most
 The glibc and GCC corresponding sources for the GNU link components are
 available from `nix build .#sdk-linux-amd64-gnu-sources`.
 
-The development check selects `wasm32-wasip1` and `aarch64-unknown-linux-musl`
-in the fixture manifest. Wasmtime and QEMU run the generated applications.
+The development check builds WASI applications with
+`exn build --native --platform wasm32-wasip1`. It selects
+`aarch64-unknown-linux-musl` in the cross-compilation fixture manifest.
+Wasmtime and QEMU run the generated applications.
 Both match pinned Elixir's output for CLI argument forwarding, byte order,
 binary slicing, and UTF-8. Nix verifies that the artifacts have no store
 references. [Rust WASI target](https://doc.rust-lang.org/rustc/platform-support/wasm32-wasip1.html)
 
 The `compiler-linux-arm64` output is a static compiler executable. The
-development suite checks its platform identity and compiles an arm64
-application under QEMU without invoking Nix. The SDK fixture supplies pinned
-development tools. A native arm64 host run, broader WASI features, and a
-WebAssembly build of the compiler remain open.
+`sdk-linux-arm64-archive` package adds the relocatable, pinned tools and
+application libraries. The development suite builds and runs static arm64
+applications under user-mode QEMU. A native arm64 hardware run is pending.
+
+## WASI compiler backend
+
+The `compiler-wasi` package contains a WASI Preview 1 command
+at `bin/exn.wasm` and the frontend scripts at `share/exnative/frontend`.
+The host invokes pinned Elixir 1.20.5 and OTP 28.5.0.8 to expand source
+and create an EXNF frame. Mount the compilation directory into the WASI
+runtime and pass the same source path used to create the frame.
+
+```bash
+# Run from a compilation directory containing hello.ex.
+sdk=/path/to/exnative-wasi-compiler
+frontend="$sdk/share/exnative/frontend"
+elixir -r "$frontend/capture.exs" -r "$frontend/bindings.exs" \
+  -r "$frontend/closures.exs" -r "$frontend/enumerable_delegates.exs" \
+  -r "$frontend/exchange.exs" "$frontend/main.exs" hello.ex hello.frame
+wasmtime run --dir=. "$sdk/bin/exn.wasm" emit-rust hello.ex --native \
+  --frontend-frame hello.frame --out-dir generated
+```
+
+This host interface supports checking, reachability reports, and emitting
+native-mode Rust. It takes a frame created by the matching frontend.
+The host still provides Elixir, Cargo, and the tools to link and run
+applications. `nix build .#wasi-compiler-probe` compares the emitted Cargo
+project with the native compiler and runs an application linked from
+the WASI compiler's output.
 
 Delivery qualification requires building and running applications with the
 compiler and SDK in an environment without Nix or its store. Each application
