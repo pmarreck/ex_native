@@ -23,9 +23,13 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## Networking and benchmarking
 
-- [ ] After scoped compatibility, profile prime counting, binary record decoding, and mailbox round trips, then optimize against pinned Elixir.
+- [ ] After scoped compatibility, benchmark representative workloads against pinned Elixir under matched conditions, then profile and optimize prime counting, binary record decoding, and mailbox round trips.
 
 ## Platform delivery
 
 - [ ] Build and qualify `exn` for macos-arm64, linux-arm64, linux-amd64, and WebAssembly.
 - [ ] Qualify `exn` delivery on mswin-arm64 and mswin-amd64 when supported by the pinned toolchain and available verification hosts.
+
+## README
+
+- [ ] After scoped compatibility and benchmark-guided optimization, document verified scope, usage, delivery, measured performance, reproduction commands, advantages, tradeoffs, and the MIT license in `README.md`.
