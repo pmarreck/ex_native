@@ -198,7 +198,7 @@ fn guard_integer(
     if !matches!(module.as_str(), "erlang" | "Kernel")
         || !matches!(
             name.as_str(),
-            "tuple_size" | "map_size" | "bit_size" | "byte_size"
+            "tuple_size" | "map_size" | "bit_size" | "byte_size" | "length"
         )
     {
         return Ok(None);
@@ -216,6 +216,15 @@ fn guard_integer(
         return Ok(None);
     }
     match (name.as_str(), shapes.get(ty)) {
+        ("length", Some(Shape::List(None))) => Ok(Some(0)),
+        ("length", _)
+            if shapes
+                .alternatives(&ty)
+                .iter()
+                .any(|&member| shapes.is_flattenable_list(member)) =>
+        {
+            Ok(None)
+        }
         ("tuple_size", Some(Shape::Tuple(fields))) => Ok(i64::try_from(fields.len()).ok()),
         ("map_size", Some(Shape::Struct { fields, .. })) => {
             Ok(i64::try_from(fields.len() + 1).ok())

@@ -828,6 +828,7 @@
         bit-size-message = applicationFor patternFixtures "bit-size-message" "NativeBitSizeMessage.main/0" null;
         map-size-guard = applicationFor patternFixtures "map-size" "NativeMapSize.main/0" null;
         map-size-rescue = applicationFor patternFixtures "map-size" "NativeMapSize.rescued/0" null;
+        length-guard = applicationFor patternFixtures "length-guard" "NativeLengthGuard.main/0" null;
         map-failure = applicationFor patternFixtures "case" "NativeCase.map_failure/0" null;
         cleanup = applicationFor patternFixtures "cleanup" "NativeCleanup.main/0" null;
         cleanup-else = applicationFor patternFixtures "cleanup" "NativeCleanup.else_result/0" null;

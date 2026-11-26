@@ -280,6 +280,11 @@ Monitored actors retain the Erlang operation frame, its argument, and the
 source frames when the operand is sendable. [Guard and rescue fixture](../tests/m3/map-size.ex)
 [Actor fixture](../tests/m9/map-size.ex)
 
+Comparisons with `length/1` narrow a subject and its aliases to proper list
+layouts when the guard requires the length. The fixture covers a linked
+list, an argv view, empty lists, an improper list, and a tuple accepted by a
+short-circuit disjunction. [List length guard fixture](../tests/m3/length-guard.ex)
+
 ## Function captures
 
 A named capture can be stored, returned, and passed to a function. The tests cover a local private function, a captured `IO.puts/1` adapter, and a tail call through a capture. Anonymous functions retain the values of their lexical captures, including captures used in pins. Fixtures exercise nested closures, multiple clauses and guards, capture shorthand, and exact and loose equality of captured values. A call can choose among several typed targets at runtime if each accepts the supplied arity. It evaluates the receiver before the arguments and evaluates each argument once. A source function can have distinct native bodies for different reachable argument layouts, including separately typed recursive loops.

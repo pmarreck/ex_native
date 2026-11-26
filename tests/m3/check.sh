@@ -123,6 +123,12 @@ check_clean map-size-rescue map-size NativeMapSize.rescued $'input\n1\n' plain
 check_clean map-size-rescue map-size NativeMapSize.rescued $'input\n3\n' struct
 check_clean map-size-rescue map-size NativeMapSize.rescued \
     $'input\n%BadMapError{term: :incorrect}\nexpected a map, got:\n\n    :incorrect\n\n' bad
+check_clean length-guard length-guard NativeLengthGuard.main $'café:word\ncafé/word\ntuple or nonempty list\n' list café word
+check_clean length-guard length-guard NativeLengthGuard.main $'café:last\ncafé/last\ntuple or nonempty list\n' linked café
+check_clean length-guard length-guard NativeLengthGuard.main $'{:empty, 0}\nother\n'
+check_clean length-guard length-guard NativeLengthGuard.main $'{:empty, 0}\nother\n' list
+check_clean length-guard length-guard NativeLengthGuard.main $'length failed\nother\n' improper café
+check_clean length-guard length-guard NativeLengthGuard.main $'length failed\ntuple or nonempty list\n' tuple café
 check_clean bit-size-message bit-size-message NativeBitSizeMessage.main $'3\n' bits partial
 check_clean bit-size-message bit-size-message NativeBitSizeMessage.main $'1\n' bytes partial
 printf -v bit_size_error '%s\n' '"errors were found at the given arguments:\n\n  * 1st argument: not a bitstring\n"'
