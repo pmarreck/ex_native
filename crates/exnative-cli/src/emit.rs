@@ -1406,6 +1406,29 @@ fn map_has_key(
     }
 }
 
+fn map_size(
+    value: &str,
+    ty: Type,
+    raise: &impl Fn(&str, Type) -> String,
+    representation: Representation<'_>,
+) -> String {
+    match representation.shapes.get(ty) {
+        Some(Shape::Union(members)) => {
+            let Type::Shape(id) = ty else { unreachable!() };
+            let mut size = format!("match {value} {{ ");
+            for (index, &member) in members.iter().enumerate() {
+                let size_expression = map_size("_member", member, raise, representation);
+                write!(size, "Shape{id}::V{index}(_member) => {size_expression}, ").unwrap();
+            }
+            size.push('}');
+            size
+        }
+        Some(Shape::Map(..)) => format!("({value}).len() as i64"),
+        Some(Shape::Struct { fields, .. }) => format!("{}i64", fields.len() + 1),
+        _ => format!("return Err({})", raise(value, ty)),
+    }
+}
+
 fn match_term_error(
     exception: MatchException,
     value: &str,
@@ -4496,12 +4519,45 @@ fn expression<'a>(
             let present = map_has_key("&_map", map.ty, key.ty, &raise, representation);
             write!(rust, "{present} }}").unwrap();
         }
-        ExprKind::MapSize(value) | ExprKind::ListLength { value, .. } => {
-            if let ExprKind::ListLength {
-                actor_arguments, ..
-            } = &expr.kind
-                && !representation.shapes.is_flattenable_list(value.ty)
-            {
+        ExprKind::MapSize {
+            value,
+            bad_map,
+            actor_arguments,
+        } => {
+            rust.push_str("{ let _map = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let raise = |value: &str, ty| {
+                let term = bad_map.expect("invalid map layout recorded");
+                let error =
+                    match_term_error(MatchException::BadMap, value, ty, term, representation);
+                located_bif_error(
+                    expr,
+                    "map_size",
+                    error,
+                    *actor_arguments,
+                    |_| {
+                        coerce(
+                            &format!("(*({value})).clone()"),
+                            ty,
+                            term,
+                            representation.shapes,
+                        )
+                    },
+                    representation,
+                )
+            };
+            let size = map_size("&_map", value.ty, &raise, representation);
+            if representation.bigint {
+                write!(rust, "; Integer::Small({size}) }}").unwrap();
+            } else {
+                write!(rust, "; {size} }}").unwrap();
+            }
+        }
+        ExprKind::ListLength {
+            value,
+            actor_arguments,
+        } => {
+            if !representation.shapes.is_flattenable_list(value.ty) {
                 rust.push_str("{ let _list = ");
                 expression(value, indices, rust, line, mappings, representation);
                 let error = bif_error(
@@ -6576,7 +6632,24 @@ fn bif_error(
     values: impl FnOnce(Type) -> String,
     representation: Representation<'_>,
 ) -> String {
-    let error = format!("RuntimeError::{variant}");
+    located_bif_error(
+        expression,
+        function,
+        format!("RuntimeError::{variant}"),
+        arguments,
+        values,
+        representation,
+    )
+}
+
+fn located_bif_error(
+    expression: &TypedExpr,
+    function: &str,
+    error: String,
+    arguments: Option<Type>,
+    values: impl FnOnce(Type) -> String,
+    representation: Representation<'_>,
+) -> String {
     if let Some(arguments) = arguments
         && let Some(failures) = representation.actor_failures
         && failures.builtin_arguments.contains(&arguments)

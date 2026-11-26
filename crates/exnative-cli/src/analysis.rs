@@ -1446,7 +1446,7 @@ impl TypedExpr {
             | ExprKind::IntegerUnary(_, value)
             | ExprKind::FloatUnary(_, value)
             | ExprKind::TypePredicate(_, value)
-            | ExprKind::MapSize(value)
+            | ExprKind::MapSize { value, .. }
             | ExprKind::ListLength { value, .. }
             | ExprKind::TupleSize { value, .. }
             | ExprKind::BitLengthCheck { value, .. }
@@ -2405,7 +2405,11 @@ pub enum ExprKind {
         bad_map: Option<Type>,
         actor_arguments: Option<Type>,
     },
-    MapSize(Box<TypedExpr>),
+    MapSize {
+        value: Box<TypedExpr>,
+        bad_map: Option<Type>,
+        actor_arguments: Option<Type>,
+    },
     ListLength {
         value: Box<TypedExpr>,
         actor_arguments: Option<Type>,
@@ -3180,6 +3184,11 @@ impl Analyzer<'_> {
                     function_arguments.insert(*arguments);
                 }
                 ExprKind::MapHasKey {
+                    bad_map: Some(term),
+                    actor_arguments: Some(arguments),
+                    ..
+                }
+                | ExprKind::MapSize {
                     bad_map: Some(term),
                     actor_arguments: Some(arguments),
                     ..
@@ -7530,9 +7539,34 @@ impl Analyzer<'_> {
                 self.map_insert(map, key, value, map_first, false)?
             }
             Adapter::MapSize => {
-                let map = args.next().expect("resolved map_size arity");
-                self.require_map(&map)?;
-                (Type::Integer, ExprKind::MapSize(Box::new(map)))
+                let value = args.next().expect("resolved map_size arity");
+                let alternatives = self.shapes.alternatives(&value.ty);
+                let is_map = |ty| TypePredicate::Map.result_for(ty, &self.shapes) == Some(true);
+                if !alternatives.iter().copied().any(is_map) {
+                    return Err(self.reject("EXN-TYPE", "expected a typed map", &value.span));
+                }
+                let rejected: Vec<_> = alternatives
+                    .iter()
+                    .copied()
+                    .filter(|&ty| !is_map(ty))
+                    .collect();
+                let bad_map = if rejected.is_empty() {
+                    None
+                } else {
+                    self.record_capability("map-size-type-check", adapter.name());
+                    Some(self.shapes.union(rejected))
+                };
+                let actor_arguments = bad_map
+                    .filter(|&term| self.target == Target::Actor && self.shapes.is_sendable(term))
+                    .map(|term| self.shapes.list(Some(term)));
+                (
+                    Type::Integer,
+                    ExprKind::MapSize {
+                        value: Box::new(value),
+                        bad_map,
+                        actor_arguments,
+                    },
+                )
             }
             Adapter::MapsFromList => {
                 let list = args.next().expect("resolved maps.from_list arity");
@@ -9133,6 +9167,10 @@ fn match_exception_term(kind: &ExprKind) -> Option<(MatchException, Type)> {
         return Some((MatchException::BadMap, value.ty));
     }
     if let ExprKind::MapHasKey {
+        bad_map: Some(term),
+        ..
+    }
+    | ExprKind::MapSize {
         bad_map: Some(term),
         ..
     } = kind

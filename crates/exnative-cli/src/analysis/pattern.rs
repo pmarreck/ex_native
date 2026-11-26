@@ -196,7 +196,10 @@ fn guard_integer(
         return Ok(None);
     };
     if !matches!(module.as_str(), "erlang" | "Kernel")
-        || !matches!(name.as_str(), "tuple_size" | "bit_size" | "byte_size")
+        || !matches!(
+            name.as_str(),
+            "tuple_size" | "map_size" | "bit_size" | "byte_size"
+        )
     {
         return Ok(None);
     }
@@ -212,20 +215,28 @@ fn guard_integer(
     if !versions.contains(version) {
         return Ok(None);
     }
-    if name != "tuple_size" {
-        return if shapes
-            .alternatives(&ty)
-            .iter()
-            .any(|ty| ty.is_bit_sequence())
+    match (name.as_str(), shapes.get(ty)) {
+        ("tuple_size", Some(Shape::Tuple(fields))) => Ok(i64::try_from(fields.len()).ok()),
+        ("map_size", Some(Shape::Struct { fields, .. })) => {
+            Ok(i64::try_from(fields.len() + 1).ok())
+        }
+        ("map_size", Some(Shape::Map(None, _))) => Ok(Some(0)),
+        ("map_size", Some(Shape::Map(..))) | ("tuple_size", Some(Shape::Union(_))) => Ok(None),
+        ("map_size", Some(Shape::Union(members)))
+            if members
+                .iter()
+                .any(|&member| TypePredicate::Map.result_for(member, shapes) == Some(true)) =>
         {
             Ok(None)
-        } else {
-            Err(())
-        };
-    }
-    match shapes.get(ty) {
-        Some(Shape::Tuple(fields)) => Ok(i64::try_from(fields.len()).ok()),
-        Some(Shape::Union(_)) => Ok(None),
+        }
+        ("bit_size" | "byte_size", _)
+            if shapes
+                .alternatives(&ty)
+                .iter()
+                .any(|ty| ty.is_bit_sequence()) =>
+        {
+            Ok(None)
+        }
         _ => Err(()),
     }
 }

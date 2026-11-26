@@ -114,6 +114,15 @@ check_clean tuple-guard-invalid tuple-guard-invalid NativeTupleInvalidGuard.main
 check_clean bit-size-guard bit-size-guard NativeBitSizeGuard.main $'<<5::size(3)>>\n<<5::size(3)>>\nno branch\n' partial
 check_clean bit-size-guard bit-size-guard NativeBitSizeGuard.main $'fallback\nfallback\nfirst branch\n' binary
 check_clean bit-size-guard bit-size-guard NativeBitSizeGuard.main $'fallback\nfallback\nsecond branch\n' map
+check_clean map-size-guard map-size NativeMapSize.main $'input\n{:empty, 0}\nempty map\n' empty
+check_clean map-size-guard map-size NativeMapSize.main $'input\n{:positive, 1, 1}\natom or nonempty map\n' plain
+check_clean map-size-guard map-size NativeMapSize.main $'input\n{:positive, 3, 3}\natom or nonempty map\n' struct
+check_clean map-size-guard map-size NativeMapSize.main $'input\nnot a map\natom or nonempty map\n' bad
+check_clean map-size-rescue map-size NativeMapSize.rescued $'input\n0\n' empty
+check_clean map-size-rescue map-size NativeMapSize.rescued $'input\n1\n' plain
+check_clean map-size-rescue map-size NativeMapSize.rescued $'input\n3\n' struct
+check_clean map-size-rescue map-size NativeMapSize.rescued \
+    $'input\n%BadMapError{term: :incorrect}\nexpected a map, got:\n\n    :incorrect\n\n' bad
 check_clean bit-size-message bit-size-message NativeBitSizeMessage.main $'3\n' bits partial
 check_clean bit-size-message bit-size-message NativeBitSizeMessage.main $'1\n' bytes partial
 printf -v bit_size_error '%s\n' '"errors were found at the given arguments:\n\n  * 1st argument: not a bitstring\n"'

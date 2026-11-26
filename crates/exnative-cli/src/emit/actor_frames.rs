@@ -88,6 +88,9 @@ fn actor_failure(expression: &TypedExpr) -> bool {
             ExprKind::MapHasKey {
                 actor_arguments: Some(_),
                 ..
+            } | ExprKind::MapSize {
+                actor_arguments: Some(_),
+                ..
             } | ExprKind::ListLength {
                 actor_arguments: Some(_),
                 ..

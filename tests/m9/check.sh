@@ -274,6 +274,20 @@ for api in kernel map wrapped; do
         $'** (BadMapError) expected a map, got:\n\n    {:bad, "café"}\n\n' "$api" invalid café
 done
 
+map_size_origin=$(source_line map-size 'def size(') || die 'missing map size origin'
+map_size_caller=$(source_line map-size 'size = size(') || die 'missing map size caller'
+for selection in direct wrapped; do
+    expression="${logger}NativeActorMapSize.main()"
+    exact monitor-map-size map-size "$expression" $'1\nnormal\n' '' "$selection" map café
+    caller='no caller'
+    if [[ $selection == wrapped ]]; then caller=$map_size_caller; fi
+    printf -v output_text '%s\n%s\n' "$map_size_origin" "$caller"
+    exact monitor-map-size map-size "$expression" "$output_text" \
+        $'** (BadMapError) expected a map, got:\n\n    :not_a_map\n\n' "$selection" atom café
+    exact monitor-map-size map-size "$expression" "$output_text" \
+        $'** (BadMapError) expected a map, got:\n\n    "café"\n\n' "$selection" binary café
+done
+
 length_origin=$(source_line list-length 'def check_length(') || die 'missing length origin'
 length_caller=$(source_line list-length 'length = check_length(') || die 'missing length caller'
 length_error=$'** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a list\n\n'

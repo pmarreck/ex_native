@@ -515,7 +515,7 @@ impl Proof<'_> {
             | ExprKind::MapFetch { .. }
             | ExprKind::MapPut { .. }
             | ExprKind::MapHasKey { .. }
-            | ExprKind::MapSize(_)
+            | ExprKind::MapSize { .. }
             | ExprKind::ListLength { .. }
             | ExprKind::TupleSize { .. }
             | ExprKind::Tuple(_)

@@ -826,6 +826,8 @@
         tuple-guard-invalid = applicationFor patternFixtures "tuple-guard-invalid" "NativeTupleInvalidGuard.main/0" null;
         bit-size-guard = applicationFor patternFixtures "bit-size-guard" "NativeBitSizeGuard.main/0" null;
         bit-size-message = applicationFor patternFixtures "bit-size-message" "NativeBitSizeMessage.main/0" null;
+        map-size-guard = applicationFor patternFixtures "map-size" "NativeMapSize.main/0" null;
+        map-size-rescue = applicationFor patternFixtures "map-size" "NativeMapSize.rescued/0" null;
         map-failure = applicationFor patternFixtures "case" "NativeCase.map_failure/0" null;
         cleanup = applicationFor patternFixtures "cleanup" "NativeCleanup.main/0" null;
         cleanup-else = applicationFor patternFixtures "cleanup" "NativeCleanup.else_result/0" null;
@@ -1317,6 +1319,9 @@
             inherit actorVendor;
           };
           monitor-bit-size = applicationTargetWith "actor" ./tests/m9 "bit-size" "NativeActorBitSize.main/0" {
+            inherit actorVendor;
+          };
+          monitor-map-size = applicationTargetWith "actor" ./tests/m9 "map-size" "NativeActorMapSize.main/0" {
             inherit actorVendor;
           };
           monitor-branch-closure = applicationTargetWith "actor" ./tests/m9 "branch-closure" "BranchClosureProbe.main/0" {
