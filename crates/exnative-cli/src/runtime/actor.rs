@@ -15,15 +15,27 @@ use tokio::sync::{Mutex as AsyncMutex, Notify, oneshot};
 use tokio::task::AbortHandle;
 use tokio::time::{Instant, timeout_at};
 
-pub fn run_root<T>(entry: impl Future<Output = T>) -> std::io::Result<T> {
-    run_actors::<(), _, _>(move |_| entry)
+pub fn run_root<T>(entry: impl Future<Output = T>) -> io::Result<T> {
+    root_result(run_actor_runtime(
+        |runtime, system, root: Actor<()>, process, _| {
+            Ok(run_root_on_caller(runtime, system, root, process, |_| {
+                entry
+            }))
+        },
+    )?)
 }
 
-pub fn run_actors<M, F, T>(entry: impl FnOnce(Actor<M>) -> F) -> io::Result<T>
+pub fn run_actors<M, F, T>(entry: impl FnOnce(Actor<M>) -> F + Send + 'static) -> io::Result<T>
 where
-    F: Future<Output = T>,
+    M: Send + 'static,
+    F: Future<Output = T> + Send + 'static,
+    T: Send + 'static,
 {
-    match run_actor_application(entry)? {
+    root_result(run_actor_application(entry)?)
+}
+
+fn root_result<T>(outcome: RootOutcome<T, &'static str>) -> io::Result<T> {
+    match outcome {
         RootOutcome::Completed(result) => Ok(result),
         RootOutcome::Terminated(reason) => {
             Err(io::Error::other(format!("actor root exited: {reason}")))
@@ -129,13 +141,70 @@ fn erl_worker_count(flags: &str) -> Option<NonZeroUsize> {
 }
 
 pub fn run_actor_application<M, R: ExitReason, F, T>(
-    entry: impl FnOnce(Actor<M, R>) -> F,
+    entry: impl FnOnce(Actor<M, R>) -> F + Send + 'static,
 ) -> io::Result<RootOutcome<T, R>>
 where
-    F: Future<Output = T>,
+    M: Send + 'static,
+    F: Future<Output = T> + Send + 'static,
+    T: Send + 'static,
 {
+    run_actor_runtime(|runtime, system, root, mut process, single_worker| {
+        if single_worker {
+            return Ok(run_root_on_caller(runtime, system, root, process, entry));
+        }
+        runtime.block_on(async {
+            // Keep root message handling on the same scheduler as its peers.
+            let run = tokio::spawn(async move {
+                let result = process.run(|| entry(root)).await;
+                complete_root(&mut process, result)
+            });
+            let result = match run.await {
+                Ok(result) => result,
+                Err(error) if error.is_panic() => panic::resume_unwind(error.into_panic()),
+                Err(error) => return Err(io::Error::other(error)),
+            };
+            Ok((result, system.shutdown().await))
+        })
+    })
+}
+
+fn run_root_on_caller<M, R: ExitReason, F: Future<Output = T>, T>(
+    runtime: &tokio::runtime::Runtime,
+    system: &ActorSystem<M, R>,
+    root: Actor<M, R>,
+    mut process: ProcessCompletion<M, R>,
+    entry: impl FnOnce(Actor<M, R>) -> F,
+) -> (RootOutcome<T, R>, bool) {
+    runtime.block_on(async {
+        let result = process.run(|| entry(root)).await;
+        let outcome = complete_root(&mut process, result);
+        (outcome, system.shutdown().await)
+    })
+}
+
+fn complete_root<M, R: ExitReason, T>(
+    process: &mut ProcessCompletion<M, R>,
+    result: Option<T>,
+) -> RootOutcome<T, R> {
+    match process.finish() {
+        Some(reason) => RootOutcome::Terminated(reason),
+        None if process.panicked => RootOutcome::Panicked,
+        None => RootOutcome::Completed(result.expect("root completed without an exit signal")),
+    }
+}
+
+fn run_actor_runtime<M, R: ExitReason, T>(
+    run: impl FnOnce(
+        &tokio::runtime::Runtime,
+        &ActorSystem<M, R>,
+        Actor<M, R>,
+        ProcessCompletion<M, R>,
+        bool,
+    ) -> io::Result<(RootOutcome<T, R>, bool)>,
+) -> io::Result<RootOutcome<T, R>> {
     let workers = worker_count()?.or_else(|| std::thread::available_parallelism().ok());
-    let mut builder = if workers.is_some_and(|workers| workers.get() == 1) {
+    let single_worker = workers.is_some_and(|workers| workers.get() == 1);
+    let mut builder = if single_worker {
         // Run the root and its children on one scheduler. Moving every reply
         // between the main thread and a worker is expensive on one CPU.
         tokio::runtime::Builder::new_current_thread()
@@ -165,22 +234,14 @@ where
         completed: Notify::new(),
     });
     let root = Actor::new(system.clone())?;
-    let mut process = root.completion(false);
+    let process = root.completion(false);
     system
         .tasks
         .lock()
         .unwrap()
         .endpoints
         .insert(root.pid().process, root.record());
-    let (result, closed) = runtime.block_on(async {
-        let result = process.run(|| entry(root)).await;
-        let result = match process.finish() {
-            Some(reason) => RootOutcome::Terminated(reason),
-            None if process.panicked => RootOutcome::Panicked,
-            None => RootOutcome::Completed(result.expect("root completed without an exit signal")),
-        };
-        (result, system.shutdown().await)
-    });
+    let (result, closed) = run(&runtime, &system, root, process, single_worker)?;
     if !closed {
         runtime.shutdown_background();
         return Err(io::Error::new(

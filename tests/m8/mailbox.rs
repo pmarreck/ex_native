@@ -4,9 +4,12 @@ mod actor;
 
 #[cfg(test)]
 mod tests {
-    use super::actor::{ActorId, ActorReference, Deadline, Inbox, run_actors, run_root, wait};
+    use super::actor::{
+        Actor, ActorId, ActorReference, Deadline, Inbox, run_actors, run_root, wait,
+    };
     use std::future::{Future, poll_fn};
     use std::pin::pin;
+    use std::rc::Rc;
     use std::sync::Arc;
     use std::task::Poll;
     use std::time::Duration;
@@ -25,14 +28,27 @@ mod tests {
 
     #[test]
     fn root_runs_inside_a_tokio_runtime_with_timers() {
-        run_root(async {
+        let local = Rc::new(42);
+        let result = run_root(async {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            *local
+        })
+        .unwrap();
+        assert_eq!(result, 42);
+    }
+
+    #[test]
+    fn actor_root_runs_on_a_tokio_worker() {
+        let caller = std::thread::current().id();
+        let worker = run_actors(|_: Actor<()>| async {
             assert_eq!(
                 tokio::runtime::Handle::current().runtime_flavor(),
                 tokio::runtime::RuntimeFlavor::MultiThread,
             );
-            tokio::time::sleep(Duration::from_millis(1)).await;
+            std::thread::current().id()
         })
         .unwrap();
+        assert_ne!(worker, caller);
     }
 
     #[test]
@@ -62,7 +78,7 @@ mod tests {
         })
         .unwrap();
         assert!(observed.upgrade().is_none());
-        run_actors(|root| async move {
+        run_actors(move |root| async move {
             assert!(!root.is_alive(stale));
             root.post(stale, 5);
             assert_eq!(
