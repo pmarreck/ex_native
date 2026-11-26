@@ -89,9 +89,7 @@ impl ValueInspection {
 
         if sigil {
             self.text.push_str("~N[");
-            self.iso_date_part(date);
-            self.text.push(b' ');
-            self.iso_time_part(time);
+            self.iso_datetime_parts(date, time);
             self.text.push(b']');
         } else {
             let [year, month, day] = date;
@@ -102,6 +100,23 @@ impl ValueInspection {
             )
             .unwrap();
         }
+    }
+
+    fn iso_utc_datetime(
+        &mut self,
+        date: [&impl std::fmt::Display; 3],
+        time: [i64; 5],
+        sigil: bool,
+    ) {
+        self.text.push_str(if sigil { "~U[" } else { "#DateTime<" });
+        self.iso_datetime_parts(date, time);
+        self.text.push_str(if sigil { "Z]" } else { "Z>" });
+    }
+
+    fn iso_datetime_parts(&mut self, date: [&impl std::fmt::Display; 3], time: [i64; 5]) {
+        self.iso_date_part(date);
+        self.text.push(b' ');
+        self.iso_time_part(time);
     }
 
     fn iso_date_part(&mut self, [year, month, day]: [&impl std::fmt::Display; 3]) {

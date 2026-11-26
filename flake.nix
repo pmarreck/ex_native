@@ -1587,6 +1587,24 @@
           fi
           grep -F 'requires a supported value layout' iso-naive-check.err
         done
+        for fields in "2024 2 29 UTC" "-9999 -4 1 alias" "9999 12 31 UTC" "-10000 -4 1 alias" "10000 4 1 UTC" "5 1 -9223372036854775808 UTC" "5 123456789012345678901 1 UTC" "-123456789012345678901 4 1 alias"; do
+          read -r year month day abbr <<< "$fields"
+          elixir -r ${./tests/upstream/inspect-iso-utc-datetime.ex} -e "NativeInspectIsoUtcDateTime.main()" -- "$year" "$month" "$day" "$abbr" > iso-utc-beam.out
+          ${applicationFor ./tests/upstream "inspect-iso-utc-datetime" "NativeInspectIsoUtcDateTime.main/0" bigintVendor} "$year" "$month" "$day" "$abbr" > iso-utc-native.out
+          diff -u iso-utc-beam.out iso-utc-native.out
+        done
+        elixir -r ${./tests/upstream/inspect-iso-utc-datetime.ex} -e "NativeInspectIsoUtcDateTime.small()" > iso-utc-small-beam.out
+        ${applicationFor ./tests/upstream "inspect-iso-utc-datetime" "NativeInspectIsoUtcDateTime.small/0" null} > iso-utc-small-native.out
+        diff -u iso-utc-small-beam.out iso-utc-small-native.out
+        elixir -r ${./tests/upstream/inspect-iso-utc-datetime.ex} -e "NativeInspectIsoUtcDateTime.cancelled_offsets()" > offset-utc-beam.out
+        grep -Fx '#DateTime<2024-02-29 03:04:05+00:00>' offset-utc-beam.out
+        for entry in other_zone utc_offset std_offset cancelled_offsets custom_calendar unproven mixed malformed; do
+          if exn check ${./tests/upstream/inspect-iso-utc-datetime.ex} --native --entry "NativeInspectIsoUtcDateTime.$entry/0" > iso-utc-check.out 2> iso-utc-check.err; then
+            echo "unsupported DateTime inspection unexpectedly compiled: $entry" >&2
+            exit 1
+          fi
+          grep -F 'requires a supported value layout' iso-utc-check.err
+        done
         elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeStructInspect.main()" > struct-beam.out
         ${applicationFor ./tests/upstream "inspect-scalars" "NativeStructInspect.main/0" null} > struct-native.out
         diff -u struct-beam.out struct-native.out

@@ -375,6 +375,37 @@ impl Shapes {
         .then_some(([7, 5, 1], [2, 4, 6, 3]))
     }
 
+    pub fn iso_utc_datetime_inspection_fields(&self, ty: Type) -> Option<([usize; 3], [usize; 4])> {
+        let [
+            _,
+            day,
+            hour,
+            microsecond,
+            minute,
+            month,
+            second,
+            std_offset,
+            time_zone,
+            utc_offset,
+            year,
+            zone_abbr,
+        ] = self.iso_inspection_fields(ty, "Elixir.DateTime")?
+        else {
+            return None;
+        };
+        (Self::has_iso_date_fields([day, month, year])
+            && self.has_iso_time_fields([hour, minute, second, microsecond])
+            && std_offset.0 == "std_offset"
+            && std_offset.1 == Type::Integer
+            && time_zone.0 == "time_zone"
+            && time_zone.1 == Type::Binary
+            && utc_offset.0 == "utc_offset"
+            && utc_offset.1 == Type::Integer
+            && zone_abbr.0 == "zone_abbr"
+            && zone_abbr.1 == Type::Binary)
+            .then_some(([10, 5, 1], [2, 4, 6, 3]))
+    }
+
     pub fn inspect_layouts(
         &self,
         ty: Type,
@@ -424,7 +455,8 @@ impl Shapes {
             Some(Shape::Struct { .. })
                 if self.iso_date_inspection_fields(ty).is_some()
                     || self.iso_time_inspection_fields(ty).is_some()
-                    || self.iso_naive_datetime_inspection_fields(ty).is_some() =>
+                    || self.iso_naive_datetime_inspection_fields(ty).is_some()
+                    || self.iso_utc_datetime_inspection_fields(ty).is_some() =>
             {
                 true
             }

@@ -95,6 +95,8 @@ Typed Time values with a proven literal `Calendar.ISO` calendar and valid litera
 
 Typed `NaiveDateTime` values combine the Date signed padding and Time fractional precision for `~N[...]`. Years outside −9999 through 9999 use `NaiveDateTime.new!(...)` text with the original microsecond tuple. The layout requires a proven literal `Calendar.ISO` calendar, integer date fields, and valid literal time components. This includes values returned from typed helpers and nested in containers. [ISO NaiveDateTime fixture](../tests/upstream/inspect-iso-naive-datetime.ex)
 
+Typed UTC `DateTime` values use `~U[...Z]` for years −9999 through 9999 and `#DateTime<...Z>` for other years. They use the same signed padding and fractional precision as `NaiveDateTime`. The compiler requires a literal `Calendar.ISO` calendar and `"Etc/UTC"` time zone, two literal zero offsets, a binary zone abbreviation, integer date fields, and valid literal time components. [UTC DateTime fixture](../tests/upstream/inspect-iso-utc-datetime.ex)
+
 Typed Regex inspection uses the regex source and options fields and works inside typed containers. It preserves modifier order and escapes delimiters, interpolation markers, malformed bytes, and invisible Unicode characters. Options without a sigil equivalent render as a `Regex.compile!/2` expression with the enclosing inspection settings. A metadata-only Regex fixture builds without PCRE2. [Regex inspection fixture](../tests/upstream/regex-effects.ex)
 
 External function captures use their pinned Elixir display form, including Erlang modules and quoted function names. Tests cover a runtime choice among captures and inspection inside a typed container. [External capture fixture](../tests/upstream/inspect-captures.ex)

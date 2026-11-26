@@ -1988,7 +1988,7 @@ pub struct InspectionDispatch {
 fn has_iso_calendar_inspection(module: &str, values: &[(&String, TypedExpr)]) -> bool {
     if !matches!(
         module,
-        "Elixir.Date" | "Elixir.Time" | "Elixir.NaiveDateTime"
+        "Elixir.Date" | "Elixir.Time" | "Elixir.NaiveDateTime" | "Elixir.DateTime"
     ) {
         return false;
     }
@@ -2004,6 +2004,15 @@ fn has_iso_calendar_inspection(module: &str, values: &[(&String, TypedExpr)]) ->
     }
     if module == "Elixir.Date" {
         return true;
+    }
+    if module == "Elixir.DateTime"
+        && !matches!(
+            (field("time_zone"), field("utc_offset"), field("std_offset")),
+            (Some(ExprKind::Binary(zone)), Some(ExprKind::Integer(0)), Some(ExprKind::Integer(0)))
+                if zone.as_slice() == b"Etc/UTC"
+        )
+    {
+        return false;
     }
 
     let Some(ExprKind::Tuple(microsecond)) = field("microsecond") else {

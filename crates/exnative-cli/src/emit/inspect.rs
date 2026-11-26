@@ -209,6 +209,15 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
                     "out.iso_naive_datetime([&value.{year}, &value.{month}, &value.{day}], {time}, {sigil});"
                 )
             }
+            Shape::Struct { .. }
+                if let Some(([year, month, day], fields)) = representation.shapes.iso_utc_datetime_inspection_fields(ty) =>
+            {
+                let sigil = iso_year_fits_sigil(year, representation.bigint);
+                let time = iso_time_components(fields, representation.bigint);
+                format!(
+                    "out.iso_utc_datetime([&value.{year}, &value.{month}, &value.{day}], {time}, {sigil});"
+                )
+            }
             Shape::Struct { module, .. } if module == "Elixir.Range" => {
                 let compare = scalar_order(Comparison::LessEqual, Type::Integer, Type::Integer, representation);
                 let one = if representation.bigint { "Integer::Small(1)" } else { "1" };
