@@ -322,6 +322,22 @@ tail -n 1 "$stderr" | jq -e --arg file "$sources/tuple-element.ex" '
     and .span.file == $file and (.span.line > 0)
 ' >/dev/null || die 'wrong out-of-bounds tuple element diagnostic'
 
+atom_origin=$(source_line atom-binary 'def render_atom(') || die 'missing atom conversion origin'
+atom_caller=$(source_line atom-binary 'result = render_atom(') || die 'missing atom conversion caller'
+atom_error=$'** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not an atom\n\n'
+expression="${logger}NativeActorAtomBinary.main()"
+for selection in direct wrapped; do
+    exact monitor-atom-binary atom-binary "$expression" $'café\nnormal\n' '' "$selection" atom café
+    caller='no caller'
+    if [[ $selection == wrapped ]]; then caller=$atom_caller; fi
+    printf -v output_text '%s\n%s\n' "$atom_origin" "$caller"
+    for mode in binary tuple; do
+        exact monitor-atom-binary atom-binary "$expression" "$output_text" "$atom_error" "$selection" "$mode" café
+    done
+done
+printf -v output_text '%s\nno caller\n' "$atom_origin"
+exact monitor-atom-binary atom-binary "$expression" "$output_text" "$atom_error" binary-only binary café
+
 bit_caller=$(source_line bit-size 'size = check_size(') || die 'missing bitstring size caller'
 bit_error=$'** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a bitstring\n'
 for unit in bits bytes; do

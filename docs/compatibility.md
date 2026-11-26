@@ -593,6 +593,8 @@ An actor that calls `tuple_size/1` with a sendable non-tuple argument delivers `
 
 An actor that calls `elem/2` on a sendable typed union preserves the one-based index and original non-tuple argument in its `:erlang.element/2` frame. Direct and non-tail monitor fixtures compare binary and atom failures with pinned Elixir. The compiler still reports an out-of-bounds literal index for a known short tuple. [Tuple element fixture](../tests/m9/tuple-element.ex)
 
+An actor that calls `Atom.to_string/1` with a sendable non-atom delivers `{:badarg, frames}`. The first frame retains the original value and OTP error metadata for `:erlang.atom_to_binary/1`. The fixture compares successful Unicode conversion, binary and tuple failures, and direct and non-tail callers with pinned Elixir. [Atom conversion fixture](../tests/m9/atom-binary.ex)
+
 `bit_size/1` and `byte_size/1` preserve the original non-bitstring alternative from a sendable typed union in the monitor's Erlang BIF frame. The tests also compare both results for a UTF-8 binary and a three-bit value, which measures three bits or one byte. [Bitstring size fixture](../tests/m9/bit-size.ex)
 
 Two closures defined on the same line can retain distinct BEAM frame names when the pinned bytecode matches their different nested local calls. The differential fixture checks both generated names and arities when the same exception message propagates through either non-tail caller. [Local call frame fixture](../tests/m9/local-call-frames.ex)

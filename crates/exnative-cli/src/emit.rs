@@ -3235,16 +3235,32 @@ fn expression<'a>(
             let formatted = string_chars("_item", value.ty, representation);
             write!(rust, "; {formatted} }}").unwrap();
         }
-        ExprKind::AtomToBinary(value) => {
+        ExprKind::AtomToBinary {
+            value,
+            actor_arguments,
+        } => {
             rust.push_str("{ let _value = ");
             expression(value, indices, rust, line, mappings, representation);
             if value.ty != Type::Atom {
-                let atom = typed_operand("_value", value.ty, Type::Atom, representation);
-                write!(
-                    rust,
-                    "; let _value = ({atom}).ok_or(RuntimeError::NonAtomArgument)?"
-                )
-                .unwrap();
+                let atom = if representation
+                    .shapes
+                    .alternatives(&value.ty)
+                    .contains(&Type::Atom)
+                {
+                    let borrowed = typed_operand("&_value", value.ty, Type::Atom, representation);
+                    format!("({borrowed}).copied()")
+                } else {
+                    "None::<&str>".into()
+                };
+                let error = bif_error(
+                    expr,
+                    "atom_to_binary",
+                    "NonAtomArgument",
+                    *actor_arguments,
+                    |_| "_value.clone()".into(),
+                    representation,
+                );
+                write!(rust, "; let _value = ({atom}).ok_or_else(|| {error})?").unwrap();
             }
             rust.push_str(if representation.owned_binary {
                 "; Binary::Literal(_value.as_bytes()) }"
@@ -6879,7 +6895,7 @@ fn emit_actor_failures(
     }
     if let Some(layout) = failures.badarg {
         let reason = coerce("reason", layout, target, shapes);
-        writeln!(rust, r#"        RuntimeError::InvalidListLength | RuntimeError::TupleSizeType | RuntimeError::TupleElementType | RuntimeError::BitSizeType => {{ let reason = crate::ExnShared::new(("badarg", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
+        writeln!(rust, r#"        RuntimeError::InvalidListLength | RuntimeError::TupleSizeType | RuntimeError::TupleElementType | RuntimeError::BitSizeType | RuntimeError::NonAtomArgument => {{ let reason = crate::ExnShared::new(("badarg", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = &failures.function_clause {
         let reason = coerce("reason", layout.reason, target, shapes);

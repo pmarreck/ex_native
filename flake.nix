@@ -1310,6 +1310,9 @@
           monitor-tuple-element = applicationTargetWith "actor" ./tests/m9 "tuple-element" "NativeActorTupleElement.main/0" {
             inherit actorVendor;
           };
+          monitor-atom-binary = applicationTargetWith "actor" ./tests/m9 "atom-binary" "NativeActorAtomBinary.main/0" {
+            inherit actorVendor;
+          };
           monitor-bit-size = applicationTargetWith "actor" ./tests/m9 "bit-size" "NativeActorBitSize.main/0" {
             inherit actorVendor;
           };

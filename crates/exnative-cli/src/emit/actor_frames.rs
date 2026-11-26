@@ -100,6 +100,9 @@ fn actor_failure(expression: &TypedExpr) -> bool {
             } | ExprKind::BitSize {
                 actor_arguments: Some(_),
                 ..
+            } | ExprKind::AtomToBinary {
+                actor_arguments: Some(_),
+                ..
             }
         )
         || matches!(

@@ -1466,7 +1466,7 @@ impl TypedExpr {
             | ExprKind::StringCase { value, .. }
             | ExprKind::ListAccess(_, value)
             | ExprKind::StringChars(value)
-            | ExprKind::AtomToBinary(value)
+            | ExprKind::AtomToBinary { value, .. }
             | ExprKind::FloatParse { value, .. }
             | ExprKind::RoundFloat(value)
             | ExprKind::Grapheme(_, value)
@@ -2221,7 +2221,10 @@ pub enum ExprKind {
     TrimPattern(TrimOp, Box<TypedExpr>, Box<TypedExpr>),
     ListAccess(ListAccess, Box<TypedExpr>),
     StringChars(Box<TypedExpr>),
-    AtomToBinary(Box<TypedExpr>),
+    AtomToBinary {
+        value: Box<TypedExpr>,
+        actor_arguments: Option<Type>,
+    },
     FloatParse {
         value: Box<TypedExpr>,
         parsed: Type,
@@ -3197,6 +3200,10 @@ impl Analyzer<'_> {
                     ..
                 }
                 | ExprKind::BitSize {
+                    actor_arguments: Some(arguments),
+                    ..
+                }
+                | ExprKind::AtomToBinary {
                     actor_arguments: Some(arguments),
                     ..
                 } => {
@@ -5851,10 +5858,20 @@ impl Analyzer<'_> {
             }
             Adapter::AtomToBinary => {
                 let value = args.next().expect("resolved Atom.to_string arity");
-                if value.ty != Type::Atom {
+                let can_fail = value.ty != Type::Atom;
+                if can_fail {
                     self.record_capability("atom-to-binary-type-check", adapter.name());
                 }
-                (Type::Binary, ExprKind::AtomToBinary(Box::new(value)))
+                let actor_arguments =
+                    (can_fail && self.target == Target::Actor && self.shapes.is_sendable(value.ty))
+                        .then(|| self.shapes.list(Some(value.ty)));
+                (
+                    Type::Binary,
+                    ExprKind::AtomToBinary {
+                        value: Box::new(value),
+                        actor_arguments,
+                    },
+                )
             }
             Adapter::StringToCharlist => {
                 let value = args.next().expect("resolved String.to_charlist arity");
