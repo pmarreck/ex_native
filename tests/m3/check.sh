@@ -442,6 +442,26 @@ for entry in unproven_parse unproven_float; do
         and .span.file == $file and (.span.line > 0) and .path == [$entry]
     ' >/dev/null || die 'wrong unproven arithmetic rescue diagnostic'
 done
+for mode in case assignment; do
+    if [[ $mode == case ]]; then
+        exception=CaseClauseError
+        prefix='no case clause matching:'
+    else
+        exception=MatchError
+        prefix='no match of right hand side value:'
+    fi
+    check_clean bound-rescue-structural bound-rescue-structural NativeBoundRescueStructural.main $'returned\n' "$mode" ordinary
+    for word in binary café; do
+        if [[ $word == binary ]]; then term='"unexpected"'; else term='{:unexpected, 12, "café"}'; fi
+        expected=$(printf '%%%s{term: %s}\n%s\n%s\n\n    %s' "$exception" "$term" "$term" "$prefix" "$term")
+        check_clean bound-rescue-structural bound-rescue-structural NativeBoundRescueStructural.main "$expected"$'\n\n' "$mode" "$word"
+    done
+done
+run 1 exn check "$sources/bound-rescue-structural.ex" --native --entry NativeBoundRescueStructural.unproven/0 --diagnostics json
+tail -n 1 "$stderr" | jq -e --arg file "$sources/bound-rescue-structural.ex" '
+    .code == "EXN-UNSUPPORTED" and (.message | contains("proven exception classes"))
+    and .span.file == $file and (.span.line > 0) and .path == ["NativeBoundRescueStructural.unproven/0"]
+' >/dev/null || die 'wrong unproven structural rescue diagnostic'
 for failure in case assignment else normal; do
     case $failure in
         case) prefix='no case clause matching:' ;;

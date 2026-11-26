@@ -5031,6 +5031,14 @@ impl Analyzer<'_> {
                 // Numeric analysis promotes a quotient that is unproven or out of i64 range.
                 Some(Ok("ArithmeticError"))
             }
+            ExprKind::Case {
+                exhaustive: false, ..
+            } => Some(match match_exception_term(kind) {
+                Some((exception @ (MatchException::Case | MatchException::Assignment), _)) => {
+                    Ok(exception.class())
+                }
+                _ => Err(()),
+            }),
             ExprKind::Call(..)
             | ExprKind::TailCall { .. }
             | ExprKind::Case {
