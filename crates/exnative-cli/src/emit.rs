@@ -91,6 +91,7 @@ struct Representation<'a> {
     actor_exit: Type,
     actor_failures: Option<&'a ActorFailures>,
     actor_frames: &'a actor_frames::Frames<'a>,
+    optional_guard_bindings: Option<&'a BTreeMap<u32, usize>>,
 }
 
 #[derive(Serialize)]
@@ -402,6 +403,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         actor_exit: program.actor_exit,
         actor_failures: program.actor_failures.as_ref(),
         actor_frames: &actor_frames,
+        optional_guard_bindings: None,
     };
     let equality = Equality::collect(program, representation);
     let math = program.uses_math();
@@ -4906,7 +4908,11 @@ fn expression<'a>(
             write!(rust, "{read} }}").unwrap();
         }
         ExprKind::Variable(binding) => {
-            write!(rust, "v{binding}").unwrap();
+            if let Some(place) = optional_guard_place(*binding, representation) {
+                rust.push_str(&place);
+            } else {
+                write!(rust, "v{binding}").unwrap();
+            }
             if needs_clone(expr.ty, representation) {
                 rust.push_str(".clone()");
             }
@@ -7376,6 +7382,15 @@ fn emit_rescue_result<'a>(
     write!(rust, "; {result} }}").unwrap();
 }
 
+fn optional_guard_place(binding: u32, representation: Representation<'_>) -> Option<String> {
+    representation
+        .optional_guard_bindings
+        .is_some_and(|bindings| bindings.contains_key(&binding))
+        .then(|| format!(
+            "(*v{binding}.as_ref().ok_or(RuntimeError::ArgumentRange(\"guard binding is unavailable\"))?)"
+        ))
+}
+
 fn borrow_expression<'a>(
     expr: &'a TypedExpr,
     indices: &BTreeMap<&FunctionId, usize>,
@@ -7386,7 +7401,9 @@ fn borrow_expression<'a>(
 ) {
     let place = match &expr.kind {
         ExprKind::ActorMessage => "(*_actor_message)".to_owned(),
-        ExprKind::Variable(binding) => format!("v{binding}"),
+        ExprKind::Variable(binding) => {
+            optional_guard_place(*binding, representation).unwrap_or_else(|| format!("v{binding}"))
+        }
         ExprKind::CaseValue { subject, steps } => match_value(*subject, steps, representation),
         _ => {
             let bit_frame = matches!(

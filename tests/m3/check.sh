@@ -166,7 +166,7 @@ function_app=$(artifact function-missing executable) || exit
 clause_attempts() {
     local line_count=$1
     shift
-    local section='/Attempted function clauses|^ +defp (only|composite|independent|queued|compound|many)\(|^ +\.\.\.$|^ +\([0-9]+ clause(s)? not shown\)$/ {sub(/^ +/, ""); print}'
+    local section='/Attempted function clauses|^ +defp (only|composite|independent|conditional|queued|compound|many)\(|^ +\.\.\.$|^ +\([0-9]+ clause(s)? not shown\)$/ {sub(/^ +/, ""); print}'
     run 1 elixir -pa "$work/beam" -e 'NativeFunctionClauses.missing()' -- "$@"
     expect_bytes "$stdout" $'before\n'
     awk "$section" "$stderr" >beam-clauses
@@ -187,14 +187,10 @@ clause_attempts 2 independent first a wrong right q
 clause_attempts 2 independent first a second right longer
 check_clean function-missing functions NativeFunctionClauses.missing $'before\naright\n' \
     independent first a second right q
-run 1 elixir -pa "$work/beam" -e 'NativeFunctionClauses.missing()' -- conditional wrong a right
-grep -Fq 'when +not (byte_size(right) == 0 and byte_size(left) > 1)+' "$stderr" ||
-    die 'reference did not short circuit the missing binding'
-run 1 "$function_app" conditional wrong a right
-grep -Fq 'when ?not (byte_size(right) == 0 and byte_size(left) > 1)?' "$stderr" ||
-    die 'missing unknown marker for a conditionally read binding'
-grep -Fq 'Question marks indicate checks without a result.' "$stderr" ||
-    die 'unexplained conditional guard result'
+clause_attempts 2 conditional wrong a right
+clause_attempts 2 conditional wrong a ''
+check_clean function-missing functions NativeFunctionClauses.missing $'before\naright\n' \
+    conditional first a right
 clause_attempts 2 queued second first
 clause_attempts 2 queued second ""
 check_clean function-missing functions NativeFunctionClauses.missing $'before\n!pass\n' queued "!pass" "!pass"

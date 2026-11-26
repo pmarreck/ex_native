@@ -11,7 +11,7 @@ use crate::analysis::{
 use crate::compare::Comparison;
 use crate::shapes::Shape;
 use crate::wire::{BitEncoding, GuardHead, GuardOperator};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 pub(super) fn emit<'a>(
@@ -539,50 +539,41 @@ fn emit_independent_guards<'a>(
     mappings: &mut Vec<Mapping<'a>>,
     representation: Representation<'_>,
 ) {
-    for (index, guard) in guards.into_iter().enumerate() {
-        let Some(guard) = guard else { continue };
-        let Some(arguments) = guard_arguments(guard, clause) else {
+    let mut bindings = BTreeMap::new();
+    let guards: Vec<_> = guards
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, guard)| {
+            let guard = guard?;
+            bindings.extend(guard_arguments(guard, clause)?);
+            Some((index, guard))
+        })
+        .collect();
+    // Read a missing binding only if guard evaluation actually reaches it.
+    for (version, value) in &clause.bindings {
+        let Some(argument) = bindings.get(version) else {
             continue;
         };
-        let required: BTreeSet<_> = arguments.values().copied().collect();
-        if !required.is_empty() {
-            let condition = required
-                .iter()
-                .map(|argument| format!("_patterns[{argument}] == Some(true)"))
-                .collect::<Vec<_>>()
-                .join(" && ");
-            write!(rust, "if {condition} {{ ").unwrap();
-        }
-        let bindings = clause
-            .bindings
-            .iter()
-            .filter(|(version, _)| arguments.contains_key(version));
-        emit_attempt_guards(
-            std::iter::once((index, guard)),
-            bindings,
-            indices,
+        write!(
             rust,
-            line,
-            mappings,
-            representation,
-        );
-        if !required.is_empty() {
-            rust.push_str("} ");
-            let mut conditional = false;
-            guard.walk(&mut |part| {
-                conditional |= matches!(
-                    part.kind,
-                    ExprKind::ShortBoolean(..)
-                        | ExprKind::Case { .. }
-                        | ExprKind::Cond(_)
-                        | ExprKind::TryHandle { .. }
-                );
-            });
-            if !conditional {
-                write!(rust, "else {{ _guards[{index}] = Some(false); }} ").unwrap();
-            }
-        }
+            "let v{version} = if _patterns[{argument}] == Some(true) {{ Some("
+        )
+        .unwrap();
+        expression(value, indices, rust, line, mappings, representation);
+        rust.push_str(") } else { None }; ");
     }
+    emit_attempt_guards(
+        guards.into_iter(),
+        std::iter::empty(),
+        indices,
+        rust,
+        line,
+        mappings,
+        Representation {
+            optional_guard_bindings: Some(&bindings),
+            ..representation
+        },
+    );
 }
 
 fn emit_attempt_guards<'a>(
