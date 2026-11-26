@@ -50,6 +50,11 @@ impl Binary {
         {
             return Self::Literal(&bytes[start / 8..start / 8 + len]);
         }
+        if start.is_multiple_of(8)
+            && let Some(view) = source.buffer_slice(start / 8, len)
+        {
+            return view;
+        }
         Self::Slice(crate::ExnShared::new(BinarySlice {
             source,
             start,

@@ -32,5 +32,5 @@ fn binary_copy(binary: Binary, count: usize) -> Result<Binary, RuntimeError> {
         let next = output.len().min(total - output.len());
         output.extend_from_within(..next);
     }
-    Ok(Binary::Owned(output.into()))
+    Ok(Binary::from_buffer(output))
 }

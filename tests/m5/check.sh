@@ -152,6 +152,10 @@ pinned
 pinned ''
 pinned 'needle with more bytes'
 check binary-part slices NativeBitSlices.parts $'input\nstart\nlength\nBC\nBC\ntrue\ntrue\nmatched\nguard_mismatch\nguard_mismatch\n67\n'
+check_clean binary-part-buffer buffer-views NativeAlignedBufferViews.main \
+    $'{"bcabcabc", "ca", "abcabcabc!"}\n{<<196, 198>>, <<198>>, ""}\n' abc
+check_clean binary-part-buffer buffer-views NativeAlignedBufferViews.main \
+    $'{"afécafécafé", <<102, 195>>, "cafécafécafé!"}\n{<<194, 205>>, <<205>>, ""}\n' café
 while IFS='|' read -r label argument; do
     if [[ -z $argument ]]; then
         message=$'** (ArgumentError) argument error\n'
@@ -524,13 +528,15 @@ while IFS= read -r app; do
                      "trim-empty-pattern"]) | not) and (prefix("chardata") | not) and (prefix("regex") | not))) and
         flag("binary-slices") == oneof(["binary-codec", "slices", "slice-large", "slice-expressions", "pinned-prefixes",
             "bit-slices", "bit-order", "construction", "bit-population", "grapheme-slices", "regex-captures", "binary-part",
-            "word-sigil", "trim-edges"]) and
-        flag("bitstring-slices") == oneof(["binary-codec", "bit-slices", "bit-order", "pinned-prefixes", "bit-population"]) and
+            "binary-part-buffer", "word-sigil", "trim-edges"]) and
+        flag("bitstring-slices") == oneof(["binary-codec", "bit-slices", "bit-order", "pinned-prefixes", "bit-population",
+            "binary-part-buffer"]) and
         flag("decoded-bit-segments") == oneof(["decoded-segments", "float-text"]) and
         flag("bit-construction") == (
             oneof(["binary-codec", "regex-dynamic", "regex-dynamic-values", "regex-dynamic-floats",
                 "regex-replace-callback", "pinned-prefixes", "word-sigil", "word-sigil-charlists",
-                "trim-edges", "float-text", "bit-population", "bit-bindings", "bit-construction-order"]) or
+                "trim-edges", "float-text", "bit-population", "bit-bindings", "bit-construction-order",
+                "binary-part-buffer"]) or
             prefix("construction") or prefix("encoding")) and
         flag("encoded-bit-segments") == prefix("encoding") and
         flag("utf8-chardata") == (prefix("chardata") or oneof(["regex-dynamic-values", "regex-dynamic-result", "word-sigil-charlists"])) and
@@ -539,6 +545,7 @@ while IFS= read -r app; do
         flag("trim-whitespace") == ($name == "trim-edges") and
         flag("trim-pattern") == prefix("trim-") and
         flag("map-list") == ($name == "word-sigil-charlists") and
+        (if $name == "binary-part-buffer" then flag("binary-copy") else true end) and
         (if $name == "binary-codec" then flag("tail-loop") and flag("with") and flag("bit-writer") else true end) and
         (if $name == "grapheme-clip" then flag("tail-loop") and flag("grapheme-slices") and flag("integer-parsing") else true end)
     ' "$evidence/reachability.json" >/dev/null || die "unexpected bitstring dependency graph for $app"

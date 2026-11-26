@@ -4,6 +4,11 @@ enum Binary {
     Owned(crate::ExnShared<[u8]>),
     // Keep the builder's capacity available for a following append.
     Buffer(crate::ExnShared<Vec<u8>>),
+    BufferView {
+        bytes: crate::ExnShared<Vec<u8>>,
+        start: u32,
+        len: u32,
+    },
     Slice(crate::ExnShared<BinarySlice>),
 }
 
@@ -28,17 +33,38 @@ impl Binary {
             Self::Literal(bytes) => bytes.len(),
             Self::Owned(bytes) => bytes.len(),
             Self::Buffer(bytes) => bytes.len(),
+            Self::BufferView { len, .. } => *len as usize,
             Self::Slice(slice) => slice.len,
         }
+    }
+
+    fn buffer_slice(&self, offset: usize, len: usize) -> Option<Self> {
+        let (bytes, start) = match self {
+            Self::Buffer(bytes) => (bytes, 0),
+            Self::BufferView { bytes, start, .. } => (bytes, *start),
+            _ => return None,
+        };
+        let start = start.checked_add(u32::try_from(offset).ok()?)?;
+        let len = u32::try_from(len).ok()?;
+        Some(Self::BufferView {
+            bytes: bytes.clone(),
+            start,
+            len,
+        })
     }
 
     fn byte_slice(&self, offset: usize, len: usize) -> Self {
         if len == 0 {
             return Self::Literal(&[]);
         }
+        if let Some(view) = self.buffer_slice(offset, len) {
+            return view;
+        }
         let (source, start) = match self {
             Self::Literal(bytes) => return Self::Literal(&bytes[offset..offset + len]),
-            Self::Owned(_) | Self::Buffer(_) => (self.clone(), offset * 8),
+            Self::Owned(_) | Self::Buffer(_) | Self::BufferView { .. } => {
+                (self.clone(), offset * 8)
+            }
             Self::Slice(slice) => (slice.source.clone(), slice.start + offset * 8),
         };
         Self::Slice(crate::ExnShared::new(BinarySlice {
@@ -54,6 +80,10 @@ impl Binary {
             Self::Literal(bytes) => bytes,
             Self::Owned(bytes) => bytes,
             Self::Buffer(bytes) => bytes,
+            Self::BufferView { bytes, start, len } => {
+                let start = *start as usize;
+                &bytes[start..start + *len as usize]
+            }
             Self::Slice(slice) => {
                 let (start, shift) = (slice.start / 8, slice.start % 8);
                 let bytes = slice.source.as_bytes();
