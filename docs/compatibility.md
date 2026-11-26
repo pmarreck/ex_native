@@ -643,6 +643,8 @@ Two closures defined on the same line can retain distinct BEAM frame names when 
 
 Same-line closures with identical bodies retain separate names when a one-argument function returns them from distinct literal atom or integer arms of a `case` that compiles to a selection table. The frontend matches each source arm to a bytecode selection of the same value and type and checks that the branch returns its own closure. The differential fixtures cover both returned names with the same failure message. [Atom branch fixture](../tests/m9/branch-closure.ex) · [Integer branch fixture](../tests/m9/integer-branch-closure.ex)
 
+The frontend also recognizes the pinned two-arm test chain for one atom and one integer. The fixture uses `:"23"` and `23` in both source orders and verifies that each value retains its own closure name even when OTP emits the atom test first. [Mixed branch fixture](../tests/m9/mixed-branch-closure.ex)
+
 Macro-expanded `with` forms on the same line can retain distinct helper names in monitor reasons. The frontend verifies a unique correspondence between single unguarded `else` clauses and pinned BEAM helpers that test a literal atom or one captured pin and return a literal atom. When two clauses have the same recognized signature, the monitor falls back to `:error`. [With helper frame fixture](../tests/m9/with-frame-identity.ex)
 
 | Event | Receiver traps exits | Receiver does not trap exits |

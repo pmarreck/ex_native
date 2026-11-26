@@ -464,6 +464,19 @@ for tag in negative positive; do
         $'** (RuntimeError) failure\n' "$tag"
 done
 
+for order in atom-first reverse; do
+    chooser=choose
+    if [[ $order == reverse ]]; then chooser=choose_reverse; fi
+    mixed_origin=$(source_line mixed-branch-closure "def $chooser(") || die 'missing mixed branch closure origin'
+    for tag in atom integer; do
+        index=1
+        if [[ $order:$tag == atom-first:atom || $order:$tag == reverse:integer ]]; then index=0; fi
+        printf -v output_text -- '-%s/1-fun-%s-\n%s\n' "$chooser" "$index" "$mixed_origin"
+        exact monitor-mixed-branch-closure mixed-branch-closure "${logger}MixedBranchClosureProbe.main()" \
+            "$output_text" $'** (RuntimeError) failure\n' "$order" "$tag"
+    done
+done
+
 message='no cond clause evaluated to a truthy value'
 for value in first second missing; do
     output_text=$value$'\n'

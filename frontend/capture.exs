@@ -244,6 +244,29 @@ defmodule ExNative.Frontend.Capture do
     end
   end
 
+  # The atom test sends non-atoms to the integer arm. Both exact comparisons
+  # fail to the same case_end and each success returns its own closure.
+  defp returned_case_tags([
+    {:line, _}, {:label, _}, {:func_info, {:atom, owner}, _, 1}, {:label, _},
+    {:test, :is_atom, {:f, integer_arm}, [x: 0]},
+    {:test, :is_eq_exact, {:f, failure}, [{:tr, {:x, 0}, {:t_atom, :any}}, {:atom, atom}]},
+    {:test_heap, {:alloc, [words: 0, floats: 0, funs: 1]}, 0},
+    {:make_fun3, {owner, atom_name, atom_arity}, _, _, {:x, 0}, {:list, []}},
+    :return,
+    {:label, integer_arm},
+    {:test, :is_eq_exact, {:f, failure}, [x: 0, integer: integer]},
+    {:test_heap, {:alloc, [words: 0, floats: 0, funs: 1]}, 0},
+    {:make_fun3, {owner, integer_name, integer_arity}, _, _, {:x, 0}, {:list, []}},
+    :return,
+    {:label, failure}, {:case_end, {:x, 0}}
+  ], owner)
+  when integer_arm != failure and {atom_name, atom_arity} != {integer_name, integer_arity} do
+    [
+      {{atom_name, atom_arity}, returned_case_tag({:atom, atom})},
+      {{integer_name, integer_arity}, returned_case_tag({:integer, integer})}
+    ]
+  end
+
   defp returned_case_tags(_instructions, _owner), do: []
 
   defp returned_case_tag({:atom, value}), do: {:atom, Atom.to_string(value)}
