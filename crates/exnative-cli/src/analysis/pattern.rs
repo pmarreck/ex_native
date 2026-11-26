@@ -195,7 +195,9 @@ fn guard_integer(
     else {
         return Ok(None);
     };
-    if !matches!(module.as_str(), "erlang" | "Kernel") || name != "tuple_size" {
+    if !matches!(module.as_str(), "erlang" | "Kernel")
+        || !matches!(name.as_str(), "tuple_size" | "bit_size" | "byte_size")
+    {
         return Ok(None);
     }
     let [
@@ -209,6 +211,17 @@ fn guard_integer(
     };
     if !versions.contains(version) {
         return Ok(None);
+    }
+    if name != "tuple_size" {
+        return if shapes
+            .alternatives(&ty)
+            .iter()
+            .any(|ty| ty.is_bit_sequence())
+        {
+            Ok(None)
+        } else {
+            Err(())
+        };
     }
     match shapes.get(ty) {
         Some(Shape::Tuple(fields)) => Ok(i64::try_from(fields.len()).ok()),

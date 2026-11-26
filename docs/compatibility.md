@@ -235,6 +235,12 @@ The compiler combines type restrictions from both sides of a guard conjunction a
 
 `bit_size/1` and `byte_size/1` accept inputs selected from a finite union containing bitstrings. In a guard or a computed pattern width, a nonbitstring fails the match. Ordinary calls report the pinned `ArgumentError`. Tests cover zero width, bounds beyond the input, a width computed from a pinned bitstring, and rounding a three-bit value up to one byte.
 
+Guard comparisons using either size call narrow the successful branch to
+bitstring layouts when the call is required. Negation preserves an invalid
+operand's failure, and short-circuit disjunction can skip the call. The
+fixture tests both operand orders with a binary, a partial bitstring, and a
+map. [Bitstring size guard fixture](../tests/m3/bit-size-guard.ex)
+
 A case narrows a typed subject and its root aliases for guards that test the subject's layout. Once an earlier pattern and guard cover a layout, later clauses work with the remaining layouts. Predicates that may depend on the value leave that layout available to later clauses. Tests cover integer, atom, and binary branches, bound aliases, a negated predicate, and an overlapping integer condition. [Guard coverage fixture](../tests/m3/guard-coverage.ex)
 
 Comparisons against `tuple_size/1` narrow fixed tuple layouts. An incompatible

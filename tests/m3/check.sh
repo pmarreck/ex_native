@@ -111,6 +111,9 @@ check_clean tuple-guards tuple-guards NativeTupleArity.main $'scalar\nfallthroug
 check_clean tuple-guard-invalid tuple-guard-invalid NativeTupleInvalidGuard.main $'fallback\nno branch\n' two
 check_clean tuple-guard-invalid tuple-guard-invalid NativeTupleInvalidGuard.main $'{"a", "b", "c"}\nfirst branch\n' three
 check_clean tuple-guard-invalid tuple-guard-invalid NativeTupleInvalidGuard.main $'fallback\nsecond branch\n' map
+check_clean bit-size-guard bit-size-guard NativeBitSizeGuard.main $'<<5::size(3)>>\n<<5::size(3)>>\nno branch\n' partial
+check_clean bit-size-guard bit-size-guard NativeBitSizeGuard.main $'fallback\nfallback\nfirst branch\n' binary
+check_clean bit-size-guard bit-size-guard NativeBitSizeGuard.main $'fallback\nfallback\nsecond branch\n' map
 for app in case missing segment; do no_dependencies "$app" ordered-case; done
 
 run 1 exn check "$sources/case.ex" --native --entry NativeCase.composite_key/0 --diagnostics json
