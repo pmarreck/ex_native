@@ -47,8 +47,8 @@ defmodule ExNative.Benchmark do
           source: sequential,
           entry: "ExNativeBenchmarkBinary.decode_records",
           target: "native",
-          args: ["10", "450"],
-          checksums: ["305920", "13766400"]
+          args: ["1000", "45000"],
+          checksums: ["30592000", "1376640000"]
         },
         %{
           name: "mailbox round trips",

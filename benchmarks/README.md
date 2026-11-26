@@ -31,6 +31,10 @@ column divides Elixir's warmed median by ExNative's, so a value below
 `1.00x` means ExNative took longer. ExNative's scheduling is cooperative.
 CPU-heavy actors can occupy a worker until they yield.
 
+The record benchmark decodes 45,000 packets of 128 records per measured
+launch. The longer interval reduces the effect of stdout observation
+latency on the checksum timing.
+
 Standard and `--fast` actor builds isolate unwinding Rust panics. A native
 segfault can terminate the whole process, including all of its actors.
 The same applies to a crash in an Erlang NIF inside the BEAM. A separate OS
@@ -99,7 +103,8 @@ PERFORMANCE_CPUS=32-44 ./bm http --samples 9 --requests 2000 \
 
 ## Reference run
 
-These source-launch results predate the precompiled BEAM baseline. They
+These source-launch results predate the precompiled BEAM baseline and used
+450 packets per record-decoding sample. They
 are medians from five fresh launches per runtime on linux-amd64
 with an AMD Ryzen Threadripper 3990X. The run used ExNative
 `r258-d84509` with `--fast`, Elixir 1.20.5, and OTP 28.5.0.8.
