@@ -66,8 +66,15 @@ the HTTP example.
 The SDK also ran a debug build from a Unicode source filename and matched
 the UTF-8 macro and SHA-256 result from bundled Elixir. The passive UDP
 fixture matched pinned BEAM on native Winsock, including empty datagrams,
-timeouts, oversized packets, and recovery. The ETF example exchanged opaque
-values with its BEAM peer and passed the supervisor restart check.
+timeouts, packets above the receive limit, and recovery. The ETF example
+exchanged opaque values with its BEAM peer and passed the supervisor
+restart check.
+
+The `r392-235b7b` archive repeated the Unicode codec, actor lifecycle,
+worker override, and HTTP checks on Windows 10 AMD64 build 19045. The
+relocated SDK built with bundled Rust and ran the Elixir comparisons
+from script files. The codec, actor lifecycle, and HTTP executables were
+331,264, 486,912, and 591,360 bytes.
 
 ## Notices
 

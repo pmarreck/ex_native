@@ -67,8 +67,28 @@ with full-sweep collections forced. Separately, a source-built
 ARM64 OpenSSL 3.5.9 executable produced the expected SHA-256 digest in the
 same guest setup.
 
+The interpreter trace located a boxed null term in a hash-array mapped trie
+node. Under the ARM64 Windows ABI, OTP's 64-bit map hash reached a Clang
+intrinsic whose `unsigned long` input is 32 bits. A compiler control
+confirmed that the original expression emitted a 32-bit leading-zero
+count. Changing the intrinsic to accept the full 64-bit hash let the
+interpreter finish starting the kernel and standard library. It then
+printed the correct OTP release repeatedly during the diagnostic evaluation
+until the probe timed out. Through the stock launcher, both the patched JIT
+and interpreter then passed a 512-entry map test across garbage collection.
+Elixir 1.20.5 ran in both variants and produced the expected SHA-256 using
+the ARM64 crypto NIF. Both tests ran in ARM64 Wine with the host drive
+unmapped.
+[Pinned map intrinsic](https://github.com/erlang/otp/blob/OTP-28.5.0.8/erts/emulator/beam/erl_map.h)
+[Windows integer widths](https://learn.microsoft.com/en-us/windows/win32/winprog64/abstract-data-models)
+
+The experimental SDK also ran `r392-235b7b exn check` on a Unicode source
+filename with `ELIXIR_ERL_OPTIONS=-noinput`. The next `exn emit-rust` call
+timed out. Invoking the pinned frontend directly produced frames for both
+the Unicode macro and the actor lifecycle example.
+
 The pinned OTP source includes native ARM64 and x64-to-ARM64 Windows build
-modes. Its release provides Windows x86 and AMD64 archives. A hosted ARM64
-SDK still needs a pinned ARM64 OTP build, frontend capture, and application
-qualification on Windows.
+modes. Its release provides Windows x86 and AMD64 archives. The ARM64 SDK
+still needs a reproducible OTP build, repeatable capture through `exn`,
+and hosted application verification on Windows ARM64.
 [Pinned OTP build script](https://github.com/erlang/otp/blob/OTP-28.5.0.8/otp_build) · [Pinned OTP release assets](https://github.com/erlang/otp/releases/expanded_assets/OTP-28.5.0.8)
