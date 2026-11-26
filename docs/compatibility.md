@@ -361,6 +361,8 @@ The destination can also select among several typed custom collector structs at 
 
 ## Custom enumerable delegation
 
+`Enum.reduce/3` can call a reachable custom `Enumerable.reduce/3` directly when its state, reducer, and result fit native layouts. The implementation receives `{:cont, initial}` and a reducer that wraps each user callback result in `{:cont, next}`. It controls traversal and returns the tuple from which `Enum.reduce/3` extracts the accumulator. The fixtures cover source-defined traversal, an empty list, early completion, a raising callback, and specialization when a source module shares the name of the built-in range implementation. [Custom reducer fixture](../tests/m6/source-enumerable-reduce.ex) · [Range fixture](../tests/m6/source-enumerable-range-shadow.ex)
+
 A custom `Enumerable.reduce/3` may delegate through reached named three-argument functions when each forwards the accumulator and reducer unchanged. The source proof follows both remote and private calls to the native list or range implementation. The fixture checks runtime selection between direct and helper delegation, one execution of each setup effect, and the original helper names in reachability paths.
 
 The final helper can call `Enumerable.reduce/3` when the forwarded source is a statically known proper list, integer range, or a union of those layouts. The fixture compares list and descending range traversal, empty input, and cleanup after a raising reducer. [Protocol delegation fixture](../tests/m6/protocol-delegate.ex) [Pinned Elixir protocol](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/lib/enum.ex)

@@ -43,7 +43,14 @@ defmodule ExNative.Frontend.EnumerableDelegates do
       end)
       |> reachable(companions, MapSet.new())
 
-    functions ++ (reachable_companions |> Enum.sort() |> Enum.map(&Map.fetch!(companions, &1)))
+    source_reducers =
+      for key <- roots, not Map.has_key?(targets, key) do
+        function = Map.fetch!(definitions, key)
+        name = available_name(function.module, used, "__exnative_enumerable_reduce", 3)
+        source_reducer(function, name)
+      end
+
+    functions ++ (reachable_companions |> Enum.sort() |> Enum.map(&Map.fetch!(companions, &1))) ++ source_reducers
   end
 
   defp function_key(function), do: {function.module, function.name, function.arity}
@@ -111,10 +118,33 @@ defmodule ExNative.Frontend.EnumerableDelegates do
     end
   end
 
-  defp available_name(module, used) do
+  defp available_name(module, used, prefix \\ "__exnative_enumerable_source", arity \\ 1) do
     Stream.iterate(0, &(&1 + 1))
-    |> Stream.map(&"__exnative_enumerable_source_#{&1}")
-    |> Enum.find(&(not MapSet.member?(used, {module, &1, 1})))
+    |> Stream.map(&"#{prefix}_#{&1}")
+    |> Enum.find(&(not MapSet.member?(used, {module, &1, arity})))
+  end
+
+  defp source_reducer(function, name) do
+    span = function.span
+    id = "#{function.module}.#{name}/3"
+    node = fn label, node -> %{id: id <> "." <> label, span: span, node: node} end
+    variable = fn version -> %{kind: "variable", version: version} end
+    argument = fn label, version -> node.(label, variable.(version)) end
+    cont = fn label, value ->
+      tag = node.(label <> ".tag", %{kind: "atom", value: "cont"})
+      node.(label, %{kind: "tuple", items: [tag, value]})
+    end
+
+    next = node.("next", %{kind: "invoke", callee: argument.("step", 2),
+      args: [argument.("item", 3), argument.("accumulator", 4)]})
+    parameters = for version <- [3, 4], do: %{span: span, node: variable.(version)}
+    step = callback(next, "continue", cont.("next_state", next), parameters)
+    body = node.("reduce", %{kind: "call", module: nil, name: "reduce",
+      args: [argument.("source", 0), cont.("initial_state", argument.("initial", 1)), step]})
+
+    %{module: function.module, module_atom: function.module_atom, name: name, arity: 3,
+      public: false, lifted: true, enumerable_reduce_wrapper: true, span: span,
+      implementation: %{kind: "direct", params: [0, 1, 2], body: body}}
   end
 
   defp project(%{kind: "direct", params: [source, state, callback], body: body} = implementation, targets) do

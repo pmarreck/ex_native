@@ -698,6 +698,34 @@ impl Analyzer<'_> {
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let [source, initial, callee] = &args;
+        if let Some(Shape::Struct { module, .. }) = self.shapes.get(source.ty)
+            && module != "Elixir.Range"
+        {
+            let module = module.strip_prefix("Elixir.").unwrap_or(module);
+            let protocol = format!("Enumerable.{module}");
+            if let Some((wrapper, _)) = self
+                .definitions
+                .iter()
+                .find(|(id, function)| id.module == protocol && function.enumerable_reduce_wrapper)
+            {
+                let result_id = format!("{}.reduce.result", source.id);
+                let (ty, kind) = self.lower_call(wrapper.clone(), None, Vec::from(args), span)?;
+                let result = TypedExpr {
+                    id: result_id.clone(),
+                    span: span.clone(),
+                    ty,
+                    kind,
+                };
+                let index = TypedExpr {
+                    id: format!("{result_id}.index"),
+                    span: span.clone(),
+                    ty: Type::Integer,
+                    kind: ExprKind::Integer(1),
+                };
+                self.record_capability("source-enumerable-reduce", &format!("{protocol}.reduce/3"));
+                return self.lower_adapter(Adapter::TupleElement, vec![result, index], span);
+            }
+        }
         let local = |label: &str, ty, kind| TypedExpr {
             id: format!("{}.reduce.{label}", source.id),
             span: span.clone(),

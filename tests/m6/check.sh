@@ -400,6 +400,20 @@ runtime_slice $'argument\nargument failed\n' last argument-error café
 runtime_slice $'argument\nslice\nslice failed\n' last slice-error café
 runtime_slice "$slice_prefix"$'callback 1 1 1\ncallback failed\n' last callback-error first café
 
+source_reduction() {
+    local expected=$1
+    shift
+    check source-enumerable-reduce source-enumerable-reduce NativeOwnReductionProbe.main "$expected" "$@"
+}
+
+source_reduction_prefix=$'source\nseed\ncallback prepared\nprotocol\n'
+source_reduction "$source_reduction_prefix"$'0\n' normal
+source_reduction "$source_reduction_prefix"$'aa\ncallback\nb\ncallback\ncafé\ncallback\n8\n' normal aa b café
+source_reduction "$source_reduction_prefix"$'aa\ncallback\n2\n' normal aa stop later
+source_reduction "$source_reduction_prefix"$'aa\ncallback\nfail\ncallback\nreducer failed\n' error aa fail later
+check source-enumerable-range-shadow source-enumerable-range-shadow NativeSourceEnumerableRange.main \
+    $'[1, 2]\n2\n{:done, ["shadowed"]}\n'
+
 enum_list_slice() {
     check enumerable-list-slice enumerable-slice NativeEnumerableSlice.list_callback "$3" "$1" "$2" café
 }
@@ -556,7 +570,7 @@ while IFS= read -r name; do
     report=$evidence/reachability.json
     dependencies='[]'
     case $name in
-        wide-ranges|reductions|map-generators|event-index|external-width|list-layouts|enumerable-completion|mixed-enumerable|enumerable-branches|enumerable-mixed-cleanup|filter-bindings|collector-choice|collector-union|protocol-delegate|enumerable-runtime-slice)
+        wide-ranges|reductions|map-generators|event-index|external-width|list-layouts|enumerable-completion|mixed-enumerable|enumerable-branches|enumerable-mixed-cleanup|filter-bindings|collector-choice|collector-union|protocol-delegate|enumerable-runtime-slice|source-enumerable-reduce)
             dependencies='["ibig"]' ;;
         enum-string-join) dependencies='["ibig", "otp-ryu"]' ;;
         string-split) dependencies='["unicode-segmentation"]' ;;
@@ -601,6 +615,17 @@ while IFS= read -r name; do
             graph '.functions | has("Enumerable.NativeRuntimeSlice.slice/1")
                 and has("Enumerable.NativeRuntimeSlice.callback/2")
                 and (has("Enumerable.NativeRuntimeSlice.reduce/3") | not)' ;;
+        source-enumerable-reduce)
+            require_capabilities source-enumerable-reduce
+            reject_capability for-list
+            graph '.functions | has("Enumerable.NativeOwnReduction.reduce/3")
+                and has("Enumerable.NativeOwnReduction.walk/3")
+                and has("NativeOwnReductionProbe.callback/1")' ;;
+        source-enumerable-range-shadow)
+            require_capabilities for-range enum-reduce
+            reject_capability source-enumerable-for
+            reject_capability source-enumerable-reduce
+            graph '.functions | has("Enumerable.Range.reduce/3")' ;;
         for-enumerable-result) require_capabilities custom-enumerable enumerable-completion for-reduce for-reduce-layouts list-or-range-enumerable ;;
         enumerable-branches|enumerable-mixed-cleanup)
             require_capabilities custom-enumerable enumerable-cleanup enumerable-completion list-or-range-enumerable ;;
