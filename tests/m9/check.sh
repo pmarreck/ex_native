@@ -558,6 +558,36 @@ done
 exact monitor-receive-timeout receive-timeout "$timeout_expression" \
     $'matched before timeout validation\n:normal\n' '' primed -1
 
+call_origin=$(source_line receive-timeout 'IO.puts("called in message arm")') || die 'missing message arm call'
+call_wrapper=$(source_line receive-timeout 'result = with_call(timeout)') || die 'missing receive wrapper call'
+for mode in called called-wrapped; do
+    printf -v output_text 'timeout_value\nwith_call\n%s\n%s\n' "$timeout_source" "$call_origin"
+    if [[ $mode == called-wrapped ]]; then
+        printf -v output_text '%scalled_wrapper\n%s\n%s\n' "$output_text" "$timeout_source" "$call_wrapper"
+    fi
+    exact monitor-receive-timeout receive-timeout "$timeout_expression" "$output_text" "$timeout_error" "$mode" -1
+done
+exact monitor-receive-timeout receive-timeout "$timeout_expression" $':normal\n' '' called 0
+exact monitor-receive-timeout receive-timeout "$timeout_expression" $'timed_out\n:normal\n' '' called-wrapped 0
+exact monitor-receive-timeout receive-timeout "$timeout_expression" \
+    $'called in message arm\nreceived\n:normal\n' '' called-primed -1
+
+for mode in tail-call multiple; do
+    case $mode in
+        tail-call) function=tail_call; marker='def tail_call(timeout)' ;;
+        multiple) function=multiple_arms; marker='IO.puts("called among multiple arms")' ;;
+    esac
+    origin=$(source_line receive-timeout "$marker") || die 'missing receive boundary origin'
+    run 0 elixir -r "$timeout_source" -e "$timeout_expression" -- "$mode" -1
+    printf -v output_text 'timeout_value\n%s\n%s\n%s\n' "$function" "$timeout_source" "$origin"
+    expect_bytes "$stdout" "$output_text"
+    expect_bytes "$stderr" ''
+    executable=$(artifact monitor-receive-timeout executable) || exit
+    run 0 "$executable" "$mode" -1
+    expect_bytes "$stdout" $':error\n'
+    expect_bytes "$stderr" "$timeout_error"
+done
+
 origin=$(source_line function-clause 'def choose("known"') || die 'missing function clause origin'
 caller=$(source_line function-clause 'result = choose(value') || die 'missing function clause caller'
 for mode in direct wrapped; do

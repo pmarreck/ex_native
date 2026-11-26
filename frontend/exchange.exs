@@ -64,6 +64,7 @@ defmodule ExNative.Frontend.Exchange do
         origin = span(file, meta, nil)
         id = "#{module}.#{name}/#{arity}"
         body = implementation(prepare_struct_calls(clauses, modules), id, file, origin)
+        body = annotate_receive_timeout(body, Map.get(info.receive_timeout_frames, key), file)
         frames = Map.get(info.with_frames, key, [])
         {body, with_helpers} = annotate_with_frames(body, frames)
         origins = Enum.reject(Map.get(info.anonymous_origins, key, []), &MapSet.member?(with_helpers, {&1.name, &1.arity}))
@@ -152,6 +153,20 @@ defmodule ExNative.Frontend.Exchange do
     do: Enum.any?(value, &function_reference?(&1, module, name, arity))
 
   defp function_reference?(_value, _module, _name, _arity), do: false
+
+  defp annotate_receive_timeout(
+         %{kind: "direct", body: %{node: %{kind: "receive"} = receive_node} = body} = implementation,
+         {path, line}, file
+       ) do
+    if path == Path.expand(file) do
+      node = Map.put(receive_node, :beam_timeout_span, span(file, [line: line], nil))
+      %{implementation | body: %{body | node: node}}
+    else
+      implementation
+    end
+  end
+
+  defp annotate_receive_timeout(body, _location, _file), do: body
 
   defp annotate_with_frames(body, []), do: {body, MapSet.new()}
 

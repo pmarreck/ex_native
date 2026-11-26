@@ -3855,7 +3855,9 @@ impl Analyzer<'_> {
             Node::Case { clauses, .. } => {
                 self.join_return_hints(clauses.iter().map(|clause| &clause.body), module, scope)
             }
-            Node::Receive { clauses, timeout } => {
+            Node::Receive {
+                clauses, timeout, ..
+            } => {
                 let bodies = clauses
                     .iter()
                     .map(|clause| &clause.body)
@@ -4150,9 +4152,18 @@ impl Analyzer<'_> {
                 (ty, ExprKind::Block(items))
             }
             Node::Case { subject, clauses } => self.case(subject, clauses, caller, params)?,
-            Node::Receive { clauses, timeout } => {
-                self.receive(expr, clauses, timeout.as_ref(), caller, params)?
-            }
+            Node::Receive {
+                clauses,
+                timeout,
+                beam_timeout_span,
+            } => self.receive(
+                expr,
+                clauses,
+                timeout.as_ref(),
+                beam_timeout_span.as_ref(),
+                caller,
+                params,
+            )?,
             Node::Cond { entries } => {
                 let mut clauses = Vec::with_capacity(entries.len());
                 for (condition, body) in entries {
@@ -4583,6 +4594,7 @@ impl Analyzer<'_> {
         expr: &Expr,
         clauses: &[Clause],
         timeout: Option<&(Box<Expr>, Box<Expr>)>,
+        beam_timeout_span: Option<&Span>,
         caller: &FunctionId,
         params: &[(u32, Type)],
     ) -> Result<(Type, ExprKind), Diagnostic> {
@@ -4601,8 +4613,13 @@ impl Analyzer<'_> {
                 else {
                     return None;
                 };
-                // OTP uses the line preceding wait_timeout in the bytecode. A call in a
-                // receive clause can change that line even when no message matches it.
+                if definition.lifted || !std::ptr::eq(expr, body) {
+                    return None;
+                }
+                if let Some(span) = beam_timeout_span {
+                    return Some(span.clone());
+                }
+                // Inert arms retain the definition line for the loaded wait instruction.
                 let inert_clauses = clauses.iter().all(|clause| {
                     clause.guards.is_empty()
                         && matches!(
@@ -4617,8 +4634,7 @@ impl Analyzer<'_> {
                             Node::Atom { .. } | Node::Binary { .. } | Node::Integer { .. }
                         )
                 });
-                (!definition.lifted && std::ptr::eq(expr, body) && inert_clauses)
-                    .then(|| definition.span.clone())
+                inert_clauses.then(|| definition.span.clone())
             });
         let after = if let Some((duration, body)) = timeout {
             Some((

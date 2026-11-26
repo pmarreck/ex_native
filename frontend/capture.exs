@@ -65,7 +65,7 @@ defmodule ExNative.Frontend.Capture do
     with %{definitions: definitions, relative_file: file} <- installed_debug_info(module),
          {^key, visibility, _, _} = definition <- List.keyfind(definitions, key, 0),
          true <- visibility in [:def, :defp] do
-      {:ok, file, %{definitions: [definition], typespecs: [], with_frames: %{}, anonymous_origins: %{}}}
+      {:ok, file, %{definitions: [definition], typespecs: [], with_frames: %{}, receive_timeout_frames: %{}, anonymous_origins: %{}}}
     else
       _ -> :unavailable
     end
@@ -89,7 +89,15 @@ defmodule ExNative.Frontend.Capture do
         origins = anonymous_origins(bytecode, info.definitions)
         with_frames = with_frames(bytecode, info.definitions)
         float_frames = direct_float_frames(bytecode, info.definitions)
-        {module, Map.merge(info, %{typespecs: typespecs, anonymous_origins: origins, with_frames: with_frames, float_frames: float_frames})}
+        receive_timeout_frames = receive_timeout_frames(bytecode, info.definitions)
+        {module,
+         Map.merge(info, %{
+           typespecs: typespecs,
+           anonymous_origins: origins,
+           with_frames: with_frames,
+           float_frames: float_frames,
+           receive_timeout_frames: receive_timeout_frames
+         })}
 
       _other ->
         raise ArgumentError, "missing supported Elixir debug information for #{inspect(module)}"
@@ -413,6 +421,50 @@ defmodule ExNative.Frontend.Capture do
       _ -> nil
     end
   end
+
+  defp receive_timeout_frames(bytecode, definitions) do
+    parents =
+      for {key, _, _, clauses} <- definitions,
+          receive_timeout_candidate?(clauses),
+          into: MapSet.new(),
+          do: key
+
+    with false <- MapSet.size(parents) == 0,
+         {:ok, module, code, lines} <- beam_locations(bytecode) do
+      for {:function, name, 1, entry, instructions} <- code,
+          MapSet.member?(parents, {name, 1}),
+          {:ok, index} <- [receive_timeout_line(instructions, module, name, entry)],
+          {:ok, {_, line} = location} <- [Map.fetch(lines, index)],
+          line > 0,
+          into: %{},
+          do: {{name, 1}, location}
+    else
+      _ -> %{}
+    end
+  end
+
+  defp receive_timeout_candidate?([{_, [_], [], {:receive, _, [[do: arms, after: _]]}}]) do
+    match?([{:->, _, [[tag], _]}] when is_atom(tag), arms)
+  end
+
+  defp receive_timeout_candidate?(_clauses), do: false
+
+  # OTP reports the loaded wait instruction's line. In this single arm the
+  # non-tail call retains its line marker, with no later marker before the wait.
+  defp receive_timeout_line([
+         {:line, _}, {:label, _}, {:func_info, {:atom, module}, {:atom, name}, 1},
+         {:label, entry}, {:allocate, 1, 1}, {:move, {:x, 0}, {:y, 0}},
+         {:label, loop}, {:loop_rec, {:f, wait}, {:x, 0}},
+         {:test, :is_eq_exact, {:f, skip}, [{:x, 0}, {:atom, _tag}]},
+         :remove_message, {:trim, 1, 0}, {:move, {:literal, message}, {:x, 0}},
+         {:line, index}, {:call_ext, 1, {:extfunc, IO, :puts, 1}},
+         {:move, {:atom, _received}, {:x, 0}}, {:deallocate, 0}, :return,
+         {:label, skip}, {:loop_rec_end, {:f, loop}},
+         {:label, wait}, {:wait_timeout, {:f, loop}, {:y, 0}}, :timeout,
+         {:move, {:atom, _timed_out}, {:x, 0}}, {:deallocate, 1}, :return
+       ], module, name, entry) when is_binary(message), do: {:ok, index}
+
+  defp receive_timeout_line(_instructions, _module, _name, _entry), do: :error
 
   defp with_frames(bytecode, definitions) do
     parents =

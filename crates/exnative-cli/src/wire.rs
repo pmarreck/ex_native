@@ -252,6 +252,8 @@ pub enum Node {
     Receive {
         clauses: Vec<Clause>,
         timeout: Option<(Box<Expr>, Box<Expr>)>,
+        #[serde(default)]
+        beam_timeout_span: Option<Span>,
     },
     Cond {
         entries: Vec<(Expr, Expr)>,
