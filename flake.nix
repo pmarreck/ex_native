@@ -1688,6 +1688,20 @@
           fi
           grep -F 'requires a supported value layout' sorted-key-check.err
         done
+        elixir -r ${./tests/upstream/inspect-sorted-float-maps.ex} -e "NativeInspectSortedFloatMaps.main()" > sorted-float-map-beam.out
+        ${applicationWith ./tests/upstream "inspect-sorted-float-maps" "NativeInspectSortedFloatMaps.main/0" { ryu = floatShort; }} > sorted-float-map-native.out
+        diff -u sorted-float-map-beam.out sorted-float-map-native.out
+        elixir -r ${./tests/upstream/inspect-sorted-float-maps.ex} -e "NativeInspectSortedFloatMaps.signed_zero()" > tied-float-map-beam.out
+        grep -Fx '%{0.0 => :a, -0.0 => :z}' tied-float-map-beam.out
+        elixir -r ${./tests/upstream/inspect-sorted-float-maps.ex} -e "NativeInspectSortedFloatMaps.mixed_numeric()" > tied-numeric-map-beam.out
+        grep -Fx '%{1.0 => :a, 1 => :z}' tied-numeric-map-beam.out
+        for entry in signed_zero mixed_numeric unordered unproven inserted collected mixed_layouts; do
+          if exn check ${./tests/upstream/inspect-sorted-float-maps.ex} --native --entry "NativeInspectSortedFloatMaps.$entry/0" > sorted-float-map-check.out 2> sorted-float-map-check.err; then
+            echo "unsupported float map inspection unexpectedly compiled: $entry" >&2
+            exit 1
+          fi
+          grep -F 'requires a supported value layout' sorted-float-map-check.err
+        done
         for order in forward reverse; do
           if [[ "$order" == forward ]]; then
             first=exnative_flatmap_probe_alpha

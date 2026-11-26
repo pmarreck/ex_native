@@ -4222,7 +4222,20 @@ impl Analyzer<'_> {
                         Some((name.clone(), field.ty))
                     })
                     .collect::<Option<_>>();
-                (self.shapes.map_literal(fields, atoms), ExprKind::Map(typed))
+                let distinct_float_keys = fields.is_some_and(|(key, _)| key == Type::Float) && {
+                    let mut keys = BTreeSet::new();
+                    typed.iter().all(|(key, _)| {
+                        let ExprKind::Float(bits) = key.kind else {
+                            return false;
+                        };
+                        let value = f64::from_bits(bits);
+                        value.is_finite() && keys.insert(if value == 0.0 { 0 } else { bits })
+                    })
+                };
+                (
+                    self.shapes.map_literal(fields, atoms, distinct_float_keys),
+                    ExprKind::Map(typed),
+                )
             }
             Node::MapUpdate { map, key, value } => {
                 let map = self.expression(map, caller, params)?;

@@ -92,6 +92,7 @@ struct ShapeLayout {
     recursive_map: Option<Box<RecursiveMapKey>>,
     // Retain the ISO inspection proof without changing the runtime struct fields.
     iso_inspection: bool,
+    distinct_float_keys: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -133,6 +134,7 @@ impl Shapes {
                 field,
             })),
             iso_inspection: false,
+            distinct_float_keys: false,
         })
     }
 
@@ -440,7 +442,9 @@ impl Shapes {
             Some(Shape::Map(Some((key, value)), fields))
                 if (sorted_maps || fields.as_ref().is_some_and(|fields| fields.len() <= 1))
                     && (matches!(key, Type::Atom | Type::Integer | Type::Binary)
-                        || (sorted_maps && self.is_inspect_sort_key(*key)))
+                        || (sorted_maps
+                            && (self.is_inspect_sort_key(*key)
+                                || self.has_distinct_float_keys(ty))))
                     && (!self.alternatives(key).contains(&Type::Atom)
                         || !self.alternatives(value).contains(&Type::Atom)
                         || fields.as_ref().is_some_and(|fields| {
@@ -502,6 +506,10 @@ impl Shapes {
             }
             _ => matches!(ty, Type::Atom | Type::Integer | Type::Binary),
         }
+    }
+
+    fn has_distinct_float_keys(&self, ty: Type) -> bool {
+        matches!(ty, Type::Shape(id) if self.shapes[id].distinct_float_keys)
     }
 
     pub fn is_map_key(&self, ty: Type) -> bool {
@@ -690,6 +698,7 @@ impl Shapes {
                     .collect(),
                 recursive_map: None,
                 iso_inspection: false,
+                distinct_float_keys: false,
             }),
         }
     }
@@ -714,6 +723,7 @@ impl Shapes {
         &mut self,
         fields: Option<(Type, Type)>,
         atoms: Option<BTreeMap<String, Type>>,
+        distinct_float_keys: bool,
     ) -> Type {
         let facts = atoms.filter(|atoms| {
             fields.is_some_and(|(key, storage)| {
@@ -724,7 +734,13 @@ impl Shapes {
                     || atoms.values().any(|&field| field != storage)
             })
         });
-        self.intern(Shape::Map(fields, facts))
+        self.intern_layout(ShapeLayout {
+            shape: Shape::Map(fields, facts),
+            tuple_tags: BTreeMap::new(),
+            recursive_map: None,
+            iso_inspection: false,
+            distinct_float_keys,
+        })
     }
 
     pub fn tuple(&mut self, fields: Vec<Type>) -> Type {
@@ -851,6 +867,7 @@ impl Shapes {
             tuple_tags: BTreeMap::new(),
             recursive_map: None,
             iso_inspection,
+            distinct_float_keys: false,
         })
     }
 
@@ -900,6 +917,7 @@ impl Shapes {
             tuple_tags: BTreeMap::new(),
             recursive_map: None,
             iso_inspection: false,
+            distinct_float_keys: false,
         })
     }
 
