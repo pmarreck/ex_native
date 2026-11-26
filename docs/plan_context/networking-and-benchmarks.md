@@ -22,13 +22,16 @@ settings. The adapter supports an IPv4 `:ip` option for listen and
 BEAM's driver can queue writes in the background.
 [Passive TCP fixtures](../../tests/networking)
 
-UDP can use the same reachability boundary with its own socket type. Start
-with `:gen_udp.open/2`, `send/4`, `recv/2,3`, and `close/1`. Compare empty
-receive, source address and port, binary payload, and datagram boundaries.
-The pinned `inet` backend preserved a four-byte datagram on `recv/3` with a
-length argument of two in the loopback probe. [Pinned OTP UDP source](https://github.com/erlang/otp/blob/OTP-28.5.0.8/lib/kernel/src/gen_udp.erl)
+Passive raw IPv4 UDP supports `:gen_udp.open/2`, `send/4`, `recv/2,3`,
+`close/1`, and `:inet.port/1` on the actor target. Reads report the source
+address and port and preserve empty packets and datagram boundaries. The
+pinned `inet` backend ignores the requested receive length and truncates
+larger datagrams at 9,216 bytes. Tests compare empty and finite waits, queued
+packets, invalid lengths and timeouts, and owner-exit cleanup. A fixture sends
+the socket itself in a tagged mailbox message. [UDP fixtures](../../tests/networking)
+[Pinned OTP UDP source](https://github.com/erlang/otp/blob/OTP-28.5.0.8/lib/kernel/src/gen_udp.erl)
 
-Reachable TCP calls enable Tokio's I/O driver and `net` feature. The actor
+Reached TCP or UDP calls enable Tokio's I/O driver and `net` feature. The actor
 pruning check confirms that an unreachable TCP function adds no networking
 dependencies. The shared listener fixture checks that a pending accept leaves
 another actor free to run. Native builds diagnose the actor-only operations.

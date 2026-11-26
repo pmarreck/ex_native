@@ -23,6 +23,8 @@ compare() {
 compare passive-tcp NativePassiveTcp.main
 compare shared-listener NativeSharedTcpListener.main
 compare shutdown-tcp NativeTcpShutdown.main
+compare passive-udp NativePassiveUdp.main
+compare shared-udp NativeSharedUdp.main
 
 http_server=$(jq -er '."http-loopback".executable' "$paths") || exit
 coproc HTTP_SERVER {
@@ -54,10 +56,12 @@ run 0 exn emit-rust "$sources/shared-listener.ex" --actor \
 jq -e '.dependencies == ["tokio"] and (.capabilities | has("tcp") | not)' \
     pruned/reachability.json >/dev/null || die 'unreached TCP changed actor dependencies'
 if grep -Eq '^name = "(socket2|mio)"' pruned/Cargo.lock ||
-    grep -Fq 'mod tcp_runtime {' pruned/src/main.rs; then
+    grep -Eq 'mod (tcp|udp)_runtime \{' pruned/src/main.rs; then
     die 'unreached TCP code or dependencies reached the actor package'
 fi
 
 run 1 exn check "$sources/passive-tcp.ex" --native --entry NativePassiveTcp.main/0 --diagnostics json
 last_diagnostic EXN-TARGET 'gen_tcp.listen/2 requires the actor target'
-printf 'Passive IPv4 TCP behavior matched pinned Elixir with one and four actor workers\n'
+run 1 exn check "$sources/passive-udp.ex" --native --entry NativePassiveUdp.main/0 --diagnostics json
+last_diagnostic EXN-TARGET 'gen_udp.open/2 requires the actor target'
+printf 'Passive IPv4 TCP and UDP behavior matched pinned Elixir with one and four actor workers\n'

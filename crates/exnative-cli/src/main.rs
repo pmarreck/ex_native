@@ -643,8 +643,12 @@ fn build(
         ])
         .args([
             "--arg",
-            "tcp",
-            if program.uses_tcp() { "true" } else { "false" },
+            "network",
+            if program.uses_network() {
+                "true"
+            } else {
+                "false"
+            },
         ])
         .args([
             "--arg",

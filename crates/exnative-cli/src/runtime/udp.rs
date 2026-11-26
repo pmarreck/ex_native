@@ -1,0 +1,305 @@
+#![cfg(unix)]
+#![forbid(unsafe_code)]
+
+use std::fmt;
+use std::future::{Future, poll_fn};
+use std::io::{self, ErrorKind};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket as StdUdpSocket};
+use std::pin::pin;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::task::{Poll, ready};
+use std::time::Duration;
+
+use socket2::{Domain, Protocol, Socket as RawSocket, Type};
+use tokio::io::unix::AsyncFd;
+use tokio::sync::{Mutex as AsyncMutex, Notify};
+
+const RECEIVE_BUFFER_SIZE: usize = 9 * 1024;
+const MAX_PAYLOAD_SIZE: usize = u16::MAX as usize - 20 - 8;
+const MAX_FINITE_TIMEOUT: Duration = Duration::from_millis(u32::MAX as u64 - 1);
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UdpOptions;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UdpError {
+    Already,
+    AddressInUse,
+    AddressNotAvailable,
+    Closed,
+    ConnectionRefused,
+    HostUnreachable,
+    Interrupted,
+    Invalid,
+    Io,
+    MessageTooLarge,
+    NetworkDown,
+    NetworkUnreachable,
+    NoMemory,
+    Permission,
+    TimedOut,
+    Timeout,
+    Unsupported,
+}
+
+impl UdpError {
+    pub fn atom(self) -> &'static str {
+        match self {
+            Self::Already => "ealready",
+            Self::AddressInUse => "eaddrinuse",
+            Self::AddressNotAvailable => "eaddrnotavail",
+            Self::Closed => "closed",
+            Self::ConnectionRefused => "econnrefused",
+            Self::HostUnreachable => "ehostunreach",
+            Self::Interrupted => "eintr",
+            Self::Invalid => "einval",
+            Self::Io => "eio",
+            Self::MessageTooLarge => "emsgsize",
+            Self::NetworkDown => "enetdown",
+            Self::NetworkUnreachable => "enetunreach",
+            Self::NoMemory => "enomem",
+            Self::Permission => "eacces",
+            Self::TimedOut => "etimedout",
+            Self::Timeout => "timeout",
+            Self::Unsupported => "enotsup",
+        }
+    }
+}
+
+impl From<io::Error> for UdpError {
+    fn from(error: io::Error) -> Self {
+        match error.kind() {
+            ErrorKind::AddrInUse => Self::AddressInUse,
+            ErrorKind::AddrNotAvailable => Self::AddressNotAvailable,
+            ErrorKind::ConnectionRefused => Self::ConnectionRefused,
+            ErrorKind::HostUnreachable => Self::HostUnreachable,
+            ErrorKind::Interrupted => Self::Interrupted,
+            ErrorKind::InvalidInput | ErrorKind::InvalidData => Self::Invalid,
+            ErrorKind::NetworkDown => Self::NetworkDown,
+            ErrorKind::NetworkUnreachable => Self::NetworkUnreachable,
+            ErrorKind::OutOfMemory => Self::NoMemory,
+            ErrorKind::PermissionDenied => Self::Permission,
+            ErrorKind::TimedOut => Self::TimedOut,
+            ErrorKind::WouldBlock => Self::Timeout,
+            ErrorKind::Unsupported => Self::Unsupported,
+            _ => Self::Io,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct UdpSocket(Arc<Socket>);
+
+impl fmt::Debug for UdpSocket {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("UdpSocket")
+    }
+}
+
+impl PartialEq for UdpSocket {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for UdpSocket {}
+
+#[derive(Debug)]
+pub struct UdpOwner {
+    sockets: Mutex<Option<Vec<UdpSocket>>>,
+}
+
+impl Default for UdpOwner {
+    fn default() -> Self {
+        Self {
+            sockets: Mutex::new(Some(Vec::new())),
+        }
+    }
+}
+
+impl UdpOwner {
+    pub fn retain(&self, socket: &UdpSocket) {
+        let mut registry = lock(&self.sockets);
+        let Some(sockets) = registry.as_mut() else {
+            drop(registry);
+            socket.close();
+            return;
+        };
+        if sockets.len() == sockets.capacity() {
+            sockets.retain(|socket| socket.is_open());
+        }
+        sockets.push(socket.clone());
+    }
+
+    pub fn close_all(&self) {
+        let sockets = lock(&self.sockets).take().unwrap_or_default();
+        for socket in sockets {
+            socket.close();
+        }
+    }
+}
+
+impl Drop for UdpOwner {
+    fn drop(&mut self) {
+        self.close_all();
+    }
+}
+
+struct Socket {
+    port: u16,
+    fd: Mutex<Option<AsyncFd<StdUdpSocket>>>,
+    closed: Notify,
+    // AsyncFd holds one poll waker in each direction. Reject overlapping reads
+    // as inet does, and serialize writes so all writers can make progress.
+    reader: AsyncMutex<()>,
+    writer: AsyncMutex<()>,
+}
+
+#[derive(Clone, Copy)]
+enum Direction {
+    Read,
+    Write,
+}
+
+impl UdpSocket {
+    /// The current Tokio runtime must have its I/O driver enabled.
+    pub fn open(ip: Ipv4Addr, port: u16, _options: UdpOptions) -> Result<Self, UdpError> {
+        let socket = RawSocket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+        socket.set_nonblocking(true)?;
+        socket.bind(&SocketAddrV4::new(ip, port).into())?;
+        let socket = StdUdpSocket::from(socket);
+        let port = socket.local_addr()?.port();
+        let fd = AsyncFd::new(socket)?;
+        Ok(Self(Arc::new(Socket {
+            port,
+            fd: Mutex::new(Some(fd)),
+            closed: Notify::new(),
+            reader: AsyncMutex::new(()),
+            writer: AsyncMutex::new(()),
+        })))
+    }
+
+    pub fn port(&self) -> Result<u16, UdpError> {
+        if self.is_open() {
+            Ok(self.0.port)
+        } else {
+            Err(UdpError::Invalid)
+        }
+    }
+
+    pub fn close(&self) {
+        let mut socket = lock(&self.0.fd);
+        let Some(fd) = socket.take() else {
+            return;
+        };
+        drop(fd);
+        drop(socket);
+        self.0.closed.notify_waiters();
+    }
+
+    pub async fn send(&self, ip: Ipv4Addr, port: u16, data: &[u8]) -> Result<(), UdpError> {
+        let _writer = self.0.writer.lock().await;
+        if data.len() > MAX_PAYLOAD_SIZE {
+            return Err(if self.is_open() {
+                UdpError::MessageTooLarge
+            } else {
+                UdpError::Closed
+            });
+        }
+        let destination = SocketAddrV4::new(ip, port);
+        self.io(Direction::Write, None, |socket| {
+            socket.send_to(data, destination)
+        })
+        .await?;
+        Ok(())
+    }
+
+    pub async fn recv(
+        &self,
+        length: i64,
+        timeout: Option<Duration>,
+    ) -> Result<(Ipv4Addr, u16, Vec<u8>), UdpError> {
+        if !self.is_open() {
+            return Err(UdpError::Closed);
+        }
+        if u32::try_from(length).is_err()
+            || timeout.is_some_and(|duration| duration > MAX_FINITE_TIMEOUT)
+        {
+            return Err(UdpError::Invalid);
+        }
+        let _reader = self.0.reader.try_lock().map_err(|_| UdpError::Already)?;
+        // The pinned inet driver ignores the requested length for UDP and
+        // retains at most its 9 KiB default buffer. A zero-byte datagram is data.
+        let (source, data) = self
+            .io(Direction::Read, timeout, |socket| {
+                let mut buffer = [0; RECEIVE_BUFFER_SIZE];
+                let (count, source) = socket.recv_from(&mut buffer)?;
+                let mut data = Vec::new();
+                data.try_reserve_exact(count)
+                    .map_err(|_| io::Error::from(ErrorKind::OutOfMemory))?;
+                data.extend_from_slice(&buffer[..count]);
+                Ok((source, data))
+            })
+            .await?;
+        let SocketAddr::V4(source) = source else {
+            return Err(UdpError::Invalid);
+        };
+        Ok((*source.ip(), source.port(), data))
+    }
+
+    fn is_open(&self) -> bool {
+        lock(&self.0.fd).is_some()
+    }
+
+    async fn io<T>(
+        &self,
+        direction: Direction,
+        timeout: Option<Duration>,
+        operation: impl Fn(&StdUdpSocket) -> io::Result<T>,
+    ) -> Result<T, UdpError> {
+        {
+            let fd = lock(&self.0.fd);
+            let socket = fd.as_ref().ok_or(UdpError::Closed)?.get_ref();
+            // A queued packet is readable before Tokio's reactor has observed
+            // the readiness event. Check the OS socket even for zero timeout.
+            match operation(socket) {
+                Ok(value) => return Ok(value),
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        if timeout == Some(Duration::ZERO) {
+            return Err(UdpError::Timeout);
+        }
+
+        let mut closed = pin!(self.0.closed.notified());
+        let ready = poll_fn(|context| {
+            if closed.as_mut().poll(context).is_ready() {
+                return Poll::Ready(Err(UdpError::Closed));
+            }
+            let fd = lock(&self.0.fd);
+            let fd = fd.as_ref().ok_or(UdpError::Closed)?;
+            loop {
+                let mut guard = ready!(match direction {
+                    Direction::Read => fd.poll_read_ready(context),
+                    Direction::Write => fd.poll_write_ready(context),
+                })?;
+                if let Ok(result) = guard.try_io(|socket| operation(socket.get_ref())) {
+                    return Poll::Ready(result.map_err(UdpError::from));
+                }
+            }
+        });
+        match timeout {
+            Some(duration) => tokio::time::timeout(duration, ready)
+                .await
+                .map_err(|_| UdpError::Timeout)?,
+            None => ready.await,
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}

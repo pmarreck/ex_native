@@ -33,6 +33,7 @@ pub enum Shape {
     ActorPid,
     ActorReference,
     TcpSocket,
+    UdpSocket,
     ForeignHandle(String),
     StreamIterate {
         initial: Type,
@@ -221,6 +222,7 @@ impl Shapes {
                     Shape::ActorPid
                     | Shape::ActorReference
                     | Shape::TcpSocket
+                    | Shape::UdpSocket
                     | Shape::Function { .. }
                     | Shape::List(None)
                     | Shape::Map(None, _)
@@ -440,6 +442,7 @@ impl Shapes {
                 Shape::ActorPid
                 | Shape::ActorReference
                 | Shape::TcpSocket
+                | Shape::UdpSocket
                 | Shape::ForeignHandle(_),
             ) => false,
             None => ty.comparison_rank().is_some() || ty == Type::BinaryList,
@@ -479,7 +482,11 @@ impl Shapes {
                 .into_iter()
                 .all(|ty| self.is_sendable(ty)),
             Some(
-                Shape::Function { .. } | Shape::ActorPid | Shape::ActorReference | Shape::TcpSocket,
+                Shape::Function { .. }
+                | Shape::ActorPid
+                | Shape::ActorReference
+                | Shape::TcpSocket
+                | Shape::UdpSocket,
             )
             | None => true,
         }
@@ -730,6 +737,10 @@ impl Shapes {
 
     pub fn tcp_socket(&mut self) -> Type {
         self.intern(Shape::TcpSocket)
+    }
+
+    pub fn udp_socket(&mut self) -> Type {
+        self.intern(Shape::UdpSocket)
     }
 
     pub fn stream_iterate(&mut self, initial: Type, next: Type) -> Type {

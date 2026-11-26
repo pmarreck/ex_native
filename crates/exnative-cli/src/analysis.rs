@@ -8,6 +8,7 @@ mod pattern;
 mod supervisor;
 mod tail;
 mod tcp;
+mod udp;
 
 use crate::compare::Comparison;
 use crate::contracts::Contract;
@@ -35,6 +36,7 @@ pub use pattern::{
 };
 pub use supervisor::{ChildRestart, ChildShutdown, SupervisorPlan, SupervisorStrategy};
 pub use tcp::{TcpAdapter, TcpCall, TcpOperation};
+pub use udp::{UdpAdapter, UdpCall, UdpOperation};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FunctionId {
@@ -151,6 +153,7 @@ pub enum RandomAlgorithm {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Adapter {
     Tcp(TcpAdapter),
+    Udp(UdpAdapter),
     Random(RandomOp),
     ForeignCall,
     ForeignSharedCall,
@@ -372,6 +375,7 @@ impl Adapter {
             (module @ ("gen_tcp" | "inet"), name, arity) => {
                 TcpAdapter::resolve(module, name, arity).map(Self::Tcp)
             }
+            ("gen_udp", name, arity) => UdpAdapter::resolve(name, arity).map(Self::Udp),
             ("erlang" | "Kernel", "self", 0) => Some(Self::ActorSelf),
             ("erlang" | "Kernel", "make_ref", 0) => Some(Self::ActorMakeRef),
             ("erlang", "is_process_alive", 1) | ("Process", "alive?", 1) => Some(Self::ActorAlive),
@@ -731,6 +735,7 @@ impl Adapter {
             Self::ForeignWithHandle => "ExNative.FFI.with_handle/4",
             Self::ActorSelf => "erlang.self/0",
             Self::Tcp(adapter) => adapter.name,
+            Self::Udp(adapter) => adapter.name,
             Self::ActorMakeRef => "erlang.make_ref/0",
             Self::ActorAlive => "Process.alive?/1",
             Self::ActorRegister => "Process.register/2",
@@ -898,6 +903,7 @@ impl Adapter {
             | Self::ActorDemonitor { .. }
             | Self::SupervisorStart => "actor-context",
             Self::Tcp(_) => "tcp",
+            Self::Udp(_) => "udp",
             Self::Join { .. } | Self::IodataToBinary => "binary-assembly",
             Self::RangeNew { step: false } => "range-construction",
             Self::RangeNew { step: true } => "range-step",
@@ -1293,6 +1299,14 @@ impl Program {
     pub fn uses_tcp(&self) -> bool {
         self.reachability.capabilities.contains_key("tcp")
     }
+
+    pub fn uses_udp(&self) -> bool {
+        self.reachability.capabilities.contains_key("udp")
+    }
+
+    pub fn uses_network(&self) -> bool {
+        self.uses_tcp() || self.uses_udp()
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -1347,6 +1361,7 @@ impl TypedExpr {
             | ExprKind::ActorExitSignal { .. }
             | ExprKind::SupervisorStart(_) => true,
             ExprKind::Tcp(call) if call.operation.suspends() => true,
+            ExprKind::Udp(call) if call.operation.suspends() => true,
             ExprKind::ActorSpawn { callback, .. } => callback.suspends(functions),
             ExprKind::EtfServe { callback, .. } => callback.suspends(functions),
             ExprKind::Call(id, _) if functions.contains(id) => true,
@@ -1364,6 +1379,7 @@ impl TypedExpr {
             | ExprKind::BinaryPart(items)
             | ExprKind::Math(_, items)
             | ExprKind::Tcp(TcpCall { args: items, .. })
+            | ExprKind::Udp(UdpCall { args: items, .. })
             | ExprKind::Case {
                 subjects: items, ..
             } => (items, &[], None),
@@ -1974,6 +1990,7 @@ pub enum ExprKind {
     },
     ActorSelf,
     Tcp(TcpCall),
+    Udp(UdpCall),
     ActorMakeRef,
     ActorAlive(Box<TypedExpr>),
     ActorRegister {
@@ -2772,7 +2789,7 @@ pub fn analyze(
         );
         program.reachability.dependencies.push("tokio".to_owned());
     }
-    if program.uses_tcp() {
+    if program.uses_network() {
         program.reachability.dependencies.push("socket2".to_owned());
     }
     Ok(program)
@@ -2831,7 +2848,7 @@ fn lower_functions<'a>(
             for function in analyzer.lowered.values() {
                 function.body.walk(&mut |expr| match &expr.kind {
                     ExprKind::ActorSend { value, .. } => {
-                        messages.insert(value.ty);
+                        messages.insert((value.ty, value.first_tuple_atom().map(str::to_owned)));
                     }
                     ExprKind::ActorMonitor { message, .. }
                     | ExprKind::ActorLink {
@@ -2842,16 +2859,16 @@ fn lower_functions<'a>(
                         signal: Some(SpawnSignal::Down(message) | SpawnSignal::Exit(message)),
                         ..
                     } => {
-                        messages.insert(*message);
+                        messages.insert((*message, None));
                     }
                     ExprKind::ActorExitSignal {
                         reason, message, ..
                     } => {
                         reasons.insert(reason.ty);
-                        messages.insert(*message);
+                        messages.insert((*message, None));
                     }
                     ExprKind::SupervisorStart(plan) => {
-                        messages.extend([plan.exit_message, plan.down_message]);
+                        messages.extend([(plan.exit_message, None), (plan.down_message, None)]);
                         reasons.extend(plan.start_errors.iter().copied());
                     }
                     ExprKind::Transfer(TransferKind::Exit, reason, _) => {
@@ -2880,7 +2897,13 @@ fn lower_functions<'a>(
                 }
                 analyzer.actor_failures = Some(failures);
             }
-            let refined = (!messages.is_empty()).then(|| analyzer.shapes.union(messages));
+            let refined = (!messages.is_empty()).then(|| {
+                analyzer.shapes.union_with_tags(
+                    messages
+                        .iter()
+                        .map(|(layout, tag)| (*layout, tag.as_deref())),
+                )
+            });
             let refined_exit = analyzer.shapes.union(reasons);
             if refined != actor_message || refined_exit != actor_exit {
                 remaining -= 1;
@@ -2998,7 +3021,7 @@ struct Analyzer<'a> {
     actor_message: Option<Type>,
     actor_exit: Type,
     actor_failures: Option<ActorFailures>,
-    observed_messages: BTreeSet<Type>,
+    observed_messages: BTreeSet<(Type, Option<String>)>,
     observed_exits: BTreeSet<Type>,
     atom_inspections: BTreeMap<String, String>,
     ansi_inspections: BTreeMap<String, String>,
@@ -4441,8 +4464,13 @@ impl Analyzer<'_> {
             None
         };
         let message_layout = self.actor_message.or_else(|| {
-            (!self.observed_messages.is_empty())
-                .then(|| self.shapes.union(self.observed_messages.iter().copied()))
+            (!self.observed_messages.is_empty()).then(|| {
+                self.shapes.union_with_tags(
+                    self.observed_messages
+                        .iter()
+                        .map(|(layout, tag)| (*layout, tag.as_deref())),
+                )
+            })
         });
         if clauses.is_empty() || message_layout.is_none() {
             let literal = |id: &str, atom: &str| {
@@ -5552,11 +5580,23 @@ impl Analyzer<'_> {
         args: Vec<TypedExpr>,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        let adapter = adapter.specialize(&args);
+        let adapter = match adapter {
+            Adapter::Tcp(TcpAdapter {
+                operation: TcpOperation::Port,
+                ..
+            }) if matches!(self.shapes.get(args[0].ty), Some(Shape::UdpSocket)) => {
+                Adapter::Udp(UdpAdapter {
+                    operation: UdpOperation::Port,
+                    name: "inet.port/1",
+                })
+            }
+            adapter => adapter.specialize(&args),
+        };
         self.record_adapter(adapter);
         let mut args = args.into_iter();
         let kind = match adapter {
             Adapter::Tcp(adapter) => return self.lower_tcp(adapter, args.collect(), span),
+            Adapter::Udp(adapter) => return self.lower_udp(adapter, args.collect(), span),
             Adapter::Math(MathFunction::Constant { bits, .. }) => {
                 (Type::Float, ExprKind::Float(bits))
             }
@@ -6970,7 +7010,8 @@ impl Analyzer<'_> {
                     ));
                 }
                 self.require_sendable(&value)?;
-                self.observed_messages.insert(value.ty);
+                self.observed_messages
+                    .insert((value.ty, value.first_tuple_atom().map(str::to_owned)));
                 (
                     value.ty,
                     ExprKind::ActorSend {
@@ -8393,7 +8434,7 @@ impl Analyzer<'_> {
         let message = self
             .shapes
             .tuple(vec![Type::Atom, reference, Type::Atom, pid, reason]);
-        self.observed_messages.insert(message);
+        self.observed_messages.insert((message, None));
         message
     }
 
@@ -8735,7 +8776,7 @@ impl Analyzer<'_> {
     fn observe_exit_message(&mut self, pid: Type) -> Type {
         let reason = self.provisional_actor_exit();
         let message = self.shapes.tuple(vec![Type::Atom, pid, reason]);
-        self.observed_messages.insert(message);
+        self.observed_messages.insert((message, None));
         message
     }
 
@@ -9026,7 +9067,7 @@ fn is_actor_operation(id: &FunctionId) -> bool {
                         | "process_flag"
                 )
         }
-        "Process" | "Supervisor" | "gen_tcp" => true,
+        "Process" | "Supervisor" | "gen_tcp" | "gen_udp" => true,
         "inet" => TcpAdapter::resolve("inet", &id.name, id.arity).is_some(),
         _ => false,
     }

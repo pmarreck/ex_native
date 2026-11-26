@@ -146,7 +146,7 @@ where
         }
         builder
     };
-    #[cfg(feature = "tcp")]
+    #[cfg(any(feature = "tcp", feature = "udp"))]
     builder.enable_io();
     let runtime = builder.enable_time().build()?;
     install_actor_panic_hook();
@@ -263,6 +263,8 @@ struct ProcessRecord<M, R: ExitReason> {
     trap_exit: bool,
     #[cfg(feature = "tcp")]
     tcp: super::tcp_runtime::TcpOwner,
+    #[cfg(feature = "udp")]
+    udp: super::udp_runtime::UdpOwner,
 }
 
 struct ProcessSignals<R> {
@@ -479,6 +481,8 @@ impl<M, R: ExitReason> Actor<M, R> {
             trap_exit: false,
             #[cfg(feature = "tcp")]
             tcp: super::tcp_runtime::TcpOwner::default(),
+            #[cfg(feature = "udp")]
+            udp: super::udp_runtime::UdpOwner::default(),
         }
     }
 
@@ -486,6 +490,12 @@ impl<M, R: ExitReason> Actor<M, R> {
     pub fn retain_tcp(&self, socket: &super::tcp_runtime::TcpSocket) {
         let tasks = self.system.tasks.lock().unwrap();
         tasks.endpoints[&self.pid().process].tcp.retain(socket);
+    }
+
+    #[cfg(feature = "udp")]
+    pub fn retain_udp(&self, socket: &super::udp_runtime::UdpSocket) {
+        let tasks = self.system.tasks.lock().unwrap();
+        tasks.endpoints[&self.pid().process].udp.retain(socket);
     }
 
     fn completion(&self, child: bool) -> ProcessCompletion<M, R> {
@@ -687,6 +697,8 @@ impl<M, R: ExitReason> ProcessCompletion<M, R> {
             .expect("running process");
         #[cfg(feature = "tcp")]
         process.tcp.close_all();
+        #[cfg(feature = "udp")]
+        process.udp.close_all();
         if let Some(name) = process.name {
             tasks.names.remove(name);
         }

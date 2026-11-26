@@ -9,6 +9,7 @@ mod resource;
 mod supervisor;
 mod tail;
 mod tcp;
+mod udp;
 
 use crate::analysis::atom_words::{self, Domains, WordError};
 use crate::analysis::{
@@ -20,7 +21,7 @@ use crate::analysis::{
     StringMatch, Target, TcpCall, TcpOperation, TransferKind, TrimOp, Type, TypedExpr,
     actor_division_name, cond_failure_span, puts_types,
 };
-use crate::analysis::{CatchErrorLayout, CatchReason, RawErrorKind};
+use crate::analysis::{CatchErrorLayout, CatchReason, RawErrorKind, UdpCall, UdpOperation};
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
 use crate::ffi::{Callback, Parameter, Prototype, Scalar, Value as CValue};
@@ -320,7 +321,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
     let representation = Representation {
         persistent_maps,
         owned_binary: chardata
-            || program.uses_tcp()
+            || program.uses_network()
             || program
                 .reachability
                 .adapters
@@ -933,6 +934,11 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             rust.push_str(include_str!("runtime/tcp.rs"));
             rust.push_str("\n}\n");
         }
+        if program.uses_udp() {
+            rust.push_str("\nmod udp_runtime {\n");
+            rust.push_str(include_str!("runtime/udp.rs"));
+            rust.push_str("\n}\n");
+        }
         rust.push_str("\nmod actor_runtime {\n");
         rust.push_str(include_str!("runtime/actor.rs"));
         if program.reachability.capabilities.contains_key("supervisor") {
@@ -1009,6 +1015,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         small_allocator,
         math,
         program.uses_tcp(),
+        program.uses_udp(),
     );
     fs::write(directory.join("Cargo.toml"), manifest)?;
     fs::write(directory.join("Cargo.lock"), lock)?;
@@ -1023,8 +1030,10 @@ fn runtime_package(
     small_allocator: bool,
     math: bool,
     tcp: bool,
+    udp: bool,
 ) -> (String, String) {
-    const TCP_LOCK: &str = include_str!("runtime/Cargo.tcp.lock");
+    const NETWORK_LOCK: &str = include_str!("runtime/Cargo.net.lock");
+    let network = tcp || udp;
     let dependencies = [
         small_allocator.then_some((
             "dlmalloc",
@@ -1041,13 +1050,13 @@ fn runtime_package(
             MATH_DEPENDENCY,
             include_str!("runtime/Cargo.math.lock"),
         )),
-        (actors && !tcp).then_some((
+        (actors && !network).then_some((
             "tokio",
             TOKIO_DEPENDENCY,
             include_str!("runtime/Cargo.actors.lock"),
         )),
-        tcp.then_some(("tokio", TOKIO_NET_DEPENDENCY, TCP_LOCK)),
-        tcp.then_some(("socket2", SOCKET2_DEPENDENCY, TCP_LOCK)),
+        network.then_some(("tokio", TOKIO_NET_DEPENDENCY, NETWORK_LOCK)),
+        network.then_some(("socket2", SOCKET2_DEPENDENCY, NETWORK_LOCK)),
         graphemes.then_some((
             "unicode-segmentation",
             GRAPHEME_DEPENDENCY,
@@ -1057,9 +1066,13 @@ fn runtime_package(
     let mut manifest = [MANIFEST, WORKSPACE].concat();
     if actors {
         manifest = manifest.replace("panic = \"abort\"", "panic = \"unwind\"");
-        manifest.push_str("\n[features]\ntcp = []\n");
-        if tcp {
-            manifest.push_str("default = [\"tcp\"]\n");
+        manifest.push_str("\n[features]\ntcp = []\nudp = []\n");
+        if network {
+            let features: Vec<_> = [tcp.then_some("tcp"), udp.then_some("udp")]
+                .into_iter()
+                .flatten()
+                .collect();
+            writeln!(manifest, "default = {features:?}").unwrap();
         }
     }
     if dependencies.iter().all(Option::is_none) {
@@ -1271,6 +1284,7 @@ impl std::ops::Deref for Shape{id} {{
         Shape::ForeignHandle(_) => writeln!(rust, "type Shape{id} = ForeignHandle;\n").unwrap(),
         Shape::ActorPid => writeln!(rust, "type Shape{id} = actor_runtime::ActorId;\n").unwrap(),
         Shape::TcpSocket => writeln!(rust, "type Shape{id} = tcp_runtime::TcpSocket;\n").unwrap(),
+        Shape::UdpSocket => writeln!(rust, "type Shape{id} = udp_runtime::UdpSocket;\n").unwrap(),
         Shape::ActorReference => {
             writeln!(rust, "type Shape{id} = actor_runtime::ActorReference;\n").unwrap()
         }
@@ -2498,6 +2512,9 @@ fn expression<'a>(
             rust.push_str("})?; \"ok\" }");
         }
         ExprKind::ActorSelf => rust.push_str("_actor.pid()"),
+        ExprKind::Udp(call) => {
+            udp::emit(expr.ty, call, indices, rust, line, mappings, representation)
+        }
         ExprKind::Tcp(call) => {
             tcp::emit(expr.ty, call, indices, rust, line, mappings, representation)
         }

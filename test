@@ -8,7 +8,7 @@ checks+=(.#checks.x86_64-linux.m2Math)
 checks+=(.#checks.x86_64-linux.crossApplications)
 checks+=(.#checks.x86_64-linux.arm64CompilerProbe)
 checks+=(.#checks.x86_64-linux.sdkLinuxAmd64)
-checks+=(.#checks.x86_64-linux.passiveTcp)
+checks+=(.#checks.x86_64-linux.actorNetworking)
 test_all() {
   nix build "${checks[@]}" --no-link -L &&
     nix run .#host-check &&

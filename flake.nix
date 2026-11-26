@@ -81,7 +81,7 @@
         cmakeFlags = (old.cmakeFlags or [ ]) ++ [ "-DMI_OVERRIDE=OFF" ];
       });
       appBuilder = pkgs.writeText "exnative-build.nix" ''
-        { srcDir, release, bigint, graphemes ? false, regex ? false, floatText ? false, math ? false, actors ? false, tcp ? false, actorWorkers ? null, small ? false, smallAllocator ? false, fast ? false, dynamic ? false, cArchivesJson ? "[]" }:
+        { srcDir, release, bigint, graphemes ? false, regex ? false, floatText ? false, math ? false, actors ? false, network ? false, actorWorkers ? null, small ? false, smallAllocator ? false, fast ? false, dynamic ? false, cArchivesJson ? "[]" }:
         let
           pkgs = import ${nixpkgs} { system = "${system}"; };
           cRuntime = import ${./nix/c-runtime.nix} { inherit pkgs; erlang = pkgs.beam28Packages.erlang; };
@@ -100,7 +100,7 @@
             else builtins.storePath "${regexPcre2.out}";
           ryu = if !floatText then null else if dynamic then cRuntime.buildFloatShort pkgs
             else builtins.storePath "${floatShort}";
-          actorVendor = if tcp then builtins.storePath "${tcpVendor}"
+          actorVendor = if network then builtins.storePath "${networkVendor}"
             else if actors then builtins.storePath "${actorVendor}"
             else null;
           mathVendor = if math then builtins.storePath "${mathVendor}" else null;
@@ -190,7 +190,7 @@
       };
       sdkVendor = pkgs.symlinkJoin {
         name = "exnative-sdk-vendor";
-        paths = [ bigintVendor tcpVendor graphemeVendor mathVendor smallAllocatorVendor ];
+        paths = [ bigintVendor networkVendor graphemeVendor mathVendor smallAllocatorVendor ];
       };
       sdkGnu = import ./nix/sdk-gnu.nix { inherit pkgs rustSpec; };
       sdkLayoutContent = {
@@ -277,6 +277,7 @@
         install -m644 ${./tests/m1/sdk-macro.ex} "$out/macro.ex"
         install -m644 ${./examples/actor-lifecycle.ex} "$out/actor.ex"
         install -m644 ${./examples/http-loopback.ex} "$out/http.ex"
+        install -m644 ${./tests/networking/passive-udp.ex} "$out/udp.ex"
         install -m644 ${./tests/ffi/scalars.ex} "$out/ffi.ex"
         install -m644 ${cFixtures}/libexnative-fixture.a "$out/ffi.a"
         install -m755 ${cFixtures}/oracle "$out/ffi-oracle"
@@ -768,23 +769,25 @@
         touch "$out"
       '';
       actorVendor = pkgs.rustPlatform.importCargoLock { lockFile = ./tests/m8/Cargo.lock; };
-      tcpVendor = pkgs.rustPlatform.importCargoLock {
-        lockFile = ./crates/exnative-cli/src/runtime/Cargo.tcp.lock;
+      networkVendor = pkgs.rustPlatform.importCargoLock {
+        lockFile = ./crates/exnative-cli/src/runtime/Cargo.net.lock;
       };
-      tcpFixtures = ./tests/networking;
-      tcpApplications = {
-        passive-tcp = applicationTargetWith "actor" tcpFixtures "passive-tcp" "NativePassiveTcp.main/0" { actorVendor = tcpVendor; };
-        shared-listener = applicationTargetWith "actor" tcpFixtures "shared-listener" "NativeSharedTcpListener.main/0" { actorVendor = tcpVendor; };
-        shutdown-tcp = applicationTargetWith "actor" tcpFixtures "shutdown-tcp" "NativeTcpShutdown.main/0" { actorVendor = tcpVendor; };
+      networkFixtures = ./tests/networking;
+      networkApplications = {
+        passive-tcp = applicationTargetWith "actor" networkFixtures "passive-tcp" "NativePassiveTcp.main/0" { actorVendor = networkVendor; };
+        shared-listener = applicationTargetWith "actor" networkFixtures "shared-listener" "NativeSharedTcpListener.main/0" { actorVendor = networkVendor; };
+        shutdown-tcp = applicationTargetWith "actor" networkFixtures "shutdown-tcp" "NativeTcpShutdown.main/0" { actorVendor = networkVendor; };
         http-loopback = applicationTargetWith "actor" ./examples "http-loopback" "ExNativeHttpLoopback.main/0" {
-          actorVendor = tcpVendor;
+          actorVendor = networkVendor;
           cargoVendor = bigintVendor;
         };
+        passive-udp = applicationTargetWith "actor" networkFixtures "passive-udp" "NativePassiveUdp.main/0" { actorVendor = networkVendor; };
+        shared-udp = applicationTargetWith "actor" networkFixtures "shared-udp" "NativeSharedUdp.main/0" { actorVendor = networkVendor; };
       };
-      passiveTcp = pkgs.runCommand "exnative-passive-tcp-check" {
+      actorNetworking = pkgs.runCommand "exnative-actor-networking-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
-        bash ${tcpFixtures}/check.sh ${./tests/cli-helpers.sh} ${tcpFixtures} ${applicationPaths "passive-tcp" tcpApplications}
+        bash ${networkFixtures}/check.sh ${./tests/cli-helpers.sh} ${networkFixtures} ${applicationPaths "actor-networking" networkApplications}
         touch "$out"
       '';
       m8Mailbox = pkgs.runCommand "exnative-m8-mailbox-check" {
@@ -1506,7 +1509,7 @@
       applicationNotices = import ./nix/application-notices.nix {
         inherit pkgs rust elixir regexPcre2 fastAllocator;
         erlang = beam.erlang;
-        vendors = [ bigintVendor graphemeVendor mathVendor smallAllocatorVendor tcpVendor ];
+        vendors = [ bigintVendor graphemeVendor mathVendor smallAllocatorVendor networkVendor ];
       };
       releaseCheck = pkgs.runCommand "exnative-release-completeness" {
         inherit src;
@@ -1537,6 +1540,6 @@
         sdk-linux-amd64-gnu-host-check = sdkLinuxAmd64GnuHostCheck;
         sdk-linux-amd64-host-check = sdkLinuxAmd64HostCheck;
       };
-      checks.${system} = { inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 passiveTcp; };
+      checks.${system} = { inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking; };
     };
 }

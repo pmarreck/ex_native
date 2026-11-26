@@ -93,18 +93,18 @@ impl Analyzer<'_> {
                 let (_, flag) = self.tcp_options(args.remove(2), false)?;
                 exit_on_close = flag;
                 if let Some(timeout) = args.get(2) {
-                    self.require_tcp_timeout(timeout)?;
+                    self.require_socket_timeout(timeout)?;
                 }
             }
             Accept => {
                 if let Some(timeout) = args.get(1) {
-                    self.require_tcp_timeout(timeout)?;
+                    self.require_socket_timeout(timeout)?;
                 }
             }
             Receive => {
                 self.require_integer(full_adapter, &args[1])?;
                 if let Some(timeout) = args.get(2) {
-                    self.require_tcp_timeout(timeout)?;
+                    self.require_socket_timeout(timeout)?;
                 }
             }
             Send => {
@@ -161,7 +161,7 @@ impl Analyzer<'_> {
         Err(self.reject("EXN-TYPE", "expected a local TCP socket", &expression.span))
     }
 
-    fn require_ipv4(&self, expression: &TypedExpr) -> Result<(), Diagnostic> {
+    pub(super) fn require_ipv4(&self, expression: &TypedExpr) -> Result<(), Diagnostic> {
         if matches!(self.shapes.get(expression.ty), Some(Shape::Tuple(fields))
             if fields.as_slice() == [Type::Integer; 4])
         {
@@ -174,7 +174,7 @@ impl Analyzer<'_> {
         ))
     }
 
-    fn require_tcp_timeout(&self, expression: &TypedExpr) -> Result<(), Diagnostic> {
+    pub(super) fn require_socket_timeout(&self, expression: &TypedExpr) -> Result<(), Diagnostic> {
         if expression.ty == Type::Integer
             || matches!(&expression.kind, ExprKind::Atom(value) if value == "infinity")
         {
@@ -182,7 +182,7 @@ impl Analyzer<'_> {
         }
         Err(self.reject(
             "EXN-TYPE",
-            "expected a TCP timeout in milliseconds or :infinity",
+            "expected a socket timeout in milliseconds or :infinity",
             &expression.span,
         ))
     }

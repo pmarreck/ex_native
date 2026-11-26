@@ -99,7 +99,7 @@ pub(super) fn emit<'a>(
     write!(rust, "{success} }}, Err(_error) => {error} }} }}").unwrap();
 }
 
-fn ipv4(value: &str, representation: Representation<'_>) -> String {
+pub(super) fn ipv4(value: &str, representation: Representation<'_>) -> String {
     let octets = (0..4)
         .map(|field| unsigned(&format!("{value}.{field}"), "u8", representation))
         .collect::<Vec<_>>();
@@ -118,13 +118,21 @@ fn timeout(call: &TcpCall, index: usize, representation: Representation<'_>) -> 
     format!("Some(std::time::Duration::from_millis({milliseconds}))")
 }
 
-fn unsigned(value: &str, primitive: &str, representation: Representation<'_>) -> String {
-    let conversion = if representation.bigint {
+pub(super) fn unsigned(value: &str, primitive: &str, representation: Representation<'_>) -> String {
+    let conversion = integer_option(value, primitive, representation);
+    format!("({conversion}).ok_or(RuntimeError::SocketArgument)?")
+}
+
+pub(super) fn integer_option(
+    value: &str,
+    primitive: &str,
+    representation: Representation<'_>,
+) -> String {
+    if representation.bigint {
         format!(
             "match &{value} {{ Integer::Small(value) => {primitive}::try_from(*value).ok(), Integer::Big(value) => {primitive}::try_from(value.as_ref()).ok() }}"
         )
     } else {
         format!("{primitive}::try_from({value}).ok()")
-    };
-    format!("({conversion}).ok_or(RuntimeError::TcpArgument)?")
+    }
 }

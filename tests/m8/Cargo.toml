@@ -9,6 +9,7 @@ path = "mailbox.rs"
 
 [features]
 tcp = []
+udp = []
 
 [dependencies]
 tokio = { version = "=1.48.0", default-features = false, features = ["rt-multi-thread", "sync", "time", "test-util"] }
