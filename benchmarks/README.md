@@ -37,8 +37,65 @@ The same applies to a crash in an Erlang NIF inside the BEAM. A separate OS
 process gives native code a memory isolation and restart boundary.
 [Erlang NIF crash behavior](https://www.erlang.org/doc/apps/erts/erl_nif.html)
 
-The HTTP comparison with Phoenix is pending an ExNative HTTP endpoint.
-The current actor target rejects `:gen_tcp.listen/2`.
+## HTTP loopback
+
+```sh
+./bm http
+./bm http --samples 7 --requests 3000 --warmup 300 --cores 12 --json /tmp/exnative-http.json
+```
+
+The optional HTTP suite compares the optimized ExNative actor example with
+a Mix release of a Phoenix endpoint using Bandit. The release pins Phoenix
+1.8.17, Bandit 1.15.0, Elixir 1.20.5, and OTP 28.5.0.8. Builds run before
+measurement. [Phoenix 1.8.17](https://hex.pm/packages/phoenix/1.8.17) · [Bandit 1.15.0](https://hex.pm/packages/bandit/1.15.0)
+
+The same client sends HTTP/1.1 `GET /` on an ephemeral IPv4 loopback
+connection, checks status 200 and the exact three-byte plaintext body, and
+waits for TCP EOF. Both servers serve one connection at a time, including
+at the multicore setting. The driver uses Linux `taskset` to pin both
+servers to matching logical CPU sets and reserves a separate client CPU.
+The default runs one CPU and up to twelve server CPUs after reserving the
+client. `PERFORMANCE_CPUS` selects a pool using Linux CPU list syntax.
+
+Each fresh server runs warmup requests before the timed interval. Startup
+ends when the driver receives the first complete stdout line with the
+bound port. The interval includes process launch and stdout delivery.
+Latency measures connect through TCP EOF, and requests per second includes
+driver-side response verification. The table shows per-run p50 and p99
+latencies and rate, followed by medians across fresh runs. The optional
+JSON includes raw request samples, CPU masks, release pins, and timing
+units. A protocol failure exits with an error before producing a report.
+
+This scope covers a small HTTP/1.1 workload using a Phoenix endpoint and
+a minimal ExNative HTTP example, with a fresh TCP connection per request.
+TLS, HTTP/2, persistent connections and concurrent request capacity need
+different workloads. The default `./bm` suite keeps its existing workloads
+and dependencies.
+
+### HTTP reference run
+
+One Linux amd64 run on an AMD Ryzen Threadripper 3990X used nine launches
+per endpoint and CPU count, 250 warmup requests and 2,000 timed requests
+per launch, and a dedicated client CPU. All 72,000 timed responses passed
+validation. These are medians across launches.
+
+| Server | Server CPUs | First ready line (ms) | Requests/s | p50 (ms) | p99 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ExNative | 1 | 3.357 | 6,691 | 0.126 | 0.419 |
+| Phoenix | 1 | 349.097 | 3,614 | 0.236 | 0.855 |
+| ExNative | 12 | 4.450 | 6,770 | 0.134 | 0.212 |
+| Phoenix | 12 | 364.501 | 3,744 | 0.230 | 0.736 |
+
+Other work was active on the host. On one CPU, ExNative startup ranged
+from 2.9 to 9.8 ms and Phoenix startup from 340.9 to 372.8 ms. The
+corresponding throughput ranges were 6,270 to 7,407 and 3,496 to 3,813
+requests/s. With one connection in flight, additional scheduler threads
+have limited opportunity to increase throughput.
+
+```sh
+PERFORMANCE_CPUS=32-44 ./bm http --samples 9 --requests 2000 \
+  --warmup 250 --cores 12 --json /tmp/exnative-http.json
+```
 
 ## Reference run
 

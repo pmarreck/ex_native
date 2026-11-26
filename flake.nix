@@ -1508,6 +1508,17 @@
           exec elixir ${./benchmarks/run.exs} ${./benchmarks/sequential.ex} ${./benchmarks/mailbox.ex} ${./examples/parallel-mandelbrot.ex} "$@"
         '';
       };
+      phoenixBenchmark = import ./benchmarks/http/phoenix/bench-package.nix { inherit pkgs; };
+      httpBenchmark = pkgs.writeShellApplication {
+        name = "exnative-http-benchmark";
+        runtimeInputs = [ pkgs.bash pkgs.bubblewrap pkgs.coreutils pkgs.util-linux ];
+        text = ''
+          exec bash ${./benchmarks/http/run.sh} \
+            ${pkgs.lib.makeBinPath [ pkgs.bash pkgs.coreutils pkgs.util-linux beam.erlang ]} \
+            ${elixir}/bin/elixir ${./benchmarks/http/measure.exs} \
+            ${networkApplications.http-loopback} ${phoenixBenchmark}/bin/exnative_phoenix_benchmark "$@"
+        '';
+      };
       applicationNotices = import ./nix/application-notices.nix {
         inherit pkgs rust elixir regexPcre2 fastAllocator;
         erlang = beam.erlang;
@@ -1532,6 +1543,7 @@
         hello = applications.hello;
         host-check = hostCheck;
         bench = benchmark;
+        bench-http = httpBenchmark;
         release-check = releaseCheck;
         cross-application-probes = crossApplications;
         compiler-linux-arm64 = arm64Compiler;

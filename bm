@@ -2,4 +2,8 @@
 set -uo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")" || exit
+if [[ ${1-} == http ]]; then
+    shift
+    exec nix run .#bench-http -- "$@"
+fi
 exec nix run .#bench -- "$@"
