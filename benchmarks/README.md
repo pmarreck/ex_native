@@ -43,7 +43,20 @@ The same applies to a crash in an Erlang NIF inside the BEAM. A separate OS
 process gives native code a memory isolation and restart boundary.
 [Erlang NIF crash behavior](https://www.erlang.org/doc/apps/erts/erl_nif.html)
 
-## Matched optimized run
+## Matched r392 run
+
+ExNative `r392-235b7b` ran with `--fast` on an AMD Ryzen Threadripper
+3990X using CPU 32 and CPUs 32 through 43. It matched Elixir 1.20.5 and
+OTP 28.5.0.8 in all 324 launches. The 2D distance program first printed
+after a median 8.19 ms in ExNative, 413.06 ms in Elixir from source, and
+247.53 ms in precompiled BEAM on one CPU.
+[Latest warmed medians](../README.md#performance)
+
+```sh
+taskset -c 32-44 ./bm --samples 9 --cores 12 --json /tmp/exnative-performance.json
+```
+
+## Earlier r383 run
 
 ExNative `r383-a024c2` ran with `--fast` on Linux AMD64 with an AMD
 Ryzen Threadripper 3990X. Stock Elixir used Elixir 1.20.5 and OTP 28.5.0.8.

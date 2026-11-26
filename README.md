@@ -98,36 +98,33 @@ process-level fault boundary. [Actor fault model](docs/ExNative-SPEC.md#12-links
 
 ## Performance
 
-The benchmark run used ExNative `r383-a024c2` on Linux AMD64 with an
+The benchmark run used ExNative `r392-235b7b` on Linux AMD64 with an
 AMD Ryzen Threadripper 3990X and the `--fast` profile. Stock Elixir used
 Elixir 1.20.5 and OTP 28.5.0.8. Each runtime used the same input and CPU
 affinity, completed warmup in the same process, and had to produce both
 expected checksums.
 The precompiled comparison excludes source compilation from launch.
 
-On one CPU, the prime program first printed after a median 19.07 ms in
-ExNative, 418.68 ms in Elixir from source, and 258.03 ms in Elixir with
+On one CPU, the prime program first printed after a median 7.73 ms in
+ExNative, 413.68 ms in Elixir from source, and 247.60 ms in Elixir with
 precompiled BEAM files. Startup varied across pools and with host load.
 
 | Workload | CPUs | ExNative warmed (ms) | Precompiled BEAM warmed (ms) |
 | --- | ---: | ---: | ---: |
-| Prime counting | 1 | 25.86 | 26.01 |
-| UTF-8 split and join | 1 | 45.07 | 73.72 |
-| Binary record decoding | 1 | 217.24 | 29.99 |
-| Mailbox round trips | 12 | 28.60 | 20.73 |
-| Mandelbrot, 128 actors | 1 | 198.49 | 834.76 |
-| Mandelbrot, 128 actors | 12 | 24.43 | 95.04 |
+| Prime counting | 1 | 25.36 | 25.86 |
+| 2D distance sums | 1 | 44.65 | 65.35 |
+| UTF-8 split and join | 1 | 40.96 | 71.73 |
+| Binary record decoding | 1 | 156.13 | 29.16 |
+| Mailbox round trips | 12 | 29.36 | 20.19 |
+| Mandelbrot, 128 actors | 1 | 152.45 | 782.65 |
+| Mandelbrot, 128 actors | 12 | 17.49 | 85.51 |
 
-These are medians from nine fresh launches. Trial division is at parity
-for the default 150,000-candidate run. A separate 600,000-candidate run
-measured 172.5 ms for ExNative and 178.4 ms for precompiled BEAM. ExNative
-used 3.3% less time for that input on one CPU. Mandelbrot ran 4.2 times
-as fast as precompiled BEAM on one CPU and 3.9 times as fast on twelve.
-Binary record decoding and multicore mailbox round trips still favor BEAM.
-
-In a later matched run with speed-first compilation, summing two million
-2D distances with `:math.sqrt/1` took 48.10 ms in ExNative and 77.95 ms
-in precompiled BEAM on one CPU. Both produced the same floating-point bits.
+These are medians from nine fresh launches per runtime, workload, and CPU
+count. Trial division is near parity at 150,000 candidates. Summing two
+million distances with `:math.sqrt/1` took about two-thirds as long in
+ExNative and produced the same floating-point bits. Mandelbrot ran about
+five times as fast across both CPU counts. Binary record decoding and
+multicore mailbox round trips still favor BEAM.
 [Profile comparison and checksums](benchmarks/README.md#speed-first-compilation)
 
 The separate HTTP loopback test used ExNative `r376-dc499f` in the standard
@@ -141,8 +138,8 @@ It measures the example endpoint and the pinned Phoenix endpoint for that
 request pattern.
 
 The stripped Linux AMD64 hello program was 60,992 bytes with `--small`.
-The static Linux AMD64 codec was 127,296 bytes with `--small`, 476,288
-bytes with `--release`, and 714,032 bytes with `--fast`. All three ran
+The static Linux AMD64 codec was 127,072 bytes with `--small`, 476,032
+bytes with `--release`, and 751,088 bytes with `--fast`. All three ran
 with only the executable mounted. `--small` aborts on a Rust panic.
 
 ```sh
