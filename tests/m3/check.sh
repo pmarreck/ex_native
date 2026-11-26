@@ -427,6 +427,21 @@ tail -n 1 "$stderr" | jq -e --arg file "$sources/bound-catch-all.ex" '
     .code == "EXN-UNSUPPORTED" and (.message | contains("proven exception classes"))
     and .span.file == $file and (.span.line > 0) and .path == ["NativeBoundCatchAll.unknown/0"]
 ' >/dev/null || die 'wrong unproven rescue class diagnostic'
+check bound-rescue-div-small bound-rescue-division NativeBoundRescueDivision.small $'true\nbad argument in arithmetic expression\nbad argument in arithmetic expression\nraw badarith\n' zero
+grep -Fq 'this clause cannot match because a previous clause' beam.err || die 'missing pinned rescue-before-catch warning'
+check bound-rescue-div-small bound-rescue-division NativeBoundRescueDivision.small $'-5\n-2\n-5\n' normal
+check bound-rescue-div-small bound-rescue-division NativeBoundRescueDivision.small $'0\n' minimum
+check bound-rescue-div-big bound-rescue-division NativeBoundRescueDivision.big $'true\nbad argument in arithmetic expression\nbad argument in arithmetic expression\nraw badarith\nbad argument in arithmetic expression\n' 123456789012345678901 0
+check bound-rescue-div-big bound-rescue-division NativeBoundRescueDivision.big $'41152263004115226300\n1\n41152263004115226300\n1\n' 123456789012345678901 3
+check bound-rescue-div-promoted bound-rescue-division NativeBoundRescueDivision.quotient_at_limit $'9223372036854775808\n'
+expect_bytes "$stderr" ''
+for entry in unproven_parse unproven_float; do
+    run 1 exn check "$sources/bound-rescue-division.ex" --native --entry "NativeBoundRescueDivision.$entry/0" --diagnostics json
+    tail -n 1 "$stderr" | jq -e --arg file "$sources/bound-rescue-division.ex" --arg entry "NativeBoundRescueDivision.$entry/0" '
+        .code == "EXN-UNSUPPORTED" and (.message | contains("proven exception classes"))
+        and .span.file == $file and (.span.line > 0) and .path == [$entry]
+    ' >/dev/null || die 'wrong unproven arithmetic rescue diagnostic'
+done
 for failure in case assignment else normal; do
     case $failure in
         case) prefix='no case clause matching:' ;;

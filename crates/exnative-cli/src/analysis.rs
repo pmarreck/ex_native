@@ -5021,6 +5021,12 @@ impl Analyzer<'_> {
         let effects = self.caught_layouts(body, |kind| match kind {
             ExprKind::Raise(RaiseKind::Runtime, ..) => Some(Ok("RuntimeError")),
             ExprKind::Raise(RaiseKind::Argument, ..) => Some(Ok("ArgumentError")),
+            ExprKind::IntegerBinary(BinaryOp::Divide | BinaryOp::Remainder, left, right)
+                if left.ty == Type::Integer && right.ty == Type::Integer =>
+            {
+                // Numeric analysis promotes a quotient that is unproven or out of i64 range.
+                Some(Ok("ArithmeticError"))
+            }
             ExprKind::Call(..)
             | ExprKind::TailCall { .. }
             | ExprKind::Case {
@@ -5032,6 +5038,7 @@ impl Analyzer<'_> {
             }
             | ExprKind::Atom(_)
             | ExprKind::Integer(_)
+            | ExprKind::LargeInteger(_)
             | ExprKind::Float(_)
             | ExprKind::Binary(_)
             | ExprKind::Variable(_)
