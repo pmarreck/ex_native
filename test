@@ -25,7 +25,13 @@ if [[ $# == 0 ]]; then
 fi
 if [[ $# == 1 && $1 == --release ]]; then
   test_all || exit $?
-  exec nix build .#release-check --no-link -L
+  nix build .#release-check --no-link -L || exit $?
+  exec nix build --no-link -L \
+    .#sdk-linux-arm64-system-check \
+    .#sdk-macos-arm64-link-check \
+    .#windows-arm64-wine-check \
+    .#compiler-mswin-arm64-wine-check \
+    .#sdk-mswin-amd64-source-built-binutils-check
 fi
 echo "Usage: ./test [--release]" >&2
 exit 2

@@ -9,7 +9,9 @@ gates. G11 remains open.
 
 - [ ] Run `./test --release` on the release revision. It runs the full
   repository suite and checks that every mandatory compatibility row is
-  verified. Keep the full test log and the Nix output paths.
+  verified. Once the matrix passes, it runs the full ARM64 Linux guest,
+  native macOS link, Windows ARM64 guest, and Windows AMD64 source-built
+  linker checks. Keep the full test log and the Nix output paths.
 - [ ] Build the compiler and each shipping asset from that revision. Record
   `exn version --verbose`, file sizes and SHA-256 digests. Compare the pinned
   frontend and Rust versions with the revision's lock files.
