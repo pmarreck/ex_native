@@ -11,12 +11,16 @@ mailbox delivery, ownership transfer, DNS, and packet modes need their own
 compatibility checks. [Pinned OTP TCP source](https://github.com/erlang/otp/blob/OTP-28.5.0.8/lib/kernel/src/gen_tcp.erl)
 
 Use pinned Elixir with ephemeral loopback ports as the differential oracle.
-Five runs of a local probe on OTP 28.5.0.8 returned `{:error, :timeout}` for
-an empty nonblocking accept. A fixed-length receive timed out and retained
-its partial bytes for the next receive. In the tested half-close sequence the
-pending short read returned `{:error, :closed}`, then the next read returned
-`{:error, :enotconn}`. Repeated close returned `:ok`. Extend the probes to
-separate the receive length, shutdown, and close ordering cases.
+The IPv4 passive raw binary adapter and its one-worker and four-worker tests
+cover port zero, finite and infinite waits, buffering across timeouts,
+three shutdown directions, and the separate EOF and explicit close sequences.
+A worker can accept a connection on a shared listener. The connection closes
+when that worker exits, and the listener remains with its owner. The tested
+calls accept literal `:binary`, `active: false`, and optional raw packet
+settings. The adapter supports an IPv4 `:ip` option for listen and
+`:exit_on_close` for listen and connect. Send waits for OS write capacity.
+BEAM's driver can queue writes in the background.
+[Passive TCP fixtures](../../tests/networking)
 
 UDP can use the same reachability boundary with its own socket type. Start
 with `:gen_udp.open/2`, `send/4`, `recv/2,3`, and `close/1`. Compare empty
@@ -24,11 +28,11 @@ receive, source address and port, binary payload, and datagram boundaries.
 The pinned `inet` backend preserved a four-byte datagram on `recv/3` with a
 length argument of two in the loopback probe. [Pinned OTP UDP source](https://github.com/erlang/otp/blob/OTP-28.5.0.8/lib/kernel/src/gen_udp.erl)
 
-The actor runtime already selects Tokio features for scheduling, timers, and
-mailboxes. Add the I/O driver and `net` features only for reachable socket
-calls. Keep the native target diagnostic for suspending operations and verify
-that actor applications without sockets omit networking dependencies. Test
-that waiting on a socket leaves other actors free to run. [Tokio 1.48 UDP socket](https://docs.rs/tokio/1.48.0/tokio/net/struct.UdpSocket.html)
+Reachable TCP calls enable Tokio's I/O driver and `net` feature. The actor
+pruning check confirms that an unreachable TCP function adds no networking
+dependencies. The shared listener fixture checks that a pending accept leaves
+another actor free to run. Native builds diagnose the actor-only operations.
+[Tokio 1.48 UDP socket](https://docs.rs/tokio/1.48.0/tokio/net/struct.UdpSocket.html)
 
 ## Phoenix comparison
 

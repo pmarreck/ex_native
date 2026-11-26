@@ -32,6 +32,7 @@ pub enum Shape {
     RegexProgram,
     ActorPid,
     ActorReference,
+    TcpSocket,
     ForeignHandle(String),
     StreamIterate {
         initial: Type,
@@ -219,6 +220,7 @@ impl Shapes {
                 Some(
                     Shape::ActorPid
                     | Shape::ActorReference
+                    | Shape::TcpSocket
                     | Shape::Function { .. }
                     | Shape::List(None)
                     | Shape::Map(None, _)
@@ -434,7 +436,12 @@ impl Shapes {
                 | Shape::StreamResource { .. },
             ) => false,
             Some(Shape::Function { .. }) => true,
-            Some(Shape::ActorPid | Shape::ActorReference | Shape::ForeignHandle(_)) => false,
+            Some(
+                Shape::ActorPid
+                | Shape::ActorReference
+                | Shape::TcpSocket
+                | Shape::ForeignHandle(_),
+            ) => false,
             None => ty.comparison_rank().is_some() || ty == Type::BinaryList,
         }
     }
@@ -471,7 +478,10 @@ impl Shapes {
             Some(Shape::StreamResource { start, next, after }) => [*start, *next, *after]
                 .into_iter()
                 .all(|ty| self.is_sendable(ty)),
-            Some(Shape::Function { .. } | Shape::ActorPid | Shape::ActorReference) | None => true,
+            Some(
+                Shape::Function { .. } | Shape::ActorPid | Shape::ActorReference | Shape::TcpSocket,
+            )
+            | None => true,
         }
     }
 
@@ -716,6 +726,10 @@ impl Shapes {
 
     pub fn actor_reference(&mut self) -> Type {
         self.intern(Shape::ActorReference)
+    }
+
+    pub fn tcp_socket(&mut self) -> Type {
+        self.intern(Shape::TcpSocket)
     }
 
     pub fn stream_iterate(&mut self, initial: Type, next: Type) -> Type {

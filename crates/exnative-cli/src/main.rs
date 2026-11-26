@@ -643,6 +643,11 @@ fn build(
         ])
         .args([
             "--arg",
+            "tcp",
+            if program.uses_tcp() { "true" } else { "false" },
+        ])
+        .args([
+            "--arg",
             "actors",
             if program.target == Target::Actor {
                 "true"

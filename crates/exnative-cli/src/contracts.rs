@@ -534,6 +534,7 @@ fn native_name(ty: Type, shapes: &Shapes) -> &'static str {
             Shape::RegexProgram => "a compiled regex pattern",
             Shape::ActorPid => "a local actor PID",
             Shape::ActorReference => "a local actor reference",
+            Shape::TcpSocket => "a local TCP socket",
             Shape::ForeignHandle(_) => "a scoped C handle",
             Shape::StreamIterate { .. }
             | Shape::StreamUnfold { .. }

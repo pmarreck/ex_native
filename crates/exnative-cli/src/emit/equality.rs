@@ -222,6 +222,7 @@ impl Equality {
                 "_left == _right".into()
             }
             (Some(Shape::ActorPid), Some(Shape::ActorPid))
+            | (Some(Shape::TcpSocket), Some(Shape::TcpSocket))
             | (Some(Shape::ActorReference), Some(Shape::ActorReference)) => {
                 "_left == _right".into()
             }

@@ -698,6 +698,7 @@ pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'
             | Shape::StreamResource { .. } => "\"anonymous function\".to_owned()".into(),
             Shape::RegexProgram => "\"compiled regex pattern\".to_owned()".into(),
             Shape::ActorPid => "\"<local PID>\".to_owned()".into(),
+            Shape::TcpSocket => "\"<local TCP socket>\".to_owned()".into(),
             Shape::ForeignHandle(_) => "\"<scoped C handle>\".to_owned()".into(),
             Shape::ActorReference => "\"<local reference>\".to_owned()".into(),
         },

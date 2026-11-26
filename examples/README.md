@@ -87,6 +87,26 @@ execution, the first applicable setting wins.
 4. The legacy `TOKIO_WORKER_THREADS` environment variable.
 5. The build's default, followed by automatic detection of available CPUs.
 
+### HTTP over passive TCP
+
+Run the loopback server with a port and a connection count. Port zero lets
+the OS assign a port. The server prints the bound port and exits after the
+requested number of connections.
+
+```sh
+./bin/exn run examples/http-loopback.ex --actor --release -- 8080 2
+```
+
+In another shell, request the root and a missing path.
+
+```sh
+curl -i http://127.0.0.1:8080/
+curl -i http://127.0.0.1:8080/missing
+```
+
+The server assembles request headers from TCP reads, sends a fixed
+`200 OK` or `404 Not Found` response, and closes the connection.
+
 ## Exchange ETF with Elixir
 
 The worker handles integer requests over a framed port. The Elixir peer

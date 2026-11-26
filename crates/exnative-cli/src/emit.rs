@@ -8,6 +8,7 @@ mod inspect;
 mod resource;
 mod supervisor;
 mod tail;
+mod tcp;
 
 use crate::analysis::atom_words::{self, Domains, WordError};
 use crate::analysis::{
@@ -16,8 +17,8 @@ use crate::analysis::{
     GraphemeRange, ListAccess, ListDomain, ListEnd, ListFallback, ListOperation, ListPredicate,
     MatchException, MatchStep, OutputChannel, Program, Projection, RadixOp, RaiseKind,
     RandomAlgorithm, RegexCapture, RegexRun, RescueMessage, SpawnSignal, StringCaseMode,
-    StringMatch, Target, TransferKind, TrimOp, Type, TypedExpr, actor_division_name,
-    cond_failure_span, puts_types,
+    StringMatch, Target, TcpCall, TcpOperation, TransferKind, TrimOp, Type, TypedExpr,
+    actor_division_name, cond_failure_span, puts_types,
 };
 use crate::analysis::{CatchErrorLayout, CatchReason, RawErrorKind};
 use crate::compare::Comparison;
@@ -66,6 +67,8 @@ const DLMALLOC_DEPENDENCY: &str = "dlmalloc = { version = \"=0.2.14\", features 
 const MATH_DEPENDENCY: &str =
     r#"libm = { version = "=0.2.16", default-features = false, features = ["force-soft-floats"] }"#;
 const TOKIO_DEPENDENCY: &str = "tokio = { version = \"=1.48.0\", default-features = false, features = [\"rt-multi-thread\", \"sync\", \"time\"] }";
+const TOKIO_NET_DEPENDENCY: &str = "tokio = { version = \"=1.48.0\", default-features = false, features = [\"net\", \"rt-multi-thread\", \"sync\", \"time\"] }";
+const SOCKET2_DEPENDENCY: &str = "socket2 = { version = \"=0.6.5\", default-features = false }";
 
 #[derive(Clone, Copy)]
 struct Representation<'a> {
@@ -317,6 +320,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
     let representation = Representation {
         persistent_maps,
         owned_binary: chardata
+            || program.uses_tcp()
             || program
                 .reachability
                 .adapters
@@ -924,6 +928,11 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     let entry = indices[&program.entry];
     let actors = program.target == Target::Actor;
     let entry_call = if actors {
+        if program.uses_tcp() {
+            rust.push_str("\nmod tcp_runtime {\n");
+            rust.push_str(include_str!("runtime/tcp.rs"));
+            rust.push_str("\n}\n");
+        }
         rust.push_str("\nmod actor_runtime {\n");
         rust.push_str(include_str!("runtime/actor.rs"));
         if program.reachability.capabilities.contains_key("supervisor") {
@@ -993,7 +1002,14 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
 
     fs::create_dir(directory.join("src"))?;
     fs::write(directory.join("src/main.rs"), rust)?;
-    let (manifest, lock) = runtime_package(bigint, graphemes, actors, small_allocator, math);
+    let (manifest, lock) = runtime_package(
+        bigint,
+        graphemes,
+        actors,
+        small_allocator,
+        math,
+        program.uses_tcp(),
+    );
     fs::write(directory.join("Cargo.toml"), manifest)?;
     fs::write(directory.join("Cargo.lock"), lock)?;
     fs::write(directory.join("source-map.json"), source_map)?;
@@ -1006,7 +1022,9 @@ fn runtime_package(
     actors: bool,
     small_allocator: bool,
     math: bool,
+    tcp: bool,
 ) -> (String, String) {
+    const TCP_LOCK: &str = include_str!("runtime/Cargo.tcp.lock");
     let dependencies = [
         small_allocator.then_some((
             "dlmalloc",
@@ -1023,11 +1041,13 @@ fn runtime_package(
             MATH_DEPENDENCY,
             include_str!("runtime/Cargo.math.lock"),
         )),
-        actors.then_some((
+        (actors && !tcp).then_some((
             "tokio",
             TOKIO_DEPENDENCY,
             include_str!("runtime/Cargo.actors.lock"),
         )),
+        tcp.then_some(("tokio", TOKIO_NET_DEPENDENCY, TCP_LOCK)),
+        tcp.then_some(("socket2", SOCKET2_DEPENDENCY, TCP_LOCK)),
         graphemes.then_some((
             "unicode-segmentation",
             GRAPHEME_DEPENDENCY,
@@ -1037,6 +1057,10 @@ fn runtime_package(
     let mut manifest = [MANIFEST, WORKSPACE].concat();
     if actors {
         manifest = manifest.replace("panic = \"abort\"", "panic = \"unwind\"");
+        manifest.push_str("\n[features]\ntcp = []\n");
+        if tcp {
+            manifest.push_str("default = [\"tcp\"]\n");
+        }
     }
     if dependencies.iter().all(Option::is_none) {
         return (manifest, LOCK.into());
@@ -1246,6 +1270,7 @@ impl std::ops::Deref for Shape{id} {{
         Shape::RegexProgram => writeln!(rust, "type Shape{id} = RegexProgram;\n").unwrap(),
         Shape::ForeignHandle(_) => writeln!(rust, "type Shape{id} = ForeignHandle;\n").unwrap(),
         Shape::ActorPid => writeln!(rust, "type Shape{id} = actor_runtime::ActorId;\n").unwrap(),
+        Shape::TcpSocket => writeln!(rust, "type Shape{id} = tcp_runtime::TcpSocket;\n").unwrap(),
         Shape::ActorReference => {
             writeln!(rust, "type Shape{id} = actor_runtime::ActorReference;\n").unwrap()
         }
@@ -2473,6 +2498,9 @@ fn expression<'a>(
             rust.push_str("})?; \"ok\" }");
         }
         ExprKind::ActorSelf => rust.push_str("_actor.pid()"),
+        ExprKind::Tcp(call) => {
+            tcp::emit(expr.ty, call, indices, rust, line, mappings, representation)
+        }
         ExprKind::SupervisorArgument(index) => {
             write!(rust, "_start_arg{index}").unwrap();
             if needs_clone(expr.ty, representation) {

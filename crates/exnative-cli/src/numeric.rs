@@ -497,6 +497,7 @@ impl Proof<'_> {
             | ExprKind::ListAppendTail { .. }
             | ExprKind::ListFlatten { .. }
             | ExprKind::RecursiveList(_)
+            | ExprKind::Tcp(_)
             | ExprKind::ListDuplicate(..)
             | ExprKind::ListSequence { .. }
             | ExprKind::BinaryCopy(..)

@@ -53,6 +53,9 @@ expect '' "$exn" build macro.ex --native --small --out 'macro small'
 expect $'café!\n' './macro small' café
 expect '' "$exn" build actor.ex --actor --release --workers 2 --out actor
 expect $'worker ready\nhellohello\nworker stopped\n' ./actor
+expect '' "$exn" build http.ex --actor --release --workers 1 --out http
+inside ./http 0 0 >"$scratch/http-port" || fail 'SDK TCP application failed'
+grep -Eq '^[1-9][0-9]{0,4}$' "$scratch/http-port" || fail 'SDK TCP application did not report a port'
 
 cat >"$scratch/work/text.ex" <<'ELIXIR' || exit
 defmodule PortableText do
@@ -71,7 +74,7 @@ inside /fixtures/ffi-oracle >"$scratch/ffi-expected" || exit
 inside ./ffi >"$scratch/ffi-actual" || fail 'static FFI executable failed'
 diff -u "$scratch/ffi-expected" "$scratch/ffi-actual" || fail 'static FFI output differs from C'
 
-for application in 'macro small' actor text ffi; do
+for application in 'macro small' actor http text ffi; do
     path="$scratch/work/$application"
     [[ -f $path && ! -L $path && -x $path ]] || fail "expected an executable at $application"
     readelf -l "$path" >"$scratch/program-headers" || exit

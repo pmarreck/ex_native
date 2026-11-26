@@ -146,6 +146,8 @@ where
         }
         builder
     };
+    #[cfg(feature = "tcp")]
+    builder.enable_io();
     let runtime = builder.enable_time().build()?;
     install_actor_panic_hook();
     static RUNTIMES: AtomicU64 = AtomicU64::new(1);
@@ -259,6 +261,8 @@ struct ProcessRecord<M, R: ExitReason> {
     watched_by: BTreeSet<u64>,
     links: BTreeMap<u64, ExitMessage<M, R>>,
     trap_exit: bool,
+    #[cfg(feature = "tcp")]
+    tcp: super::tcp_runtime::TcpOwner,
 }
 
 struct ProcessSignals<R> {
@@ -473,7 +477,15 @@ impl<M, R: ExitReason> Actor<M, R> {
             watched_by: BTreeSet::new(),
             links: BTreeMap::new(),
             trap_exit: false,
+            #[cfg(feature = "tcp")]
+            tcp: super::tcp_runtime::TcpOwner::default(),
         }
+    }
+
+    #[cfg(feature = "tcp")]
+    pub fn retain_tcp(&self, socket: &super::tcp_runtime::TcpSocket) {
+        let tasks = self.system.tasks.lock().unwrap();
+        tasks.endpoints[&self.pid().process].tcp.retain(socket);
     }
 
     fn completion(&self, child: bool) -> ProcessCompletion<M, R> {
@@ -673,6 +685,8 @@ impl<M, R: ExitReason> ProcessCompletion<M, R> {
             .endpoints
             .remove(&pid.process)
             .expect("running process");
+        #[cfg(feature = "tcp")]
+        process.tcp.close_all();
         if let Some(name) = process.name {
             tasks.names.remove(name);
         }

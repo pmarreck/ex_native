@@ -7,6 +7,7 @@ mod math;
 mod pattern;
 mod supervisor;
 mod tail;
+mod tcp;
 
 use crate::compare::Comparison;
 use crate::contracts::Contract;
@@ -33,6 +34,7 @@ pub use pattern::{
     StructFieldAccess,
 };
 pub use supervisor::{ChildRestart, ChildShutdown, SupervisorPlan, SupervisorStrategy};
+pub use tcp::{TcpAdapter, TcpCall, TcpOperation};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FunctionId {
@@ -148,6 +150,7 @@ pub enum RandomAlgorithm {
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Adapter {
+    Tcp(TcpAdapter),
     Random(RandomOp),
     ForeignCall,
     ForeignSharedCall,
@@ -366,6 +369,9 @@ impl Adapter {
             ("Exception", "message", 1) => Some(Self::ExceptionMessage),
             ("System", "argv", 0) => Some(Self::Argv),
             ("math", name, arity) => MathFunction::resolve(name, arity).map(Self::Math),
+            (module @ ("gen_tcp" | "inet"), name, arity) => {
+                TcpAdapter::resolve(module, name, arity).map(Self::Tcp)
+            }
             ("erlang" | "Kernel", "self", 0) => Some(Self::ActorSelf),
             ("erlang" | "Kernel", "make_ref", 0) => Some(Self::ActorMakeRef),
             ("erlang", "is_process_alive", 1) | ("Process", "alive?", 1) => Some(Self::ActorAlive),
@@ -724,6 +730,7 @@ impl Adapter {
             Self::ForeignSharedCall => "ExNative.FFI.call_shared/3",
             Self::ForeignWithHandle => "ExNative.FFI.with_handle/4",
             Self::ActorSelf => "erlang.self/0",
+            Self::Tcp(adapter) => adapter.name,
             Self::ActorMakeRef => "erlang.make_ref/0",
             Self::ActorAlive => "Process.alive?/1",
             Self::ActorRegister => "Process.register/2",
@@ -890,6 +897,7 @@ impl Adapter {
             | Self::ActorMonitor { .. }
             | Self::ActorDemonitor { .. }
             | Self::SupervisorStart => "actor-context",
+            Self::Tcp(_) => "tcp",
             Self::Join { .. } | Self::IodataToBinary => "binary-assembly",
             Self::RangeNew { step: false } => "range-construction",
             Self::RangeNew { step: true } => "range-step",
@@ -1281,6 +1289,10 @@ impl Program {
     pub fn uses_math(&self) -> bool {
         self.reachability.capabilities.contains_key("portable-math")
     }
+
+    pub fn uses_tcp(&self) -> bool {
+        self.reachability.capabilities.contains_key("tcp")
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -1334,6 +1346,7 @@ impl TypedExpr {
             | ExprKind::ActorReceive { .. }
             | ExprKind::ActorExitSignal { .. }
             | ExprKind::SupervisorStart(_) => true,
+            ExprKind::Tcp(call) if call.operation.suspends() => true,
             ExprKind::ActorSpawn { callback, .. } => callback.suspends(functions),
             ExprKind::EtfServe { callback, .. } => callback.suspends(functions),
             ExprKind::Call(id, _) if functions.contains(id) => true,
@@ -1350,6 +1363,7 @@ impl TypedExpr {
             | ExprKind::Tuple(items)
             | ExprKind::BinaryPart(items)
             | ExprKind::Math(_, items)
+            | ExprKind::Tcp(TcpCall { args: items, .. })
             | ExprKind::Case {
                 subjects: items, ..
             } => (items, &[], None),
@@ -1947,6 +1961,7 @@ pub enum ExprKind {
         schema: Option<EtfSchema>,
     },
     ActorSelf,
+    Tcp(TcpCall),
     ActorMakeRef,
     ActorAlive(Box<TypedExpr>),
     ActorRegister {
@@ -2743,6 +2758,9 @@ pub fn analyze(
             vec![program.entry.to_string(), "actors".to_owned()],
         );
         program.reachability.dependencies.push("tokio".to_owned());
+    }
+    if program.uses_tcp() {
+        program.reachability.dependencies.push("socket2".to_owned());
     }
     Ok(program)
 }
@@ -5523,6 +5541,7 @@ impl Analyzer<'_> {
         self.record_adapter(adapter);
         let mut args = args.into_iter();
         let kind = match adapter {
+            Adapter::Tcp(adapter) => return self.lower_tcp(adapter, args.collect(), span),
             Adapter::Math(MathFunction::Constant { bits, .. }) => {
                 (Type::Float, ExprKind::Float(bits))
             }
@@ -8992,7 +9011,8 @@ fn is_actor_operation(id: &FunctionId) -> bool {
                         | "process_flag"
                 )
         }
-        "Process" | "Supervisor" => true,
+        "Process" | "Supervisor" | "gen_tcp" => true,
+        "inet" => TcpAdapter::resolve("inet", &id.name, id.arity).is_some(),
         _ => false,
     }
 }

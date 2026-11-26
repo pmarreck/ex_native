@@ -14,6 +14,7 @@ enum RuntimeError {
     EmptyEnumeration,
     EnumerableAtom(&'static str),
     InvalidBinaryPart,
+    TcpArgument,
     BinaryCopyCount,
     NonbinaryArgument,
     NonAtomArgument,
@@ -215,6 +216,7 @@ impl RuntimeError {
             | Self::NonemptyList
             | Self::InvalidListLength
             | Self::InvalidBinaryPart
+            | Self::TcpArgument
             | Self::BinaryCopyCount
             | Self::NonbinaryArgument
             | Self::NonAtomArgument
@@ -421,7 +423,7 @@ impl std::fmt::Display for RuntimeError {
                 }
                 Ok(())
             }
-            Self::InvalidChardata | Self::InvalidBinaryPart | Self::BinaryCopyCount => formatter.write_str("** (ArgumentError) argument error"),
+            Self::InvalidChardata | Self::InvalidBinaryPart | Self::TcpArgument | Self::BinaryCopyCount => formatter.write_str("** (ArgumentError) argument error"),
             Self::EmptyTrimPattern => formatter.write_str("** (ArgumentError) cannot use an empty string as the match to replace"),
             Self::NonemptyList => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n"),
             Self::InvalidListLength => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a list\n"),
