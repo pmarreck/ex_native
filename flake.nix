@@ -117,18 +117,19 @@
         cmakeFlags = (old.cmakeFlags or [ ]) ++ [ "-DMI_OVERRIDE=OFF" ];
       });
       appBuilder = pkgs.writeText "exnative-build.nix" ''
-        { srcDir, release, bigint, graphemes ? false, regex ? false, floatText ? false, math ? false, actors ? false, network ? false, actorWorkers ? null, small ? false, smallAllocator ? false, fast ? false, dynamic ? false, wasi ? false, cArchivesJson ? "[]" }:
+        { srcDir, release, bigint, graphemes ? false, regex ? false, floatText ? false, math ? false, actors ? false, network ? false, actorWorkers ? null, small ? false, smallAllocator ? false, fast ? false, dynamic ? false, wasi ? false, windows ? null, cArchivesJson ? "[]" }:
         let
           pkgs = import ${nixpkgs} { system = "${system}"; };
           cRuntime = import ${./nix/c-runtime.nix} { inherit pkgs; erlang = pkgs.beam28Packages.erlang; };
         in
         (import ${./nix/application.nix} {
           inherit pkgs;
-          rust = if wasi then builtins.storePath "${crossRust}" else builtins.storePath "${rust}";
+          rust = if windows != null then builtins.storePath "${windowsRust}"
+            else if wasi then builtins.storePath "${crossRust}" else builtins.storePath "${rust}";
           allocatorSource = ${allocatorSource};
         }) {
           src = builtins.path { path = /. + srcDir; name = "exnative-generated"; };
-          inherit release dynamic wasi actorWorkers;
+          inherit release dynamic wasi windows actorWorkers;
           fastAllocator = if fast then builtins.storePath "${fastAllocator}" else null;
           smallAllocatorVendor = if smallAllocator then builtins.storePath "${smallAllocatorVendor}" else null;
           smallSysroot = if small then builtins.storePath "${smallSysroot}" else null;
@@ -472,6 +473,9 @@
       };
       crossRust = pkgs.rust-bin.fromRustupToolchain (rustSpec // {
         targets = rustSpec.targets ++ [ "wasm32-wasip1" "aarch64-unknown-linux-musl" ];
+      });
+      windowsRust = pkgs.rust-bin.fromRustupToolchain (rustSpec // {
+        targets = rustSpec.targets ++ [ "x86_64-pc-windows-gnu" "aarch64-pc-windows-gnullvm" ];
       });
       stageCrossSdk = compilerPackage: ''
         test -z "$(command -v nix || true)"
@@ -1809,6 +1813,22 @@
             ${gnuLoader} "${gnuLibraryPath}"
         '';
       };
+      windowsHostCheck = pkgs.writeShellApplication {
+        name = "exnative-windows-host-check";
+        runtimeInputs = [
+          pkgs.nix pkgs.coreutils pkgs.diffutils pkgs.gawk pkgs.gnugrep pkgs.jq
+          pkgs.llvmPackages.llvm pkgs.wine64Packages.minimal elixir beam.erlang
+        ];
+        text = ''
+          exec bash ${./tests/m1/windows-host.sh} ${./tests/cli-helpers.sh} ${compiler} ${sdkFixture} \
+            ${./tests/m1/cross-target.ex} ${./tests/ffi/scalars.ex} \
+            ${./tests/m1/check-windows-pe.sh} ${./tests/m1/check-windows-wine.sh}
+        '';
+      };
+      windowsArm64WineCheck = import ./nix/windows-arm64-wine-check.nix {
+        inherit pkgs compiler beam windowsRust allocatorSource;
+        guest = import nixpkgs { system = "aarch64-linux"; };
+      };
       benchmark = pkgs.writeShellApplication {
         name = "exnative-benchmark";
         runtimeInputs = [ compiler elixir beam.erlang pkgs.util-linux ];
@@ -1868,6 +1888,8 @@
         inherit m0;
         hello = applications.hello;
         host-check = hostCheck;
+        windows-host-check = windowsHostCheck;
+        windows-arm64-wine-check = windowsArm64WineCheck;
         bench = benchmark;
         bench-http = httpBenchmark;
         release-check = releaseCheck;

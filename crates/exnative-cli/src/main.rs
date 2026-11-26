@@ -55,7 +55,7 @@ Options:
   --workers N              Worker threads for actor build (default) or run (override)
   --link-static FILE       Link a static archive for reached C declarations
   --dynamic               Enable the glibc shared-library loader for build or run
-  --platform wasm32-wasip1 Build a WebAssembly command or check its target constraints
+  --platform PLATFORM     Build or check wasm32-wasip1, mswin-amd64, or mswin-arm64
   --help, --about           Usage and build identity
 
 Actor worker settings can also be set with EXN_WORKER_THREADS.";
@@ -124,7 +124,33 @@ enum LinkTarget {
     #[default]
     Host,
     Dynamic,
+    Cross(CrossTarget),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CrossTarget {
     Wasi,
+    WindowsAmd64,
+    WindowsArm64,
+}
+
+impl CrossTarget {
+    const ALL: [Self; 3] = [Self::Wasi, Self::WindowsAmd64, Self::WindowsArm64];
+
+    fn platform(self) -> &'static str {
+        match self {
+            Self::Wasi => "wasm32-wasip1",
+            Self::WindowsAmd64 => "mswin-amd64",
+            Self::WindowsArm64 => "mswin-arm64",
+        }
+    }
+
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Wasi => ".wasm",
+            Self::WindowsAmd64 | Self::WindowsArm64 => ".exe",
+        }
+    }
 }
 
 struct Options {
@@ -203,13 +229,37 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
         let status = if error.code == "EXN-INTERNAL" { 70 } else { 1 };
         (status, error.source_excerpt(&options.source, json))
     })?;
-    if options.link_target == LinkTarget::Wasi
-        && !(program.foreign.is_empty() && program.shared_foreign.is_empty())
-    {
-        return Err((
-            1,
-            Diagnostic::error("EXN-FFI", "C FFI requires a host application target"),
-        ));
+    if let LinkTarget::Cross(target) = options.link_target {
+        if !(program.foreign.is_empty() && program.shared_foreign.is_empty()) {
+            return Err((
+                1,
+                Diagnostic::error("EXN-FFI", "C FFI requires a host application target"),
+            ));
+        }
+        if matches!(
+            target,
+            CrossTarget::WindowsAmd64 | CrossTarget::WindowsArm64
+        ) {
+            let library = if program.uses_regex() {
+                Some("PCRE2 regular expression")
+            } else if program.uses_float_text() {
+                Some("OTP Ryu float formatting")
+            } else {
+                None
+            };
+            if let Some(library) = library {
+                return Err((
+                    1,
+                    Diagnostic::error(
+                        "EXN-TARGET",
+                        format!(
+                            "{} does not include the {library} runtime",
+                            target.platform()
+                        ),
+                    ),
+                ));
+            }
+        }
     }
     match options.action {
         Action::Check => {}
@@ -236,8 +286,8 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
                         .file_stem()
                         .ok_or_else(|| invocation("cannot derive executable name from source"))?;
                     let mut name = stem.to_os_string();
-                    if options.link_target == LinkTarget::Wasi {
-                        name.push(".wasm");
+                    if let LinkTarget::Cross(target) = options.link_target {
+                        name.push(target.extension());
                     }
                     PathBuf::from(name)
                 }
@@ -358,21 +408,28 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
             "--link-static" if matches!(action, Action::Build | Action::Run) => {
                 archives.push(PathBuf::from(read_value()?));
             }
-            "--dynamic"
-                if matches!(action, Action::Build | Action::Run) && link_target.is_none() =>
-            {
+            "--dynamic" if matches!(action, Action::Build | Action::Run) => {
+                if link_target.is_some() {
+                    return Err(invocation(
+                        "--dynamic cannot be combined with --platform or another --dynamic",
+                    ));
+                }
                 link_target = Some(LinkTarget::Dynamic);
             }
-            "--platform"
-                if matches!(action, Action::Build | Action::Check) && link_target.is_none() =>
-            {
-                let value = read_value()?;
-                if value != "wasm32-wasip1" {
-                    return Err(invocation(format!(
-                        "unsupported application platform {value:?}"
-                    )));
+            "--platform" if matches!(action, Action::Build | Action::Check) => {
+                if link_target.is_some() {
+                    return Err(invocation(
+                        "--platform cannot be combined with --dynamic or another --platform",
+                    ));
                 }
-                link_target = Some(LinkTarget::Wasi);
+                let value = read_value()?;
+                let cross = CrossTarget::ALL
+                    .into_iter()
+                    .find(|target| target.platform() == value)
+                    .ok_or_else(|| {
+                        invocation(format!("unsupported application platform {value:?}"))
+                    })?;
+                link_target = Some(LinkTarget::Cross(cross));
             }
             "--workers" if matches!(action, Action::Build | Action::Run) && workers.is_none() => {
                 workers = Some(
@@ -423,21 +480,28 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
     let source = source.ok_or_else(|| invocation("expected an Elixir source file"))?;
     let profile = profile.unwrap_or_default();
     let link_target = link_target.unwrap_or_default();
-    if link_target != LinkTarget::Host
-        && matches!(
-            profile,
-            ApplicationProfile::Small | ApplicationProfile::Fast
-        )
-    {
-        return Err(invocation(match link_target {
-            LinkTarget::Dynamic => "--dynamic requires the release or debug profile",
-            _ => "wasm32-wasip1 requires the release or debug profile",
-        }));
+    if matches!(
+        profile,
+        ApplicationProfile::Small | ApplicationProfile::Fast
+    ) {
+        let restricted = match link_target {
+            LinkTarget::Host => None,
+            LinkTarget::Dynamic => Some("--dynamic"),
+            LinkTarget::Cross(target) => Some(target.platform()),
+        };
+        if let Some(restricted) = restricted {
+            return Err(invocation(format!(
+                "{restricted} requires the release or debug profile"
+            )));
+        }
     }
-    if link_target == LinkTarget::Wasi && (target != Target::Native || !archives.is_empty()) {
-        return Err(invocation(
-            "wasm32-wasip1 requires --native and does not accept --link-static",
-        ));
+    if let LinkTarget::Cross(cross) = link_target
+        && (target != Target::Native || !archives.is_empty())
+    {
+        return Err(invocation(format!(
+            "{} requires --native and does not accept --link-static",
+            cross.platform()
+        )));
     }
     Ok(Options {
         action,
@@ -799,8 +863,14 @@ fn build(
             "--out-link",
         ])
         .arg(path);
-    if link_target == LinkTarget::Wasi {
-        command.args(["--arg", "wasi", "true"]);
+    match link_target {
+        LinkTarget::Cross(CrossTarget::Wasi) => {
+            command.args(["--arg", "wasi", "true"]);
+        }
+        LinkTarget::Cross(target @ (CrossTarget::WindowsAmd64 | CrossTarget::WindowsArm64)) => {
+            command.args(["--argstr", "windows", target.platform()]);
+        }
+        LinkTarget::Host | LinkTarget::Dynamic => {}
     }
     if let Some(workers) = workers {
         command

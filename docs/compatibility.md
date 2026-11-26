@@ -117,6 +117,23 @@ The separate `compiler-wasi` command analyzes and emits Rust from a frame
 created by the pinned Elixir frontend. The host expands the source and links
 and launches applications. [WASI compiler interface](decisions/0005-portable-tooling.md#wasi-compiler-backend)
 
+## Windows application output
+
+The Linux amd64 Nix development compiler builds Windows console applications
+with `exn build SOURCE --native --platform mswin-amd64` or
+`--platform mswin-arm64`. Debug and release builds produce a `.exe` by
+default. The outputs use Windows system DLLs and can be copied out of the
+Nix store. ARM64 debug builds keep unoptimized code and strip the PE debug
+sections that would embed MinGW build paths.
+
+`exn check` accepts the same platforms. The Windows targets diagnose actor
+mode, C FFI, PCRE2, OTP Ryu, and the `--small`, `--fast`, and `--dynamic`
+profiles. The development CLI checks both PE machine headers and Nix
+store independence. Pinned Wine runs the amd64 fixture. A separate
+AArch64 Linux guest runs the ARM64 fixture under pinned Wine. Both compare
+flag handling, Unicode arguments, stdout, and binary matching with Elixir.
+Native Windows runtime and compiler-host qualification remain open.
+
 ## Native executable size
 
 The optional `--small` profile uses a shared standard library built from the pinned Rust sources with `panic = "immediate-abort"` and without Cargo's default standard-library features. Both profiles use stripped static musl executables on linux-amd64.

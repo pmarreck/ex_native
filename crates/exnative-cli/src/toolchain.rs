@@ -1,5 +1,5 @@
 use crate::{
-    ApplicationProfile, Failure, LinkTarget, analysis::Program, build_error, internal,
+    ApplicationProfile, CrossTarget, Failure, LinkTarget, analysis::Program, build_error, internal,
     static_archive,
 };
 use serde::Deserialize;
@@ -119,9 +119,15 @@ impl Toolchain {
             LinkTarget::Dynamic => self.layout.dynamic.as_ref().ok_or_else(|| {
                 build_error("the toolchain does not include a dynamic application target")
             })?,
-            LinkTarget::Wasi => self.layout.wasi.as_ref().ok_or_else(|| {
+            LinkTarget::Cross(CrossTarget::Wasi) => self.layout.wasi.as_ref().ok_or_else(|| {
                 build_error("the toolchain does not include a wasm32-wasip1 application target")
             })?,
+            LinkTarget::Cross(target @ (CrossTarget::WindowsAmd64 | CrossTarget::WindowsArm64)) => {
+                return Err(build_error(format!(
+                    "the portable toolchain does not include a {} application target",
+                    target.platform()
+                )));
+            }
         };
         let triple = &target.triple;
         if !triple.contains('-')

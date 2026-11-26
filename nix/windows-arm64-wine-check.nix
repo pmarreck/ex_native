@@ -1,0 +1,46 @@
+{ pkgs, compiler, beam, windowsRust, allocatorSource, guest }:
+let
+  fixture = ../tests/m1/cross-target.ex;
+  wine = guest.wine64Packages.minimal;
+  closure = pkgs.closureInfo { rootPaths = [ wine ]; };
+  generated = pkgs.runCommand "exnative-generated-windows-arm64-guest" {
+    nativeBuildInputs = [ compiler ];
+    ERL_FLAGS = "+S 2:2";
+    ERL_CRASH_DUMP_SECONDS = "0";
+    LANG = "C.UTF-8";
+  } ''
+    cp -- ${fixture} cross-target.ex
+    exn emit-rust cross-target.ex --native --out-dir "$out"
+  '';
+  application = (import ./application.nix {
+    inherit pkgs allocatorSource;
+    rust = windowsRust;
+  }) { src = generated; windows = "mswin-arm64"; };
+in pkgs.runCommand "exnative-mswin-arm64-wine-check" {
+  nativeBuildInputs = [ pkgs.qemu pkgs.cpio pkgs.gzip pkgs.llvmPackages.llvm beam.elixir_1_20 beam.erlang ];
+  allowedReferences = [ ];
+  ERL_FLAGS = "+S 2:2";
+  ERL_CRASH_DUMP_SECONDS = "0";
+  LANG = "C.UTF-8";
+} ''
+  set -euo pipefail
+  mkdir -p root/{bin,dev,fixtures,home,nix/store,proc,sys,tmp} pe-evidence
+  bash ${../tests/m1/check-windows-pe.sh} ${application} pe-evidence arm64
+  while IFS= read -r path; do
+    cp -a -- "$path" root/nix/store/
+  done < ${closure}/store-paths
+  printf '%s\n' "${wine}" > root/fixtures/wine-root
+  install -m755 ${pkgs.pkgsCross.aarch64-multiplatform.pkgsStatic.busybox}/bin/busybox root/bin/busybox
+  ${pkgs.pkgsStatic.busybox}/bin/busybox --list | while IFS= read -r tool; do
+    test "$tool" = busybox || ln -s busybox "root/bin/$tool"
+  done
+  install -m755 ${../tests/m1/windows-arm64-guest-init.sh} root/init
+  install -m644 ${application} root/fixtures/probe.exe
+  elixir -r ${fixture} -e 'NativeCrossTarget.main()' -- --probe > root/fixtures/flag.expected
+  elixir -r ${fixture} -e 'NativeCrossTarget.main()' -- 'display café🍊' > root/fixtures/unicode.expected
+  (cd root; find . -print0 | LC_ALL=C sort -z | cpio --null --create --format=newc --owner=0:0 --quiet | gzip -1) > guest.cpio.gz
+  timeout 500s qemu-system-aarch64 -no-reboot -nodefaults -machine virt -cpu max -smp 4 -m 4096 \
+    -monitor none -serial stdio -display none -nic none -kernel ${guest.linuxPackages.kernel}/Image \
+    -initrd guest.cpio.gz -append 'console=ttyAMA0 rdinit=/init panic=1 loglevel=4' 2>&1 | tee guest.log
+  tr -d '\r' < guest.log | grep -Fx EXN_WINDOWS_ARM64_WINE_PROBE_PASSED > "$out"
+''
