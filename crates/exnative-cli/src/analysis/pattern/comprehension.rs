@@ -817,11 +817,11 @@ impl Analyzer<'_> {
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let amount = match bound.kind {
-            ExprKind::Integer(amount) if amount >= 0 => amount,
+            ExprKind::Integer(amount) => amount,
             _ => {
                 return Err(self.reject(
                     "EXN-UNSUPPORTED",
-                    "native Enum.take/2 on a struct requires a nonnegative integer literal",
+                    "native Enum.take/2 on a struct requires an integer literal fitting in 64 bits",
                     &bound.span,
                 ));
             }
@@ -832,7 +832,19 @@ impl Analyzer<'_> {
             ty,
             kind,
         };
-        let body = if amount == 0 {
+        let reference = || {
+            local(
+                "source",
+                source.ty,
+                ExprKind::CaseValue {
+                    subject: 0,
+                    steps: Vec::new(),
+                },
+            )
+        };
+        let body = if amount < 0 {
+            self.take_declared_slice(reference(), amount, span)?
+        } else if amount == 0 {
             local(
                 "empty",
                 self.shapes.list(None),
@@ -842,16 +854,8 @@ impl Analyzer<'_> {
                 },
             )
         } else {
-            let reference = local(
-                "source",
-                source.ty,
-                ExprKind::CaseValue {
-                    subject: 0,
-                    steps: Vec::new(),
-                },
-            );
             let (mut projected, domain, element) =
-                self.iteration_source(&source, reference, ReductionConsumer::EnumTake)?;
+                self.iteration_source(&source, reference(), ReductionConsumer::EnumTake)?;
             let step = element.map(|element| {
                 let item = local(
                     "item",
@@ -887,6 +891,110 @@ impl Analyzer<'_> {
             true,
             MatchFailure::Unreachable,
         ))
+    }
+
+    fn take_declared_slice(
+        &mut self,
+        source: TypedExpr,
+        amount: i64,
+        span: &Span,
+    ) -> Result<TypedExpr, Diagnostic> {
+        let Some(Shape::Struct { module, .. }) = self.shapes.get(source.ty) else {
+            unreachable!("declared slice requires a struct");
+        };
+        let module = module.strip_prefix("Elixir.").unwrap_or(module);
+        let implementation = FunctionId::new(&format!("Enumerable.{module}"), "slice", 1);
+        if !self.definitions.contains_key(&implementation) {
+            return Err(self.reject(
+                "EXN-PROTOCOL",
+                format!("negative Enum.take/2 requires a native {implementation}"),
+                &source.span,
+            ));
+        }
+        let id = format!("{}.slice", source.id);
+        let local = |label, ty, kind| TypedExpr {
+            id: format!("{id}.{label}"),
+            span: span.clone(),
+            ty,
+            kind,
+        };
+        let adapter = self.resolve_call(&implementation, true, &source.span)?;
+        let (ty, kind) = self.lower_call(implementation.clone(), adapter, vec![source], span)?;
+        let ExprKind::Call(target, _) = &kind else {
+            unreachable!("declared slice is a source call");
+        };
+        let Some(size) = self
+            .lowered
+            .get(target)
+            .and_then(|function| declared_slice_size(&function.body))
+        else {
+            return Err(self.reject(
+                "EXN-PROTOCOL",
+                format!(
+                    "{implementation} must return {{:ok, size, callback}} with one nonnegative literal size"
+                ),
+                span,
+            ));
+        };
+        let descriptor = local("descriptor", ty, kind);
+        let reference = local(
+            "result",
+            descriptor.ty,
+            ExprKind::CaseValue {
+                subject: 0,
+                steps: Vec::new(),
+            },
+        );
+        let integer = |label, value| local(label, Type::Integer, ExprKind::Integer(value));
+        let (ty, kind) = self.lower_adapter(
+            Adapter::TupleElement,
+            vec![reference, integer("callback_field", 2)],
+            span,
+        )?;
+        let callback = local("callback", ty, kind);
+        self.iteration_callback(&callback, &implementation.to_string(), 3)?;
+        let body = if size == 0 {
+            local(
+                "empty",
+                self.shapes.list(None),
+                ExprKind::List {
+                    items: Vec::new(),
+                    tail: None,
+                },
+            )
+        } else {
+            // The proven size is nonnegative and amount is negative, so this
+            // sum is exact even for the minimum signed amount.
+            let start = (size + amount).max(0);
+            let args = vec![
+                integer("start", start),
+                integer("amount", size - start),
+                integer("step", 1),
+            ];
+            let (ty, kind) = self.invoke_values(&id, span, callback, args)?;
+            if !self.shapes.is_list_domain(ty) {
+                return Err(self.reject(
+                    "EXN-PROTOCOL",
+                    format!("{implementation} callback must return a typed proper list"),
+                    span,
+                ));
+            }
+            local("output", ty, kind)
+        };
+        self.record_capability("enumerable-slice", &implementation.to_string());
+        let clause = CaseClause {
+            checks: Vec::new(),
+            bindings: Vec::new(),
+            guards: Vec::new(),
+            body,
+        };
+        let (ty, kind) = self.case_expression(
+            vec![descriptor],
+            vec![clause],
+            true,
+            MatchFailure::Unreachable,
+        );
+        Ok(local("take", ty, kind))
     }
 
     fn iteration_callback(
@@ -2158,6 +2266,33 @@ fn fixed_width(segment: &BitSegment) -> Option<usize> {
             .parse::<usize>()
             .ok()
             .and_then(|size| size.checked_mul(*unit)),
+        _ => None,
+    }
+}
+
+fn declared_slice_size(expr: &TypedExpr) -> Option<i64> {
+    match &expr.kind {
+        ExprKind::Tuple(items) => {
+            let [tag, size, _] = items.as_slice() else {
+                return None;
+            };
+            match (&tag.kind, &size.kind) {
+                (ExprKind::Atom(tag), ExprKind::Integer(size)) if tag == "ok" && *size >= 0 => {
+                    Some(*size)
+                }
+                _ => None,
+            }
+        }
+        ExprKind::Block(items) => declared_slice_size(items.last()?),
+        ExprKind::TryAfter { body, .. } => declared_slice_size(body),
+        ExprKind::Case { clauses, .. } => {
+            let mut sizes = clauses
+                .iter()
+                .filter(|clause| !clause.body.diverges())
+                .map(|clause| declared_slice_size(&clause.body));
+            let size = sizes.next()??;
+            sizes.all(|other| other == Some(size)).then_some(size)
+        }
         _ => None,
     }
 }

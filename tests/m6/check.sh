@@ -358,7 +358,25 @@ enum_take one cleanup-error "$taken_one"$'cleanup failed\n'
 enum_take one double-error "$taken_one"$'cleanup failed\n'
 reference 0 enumerable-take NativeEnumerableTake.negative
 expect_bytes "$stdout" $'argument\nslice\nsetup\nacquire\ncomplete\n{:done, {["b", "a"], 2}}\ncleanup\n["b"]\n'
-diagnostic enumerable-take NativeEnumerableTake.negative EXN-UNSUPPORTED 'requires a nonnegative integer literal'
+diagnostic enumerable-take NativeEnumerableTake.negative EXN-PROTOCOL 'must return {:ok, size, callback} with one nonnegative literal size'
+
+enum_slice() {
+    check enumerable-slice enumerable-slice NativeEnumerableSlice.main "$3" "$1" "$2" café
+}
+
+slice_prefix=$'argument\nslice\ncallback prepared\n'
+enum_slice last ok "$slice_prefix"$'callback 2 1 1\n["café"]\n'
+enum_slice two ok "$slice_prefix"$'callback 1 2 1\n["second", "café"]\n'
+for amount in exact clamp min; do
+    enum_slice "$amount" ok "$slice_prefix"$'callback 0 3 1\n["first", "second", "café"]\n'
+done
+enum_slice empty ok $'argument\nempty slice\nempty callback prepared\n[]\n'
+enum_slice last argument-error $'argument\nargument failed\n'
+enum_slice last slice-error $'argument\nslice\nslice failed\n'
+enum_slice last callback-error "$slice_prefix"$'callback 2 1 1\ncallback failed\n'
+reference 0 enumerable-slice NativeEnumerableSlice.list_callback
+expect_bytes "$stdout" $'["tail"]\n'
+diagnostic enumerable-slice NativeEnumerableSlice.list_callback EXN-CALL 'requires a function of arity 3'
 
 for policy in always success; do
     for mode in range list empty; do
@@ -505,6 +523,12 @@ while IFS= read -r name; do
         enumerable-take)
             require_capabilities custom-enumerable enumerable-completion enumerable-cleanup list-or-range-enumerable
             graph '.functions | has("Enumerable.NativeTakeSource.observe/2")' ;;
+        enumerable-slice)
+            require_capabilities enumerable-slice
+            graph '.functions | has("Enumerable.NativeDeclaredSlice.slice/1")
+                and has("Enumerable.NativeEmptySlice.callback/0")
+                and (has("Enumerable.NativeDeclaredSlice.reduce/3") | not)
+                and (has("Enumerable.NativeEmptySlice.empty_result/3") | not)' ;;
         for-enumerable-result) require_capabilities custom-enumerable enumerable-completion for-reduce for-reduce-layouts list-or-range-enumerable ;;
         enumerable-branches|enumerable-mixed-cleanup)
             require_capabilities custom-enumerable enumerable-cleanup enumerable-completion list-or-range-enumerable ;;
