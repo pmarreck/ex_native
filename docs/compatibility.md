@@ -216,11 +216,11 @@ The compiler combines type restrictions from both sides of a guard conjunction a
 
 A case narrows a typed subject and its root aliases for guards that test the subject's layout. Once an earlier pattern and guard cover a layout, later clauses work with the remaining layouts. Predicates that may depend on the value leave that layout available to later clauses. Tests cover integer, atom, and binary branches, bound aliases, a negated predicate, and an overlapping integer condition. [Guard coverage fixture](../tests/m3/guard-coverage.ex)
 
-Guards can also narrow fixed tuple layouts by comparing `tuple_size/1`
-with an integer literal. A scalar alternative fails the guard even when the
-comparison is negated. Outside a guard, a scalar raises `ArgumentError`.
-The fixture selects two- and three-element tuples and a scalar at runtime.
-[Tuple arity fixture](../tests/m3/tuple-guards.ex)
+Comparisons against `tuple_size/1` narrow fixed tuple layouts. An incompatible
+layout fails when the size call is evaluated. Negation preserves that
+failure, and short-circuit guards can skip the size call. Outside a guard,
+an incompatible layout raises `ArgumentError`. The tests cover both operand
+orders and a guard whose surviving branch inspects the tuple. [Tuple arity fixture](../tests/m3/tuple-guards.ex) [Invalid guard fixture](../tests/m3/tuple-guard-invalid.ex)
 
 ## Function captures
 

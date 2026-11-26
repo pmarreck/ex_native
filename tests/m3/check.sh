@@ -108,6 +108,9 @@ check_clean tuple-guards tuple-guards NativeTupleArity.main $'two\nfallthrough\n
 check_clean tuple-guards tuple-guards NativeTupleArity.main $'three\nlarger tuple\n3\n' triple
 check_clean tuple-guards tuple-guards NativeTupleArity.main $'many\nfallthrough\n2\n' other
 check_clean tuple-guards tuple-guards NativeTupleArity.main $'scalar\nfallthrough\nexpected tuple\n' scalar
+check_clean tuple-guard-invalid tuple-guard-invalid NativeTupleInvalidGuard.main $'fallback\nno branch\n' two
+check_clean tuple-guard-invalid tuple-guard-invalid NativeTupleInvalidGuard.main $'{"a", "b", "c"}\nfirst branch\n' three
+check_clean tuple-guard-invalid tuple-guard-invalid NativeTupleInvalidGuard.main $'fallback\nsecond branch\n' map
 for app in case missing segment; do no_dependencies "$app" ordered-case; done
 
 run 1 exn check "$sources/case.ex" --native --entry NativeCase.composite_key/0 --diagnostics json
@@ -145,7 +148,7 @@ function_app=$(artifact function-missing executable) || exit
 clause_attempts() {
     local line_count=$1
     shift
-    local section='/Attempted function clauses|^ +defp (only|composite|compound|many)\(|^ +\.\.\.$|^ +\([0-9]+ clause(s)? not shown\)$/ {sub(/^ +/, ""); print}'
+    local section='/Attempted function clauses|^ +defp (only|composite|queued|compound|many)\(|^ +\.\.\.$|^ +\([0-9]+ clause(s)? not shown\)$/ {sub(/^ +/, ""); print}'
     run 1 elixir -pa "$work/beam" -e 'NativeFunctionClauses.missing()' -- "$@"
     expect_bytes "$stdout" $'before\n'
     awk "$section" "$stderr" >beam-clauses
@@ -158,13 +161,19 @@ clause_attempts() {
 clause_attempts 4 present ''
 clause_attempts 4 absent ''
 clause_attempts 2 shape x same same
+clause_attempts 2 shape x first second
+clause_attempts 2 shape longer first second
+clause_attempts 2 shape x earliest short
+clause_attempts 2 queued second first
+clause_attempts 2 queued second ""
+check_clean function-missing functions NativeFunctionClauses.missing $'before\n!pass\n' queued "!pass" "!pass"
 clause_attempts 13 many unknown
 clause_attempts 4 compound café 0123456789
 clause_attempts 4 compound café ""
 check_clean function-missing functions NativeFunctionClauses.missing $'before\n!café\n' compound "!café" ""
-run 1 "$function_app" shape x first second
-grep -Fq 'defp composite(+{tag, same}+, -same-) when ?byte_size(tag) > 1? or ?byte_size(same) > 6?' "$stderr" ||
-    die 'missing shape-dependent clause details'
+run 1 "$function_app" queued missing
+grep -Fq 'defp queued(-[head]-, ?head?) when ?binary_part(head, 0, 1) == "!"? or ?byte_size(head) > 3?' "$stderr" ||
+    die 'missing unknown guard after an unmatched list'
 grep -Fq 'Question marks indicate checks without a result.' "$stderr" || die 'unexplained unknown guard'
 for app in functions function-missing; do no_dependencies "$app" function-clauses; done
 

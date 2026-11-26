@@ -81,12 +81,12 @@ fn emit_case<'a>(
             rust.push_str("if ");
             emit_checks(
                 &clause.checks,
-                &[],
                 indices,
                 rust,
                 line,
                 mappings,
                 representation,
+                |_, _, _| {},
             );
             rust.push_str(" { ");
         }
@@ -341,12 +341,12 @@ fn emit_attempts(
                         rust.push_str("Some(");
                         emit_checks(
                             &checks[start..end],
-                            &[],
                             indices,
                             &mut rust,
                             line,
                             &mut mappings,
                             representation,
+                            |_, _, _| {},
                         );
                         rust.push_str("), ");
                         start = end;
@@ -354,51 +354,86 @@ fn emit_attempts(
                     rust.push_str("]; if ");
                     emit_checks(
                         &checks[start..],
-                        &[],
                         indices,
                         &mut rust,
                         line,
                         &mut mappings,
                         representation,
+                        |_, _, _| {},
                     );
                 } else {
+                    // Guard narrowing can add checks after the patterns and change their bindings.
+                    // Keep those guards behind all checks.
+                    let guard_prefixes: Vec<_> = guard_checks
+                        .iter()
+                        .map(|guard| {
+                            if pattern_ends.last().copied() == Some(checks.len()) {
+                                guard.and_then(|guard| guard_argument_prefix(guard, clause))
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    let mut emit_proven_guards =
+                        |matched, rust: &mut String, mappings: &mut Vec<_>| {
+                            let available = guard_checks
+                                .iter_mut()
+                                .zip(&guard_prefixes)
+                                .enumerate()
+                                .filter_map(|(index, (guard, prefix))| {
+                                    if prefix.is_some_and(|prefix| prefix <= matched) {
+                                        guard.take().map(|guard| (index, guard))
+                                    } else {
+                                        None
+                                    }
+                                });
+                            let bindings = clause.bindings.iter().filter(|(_, value)| {
+                                binding_argument(value).is_some_and(|argument| argument < matched)
+                            });
+                            emit_attempt_guards(
+                                available,
+                                bindings,
+                                indices,
+                                rust,
+                                line,
+                                mappings,
+                                representation,
+                            );
+                        };
                     let initial = pattern_ends.partition_point(|end| *end == 0);
-                    write!(rust, "let mut _matched = {initial}usize; if ").unwrap();
+                    write!(rust, "let mut _matched = {initial}usize; ").unwrap();
+                    emit_proven_guards(initial, &mut rust, &mut mappings);
+                    rust.push_str("if ");
                     emit_checks(
                         checks,
-                        pattern_ends,
                         indices,
                         &mut rust,
                         line,
                         &mut mappings,
                         representation,
+                        |passed, rust, mappings| {
+                            if pattern_ends.contains(&passed) {
+                                let matched = pattern_ends.partition_point(|end| *end <= passed);
+                                write!(rust, " && {{ _matched = {matched}; ").unwrap();
+                                emit_proven_guards(matched, rust, mappings);
+                                rust.push_str("true }");
+                            }
+                        },
                     );
                 }
                 rust.push_str(" { ");
-                if guard_checks.iter().any(Option::is_some) {
-                    emit_bindings(
-                        &clause.bindings,
-                        indices,
-                        &mut rust,
-                        line,
-                        &mut mappings,
-                        representation,
-                    );
-                    // Blame examines each leaf on its own after the normal guard has failed.
-                    for (index, guard) in guard_checks.into_iter().enumerate() {
-                        let Some(guard) = guard else { continue };
-                        write!(rust, "_guards[{index}] = Some(").unwrap();
-                        emit_guard(
-                            guard,
-                            indices,
-                            &mut rust,
-                            line,
-                            &mut mappings,
-                            representation,
-                        );
-                        rust.push_str("); ");
-                    }
-                }
+                emit_attempt_guards(
+                    guard_checks
+                        .into_iter()
+                        .enumerate()
+                        .filter_map(|(index, guard)| guard.map(|guard| (index, guard))),
+                    clause.bindings.iter(),
+                    indices,
+                    &mut rust,
+                    line,
+                    &mut mappings,
+                    representation,
+                );
                 rust.push_str("} ");
                 if !independent_patterns {
                     write!(rust, "let _patterns = std::array::from_fn::<_, {arity}, _>(|index| (index <= _matched).then_some(index < _matched)); ").unwrap();
@@ -408,6 +443,53 @@ fn emit_attempts(
         write!(rust, "format_function_attempt({definition:?}, {name:?}, &{:?}, &_patterns, &[{guard_parts}]) }}, ", head.patterns).unwrap();
     }
     (rust, report.total)
+}
+
+fn binding_argument(value: &TypedExpr) -> Option<usize> {
+    match value.kind {
+        ExprKind::CaseValue { subject, .. } => Some(subject),
+        _ => None,
+    }
+}
+
+fn guard_argument_prefix(guard: &TypedExpr, clause: &CaseClause) -> Option<usize> {
+    let mut prefix = Some(0);
+    guard.walk(&mut |expression| match expression.kind {
+        ExprKind::Variable(version) => {
+            let binding = clause.bindings.iter().find(|(bound, _)| *bound == version);
+            let argument = binding.and_then(|(_, value)| binding_argument(value));
+            prefix = prefix
+                .zip(argument)
+                .map(|(count, argument)| count.max(argument + 1));
+        }
+        ExprKind::CaseValue { .. } => prefix = None,
+        _ => {}
+    });
+    prefix
+}
+
+fn emit_attempt_guards<'a>(
+    guards: impl Iterator<Item = (usize, &'a TypedExpr)>,
+    bindings: impl IntoIterator<Item = &'a (u32, TypedExpr)>,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    let mut guards = guards.peekable();
+    if guards.peek().is_none() {
+        return;
+    }
+    rust.push_str("{ ");
+    emit_bindings(bindings, indices, rust, line, mappings, representation);
+    // Blame examines each leaf independently after normal clause selection has failed.
+    for (index, guard) in guards {
+        write!(rust, "_guards[{index}] = Some(").unwrap();
+        emit_guard(guard, indices, rust, line, mappings, representation);
+        rust.push_str("); ");
+    }
+    rust.push_str("} ");
 }
 
 fn emit_guard_parts<'a>(
@@ -457,7 +539,7 @@ fn emit_guard_parts<'a>(
 }
 
 fn emit_bindings<'a>(
-    bindings: &'a [(u32, TypedExpr)],
+    bindings: impl IntoIterator<Item = &'a (u32, TypedExpr)>,
     indices: &BTreeMap<&FunctionId, usize>,
     rust: &mut String,
     line: usize,
@@ -828,12 +910,12 @@ pub(super) fn map_key_order(left: Type, right: Type, representation: Representat
 
 fn emit_checks<'a>(
     checks: &'a [MatchCheck],
-    pattern_ends: &[usize],
     indices: &BTreeMap<&FunctionId, usize>,
     rust: &mut String,
     line: usize,
     mappings: &mut Vec<Mapping<'a>>,
     representation: Representation<'_>,
+    mut after_check: impl FnMut(usize, &mut String, &mut Vec<Mapping<'a>>),
 ) {
     if checks.is_empty() {
         rust.push_str("true");
@@ -843,10 +925,7 @@ fn emit_checks<'a>(
             rust.push_str(" && ");
         }
         emit_match_check(check, indices, rust, line, mappings, representation);
-        if pattern_ends.contains(&(index + 1)) {
-            let matched = pattern_ends.partition_point(|end| *end <= index + 1);
-            write!(rust, " && {{ _matched = {matched}; true }}").unwrap();
-        }
+        after_check(index + 1, rust, mappings);
     }
 }
 

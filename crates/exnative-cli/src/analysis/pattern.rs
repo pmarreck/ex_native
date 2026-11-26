@@ -84,11 +84,28 @@ fn case_pattern_covers(pattern: &Pattern, ty: Type, shapes: &Shapes) -> bool {
     }
 }
 
-// Only decisive predicates over the subject count as evidence that a later
-// clause cannot see this layout. Unknown guards may fail or raise.
-fn case_guard_result(guard: &Expr, versions: &[u32], ty: Type, shapes: &Shapes) -> Option<bool> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GuardFact {
+    Boolean(bool),
+    Invalid,
+    Unknown,
+}
+
+impl GuardFact {
+    fn may_succeed(self) -> bool {
+        matches!(self, Self::Boolean(true) | Self::Unknown)
+    }
+}
+
+// An invalid operand fails the enclosing guard, including under negation.
+// An unknown operand does not provide enough information to exclude a layout.
+fn case_guard_result(guard: &Expr, versions: &[u32], ty: Type, shapes: &Shapes) -> GuardFact {
     if let Node::Atom { value, .. } = &guard.node {
-        return matches!(value.as_str(), "true" | "false").then(|| value == "true");
+        return match value.as_str() {
+            "true" => GuardFact::Boolean(true),
+            "false" => GuardFact::Boolean(false),
+            _ => GuardFact::Unknown,
+        };
     }
     let Node::Call {
         module: Some(module),
@@ -96,35 +113,51 @@ fn case_guard_result(guard: &Expr, versions: &[u32], ty: Type, shapes: &Shapes) 
         args,
     } = &guard.node
     else {
-        return None;
+        return GuardFact::Unknown;
     };
     if !matches!(module.as_str(), "erlang" | "Kernel") {
-        return None;
+        return GuardFact::Unknown;
     }
     match args.as_slice() {
-        [operand] if name == "not" => {
-            case_guard_result(operand, versions, ty, shapes).map(|result| !result)
-        }
-        [left, right] if matches!(name.as_str(), "and" | "andalso") => {
-            if case_guard_result(left, versions, ty, shapes)? {
-                case_guard_result(right, versions, ty, shapes)
-            } else {
-                Some(false)
+        [operand] if name == "not" => match case_guard_result(operand, versions, ty, shapes) {
+            GuardFact::Boolean(result) => GuardFact::Boolean(!result),
+            other => other,
+        },
+        [left, right]
+            if matches!(
+                (module.as_str(), name.as_str()),
+                ("Kernel", "and") | ("erlang", "andalso")
+            ) =>
+        {
+            match case_guard_result(left, versions, ty, shapes) {
+                GuardFact::Boolean(true) => case_guard_result(right, versions, ty, shapes),
+                other => other,
             }
         }
-        [left, right] if matches!(name.as_str(), "or" | "orelse") => {
-            if case_guard_result(left, versions, ty, shapes)? {
-                Some(true)
-            } else {
-                case_guard_result(right, versions, ty, shapes)
+        [left, right]
+            if matches!(
+                (module.as_str(), name.as_str()),
+                ("Kernel", "or") | ("erlang", "orelse")
+            ) =>
+        {
+            match case_guard_result(left, versions, ty, shapes) {
+                GuardFact::Boolean(false) => case_guard_result(right, versions, ty, shapes),
+                other => other,
             }
         }
         [left, right] => {
             use crate::compare::Comparison::*;
-            let comparison = crate::compare::Comparison::from_call(name)?;
-            let left = guard_integer(left, versions, ty, shapes)?;
-            let right = guard_integer(right, versions, ty, shapes)?;
-            Some(match comparison {
+            let Some(comparison) = crate::compare::Comparison::from_call(name) else {
+                return GuardFact::Unknown;
+            };
+            let left = guard_integer(left, versions, ty, shapes);
+            let right = guard_integer(right, versions, ty, shapes);
+            let (left, right) = match (left, right) {
+                (Ok(Some(left)), Ok(Some(right))) => (left, right),
+                (Err(()), _) | (_, Err(())) => return GuardFact::Invalid,
+                _ => return GuardFact::Unknown,
+            };
+            GuardFact::Boolean(match comparison {
                 Equal | ExactEqual => left == right,
                 NotEqual | ExactNotEqual => left != right,
                 Less => left < right,
@@ -138,14 +171,21 @@ fn case_guard_result(guard: &Expr, versions: &[u32], ty: Type, shapes: &Shapes) 
                 node: Node::Variable { version },
                 ..
             },
-        ] if versions.contains(version) => TypePredicate::from_call(name)?.result_for(ty, shapes),
-        _ => None,
+        ] if versions.contains(version) => TypePredicate::from_call(name)
+            .and_then(|predicate| predicate.result_for(ty, shapes))
+            .map_or(GuardFact::Unknown, GuardFact::Boolean),
+        _ => GuardFact::Unknown,
     }
 }
 
-fn guard_integer(expression: &Expr, versions: &[u32], ty: Type, shapes: &Shapes) -> Option<i64> {
+fn guard_integer(
+    expression: &Expr,
+    versions: &[u32],
+    ty: Type,
+    shapes: &Shapes,
+) -> Result<Option<i64>, ()> {
     if let Node::Integer { decimal } = &expression.node {
-        return decimal.parse().ok();
+        return Ok(decimal.parse().ok());
     }
     let Node::Call {
         module: Some(module),
@@ -153,10 +193,10 @@ fn guard_integer(expression: &Expr, versions: &[u32], ty: Type, shapes: &Shapes)
         args,
     } = &expression.node
     else {
-        return None;
+        return Ok(None);
     };
     if !matches!(module.as_str(), "erlang" | "Kernel") || name != "tuple_size" {
-        return None;
+        return Ok(None);
     }
     let [
         Expr {
@@ -165,16 +205,16 @@ fn guard_integer(expression: &Expr, versions: &[u32], ty: Type, shapes: &Shapes)
         },
     ] = args.as_slice()
     else {
-        return None;
+        return Ok(None);
     };
     if !versions.contains(version) {
-        return None;
+        return Ok(None);
     }
-    let Some(Shape::Tuple(fields)) = shapes.get(ty) else {
-        // An invalid tuple_size call cannot become true through negation.
-        return None;
-    };
-    i64::try_from(fields.len()).ok()
+    match shapes.get(ty) {
+        Some(Shape::Tuple(fields)) => Ok(i64::try_from(fields.len()).ok()),
+        Some(Shape::Union(_)) => Ok(None),
+        _ => Err(()),
+    }
 }
 
 fn pattern_atom(pattern: &Pattern) -> Option<&str> {
@@ -691,7 +731,7 @@ impl Analyzer<'_> {
                                 && (clause.guards.is_empty()
                                     || clause.guards.iter().any(|guard| {
                                         case_guard_result(guard, &root_versions, ty, shapes)
-                                            != Some(false)
+                                            .may_succeed()
                                     }))
                         })
                     else {
@@ -758,7 +798,8 @@ impl Analyzer<'_> {
                     let covers = case_pattern_covers(&clause.patterns[0], ty, shapes)
                         && (clause.guards.is_empty()
                             || clause.guards.iter().any(|guard| {
-                                case_guard_result(guard, &root_versions, ty, shapes) == Some(true)
+                                case_guard_result(guard, &root_versions, ty, shapes)
+                                    == GuardFact::Boolean(true)
                             }));
                     !covers
                 });
@@ -1851,15 +1892,26 @@ fn guard_may_succeed(guard: &Expr, version: u32, ty: Type, shapes: &Shapes) -> b
     if !matches!(module.as_str(), "erlang" | "Kernel") {
         return true;
     }
+    let fact = case_guard_result(guard, &[version], ty, shapes);
+    if fact != GuardFact::Unknown {
+        return fact.may_succeed();
+    }
     match args.as_slice() {
-        [operand] if name == "not" => {
-            case_guard_result(operand, &[version], ty, shapes).is_none_or(|result| !result)
-        }
-        [left, right] if matches!(name.as_str(), "and" | "andalso") => {
+        [left, right]
+            if matches!(
+                (module.as_str(), name.as_str()),
+                ("Kernel", "and") | ("erlang", "andalso")
+            ) =>
+        {
             guard_may_succeed(left, version, ty, shapes)
                 && guard_may_succeed(right, version, ty, shapes)
         }
-        [left, right] if matches!(name.as_str(), "or" | "orelse") => {
+        [left, right]
+            if matches!(
+                (module.as_str(), name.as_str()),
+                ("Kernel", "or") | ("erlang", "orelse")
+            ) =>
+        {
             guard_may_succeed(left, version, ty, shapes)
                 || guard_may_succeed(right, version, ty, shapes)
         }
@@ -1868,14 +1920,7 @@ fn guard_may_succeed(guard: &Expr, version: u32, ty: Type, shapes: &Shapes) -> b
             !matches!(map.node, Node::Variable { version: operand } if operand == version)
                 || TypePredicate::Map.result_for(ty, shapes) != Some(false)
         }
-        [
-            Expr {
-                node: Node::Variable { version: operand },
-                ..
-            },
-        ] if *operand == version => TypePredicate::from_call(name)
-            .is_none_or(|predicate| predicate.result_for(ty, shapes) != Some(false)),
-        _ => case_guard_result(guard, &[version], ty, shapes).is_none_or(|result| result),
+        _ => true,
     }
 }
 

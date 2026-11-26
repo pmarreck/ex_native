@@ -18,11 +18,13 @@ the successful path. Programmatic
 
 For uncaught native calls, the compiler reports the first ten source clauses
 and reuses its pattern and guard checks to mark their outcomes. Independent
-scalar patterns can be checked even when another argument fails. A question
-mark identifies a check whose outcome is unavailable, such as a guard that
-depends on a structural match the compiler could not complete. The M3 suite
+scalar patterns can be checked even when another argument fails.
+Guard leaves can use bindings from earlier patterns that matched before a
+later argument failed. A question mark identifies a check whose outcome is
+unavailable, such as a guard that depends on a structural match the compiler
+could not complete. The M3 suite
 compares the report with a precompiled `.beam` file, including repeated
-variables, a tuple pattern, compound guards, and the clause display limit.
+variables, tuple and list patterns, compound guards, and the clause display limit.
 Compound `and` and `or` guards show each operand's result, including operands
 skipped during ordinary evaluation. The error report marks invalid operands
 as failed and preserves Elixir's grouping. Additional dependent matches
