@@ -23,7 +23,6 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## Platform delivery
 
-- [ ] Complete macOS ARM64 and WebAssembly compiler delivery qualification.
 - [ ] Qualify `exn` delivery on mswin-arm64 and mswin-amd64 when supported by the pinned toolchain and available verification hosts.
 
 ## README

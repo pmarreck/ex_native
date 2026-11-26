@@ -135,6 +135,13 @@ The separate `compiler-wasi` command analyzes and emits Rust from a frame
 created by the pinned Elixir frontend. The host expands the source and links
 and launches applications. [WASI compiler interface](decisions/0005-portable-tooling.md#wasi-compiler-backend)
 
+The `r349-8bc690` WASI backend and relocated Linux AMD64 SDK captured,
+generated, linked, and ran a Unicode macro application in an isolated
+namespace without Nix store or external network access. The WASI compiler's
+output matched the native compiler's generated project, and the linked
+application matched pinned Elixir. The test used Wasmtime 50.0.1 as the
+host runtime. [Offline WASI workflow](decisions/0005-portable-tooling.md#wasi-compiler-backend)
+
 ## Windows application output
 
 The Linux amd64 Nix development compiler builds Windows console applications

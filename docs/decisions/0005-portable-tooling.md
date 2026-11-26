@@ -100,6 +100,17 @@ applications. `nix build .#wasi-compiler-probe` compares the emitted Cargo
 project with the native compiler and runs an application linked from
 the WASI compiler's output.
 
+The `r349-8bc690` WASI compiler bundle also passed an offline workflow with
+the relocated Linux AMD64 SDK. Its pinned Elixir and OTP captured a Unicode
+macro with an OTP crypto call. The WASI compiler emitted the same Cargo
+project and Rust as the native compiler. The SDK's Rust and Cargo linked
+the generated module offline, and Wasmtime produced the expected BEAM
+output and independent checksum.
+
+The test ran in a namespace without `/nix` and with an isolated network.
+Wasmtime 50.0.1 was the host runtime. Its executable, glibc loader, and four
+runtime libraries were mounted individually at neutral paths.
+
 Delivery qualification requires building and running applications with the
 compiler and SDK in an environment without Nix or its store. Each application
 target needs a run with its normal loader and evidence for its dependencies
