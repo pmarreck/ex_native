@@ -76,8 +76,9 @@ defmodule ExNative.Frontend.Closures do
     body: %{node: %{kind: "case", subject: %{node: %{kind: "variable", version: version}}, clauses: clauses}}
   }) do
     entries =
-      for %{patterns: [%{node: %{kind: "literal", value: %{node: %{kind: "atom", value: tag}}}}],
+      for %{patterns: [%{node: %{kind: "literal", value: %{node: literal}}}],
             guards: [], body: body} <- clauses,
+          tag = returned_case_tag(literal),
           identity = closure_identity(body, %{}),
           do: {identity, tag}
 
@@ -92,6 +93,10 @@ defmodule ExNative.Frontend.Closures do
   end
 
   defp returned_case_tags(_implementation), do: %{}
+
+  defp returned_case_tag(%{kind: "atom", value: value}), do: {:atom, value}
+  defp returned_case_tag(%{kind: "integer", decimal: decimal}), do: {:integer, decimal}
+  defp returned_case_tag(_literal), do: nil
 
   defp tuple_closures(%{node: %{kind: "tuple", items: items}}, bindings) do
     Enum.map(items, &closure_identity(&1, bindings))

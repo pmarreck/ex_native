@@ -1335,6 +1335,9 @@
           monitor-branch-closure = applicationTargetWith "actor" ./tests/m9 "branch-closure" "BranchClosureProbe.main/0" {
             inherit actorVendor;
           };
+          monitor-integer-branch-closure = applicationTargetWith "actor" ./tests/m9 "integer-branch-closure" "IntegerBranchClosureProbe.main/0" {
+            inherit actorVendor;
+          };
           rescue-map-key = applicationFor ./tests/m9 "map-key" "NativeMapKey.rescue_key/0" null;
           monitor-cond = applicationTargetWith "actor" ./tests/m9 "cond-clause" "NativeCondClause.monitor_cond/0" {
             inherit actorVendor;

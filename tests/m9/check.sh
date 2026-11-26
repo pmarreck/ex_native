@@ -427,6 +427,14 @@ for tag in left right; do
         $'** (RuntimeError) failure\n' "$tag"
 done
 
+integer_branch_origin=$(source_line integer-branch-closure 'def choose(') || die 'missing integer branch closure origin'
+for tag in negative positive; do
+    if [[ $tag == negative ]]; then index=0; else index=1; fi
+    printf -v output_text -- '-choose/1-fun-%s-\n%s\n' "$index" "$integer_branch_origin"
+    exact monitor-integer-branch-closure integer-branch-closure "${logger}IntegerBranchClosureProbe.main()" "$output_text" \
+        $'** (RuntimeError) failure\n' "$tag"
+done
+
 message='no cond clause evaluated to a truthy value'
 for value in first second missing; do
     output_text=$value$'\n'

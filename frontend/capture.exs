@@ -211,7 +211,7 @@ defmodule ExNative.Frontend.Capture do
 
   defp returned_tuple_slots(_instructions, _owner), do: []
 
-  # A one-argument atom switch can return otherwise indistinguishable closures.
+  # A one-argument literal switch can return otherwise indistinguishable closures.
   # The selection table and each label's return register prove the mapping.
   defp returned_case_tags([
     {:line, _}, {:label, _}, {:func_info, {:atom, owner}, _, 1}, {:label, _},
@@ -219,7 +219,11 @@ defmodule ExNative.Frontend.Capture do
   ], owner) do
     {arms, last} = Enum.split(instructions, -2)
     selections = Enum.chunk_every(selections, 2)
-    tags = for [{:atom, tag}, {:f, label}] <- selections, into: %{}, do: {label, Atom.to_string(tag)}
+    tags =
+      for [selection, {:f, label}] <- selections,
+          tag = returned_case_tag(selection),
+          into: %{},
+          do: {label, tag}
     arms = Enum.chunk_every(arms, 4)
 
     targets =
@@ -241,6 +245,10 @@ defmodule ExNative.Frontend.Capture do
   end
 
   defp returned_case_tags(_instructions, _owner), do: []
+
+  defp returned_case_tag({:atom, value}), do: {:atom, Atom.to_string(value)}
+  defp returned_case_tag({:integer, value}), do: {:integer, Integer.to_string(value)}
+  defp returned_case_tag(_selection), do: nil
 
   # Follow parameters through the pinned BEAM's straight-line closure creation.
   # Reject the whole proof on unknown instructions or control-flow edges.
