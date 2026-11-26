@@ -838,6 +838,10 @@
         bound-rescue-mixed = applicationFor patternFixtures "bound-rescue-list" "NativeBoundRescueList.mixed/0" bigintVendor;
         bound-rescue-typed = applicationFor patternFixtures "bound-rescue-list" "NativeBoundRescueList.typed/0" bigintVendor;
         bound-rescue-shadowed = applicationFor patternFixtures "bound-rescue-list" "NativeBoundRescueList.shadowed/0" bigintVendor;
+        bound-catch-all = applicationFor patternFixtures "bound-catch-all" "NativeBoundCatchAll.main/0" null;
+        bound-catch-all-ordered = applicationFor patternFixtures "bound-catch-all" "NativeBoundCatchAll.ordered/0" null;
+        bound-catch-all-without-error = applicationFor patternFixtures "bound-catch-all" "NativeBoundCatchAll.without_error/0" null;
+        bound-catch-all-shadowed = applicationFor patternFixtures "bound-catch-all-shadowed" "NativeShadowedCatchAll.main/0" null;
         cleanup-match-terms = applicationFor patternFixtures "cleanup" "NativeCleanup.rescued_match_terms/0" null;
         cleanup-throw = applicationFor patternFixtures "cleanup" "NativeCleanup.caught_throw/0" null;
         cleanup-throw-payload = applicationFor patternFixtures "cleanup" "NativeCleanup.caught_payload/0" bigintVendor;

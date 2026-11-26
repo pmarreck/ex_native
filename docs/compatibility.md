@@ -225,6 +225,14 @@ Native `throw/1` and `exit/1` carry typed reasons. Each catch matches the possib
 
 `ArgumentError.exception/1` creates a typed struct from a binary, an empty keyword list, or a single `:message` keyword with a binary value. The differential checks exercise struct matching, message evaluation order, an unbound class rescue, and the uncaught `ArgumentError` banner.
 
+A bound rescue without a class list can infer `RuntimeError` and
+`ArgumentError` from explicit raises in the protected expression and its
+resolved calls. Comparisons cover a preceding rescue, a separate throw
+catch, cleanup, and normal returns. An earlier unbound catch-all makes later
+handler bindings unreachable. An operation whose possible exception
+classes cannot be inferred receives a located diagnostic.
+[Inferred rescue fixture](../tests/m3/bound-catch-all.ex)
+
 A single clause can bind exceptions from a list of classes supported by the individual rescue bindings. The body sees the corresponding exception struct and message. A preceding handler keeps priority for any class that also appears in a later list. The fixtures check ordered rescue and catch clauses, cleanup, and propagation of an unrelated error. They also compare a single clause handling `CondClauseError`, `MatchError`, `CaseClauseError`, and `KeyError`, including the terms and key in the exception structs. [Bound rescue list fixture](../tests/m3/bound-rescue-list.ex)
 
 A bound `WithClauseError` retains the term that missed the `else` clauses. The analyzer infers its layouts from the protected body and resolved calls. The native tests handle atom and tuple terms, match the exception struct, and compare the message with Elixir. `Exception.message/1` also reads the binary message of typed `RuntimeError`, `ArithmeticError`, and `ArgumentError` structs. General term pretty printing and additional bound exception classes remain open.

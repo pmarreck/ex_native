@@ -406,6 +406,27 @@ tail -n 1 "$stderr" | jq -e --arg file "$sources/bound-rescue-list.ex" '
     .code == "EXN-UNSUPPORTED" and (.message | contains("UndefinedFunctionError"))
     and .span.file == $file and (.span.line > 0) and .path == ["NativeBoundRescueList.unadmitted/0"]
 ' >/dev/null || die 'wrong unsupported bound rescue list diagnostic'
+check_clean bound-catch-all bound-catch-all NativeBoundCatchAll.main $'returned\ncleanup\n' ordinary
+check_clean bound-catch-all bound-catch-all NativeBoundCatchAll.main \
+    $'%RuntimeError{message: "runtime café"}\nruntime café\ncleanup\n' runtime
+check_clean bound-catch-all bound-catch-all NativeBoundCatchAll.main \
+    $'%ArgumentError{message: "argument café"}\nargument café\ncleanup\n' argument
+check_clean bound-catch-all bound-catch-all NativeBoundCatchAll.main $'caught notice\ncleanup\n' throw
+check_clean bound-catch-all-ordered bound-catch-all NativeBoundCatchAll.ordered $'preceding rescue\nordered cleanup\n' runtime
+check_clean bound-catch-all-ordered bound-catch-all NativeBoundCatchAll.ordered $'argument café\nordered cleanup\n' argument
+check_clean bound-catch-all-without-error bound-catch-all NativeBoundCatchAll.without_error $'returned\n'
+check bound-catch-all-shadowed bound-catch-all-shadowed NativeShadowedCatchAll.main $'body\nnormal\n'
+grep -Fq 'this clause cannot match because a previous clause' beam.err || die 'missing pinned rescue warning'
+expect_bytes "$stderr" ''
+run 0 elixir -r "$sources/bound-catch-all.ex" -e 'NativeBoundCatchAll.unknown()'
+expect_bytes "$stdout" \
+    $'%ArgumentError{\n  message: "errors were found at the given arguments:\\n\\n  * 1st argument: not a list\\n"\n}\n'
+expect_bytes "$stderr" ''
+run 1 exn check "$sources/bound-catch-all.ex" --native --entry NativeBoundCatchAll.unknown/0 --diagnostics json
+tail -n 1 "$stderr" | jq -e --arg file "$sources/bound-catch-all.ex" '
+    .code == "EXN-UNSUPPORTED" and (.message | contains("proven exception classes"))
+    and .span.file == $file and (.span.line > 0) and .path == ["NativeBoundCatchAll.unknown/0"]
+' >/dev/null || die 'wrong unproven rescue class diagnostic'
 for failure in case assignment else normal; do
     case $failure in
         case) prefix='no case clause matching:' ;;

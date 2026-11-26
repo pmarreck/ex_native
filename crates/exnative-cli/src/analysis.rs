@@ -4755,11 +4755,18 @@ impl Analyzer<'_> {
                     self.try_success(value, success, caller, params, span)?,
                 ))
             };
+            let inferred_classes = if rescues
+                .iter()
+                .take_while(|rescue| rescue.version.is_some() || rescue.classes.is_some())
+                .any(|rescue| rescue.classes.is_none())
+            {
+                Some(self.infer_bound_rescue_classes(&body)?)
+            } else {
+                None
+            };
             let rescue_arms = rescues.iter().flat_map(|rescue| {
-                let classes = rescue.classes.as_deref();
-                if rescue.version.is_some()
-                    && let Some(classes) = classes
-                    && classes.len() > 1
+                if let Some(classes) = rescue.classes.as_deref().or(inferred_classes.as_deref())
+                    && rescue.version.is_some()
                 {
                     // Lower each body with the concrete exception struct it can bind.
                     return classes
@@ -4767,12 +4774,13 @@ impl Analyzer<'_> {
                         .map(|class| (rescue, Some(std::slice::from_ref(class))))
                         .collect();
                 }
-                vec![(rescue, classes)]
+                vec![(rescue, rescue.classes.as_deref())]
             });
             let mut handlers: Vec<RescueHandler> = Vec::new();
             for (rescue, classes) in rescue_arms {
-                // A split binding only sees classes that can reach this clause.
-                if let (Some([class]), Some([_, _, ..])) = (classes, rescue.classes.as_deref())
+                // Only lower a bound class that can reach this clause.
+                if rescue.version.is_some()
+                    && let Some([class]) = classes
                     && handlers.iter().any(|handler| {
                         handler
                             .classes
@@ -4956,6 +4964,9 @@ impl Analyzer<'_> {
                     binding,
                     body: self.expression(&rescue.body, caller, &scope)?,
                 });
+                if classes.is_none() {
+                    break;
+                }
             }
             let values: Vec<_> = success
                 .iter()
@@ -4997,6 +5008,43 @@ impl Analyzer<'_> {
                 cleanup: Box::new(cleanup),
             },
         ))
+    }
+
+    fn infer_bound_rescue_classes(&self, body: &TypedExpr) -> Result<Vec<String>, Diagnostic> {
+        let effects = self.caught_layouts(body, |kind| match kind {
+            ExprKind::Raise(RaiseKind::Runtime, ..) => Some(Ok("RuntimeError")),
+            ExprKind::Raise(RaiseKind::Argument, ..) => Some(Ok("ArgumentError")),
+            ExprKind::Call(..)
+            | ExprKind::TailCall { .. }
+            | ExprKind::Case {
+                exhaustive: true, ..
+            }
+            | ExprKind::Project {
+                projection: Projection::StructField(_),
+                ..
+            }
+            | ExprKind::Atom(_)
+            | ExprKind::Integer(_)
+            | ExprKind::Float(_)
+            | ExprKind::Binary(_)
+            | ExprKind::Variable(_)
+            | ExprKind::CaseValue { .. }
+            | ExprKind::Compare(..)
+            | ExprKind::Block(_)
+            | ExprKind::Tuple(_)
+            | ExprKind::Struct(_)
+            | ExprKind::List { .. }
+            | ExprKind::FunctionRef
+            | ExprKind::Transfer(..) => None,
+            _ => Some(Err(())),
+        })?;
+        effects.into_iter().map(|effect| effect.map(str::to_owned)).collect::<Result<Vec<_>, _>>().map_err(|()| {
+            self.reject(
+                "EXN-UNSUPPORTED",
+                "rescue without a class list requires proven exception classes for the protected body",
+                &body.span,
+            )
+        })
     }
 
     fn caught_type(
