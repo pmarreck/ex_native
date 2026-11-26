@@ -5127,10 +5127,13 @@ fn expression<'a>(
                     let shapes = representation.shapes;
                     let element =
                         list_element(arguments, shapes).expect("BIF arguments have an element");
-                    let input = coerce("_part_0.clone()", Type::Binary, element, shapes);
-                    let position = coerce("_part_1.clone()", Type::Integer, element, shapes);
-                    let length = coerce("_part_2.clone()", Type::Integer, element, shapes);
-                    format!("{input}, {position}, {length}")
+                    args.iter()
+                        .enumerate()
+                        .map(|(index, arg)| {
+                            coerce(&format!("_part_{index}.clone()"), arg.ty, element, shapes)
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 },
                 representation,
             );
@@ -7151,7 +7154,7 @@ fn emit_actor_failures(
     }
     if let Some(layout) = failures.badarg {
         let reason = coerce("reason", layout, target, shapes);
-        writeln!(rust, r#"        RuntimeError::InvalidListLength | RuntimeError::TupleSizeType | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..) | RuntimeError::BitSizeType | RuntimeError::NonAtomArgument | RuntimeError::ArgumentRange(..) => {{ let reason = crate::ExnShared::new(("badarg", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
+        writeln!(rust, r#"        RuntimeError::InvalidListLength | RuntimeError::TupleSizeType | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..) | RuntimeError::BitSizeType | RuntimeError::NonAtomArgument | RuntimeError::InvalidBinaryPart | RuntimeError::ArgumentRange(..) => {{ let reason = crate::ExnShared::new(("badarg", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = &failures.function_clause {
         let reason = coerce("reason", layout.reason, target, shapes);

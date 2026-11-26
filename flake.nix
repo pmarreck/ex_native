@@ -1345,6 +1345,10 @@
             inherit actorVendor;
             cargoVendor = bigintVendor;
           };
+          monitor-binary-part-pair = applicationTargetWith "actor" ./tests/m9 "binary-part-pair" "NativeActorBinaryPartPair.main/0" {
+            inherit actorVendor;
+            cargoVendor = bigintVendor;
+          };
           monitor-map-size = applicationTargetWith "actor" ./tests/m9 "map-size" "NativeActorMapSize.main/0" {
             inherit actorVendor;
           };
