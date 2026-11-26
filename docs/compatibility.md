@@ -764,5 +764,7 @@ qualification remains open.
 The macOS ARM64 SDK archive includes the relocated pinned frontend, compiler,
 Rust, Cargo, PCRE2, and Ryu. Native Darwin checks exercise a moved SDK, a
 Unicode macro using OTP crypto, and application builds using the development
-linker. Qualification with Apple's system tools on a Mac without Nix remains
-open. [macOS SDK qualification](macos-sdk.md)
+linker. The `r349-8bc690` archive also built and ran a native macro program
+and an actor program on Apple hardware with system Command Line Tools.
+The verifier blocked Nix store and network access during compilation
+and execution. [macOS SDK qualification](macos-sdk.md)

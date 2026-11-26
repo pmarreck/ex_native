@@ -35,5 +35,7 @@ nix build .#compiler-mswin-arm64
 nix build .#compiler-mswin-arm64-wine-check
 ```
 
-ARM64 OTP packaging, frontend capture, application compilation on Windows,
-and physical Windows host validation remain open.
+The pinned OTP release provides Windows x86 and AMD64 archives. ARM64 OTP
+packaging, frontend capture, application compilation on Windows, and physical
+Windows host validation remain open.
+[Pinned OTP release assets](https://github.com/erlang/otp/releases/expanded_assets/OTP-28.5.0.8)
