@@ -210,6 +210,8 @@ Native `throw/1` and `exit/1` carry typed reasons. Each catch matches the possib
 
 `ArgumentError.exception/1` creates a typed struct from a binary, an empty keyword list, or a single `:message` keyword with a binary value. The differential checks exercise struct matching, message evaluation order, an unbound class rescue, and the uncaught `ArgumentError` banner.
 
+A single clause can bind either exception in `rescue error in [RuntimeError, ArgumentError]`. The body sees the corresponding exception struct and message. The fixture checks ordered rescue and catch clauses, cleanup, and propagation of an unrelated error. [Bound rescue list fixture](../tests/m3/bound-rescue-list.ex)
+
 A bound `WithClauseError` retains the term that missed the `else` clauses. The analyzer infers its layouts from the protected body and resolved calls. The native tests handle atom and tuple terms, match the exception struct, and compare the message with Elixir. `Exception.message/1` also reads the binary message of typed `RuntimeError`, `ArithmeticError`, and `ArgumentError` structs. General term pretty printing and additional bound exception classes remain open.
 
 An uncaught native `WithClauseError` reports the anonymous helper when the frontend can identify its source location and identity in pinned BEAM bytecode. The fixture compares a direct failure and a failure that retains both the enclosing function and its non-tail caller. [With failure fixture](../tests/m3/with.ex)

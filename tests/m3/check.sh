@@ -339,6 +339,21 @@ check cleanup-rescue-value cleanup NativeCleanup.rescued_value $'café\ntrue\ncl
 check cleanup-rescue-value cleanup NativeCleanup.rescued_value $'dynamic message\ntrue\ncleanup\ndynamic message\n' 'dynamic message'
 check cleanup-rescue-value cleanup NativeCleanup.rescued_value $'cleanup\nno error\n' success
 check cleanup-rescue-value cleanup NativeCleanup.rescued_value $'true\ncleanup\nbad argument in arithmetic expression\n' math
+check_clean bound-rescue-list bound-rescue-list NativeBoundRescueList.main $'body\ncleanup\nreturned\n'
+check_clean bound-rescue-list bound-rescue-list NativeBoundRescueList.main $'body\nruntime café\ncleanup\nruntime runtime café\n' runtime
+check_clean bound-rescue-list bound-rescue-list NativeBoundRescueList.main $'body\nargument café\ncleanup\nargument argument café\n' argument
+check_clean bound-rescue-list bound-rescue-list NativeBoundRescueList.main $'body\nordered cleanup\npreceding rescue\n' first
+check_clean bound-rescue-list bound-rescue-list NativeBoundRescueList.main $'body\nordered runtime café\nordered cleanup\nruntime ordered runtime café\n' ordered-runtime
+check_clean bound-rescue-list bound-rescue-list NativeBoundRescueList.main $'body\ncleanup\ncaught throw\n' throw
+check_clean bound-rescue-list bound-rescue-list NativeBoundRescueList.main $'body\nordered cleanup\ncaught arithmetic reason\n' raw
+pair 1 bound-rescue-list bound-rescue-list NativeBoundRescueList.main unrelated
+expect_bytes "$stdout" $'body\ncleanup\n'
+for error_output in beam.err "$stderr"; do
+    grep -q '^\*\* (ArithmeticError) bad argument in arithmetic expression' "$error_output" ||
+        die 'wrong error class or banner after bound rescue fell through'
+done
+check_failure bound-rescue-list bound-rescue-list NativeBoundRescueList.main $'body\nbody failed\ncleanup\n' \
+    $'** (RuntimeError) cleanup failed\n' cleanup
 for failure in case assignment else normal; do
     case $failure in
         case) prefix='no case clause matching:' ;;

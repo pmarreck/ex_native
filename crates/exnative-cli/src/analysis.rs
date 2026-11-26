@@ -4633,10 +4633,27 @@ impl Analyzer<'_> {
                     self.try_success(value, success, caller, params, span)?,
                 ))
             };
+            let rescue_arms = rescues.iter().flat_map(|rescue| {
+                let classes = rescue.classes.as_deref();
+                if rescue.version.is_some()
+                    && let Some(classes) = classes
+                    && classes.len() > 1
+                    && classes
+                        .iter()
+                        .all(|class| matches!(class.as_str(), "RuntimeError" | "ArgumentError"))
+                {
+                    // Lower each body with the concrete exception struct it can bind.
+                    return classes
+                        .iter()
+                        .map(|class| (rescue, Some(std::slice::from_ref(class))))
+                        .collect();
+                }
+                vec![(rescue, classes)]
+            });
             let mut handlers = Vec::new();
-            for rescue in rescues {
+            for (rescue, classes) in rescue_arms {
                 let binding = if let Some(version) = rescue.version {
-                    let (ty, source, capability, class) = match rescue.classes.as_deref() {
+                    let (ty, source, capability, class) = match classes {
                         Some([class]) if class == "RuntimeError" => (
                             self.exception_shape(class),
                             RescueMessage::Raised,
@@ -4777,7 +4794,7 @@ impl Analyzer<'_> {
                         _ => {
                             return Err(self.reject(
                                 "EXN-UNSUPPORTED",
-                                "rescue bindings require a single supported exception class",
+                                "rescue bindings require one supported exception class or a list of RuntimeError and ArgumentError classes",
                                 &rescue.body.span,
                             ));
                         }
@@ -4798,7 +4815,7 @@ impl Analyzer<'_> {
                         .map(|binding| (binding.version, binding.ty)),
                 );
                 handlers.push(RescueHandler {
-                    classes: rescue.classes.clone(),
+                    classes: classes.map(<[String]>::to_vec),
                     binding,
                     body: self.expression(&rescue.body, caller, &scope)?,
                 });
