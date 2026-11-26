@@ -2,7 +2,7 @@
   pkgs, compiler, layout, frontend, beam, rust, vendor, pcre2, ryu,
   smallSysroot, fastAllocator, notices,
   platform, triple,
-  gnu ? null, dynamicPcre2 ? null, dynamicRyu ? null,
+  gnu ? null, dynamicPcre2 ? null, dynamicRyu ? null, wasi ? null,
 }:
 
 assert (gnu == null) == (dynamicPcre2 == null);
@@ -21,6 +21,10 @@ pkgs.runCommand "exnative-sdk-${platform}" {
     cp -R -- ${gnu}/. "$sdk/rust"
     install -Dm644 ${dynamicPcre2}/lib/libpcre2-8.a "$sdk/dynamic-pcre2/lib/libpcre2-8.a"
     install -Dm644 ${dynamicRyu}/lib/libexnative_float_short.a "$sdk/dynamic-ryu/lib/libexnative_float_short.a"
+  ''}
+  ${pkgs.lib.optionalString (wasi != null) ''
+    cp -R -- ${wasi}/rust/. "$sdk/rust"
+    cp -R -- ${wasi}/wasi "$sdk/"
   ''}
   cp -RL -- ${vendor} "$sdk/vendor"
   install -Dm644 ${pcre2}/lib/libpcre2-8.a "$sdk/pcre2/lib/libpcre2-8.a"

@@ -18,8 +18,8 @@ fixtures also use components with their own terms, listed below.
 | Tokio | 1.48.0 | MIT | Actor target |
 | `dlmalloc` | 0.2.14 | MIT or Apache-2.0 | Small native builds with reached persistent map updates |
 | mimalloc | 3.5.3 | MIT in the pinned source's `LICENSE` and allocator source headers | Static `--fast` allocator |
-| PCRE2 | 10.47 | BSD-3-Clause with the PCRE2 exception | Reached regex paths in either libc profile, with JIT disabled |
-| Ryu from Erlang/OTP | 28.5.0.8 | BSL-1.0 or Apache-2.0, with BSL-1.0 selected in the Nix derivation | Reached float formatting paths in either libc profile |
+| PCRE2 | 10.47 | BSD-3-Clause with the PCRE2 exception | Reached regex paths on Linux and WASI, with JIT disabled |
+| Ryu from Erlang/OTP | 28.5.0.8 | BSL-1.0 or Apache-2.0, with BSL-1.0 selected in the Nix derivation | Reached float formatting paths on Linux and WASI |
 
 MPFR and GMP are test-only inputs for checking portable math against independently rounded binary64 results.
 
@@ -31,6 +31,12 @@ sysroot uses Rust's own standard-library dependency graph. Its source
 distribution has crate manifest licenses and component notices, including Zlib
 for `foldhash`, MIT or Apache-2.0 for `hashbrown`, and the license
 alternatives listed by the manifests for the other target-specific crates.
+
+The Linux amd64 SDK includes the pinned Rust `wasm32-wasip1` standard
+library and its self-contained WASI libc. Its Rust component notices include
+the redistribution terms and the exact source archive metadata. Wasmtime is
+used for testing the generated modules. An application can run in any
+compatible WASI Preview 1 runtime.
 
 The compiler's reached dependency report is available from
 `exn explain-reachability SOURCE --entry Module.main/0 --native`. An

@@ -43,6 +43,23 @@ to the Elixir program.
   --native --small -- roundtrip "hello world"
 ```
 
+### WebAssembly command
+
+Build a WASI Preview 1 command and run it with a WASI runtime.
+
+```sh
+./bin/exn build examples/binary-codec.ex --native --release \
+  --platform wasm32-wasip1 --out "$work/codec.wasm"
+wasmtime run "$work/codec.wasm" roundtrip "hello world"
+```
+
+The Linux amd64 SDK contains the Rust target and C libraries needed to build
+this without Nix. The output uses WASI for arguments and standard I/O.
+Without `--out`, the compiler adds `.wasm` to the source basename. This
+target accepts `--release` and `--debug` with `--native`. Use the WASI
+runtime directly to launch the module. Actors and ExNative C FFI require a
+host application target. [Wasmtime command options](https://docs.wasmtime.dev/cli-options.html#running-webassembly-cli-programs)
+
 ## Actors
 
 The actor example starts a worker, exchanges a request and reply through its

@@ -97,6 +97,23 @@ The qualification compares result bits on Linux amd64 with musl and glibc, emula
 
 Stock OTP calls the platform math library, so its final rounding can vary by libc. ExNative's portability contract requires exact bits across its outputs and checks the numerical accuracy of those outputs against an independent oracle. [Runnable libc comparison](../examples/math-libc.md) · [Pinned OTP math implementation](https://github.com/erlang/otp/blob/OTP-28.5.0.8/erts/emulator/beam/erl_math.c)
 
+## WebAssembly application output
+
+`exn build SOURCE --native --platform wasm32-wasip1` produces a WASI
+Preview 1 command. The cross-application check compares arguments, Unicode
+stdout, binary matching, PCRE2 regular expressions, OTP Ryu float output,
+and portable `:math` against pinned Elixir. It runs the generated module
+with pinned Wasmtime. The relocated Linux amd64 SDK check builds a second
+WASI module with networking and the Nix store absent, then runs it with
+Wasmtime. The Rust target uses the Preview 1 APIs for the command's inputs
+and outputs. [Rust target contract](https://doc.rust-lang.org/rustc/platform-support/wasm32-wasip1.html)
+
+The public build target covers native-mode applications with the debug and
+release profiles. It diagnoses actor mode, native C FFI, and the host-only
+allocator profiles. The application target runs the compiled Elixir program.
+Running the ExNative compiler itself in WebAssembly still requires a design
+for calling the pinned Elixir frontend and application toolchain.
+
 ## Native executable size
 
 The optional `--small` profile uses a shared standard library built from the pinned Rust sources with `panic = "immediate-abort"` and without Cargo's default standard-library features. Both profiles use stripped static musl executables on linux-amd64.

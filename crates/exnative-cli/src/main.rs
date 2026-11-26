@@ -55,6 +55,7 @@ Options:
   --workers N              Worker threads for actor build (default) or run (override)
   --link-static FILE       Link a static archive for reached C declarations
   --dynamic               Enable the glibc shared-library loader for build or run
+  --platform wasm32-wasip1 Build a WebAssembly command or check its target constraints
   --help, --about           Usage and build identity
 
 Actor worker settings can also be set with EXN_WORKER_THREADS.";
@@ -105,6 +106,14 @@ enum ApplicationProfile {
     Fast,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum LinkTarget {
+    #[default]
+    Host,
+    Dynamic,
+    Wasi,
+}
+
 struct Options {
     action: Action,
     target: Target,
@@ -112,7 +121,7 @@ struct Options {
     entry: Option<FunctionId>,
     output: Option<PathBuf>,
     profile: ApplicationProfile,
-    dynamic: bool,
+    link_target: LinkTarget,
     workers: Option<NonZeroUsize>,
     archives: Vec<PathBuf>,
 }
@@ -164,6 +173,14 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
         let status = if error.code == "EXN-INTERNAL" { 70 } else { 1 };
         (status, error.source_excerpt(&options.source, json))
     })?;
+    if options.link_target == LinkTarget::Wasi
+        && !(program.foreign.is_empty() && program.shared_foreign.is_empty())
+    {
+        return Err((
+            1,
+            Diagnostic::error("EXN-FFI", "C FFI requires a host application target"),
+        ));
+    }
     match options.action {
         Action::Check => {}
         Action::Explain => {
@@ -183,18 +200,23 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
         Action::Build => {
             let path = match options.output {
                 Some(path) => path,
-                None => PathBuf::from(
-                    options
+                None => {
+                    let stem = options
                         .source
                         .file_stem()
-                        .ok_or_else(|| invocation("cannot derive executable name from source"))?,
-                ),
+                        .ok_or_else(|| invocation("cannot derive executable name from source"))?;
+                    let mut name = stem.to_os_string();
+                    if options.link_target == LinkTarget::Wasi {
+                        name.push(".wasm");
+                    }
+                    PathBuf::from(name)
+                }
             };
             build(
                 &program,
                 &path,
                 options.profile,
-                options.dynamic,
+                options.link_target,
                 &options.archives,
                 options.workers,
                 sdk.as_ref(),
@@ -208,7 +230,7 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
                 &program,
                 &executable,
                 options.profile,
-                options.dynamic,
+                options.link_target,
                 &options.archives,
                 None,
                 sdk.as_ref(),
@@ -264,7 +286,7 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
     let mut target = None;
     let mut output = None;
     let mut profile = None;
-    let mut dynamic = false;
+    let mut link_target = None;
     let mut workers = None;
     let mut diagnostics = None;
     let mut archives = Vec::new();
@@ -297,8 +319,21 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
             "--link-static" if matches!(action, Action::Build | Action::Run) => {
                 archives.push(PathBuf::from(read_value()?));
             }
-            "--dynamic" if matches!(action, Action::Build | Action::Run) && !dynamic => {
-                dynamic = true;
+            "--dynamic"
+                if matches!(action, Action::Build | Action::Run) && link_target.is_none() =>
+            {
+                link_target = Some(LinkTarget::Dynamic);
+            }
+            "--platform"
+                if matches!(action, Action::Build | Action::Check) && link_target.is_none() =>
+            {
+                let value = read_value()?;
+                if value != "wasm32-wasip1" {
+                    return Err(invocation(format!(
+                        "unsupported application platform {value:?}"
+                    )));
+                }
+                link_target = Some(LinkTarget::Wasi);
             }
             "--workers" if matches!(action, Action::Build | Action::Run) && workers.is_none() => {
                 workers = Some(
@@ -338,14 +373,21 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
     let entry = entry.map(parse_entry).transpose()?;
     let source = source.ok_or_else(|| invocation("expected an Elixir source file"))?;
     let profile = profile.unwrap_or_default();
-    if dynamic
+    let link_target = link_target.unwrap_or_default();
+    if link_target != LinkTarget::Host
         && matches!(
             profile,
             ApplicationProfile::Small | ApplicationProfile::Fast
         )
     {
+        return Err(invocation(match link_target {
+            LinkTarget::Dynamic => "--dynamic requires the release or debug profile",
+            _ => "wasm32-wasip1 requires the release or debug profile",
+        }));
+    }
+    if link_target == LinkTarget::Wasi && (target != Target::Native || !archives.is_empty()) {
         return Err(invocation(
-            "--dynamic requires the release or debug profile",
+            "wasm32-wasip1 requires --native and does not accept --link-static",
         ));
     }
     Ok(Options {
@@ -355,7 +397,7 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
         source,
         output,
         profile,
-        dynamic,
+        link_target,
         workers,
         archives,
     })
@@ -526,12 +568,13 @@ fn build(
     program: &analysis::Program,
     path: &Path,
     profile: ApplicationProfile,
-    dynamic: bool,
+    link_target: LinkTarget,
     archives: &[PathBuf],
     workers: Option<NonZeroUsize>,
     sdk: Option<&toolchain::Toolchain>,
     json: bool,
 ) -> Result<(), Failure> {
+    let dynamic = link_target == LinkTarget::Dynamic;
     if !dynamic && !program.shared_foreign.is_empty() {
         return Err((
             1,
@@ -583,7 +626,7 @@ fn build(
     if let Some(sdk) = sdk {
         let options = toolchain::BuildOptions {
             profile,
-            dynamic,
+            link_target,
             workers,
             archives,
         };
@@ -694,6 +737,9 @@ fn build(
             "--out-link",
         ])
         .arg(path);
+    if link_target == LinkTarget::Wasi {
+        command.args(["--arg", "wasi", "true"]);
+    }
     if let Some(workers) = workers {
         command
             .args(["--argstr", "actorWorkers"])

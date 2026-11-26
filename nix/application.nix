@@ -1,14 +1,15 @@
 { pkgs, rust, allocatorSource }:
-{ src, release ? true, dynamic ? false, cargoVendor ? null, actorVendor ? null, mathVendor ? null, actorWorkers ? null, pcre2 ? null, ryu ? null, smallSysroot ? null, fastAllocator ? null, smallAllocatorVendor ? null, cArchives ? [] }:
+{ src, release ? true, dynamic ? false, wasi ? false, cargoVendor ? null, actorVendor ? null, mathVendor ? null, actorWorkers ? null, pcre2 ? null, ryu ? null, smallSysroot ? null, fastAllocator ? null, smallAllocatorVendor ? null, cArchives ? [] }:
 assert smallSysroot == null || release;
 assert fastAllocator == null || (release && smallSysroot == null);
 assert smallAllocatorVendor == null || smallSysroot != null;
 assert !dynamic || (smallSysroot == null && fastAllocator == null);
+assert !wasi || (!dynamic && smallSysroot == null && fastAllocator == null && actorVendor == null && cArchives == [ ]);
 assert actorWorkers == null || (actorVendor != null && builtins.match "[1-9][0-9]*" actorWorkers != null);
 let
   environment = if dynamic then pkgs.stdenv else pkgs.stdenvNoCC;
-  target = if dynamic then "x86_64-unknown-linux-gnu" else "x86_64-unknown-linux-musl";
-  targetEnv = if dynamic then "X86_64_UNKNOWN_LINUX_GNU" else "X86_64_UNKNOWN_LINUX_MUSL";
+  target = if wasi then "wasm32-wasip1" else if dynamic then "x86_64-unknown-linux-gnu" else "x86_64-unknown-linux-musl";
+  targetEnv = pkgs.lib.toUpper (builtins.replaceStrings [ "-" ] [ "_" ] target);
   # Only target links use the host ABI. Cargo's build scripts use Nix's
   # ordinary host linker so they can still execute inside the build sandbox.
   gnuLinker = pkgs.writeShellScript "exnative-gnu-linker" ''
@@ -16,7 +17,7 @@ let
     export NIX_DONT_SET_RPATH=1
     exec cc "$@"
   '';
-  linkerFlags = if dynamic
+  linkerFlags = if wasi then "" else if dynamic
     then "-Clinker=${gnuLinker} -Ctarget-feature=-crt-static"
     else "-Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes";
   releasePanic = if actorVendor != null then "unwind" else "abort";
@@ -64,7 +65,7 @@ environment.mkDerivation {
   '';
   installPhase = ''
     runHook preInstall
-    install -m 755 target/${target}/${if release then "release" else "debug"}/exnative-application "$out"
+    install -m 755 target/${target}/${if release then "release" else "debug"}/exnative-application${pkgs.lib.optionalString wasi ".wasm"} "$out"
     mkdir -p "$evidence"
     cp Cargo.toml Cargo.lock cargo-build.jsonl cargo-metadata.json reachability.json source-map.json "$evidence/"
     cp src/main.rs "$evidence/main.rs"

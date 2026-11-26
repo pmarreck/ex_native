@@ -133,6 +133,18 @@ output $'\n'
 run 0 exn run arguments.ex --entry Arguments.main/0 --native --release --
 output $'\n'
 [[ $(ls -A) == "$before" ]] || fail 'run left output in the working directory'
+run 0 exn build arguments.ex --platform wasm32-wasip1 --native --release --out 'arguments wasi.wasm'
+run 0 wasmtime run 'arguments wasi.wasm' "${app_args[@]}"
+output "$args_output"
+run 2 exn build arguments.ex --platform wasm32-wasip1 --actor --out unsupported.wasm
+contains "$stderr" 'wasm32-wasip1 requires --native'
+[[ ! -e unsupported.wasm ]] || fail 'unsupported actor target left output'
+run 2 exn run arguments.ex --platform wasm32-wasip1 --native
+contains "$stderr" 'unexpected or repeated argument --platform'
+run 2 exn build arguments.ex --platform wasm32-wasip1 --native --small
+contains "$stderr" 'wasm32-wasip1 requires the release or debug profile'
+run 1 exn check "$ffi_source" --platform wasm32-wasip1 --native
+contains "$stderr" 'C FFI requires a host application target'
 for profile in --release --fast; do
     run 0 exn run arguments.ex --entry Arguments.main/0 --actor "$profile" -- "${app_args[@]}"
     output "$args_output"

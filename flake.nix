@@ -75,30 +75,34 @@
       dynamicRegexPcre2 = cRuntime.buildRegexPcre2 pkgs;
       floatShort = cRuntime.buildFloatShort pkgs.pkgsMusl;
       dynamicFloatShort = cRuntime.buildFloatShort pkgs;
+      wasiPcre2 = (cRuntime.buildRegexPcre2 pkgs.pkgsCross.wasi32).out;
+      wasiFloatShort = cRuntime.buildFloatShort pkgs.pkgsCross.wasi32;
       gnuLoader = "${pkgs.stdenv.cc.libc}/lib/ld-linux-x86-64.so.2";
       gnuLibraryPath = "${pkgs.stdenv.cc.libc}/lib:${pkgs.stdenv.cc.cc.lib}/lib";
       fastAllocator = pkgs.pkgsStatic.mimalloc.overrideAttrs (old: {
         cmakeFlags = (old.cmakeFlags or [ ]) ++ [ "-DMI_OVERRIDE=OFF" ];
       });
       appBuilder = pkgs.writeText "exnative-build.nix" ''
-        { srcDir, release, bigint, graphemes ? false, regex ? false, floatText ? false, math ? false, actors ? false, network ? false, actorWorkers ? null, small ? false, smallAllocator ? false, fast ? false, dynamic ? false, cArchivesJson ? "[]" }:
+        { srcDir, release, bigint, graphemes ? false, regex ? false, floatText ? false, math ? false, actors ? false, network ? false, actorWorkers ? null, small ? false, smallAllocator ? false, fast ? false, dynamic ? false, wasi ? false, cArchivesJson ? "[]" }:
         let
           pkgs = import ${nixpkgs} { system = "${system}"; };
           cRuntime = import ${./nix/c-runtime.nix} { inherit pkgs; erlang = pkgs.beam28Packages.erlang; };
         in
         (import ${./nix/application.nix} {
           inherit pkgs;
-          rust = builtins.storePath "${rust}";
+          rust = if wasi then builtins.storePath "${crossRust}" else builtins.storePath "${rust}";
           allocatorSource = ${allocatorSource};
         }) {
           src = builtins.path { path = /. + srcDir; name = "exnative-generated"; };
-          inherit release dynamic actorWorkers;
+          inherit release dynamic wasi actorWorkers;
           fastAllocator = if fast then builtins.storePath "${fastAllocator}" else null;
           smallAllocatorVendor = if smallAllocator then builtins.storePath "${smallAllocatorVendor}" else null;
           smallSysroot = if small then builtins.storePath "${smallSysroot}" else null;
-          pcre2 = if !regex then null else if dynamic then (cRuntime.buildRegexPcre2 pkgs).out
+          pcre2 = if !regex then null else if wasi then (cRuntime.buildRegexPcre2 pkgs.pkgsCross.wasi32).out
+            else if dynamic then (cRuntime.buildRegexPcre2 pkgs).out
             else builtins.storePath "${regexPcre2.out}";
-          ryu = if !floatText then null else if dynamic then cRuntime.buildFloatShort pkgs
+          ryu = if !floatText then null else if wasi then cRuntime.buildFloatShort pkgs.pkgsCross.wasi32
+            else if dynamic then cRuntime.buildFloatShort pkgs
             else builtins.storePath "${floatShort}";
           actorVendor = if network then builtins.storePath "${networkVendor}"
             else if actors then builtins.storePath "${actorVendor}"
@@ -193,6 +197,17 @@
         paths = [ bigintVendor networkVendor graphemeVendor mathVendor smallAllocatorVendor ];
       };
       sdkGnu = import ./nix/sdk-gnu.nix { inherit pkgs rustSpec; };
+      sdkWasi = import ./nix/sdk-wasi.nix {
+        inherit pkgs rustSpec;
+        pcre2 = wasiPcre2;
+        ryu = wasiFloatShort;
+      };
+      sdkWasiTarget = {
+        triple = "wasm32-wasip1";
+        rustflags = [ ];
+        pcre2 = "wasi/pcre2/lib";
+        ryu = "wasi/ryu/lib";
+      };
       sdkLayoutContent = {
         version = 1;
         frontend = "frontend";
@@ -237,6 +252,7 @@
       '';
       sdkFullLayout = pkgs.writeText "exnative-toolchain.json" (builtins.toJSON (
         sdkLayoutContent // {
+          wasi = sdkWasiTarget;
           dynamic = {
             triple = "x86_64-unknown-linux-gnu";
             rustflags = [ "-Clinker-flavor=ld.lld" "-Ctarget-feature=-crt-static" ];
@@ -256,6 +272,7 @@
         beam = import ./nix/portable-otp.nix { inherit pkgs elixir; };
         rust = import ./nix/sdk-rust.nix { inherit pkgs rustSpec; };
         gnu = sdkGnu;
+        wasi = sdkWasi;
         dynamicPcre2 = dynamicRegexPcre2.out;
         dynamicRyu = dynamicFloatShort;
         vendor = sdkVendor;
@@ -287,7 +304,7 @@
       '';
       sdkLinuxAmd64HostCheck = pkgs.writeShellApplication {
         name = "exnative-sdk-linux-amd64-host-check";
-        runtimeInputs = [ pkgs.bubblewrap pkgs.binutils pkgs.diffutils pkgs.findutils pkgs.gnugrep ];
+        runtimeInputs = [ pkgs.bubblewrap pkgs.binutils pkgs.diffutils pkgs.findutils pkgs.gnugrep pkgs.wasmtime ];
         text = ''
           exec bash ${./tests/m1/sdk-host.sh} ${sdkLinuxAmd64} ${pkgs.pkgsStatic.busybox}/bin/busybox ${sdkHostFixtures}
         '';
@@ -410,21 +427,25 @@
         touch "$out"
       '';
       crossApplications = pkgs.runCommand "exnative-cross-application-check" {
-        nativeBuildInputs = [ beam.erlang pkgs.binutils pkgs.jq pkgs.qemu-user pkgs.wasmtime ];
+        nativeBuildInputs = [ beam.erlang pkgs.binutils pkgs.jq pkgs.qemu-user pkgs.wasmtime pkgs.stdenv.cc ];
         ERL_FLAGS = "+S 2:2";
         LANG = "C.UTF-8";
         allowedReferences = [ ];
       } ''
         ${stageCrossSdk portableCompiler}
         cp -- ${./tests/m1/cross-target.ex} cross-target.ex
-        build_target() {
-          jq --arg triple "$1" --argjson flags "$2" '.native = {triple: $triple, rustflags: $flags}' \
-            ${sdkFixture}/lib/exnative/toolchain.json > sdk/lib/exnative/toolchain.json
-          sdk/bin/exn build cross-target.ex --native --release --out "$3"
-        }
-        build_target wasm32-wasip1 '[]' application.wasm
-        build_target aarch64-unknown-linux-musl ${pkgs.lib.escapeShellArg (builtins.toJSON muslRustFlags)} application-linux-arm64
-        test "$(od -An -tx1 -N8 application.wasm)" = ' 00 61 73 6d 01 00 00 00'
+        jq --argjson wasi ${pkgs.lib.escapeShellArg (builtins.toJSON sdkWasiTarget)} \
+          '. + {wasi: $wasi}' "${sdkFixture}/lib/exnative/toolchain.json" > sdk/lib/exnative/toolchain.json
+        mkdir -p sdk/lib/exnative/wasi
+        ln -s ${wasiPcre2} sdk/lib/exnative/wasi/pcre2
+        ln -s ${wasiFloatShort} sdk/lib/exnative/wasi/ryu
+        sdk/bin/exn check cross-target.ex --native --platform wasm32-wasip1
+        sdk/bin/exn build cross-target.ex --native --release --platform wasm32-wasip1
+        cp -- ${./tests/m1/wasi-text.ex} wasi-text.ex
+        sdk/bin/exn build wasi-text.ex --native --release --platform wasm32-wasip1 --out 'text processing.wasm'
+        jq '.native.triple = "aarch64-unknown-linux-musl"' "${sdkFixture}/lib/exnative/toolchain.json" > sdk/lib/exnative/toolchain.json
+        sdk/bin/exn build cross-target.ex --native --release --out application-linux-arm64
+        test "$(od -An -tx1 -N8 cross-target.wasm)" = ' 00 61 73 6d 01 00 00 00'
         readelf -h application-linux-arm64 | grep -Eq 'Machine:[[:space:]]+AArch64'
         if readelf -l application-linux-arm64 | grep -q INTERP; then
           printf 'Unexpected dynamic interpreter in Linux arm64 fixture\n' >&2
@@ -433,13 +454,17 @@
         ${elixir}/bin/elixir -r cross-target.ex -e 'NativeCrossTarget.main()' -- --probe > beam.out
         printf '%s\n' '--probe says café' '239' 'abc' > expected.out
         diff -u expected.out beam.out
-        wasmtime run application.wasm --probe > wasm.out
+        wasmtime run cross-target.wasm --probe > wasm.out
         diff -u expected.out wasm.out
+        ${elixir}/bin/elixir -r wasi-text.ex -e 'WasiText.main()' -- café🍊 > text-beam.out
+        wasmtime run 'text processing.wasm' café🍊 > text-wasm.out
+        diff -u text-beam.out text-wasm.out
         qemu-aarch64 application-linux-arm64 --probe > arm64.out
         diff -u expected.out arm64.out
         printf 'WASI and Linux arm64 applications matched pinned Elixir stdout and CLI arguments\n'
         mkdir -p "$out"
-        cp -- application.wasm application-linux-arm64 "$out/"
+        cp -- cross-target.wasm "$out/application.wasm"
+        cp -- application-linux-arm64 'text processing.wasm' "$out/"
       '';
       fixtures = ./tests/m1/fixtures;
       # Build compiler-produced application sources via the same function that
@@ -1565,7 +1590,7 @@
       '';
       hostCheck = pkgs.writeShellApplication {
         name = "exnative-host-check";
-        runtimeInputs = [ pkgs.jq pkgs.gnutar pkgs.bubblewrap pkgs.binutils elixir beam.erlang ];
+        runtimeInputs = [ pkgs.jq pkgs.gnutar pkgs.bubblewrap pkgs.binutils pkgs.wasmtime elixir beam.erlang ];
         text = ''
           exec bash ${./tests/m1/host.sh} ${pathExport} ${fixtures}/hello.ex ${./tests/ffi/scalars.ex} ${cFixtures} \
             ${./tests/ffi/shared.ex} ${sharedLibraries} ${./examples/actor-lifecycle.ex} \

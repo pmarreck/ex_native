@@ -72,6 +72,14 @@ end
 ELIXIR
 expect '' "$exn" build text.ex --native --fast --out text
 expect $'true\n1.25\n' ./text café🍊
+expect '' "$exn" build text.ex --native --release --platform wasm32-wasip1
+wasi="$scratch/work/text.wasm"
+[[ -f $wasi && ! -L $wasi ]] || fail 'expected a regular WebAssembly file'
+[[ $(od -An -tx1 -N8 "$wasi") == ' 00 61 73 6d 01 00 00 00' ]] || fail 'invalid WebAssembly header'
+if grep -aqF '/nix/store/' "$wasi"; then fail 'store path in WASI application'; fi
+printf '%s' $'true\n1.25\n' >"$scratch/wasi-expected"
+wasmtime run "$wasi" café🍊 >"$scratch/wasi-actual" || fail 'SDK WASI application failed'
+diff -u "$scratch/wasi-expected" "$scratch/wasi-actual" || fail 'wrong SDK WASI application output'
 
 expect '' "$exn" build ffi.ex --native --release --link-static ffi.a --out ffi
 inside /fixtures/ffi-oracle >"$scratch/ffi-expected" || exit

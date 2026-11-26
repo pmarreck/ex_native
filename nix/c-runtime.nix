@@ -1,12 +1,30 @@
 { pkgs, erlang }:
 {
-  buildRegexPcre2 = libc: libc.pcre2.overrideAttrs (_: {
+  buildRegexPcre2 = libc: let
+    wasi = libc.stdenv.hostPlatform.isWasi;
+  in libc.pcre2.overrideAttrs (_: {
     version = "10.47";
     src = pkgs.fetchurl {
       url = "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.47/pcre2-10.47.tar.bz2";
       hash = "sha256-R/6MmUYSUNQviebo/a66naBXhV0G63/AjZygP9CNe8c=";
     };
-    configureFlags = [ "--enable-static" "--disable-shared" "--disable-jit" ];
+    configureFlags = [ "--enable-static" "--disable-shared" "--disable-jit" ]
+      ++ pkgs.lib.optionals wasi [
+        "--disable-pcre2grep-callout" "--disable-pcre2grep-callout-fork"
+      ];
+  } // pkgs.lib.optionalAttrs wasi {
+    # The standalone test utility uses process resource limits unavailable in WASI.
+    outputs = [ "out" ];
+    buildPhase = ''
+      runHook preBuild
+      make -j"$NIX_BUILD_CORES" libpcre2-8.la
+      runHook postBuild
+    '';
+    installPhase = ''
+      runHook preInstall
+      install -Dm644 .libs/libpcre2-8.a "$out/lib/libpcre2-8.a"
+      runHook postInstall
+    '';
   });
   buildFloatShort = libc: libc.stdenv.mkDerivation {
     pname = "exnative-otp-float-short";

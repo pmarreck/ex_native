@@ -1,5 +1,6 @@
 use crate::{
-    ApplicationProfile, Failure, analysis::Program, build_error, internal, static_archive,
+    ApplicationProfile, Failure, LinkTarget, analysis::Program, build_error, internal,
+    static_archive,
 };
 use serde::Deserialize;
 use std::env;
@@ -22,6 +23,7 @@ struct Layout {
     vendor: PathBuf,
     native: Target,
     dynamic: Option<Target>,
+    wasi: Option<Target>,
 }
 
 #[derive(Deserialize)]
@@ -43,7 +45,7 @@ pub struct Toolchain {
 
 pub struct BuildOptions<'a> {
     pub profile: ApplicationProfile,
-    pub dynamic: bool,
+    pub link_target: LinkTarget,
     pub workers: Option<NonZeroUsize>,
     pub archives: &'a [PathBuf],
 }
@@ -108,16 +110,18 @@ impl Toolchain {
     ) -> Result<(), Failure> {
         let BuildOptions {
             profile,
-            dynamic,
+            link_target,
             workers,
             archives,
         } = options;
-        let target = if dynamic {
-            self.layout.dynamic.as_ref().ok_or_else(|| {
+        let target = match link_target {
+            LinkTarget::Host => &self.layout.native,
+            LinkTarget::Dynamic => self.layout.dynamic.as_ref().ok_or_else(|| {
                 build_error("the toolchain does not include a dynamic application target")
-            })?
-        } else {
-            &self.layout.native
+            })?,
+            LinkTarget::Wasi => self.layout.wasi.as_ref().ok_or_else(|| {
+                build_error("the toolchain does not include a wasm32-wasip1 application target")
+            })?,
         };
         let triple = &target.triple;
         if !triple.contains('-')
