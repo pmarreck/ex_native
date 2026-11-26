@@ -59,7 +59,7 @@ check segments segments NativeBitFields.main "$prefix"$'0\n'
 check segments segments NativeBitFields.main "$prefix"$'65\n' A
 check segments segments NativeBitFields.main "$prefix"$'2\n266\n0\n' AB
 check segments segments NativeBitFields.main "$prefix"$'binary mismatch\n' ABC
-truths $((17 * 8 * 2 * 2))
+truths $((18 * 8 * 2 * 2 + 8 * 2))
 check widths segments NativeBitFields.widths "$truth_lines"
 
 for word in café ''; do

@@ -258,6 +258,50 @@ impl BitView<'_> {
     fn integer(&self, offset: usize, width: usize, little: bool, signed: bool) -> i64 {
         // The pattern length check precedes all extraction.
         debug_assert!(width <= 64 && offset + width <= self.bits);
+        let position = self.start + offset;
+        let start = position / 8;
+        let value = match (position % 8, width) {
+            (0, 16) => {
+                let bytes = self.bytes[start..start + 2]
+                    .try_into()
+                    .expect("checked 16-bit field");
+                u64::from(if little {
+                    u16::from_le_bytes(bytes)
+                } else {
+                    u16::from_be_bytes(bytes)
+                })
+            }
+            (0, 32) => {
+                let bytes = self.bytes[start..start + 4]
+                    .try_into()
+                    .expect("checked 32-bit field");
+                u64::from(if little {
+                    u32::from_le_bytes(bytes)
+                } else {
+                    u32::from_be_bytes(bytes)
+                })
+            }
+            (0, 64) => {
+                let bytes = self.bytes[start..start + 8]
+                    .try_into()
+                    .expect("checked 64-bit field");
+                if little {
+                    u64::from_le_bytes(bytes)
+                } else {
+                    u64::from_be_bytes(bytes)
+                }
+            }
+            _ => self.integer_chunks(offset, width, little),
+        };
+        if signed && width != 0 {
+            let shift = 64 - width;
+            ((value << shift) as i64) >> shift
+        } else {
+            value as i64
+        }
+    }
+
+    fn integer_chunks(&self, offset: usize, width: usize, little: bool) -> u64 {
         let mut value = 0u64;
         for consumed in (0..width).step_by(8) {
             let size = (width - consumed).min(8);
@@ -268,12 +312,7 @@ impl BitView<'_> {
                 (value << size) | chunk
             };
         }
-        if signed && width != 0 {
-            let shift = 64 - width;
-            ((value << shift) as i64) >> shift
-        } else {
-            value as i64
-        }
+        value
     }
 
     fn chunk(&self, position: usize, width: usize) -> u64 {

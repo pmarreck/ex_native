@@ -3,7 +3,11 @@ defmodule BitWidthFixtures do
 
   defmacro check_widths do
     checks =
-      for width <- 0..16, offset <- 0..7, order <- [:big, :little], sign <- [:signed, :unsigned] do
+      for width <- Enum.to_list(0..16) ++ [32, 64],
+          offset <- 0..7,
+          order <- [:big, :little],
+          sign <- [:signed, :unsigned],
+          width < 64 or sign == :signed do
         pad = if rem(width + offset, 8) == 0, do: 1, else: 0
         prefix = (1 <<< offset) - 1
 
