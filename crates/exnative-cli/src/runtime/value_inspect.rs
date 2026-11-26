@@ -77,6 +77,18 @@ impl ValueInspection {
         }
     }
 
+    fn iso_time(&mut self, [hour, minute, second, microsecond, precision]: [i64; 5]) {
+        use std::io::Write as _;
+
+        write!(self.text, "~T[{hour:02}:{minute:02}:{second:02}").unwrap();
+        if precision != 0 {
+            let fraction = microsecond / 10_i64.pow(6 - precision as u32);
+            let digits = precision as usize;
+            write!(self.text, ".{fraction:0digits$}").unwrap();
+        }
+        self.text.push(b']');
+    }
+
     fn padded_decimal(&mut self, value: &impl std::fmt::Display, width: usize) {
         use std::io::Write as _;
 

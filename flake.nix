@@ -1549,6 +1549,25 @@
           fi
           grep -F 'requires a supported value layout' iso-date-check.err
         done
+        for choice in midnight fractional; do
+          time_args=()
+          if [[ $choice == fractional ]]; then time_args+=("$choice"); fi
+          elixir -r ${./tests/upstream/inspect-iso-time.ex} -e "NativeInspectIsoTime.main()" -- "''${time_args[@]}" > iso-time-beam.out
+          ${applicationFor ./tests/upstream "inspect-iso-time" "NativeInspectIsoTime.main/0" null} "''${time_args[@]}" > iso-time-native.out
+          diff -u iso-time-beam.out iso-time-native.out
+        done
+        elixir -r ${./tests/upstream/inspect-iso-time.ex} -e "NativeInspectIsoTime.big()" > iso-time-big-beam.out
+        ${applicationFor ./tests/upstream "inspect-iso-time" "NativeInspectIsoTime.big/0" bigintVendor} > iso-time-big-native.out
+        diff -u iso-time-big-beam.out iso-time-big-native.out
+        elixir -r ${./tests/upstream/inspect-iso-time.ex} -e "NativeInspectIsoTime.custom()" > custom-time-beam.out
+        grep -Fx '~T[4.5.6.82/3 NativeTimeCustomCalendar]' custom-time-beam.out
+        for entry in custom mixed invalid_hour invalid_precision malformed unproven; do
+          if exn check ${./tests/upstream/inspect-iso-time.ex} --native --entry "NativeInspectIsoTime.$entry/0" > iso-time-check.out 2> iso-time-check.err; then
+            echo "unsupported Time inspection unexpectedly compiled: $entry" >&2
+            exit 1
+          fi
+          grep -F 'requires a supported value layout' iso-time-check.err
+        done
         elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeStructInspect.main()" > struct-beam.out
         ${applicationFor ./tests/upstream "inspect-scalars" "NativeStructInspect.main/0" null} > struct-native.out
         diff -u struct-beam.out struct-native.out

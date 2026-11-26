@@ -1985,6 +1985,48 @@ pub struct InspectionDispatch {
     pub calls: Vec<TypedExpr>,
 }
 
+fn has_iso_calendar_inspection(module: &str, values: &[(&String, TypedExpr)]) -> bool {
+    if !matches!(module, "Elixir.Date" | "Elixir.Time") {
+        return false;
+    }
+    let field = |name| {
+        values
+            .iter()
+            .rfind(|(field, _)| field.as_str() == name)
+            .map(|(_, value)| &value.kind)
+    };
+    if !matches!(field("calendar"), Some(ExprKind::Atom(calendar)) if calendar == "Elixir.Calendar.ISO")
+    {
+        return false;
+    }
+    if module == "Elixir.Date" {
+        return true;
+    }
+
+    let Some(ExprKind::Tuple(microsecond)) = field("microsecond") else {
+        return false;
+    };
+    let [value, precision] = microsecond.as_slice() else {
+        return false;
+    };
+    matches!(
+        (
+            field("hour"),
+            field("minute"),
+            field("second"),
+            &value.kind,
+            &precision.kind
+        ),
+        (
+            Some(ExprKind::Integer(0..=23)),
+            Some(ExprKind::Integer(0..=59)),
+            Some(ExprKind::Integer(0..=59)),
+            ExprKind::Integer(0..=999_999),
+            ExprKind::Integer(0..=6),
+        )
+    )
+}
+
 pub enum ExprKind {
     ForeignCall {
         prototype: Prototype,
@@ -4208,13 +4250,7 @@ impl Analyzer<'_> {
                     .map(|(field, value)| ((*field).clone(), value.ty))
                     .collect();
                 let layout: Vec<_> = layout.into_iter().collect();
-                let iso_date = module == "Elixir.Date"
-                    && values
-                        .iter()
-                        .rfind(|(field, _)| field.as_str() == "calendar")
-                        .is_some_and(|(_, value)| {
-                            matches!(&value.kind, ExprKind::Atom(calendar) if calendar == "Elixir.Calendar.ISO")
-                        });
+                let iso_inspection = has_iso_calendar_inspection(module, &values);
                 let values = values
                     .into_iter()
                     .map(|(field, value)| {
@@ -4224,11 +4260,12 @@ impl Analyzer<'_> {
                         (index, value)
                     })
                     .collect();
-                let ty = if iso_date {
-                    self.shapes.iso_date_type(layout, declared)
-                } else {
-                    self.shapes.struct_type(module.clone(), layout, declared)
-                };
+                let ty = self.shapes.struct_type_with_iso_inspection(
+                    module.clone(),
+                    layout,
+                    declared,
+                    iso_inspection,
+                );
                 self.record_capability("typed-struct", "struct literal");
                 (ty, ExprKind::Struct(values))
             }

@@ -198,6 +198,22 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
                 };
                 format!("out.iso_date(&value.{year}, &value.{month}, &value.{day}, {sigil});")
             }
+            Shape::Struct { .. }
+                if let Some([hour, minute, second, microsecond]) = representation.shapes.iso_time_inspection_fields(ty) =>
+            {
+                let integers = if representation.bigint {
+                    r#".map(|component| match component {
+                        Integer::Small(value) => *value,
+                        Integer::Big(_) => unreachable!("validated Time component"),
+                    })"#
+                } else {
+                    ".map(|component| *component)"
+                };
+                format!(
+                    "out.iso_time([&value.{hour}, &value.{minute}, &value.{second}, \
+                    &value.{microsecond}.0, &value.{microsecond}.1]{integers});"
+                )
+            }
             Shape::Struct { module, .. } if module == "Elixir.Range" => {
                 let compare = scalar_order(Comparison::LessEqual, Type::Integer, Type::Integer, representation);
                 let one = if representation.bigint { "Integer::Small(1)" } else { "1" };
