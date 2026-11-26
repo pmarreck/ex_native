@@ -5125,6 +5125,13 @@ fn expression<'a>(
             let printed = inspect_scalar("_inspected", value.ty, representation.shapes);
             write!(rust, "; {printed} }}").unwrap();
         }
+        ExprKind::FlattenInspectionDocument { value, layout } => {
+            rust.push_str("{ let document = &(");
+            expression(value, indices, rust, line, mappings, representation);
+            rust.push_str("); let mut bytes = Vec::new(); ");
+            inspect::append_document(rust, layout);
+            rust.push_str("Binary::from_buffer(bytes) }");
+        }
         ExprKind::CustomInspectInput => rust.push_str("(*value).clone()"),
         ExprKind::CustomInspectLimit => rust.push_str(if representation.bigint {
             "Integer::from_usize(out.remaining)"

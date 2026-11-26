@@ -1484,7 +1484,25 @@
           echo "raising custom inspection unexpectedly compiled without Inspect.Error formatting" >&2
           exit 1
         fi
-        grep -F 'must return a binary document without raising' custom-inspect.err
+        grep -F 'must return a binary or a list of binary fragments without raising' custom-inspect.err
+        for word in "" café "é🍊"; do
+          elixir -r ${./tests/upstream/inspect-algebra-flat.ex} -e "NativeFlatInspection.main()" -- "$word" > algebra-flat-beam.out
+          ${applicationFor ./tests/upstream "inspect-algebra-flat" "NativeFlatInspection.main/0" null} "$word" > algebra-flat-native.out
+          diff -u algebra-flat-beam.out algebra-flat-native.out
+        done
+        elixir -r ${./tests/upstream/inspect-algebra-flat.ex} -e "NativeFlatInspection.nested_empty(); NativeFlatInspection.grouped_break()" > algebra-controls.out
+        diff -u <(printf '%s\n' '[:start, :stop]' left right) algebra-controls.out
+        for entry in unsupported raising nested_empty grouped_break; do
+          if exn check ${./tests/upstream/inspect-algebra-flat.ex} --native --entry "NativeFlatInspection.$entry/0" > algebra-unsupported.out 2> algebra-unsupported.err; then
+            echo "unsupported Inspect document unexpectedly compiled: $entry" >&2
+            exit 1
+          fi
+          case "$entry" in
+            unsupported|raising) grep -F 'must return a binary or a list of binary fragments without raising' algebra-unsupported.err ;;
+            nested_empty) grep -F 'may return an empty list in nested inspection' algebra-unsupported.err ;;
+            grouped_break) grep -F 'no native definition or adapter for Inspect.Algebra.group/1' algebra-unsupported.err ;;
+          esac
+        done
         for text in "" café; do
           elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeMapInspect.main()" -- "$text" > map-beam.out
           ${applicationFor ./tests/upstream "inspect-scalars" "NativeMapInspect.main/0" bigintVendor} "$text" > map-native.out

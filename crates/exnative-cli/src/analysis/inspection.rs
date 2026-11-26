@@ -6,10 +6,47 @@ use crate::diagnostic::Diagnostic;
 use crate::inspect_modes::{
     InspectBinaries, InspectCharlists, InspectColor, InspectModes, InspectRadix,
 };
-use crate::shapes::Shape;
+use crate::shapes::{Shape, Shapes};
 use crate::wire::{Pattern, PatternNode};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+
+pub enum FlatInspectionDocument {
+    Binary,
+    Empty,
+    List(Box<Self>),
+    Cons(Box<Self>, Box<Self>),
+    Union { id: usize, members: Vec<Self> },
+}
+
+impl FlatInspectionDocument {
+    fn from_type(ty: Type, shapes: &Shapes) -> Option<Self> {
+        match (ty, shapes.get(ty)) {
+            (Type::Binary, _) => Some(Self::Binary),
+            (Type::BinaryList, _) => Some(Self::List(Box::new(Self::Binary))),
+            (_, Some(Shape::List(None))) => Some(Self::Empty),
+            (_, Some(Shape::List(Some(item)) | Shape::ListPrefix { element: item, .. })) => {
+                Some(Self::List(Box::new(Self::from_type(*item, shapes)?)))
+            }
+            (_, Some(Shape::ImproperCons { head, tail })) => Some(Self::Cons(
+                Box::new(Self::from_type(*head, shapes)?),
+                Box::new(Self::from_type(*tail, shapes)?),
+            )),
+            (_, Some(Shape::ImproperList { item, terminal })) => Some(Self::Cons(
+                Box::new(Self::List(Box::new(Self::from_type(*item, shapes)?))),
+                Box::new(Self::from_type(*terminal, shapes)?),
+            )),
+            (Type::Shape(id), Some(Shape::Union(types))) => Some(Self::Union {
+                id,
+                members: types
+                    .iter()
+                    .map(|&member| Self::from_type(member, shapes))
+                    .collect::<Option<_>>()?,
+            }),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Clone)]
 pub(super) struct InspectionOptions {
@@ -41,6 +78,25 @@ impl Default for InspectionOptions {
 }
 
 impl Analyzer<'_> {
+    pub(super) fn inspection_concat(
+        &mut self,
+        left: TypedExpr,
+        right: TypedExpr,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        for argument in [&left, &right] {
+            if FlatInspectionDocument::from_type(argument.ty, &self.shapes).is_none() {
+                return Err(self.reject(
+                    "EXN-UNSUPPORTED",
+                    "native Inspect.Algebra.concat/2 supports binaries and lists of binary fragments",
+                    &argument.span,
+                ));
+            }
+        }
+        // The pinned concat/2 builds a cons cell. Keep its original value
+        // layout and flatten documents only when an inspector returns one.
+        self.list_literal(vec![left], Some(Box::new(right)))
+    }
+
     pub(super) fn inspect_value(
         &mut self,
         value: TypedExpr,
@@ -142,7 +198,7 @@ impl Analyzer<'_> {
             let module = module.strip_prefix("Elixir.").unwrap_or(module);
             let implementation = FunctionId::new(&format!("Inspect.{module}"), "inspect", 2);
             if self.definitions.contains_key(&implementation) {
-                let result = self.binary_inspection_call(
+                let result = self.custom_inspection_call(
                     implementation,
                     value,
                     &options.protocol_fields,
@@ -174,7 +230,7 @@ impl Analyzer<'_> {
         let calls = custom
             .into_iter()
             .map(|(ty, implementation)| {
-                self.nested_binary_document(ty, implementation, &value, &options.protocol_fields)
+                self.nested_custom_document(ty, implementation, &value, &options.protocol_fields)
             })
             .collect::<Result<Vec<_>, _>>()?;
         let custom = (!calls.is_empty()).then(|| {
@@ -235,7 +291,7 @@ impl Analyzer<'_> {
             .then_some(implementation)
     }
 
-    fn nested_binary_document(
+    fn nested_custom_document(
         &mut self,
         ty: Type,
         implementation: FunctionId,
@@ -249,19 +305,20 @@ impl Analyzer<'_> {
             kind: ExprKind::CustomInspectInput,
         };
         if self.definitions[&implementation].inspect_ignores_options {
-            self.binary_inspection_call(implementation, value, &BTreeMap::new(), false)
+            self.custom_inspection_call(implementation, value, &BTreeMap::new(), true)
         } else {
-            self.binary_inspection_call(implementation, value, fields, true)
+            self.custom_inspection_call(implementation, value, fields, true)
         }
     }
 
-    fn binary_inspection_call(
+    fn custom_inspection_call(
         &mut self,
         implementation: FunctionId,
         value: TypedExpr,
         fields: &BTreeMap<String, Rc<TypedExpr>>,
-        container_limit: bool,
+        nested: bool,
     ) -> Result<TypedExpr, Diagnostic> {
+        let container_limit = nested && !self.definitions[&implementation].inspect_ignores_options;
         let options = self.inspect_protocol_options(&value, fields, container_limit);
         let span = value.span.clone();
         let id = format!("{}.inspect-protocol", value.id);
@@ -270,17 +327,41 @@ impl Analyzer<'_> {
         let ExprKind::Call(target, _) = &kind else {
             unreachable!("custom inspection is a source implementation");
         };
-        let safe = self.lowered.get(target).is_some_and(|function| {
-            self.binary_document(&function.body, &mut BTreeSet::from([target.clone()]))
-        });
-        if ty != Type::Binary || !safe {
+        let unsupported = || {
+            self.reject(
+                "EXN-PROTOCOL",
+                format!(
+                    "{implementation} must return a binary or a list of binary fragments without raising"
+                ),
+                &span,
+            )
+        };
+        let layout =
+            FlatInspectionDocument::from_type(ty, &self.shapes).ok_or_else(&unsupported)?;
+        let Some(function) = self.lowered.get(target).filter(|function| {
+            self.nonraising_document(&function.body, &mut BTreeSet::from([target.clone()]))
+        }) else {
+            return Err(unsupported());
+        };
+        if nested && !self.keeps_document_item(&function.body) {
             return Err(self.reject(
                 "EXN-PROTOCOL",
-                format!("{implementation} must return a binary document without raising"),
+                format!("{implementation} may return an empty list in nested inspection"),
                 &span,
             ));
         }
         self.record_capability("custom-inspect", &implementation.to_string());
+        let call = TypedExpr { id, span, ty, kind };
+        if matches!(layout, FlatInspectionDocument::Binary) {
+            return Ok(call);
+        }
+        let id = format!("{}.formatted", call.id);
+        let span = call.span.clone();
+        let ty = Type::Binary;
+        let kind = ExprKind::FlattenInspectionDocument {
+            value: Box::new(call),
+            layout,
+        };
         Ok(TypedExpr { id, span, ty, kind })
     }
 
@@ -526,8 +607,8 @@ impl Analyzer<'_> {
     }
 
     // Elixir formats failing Inspect implementations through Inspect.Error.
-    // Admit reached binary documents whose construction cannot raise.
-    fn binary_document(&self, expr: &TypedExpr, active: &mut BTreeSet<FunctionId>) -> bool {
+    // Admit reached documents whose construction cannot raise.
+    fn nonraising_document(&self, expr: &TypedExpr, active: &mut BTreeSet<FunctionId>) -> bool {
         let defined = match &expr.kind {
             ExprKind::Call(id, _) => {
                 if !active.insert(id.clone()) {
@@ -536,7 +617,7 @@ impl Analyzer<'_> {
                 let proven = self
                     .lowered
                     .get(id)
-                    .is_some_and(|function| self.binary_document(&function.body, active));
+                    .is_some_and(|function| self.nonraising_document(&function.body, active));
                 active.remove(id);
                 proven
             }
@@ -556,14 +637,41 @@ impl Analyzer<'_> {
             | ExprKind::Variable(_)
             | ExprKind::CaseValue { .. }
             | ExprKind::Struct(_)
-            | ExprKind::List { tail: None, .. }
+            | ExprKind::List { .. }
+            | ExprKind::ConsVariants { .. }
             | ExprKind::FunctionRef => true,
             _ => false,
         };
         defined
             && expr
                 .children()
-                .all(|child| self.binary_document(child, active))
+                .all(|child| self.nonraising_document(child, active))
+    }
+
+    // Inspect.Algebra.container_doc drops a literal empty-list document.
+    // The nonraising proof has already excluded cyclic calls.
+    fn keeps_document_item(&self, expr: &TypedExpr) -> bool {
+        if expr.ty == Type::Binary
+            || matches!(
+                self.shapes.get(expr.ty),
+                Some(Shape::ImproperCons { .. } | Shape::ImproperList { .. })
+            )
+        {
+            return true;
+        }
+        match &expr.kind {
+            ExprKind::Call(id, _) => self.keeps_document_item(&self.lowered[id].body),
+            ExprKind::Case { clauses, .. } => clauses
+                .iter()
+                .all(|clause| self.keeps_document_item(&clause.body)),
+            ExprKind::Block(items) => items
+                .last()
+                .is_some_and(|last| self.keeps_document_item(last)),
+            ExprKind::List { items, .. } | ExprKind::ConsVariants { items, .. } => {
+                !items.is_empty()
+            }
+            _ => false,
+        }
     }
 }
 

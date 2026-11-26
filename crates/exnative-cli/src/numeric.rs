@@ -385,6 +385,7 @@ impl Proof<'_> {
             }
             ExprKind::Puts(value, _)
             | ExprKind::InspectScalar(value)
+            | ExprKind::FlattenInspectionDocument { value, .. }
             | ExprKind::InspectValue { value, .. }
             | ExprKind::MatchExceptionMessage(_, value)
             | ExprKind::KeyExceptionMessage {

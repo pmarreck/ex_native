@@ -1,5 +1,5 @@
 use super::{Mapping, Representation, expression, scalar_order, type_name, typed_operand};
-use crate::analysis::{ExprKind, FunctionId, Program, Type};
+use crate::analysis::{ExprKind, FlatInspectionDocument, FunctionId, Program, Type};
 use crate::compare::Comparison;
 use crate::shapes::{Shape, Shapes};
 use std::collections::{BTreeMap, BTreeSet};
@@ -41,7 +41,11 @@ pub(super) fn emit<'a>(
             {
                 if let Some(dispatch) = custom {
                     for call in &dispatch.calls {
-                        let ExprKind::Call(_, arguments) = &call.kind else {
+                        let input = match &call.kind {
+                            ExprKind::FlattenInspectionDocument { value, .. } => value.as_ref(),
+                            _ => call,
+                        };
+                        let ExprKind::Call(_, arguments) = &input.kind else {
                             unreachable!("nested inspection requires a source call");
                         };
                         custom_layouts
@@ -73,13 +77,20 @@ pub(super) fn emit<'a>(
         let rust_type = type_name(ty, representation);
         if let Some(dispatch) = custom_layouts.get(&ty) {
             let line = rust.lines().count() + 1;
-            write!(rust, "fn {name}(out: &mut ValueInspection, value: &{rust_type}) {{ let document = (|| -> Result<Binary, RuntimeError> {{ Ok(match out.custom_site {{ ").unwrap();
+            write!(rust, "fn {name}(out: &mut ValueInspection, value: &{rust_type}) {{ (|| -> Result<(), RuntimeError> {{ match out.custom_site {{ ").unwrap();
             for (site, call) in dispatch {
-                write!(rust, "Some({site}) => ").unwrap();
-                expression(call, indices, rust, line, mappings, representation);
-                rust.push_str(", ");
+                write!(rust, "Some({site}) => {{ let document = &(").unwrap();
+                if let ExprKind::FlattenInspectionDocument { value, layout } = &call.kind {
+                    expression(value, indices, rust, line, mappings, representation);
+                    rust.push_str("); let bytes = &mut out.text; ");
+                    append_document(rust, layout);
+                } else {
+                    expression(call, indices, rust, line, mappings, representation);
+                    rust.push_str("); out.text.extend_from_slice(document.as_bytes()); ");
+                }
+                rust.push_str("}, ");
             }
-            rust.push_str("_ => unreachable!(\"analyzed inspection dispatch\"), }) })().expect(\"verified binary inspection document\"); out.text.extend_from_slice(document.as_bytes()); }\n");
+            rust.push_str("_ => unreachable!(\"analyzed inspection dispatch\"), }; Ok(()) })().expect(\"verified inspection document\"); }\n");
         } else {
             let body = render(ty, representation, explicit_radix);
             writeln!(
@@ -87,6 +98,36 @@ pub(super) fn emit<'a>(
                 "fn {name}(out: &mut ValueInspection, value: &{rust_type}) {{ {body} }}"
             )
             .unwrap();
+        }
+    }
+}
+
+pub(super) fn append_document(rust: &mut String, layout: &FlatInspectionDocument) {
+    match layout {
+        FlatInspectionDocument::Binary => {
+            rust.push_str("bytes.extend_from_slice(document.as_bytes()); ");
+        }
+        FlatInspectionDocument::Empty => {}
+        FlatInspectionDocument::List(item) => {
+            rust.push_str("for document in document.iter() { ");
+            append_document(rust, item);
+            rust.push_str("} ");
+        }
+        FlatInspectionDocument::Cons(head, tail) => {
+            for (index, part) in [head, tail].into_iter().enumerate() {
+                write!(rust, "{{ let document = &document.{index}; ").unwrap();
+                append_document(rust, part);
+                rust.push_str("} ");
+            }
+        }
+        FlatInspectionDocument::Union { id, members } => {
+            rust.push_str("match document { ");
+            for (index, member) in members.iter().enumerate() {
+                write!(rust, "Shape{id}::V{index}(document) => {{ ").unwrap();
+                append_document(rust, member);
+                rust.push_str("}, ");
+            }
+            rust.push_str("} ");
         }
     }
 }

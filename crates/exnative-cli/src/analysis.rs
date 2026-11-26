@@ -28,6 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 pub use bit_build::{BitPart, BitPartKind};
+pub use inspection::FlatInspectionDocument;
 pub use math::MathFunction;
 pub use pattern::{
     BitDecoder, BitPosition, BitWidth, CaseClause, ClauseChecks, FunctionClauseAttempts,
@@ -176,6 +177,7 @@ pub enum Adapter {
     Puts { device: bool },
     IoInspect { options: bool },
     Inspect { options: bool },
+    InspectConcat,
     ExceptionMessage,
     Argv,
     Join { separator: bool },
@@ -369,6 +371,7 @@ impl Adapter {
             ("Kernel", "inspect", arity @ (1 | 2)) => Some(Self::Inspect {
                 options: arity == 2,
             }),
+            ("Inspect.Algebra", "concat", 2) => Some(Self::InspectConcat),
             ("Exception", "message", 1) => Some(Self::ExceptionMessage),
             ("System", "argv", 0) => Some(Self::Argv),
             ("math", name, arity) => MathFunction::resolve(name, arity).map(Self::Math),
@@ -618,6 +621,7 @@ impl Adapter {
             Self::IoInspect { options: true } => "IO.inspect/2",
             Self::Inspect { options: false } => "Kernel.inspect/1",
             Self::Inspect { options: true } => "Kernel.inspect/2",
+            Self::InspectConcat => "Inspect.Algebra.concat/2",
             Self::ExceptionMessage => "Exception.message/1",
             Self::StringToCharlist => "String.to_charlist/1",
             Self::Grapheme(operation) => operation.name(),
@@ -850,6 +854,7 @@ impl Adapter {
             Self::IoInspect { .. } => "io-inspection",
             Self::KeywordGet { .. } => "keyword-lookup",
             Self::Inspect { .. } => "scalar-inspection",
+            Self::InspectConcat => "custom-inspect",
             Self::ExceptionMessage => "exception-message",
             Self::StringToCharlist | Self::ListToString | Self::ListToCharlist => "utf8-chardata",
             Self::Grapheme(GraphemeOp::Codepoints | GraphemeOp::NextCodepoint) => "utf8-codepoints",
@@ -1419,6 +1424,7 @@ impl TypedExpr {
                 reference: value, ..
             }
             | ExprKind::InspectScalar(value)
+            | ExprKind::FlattenInspectionDocument { value, .. }
             | ExprKind::RecursiveList(value)
             | ExprKind::RecursiveMapReturn { value, .. }
             | ExprKind::MatchExceptionMessage(_, value)
@@ -2395,6 +2401,10 @@ pub enum ExprKind {
         layouts: Vec<Type>,
     },
     InspectScalar(Box<TypedExpr>),
+    FlattenInspectionDocument {
+        value: Box<TypedExpr>,
+        layout: FlatInspectionDocument,
+    },
     CustomInspectInput,
     CustomInspectLimit,
     InspectValue {
@@ -4077,95 +4087,7 @@ impl Analyzer<'_> {
                     .as_deref()
                     .map(|value| self.expression(value, caller, params).map(Box::new))
                     .transpose()?;
-                self.record_capability("typed-list", "list literal");
-                if tail
-                    .as_ref()
-                    .is_some_and(|tail| !self.shapes.is_list_domain(tail.ty))
-                {
-                    let tail = tail.expect("explicit cons tail");
-                    let members = self.shapes.alternatives(&tail.ty).to_vec();
-                    if members
-                        .iter()
-                        .any(|&ty| matches!(self.shapes.get(ty), Some(Shape::RecursiveList(_))))
-                    {
-                        return Err(self.reject(
-                            "EXN-UNSUPPORTED",
-                            "prepending to a recursive list requires a recursive item layout",
-                            &tail.span,
-                        ));
-                    }
-                    let terminals: BTreeMap<_, _> = members
-                        .iter()
-                        .filter_map(|&member| match self.shapes.get(member) {
-                            Some(Shape::ImproperList { item, terminal }) => {
-                                Some((*terminal, *item))
-                            }
-                            _ => None,
-                        })
-                        .collect();
-                    let layouts: Vec<_> = members
-                        .iter()
-                        .map(|&member| {
-                            if let Some(element) = self.shapes.list_element(member) {
-                                let output = self
-                                    .shapes
-                                    .union(items.iter().map(|item| item.ty).chain(element));
-                                self.shapes.cons_list(
-                                    Some(output),
-                                    items.iter().map(|item| item.ty),
-                                    member,
-                                )
-                            } else if let Some((item, terminal)) = match self.shapes.get(member) {
-                                Some(Shape::ImproperList { item, terminal }) => {
-                                    Some((*item, *terminal))
-                                }
-                                _ => terminals.get(&member).map(|&item| (item, member)),
-                            } {
-                                let item = self
-                                    .shapes
-                                    .union(items.iter().map(|item| item.ty).chain([item]));
-                                self.shapes.improper_list(item, terminal)
-                            } else {
-                                items.iter().rev().fold(member, |tail, item| {
-                                    self.shapes.improper_cons(item.ty, tail)
-                                })
-                            }
-                        })
-                        .collect();
-                    let ty = self.shapes.union(layouts.iter().copied());
-                    (
-                        ty,
-                        ExprKind::ConsVariants {
-                            items,
-                            tail,
-                            layouts,
-                        },
-                    )
-                } else {
-                    let mut elements: Vec<_> = items
-                        .iter()
-                        .map(|item| (item.ty, item.first_tuple_atom()))
-                        .collect();
-                    if let Some(tail) = &tail {
-                        for &member in self.shapes.alternatives(&tail.ty) {
-                            elements.extend(
-                                self.shapes
-                                    .list_element(member)
-                                    .expect("typed proper list")
-                                    .map(|element| (element, None)),
-                            );
-                        }
-                    }
-                    let element =
-                        (!elements.is_empty()).then(|| self.shapes.union_with_tags(elements));
-                    let layout = if let Some(tail) = &tail {
-                        self.shapes
-                            .cons_list(element, items.iter().map(|item| item.ty), tail.ty)
-                    } else {
-                        self.shapes.list(element)
-                    };
-                    (layout, ExprKind::List { items, tail })
-                }
+                self.list_literal(items, tail)?
             }
             Node::Tuple { items } => {
                 let items = self.collection_items(items, caller, params)?;
@@ -5663,6 +5585,11 @@ impl Analyzer<'_> {
             Adapter::Inspect { .. } => {
                 let value = args.next().expect("resolved inspect arity");
                 return self.inspect_value(value, args.next().as_ref());
+            }
+            Adapter::InspectConcat => {
+                let left = args.next().expect("resolved concat arity");
+                let right = args.next().expect("resolved concat arity");
+                return self.inspection_concat(left, right);
             }
             Adapter::ExceptionMessage => {
                 let value = args.next().expect("resolved Exception.message arity");
@@ -8004,6 +7931,101 @@ impl Analyzer<'_> {
                 value: Box::new(value),
                 io,
             },
+        })
+    }
+
+    fn list_literal(
+        &mut self,
+        items: Vec<TypedExpr>,
+        tail: Option<Box<TypedExpr>>,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        Ok({
+            self.record_capability("typed-list", "list literal");
+            if tail
+                .as_ref()
+                .is_some_and(|tail| !self.shapes.is_list_domain(tail.ty))
+            {
+                let tail = tail.expect("explicit cons tail");
+                let members = self.shapes.alternatives(&tail.ty).to_vec();
+                if members
+                    .iter()
+                    .any(|&ty| matches!(self.shapes.get(ty), Some(Shape::RecursiveList(_))))
+                {
+                    return Err(self.reject(
+                        "EXN-UNSUPPORTED",
+                        "prepending to a recursive list requires a recursive item layout",
+                        &tail.span,
+                    ));
+                }
+                let terminals: BTreeMap<_, _> = members
+                    .iter()
+                    .filter_map(|&member| match self.shapes.get(member) {
+                        Some(Shape::ImproperList { item, terminal }) => Some((*terminal, *item)),
+                        _ => None,
+                    })
+                    .collect();
+                let layouts: Vec<_> = members
+                    .iter()
+                    .map(|&member| {
+                        if let Some(element) = self.shapes.list_element(member) {
+                            let output = self
+                                .shapes
+                                .union(items.iter().map(|item| item.ty).chain(element));
+                            self.shapes.cons_list(
+                                Some(output),
+                                items.iter().map(|item| item.ty),
+                                member,
+                            )
+                        } else if let Some((item, terminal)) = match self.shapes.get(member) {
+                            Some(Shape::ImproperList { item, terminal }) => {
+                                Some((*item, *terminal))
+                            }
+                            _ => terminals.get(&member).map(|&item| (item, member)),
+                        } {
+                            let item = self
+                                .shapes
+                                .union(items.iter().map(|item| item.ty).chain([item]));
+                            self.shapes.improper_list(item, terminal)
+                        } else {
+                            items.iter().rev().fold(member, |tail, item| {
+                                self.shapes.improper_cons(item.ty, tail)
+                            })
+                        }
+                    })
+                    .collect();
+                let ty = self.shapes.union(layouts.iter().copied());
+                (
+                    ty,
+                    ExprKind::ConsVariants {
+                        items,
+                        tail,
+                        layouts,
+                    },
+                )
+            } else {
+                let mut elements: Vec<_> = items
+                    .iter()
+                    .map(|item| (item.ty, item.first_tuple_atom()))
+                    .collect();
+                if let Some(tail) = &tail {
+                    for &member in self.shapes.alternatives(&tail.ty) {
+                        elements.extend(
+                            self.shapes
+                                .list_element(member)
+                                .expect("typed proper list")
+                                .map(|element| (element, None)),
+                        );
+                    }
+                }
+                let element = (!elements.is_empty()).then(|| self.shapes.union_with_tags(elements));
+                let layout = if let Some(tail) = &tail {
+                    self.shapes
+                        .cons_list(element, items.iter().map(|item| item.ty), tail.ty)
+                } else {
+                    self.shapes.list(element)
+                };
+                (layout, ExprKind::List { items, tail })
+            }
         })
     }
 
