@@ -37,6 +37,8 @@ pub enum UdpError {
     AddressNotAvailable,
     Closed,
     ConnectionRefused,
+    #[cfg(windows)]
+    ConnectionReset,
     HostUnreachable,
     Interrupted,
     Invalid,
@@ -59,6 +61,8 @@ impl UdpError {
             Self::AddressNotAvailable => "eaddrnotavail",
             Self::Closed => "closed",
             Self::ConnectionRefused => "econnrefused",
+            #[cfg(windows)]
+            Self::ConnectionReset => "econnreset",
             Self::HostUnreachable => "ehostunreach",
             Self::Interrupted => "eintr",
             Self::Invalid => "einval",
@@ -84,6 +88,8 @@ impl From<io::Error> for UdpError {
             ErrorKind::AddrInUse => Self::AddressInUse,
             ErrorKind::AddrNotAvailable => Self::AddressNotAvailable,
             ErrorKind::ConnectionRefused => Self::ConnectionRefused,
+            #[cfg(windows)]
+            ErrorKind::ConnectionReset => Self::ConnectionReset,
             ErrorKind::HostUnreachable => Self::HostUnreachable,
             ErrorKind::Interrupted => Self::Interrupted,
             ErrorKind::InvalidInput | ErrorKind::InvalidData => Self::Invalid,

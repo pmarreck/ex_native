@@ -43,7 +43,8 @@ The passive UDP fixture compares immediate and waiting receives, an empty
 datagram, and a finite timeout. A datagram over the default 9,216-byte receive
 buffer is consumed and returns `{:error, :emsgsize}` on Windows. A payload
 beyond IPv4's UDP send limit returns the same error. A subsequent valid
-datagram is delivered normally.
+datagram is delivered normally. Winsock error code 10054 maps to
+`{:error, :econnreset}` when the socket reports a connection reset.
 
 Component license texts, vendor notices, source provenance, and checksums are
 under `share/exnative/notices`. The Rust component comes from Rust 1.102.0
