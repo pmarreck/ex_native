@@ -1569,6 +1569,24 @@
           fi
           grep -F 'requires a supported value layout' iso-time-check.err
         done
+        for fields in "2024 2 29" "-9999 -4 1" "9999 12 31" "-10000 -4 1" "10000 4 1" "5 1 -9223372036854775808" "5 123456789012345678901 1" "-123456789012345678901 4 1"; do
+          read -r year month day <<< "$fields"
+          elixir -r ${./tests/upstream/inspect-iso-naive-datetime.ex} -e "NativeInspectIsoNaiveDateTime.main()" -- "$year" "$month" "$day" > iso-naive-beam.out
+          ${applicationFor ./tests/upstream "inspect-iso-naive-datetime" "NativeInspectIsoNaiveDateTime.main/0" bigintVendor} "$year" "$month" "$day" > iso-naive-native.out
+          diff -u iso-naive-beam.out iso-naive-native.out
+        done
+        elixir -r ${./tests/upstream/inspect-iso-naive-datetime.ex} -e "NativeInspectIsoNaiveDateTime.small()" > iso-naive-small-beam.out
+        ${applicationFor ./tests/upstream "inspect-iso-naive-datetime" "NativeInspectIsoNaiveDateTime.small/0" null} > iso-naive-small-native.out
+        diff -u iso-naive-small-beam.out iso-naive-small-native.out
+        elixir -r ${./tests/upstream/inspect-iso-naive-datetime.ex} -e "NativeInspectIsoNaiveDateTime.custom()" > custom-naive-beam.out
+        grep -Fx '~N[2024/2/29 3.4.5.123999/2 NativeNaiveCustomCalendar]' custom-naive-beam.out
+        for entry in custom mixed unproven malformed; do
+          if exn check ${./tests/upstream/inspect-iso-naive-datetime.ex} --native --entry "NativeInspectIsoNaiveDateTime.$entry/0" > iso-naive-check.out 2> iso-naive-check.err; then
+            echo "unsupported NaiveDateTime inspection unexpectedly compiled: $entry" >&2
+            exit 1
+          fi
+          grep -F 'requires a supported value layout' iso-naive-check.err
+        done
         elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeStructInspect.main()" > struct-beam.out
         ${applicationFor ./tests/upstream "inspect-scalars" "NativeStructInspect.main/0" null} > struct-native.out
         diff -u struct-beam.out struct-native.out

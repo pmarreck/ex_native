@@ -310,44 +310,69 @@ impl Shapes {
         let Shape::Struct { module, fields, .. } = &layout.shape else {
             return None;
         };
-        (layout.iso_inspection && module == expected_module).then_some(fields.as_slice())
+        (layout.iso_inspection
+            && module == expected_module
+            && fields
+                .first()
+                .is_some_and(|(name, ty)| name == "calendar" && *ty == Type::Atom))
+        .then_some(fields.as_slice())
     }
 
     pub fn iso_date_inspection_fields(&self, ty: Type) -> Option<[usize; 3]> {
-        let [calendar, day, month, year] = self.iso_inspection_fields(ty, "Elixir.Date")? else {
+        let [_, day, month, year] = self.iso_inspection_fields(ty, "Elixir.Date")? else {
             return None;
         };
-        (calendar.0 == "calendar"
-            && calendar.1 == Type::Atom
-            && day.0 == "day"
+        Self::has_iso_date_fields([day, month, year]).then_some([3, 2, 1])
+    }
+
+    fn has_iso_date_fields([day, month, year]: [&(String, Type); 3]) -> bool {
+        day.0 == "day"
             && day.1 == Type::Integer
             && month.0 == "month"
             && month.1 == Type::Integer
             && year.0 == "year"
-            && year.1 == Type::Integer)
-            .then_some([3, 2, 1])
+            && year.1 == Type::Integer
     }
 
     pub fn iso_time_inspection_fields(&self, ty: Type) -> Option<[usize; 4]> {
-        let [calendar, hour, microsecond, minute, second] =
+        let [_, hour, microsecond, minute, second] =
             self.iso_inspection_fields(ty, "Elixir.Time")?
         else {
             return None;
         };
+        self.has_iso_time_fields([hour, minute, second, microsecond])
+            .then_some([1, 3, 4, 2])
+    }
+
+    fn has_iso_time_fields(
+        &self,
+        [hour, minute, second, microsecond]: [&(String, Type); 4],
+    ) -> bool {
         let Some(Shape::Tuple(parts)) = self.get(microsecond.1) else {
-            return None;
+            return false;
         };
-        (calendar.0 == "calendar"
-            && calendar.1 == Type::Atom
-            && hour.0 == "hour"
+        hour.0 == "hour"
             && hour.1 == Type::Integer
             && microsecond.0 == "microsecond"
             && parts.as_slice() == [Type::Integer, Type::Integer]
             && minute.0 == "minute"
             && minute.1 == Type::Integer
             && second.0 == "second"
-            && second.1 == Type::Integer)
-            .then_some([1, 3, 4, 2])
+            && second.1 == Type::Integer
+    }
+
+    pub fn iso_naive_datetime_inspection_fields(
+        &self,
+        ty: Type,
+    ) -> Option<([usize; 3], [usize; 4])> {
+        let [_, day, hour, microsecond, minute, month, second, year] =
+            self.iso_inspection_fields(ty, "Elixir.NaiveDateTime")?
+        else {
+            return None;
+        };
+        (Self::has_iso_date_fields([day, month, year])
+            && self.has_iso_time_fields([hour, minute, second, microsecond]))
+        .then_some(([7, 5, 1], [2, 4, 6, 3]))
     }
 
     pub fn inspect_layouts(
@@ -398,7 +423,8 @@ impl Shapes {
             }
             Some(Shape::Struct { .. })
                 if self.iso_date_inspection_fields(ty).is_some()
-                    || self.iso_time_inspection_fields(ty).is_some() =>
+                    || self.iso_time_inspection_fields(ty).is_some()
+                    || self.iso_naive_datetime_inspection_fields(ty).is_some() =>
             {
                 true
             }

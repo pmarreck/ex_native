@@ -1986,7 +1986,10 @@ pub struct InspectionDispatch {
 }
 
 fn has_iso_calendar_inspection(module: &str, values: &[(&String, TypedExpr)]) -> bool {
-    if !matches!(module, "Elixir.Date" | "Elixir.Time") {
+    if !matches!(
+        module,
+        "Elixir.Date" | "Elixir.Time" | "Elixir.NaiveDateTime"
+    ) {
         return false;
     }
     let field = |name| {

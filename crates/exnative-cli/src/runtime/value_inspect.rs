@@ -66,27 +66,61 @@ impl ValueInspection {
 
         if sigil {
             self.text.push_str("~D[");
-            self.padded_decimal(year, 4);
-            self.text.push(b'-');
-            self.padded_decimal(month, 2);
-            self.text.push(b'-');
-            self.padded_decimal(day, 2);
+            self.iso_date_part([year, month, day]);
             self.text.push(b']');
         } else {
             write!(self.text, "Date.new!({year}, {month}, {day})").unwrap();
         }
     }
 
-    fn iso_time(&mut self, [hour, minute, second, microsecond, precision]: [i64; 5]) {
+    fn iso_time(&mut self, time: [i64; 5]) {
+        self.text.push_str("~T[");
+        self.iso_time_part(time);
+        self.text.push(b']');
+    }
+
+    fn iso_naive_datetime<T: std::fmt::Display>(
+        &mut self,
+        date: [&T; 3],
+        time: [i64; 5],
+        sigil: bool,
+    ) {
         use std::io::Write as _;
 
-        write!(self.text, "~T[{hour:02}:{minute:02}:{second:02}").unwrap();
+        if sigil {
+            self.text.push_str("~N[");
+            self.iso_date_part(date);
+            self.text.push(b' ');
+            self.iso_time_part(time);
+            self.text.push(b']');
+        } else {
+            let [year, month, day] = date;
+            let [hour, minute, second, microsecond, precision] = time;
+            write!(
+                self.text,
+                "NaiveDateTime.new!({year}, {month}, {day}, {hour}, {minute}, {second}, {{{microsecond}, {precision}}})"
+            )
+            .unwrap();
+        }
+    }
+
+    fn iso_date_part(&mut self, [year, month, day]: [&impl std::fmt::Display; 3]) {
+        self.padded_decimal(year, 4);
+        self.text.push(b'-');
+        self.padded_decimal(month, 2);
+        self.text.push(b'-');
+        self.padded_decimal(day, 2);
+    }
+
+    fn iso_time_part(&mut self, [hour, minute, second, microsecond, precision]: [i64; 5]) {
+        use std::io::Write as _;
+
+        write!(self.text, "{hour:02}:{minute:02}:{second:02}").unwrap();
         if precision != 0 {
             let fraction = microsecond / 10_i64.pow(6 - precision as u32);
             let digits = precision as usize;
             write!(self.text, ".{fraction:0digits$}").unwrap();
         }
-        self.text.push(b']');
     }
 
     fn padded_decimal(&mut self, value: &impl std::fmt::Display, width: usize) {

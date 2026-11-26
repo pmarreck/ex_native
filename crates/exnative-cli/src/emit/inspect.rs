@@ -191,27 +191,22 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
             Shape::Struct { .. }
                 if let Some([year, month, day]) = representation.shapes.iso_date_inspection_fields(ty) =>
             {
-                let sigil = if representation.bigint {
-                    format!("matches!(&value.{year}, Integer::Small(-9999..=9999))")
-                } else {
-                    format!("(-9999..=9999).contains(&value.{year})")
-                };
+                let sigil = iso_year_fits_sigil(year, representation.bigint);
                 format!("out.iso_date(&value.{year}, &value.{month}, &value.{day}, {sigil});")
             }
             Shape::Struct { .. }
-                if let Some([hour, minute, second, microsecond]) = representation.shapes.iso_time_inspection_fields(ty) =>
+                if let Some(fields) = representation.shapes.iso_time_inspection_fields(ty) =>
             {
-                let integers = if representation.bigint {
-                    r#".map(|component| match component {
-                        Integer::Small(value) => *value,
-                        Integer::Big(_) => unreachable!("validated Time component"),
-                    })"#
-                } else {
-                    ".map(|component| *component)"
-                };
+                let time = iso_time_components(fields, representation.bigint);
+                format!("out.iso_time({time});")
+            }
+            Shape::Struct { .. }
+                if let Some(([year, month, day], fields)) = representation.shapes.iso_naive_datetime_inspection_fields(ty) =>
+            {
+                let sigil = iso_year_fits_sigil(year, representation.bigint);
+                let time = iso_time_components(fields, representation.bigint);
                 format!(
-                    "out.iso_time([&value.{hour}, &value.{minute}, &value.{second}, \
-                    &value.{microsecond}.0, &value.{microsecond}.1]{integers});"
+                    "out.iso_naive_datetime([&value.{year}, &value.{month}, &value.{day}], {time}, {sigil});"
                 )
             }
             Shape::Struct { module, .. } if module == "Elixir.Range" => {
@@ -312,6 +307,29 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
             _ => unreachable!("analysis admitted a supported inspection layout"),
         },
     }
+}
+
+fn iso_year_fits_sigil(year: usize, bigint: bool) -> String {
+    if bigint {
+        format!("matches!(&value.{year}, Integer::Small(-9999..=9999))")
+    } else {
+        format!("(-9999..=9999).contains(&value.{year})")
+    }
+}
+
+fn iso_time_components([hour, minute, second, microsecond]: [usize; 4], bigint: bool) -> String {
+    let integers = if bigint {
+        r#".map(|component| match component {
+            Integer::Small(value) => *value,
+            Integer::Big(_) => unreachable!("validated time component"),
+        })"#
+    } else {
+        ".map(|component| *component)"
+    };
+    format!(
+        "[&value.{hour}, &value.{minute}, &value.{second}, \
+        &value.{microsecond}.0, &value.{microsecond}.1]{integers}"
+    )
 }
 
 fn regex(
