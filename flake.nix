@@ -370,6 +370,10 @@
           ''}
       '';
       windowsAmd64Rust = import ./nix/sdk-rust-windows.nix { inherit pkgs rustSpec; };
+      windowsArm64Rust = import ./nix/sdk-rust-windows.nix {
+        inherit pkgs rustSpec;
+        arch = "arm64";
+      };
       sdkVendor = pkgs.symlinkJoin {
         name = "exnative-sdk-vendor";
         paths = [ bigintVendor networkVendor graphemeVendor mathVendor smallAllocatorVendor ];
@@ -2144,7 +2148,7 @@
         '';
       };
       windowsArm64GuestCheck = options: import ./nix/windows-arm64-wine-check.nix ({
-        inherit pkgs compiler beam windowsRust allocatorSource;
+        inherit pkgs compiler beam windowsRust windowsArm64Rust allocatorSource;
         guest = import nixpkgs { system = "aarch64-linux"; };
       } // options);
       windowsArm64WineCheck = windowsArm64GuestCheck { };
@@ -2219,6 +2223,7 @@
         compiler-mswin-arm64 = windowsArm64Compiler;
         compiler-mswin-arm64-wine-check = windowsArm64CompilerWineCheck;
         rust-mswin-amd64 = windowsAmd64Rust;
+        rust-mswin-arm64 = windowsArm64Rust;
         sdk-mswin-amd64 = windowsAmd64Sdk;
         sdk-mswin-amd64-archive = sdkArchive pkgs "mswin-amd64" windowsAmd64Sdk;
         sdk-mswin-amd64-gnu-source-materials = windowsAmd64GnuSources;

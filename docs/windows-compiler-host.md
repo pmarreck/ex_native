@@ -37,12 +37,21 @@ nix build .#compiler-mswin-arm64-wine-check
 ```
 
 The `nightly-2026-11-15` Rust pin publishes ARM64-hosted Cargo, rustc, the
-standard library, and the MinGW component. In the ARM64 Wine guest, the
-relocated tools built and ran the Rust project emitted by `r387-2ac91d`
-for the hello fixture. Cargo used the bundled Rust linker with
-`--frozen --offline`, and the guest's host drive mapping was unavailable
-during the build.
+standard library, and the MinGW component. The `rust-mswin-arm64` build
+stages those four components and the bundled Rust linker. It records the
+upstream archive hashes and includes their notices.
 [Rust Windows GNU LLVM host support](https://doc.rust-lang.org/rustc/platform-support/windows-gnullvm.html)
+
+```bash
+nix build .#rust-mswin-arm64
+nix build .#windows-arm64-wine-check
+```
+
+The Wine check runs the cross-built application, then relocates the emitted
+Rust project and the ARM64 toolchain onto the guest's Windows drive. It
+verifies that the original host-drive path is inaccessible before Cargo
+builds with `--frozen --offline`. Both executables use the same pinned
+Elixir oracle for a flag and a Unicode argument.
 
 The pinned OTP source includes native ARM64 and x64-to-ARM64 Windows build
 modes. Its release provides Windows x86 and AMD64 archives. A hosted ARM64

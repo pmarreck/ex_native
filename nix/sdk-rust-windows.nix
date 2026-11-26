@@ -1,7 +1,17 @@
-{ pkgs, rustSpec }:
+{ pkgs, rustSpec, arch ? "amd64" }:
 let
-  target = "x86_64-pc-windows-gnu";
-  mingw = pkgs.pkgsCross.mingw-msvcrt-x86_64;
+  platforms = {
+    amd64 = {
+      target = "x86_64-pc-windows-gnu";
+      mingw = pkgs.pkgsCross.mingw-msvcrt-x86_64;
+    };
+    arm64 = {
+      target = "aarch64-pc-windows-gnullvm";
+      mingw = pkgs.pkgsCross.mingw-ucrt-aarch64;
+    };
+  };
+  inherit (platforms.${arch}) target mingw;
+  gnuBinutils = arch == "amd64";
   release = mingw.rust-bin.nightly.${pkgs.lib.removePrefix "nightly-" rustSpec.channel};
   names = [ "cargo" "rustc" "rust-std" "rust-mingw" ];
   archives = pkgs.lib.genAttrs names (name: let source = release.${name}.src; in pkgs.fetchurl {
@@ -17,38 +27,37 @@ let
   producerArchive = pkgs.fetchurl {
     inherit (assembler) url hash;
   };
-  provenance = pkgs.writeText "windows-rust-components.json" (builtins.toJSON {
+  provenance = pkgs.writeText "windows-rust-components.json" (builtins.toJSON ({
     inherit (rustSpec) channel;
-    inherit assembler;
     host = target;
     inherit target;
     components = pkgs.lib.genAttrs names (name: {
       inherit (release.${name}.src) url outputHash;
     });
-  });
+  } // pkgs.lib.optionalAttrs gnuBinutils { inherit assembler; }));
 in
 assert pkgs.lib.hasPrefix "nightly-" rustSpec.channel;
 assert builtins.all (name: release.${name}.platform == target) names;
-pkgs.runCommand "exnative-sdk-rust-mswin-amd64" {
+pkgs.runCommand "exnative-sdk-rust-mswin-${arch}" {
   sources = map (name: archives.${name}) names;
   allowedReferences = [ ];
-  nativeBuildInputs = [ pkgs.gnutar pkgs.xz pkgs._7zz ];
+  nativeBuildInputs = [ pkgs.gnutar pkgs.xz ] ++ pkgs.lib.optional gnuBinutils pkgs._7zz;
 } ''
   set -euo pipefail
   mkdir -p "$out/share/exnative-rust"
   install -m644 ${provenance} "$out/share/exnative-rust/components.json"
-  # ExNative links Windows applications with the matching GNU toolchain.
   target_bin=lib/rustlib/${target}/bin
   excluded=(
     --exclude=bin/rust-gdb
     --exclude=bin/rust-gdbgui
     --exclude=bin/rust-lldb
     --exclude=bin/rustdoc.exe
-    "--exclude=$target_bin/gcc-ld"
-    "--exclude=$target_bin/rust-lld.exe"
     "--exclude=$target_bin/rust-objcopy.exe"
     "--exclude=$target_bin/wasm-component-ld.exe"
   )
+  ${pkgs.lib.optionalString gnuBinutils ''
+    excluded+=("--exclude=$target_bin/gcc-ld" "--exclude=$target_bin/rust-lld.exe")
+  ''}
   for archive in $sources; do
     staging=$(mktemp -d)
     tar -xJf "$archive" --strip-components=1 -C "$staging"
@@ -65,15 +74,20 @@ pkgs.runCommand "exnative-sdk-rust-mswin-amd64" {
       done
     done < "$staging/components"
   done
-  # GNU dlltool finds the assembler next to itself when generating import libraries.
-  7zz x -y "-o$PWD/mingw" ${producerArchive} ${assembler.member} >/dev/null
-  install -Dm755 "mingw/${assembler.member}" "$out/$target_bin/self-contained/as.exe"
   test -f "$out/bin/rustc.exe"
   test -f "$out/bin/cargo.exe"
-  test -f "$out/$target_bin/self-contained/ld.exe"
-  test -f "$out/$target_bin/self-contained/dlltool.exe"
   test -f "$out/lib/rustlib/${target}/lib/self-contained/libkernel32.a"
-  test ! -e "$out/$target_bin/rust-lld.exe"
+  ${if gnuBinutils then ''
+    # GNU dlltool finds the assembler next to itself when generating import libraries.
+    7zz x -y "-o$PWD/mingw" ${producerArchive} ${assembler.member} >/dev/null
+    install -Dm755 "mingw/${assembler.member}" "$out/$target_bin/self-contained/as.exe"
+    test -f "$out/$target_bin/self-contained/ld.exe"
+    test -f "$out/$target_bin/self-contained/dlltool.exe"
+    test ! -e "$out/$target_bin/rust-lld.exe"
+  '' else ''
+    test -f "$out/$target_bin/rust-lld.exe"
+    test -f "$out/lib/rustlib/${target}/lib/self-contained/libunwind.a"
+  ''}
   if grep -arlF '/nix/store/' "$out"; then
     printf '%s\n' 'The Windows Rust payload contains a Nix store path.' >&2
     exit 1

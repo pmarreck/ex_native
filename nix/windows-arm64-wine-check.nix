@@ -1,4 +1,4 @@
-{ pkgs, compiler, beam, windowsRust, allocatorSource, guest, hostCompiler ? null }:
+{ pkgs, compiler, beam, windowsRust, windowsArm64Rust, allocatorSource, guest, hostCompiler ? null }:
 let
   hostProbe = hostCompiler != null;
   fixture = ../tests/m1/cross-target.ex;
@@ -43,23 +43,27 @@ in pkgs.runCommand "exnative-mswin-arm64-${pkgs.lib.optionalString hostProbe "co
   printf '%s\n' compiler > root/fixtures/test-mode
 '' else ''
   printf '%s\n' application > root/fixtures/test-mode
+  cp -a -- ${windowsArm64Rust} root/fixtures/rust
+  mkdir -p root/fixtures/project
+  tar -cf - --mode=u+rwX -C ${generated} . | tar -xf - -C root/fixtures/project
   elixir -r ${fixture} -e 'NativeCrossTarget.main()' -- --probe > root/fixtures/flag.expected
   elixir -r ${fixture} -e 'NativeCrossTarget.main()' -- 'display café🍊' > root/fixtures/unicode.expected
 '') + ''
   (cd root; find . -print0 | LC_ALL=C sort -z | cpio --null --create --format=newc --owner=0:0 --quiet | gzip -1) > guest.cpio.gz
-  timeout 500s qemu-system-aarch64 -no-reboot -nodefaults -machine virt -cpu max -smp 4 -m 4096 \
+  timeout 600s qemu-system-aarch64 -no-reboot -nodefaults -machine virt -cpu max -smp 4 -m ${if hostProbe then "4096" else "4608"} \
     -monitor none -serial stdio -display none -nic none -kernel ${guest.linuxPackages.kernel}/Image \
-    -initrd guest.cpio.gz -append 'console=ttyAMA0 rdinit=/init panic=1 loglevel=4' 2>&1 | tee guest.log
-  tr -d '\r' < guest.log > guest.normalized.log
+    -initrd guest.cpio.gz -append 'console=ttyAMA0 rdinit=/init panic=1 loglevel=4' 2>&1 |
+    tr -d '\r' | tee guest.log
 '' + (if hostProbe then ''
   mkdir -p "$out"
-  grep -Fx EXN_WINDOWS_ARM64_COMPILER_PROBE_PASSED guest.normalized.log > "$out/result.txt"
+  grep -Fx EXN_WINDOWS_ARM64_COMPILER_PROBE_PASSED guest.log > "$out/result.txt"
   for field in about help version wine; do
     awk -v begin="EXN_''${field}_BEGIN" -v end="EXN_''${field}_END" \
       '$0 == begin {inside=1; next} $0 == end {inside=0; seen=1; next} inside {print} END {if (!seen) exit 1}' \
-      guest.normalized.log > "$out/$field.txt"
+      guest.log > "$out/$field.txt"
     test -s "$out/$field.txt"
   done
 '' else ''
-  grep -Fx EXN_WINDOWS_ARM64_WINE_PROBE_PASSED guest.normalized.log > "$out"
+  grep -Fx EXN_WINDOWS_ARM64_HOSTED_BUILD_PASSED guest.log
+  grep -Fx EXN_WINDOWS_ARM64_WINE_PROBE_PASSED guest.log > "$out"
 ''))
