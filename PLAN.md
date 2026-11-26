@@ -19,7 +19,6 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## Networking and benchmarking
 
-- [ ] After scoped compatibility, benchmark representative workloads against pinned Elixir under matched conditions, then profile and optimize prime counting, binary record decoding, and mailbox round trips.
 
 ## Platform delivery
 

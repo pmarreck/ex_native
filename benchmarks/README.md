@@ -41,6 +41,59 @@ The same applies to a crash in an Erlang NIF inside the BEAM. A separate OS
 process gives native code a memory isolation and restart boundary.
 [Erlang NIF crash behavior](https://www.erlang.org/doc/apps/erts/erl_nif.html)
 
+## Matched optimized run
+
+ExNative `r376-dc499f` ran with `--fast` on Linux AMD64 with an AMD
+Ryzen Threadripper 3990X. Stock Elixir used Elixir 1.20.5 and OTP 28.5.0.8.
+Each of 270 launches had to print the expected warmup and work checksums
+and exit successfully. The one-CPU comparison used CPU 16. The twelve-CPU
+comparison used CPUs 16 through 27. Each cell gives the median observation
+in milliseconds across nine fresh launches per runtime. Native launches
+used a previously built application. Precompiled Elixir launches loaded the
+previously compiled BEAM files and still started a VM for each sample.
+
+```sh
+taskset -c 16-28 ./bm --samples 9 --cores 12 --json /tmp/exnative-performance.json
+```
+
+| Workload | CPUs | ExNative first output | Elixir source first output | Precompiled BEAM first output | ExNative warmed | Elixir source warmed | Precompiled BEAM warmed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| prime counting | 1 | 19.893 | 412.851 | 254.526 | 25.778 | 25.729 | 25.988 |
+| prime counting | 12 | 17.51 | 398.304 | 242.366 | 25.539 | 26.795 | 25.796 |
+| UTF-8 split and join | 1 | 15.906 | 413.939 | 250.066 | 44.142 | 67.498 | 72.351 |
+| UTF-8 split and join | 12 | 23.545 | 400.587 | 240.545 | 44.115 | 68.859 | 72.561 |
+| binary record decoding | 1 | 13.043 | 417.094 | 254.181 | 229.807 | 29.52 | 29.377 |
+| binary record decoding | 12 | 15.283 | 402.305 | 243.565 | 228.098 | 29.381 | 29.1 |
+| mailbox round trips | 1 | 11.801 | 407.301 | 254.642 | 21.063 | 20.12 | 19.723 |
+| mailbox round trips | 12 | 26.821 | 398.076 | 247.538 | 27.731 | 21.284 | 20.387 |
+| actor Mandelbrot | 1 | 11.452 | 426.241 | 269.536 | 203.243 | 800.814 | 796.276 |
+| actor Mandelbrot | 12 | 16.082 | 458.886 | 259.32 | 28.51 | 97.874 | 98.574 |
+
+Other work was active on the host. A repeat on CPUs 32 through 43
+gave one-CPU prime medians of 26.13 and 26.18 ms and twelve-CPU
+Mandelbrot medians of 24.34 and 98.39 ms for ExNative and precompiled
+BEAM. Process startup varied more than the warmed times. In that repeat,
+native one-CPU prime launch took 3.90 to 79.88 ms, with a 26.04 ms
+median. The repeat used the same work, checksums, and compiler revision.
+
+### What the profiles changed
+
+- The original trial-division loop spent substantial time on generic
+  atom equality and signed remainder. Direct equality for typed atoms and
+  direct numeric guard comparisons brought 150,000-candidate trial division
+  to parity. In a separate one-CPU twelve-sample run with 600,000
+  candidates, the optimized executable took 172.5 ms, the prior executable
+  took 322.0 ms, and precompiled BEAM took 178.4 ms.
+- Borrowed length checks, aligned integer loads, and shared aligned tail
+  views reduced 5.76 million record decodes from 510.8 to 227.9 ms in a
+  twelve-sample one-CPU comparison. Precompiled BEAM took 29.3 ms. This
+  remains the largest warmed performance gap in this suite.
+- Scheduling the root actor on a Tokio worker cut cross-thread wakeups.
+  An independent twelve-worker comparison measured 528.6 to 28.3 ms for
+  mailbox round trips. Precompiled BEAM took 21.8 ms. The original native
+  time varied substantially across cohorts. The one-worker path remained
+  near parity.
+
 ## HTTP loopback
 
 ```sh
@@ -78,21 +131,21 @@ and dependencies.
 
 ### HTTP reference run
 
-One Linux amd64 run on an AMD Ryzen Threadripper 3990X used nine launches
+ExNative `r376-dc499f` ran on an AMD Ryzen Threadripper 3990X with nine launches
 per endpoint and CPU count, 250 warmup requests and 2,000 timed requests
 per launch, and a dedicated client CPU. All 72,000 timed responses passed
 validation. These are medians across launches.
 
 | Server | Server CPUs | First ready line (ms) | Requests/s | p50 (ms) | p99 (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| ExNative | 1 | 3.357 | 6,691 | 0.126 | 0.419 |
-| Phoenix | 1 | 349.097 | 3,614 | 0.236 | 0.855 |
-| ExNative | 12 | 4.450 | 6,770 | 0.134 | 0.212 |
-| Phoenix | 12 | 364.501 | 3,744 | 0.230 | 0.736 |
+| ExNative | 1 | 3.409 | 6,992 | 0.127 | 0.192 |
+| Phoenix | 1 | 356.885 | 3,529 | 0.239 | 0.997 |
+| ExNative | 12 | 4.569 | 7,030 | 0.131 | 0.178 |
+| Phoenix | 12 | 345.099 | 4,014 | 0.229 | 0.329 |
 
 Other work was active on the host. On one CPU, ExNative startup ranged
-from 2.9 to 9.8 ms and Phoenix startup from 340.9 to 372.8 ms. The
-corresponding throughput ranges were 6,270 to 7,407 and 3,496 to 3,813
+from 3.1 to 6.1 ms and Phoenix startup from 347.9 to 442.5 ms. The
+corresponding throughput ranges were 5,523 to 7,199 and 2,895 to 4,048
 requests/s. With one connection in flight, additional scheduler threads
 have limited opportunity to increase throughput.
 
