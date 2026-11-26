@@ -4,12 +4,17 @@ let
     macro = ../tests/m1/macos-arm64-macro.ex;
     argv = ../tests/m1/sdk-macro.ex;
     runtime = ../tests/m1/macos-sdk-runtime.ex;
+    udp = ../tests/networking/darwin-udp-limit.ex;
   };
+  networkLinker = pkgs.writeShellScriptBin "cc" ''
+    exec ${pkgs.stdenv.cc}/bin/cc -L${pkgs.lib.getLib pkgs.libiconv}/lib "$@"
+  '';
 in
 pkgs.runCommand (if withDevelopmentLinker then "exnative-macos-sdk-link-check" else "exnative-macos-sdk-check") {
   nativeBuildInputs = [ pkgs.cctools pkgs.file ];
   allowSubstitutes = false;
   allowedReferences = [ ];
+  __darwinAllowLocalNetworking = withDevelopmentLinker;
 } (''
   test "$(uname -s -m)" = 'Darwin arm64'
   root="$PWD/moved macOS SDK"
@@ -62,8 +67,9 @@ pkgs.runCommand (if withDevelopmentLinker then "exnative-macos-sdk-link-check" e
   done
 '' + pkgs.lib.optionalString withDevelopmentLinker ''
   # The probe supplies the existing development linker. It stays outside the SDK.
+  development_path=${pkgs.lib.makeBinPath [ pkgs.stdenv.cc ]}
   development() {
-    env -i PATH=${pkgs.lib.makeBinPath [ pkgs.stdenv.cc ]}:/usr/bin:/bin \
+    env -i PATH="$development_path:/usr/bin:/bin" \
       HOME="$home" TMPDIR="$temp" LANG=en_US.UTF-8 \
       ERL_FLAGS='+S 2:2' ERL_CRASH_DUMP_SECONDS=0 CARGO_NET_OFFLINE=true \
       DEVELOPER_DIR=${pkgs.apple-sdk} SDKROOT=${pkgs.apple-sdk.sdkroot} \
@@ -84,6 +90,29 @@ pkgs.runCommand (if withDevelopmentLinker then "exnative-macos-sdk-link-check" e
   otool -L macro-app | tail -n +2 > "$out/app.dylibs.txt"
   if grep -aFq '/nix/store/' macro-app; then
     printf '%s\n' 'Compiled application contains a Nix store path.' >&2
+    exit 1
+  fi
+
+  cp -p ${files.udp} udp.ex
+  max_datagram=$(/usr/sbin/sysctl -n net.inet.udp.maxdgram)
+  if ((max_datagram < 1 || max_datagram >= 65507)); then
+    printf '%s\n' 'UDP errno qualification requires a kernel datagram limit below 65507.' >&2
+    exit 1
+  fi
+  size=$((max_datagram + 1))
+  printf '%s\n' "$max_datagram" > "$out/udp-kernel-limit.txt"
+  # This SDK propagates libiconv separately. The clean linker environment supplies it explicitly.
+  development_path=${pkgs.lib.makeBinPath [ networkLinker pkgs.stdenv.cc ]}
+  development "$exn" build udp.ex --actor --release --workers 1 --out udp-app
+  clean env PATH="$sdk/erlang/bin:/usr/bin:/bin" "$sdk/elixir/bin/elixir" \
+    -r udp.ex -e 'NativeDarwinUdpLimit.main()' -- "$size" > "$out/udp.beam.txt"
+  clean ./udp-app "$size" > "$out/udp.native.txt"
+  diff -u "$out/udp.beam.txt" "$out/udp.native.txt"
+  printf '%s\n' '{:error, :emsgsize}' 'received ok' | diff -u - "$out/udp.native.txt"
+  /usr/bin/codesign --verify --strict udp-app
+  otool -L udp-app | tail -n +2 > "$out/udp.dylibs.txt"
+  if grep -aFq '/nix/store/' udp-app; then
+    printf '%s\n' 'Compiled UDP application contains a Nix store path.' >&2
     exit 1
   fi
 '')

@@ -70,6 +70,7 @@ const MATH_DEPENDENCY: &str =
 const TOKIO_DEPENDENCY: &str = "tokio = { version = \"=1.48.0\", default-features = false, features = [\"rt-multi-thread\", \"sync\", \"time\"] }";
 const TOKIO_NET_DEPENDENCY: &str = "tokio = { version = \"=1.48.0\", default-features = false, features = [\"net\", \"rt-multi-thread\", \"sync\", \"time\"] }";
 const SOCKET2_DEPENDENCY: &str = "socket2 = { version = \"=0.6.5\", default-features = false }";
+const LIBC_DEPENDENCY: &str = "libc = { version = \"=0.2.191\", default-features = false }";
 
 #[derive(Clone, Copy)]
 struct Representation<'a> {
@@ -1058,6 +1059,7 @@ fn runtime_package(
         )),
         network.then_some(("tokio", TOKIO_NET_DEPENDENCY, NETWORK_LOCK)),
         network.then_some(("socket2", SOCKET2_DEPENDENCY, NETWORK_LOCK)),
+        udp.then_some(("libc", LIBC_DEPENDENCY, NETWORK_LOCK)),
         graphemes.then_some((
             "unicode-segmentation",
             GRAPHEME_DEPENDENCY,

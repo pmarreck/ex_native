@@ -29,6 +29,10 @@ The qualification targets run on native ARM64. They relocate the package
 to a directory with spaces and verify its pinned toolchain, Unicode macro
 capture, and the generated Rust. The link check supplies development-only
 linker inputs on the builder and exercises compiled applications.
+It also checks that a passive UDP send above the kernel's datagram limit
+returns `{:error, :emsgsize}` and that the next valid send reaches the
+receiver. Native loopback probes compare the actor lifecycle and passive
+TCP and UDP behavior with pinned Elixir at one and four workers.
 
 ```bash
 nix build .#portable-macos-arm64-frontend-check

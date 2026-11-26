@@ -68,6 +68,9 @@ impl UdpError {
 
 impl From<io::Error> for UdpError {
     fn from(error: io::Error) -> Self {
+        if error.raw_os_error() == Some(libc::EMSGSIZE) {
+            return Self::MessageTooLarge;
+        }
         match error.kind() {
             ErrorKind::AddrInUse => Self::AddressInUse,
             ErrorKind::AddrNotAvailable => Self::AddressNotAvailable,

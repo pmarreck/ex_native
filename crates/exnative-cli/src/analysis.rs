@@ -2822,6 +2822,9 @@ pub fn analyze(
     if program.uses_network() {
         program.reachability.dependencies.push("socket2".to_owned());
     }
+    if program.uses_udp() {
+        program.reachability.dependencies.push("libc".to_owned());
+    }
     Ok(program)
 }
 
