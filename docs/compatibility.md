@@ -239,6 +239,10 @@ The compiler combines type restrictions from both sides of a guard conjunction a
 
 `bit_size/1` and `byte_size/1` accept inputs selected from a finite union containing bitstrings. In a guard or a computed pattern width, a nonbitstring fails the match. Ordinary calls report the pinned `ArgumentError`. Tests cover zero width, bounds beyond the input, a width computed from a pinned bitstring, and rounding a three-bit value up to one byte.
 
+A bound rescue can read the argument error from either size operation with
+`Exception.message/1`, including the final newline from pinned Elixir.
+[Bitstring size message fixture](../tests/m3/bit-size-message.ex)
+
 Guard comparisons using either size call narrow the successful branch to
 bitstring layouts when the call is required. Negation preserves an invalid
 operand's failure, and short-circuit disjunction can skip the call. The

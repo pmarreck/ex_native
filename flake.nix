@@ -822,6 +822,7 @@
         tuple-guards = applicationFor patternFixtures "tuple-guards" "NativeTupleArity.main/0" null;
         tuple-guard-invalid = applicationFor patternFixtures "tuple-guard-invalid" "NativeTupleInvalidGuard.main/0" null;
         bit-size-guard = applicationFor patternFixtures "bit-size-guard" "NativeBitSizeGuard.main/0" null;
+        bit-size-message = applicationFor patternFixtures "bit-size-message" "NativeBitSizeMessage.main/0" null;
         map-failure = applicationFor patternFixtures "case" "NativeCase.map_failure/0" null;
         cleanup = applicationFor patternFixtures "cleanup" "NativeCleanup.main/0" null;
         cleanup-else = applicationFor patternFixtures "cleanup" "NativeCleanup.else_result/0" null;

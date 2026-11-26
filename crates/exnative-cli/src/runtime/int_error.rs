@@ -196,7 +196,10 @@ impl RuntimeError {
             .to_vec();
         if matches!(
             error,
-            Self::NonbinaryArgument | Self::InvalidIntegerText | Self::InvalidRadix
+            Self::NonbinaryArgument
+                | Self::InvalidIntegerText
+                | Self::InvalidRadix
+                | Self::BitSizeType
         ) {
             message.push(b'\n');
         }

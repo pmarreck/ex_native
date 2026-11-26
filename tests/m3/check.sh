@@ -114,6 +114,12 @@ check_clean tuple-guard-invalid tuple-guard-invalid NativeTupleInvalidGuard.main
 check_clean bit-size-guard bit-size-guard NativeBitSizeGuard.main $'<<5::size(3)>>\n<<5::size(3)>>\nno branch\n' partial
 check_clean bit-size-guard bit-size-guard NativeBitSizeGuard.main $'fallback\nfallback\nfirst branch\n' binary
 check_clean bit-size-guard bit-size-guard NativeBitSizeGuard.main $'fallback\nfallback\nsecond branch\n' map
+check_clean bit-size-message bit-size-message NativeBitSizeMessage.main $'3\n' bits partial
+check_clean bit-size-message bit-size-message NativeBitSizeMessage.main $'1\n' bytes partial
+printf -v bit_size_error '%s\n' '"errors were found at the given arguments:\n\n  * 1st argument: not a bitstring\n"'
+for operation in bits bytes; do
+    check_clean bit-size-message bit-size-message NativeBitSizeMessage.main "$bit_size_error" "$operation" invalid
+done
 for app in case missing segment; do no_dependencies "$app" ordered-case; done
 
 run 1 exn check "$sources/case.ex" --native --entry NativeCase.composite_key/0 --diagnostics json
