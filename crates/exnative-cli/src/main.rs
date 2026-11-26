@@ -190,8 +190,13 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
         ["--about"] => {
             let platform = option_env!("EXN_BUILD_PLATFORM").unwrap_or("unpackaged");
             let variant = option_env!("EXN_BUILD_VARIANT").unwrap_or("unpackaged");
+            let variant = if variant.is_empty() {
+                String::new()
+            } else {
+                format!(" VARIANT={variant}")
+            };
             println!(
-                "exnative {} ({}) | Elixir to native executables | PF={platform} VARIANT={variant}",
+                "exnative {} ({}) | Elixir to native executables | PF={platform}{variant}",
                 env!("CARGO_PKG_VERSION"),
                 revision()
             );

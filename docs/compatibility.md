@@ -132,7 +132,9 @@ profiles. The development CLI checks both PE machine headers and Nix
 store independence. Pinned Wine runs the amd64 fixture. A separate
 AArch64 Linux guest runs the ARM64 fixture under pinned Wine. Both compare
 flag handling, Unicode arguments, stdout, and binary matching with Elixir.
-Native Windows runtime and compiler-host qualification remain open.
+The Windows AMD64 compiler and relocated Elixir and OTP frontend also pass
+source checks and Rust emission under pinned Wine. Native Windows hosts
+remain unverified. [Windows compiler qualification](windows-compiler-host.md)
 
 ## Native executable size
 

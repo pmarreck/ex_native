@@ -10,6 +10,7 @@ checks+=(.#checks.x86_64-linux.wasiCompilerProbe)
 checks+=(.#checks.x86_64-linux.arm64CompilerProbe)
 checks+=(.#checks.x86_64-linux.sdkLinuxAmd64)
 checks+=(.#checks.x86_64-linux.actorNetworking)
+checks+=(.#checks.x86_64-linux.windowsCompiler .#checks.x86_64-linux.windowsFrontend)
 test_all() {
   nix build "${checks[@]}" --no-link -L &&
     nix run .#host-check &&

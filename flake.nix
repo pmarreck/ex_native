@@ -15,7 +15,7 @@
       pkgs = import nixpkgs { inherit system; overlays = [ rust-overlay.overlays.default ]; };
       rust = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
       darwin = import nixpkgs { system = "aarch64-darwin"; overlays = [ rust-overlay.overlays.default ]; };
-      macosArm64Host = darwin.runCommand "exnative-dfd97c8-macos-arm64-native-host" {
+      macosArm64Host = darwin.runCommand "exnative-macos-arm64-native-host" {
         allowSubstitutes = false;
       } ''
         test "$(uname -s)" = Darwin
@@ -344,6 +344,23 @@
         grep -q '<nix>:openssl' "$out/crypto-dylibs.txt"
         head -1 ${macosBeam.elixir_1_20}/bin/elixir |
           sed -E 's@/nix/store/[a-z0-9]+-@<nix>:@g' >"$out/elixir-shebang.txt"
+      '';
+      windowsAmd64Compiler = import ./nix/windows-compiler-host.nix {
+        inherit pkgs rustSpec compilerSources compilerVendor unicodeCaseData;
+        revision = if self ? revCount && self ? shortRev
+          then "r${toString self.revCount}-${builtins.substring 0 6 self.shortRev}"
+          else "revision unavailable";
+      };
+      windowsAmd64Frontend = import ./nix/windows-frontend-fixture.nix {
+        inherit pkgs elixir;
+        erlang = beam.erlang;
+        compiler = windowsAmd64Compiler;
+      };
+      windowsAmd64WineCheck = mode: product: pkgs.runCommand "exnative-mswin-amd64-${mode}-wine-check" {
+        nativeBuildInputs = [ pkgs.wine64Packages.minimal pkgs.llvmPackages.llvm ];
+        allowedReferences = [ ];
+      } ''
+        bash ${./tests/m1/check-windows-host.sh} ${mode} ${product} "$out" ${./tests/m1/windows-host-macro.ex}
       '';
       sdkVendor = pkgs.symlinkJoin {
         name = "exnative-sdk-vendor";
@@ -1899,6 +1916,10 @@
         release-check = releaseCheck;
         cross-application-probes = crossApplications;
         compiler-linux-arm64 = arm64Compiler;
+        compiler-mswin-amd64 = windowsAmd64Compiler;
+        frontend-mswin-amd64-fixture = windowsAmd64Frontend;
+        compiler-mswin-amd64-wine-check = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
+        frontend-mswin-amd64-wine-check = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;
         compiler-wasi = wasiCompilerBundle;
         wasi-compiler-probe = wasiCompilerProbe;
         application-notices = applicationNotices;
@@ -1917,6 +1938,10 @@
         sdk = macosSdkCheck;
         sdk-link = macosSdkLinkCheck;
       };
-      checks.${system} = { inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe; };
+      checks.${system} = {
+        inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
+        windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
+        windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;
+      };
     };
 }
