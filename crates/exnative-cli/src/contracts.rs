@@ -377,7 +377,7 @@ impl SpecType {
             (ExprKind::ActorWait { after, .. }, _) => {
                 after.diverges() || self.accepts_value(after, shapes, scope)
             }
-            (ExprKind::ActorReceive { matcher, after }, _) => {
+            (ExprKind::ActorReceive { matcher, after, .. }, _) => {
                 (matcher.diverges() || self.accepts_value(matcher, shapes, scope))
                     && after.as_ref().is_none_or(|(_, result)| {
                         result.diverges() || self.accepts_value(result, shapes, scope)

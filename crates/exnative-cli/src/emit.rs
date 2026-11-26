@@ -2887,15 +2887,16 @@ fn expression<'a>(
             )
             .unwrap();
         }
-        ExprKind::ActorWait { timeout, after } => {
+        ExprKind::ActorWait { timeout, after, .. } => {
             rust.push_str("{ let _timeout = ");
             expression(timeout, indices, rust, line, mappings, representation);
             let delay = actor_delay("_timeout", timeout.ty, representation);
-            write!(rust, "; actor_runtime::wait(({delay})?).await; ").unwrap();
+            let delay = actor_sourced_delay(&format!("({delay})"), expr, representation);
+            write!(rust, "; actor_runtime::wait({delay}?).await; ").unwrap();
             expression(after, indices, rust, line, mappings, representation);
             rust.push_str(" }");
         }
-        ExprKind::ActorReceive { matcher, after } => {
+        ExprKind::ActorReceive { matcher, after, .. } => {
             let ExprKind::Case { clauses, .. } = &matcher.kind else {
                 unreachable!()
             };
@@ -2938,7 +2939,8 @@ fn expression<'a>(
             }
             rust.push_str("None => ");
             if let Some((_, fallback)) = after {
-                rust.push_str("{ let _ = _delay?; ");
+                let delay = actor_sourced_delay("_delay", expr, representation);
+                write!(rust, "{{ let _ = {delay}?; ").unwrap();
                 emit_rescue_result(
                     fallback,
                     expr.ty,
@@ -6634,6 +6636,25 @@ fn emit_protected<'a>(
     rust.push_str(") })()");
 }
 
+fn actor_sourced_delay(
+    delay: &str,
+    expression: &TypedExpr,
+    representation: Representation<'_>,
+) -> String {
+    if let Some(span) = expression.actor_timeout_failure_span()
+        && let Some(origin) = representation
+            .actor_frames
+            .get(&actor_frames::site(expression))
+        && representation
+            .actor_failures
+            .is_some_and(|failures| failures.timeout_value.is_some())
+    {
+        let error = located_error("error".into(), origin, span);
+        return format!("{delay}.map_err(|error| {error})");
+    }
+    delay.to_owned()
+}
+
 fn actor_delay(value: &str, ty: Type, representation: Representation<'_>) -> String {
     let invalid = "Err(RuntimeError::InvalidTimeout)";
     let checked = |value| {
@@ -7151,6 +7172,10 @@ fn emit_actor_failures(
     if let Some(layout) = failures.cond_clause {
         let reason = coerce("reason", layout, target, shapes);
         writeln!(rust, r#"        RuntimeError::CondClause => {{ let reason = crate::ExnShared::new(("cond_clause", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
+    }
+    if let Some(layout) = failures.timeout_value {
+        let reason = coerce("reason", layout, target, shapes);
+        writeln!(rust, r#"        RuntimeError::InvalidTimeout => {{ let reason = crate::ExnShared::new(("timeout_value", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = failures.badarg {
         let reason = coerce("reason", layout, target, shapes);

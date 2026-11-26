@@ -497,6 +497,28 @@ for mode in direct wrapped; do
     expect_banner "$stderr" "** (CondClauseError) $message"
 done
 
+timeout_source="$sources/receive-timeout.ex"
+timeout_caller=$(source_line receive-timeout 'result = selective(timeout)') || die 'missing receive timeout caller'
+timeout_expression="${logger}NativeActorReceiveTimeout.main()"
+timeout_error=$'** (ErlangError) Erlang error: :timeout_value\n'
+for mode in wait selective wrapped; do
+    function=$mode
+    if [[ $mode == wrapped ]]; then function=selective; fi
+    origin=$(source_line receive-timeout "def $function(") || die 'missing receive timeout origin'
+    printf -v output_text 'timeout_value\n%s\n%s\n%s\n' "$function" "$timeout_source" "$origin"
+    if [[ $mode == wrapped ]]; then
+        printf -v output_text '%swrapped\n%s\n%s\n' "$output_text" "$timeout_source" "$timeout_caller"
+    fi
+    for timeout in -1 4294967296 123456789012345678901 -123456789012345678901; do
+        exact monitor-receive-timeout receive-timeout "$timeout_expression" "$output_text" "$timeout_error" "$mode" "$timeout"
+    done
+done
+for mode in wait wrapped; do
+    exact monitor-receive-timeout receive-timeout "$timeout_expression" $'timed out\n:normal\n' '' "$mode" 0
+done
+exact monitor-receive-timeout receive-timeout "$timeout_expression" \
+    $'matched before timeout validation\n:normal\n' '' primed -1
+
 origin=$(source_line function-clause 'def choose("known"') || die 'missing function clause origin'
 caller=$(source_line function-clause 'result = choose(value') || die 'missing function clause caller'
 for mode in direct wrapped; do

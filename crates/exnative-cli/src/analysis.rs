@@ -1234,6 +1234,7 @@ pub struct ActorFailures {
     pub builtin_arguments: BTreeSet<Type>,
     pub source_arguments: BTreeSet<Type>,
     pub cond_clause: Option<Type>,
+    pub timeout_value: Option<Type>,
     pub function_clause: Option<FunctionClauseFailureLayout>,
 }
 
@@ -1366,6 +1367,18 @@ pub struct TypedExpr {
 }
 
 impl TypedExpr {
+    pub fn actor_timeout_failure_span(&self) -> Option<&Span> {
+        match &self.kind {
+            ExprKind::ActorWait {
+                timeout_failure, ..
+            }
+            | ExprKind::ActorReceive {
+                timeout_failure, ..
+            } => timeout_failure.as_ref(),
+            _ => None,
+        }
+    }
+
     pub fn first_tuple_atom(&self) -> Option<&str> {
         match &self.kind {
             ExprKind::Tuple(items) => items.first().and_then(|item| match &item.kind {
@@ -1511,7 +1524,7 @@ impl TypedExpr {
                 (from_ref(body.as_ref()), &[], None)
             }
             ExprKind::ForEnumerable { prepare, body } => (from_ref(prepare), from_ref(body), None),
-            ExprKind::ActorReceive { matcher, after } => {
+            ExprKind::ActorReceive { matcher, after, .. } => {
                 let (duration, body) =
                     after.as_ref().map_or((&[][..], None), |(duration, body)| {
                         (from_ref(duration.as_ref()), Some(body.as_ref()))
@@ -1609,6 +1622,7 @@ impl TypedExpr {
             | ExprKind::ActorWait {
                 timeout: left,
                 after: right,
+                ..
             }
             | ExprKind::ActorSpawn {
                 callback: left,
@@ -1869,7 +1883,7 @@ impl TypedExpr {
                 .all(|member| matches!(member, DotFieldAccess::Missing | DotFieldAccess::BadMap)),
             ExprKind::Block(items) => items.last().is_some_and(Self::diverges),
             ExprKind::ActorWait { after, .. } => after.diverges(),
-            ExprKind::ActorReceive { matcher, after } => {
+            ExprKind::ActorReceive { matcher, after, .. } => {
                 matcher.diverges() && after.as_ref().is_none_or(|(_, body)| body.diverges())
             }
             ExprKind::Case { clauses, .. } => clauses.iter().all(|clause| clause.body.diverges()),
@@ -2130,6 +2144,7 @@ pub enum ExprKind {
     ActorReceive {
         matcher: Box<TypedExpr>,
         after: Option<(Box<TypedExpr>, Box<TypedExpr>)>,
+        timeout_failure: Option<Span>,
     },
     ActorSpawn {
         callback: Box<TypedExpr>,
@@ -2143,6 +2158,7 @@ pub enum ExprKind {
     ActorWait {
         timeout: Box<TypedExpr>,
         after: Box<TypedExpr>,
+        timeout_failure: Option<Span>,
     },
     FunctionRef,
     FunctionArity(Box<TypedExpr>, Vec<i64>),
@@ -3034,6 +3050,7 @@ fn lower_functions<'a>(
                     reasons.insert(arithmetic.reason);
                 }
                 reasons.extend(failures.cond_clause);
+                reasons.extend(failures.timeout_value);
                 reasons.extend(failures.badarg);
                 if let Some(layout) = &failures.function_clause {
                     reasons.insert(layout.reason);
@@ -3191,6 +3208,7 @@ impl Analyzer<'_> {
         let mut has_arithmetic = false;
         let mut has_badarg = false;
         let mut has_cond_clause = false;
+        let mut has_timeout_value = false;
         let mut function_arguments = BTreeSet::new();
         while let Some(body) = pending.pop() {
             body.walk(&mut |expr| match &expr.kind {
@@ -3272,6 +3290,7 @@ impl Analyzer<'_> {
                 kind => {
                     has_arithmetic |= actor_division_name(kind).is_some();
                     has_cond_clause |= cond_failure_span(kind, &self.shapes).is_some();
+                    has_timeout_value |= expr.actor_timeout_failure_span().is_some();
                     for (exception, ty) in match_exception_terms(kind) {
                         if (matches!(exception, MatchException::Key | MatchException::MapKey | MatchException::BadFunction | MatchException::BadArity)
                             || matches!(kind, ExprKind::MapField { .. })
@@ -3291,6 +3310,7 @@ impl Analyzer<'_> {
             && !has_arithmetic
             && !has_badarg
             && !has_cond_clause
+            && !has_timeout_value
             && function_arguments.is_empty()
         {
             return None;
@@ -3316,6 +3336,7 @@ impl Analyzer<'_> {
         let stack = self.shapes.list(Some(frame));
         let badarg = has_badarg.then(|| self.shapes.tuple(vec![Type::Atom, stack]));
         let cond_clause = has_cond_clause.then(|| self.shapes.tuple(vec![Type::Atom, stack]));
+        let timeout_value = has_timeout_value.then(|| self.shapes.tuple(vec![Type::Atom, stack]));
         let arithmetic = operands.map(|operands| ArithmeticFailureLayout {
             operands,
             reason: self.shapes.tuple(vec![Type::Atom, stack]),
@@ -3376,6 +3397,7 @@ impl Analyzer<'_> {
             builtin_arguments,
             source_arguments,
             cond_clause,
+            timeout_value,
             function_clause,
         })
     }
@@ -4560,6 +4582,37 @@ impl Analyzer<'_> {
         if self.target == Target::Native {
             return Err(self.actor_error("receive", &expr.span));
         }
+        let timeout_failure = timeout
+            .filter(|(duration, _)| match &duration.node {
+                Node::Variable { .. } => true,
+                Node::Integer { decimal } => decimal.parse::<u32>().is_err(),
+                _ => false,
+            })
+            .and_then(|_| {
+                let definition = self.definitions[caller];
+                let Implementation::Direct { body, .. } = definition.implementation.as_ref()?
+                else {
+                    return None;
+                };
+                // OTP uses the line preceding wait_timeout in the bytecode. A call in a
+                // receive clause can change that line even when no message matches it.
+                let inert_clauses = clauses.iter().all(|clause| {
+                    clause.guards.is_empty()
+                        && matches!(
+                            clause.patterns.as_slice(),
+                            [pattern] if matches!(
+                                &pattern.node,
+                                PatternNode::Literal { value } if matches!(value.node, Node::Atom { .. })
+                            )
+                        )
+                        && matches!(
+                            clause.body.node,
+                            Node::Atom { .. } | Node::Binary { .. } | Node::Integer { .. }
+                        )
+                });
+                (!definition.lifted && std::ptr::eq(expr, body) && inert_clauses)
+                    .then(|| definition.span.clone())
+            });
         let after = if let Some((duration, body)) = timeout {
             Some((
                 Box::new(self.expression(duration, caller, params)?),
@@ -4589,7 +4642,14 @@ impl Analyzer<'_> {
             let (timeout, after) = after
                 .unwrap_or_else(|| (literal("duration", "infinity"), literal("parked", "nil")));
             self.record_capability("actor-wait", "receive after");
-            return Ok((after.ty, ExprKind::ActorWait { timeout, after }));
+            return Ok((
+                after.ty,
+                ExprKind::ActorWait {
+                    timeout,
+                    after,
+                    timeout_failure,
+                },
+            ));
         }
         self.record_capability("actor-context", "receive");
         self.record_capability("selective-receive", "receive");
@@ -4627,7 +4687,14 @@ impl Analyzer<'_> {
             ty: matched,
             kind,
         });
-        Ok((ty, ExprKind::ActorReceive { matcher, after }))
+        Ok((
+            ty,
+            ExprKind::ActorReceive {
+                matcher,
+                after,
+                timeout_failure,
+            },
+        ))
     }
 
     fn record_capability(&mut self, capability: &str, operation: &str) {

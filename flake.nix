@@ -1367,6 +1367,10 @@
           monitor-cond = applicationTargetWith "actor" ./tests/m9 "cond-clause" "NativeCondClause.monitor_cond/0" {
             inherit actorVendor;
           };
+          monitor-receive-timeout = applicationTargetWith "actor" ./tests/m9 "receive-timeout" "NativeActorReceiveTimeout.main/0" {
+            inherit actorVendor;
+            cargoVendor = bigintVendor;
+          };
           rescue-cond = applicationFor ./tests/m9 "cond-clause" "NativeCondClause.rescue_cond/0" null;
           monitor-function-clause = applicationTargetWith "actor" ./tests/m9 "function-clause" "NativeFunctionClause.monitor_clause/0" {
             inherit actorVendor;

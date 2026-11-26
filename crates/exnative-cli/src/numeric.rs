@@ -187,11 +187,11 @@ impl Proof<'_> {
                 }
                 Ok(None)
             }
-            ExprKind::ActorWait { timeout, after } => {
+            ExprKind::ActorWait { timeout, after, .. } => {
                 self.expression(timeout, bindings)?;
                 self.expression(after, bindings)
             }
-            ExprKind::ActorReceive { matcher, after } => {
+            ExprKind::ActorReceive { matcher, after, .. } => {
                 if let Some((duration, _)) = after {
                     self.expression(duration, bindings)?;
                 }

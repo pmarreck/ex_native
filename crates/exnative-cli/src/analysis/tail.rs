@@ -199,7 +199,7 @@ fn mark_tail(
         }),
         ExprKind::ShortBoolean(_, _, right) => mark_tail(right, members, mechanism),
         ExprKind::ActorWait { after, .. } => mark_tail(after, members, mechanism),
-        ExprKind::ActorReceive { matcher, after } => {
+        ExprKind::ActorReceive { matcher, after, .. } => {
             let matched = mark_tail(matcher, members, mechanism);
             let expired = after
                 .as_mut()

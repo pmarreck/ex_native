@@ -75,6 +75,7 @@ fn collect_calls<'a>(
 
 fn actor_failure(expression: &TypedExpr) -> bool {
     actor_division_name(&expression.kind).is_some()
+        || expression.actor_timeout_failure_span().is_some()
         || matches!(
             &expression.kind,
             ExprKind::Cond(_)
@@ -134,7 +135,7 @@ fn is_tail_child(kind: &ExprKind, child: &TypedExpr) -> bool {
         ExprKind::ShortBoolean(_, _, right) | ExprKind::ActorWait { after: right, .. } => {
             ptr::eq(right.as_ref(), child)
         }
-        ExprKind::ActorReceive { matcher, after } => {
+        ExprKind::ActorReceive { matcher, after, .. } => {
             ptr::eq(matcher.as_ref(), child)
                 || after
                     .as_ref()
