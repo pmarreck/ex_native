@@ -634,7 +634,9 @@ The linux-amd64 SDK contains the frontend, linker, Rust toolchain, vendored crat
 The linux-arm64 SDK builds static AArch64 applications. The isolated
 user-mode QEMU check runs the AArch64 compiler, pinned frontend, Cargo, and
 Rust. It checks release, small, fast, and a one-worker actor application.
-The test invokes AArch64 executables through the emulator. Direct child
-execution and Cargo build scripts require native ARM64 or kernel support for
-nested execution. Native hardware qualification remains open.
+The test invokes AArch64 executables through the emulator. The separate
+`nix build .#sdk-linux-arm64-system-check` boots an AArch64 Linux guest
+without a Nix store or system compiler. It verifies direct child execution,
+Cargo build scripts, and the exact HTTP response from the compiled TCP
+application. Native hardware qualification remains open.
 [Arm64 SDK check](../tests/m1/sdk-arm64-host.sh)
