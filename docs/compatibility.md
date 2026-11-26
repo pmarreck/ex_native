@@ -704,7 +704,9 @@ The test invokes AArch64 executables through the emulator. The separate
 `nix build .#sdk-linux-arm64-system-check` boots an AArch64 Linux guest
 without a Nix store or system compiler. It verifies direct child execution,
 Cargo build scripts, and the exact HTTP response from the compiled TCP
-application. Native hardware qualification remains open.
+application. The `r329-fcf01c` SDK passed the guest check and its archive
+passed compression, revision, and Nix reference checks. Native hardware
+qualification remains open.
 [Arm64 SDK check](../tests/m1/sdk-arm64-host.sh)
 
 The macOS ARM64 SDK archive includes the relocated pinned frontend, compiler,
