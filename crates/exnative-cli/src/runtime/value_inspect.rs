@@ -206,11 +206,11 @@ impl ValueInspection {
         }
     }
 
-    fn document_break(&mut self, separator: &[u8]) {
+    fn document_break(&mut self, separator: &[u8], padding: u32) {
         let start = self.text.len();
         self.text.extend_from_slice(separator);
         if let Some(layout) = &mut self.layout {
-            layout.group_break(start..self.text.len());
+            layout.group_break(start..self.text.len(), padding);
         }
     }
 

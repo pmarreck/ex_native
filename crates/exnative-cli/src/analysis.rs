@@ -181,6 +181,7 @@ pub enum Adapter {
     InspectConcat,
     InspectBreak { separator: bool },
     InspectGroup,
+    InspectNest,
     ExceptionMessage,
     Argv,
     Join { separator: bool },
@@ -379,6 +380,7 @@ impl Adapter {
                 separator: arity == 1,
             }),
             ("Inspect.Algebra", "group", 1) => Some(Self::InspectGroup),
+            ("Inspect.Algebra", "nest", 2) => Some(Self::InspectNest),
             ("Exception", "message", 1) => Some(Self::ExceptionMessage),
             ("System", "argv", 0) => Some(Self::Argv),
             ("math", name, arity) => MathFunction::resolve(name, arity).map(Self::Math),
@@ -632,6 +634,7 @@ impl Adapter {
             Self::InspectBreak { separator: false } => "Inspect.Algebra.break/0",
             Self::InspectBreak { separator: true } => "Inspect.Algebra.break/1",
             Self::InspectGroup => "Inspect.Algebra.group/1",
+            Self::InspectNest => "Inspect.Algebra.nest/2",
             Self::ExceptionMessage => "Exception.message/1",
             Self::StringToCharlist => "String.to_charlist/1",
             Self::Grapheme(operation) => operation.name(),
@@ -864,9 +867,10 @@ impl Adapter {
             Self::IoInspect { .. } => "io-inspection",
             Self::KeywordGet { .. } => "keyword-lookup",
             Self::Inspect { .. } => "scalar-inspection",
-            Self::InspectConcat | Self::InspectBreak { .. } | Self::InspectGroup => {
-                "custom-inspect"
-            }
+            Self::InspectConcat
+            | Self::InspectBreak { .. }
+            | Self::InspectGroup
+            | Self::InspectNest => "custom-inspect",
             Self::ExceptionMessage => "exception-message",
             Self::StringToCharlist | Self::ListToString | Self::ListToCharlist => "utf8-chardata",
             Self::Grapheme(GraphemeOp::Codepoints | GraphemeOp::NextCodepoint) => "utf8-codepoints",
@@ -5766,6 +5770,11 @@ impl Analyzer<'_> {
             }
             Adapter::InspectGroup => {
                 return self.inspection_group(args.next().expect("resolved group arity"));
+            }
+            Adapter::InspectNest => {
+                let document = args.next().expect("resolved nest arity");
+                let level = args.next().expect("resolved nest arity");
+                return self.inspection_nest(document, level);
             }
             Adapter::ExceptionMessage => {
                 let value = args.next().expect("resolved Exception.message arity");

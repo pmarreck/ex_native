@@ -130,8 +130,17 @@ pub(super) fn append_document(rust: &mut String, layout: &InspectionDocumentLayo
             }
             rust.push_str("} ");
         }
-        Document::Break => {
-            rust.push_str("out.document_break(document.1.as_bytes()); ");
+        Document::Break(padding) => {
+            write!(
+                rust,
+                "out.document_break(document.1.as_bytes(), {padding}); "
+            )
+            .unwrap();
+        }
+        Document::Nest(body) => {
+            rust.push_str("{ let document = &document.1; ");
+            append_document(rust, body, output);
+            rust.push_str("} ");
         }
         Document::Group(body) => {
             rust.push_str("{ out.begin_group(); let document = &document.1; ");

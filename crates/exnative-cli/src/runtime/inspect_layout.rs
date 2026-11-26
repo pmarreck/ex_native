@@ -57,7 +57,12 @@ struct InspectionSection {
 
 enum InspectionSectionKind {
     Container(SectionStyle, Vec<usize>),
-    Group(Vec<std::ops::Range<usize>>),
+    Group(Vec<InspectionBreak>),
+}
+
+struct InspectionBreak {
+    range: std::ops::Range<usize>,
+    padding: u32,
 }
 
 struct InspectionLayout {
@@ -117,12 +122,12 @@ impl InspectionLayout {
         separators.push(offset);
     }
 
-    fn group_break(&mut self, range: std::ops::Range<usize>) {
+    fn group_break(&mut self, range: std::ops::Range<usize>, padding: u32) {
         let index = *self.active.last().expect("break belongs to a group");
         let InspectionSectionKind::Group(breaks) = &mut self.sections[index].kind else {
             unreachable!("break belongs to a group");
         };
-        breaks.push(range);
+        breaks.push(InspectionBreak { range, padding });
     }
 
     fn end(&mut self, closing_start: usize, end: usize) {
@@ -216,9 +221,9 @@ impl FormattedInspection<'_> {
             InspectionSectionKind::Container(style, separators) => (*style, separators),
             InspectionSectionKind::Group(breaks) => {
                 let mut start = section.start;
-                for range in breaks {
+                for InspectionBreak { range, padding } in breaks {
                     self.write(start, range.start);
-                    self.newline(indentation);
+                    self.newline(indentation + *padding as usize);
                     start = range.end;
                 }
                 self.write(start, section.end);

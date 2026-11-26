@@ -1684,6 +1684,24 @@
             inner_group) grep -F 'strict breaks without inner groups' algebra-group-unsupported.err ;;
           esac
         done
+        for word in "" left "é🍊"; do
+          for separator in "" "é!"; do
+            elixir -r ${./tests/upstream/inspect-algebra-nest.ex} -e "NativeNestInspect.main()" -- "$word" "$separator" > algebra-nest-beam.out
+            ${applicationFor ./tests/upstream "inspect-algebra-nest" "NativeNestInspect.main/0" null} "$word" "$separator" > algebra-nest-native.out
+            diff -u algebra-nest-beam.out algebra-nest-native.out
+          done
+        done
+        for entry in cursor reset negative dynamic mode inner_group; do
+          if exn check ${./tests/upstream/inspect-algebra-nest.ex} --native --entry "NativeNestInspect.$entry/0" > algebra-nest-check.out 2> algebra-nest-check.err; then
+            echo "unsupported nested Inspect document unexpectedly compiled: $entry" >&2
+            exit 1
+          fi
+          case "$entry" in
+            cursor|reset|negative|dynamic) grep -F 'requires a supported nonnegative literal indentation' algebra-nest-check.err ;;
+            mode) grep -F 'no native definition or adapter for Inspect.Algebra.nest/3' algebra-nest-check.err ;;
+            inner_group) grep -F 'strict breaks without inner groups' algebra-nest-check.err ;;
+          esac
+        done
         for text in "" café; do
           elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeMapInspect.main()" -- "$text" > map-beam.out
           ${applicationFor ./tests/upstream "inspect-scalars" "NativeMapInspect.main/0" bigintVendor} "$text" > map-native.out
