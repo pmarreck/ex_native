@@ -129,6 +129,10 @@ check_clean length-guard length-guard NativeLengthGuard.main $'{:empty, 0}\nothe
 check_clean length-guard length-guard NativeLengthGuard.main $'{:empty, 0}\nother\n' list
 check_clean length-guard length-guard NativeLengthGuard.main $'length failed\nother\n' improper café
 check_clean length-guard length-guard NativeLengthGuard.main $'length failed\ntuple or nonempty list\n' tuple café
+check_clean map-key-guard map-key-guard NativeMapKeyGuard.main $'[known: "café"]\nother\nother\n' known café
+check_clean map-key-guard map-key-guard NativeMapKeyGuard.main $'[known: "café"]\nfirst branch\nfirst branch\n' other café
+check_clean map-key-guard map-key-guard NativeMapKeyGuard.main $'map key guard failed\nfirst branch\nother\n' bytes café
+check_clean map-key-guard map-key-guard NativeMapKeyGuard.main $'map key guard failed\nother\nother\n' absent
 check_clean bit-size-message bit-size-message NativeBitSizeMessage.main $'3\n' bits partial
 check_clean bit-size-message bit-size-message NativeBitSizeMessage.main $'1\n' bytes partial
 printf -v bit_size_error '%s\n' '"errors were found at the given arguments:\n\n  * 1st argument: not a bitstring\n"'

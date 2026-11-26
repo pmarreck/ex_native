@@ -145,6 +145,16 @@ fn case_guard_result(guard: &Expr, versions: &[u32], ty: Type, shapes: &Shapes) 
                 other => other,
             }
         }
+        [first, second] if name == "is_map_key" => {
+            let map = if module == "erlang" { second } else { first };
+            if matches!(map.node, Node::Variable { version } if versions.contains(&version))
+                && TypePredicate::Map.result_for(ty, shapes) == Some(false)
+            {
+                GuardFact::Invalid
+            } else {
+                GuardFact::Unknown
+            }
+        }
         [left, right] => {
             use crate::compare::Comparison::*;
             let Some(comparison) = crate::compare::Comparison::from_call(name) else {
@@ -1986,11 +1996,6 @@ fn guard_may_succeed(guard: &Expr, version: u32, ty: Type, shapes: &Shapes) -> b
         {
             guard_may_succeed(left, version, ty, shapes)
                 || guard_may_succeed(right, version, ty, shapes)
-        }
-        [first, second] if name == "is_map_key" => {
-            let map = if module == "erlang" { second } else { first };
-            !matches!(map.node, Node::Variable { version: operand } if operand == version)
-                || TypePredicate::Map.result_for(ty, shapes) != Some(false)
         }
         _ => true,
     }
