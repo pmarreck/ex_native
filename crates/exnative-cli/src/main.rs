@@ -230,10 +230,20 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
     )
     .map_err(|(status, error)| (status, error.source_excerpt(&options.source, json)))?;
     let entry = select_entry(options.entry, script_entry, &definitions, &options.source)?;
-    let program = analysis::analyze(&definitions, entry, options.target).map_err(|error| {
+    let mut program = analysis::analyze(&definitions, entry, options.target).map_err(|error| {
         let status = if error.code == "EXN-INTERNAL" { 70 } else { 1 };
         (status, error.source_excerpt(&options.source, json))
     })?;
+    if matches!(options.action, Action::Build | Action::Run)
+        && options.link_target == LinkTarget::Host
+        && options.profile != ApplicationProfile::Small
+        && sdk.as_ref().map_or_else(
+            || option_env!("EXN_OTP_RYU").is_some_and(|path| Path::new(path).is_file()),
+            toolchain::Toolchain::has_native_float_archive,
+        )
+    {
+        program.enable_float_diagnostic_text();
+    }
     if let LinkTarget::Cross(target) = options.link_target {
         if !(program.foreign.is_empty() && program.shared_foreign.is_empty()) {
             return Err((
@@ -804,7 +814,7 @@ fn build(
         .args([
             "--arg",
             "floatText",
-            if program.uses_float_text() {
+            if program.links_float_text() {
                 "true"
             } else {
                 "false"

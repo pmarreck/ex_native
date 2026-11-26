@@ -64,6 +64,35 @@ ELIXIR
 run 0 "$exn" run text.ex --native --fast -- café🍊
 expect_bytes "$stdout" $'true\n1.25\n'
 
+cat >float-blame.ex <<'ELIXIR'
+defmodule PortableFloatBlame do
+  def main do
+    [left, right] = System.argv()
+    left = elem(Float.parse(left), 0)
+    right = elem(Float.parse(right), 0)
+    IO.puts(multiply(left, right) == 0.0)
+  end
+
+  defp multiply(left, right), do: left * right
+end
+ELIXIR
+overflow=(1000000000000000.0 1.0e305)
+run 1 "$sdk/elixir/bin/elixir" -r float-blame.ex -e 'PortableFloatBlame.main()' -- "${overflow[@]}"
+expect_bytes "$stdout" ''
+head -n 4 "$stderr" > float-blame.expected || exit
+run 0 "$exn" build float-blame.ex --native --release --out float-blame
+run 0 ./float-blame 1.5 2.0
+expect_bytes "$stdout" $'false\n'
+expect_bytes "$stderr" ''
+run 1 ./float-blame "${overflow[@]}"
+expect_bytes "$stdout" ''
+diff -u float-blame.expected "$stderr" || die 'float overflow diagnostics differ from pinned Elixir'
+
+run 0 "$exn" build float-blame.ex --native --small --out float-small
+run 1 ./float-small "${overflow[@]}"
+expect_bytes "$stdout" ''
+expect_bytes "$stderr" $'** (ArithmeticError) bad argument in arithmetic expression\n'
+
 run 0 "$libraries/oracle"
 cp -- "$stdout" c-expected || exit
 run 0 "$exn" build ffi.ex --native --release --link-static "$libraries/libexnative-fixture.a" --out ffi
@@ -72,6 +101,12 @@ run 0 ./ffi
 diff -u c-expected "$stdout" || die 'C ABI output differs from the C oracle'
 
 cp -- "$manifest" known-toolchain.json || exit
+jq '.native.ryu = "missing-ryu/lib"' known-toolchain.json >"$manifest" || exit
+run 0 "$exn" build float-blame.ex --native --release --out float-without-ryu
+run 1 ./float-without-ryu "${overflow[@]}"
+expect_bytes "$stdout" ''
+expect_bytes "$stderr" $'** (ArithmeticError) bad argument in arithmetic expression\n'
+
 jq '.version = 2' known-toolchain.json >"$manifest" || exit
 run 2 "$exn" check hello.ex --native --diagnostics json
 jq -e '.code == "EXN-INVOCATION" and (.message | endswith("uses unsupported toolchain version 2"))' "$stderr" >/dev/null ||

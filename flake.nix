@@ -183,6 +183,7 @@
         EXN_UNICODE_CASE_DATA = unicodeCaseData;
         EXN_ERLANG_BIN = if portable then null else "${beam.erlang}/bin";
         EXN_APP_BUILDER = if portable then null else appBuilder;
+        EXN_OTP_RYU = if portable then null else "${floatShort}/lib/libexnative_float_short.a";
         EXN_BUILD_TARGET = triple;
         EXN_BUILD_PLATFORM = platform;
         EXN_BUILD_VARIANT = variant;
@@ -697,14 +698,16 @@
         let
           source = "${fixtureRoot}/${fixture}.ex";
           relativeSource = dependencies.relativeSource or false;
-          sourceArgument = if relativeSource then "${fixture}.ex" else source;
-        in builder (builtins.removeAttrs dependencies [ "relativeSource" ] // {
+          absoluteLocalSource = dependencies.absoluteLocalSource or false;
+          sourceArgument = if absoluteLocalSource then ''"$PWD/${fixture}.ex"''
+            else if relativeSource then "${fixture}.ex" else source;
+        in builder (builtins.removeAttrs dependencies [ "relativeSource" "absoluteLocalSource" ] // {
           src = pkgs.runCommand "exnative-generated-${fixture}" {
             nativeBuildInputs = [ compiler ];
             ERL_FLAGS = "+S 2:2";
             LANG = "C.UTF-8";
           } ''
-            ${pkgs.lib.optionalString relativeSource "cp -- ${source} ${sourceArgument}\n"}exnative emit-rust ${sourceArgument} --entry '${entry}' --target ${mode} --out-dir "$out"
+            ${pkgs.lib.optionalString (relativeSource || absoluteLocalSource) "cp -- ${source} ${fixture}.ex\n"}exnative emit-rust ${sourceArgument} --entry '${entry}' --target ${mode} --out-dir "$out"
           '';
         });
       application = fixture: entry: applicationFor fixtures fixture entry null;
@@ -1313,6 +1316,10 @@
           };
           bad-boolean = applicationTargetWith "actor" ./tests/m9 "bad-boolean" "NativeBadBoolean.main/0" {
             inherit actorVendor;
+          };
+          bad-boolean-local = applicationTargetWith "actor" ./tests/m9 "bad-boolean" "NativeBadBoolean.main/0" {
+            inherit actorVendor;
+            absoluteLocalSource = true;
           };
           rescue-bad-boolean = applicationFor ./tests/m9 "bad-boolean" "NativeBadBoolean.rescue_bindings/0" null;
           monitor-map-key = applicationTargetWith "actor" ./tests/m9 "map-key" "NativeMapKey.monitor_key/0" {

@@ -204,6 +204,41 @@ for operator in and or; do
     done
 done
 
+(
+    root="$work/frame-file"
+    mkdir -p "$root/project" "$root/sibling" "$root/local-beam" "$root/outside-beam" || exit
+    cp -- "$sources/bad-boolean.ex" "$root/project/bad-boolean.ex" || exit
+    cd -- "$root/project" || exit
+    run 0 elixirc "$PWD/bad-boolean.ex" -o "$root/local-beam"
+    expect_bytes "$stderr" ''
+    run 0 elixirc "$sources/bad-boolean.ex" -o "$root/outside-beam"
+    expect_bytes "$stderr" ''
+    origin=$(source_line bad-boolean 'def perform("and", value)') || die 'missing compiled actor frame origin'
+    expression="${logger}NativeBadBoolean.main()"
+    for variant in local outside; do
+        if [[ $variant == local ]]; then
+            executable=$(artifact bad-boolean-local executable) || exit
+            file=bad-boolean.ex
+        else
+            executable=$(artifact bad-boolean executable) || exit
+            file="$sources/bad-boolean.ex"
+        fi
+        printf -v output_text 'and\nperform\n2\n%s\n%s\n' "$file" "$origin"
+        for directory in "$root/project" "$root/sibling"; do
+            cd -- "$directory" || exit
+            run 0 elixir -pa "$root/$variant-beam" -e "$expression" -- and café
+            expect_bytes "$stdout" "$output_text"
+            expect_bytes "$stderr" ''
+            run 0 "$executable" and café
+            expect_bytes "$stdout" "$output_text"
+            expect_bytes "$stderr" $'** (BadBooleanError) expected a boolean on left-side of "and", got:\n\n    {:payload, "café"}\n\n'
+        done
+    done
+    evidence=$(artifact bad-boolean-local evidence) || exit
+    jq -e 'any(.[]; .source.file | startswith("/") and endswith("/bad-boolean.ex"))' \
+        "$evidence/source-map.json" >/dev/null || die 'compiled actor filename replaced the original source map path'
+) || exit
+
 for mode in binary tuple; do
     expression=word
     if [[ $mode == tuple ]]; then expression='{:entry, word}'; fi

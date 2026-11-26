@@ -685,6 +685,8 @@ The host check builds the public actor lifecycle example with `exn build` and ve
 
 A strict boolean failure retains its original typed term and operator. Rescue binds `%BadBooleanError{term: term, operator: operator}` with Elixir's field order for default inspection. Actors report `{{:badbool, operator, term}, stack}` to monitors when the error term is sendable. The differential fixture compares both operators, successful boolean operands, the original tuple with a UTF-8 value, and the named failure frame. [Strict boolean fixture](../tests/m9/bad-boolean.ex)
 
+Ordinary named actor frames use the filename recorded by the compiler. The monitor test loads one compiled BEAM and native artifact from two working directories. It checks a relative filename for a source inside the build directory and an absolute filename for a source outside it. [Actor monitor checks](../tests/m9/check.sh)
+
 A missing key in `%{map | key => value}` retains the original typed key. A rescue binds `%KeyError{key: key, term: nil, message: nil}` and `Exception.message/1` produces the pinned message. Monitors receive `{{:badkey, key}, frames}` with the map-update source frame. The tests cover binary and tuple keys and successful updates. [Map-key error fixture](../tests/m9/map-key.ex)
 
 Calling a non-function alternative of a typed value retains the original term. Rescue binds `%BadFunctionError{term: term}`, raw catches receive `{:badfun, term}`, and actor monitors receive that reason with the source stack when the term is sendable. The fixture compares cleanup, the error message, a non-tail caller, and the valid call. [Bad function fixture](../tests/m9/bad-function.ex)

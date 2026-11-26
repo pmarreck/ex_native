@@ -27,7 +27,7 @@ pub(super) fn collect(program: &Program) -> (Frames<'_>, bool, FloatMultiplySite
         for function in program.functions.values() {
             match function.direct_float_frame {
                 Some(DirectFloatFrame::Bare) => {}
-                Some(DirectFloatFrame::Multiply) if program.uses_float_text() => {
+                Some(DirectFloatFrame::Multiply) if program.links_float_text() => {
                     float_multiply.insert(site(&function.body));
                 }
                 _ => continue,

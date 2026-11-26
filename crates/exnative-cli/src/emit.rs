@@ -80,6 +80,7 @@ struct Representation<'a> {
     bigint: bool,
     integer_runtime: bool,
     native_arithmetic: bool,
+    float_diagnostic_text: bool,
     shapes: &'a Shapes,
     transfer_type: Type,
     match_exception_terms: &'a [Type],
@@ -92,7 +93,7 @@ struct Representation<'a> {
     actor_exit: Type,
     actor_failures: Option<&'a ActorFailures>,
     actor_frames: &'a actor_frames::Frames<'a>,
-    native_frame_files: &'a BTreeMap<&'a FunctionId, (&'a str, &'a str)>,
+    compiled_frame_files: &'a BTreeMap<&'a FunctionId, (&'a str, &'a str)>,
     native_float_multiply: &'a actor_frames::FloatMultiplySites<'a>,
     optional_guard_bindings: Option<&'a BTreeMap<u32, usize>>,
 }
@@ -322,18 +323,14 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
     let match_exception_terms = program.match_exception_terms();
     let finite_atom_words = !program.atom_words.is_empty();
     let (actor_frames, native_arithmetic, native_float_multiply) = actor_frames::collect(program);
-    let native_frame_files = if program.target == Target::Native {
-        program
-            .functions
-            .values()
-            .filter_map(|function| {
-                let file = function.native_frame_file.as_deref()?;
-                Some((&function.origin, (function.span.file.as_str(), file)))
-            })
-            .collect()
-    } else {
-        BTreeMap::new()
-    };
+    let compiled_frame_files = program
+        .functions
+        .values()
+        .filter_map(|function| {
+            let file = function.native_frame_file.as_deref()?;
+            Some((&function.origin, (function.span.file.as_str(), file)))
+        })
+        .collect();
     let persistent_maps = program.updates_maps();
     let representation = Representation {
         persistent_maps,
@@ -407,6 +404,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
                 .capabilities
                 .contains_key("integer-arithmetic"),
         native_arithmetic,
+        float_diagnostic_text: program.uses_float_diagnostic_text(),
         shapes: &program.shapes,
         transfer_type: program.transfer_type,
         match_exception_terms: &match_exception_terms,
@@ -419,7 +417,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         actor_exit: program.actor_exit,
         actor_failures: program.actor_failures.as_ref(),
         actor_frames: &actor_frames,
-        native_frame_files: &native_frame_files,
+        compiled_frame_files: &compiled_frame_files,
         native_float_multiply: &native_float_multiply,
         optional_guard_bindings: None,
     };
@@ -758,8 +756,15 @@ fn narrow_binary_length(length: &Integer) -> Option<i64> {
     if regex_escape {
         rust.push_str(include_str!("runtime/regex_escape.rs"));
     }
-    if float_text {
+    if program.links_float_text() {
         rust.push_str(include_str!("runtime/float_text.rs"));
+        rust.push('\n');
+    }
+    if float_text {
+        rust.push_str(include_str!("runtime/float_binary_text.rs"));
+    }
+    if representation.float_diagnostic_text {
+        rust.push_str(include_str!("runtime/float_diagnostic_text.rs"));
     }
     if float_parsing {
         rust.push_str(include_str!("runtime/float_parse.rs"));
@@ -1055,11 +1060,16 @@ fn emit_error_runtime(rust: &mut String, representation: Representation<'_>) {
         r#"eprintln!("{self}");"#
     };
     let report = if float_multiply {
-        Cow::Owned(format!(
-            r#"if include_source && let Self::FloatMultiply(operands) = self.source_error() {{
+        let render_operands = if representation.float_diagnostic_text {
+            "\n            let [left, right] = (**operands).map(FloatDiagnosticOperand);"
+        } else {
+            r#"
             let [left, right] = (**operands).map(|bits| inspect_float(f64::from_bits(bits)));
             let left = std::str::from_utf8(left.as_bytes()).expect("float text is ASCII");
-            let right = std::str::from_utf8(right.as_bytes()).expect("float text is ASCII");
+            let right = std::str::from_utf8(right.as_bytes()).expect("float text is ASCII");"#
+        };
+        Cow::Owned(format!(
+            r#"if include_source && let Self::FloatMultiply(operands) = self.source_error() {{{render_operands}
             eprintln!("** (ArithmeticError) {{ARITHMETIC_ERROR_MESSAGE}}: {{left}} * {{right}}");
             eprintln!("    :erlang.*({{left}}, {{right}})");
         }} else {{
@@ -7029,7 +7039,7 @@ fn located_error(
 
 fn source_frame(origin: &FunctionId, span: &Span, representation: Representation<'_>) -> String {
     let file = representation
-        .native_frame_files
+        .compiled_frame_files
         .get(origin)
         .filter(|(source, _)| *source == span.file.as_str())
         .map_or(span.file.as_str(), |(_, file)| *file);

@@ -1323,6 +1323,41 @@ impl Program {
             .contains_key("float-formatting")
     }
 
+    pub fn uses_float_diagnostic_text(&self) -> bool {
+        self.reachability
+            .capabilities
+            .contains_key("float-diagnostic-formatting")
+    }
+
+    pub fn links_float_text(&self) -> bool {
+        self.uses_float_text() || self.uses_float_diagnostic_text()
+    }
+
+    pub fn enable_float_diagnostic_text(&mut self) {
+        if self.target != Target::Native || self.links_float_text() {
+            return;
+        }
+        let path = self
+            .functions
+            .iter()
+            .filter(|(_, function)| {
+                matches!(
+                    function.direct_float_frame,
+                    Some(DirectFloatFrame::Multiply)
+                )
+            })
+            .find_map(|(id, _)| self.reachability.functions.get(&id.to_string()));
+        if let Some(path) = path {
+            let capability = "float-diagnostic-formatting";
+            let mut path = path.clone();
+            path.push(capability.into());
+            self.reachability
+                .capabilities
+                .insert(capability.into(), path);
+            self.reachability.dependencies.push("otp-ryu".into());
+        }
+    }
+
     pub fn uses_math(&self) -> bool {
         self.reachability.capabilities.contains_key("portable-math")
     }

@@ -47,11 +47,22 @@ successful arithmetic. Bound `Exception.message/1` keeps the generic
 [Arithmetic fixture](../../tests/m3/arithmetic-blame.ex)
 
 A direct named multiplication of two parsed floats preserves both operands
-and the Erlang operation frame when the application already links the pinned
-float formatter and the pinned bytecode proves the failing BIF. The fixture
-checks overflow, the decimal inspection boundary, a successful result, a
-bound rescue, and a raw catch. Other generic float sites can still use the
-generic arithmetic diagnostic.
+and the Erlang operation frame when the pinned bytecode proves the failing
+BIF. Apps already using the pinned float renderer use it for the error.
+Native host `build` and `run` in the Debug, Release, and Fast profiles also
+link the formatter on this proven path when its archive is present. The
+build dependency report records that link. The offline SDK test covers
+overflow at the decimal inspection boundary, successful multiplication,
+and the fallback when the archive is absent.
+
+The minimal float-parsing executable grew from 423,264 to 444,720 bytes
+in Release. A separate Small experiment grew from 88,192 to 120,432
+bytes. Small omits the diagnostic-only formatter. Programs in that
+profile retain the compact arithmetic message unless they already
+use ordinary float formatting. The bound rescue message and raw
+`:badarith` catch match pinned Elixir. The new diagnostic-only link also
+requires a native host build, with cross and dynamic builds retaining
+their existing formatting rules.
 [Float multiplication fixture](../../tests/m3/float-multiply-blame.ex)
 
 Pinned Elixir stores the stacktrace filename at compilation and may shorten an

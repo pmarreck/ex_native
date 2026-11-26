@@ -100,6 +100,15 @@ impl Toolchain {
         ))
     }
 
+    pub fn has_native_float_archive(&self) -> bool {
+        self.layout
+            .native
+            .ryu
+            .as_deref()
+            .and_then(|directory| self.path(directory).ok())
+            .is_some_and(|directory| directory.join("libexnative_float_short.a").is_file())
+    }
+
     pub fn build(
         &self,
         program: &Program,
@@ -149,7 +158,7 @@ impl Toolchain {
         if program.uses_regex() {
             self.library_search(&mut rustflags, target.pcre2.as_deref(), "PCRE2")?;
         }
-        if program.uses_float_text() {
+        if program.links_float_text() {
             self.library_search(&mut rustflags, target.ryu.as_deref(), "OTP Ryu")?;
         }
         if !program.foreign.is_empty() {
