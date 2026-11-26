@@ -37,3 +37,6 @@ under `share/exnative/notices`. The Rust component comes from Rust 1.102.0
 nightly's official Windows GNU target. The linker and import libraries come
 from that release's official MinGW component. The qualification covers basic
 native debug and release builds. [Pinned Rust MinGW configuration](https://github.com/rust-lang/rust/blob/5f4effd579500175af844241eb179e756190f1e7/src/ci/scripts/install-mingw.sh)
+
+The GNU source-materials package records the supplier files, sources,
+patches, and checksums used to assess redistribution. [GNU source materials](windows-gnu-sources.md)

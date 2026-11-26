@@ -378,6 +378,16 @@
         vendor = sdkVendor;
         erlang = beam.erlang;
       };
+      windowsAmd64GnuSources = import ./nix/sdk-windows-gnu-sources.nix {
+        inherit pkgs;
+        rust = windowsAmd64Rust;
+      };
+      windowsAmd64SourceBinutils = import ./nix/windows-source-built-binutils.nix { inherit pkgs; };
+      windowsAmd64SourceBinutilsCheck = import ./nix/windows-source-built-binutils-check.nix {
+        inherit pkgs;
+        sdk = windowsAmd64Sdk;
+        binutils = windowsAmd64SourceBinutils;
+      };
       sdkGnu = import ./nix/sdk-gnu.nix { inherit pkgs rustSpec; };
       sdkWasi = import ./nix/sdk-wasi.nix {
         inherit pkgs rustSpec;
@@ -1961,6 +1971,9 @@
         rust-mswin-amd64 = windowsAmd64Rust;
         sdk-mswin-amd64 = windowsAmd64Sdk;
         sdk-mswin-amd64-archive = sdkArchive pkgs "mswin-amd64" windowsAmd64Sdk;
+        sdk-mswin-amd64-gnu-source-materials = windowsAmd64GnuSources;
+        binutils-mswin-amd64-source-probe = windowsAmd64SourceBinutils;
+        sdk-mswin-amd64-source-built-binutils-check = windowsAmd64SourceBinutilsCheck;
         sdk-mswin-amd64-wine-check = windowsAmd64WineCheck "sdk" windowsAmd64Sdk;
         frontend-mswin-amd64-fixture = windowsAmd64Frontend;
         compiler-mswin-amd64-wine-check = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
