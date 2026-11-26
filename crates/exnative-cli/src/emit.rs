@@ -1856,6 +1856,22 @@ fn project(
     result: Type,
     representation: Representation<'_>,
 ) -> String {
+    project_with_tuple_error(
+        value,
+        projection,
+        result,
+        "RuntimeError::TupleElementType",
+        representation,
+    )
+}
+
+fn project_with_tuple_error(
+    value: Type,
+    projection: &Projection,
+    result: Type,
+    tuple_error: &str,
+    representation: Representation<'_>,
+) -> String {
     let shapes = representation.shapes;
     match (shapes.get(value), projection) {
         (Some(Shape::Tuple(fields)), Projection::TupleElement(index)) => coerce(
@@ -1886,13 +1902,14 @@ fn project(
             };
             let mut read = String::from("match _product { ");
             for (member, ty) in types.iter().enumerate() {
-                let field = project(*ty, projection, result, representation);
+                let field =
+                    project_with_tuple_error(*ty, projection, result, tuple_error, representation);
                 write!(read, "Shape{id}::V{member}(_product) => {field}, ").unwrap();
             }
             read.push('}');
             read
         }
-        (_, Projection::TupleElement(_)) => "return Err(RuntimeError::TupleElementType)".into(),
+        (_, Projection::TupleElement(_)) => format!("return Err({tuple_error})"),
         _ => unreachable!("invalid field projection"),
     }
 }
@@ -4471,12 +4488,12 @@ fn expression<'a>(
             {
                 rust.push_str("{ let _list = ");
                 expression(value, indices, rust, line, mappings, representation);
-                let error = unary_bif_error(
+                let error = bif_error(
                     expr,
                     "length",
                     "InvalidListLength",
-                    "_list",
                     *actor_arguments,
+                    |_| "_list.clone()".into(),
                     representation,
                 );
                 let outcome = list_length("&_list", value.ty, &error, representation);
@@ -4500,12 +4517,12 @@ fn expression<'a>(
         } => {
             rust.push_str("{ let _tuple = ");
             expression(value, indices, rust, line, mappings, representation);
-            let error = unary_bif_error(
+            let error = bif_error(
                 expr,
                 "tuple_size",
                 "TupleSizeType",
-                "_tuple",
                 *actor_arguments,
+                |_| "_tuple.clone()".into(),
                 representation,
             );
             let size = tuple_size("&_tuple", value.ty, &error, representation);
@@ -4588,6 +4605,42 @@ fn expression<'a>(
                 "List::from_array(items)".into()
             };
             write!(rust, "let list: {name} = {construction}; list }}").unwrap();
+        }
+        ExprKind::Project {
+            value,
+            projection: Projection::ActorTupleElement { index, arguments },
+        } => {
+            rust.push_str("{ let _tuple = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let error = bif_error(
+                expr,
+                "element",
+                "TupleElementType",
+                Some(*arguments),
+                |arguments| {
+                    let shapes = representation.shapes;
+                    let element =
+                        list_element(arguments, shapes).expect("BIF arguments have an element");
+                    let position = index + 1;
+                    let position = if representation.bigint {
+                        format!("Integer::Small({position})")
+                    } else {
+                        format!("{position}i64")
+                    };
+                    let position = coerce(&position, Type::Integer, element, shapes);
+                    let argument = coerce("_tuple.clone()", value.ty, element, shapes);
+                    format!("{position}, {argument}")
+                },
+                representation,
+            );
+            let read = project_with_tuple_error(
+                value.ty,
+                &Projection::TupleElement(*index),
+                expr.ty,
+                &error,
+                representation,
+            );
+            write!(rust, "; let _product = &_tuple; {read} }}").unwrap();
         }
         ExprKind::Project { value, projection } => {
             write!(
@@ -4841,12 +4894,12 @@ fn expression<'a>(
                     .unwrap();
                 }
                 let name = if *in_bytes { "byte_size" } else { "bit_size" };
-                let error = unary_bif_error(
+                let error = bif_error(
                     expr,
                     name,
                     "BitSizeType",
-                    "_bit_input",
                     *actor_arguments,
+                    |_| "_bit_input.clone()".into(),
                     representation,
                 );
                 write!(rust, "_ => return Err({error}), }})").unwrap();
@@ -6499,12 +6552,12 @@ fn source_frame(origin: &FunctionId, span: &Span) -> String {
     )
 }
 
-fn unary_bif_error(
+fn bif_error(
     expression: &TypedExpr,
     function: &str,
     variant: &str,
-    argument: &str,
     arguments: Option<Type>,
+    values: impl FnOnce(Type) -> String,
     representation: Representation<'_>,
 ) -> String {
     let error = format!("RuntimeError::{variant}");
@@ -6520,8 +6573,9 @@ fn unary_bif_error(
             .binary_search(&arguments)
             .expect("actor BIF arguments retained");
         let frame = source_frame(origin, &expression.span);
+        let values = values(arguments);
         format!(
-            "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, origin_arguments: None, builtin: Some(BuiltinFrame {{ function: {function:?}, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{argument}.clone()]))) }}), callers: Vec::new() }}))"
+            "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, origin_arguments: None, builtin: Some(BuiltinFrame {{ function: {function:?}, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{values}]))) }}), callers: Vec::new() }}))"
         )
     } else {
         error
@@ -6825,7 +6879,7 @@ fn emit_actor_failures(
     }
     if let Some(layout) = failures.badarg {
         let reason = coerce("reason", layout, target, shapes);
-        writeln!(rust, r#"        RuntimeError::InvalidListLength | RuntimeError::TupleSizeType | RuntimeError::BitSizeType => {{ let reason = crate::ExnShared::new(("badarg", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
+        writeln!(rust, r#"        RuntimeError::InvalidListLength | RuntimeError::TupleSizeType | RuntimeError::TupleElementType | RuntimeError::BitSizeType => {{ let reason = crate::ExnShared::new(("badarg", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = &failures.function_clause {
         let reason = coerce("reason", layout.reason, target, shapes);

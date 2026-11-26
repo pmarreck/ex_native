@@ -1232,7 +1232,7 @@
         cp ${actorTransferCheck true} "$out/release"
       '';
       m9Processes = pkgs.runCommand "exnative-m9-processes-check" {
-        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
         bash ${./tests/m9/check.sh} ${./tests/cli-helpers.sh} ${./tests/m9} ${applicationPaths "m9-processes" {
           references = applicationTargetWith "actor" ./tests/m9 "references" "NativeActorReferences.main/0" {
@@ -1305,6 +1305,9 @@
             inherit actorVendor;
           };
           monitor-tuple-size = applicationTargetWith "actor" ./tests/m9 "tuple-size" "NativeActorTupleSize.main/0" {
+            inherit actorVendor;
+          };
+          monitor-tuple-element = applicationTargetWith "actor" ./tests/m9 "tuple-element" "NativeActorTupleElement.main/0" {
             inherit actorVendor;
           };
           monitor-bit-size = applicationTargetWith "actor" ./tests/m9 "bit-size" "NativeActorBitSize.main/0" {

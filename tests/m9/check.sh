@@ -303,6 +303,25 @@ for selection in direct wrapped; do
     done
 done
 
+element_origin=$(source_line tuple-element 'def fetch_element(') || die 'missing tuple element origin'
+element_caller=$(source_line tuple-element 'element = fetch_element(') || die 'missing tuple element caller'
+element_error=$'** (ArgumentError) errors were found at the given arguments:\n\n  * 2nd argument: not a tuple\n\n'
+for selection in direct wrapped; do
+    expression="${logger}NativeActorTupleElement.main()"
+    exact monitor-tuple-element tuple-element "$expression" $'café\nnormal\n' '' "$selection" tuple café
+    caller='no caller'
+    if [[ $selection == wrapped ]]; then caller=$element_caller; fi
+    printf -v output_text '%s\n%s\n' "$element_origin" "$caller"
+    for mode in binary atom; do
+        exact monitor-tuple-element tuple-element "$expression" "$output_text" "$element_error" "$selection" "$mode" café
+    done
+done
+run 1 exn check "$sources/tuple-element.ex" --actor --entry NativeActorTupleElement.short_tuple/0 --diagnostics json
+tail -n 1 "$stderr" | jq -e --arg file "$sources/tuple-element.ex" '
+    .code == "EXN-TYPE" and .message == "tuple index 1 is out of bounds for a tuple of arity 1"
+    and .span.file == $file and (.span.line > 0)
+' >/dev/null || die 'wrong out-of-bounds tuple element diagnostic'
+
 bit_caller=$(source_line bit-size 'size = check_size(') || die 'missing bitstring size caller'
 bit_error=$'** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a bitstring\n'
 for unit in bits bytes; do

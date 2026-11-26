@@ -1874,6 +1874,7 @@ impl TypedExpr {
 
 pub enum Projection {
     TupleElement(usize),
+    ActorTupleElement { index: usize, arguments: Type },
     StructField(String),
 }
 
@@ -3189,6 +3190,10 @@ impl Analyzer<'_> {
                 }
                 | ExprKind::TupleSize {
                     actor_arguments: Some(arguments),
+                    ..
+                }
+                | ExprKind::Project {
+                    projection: Projection::ActorTupleElement { arguments, .. },
                     ..
                 }
                 | ExprKind::BitSize {
@@ -7857,11 +7862,23 @@ impl Analyzer<'_> {
                 if invalid_layout {
                     self.record_capability("tuple-element-type-check", adapter.name());
                 }
+                let projection = if invalid_layout
+                    && self.target == Target::Actor
+                    && self.shapes.is_sendable(tuple.ty)
+                {
+                    let element = self.shapes.union([Type::Integer, tuple.ty]);
+                    Projection::ActorTupleElement {
+                        index,
+                        arguments: self.shapes.list(Some(element)),
+                    }
+                } else {
+                    Projection::TupleElement(index)
+                };
                 (
                     self.shapes.union(members),
                     ExprKind::Project {
                         value: Box::new(tuple),
-                        projection: Projection::TupleElement(index),
+                        projection,
                     },
                 )
             }

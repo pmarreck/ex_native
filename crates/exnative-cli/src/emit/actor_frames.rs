@@ -1,5 +1,5 @@
 use crate::analysis::{
-    ExprKind, FunctionId, MatchFailure, Program, TypedExpr, actor_division_name,
+    ExprKind, FunctionId, MatchFailure, Program, Projection, TypedExpr, actor_division_name,
 };
 use std::collections::BTreeMap;
 use std::ptr;
@@ -93,6 +93,9 @@ fn actor_failure(expression: &TypedExpr) -> bool {
                 ..
             } | ExprKind::TupleSize {
                 actor_arguments: Some(_),
+                ..
+            } | ExprKind::Project {
+                projection: Projection::ActorTupleElement { .. },
                 ..
             } | ExprKind::BitSize {
                 actor_arguments: Some(_),
