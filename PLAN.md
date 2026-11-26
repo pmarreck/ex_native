@@ -29,4 +29,3 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 - [ ] Build and qualify `exn` for macos-arm64, linux-arm64, linux-amd64, and WebAssembly.
 - [ ] Qualify `exn` delivery on mswin-arm64 and mswin-amd64 when supported by the pinned toolchain and available verification hosts.
-- [ ] Add native application output for the supported desktop and server platforms, and define and qualify a WebAssembly application target.
