@@ -411,6 +411,30 @@ add added 10 16
 subtract subtracted 20 14
 COLLECTORS
 
+while IFS='|' read -r kind initial result empty done_result; do
+    setup=$'destination\n'"$kind setup"$'\n'
+    source="$setup"$'source\n'
+    previous="$source"$'body a\n'"$kind cont a"$'\nbody b\n'
+    complete="$previous$kind cont b"$'\nbody a\n'"$kind done"$'\n'
+    halt="$kind halt $initial"$'\n'
+    check collector-union collector-union NativeCollectorUnionEntry.main "$complete$result"$'\n' "$kind" ok
+    check collector-union collector-union NativeCollectorUnionEntry.main "$source$kind done"$'\n'"$empty"$'\n' "$kind" empty
+    check collector-union collector-union NativeCollectorUnionEntry.main "$previous$halt"$'body failed\n' "$kind" body
+    check collector-union collector-union NativeCollectorUnionEntry.main "$previous$kind cont b"$'\n'"$halt"$'callback failed\n' "$kind" callback
+    check collector-union collector-union NativeCollectorUnionEntry.main $'destination\ndestination failed\n' "$kind" seed
+    check collector-union collector-union NativeCollectorUnionEntry.main "$setup"$'setup failed\n' "$kind" setup
+    check collector-union collector-union NativeCollectorUnionEntry.main "$source$halt"$'source failed\n' "$kind" source
+    check collector-union collector-union NativeCollectorUnionEntry.main "$complete$done_result"$'\n' "$kind" done
+    check collector-union collector-union NativeCollectorUnionEntry.main "$previous$halt"$'halt failed\n' "$kind" halt
+done <<'COLLECTOR_TYPES'
+counter|40|{:counted, 42}|{:counted, 40}|done failed
+buffer|start:|"start:ab"|"start:"|"start:ab"
+COLLECTOR_TYPES
+reference 1 collector-union NativeCollectorUnionEntry.unsupported buffer
+expect_bytes "$stdout" ''
+starts_with_error '** (Protocol.UndefinedError) protocol Collectable not implemented'
+diagnostic collector-union NativeCollectorUnionEntry.unsupported EXN-PROTOCOL 'no native Collectable implementation for NativeUnsupportedCollector'
+
 graph() {
     jq -e "$@" "$report" >/dev/null || { cat "$report" >&2; die "wrong graph for $name"; }
 }
@@ -428,7 +452,7 @@ while IFS= read -r name; do
     report=$evidence/reachability.json
     dependencies='[]'
     case $name in
-        wide-ranges|reductions|map-generators|event-index|external-width|list-layouts|enumerable-completion|mixed-enumerable|enumerable-branches|enumerable-mixed-cleanup|filter-bindings|collector-choice)
+        wide-ranges|reductions|map-generators|event-index|external-width|list-layouts|enumerable-completion|mixed-enumerable|enumerable-branches|enumerable-mixed-cleanup|filter-bindings|collector-choice|collector-union)
             dependencies='["ibig"]' ;;
         enum-string-join) dependencies='["ibig", "otp-ryu"]' ;;
         string-split) dependencies='["unicode-segmentation"]' ;;
@@ -457,6 +481,9 @@ while IFS= read -r name; do
         enumerable-branches|enumerable-mixed-cleanup)
             require_capabilities custom-enumerable enumerable-cleanup enumerable-completion list-or-range-enumerable ;;
         collector-choice) require_capabilities for-into custom-collectable ;;
+        collector-union)
+            require_capabilities for-into for-uniq custom-collectable
+            graph '.functions | has("Collectable.NativeUnionCounter.into/1") and has("Collectable.NativeUnionBuffer.into/1")' ;;
         mixed-enumerable) require_capabilities custom-enumerable enumerable-cleanup list-or-range-enumerable ;;
         nested-cleanup) require_capabilities custom-enumerable enumerable-cleanup for-list ;;
         scoped-enumerable)

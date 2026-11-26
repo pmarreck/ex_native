@@ -12,6 +12,7 @@ use crate::wire::{
     BitSegment, Clause, EnumerableCompletion, EnumerableSource, Expr, ForResult, ForStep, Node,
     NumericBitSize, Pattern, PatternNode,
 };
+use std::rc::Rc;
 
 enum ForTerminal<'a> {
     Yield {
@@ -849,9 +850,12 @@ impl Analyzer<'_> {
                     self.record_capability("for-uniq", "for uniq");
                 }
                 if seed.as_ref().is_some_and(|seed| {
-                    matches!(self.shapes.get(seed.ty), Some(Shape::Struct { .. }))
+                    self.shapes
+                        .alternatives(&seed.ty)
+                        .iter()
+                        .all(|&ty| matches!(self.shapes.get(ty), Some(Shape::Struct { .. })))
                 }) {
-                    return self.custom_collection(
+                    return self.custom_collections(
                         body,
                         seed.expect("struct collection seed"),
                         element,
@@ -924,12 +928,61 @@ impl Analyzer<'_> {
         }
     }
 
-    fn custom_collection(
+    fn custom_collections(
         &mut self,
         origin: &Expr,
         seed: TypedExpr,
         element: Option<Type>,
         body: TypedExpr,
+        unique: bool,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let body = Rc::new(body);
+        let Some(Shape::Union(members)) = self.shapes.get(seed.ty) else {
+            return self.custom_collection(origin, seed, element, body, unique);
+        };
+        let members = members.clone();
+        let mut clauses = Vec::with_capacity(members.len());
+        // Each arm keeps its setup pair and accumulator together throughout
+        // traversal, finalization, and failure.
+        for (member, ty) in members.into_iter().enumerate() {
+            let projected = |ty, steps, suffix| TypedExpr {
+                id: format!("{}.collector.{member}.{suffix}", seed.id),
+                span: seed.span.clone(),
+                ty,
+                kind: ExprKind::CaseValue { subject: 0, steps },
+            };
+            let (ty, kind) = self.custom_collection(
+                origin,
+                projected(ty, vec![MatchStep::Variant(member)], "seed"),
+                element,
+                Rc::clone(&body),
+                unique,
+            )?;
+            clauses.push(CaseClause {
+                checks: vec![MatchCheck::Variant {
+                    value: projected(seed.ty, Vec::new(), "subject"),
+                    member,
+                    id: member,
+                }],
+                bindings: Vec::new(),
+                guards: Vec::new(),
+                body: TypedExpr {
+                    id: format!("{}.collector.{member}.result", origin.id),
+                    span: origin.span.clone(),
+                    ty,
+                    kind,
+                },
+            });
+        }
+        Ok(self.case_expression(vec![seed], clauses, true, MatchFailure::Unreachable))
+    }
+
+    fn custom_collection(
+        &mut self,
+        origin: &Expr,
+        seed: TypedExpr,
+        element: Option<Type>,
+        body: Rc<TypedExpr>,
         unique: bool,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let Some(Shape::Struct { module, .. }) = self.shapes.get(seed.ty) else {
@@ -1031,7 +1084,7 @@ impl Analyzer<'_> {
         Ok((
             done.ty,
             ExprKind::ForCustomCollect {
-                body: Box::new(body),
+                body,
                 unique,
                 collector: CustomCollector {
                     into: Box::new(into),

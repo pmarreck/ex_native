@@ -26,6 +26,7 @@ use crate::wire::{
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::rc::Rc;
 
 pub use bit_build::{BitPart, BitPartKind};
 pub use inspection::FlatInspectionDocument;
@@ -2227,7 +2228,7 @@ pub enum ExprKind {
         unique: bool,
     },
     ForCustomCollect {
-        body: Box<TypedExpr>,
+        body: Rc<TypedExpr>,
         collector: CustomCollector,
         unique: bool,
     },

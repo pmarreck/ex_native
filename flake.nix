@@ -988,6 +988,7 @@
         for-enumerable-result = applicationFor comprehensionFixtures "enumerable-result" "NativeEnumerableResult.comprehension/0" null;
         enumerable-transform = applicationFor comprehensionFixtures "enumerable-transform" "NativeEnumerableTransform.main/0" null;
         collector-choice = applicationFor comprehensionFixtures "collector-choice" "NativeCollectorChoiceEntry.main/0" bigintVendor;
+        collector-union = applicationFor comprehensionFixtures "collector-union" "NativeCollectorUnionEntry.main/0" bigintVendor;
         custom-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.enumerable/0" null;
         delegated-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.delegated_enum/0" null;
         guarded-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.guarded_enum/0" null;
