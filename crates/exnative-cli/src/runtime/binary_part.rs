@@ -1,10 +1,18 @@
 fn binary_part(
-    input: &Binary,
+    input: Option<&Binary>,
     position: Option<i64>,
     length: Option<i64>,
     pair: bool,
 ) -> Result<Binary, RuntimeError> {
-    if position.is_some_and(|position| position < 0) {
+    let negative_position = position.is_some_and(|position| position < 0);
+    let Some(input) = input else {
+        return Err(if negative_position {
+            RuntimeError::BinaryPartTypeAndPosition
+        } else {
+            RuntimeError::NonbinaryArgument
+        });
+    };
+    if negative_position {
         return Err(RuntimeError::ArgumentRange("2nd"));
     }
     let size = input.byte_length();

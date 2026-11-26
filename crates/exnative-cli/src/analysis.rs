@@ -7816,11 +7816,12 @@ impl Analyzer<'_> {
                     }
                     _ => unreachable!("resolved binary_part arity"),
                 }
-                let actor_arguments = (self.target == Target::Actor && subject.ty == Type::Binary)
-                    .then(|| {
-                        let element = self.shapes.union(args.iter().map(|arg| arg.ty));
-                        self.shapes.list(Some(element))
-                    });
+                let actor_arguments = (self.target == Target::Actor
+                    && self.shapes.is_sendable(subject.ty))
+                .then(|| {
+                    let element = self.shapes.union(args.iter().map(|arg| arg.ty));
+                    self.shapes.list(Some(element))
+                });
                 (
                     Type::Binary,
                     ExprKind::BinaryPart {

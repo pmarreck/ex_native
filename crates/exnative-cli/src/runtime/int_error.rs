@@ -17,6 +17,7 @@ enum RuntimeError {
     SocketArgument,
     BinaryCopyCount,
     NonbinaryArgument,
+    BinaryPartTypeAndPosition,
     NonAtomArgument,
     BitSizeType,
     TupleElementType,
@@ -198,6 +199,7 @@ impl RuntimeError {
         if matches!(
             error,
             Self::NonbinaryArgument
+                | Self::BinaryPartTypeAndPosition
                 | Self::InvalidIntegerText
                 | Self::InvalidRadix
                 | Self::BitSizeType
@@ -224,6 +226,7 @@ impl RuntimeError {
             | Self::SocketArgument
             | Self::BinaryCopyCount
             | Self::NonbinaryArgument
+            | Self::BinaryPartTypeAndPosition
             | Self::NonAtomArgument
             | Self::BitSizeType
             | Self::TupleElementType
@@ -454,7 +457,13 @@ impl std::fmt::Display for RuntimeError {
                 "** (Protocol.UndefinedError) protocol Enumerable not implemented for Atom\n\nGot value:\n\n    {}\n",
                 inspect_atom(value)
             ),
-            Self::NonbinaryArgument => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a binary"),
+            Self::NonbinaryArgument | Self::BinaryPartTypeAndPosition => {
+                formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a binary")?;
+                if matches!(self, Self::BinaryPartTypeAndPosition) {
+                    formatter.write_str("\n  * 2nd argument: out of range")?;
+                }
+                Ok(())
+            }
             Self::NonAtomArgument => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not an atom\n"),
             Self::BitSizeType => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a bitstring"),
             Self::TupleElementType => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 2nd argument: not a tuple\n"),

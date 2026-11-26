@@ -448,6 +448,45 @@ for fixture in binary-part binary-part-pair; do
     done
 done
 
+for arity in two three; do
+    function="slice_$arity"
+    part_origin=$(source_line binary-part-union "def $function(") || die 'missing union binary part origin'
+    wrapper="wrap_$arity"
+    part_caller=$(source_line binary-part-union "result = $function(") || die 'missing union binary part caller'
+    for selection in direct wrapped; do
+        caller=$'no caller\n'
+        if [[ $selection == wrapped ]]; then printf -v caller '%s\n%s\n' "$wrapper" "$part_caller"; fi
+        for bounds in 'binary 1 2' 'tuple 0 1 type' 'tuple -1 1 type-and-position' 'binary -1 1 2nd' \
+            'tuple -9223372036854775809 1 type-and-position' \
+            'binary 99 1 2nd generic' 'binary 2 -19 3rd 2nd' 'binary 2 9223372036854775808 3rd 2nd'; do
+            read -r kind position length failure pair_failure <<< "$bounds"
+            if [[ $arity == two && -n $pair_failure ]]; then failure=$pair_failure; fi
+            if [[ -z $failure ]]; then
+                output_text=$'af\nnormal\n'
+                message=''
+            else
+                printf -v output_text '%s\n%s\n%s' "$function" "$part_origin" "$caller"
+                case $failure in
+                    type|type-and-position)
+                        message=$'** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a binary\n'
+                        if [[ $failure == type-and-position ]]; then
+                            message+=$'  * 2nd argument: out of range\n'
+                        fi
+                        ;;
+                    generic)
+                        message=$'** (ArgumentError) argument error\n'
+                        ;;
+                    *)
+                        printf -v message '** (ArgumentError) errors were found at the given arguments:\n\n  * %s argument: out of range\n\n' "$failure"
+                        ;;
+                esac
+            fi
+            exact monitor-binary-part-union binary-part-union "${logger}NativeActorBinaryPartUnion.main()" \
+                "$output_text" "$message" "$arity" "$selection" "$kind" "$position" "$length" café
+        done
+    done
+done
+
 branch_origin=$(source_line branch-closure 'def choose(') || die 'missing branch closure origin'
 for tag in left right; do
     if [[ $tag == left ]]; then index=0; else index=1; fi

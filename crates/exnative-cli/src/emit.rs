@@ -5096,15 +5096,19 @@ fn expression<'a>(
                 rust.push_str("; ");
             }
             let subject = args[0].ty;
-            if let (Type::Shape(id), Some(Shape::Union(members))) =
+            let input = if let (Type::Shape(id), Some(Shape::Union(members))) =
                 (subject, representation.shapes.get(subject))
             {
                 let binary = members
                     .iter()
                     .position(|member| *member == Type::Binary)
                     .expect("validated binary_part subject");
-                write!(rust, "let Shape{id}::V{binary}(_part_0) = _part_0 else {{ return Err(RuntimeError::NonbinaryArgument); }}; ").unwrap();
-            }
+                format!(
+                    "match &_part_0 {{ Shape{id}::V{binary}(binary) => Some(binary), _ => None }}"
+                )
+            } else {
+                "Some(&_part_0)".into()
+            };
             let pair = args.len() == 2;
             let (start, len) = if pair {
                 ("_part_1.0", "_part_1.1")
@@ -5112,11 +5116,11 @@ fn expression<'a>(
                 ("_part_1", "_part_2")
             };
             if representation.bigint {
-                write!(rust, "binary_part(&_part_0, narrow_binary_position(&{start}), narrow_binary_length(&{len}), {pair})").unwrap();
+                write!(rust, "binary_part({input}, narrow_binary_position(&{start}), narrow_binary_length(&{len}), {pair})").unwrap();
             } else {
                 write!(
                     rust,
-                    "binary_part(&_part_0, Some({start}), Some({len}), {pair})"
+                    "binary_part({input}, Some({start}), Some({len}), {pair})"
                 )
                 .unwrap();
             }
@@ -7179,7 +7183,7 @@ fn emit_actor_failures(
     }
     if let Some(layout) = failures.badarg {
         let reason = coerce("reason", layout, target, shapes);
-        writeln!(rust, r#"        RuntimeError::InvalidListLength | RuntimeError::TupleSizeType | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..) | RuntimeError::BitSizeType | RuntimeError::NonAtomArgument | RuntimeError::InvalidBinaryPart | RuntimeError::ArgumentRange(..) => {{ let reason = crate::ExnShared::new(("badarg", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
+        writeln!(rust, r#"        RuntimeError::InvalidListLength | RuntimeError::TupleSizeType | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..) | RuntimeError::BitSizeType | RuntimeError::NonAtomArgument | RuntimeError::NonbinaryArgument | RuntimeError::BinaryPartTypeAndPosition | RuntimeError::InvalidBinaryPart | RuntimeError::ArgumentRange(..) => {{ let reason = crate::ExnShared::new(("badarg", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = &failures.function_clause {
         let reason = coerce("reason", layout.reason, target, shapes);
