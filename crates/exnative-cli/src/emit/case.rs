@@ -1,7 +1,7 @@
 use super::{
     Mapping, Representation, actor_frames, bit_position, bit_width, borrow_expression, coerce,
-    expression, improper_remainder, little_endian, located_error, map_lookup, match_value,
-    needs_clone, scalar_order, source_frame, sourced_error, type_name,
+    comparison_expression, expression, improper_remainder, little_endian, located_error,
+    map_lookup, match_value, needs_clone, scalar_order, source_frame, sourced_error, type_name,
 };
 use crate::analysis::{
     BitDecoder, BitWidth, BooleanOp, CaseClause, ClauseChecks, ClausePatternChecks, ExprKind,
@@ -1101,8 +1101,19 @@ fn emit_guard<'a>(
     representation: Representation<'_>,
 ) {
     rust.push_str("{ let _guard = (|| -> Result<_, RuntimeError> { Ok(");
-    expression(guard, indices, rust, line, mappings, representation);
-    let test = guard_test(guard.ty, representation);
+    let test = if matches!(guard.kind, ExprKind::Compare(..)) {
+        // The guard consumes a successful comparison as a Boolean.
+        mappings.push(Mapping {
+            generated_line: line,
+            node: &guard.id,
+            source: &guard.span,
+        });
+        comparison_expression(guard, indices, rust, line, mappings, representation, false);
+        "matches!(_guard, Ok(true))".into()
+    } else {
+        expression(guard, indices, rust, line, mappings, representation);
+        guard_test(guard.ty, representation)
+    };
     write!(rust, ") }})(); {test} }}").unwrap();
 }
 

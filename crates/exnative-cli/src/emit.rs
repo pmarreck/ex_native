@@ -2236,12 +2236,57 @@ fn scalar_test(
         result.push('}');
         return result;
     }
-    if operation.equality() && left == Type::Bitstring && right == Type::Bitstring {
+    if operation.equality()
+        && matches!(
+            (left, right),
+            (Type::Atom, Type::Atom) | (Type::Bitstring, Type::Bitstring)
+        )
+    {
         let operator = if operation.negated() { "!=" } else { "==" };
         return format!("_left {operator} _right");
     }
     let ordering = scalar_order(operation, left, right, representation);
     format!("({ordering}).{}()", operation.ordering_test())
+}
+
+fn comparison_expression<'a>(
+    expr: &'a TypedExpr,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+    atom_result: bool,
+) {
+    let ExprKind::Compare(operation, left, right) = &expr.kind else {
+        unreachable!("a comparison result requires a comparison expression")
+    };
+    write!(
+        rust,
+        "{{ let _left: &{} = ",
+        type_name(left.ty, representation)
+    )
+    .unwrap();
+    borrow_expression(left, indices, rust, line, mappings, representation);
+    write!(
+        rust,
+        "; let _right: &{} = ",
+        type_name(right.ty, representation)
+    )
+    .unwrap();
+    borrow_expression(right, indices, rust, line, mappings, representation);
+    let test = if needs_structural(left.ty, right.ty, representation) {
+        let compare = equality::function_name(operation.exact(), left.ty, right.ty);
+        let prefix = if operation.negated() { "!" } else { "" };
+        format!("{prefix}{compare}(_left, _right)")
+    } else {
+        scalar_test(*operation, left.ty, right.ty, representation)
+    };
+    if atom_result {
+        write!(rust, "; if {test} {{ \"true\" }} else {{ \"false\" }} }}").unwrap();
+    } else {
+        write!(rust, "; {test} }}").unwrap();
+    }
 }
 
 fn scalar_order(
@@ -3929,29 +3974,8 @@ fn expression<'a>(
             let missing = coerce("\"error\"", Type::Atom, expr.ty, representation.shapes);
             write!(rust, "match int_digits::digit_prefix(_text.as_bytes(), _radix) {{ Some(_end) => {hit}, None => {missing} }} }}").unwrap();
         }
-        ExprKind::Compare(operation, left, right) => {
-            write!(
-                rust,
-                "{{ let _left: &{} = ",
-                type_name(left.ty, representation)
-            )
-            .unwrap();
-            borrow_expression(left, indices, rust, line, mappings, representation);
-            write!(
-                rust,
-                "; let _right: &{} = ",
-                type_name(right.ty, representation)
-            )
-            .unwrap();
-            borrow_expression(right, indices, rust, line, mappings, representation);
-            let test = if needs_structural(left.ty, right.ty, representation) {
-                let compare = equality::function_name(operation.exact(), left.ty, right.ty);
-                let prefix = if operation.negated() { "!" } else { "" };
-                format!("{prefix}{compare}(_left, _right)")
-            } else {
-                scalar_test(*operation, left.ty, right.ty, representation)
-            };
-            write!(rust, "; if {test} {{ \"true\" }} else {{ \"false\" }} }}").unwrap();
+        ExprKind::Compare(..) => {
+            comparison_expression(expr, indices, rust, line, mappings, representation, true);
         }
         ExprKind::TypePredicate(predicate, value) => {
             write!(
