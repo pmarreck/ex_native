@@ -4,13 +4,14 @@ use super::{
     needs_clone, scalar_order, source_frame, sourced_error, type_name,
 };
 use crate::analysis::{
-    BitDecoder, BitWidth, BooleanOp, CaseClause, ClauseChecks, ExprKind, FunctionClauseAttempts,
-    FunctionId, MapFieldAccess, MatchCheck, MatchFailure, StructFieldAccess, Type, TypedExpr,
+    BitDecoder, BitWidth, BooleanOp, CaseClause, ClauseChecks, ClausePatternChecks, ExprKind,
+    FunctionClauseAttempts, FunctionId, MapFieldAccess, MatchCheck, MatchFailure,
+    StructFieldAccess, Type, TypedExpr,
 };
 use crate::compare::Comparison;
 use crate::shapes::Shape;
 use crate::wire::{BitEncoding, GuardHead, GuardOperator};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 pub(super) fn emit<'a>(
@@ -330,28 +331,48 @@ fn emit_attempts(
             ClauseChecks::Lowered {
                 index,
                 pattern_ends,
-                independent_patterns,
+                pattern_checks: ClausePatternChecks::Independent,
+            } => {
+                let clause = &clauses[*index];
+                emit_pattern_statuses(
+                    &clause.checks,
+                    pattern_ends,
+                    indices,
+                    &mut rust,
+                    line,
+                    &mut mappings,
+                    representation,
+                );
+                emit_independent_guards(
+                    guard_checks,
+                    clause,
+                    indices,
+                    &mut rust,
+                    line,
+                    &mut mappings,
+                    representation,
+                );
+            }
+            ClauseChecks::Lowered {
+                index,
+                pattern_ends,
+                pattern_checks,
             } => {
                 let clause = &clauses[*index];
                 let checks = &clause.checks;
-                if *independent_patterns {
-                    rust.push_str("let _patterns = [");
-                    let mut start = 0;
-                    for &end in pattern_ends {
-                        rust.push_str("Some(");
-                        emit_checks(
-                            &checks[start..end],
-                            indices,
-                            &mut rust,
-                            line,
-                            &mut mappings,
-                            representation,
-                            |_, _, _| {},
-                        );
-                        rust.push_str("), ");
-                        start = end;
-                    }
-                    rust.push_str("]; if ");
+                let scalar_patterns = *pattern_checks == ClausePatternChecks::Scalar;
+                if scalar_patterns {
+                    emit_pattern_statuses(
+                        checks,
+                        pattern_ends,
+                        indices,
+                        &mut rust,
+                        line,
+                        &mut mappings,
+                        representation,
+                    );
+                    rust.push_str("if ");
+                    let start = pattern_ends.last().copied().unwrap_or(0);
                     emit_checks(
                         &checks[start..],
                         indices,
@@ -435,7 +456,7 @@ fn emit_attempts(
                     representation,
                 );
                 rust.push_str("} ");
-                if !independent_patterns {
+                if !scalar_patterns {
                     write!(rust, "let _patterns = std::array::from_fn::<_, {arity}, _>(|index| (index <= _matched).then_some(index < _matched)); ").unwrap();
                 }
             }
@@ -452,20 +473,116 @@ fn binding_argument(value: &TypedExpr) -> Option<usize> {
     }
 }
 
-fn guard_argument_prefix(guard: &TypedExpr, clause: &CaseClause) -> Option<usize> {
-    let mut prefix = Some(0);
+fn guard_arguments(guard: &TypedExpr, clause: &CaseClause) -> Option<BTreeMap<u32, usize>> {
+    let mut arguments = Some(BTreeMap::new());
     guard.walk(&mut |expression| match expression.kind {
         ExprKind::Variable(version) => {
             let binding = clause.bindings.iter().find(|(bound, _)| *bound == version);
             let argument = binding.and_then(|(_, value)| binding_argument(value));
-            prefix = prefix
-                .zip(argument)
-                .map(|(count, argument)| count.max(argument + 1));
+            if let (Some(arguments), Some(argument)) = (&mut arguments, argument) {
+                arguments.insert(version, argument);
+            } else {
+                arguments = None;
+            }
         }
-        ExprKind::CaseValue { .. } => prefix = None,
+        ExprKind::CaseValue { .. } => arguments = None,
         _ => {}
     });
-    prefix
+    arguments
+}
+
+fn guard_argument_prefix(guard: &TypedExpr, clause: &CaseClause) -> Option<usize> {
+    let arguments = guard_arguments(guard, clause)?;
+    Some(
+        arguments
+            .values()
+            .map(|argument| argument + 1)
+            .max()
+            .unwrap_or(0),
+    )
+}
+
+fn emit_pattern_statuses<'a>(
+    checks: &'a [MatchCheck],
+    pattern_ends: &[usize],
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    rust.push_str("let _patterns = [");
+    let mut start = 0;
+    for &end in pattern_ends {
+        rust.push_str("Some(if ");
+        emit_checks(
+            &checks[start..end],
+            indices,
+            rust,
+            line,
+            mappings,
+            representation,
+            |_, _, _| {},
+        );
+        rust.push_str(" { true } else { false }), ");
+        start = end;
+    }
+    rust.push_str("]; ");
+}
+
+fn emit_independent_guards<'a>(
+    guards: Vec<Option<&'a TypedExpr>>,
+    clause: &'a CaseClause,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    for (index, guard) in guards.into_iter().enumerate() {
+        let Some(guard) = guard else { continue };
+        let Some(arguments) = guard_arguments(guard, clause) else {
+            continue;
+        };
+        let required: BTreeSet<_> = arguments.values().copied().collect();
+        if !required.is_empty() {
+            let condition = required
+                .iter()
+                .map(|argument| format!("_patterns[{argument}] == Some(true)"))
+                .collect::<Vec<_>>()
+                .join(" && ");
+            write!(rust, "if {condition} {{ ").unwrap();
+        }
+        let bindings = clause
+            .bindings
+            .iter()
+            .filter(|(version, _)| arguments.contains_key(version));
+        emit_attempt_guards(
+            std::iter::once((index, guard)),
+            bindings,
+            indices,
+            rust,
+            line,
+            mappings,
+            representation,
+        );
+        if !required.is_empty() {
+            rust.push_str("} ");
+            let mut conditional = false;
+            guard.walk(&mut |part| {
+                conditional |= matches!(
+                    part.kind,
+                    ExprKind::ShortBoolean(..)
+                        | ExprKind::Case { .. }
+                        | ExprKind::Cond(_)
+                        | ExprKind::TryHandle { .. }
+                );
+            });
+            if !conditional {
+                write!(rust, "else {{ _guards[{index}] = Some(false); }} ").unwrap();
+            }
+        }
+    }
 }
 
 fn emit_attempt_guards<'a>(

@@ -17,6 +17,8 @@ defmodule NativeFunctionClauses do
     arguments = System.argv()
     value = case arguments do
       ["shape", tag, first, second] -> composite({tag, first}, second)
+      ["independent", tag, left, label, right, word] -> independent({tag, left}, {label, right}, word)
+      ["conditional", tag, left, right] -> conditional({tag, left}, {"second", right})
       ["queued", name | words] -> queued(words, name)
       ["many", word] -> many(word)
       ["compound", message, count] -> compound(message, byte_size(count))
@@ -47,6 +49,14 @@ defmodule NativeFunctionClauses do
   defp only(same, same) when byte_size(same) > 4, do: same
 
   defp composite({tag, same}, same) when byte_size(tag) > 1 or byte_size(same) > 6, do: same
+
+  defp independent({"first", left}, {"second", right}, tag)
+       when byte_size(right) > 1 and byte_size(left) <= 3 and byte_size(tag) == 1,
+       do: left <> right
+
+  defp conditional({"first", left}, {"second", right})
+       when not (byte_size(right) == 0 and byte_size(left) > 1),
+       do: left <> right
 
   defp queued([head], head) when binary_part(head, 0, 1) == "!" or byte_size(head) > 3, do: head
 

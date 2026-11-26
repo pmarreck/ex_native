@@ -29,4 +29,11 @@ Compound `and` and `or` guards show each operand's result, including operands
 skipped during ordinary evaluation. The error report marks invalid operands
 as failed and preserves Elixir's grouping. Additional dependent matches
 remain open.
+
+For a clause with independent fixed-layout tuple arguments, the report can
+check each argument even when an earlier tuple fails. Each guard leaf uses
+the bindings from the arguments it references. An eager leaf whose argument
+fails is marked as failed as in pinned Elixir. A leaf that could skip the
+missing binding through a short circuit retains the unknown marker. The M3
+fixture covers both cases, a guard-only failure, and a normal return.
 [Named function fixture](../../tests/m3/functions.ex)

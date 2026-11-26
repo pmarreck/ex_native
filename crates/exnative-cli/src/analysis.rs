@@ -32,9 +32,9 @@ pub use bit_build::{BitPart, BitPartKind};
 pub use inspection::InspectionDocumentLayout;
 pub use math::MathFunction;
 pub use pattern::{
-    BitDecoder, BitPosition, BitWidth, CaseClause, ClauseChecks, FunctionClauseAttempts,
-    FunctionClauseMfa, MapFieldAccess, MatchCheck, MatchException, MatchFailure, MatchStep,
-    StructFieldAccess,
+    BitDecoder, BitPosition, BitWidth, CaseClause, ClauseChecks, ClausePatternChecks,
+    FunctionClauseAttempts, FunctionClauseMfa, MapFieldAccess, MatchCheck, MatchException,
+    MatchFailure, MatchStep, StructFieldAccess,
 };
 pub use supervisor::{ChildRestart, ChildShutdown, SupervisorPlan, SupervisorStrategy};
 pub use tcp::{TcpAdapter, TcpCall, TcpOperation};

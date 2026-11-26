@@ -7,7 +7,7 @@ use crate::wire::{
     BitEncoding, BitOrder, BitSegment, Clause, ClauseHead, Expr, Node, NumericBitSize, Pattern,
     PatternNode,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod comprehension;
 mod with;
@@ -449,6 +449,13 @@ pub struct AttemptedClause {
     pub checks: ClauseChecks,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ClausePatternChecks {
+    Scalar,
+    Independent,
+    Prefix,
+}
+
 pub enum ClauseChecks {
     Rejected {
         pattern: Option<usize>,
@@ -456,8 +463,19 @@ pub enum ClauseChecks {
     Lowered {
         index: usize,
         pattern_ends: Vec<usize>,
-        independent_patterns: bool,
+        pattern_checks: ClausePatternChecks,
     },
+}
+
+fn independent_tuple_pattern(pattern: &Pattern, bindings: &mut BTreeSet<u32>) -> bool {
+    match &pattern.node {
+        PatternNode::Tuple { items } => items
+            .iter()
+            .all(|item| independent_tuple_pattern(item, bindings)),
+        PatternNode::Variable { version } => version.is_none_or(|version| bindings.insert(version)),
+        PatternNode::Wildcard | PatternNode::Literal { .. } => true,
+        _ => false,
+    }
 }
 
 #[derive(Clone)]
@@ -729,7 +747,7 @@ impl Analyzer<'_> {
                     &clause.body.span,
                 ));
             }
-            let independent_patterns = tracing
+            let scalar_patterns = tracing
                 && clause.patterns.iter().all(|pattern| {
                     matches!(
                         pattern.node,
@@ -775,7 +793,7 @@ impl Analyzer<'_> {
                     failure.record_attempt(
                         clause,
                         ClauseChecks::Rejected {
-                            pattern: independent_patterns.then_some(pattern_ends.len()),
+                            pattern: scalar_patterns.then_some(pattern_ends.len()),
                         },
                     );
                     continue 'clauses;
@@ -830,12 +848,33 @@ impl Analyzer<'_> {
                 exhaustive |= remaining.is_empty();
             }
             if tracing {
+                let pattern_checks = if scalar_patterns {
+                    ClausePatternChecks::Scalar
+                } else if pattern_ends.last().copied() == Some(plan.checks.len())
+                    && plan.bindings.values().all(|(value, _)| {
+                        value
+                            .steps
+                            .iter()
+                            .all(|step| matches!(step, MatchStep::Field(_)))
+                    })
+                    && {
+                        let mut bindings = BTreeSet::new();
+                        clause
+                            .patterns
+                            .iter()
+                            .all(|pattern| independent_tuple_pattern(pattern, &mut bindings))
+                    }
+                {
+                    ClausePatternChecks::Independent
+                } else {
+                    ClausePatternChecks::Prefix
+                };
                 failure.record_attempt(
                     clause,
                     ClauseChecks::Lowered {
                         index: lowered.len(),
                         pattern_ends,
-                        independent_patterns,
+                        pattern_checks,
                     },
                 );
             }
