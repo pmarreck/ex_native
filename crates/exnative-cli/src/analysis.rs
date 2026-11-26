@@ -4684,9 +4684,12 @@ impl Analyzer<'_> {
                 if rescue.version.is_some()
                     && let Some(classes) = classes
                     && classes.len() > 1
-                    && classes
-                        .iter()
-                        .all(|class| matches!(class.as_str(), "RuntimeError" | "ArgumentError"))
+                    && classes.iter().all(|class| {
+                        matches!(
+                            class.as_str(),
+                            "RuntimeError" | "ArgumentError" | "ArithmeticError"
+                        )
+                    })
                 {
                     // Lower each body with the concrete exception struct it can bind.
                     return classes
@@ -4840,7 +4843,7 @@ impl Analyzer<'_> {
                         _ => {
                             return Err(self.reject(
                                 "EXN-UNSUPPORTED",
-                                "rescue bindings require one supported exception class or a list of RuntimeError and ArgumentError classes",
+                                "rescue bindings require one supported exception class or a list containing only RuntimeError, ArgumentError, and ArithmeticError",
                                 &rescue.body.span,
                             ));
                         }

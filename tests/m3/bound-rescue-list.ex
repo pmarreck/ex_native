@@ -44,12 +44,42 @@ defmodule NativeBoundRescueList do
     end
   end
 
+  def mixed do
+    mode = List.first(System.argv(), "arithmetic")
+
+    result =
+      try do
+        fail(mode)
+      rescue
+        error in [ArithmeticError, RuntimeError, ArgumentError] -> describe(error)
+      catch
+        :error, :badarith -> "raw arithmetic catch"
+      else
+        "success" -> "returned"
+      after
+        IO.puts("mixed cleanup")
+      end
+
+    IO.puts(result)
+  end
+
+  def unadmitted do
+    try do
+      fail("arithmetic")
+    rescue
+      error in [ArithmeticError, CondClauseError] -> IO.puts(Exception.message(error))
+    end
+  end
+
   defp describe(error) do
     IO.puts(Exception.message(error))
 
     case error do
       %RuntimeError{message: message} -> "runtime " <> message
       %ArgumentError{message: message} -> "argument " <> message
+      %ArithmeticError{message: message} ->
+        IO.puts(error === %ArithmeticError{})
+        "arithmetic " <> message
     end
   end
 
@@ -65,11 +95,13 @@ defmodule NativeBoundRescueList do
       "throw" -> throw(:notice)
       "raw" -> div(9, denominator(mode))
       "unrelated" -> div(9, denominator(mode))
+      "arithmetic" -> div(9, denominator(mode))
       _ -> "success"
     end
   end
 
   defp denominator("unrelated"), do: 0
   defp denominator("raw"), do: 0
+  defp denominator("arithmetic"), do: 0
   defp denominator(_), do: 1
 end

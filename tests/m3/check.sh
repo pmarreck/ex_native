@@ -354,6 +354,18 @@ for error_output in beam.err "$stderr"; do
 done
 check_failure bound-rescue-list bound-rescue-list NativeBoundRescueList.main $'body\nbody failed\ncleanup\n' \
     $'** (RuntimeError) cleanup failed\n' cleanup
+check_clean bound-rescue-mixed bound-rescue-list NativeBoundRescueList.mixed $'body\nmixed cleanup\nreturned\n' ordinary
+check_clean bound-rescue-mixed bound-rescue-list NativeBoundRescueList.mixed \
+    $'body\nbad argument in arithmetic expression\ntrue\nmixed cleanup\narithmetic bad argument in arithmetic expression\n' arithmetic
+check_clean bound-rescue-mixed bound-rescue-list NativeBoundRescueList.mixed $'body\nruntime café\nmixed cleanup\nruntime runtime café\n' runtime
+check_clean bound-rescue-mixed bound-rescue-list NativeBoundRescueList.mixed $'body\nargument café\nmixed cleanup\nargument argument café\n' argument
+run 0 elixir -r "$sources/bound-rescue-list.ex" -e 'NativeBoundRescueList.unadmitted()'
+expect_bytes "$stdout" $'body\nbad argument in arithmetic expression\n'
+run 1 exn check "$sources/bound-rescue-list.ex" --native --entry NativeBoundRescueList.unadmitted/0 --diagnostics json
+tail -n 1 "$stderr" | jq -e --arg file "$sources/bound-rescue-list.ex" '
+    .code == "EXN-UNSUPPORTED" and (.message | contains("list containing only RuntimeError, ArgumentError, and ArithmeticError"))
+    and .span.file == $file and (.span.line > 0) and .path == ["NativeBoundRescueList.unadmitted/0"]
+' >/dev/null || die 'wrong unsupported bound rescue list diagnostic'
 for failure in case assignment else normal; do
     case $failure in
         case) prefix='no case clause matching:' ;;
