@@ -1623,12 +1623,28 @@
         diff -u iso-utc-small-beam.out iso-utc-small-native.out
         elixir -r ${./tests/upstream/inspect-iso-utc-datetime.ex} -e "NativeInspectIsoUtcDateTime.cancelled_offsets()" > offset-utc-beam.out
         grep -Fx '#DateTime<2024-02-29 03:04:05+00:00>' offset-utc-beam.out
-        for entry in other_zone utc_offset std_offset cancelled_offsets custom_calendar unproven mixed malformed; do
+        for entry in utc_offset std_offset cancelled_offsets custom_calendar unproven malformed; do
           if exn check ${./tests/upstream/inspect-iso-utc-datetime.ex} --native --entry "NativeInspectIsoUtcDateTime.$entry/0" > iso-utc-check.out 2> iso-utc-check.err; then
             echo "unsupported DateTime inspection unexpectedly compiled: $entry" >&2
             exit 1
           fi
           grep -F 'requires a supported value layout' iso-utc-check.err
+        done
+        for fields in "west 2024 EDT" "west -1 EDT" "east 2024 +0545" "zero -10000 WET" "alias 10000 UTC" "west 123456789012345678901 é demo" "utc -1 UTC" "utc 10000 UTC"; do
+          read -r mode year abbreviation <<< "$fields"
+          elixir -r ${./tests/upstream/inspect-iso-offset-datetime.ex} -e "NativeInspectIsoOffsetDateTime.main()" -- "$mode" "$year" "$abbreviation" > iso-offset-beam.out
+          ${applicationFor ./tests/upstream "inspect-iso-offset-datetime" "NativeInspectIsoOffsetDateTime.main/0" bigintVendor} "$mode" "$year" "$abbreviation" > iso-offset-native.out
+          diff -u iso-offset-beam.out iso-offset-native.out
+        done
+        elixir -r ${./tests/upstream/inspect-iso-offset-datetime.ex} -e "NativeInspectIsoOffsetDateTime.small()" > iso-offset-small-beam.out
+        ${applicationFor ./tests/upstream "inspect-iso-offset-datetime" "NativeInspectIsoOffsetDateTime.small/0" null} > iso-offset-small-native.out
+        diff -u iso-offset-small-beam.out iso-offset-small-native.out
+        for entry in unaligned overflow dynamic mixed_unproven malformed; do
+          if exn check ${./tests/upstream/inspect-iso-offset-datetime.ex} --native --entry "NativeInspectIsoOffsetDateTime.$entry/0" > iso-offset-check.out 2> iso-offset-check.err; then
+            echo "unsupported offset DateTime inspection unexpectedly compiled: $entry" >&2
+            exit 1
+          fi
+          grep -F 'requires a supported value layout' iso-offset-check.err
         done
         for mode in empty pre build blank atom; do
           version_args=()

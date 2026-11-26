@@ -219,12 +219,15 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
                 )
             }
             Shape::Struct { .. }
-                if let Some(([year, month, day], fields)) = representation.shapes.iso_utc_datetime_inspection_fields(ty) =>
+                if let Some(([year, month, day], fields, [zone, abbreviation, utc, standard])) =
+                    representation.shapes.iso_datetime_inspection_fields(ty) =>
             {
                 let sigil = iso_year_fits_sigil(year, representation.bigint);
                 let time = iso_time_components(fields, representation.bigint);
+                let offsets = iso_integer_values(&format!("&value.{utc}, &value.{standard}"), representation.bigint);
                 format!(
-                    "out.iso_utc_datetime([&value.{year}, &value.{month}, &value.{day}], {time}, {sigil});"
+                    "let [utc, standard] = {offsets}; out.iso_datetime([&value.{year}, &value.{month}, &value.{day}], \
+                    {time}, {sigil}, value.{zone}.as_bytes(), value.{abbreviation}.as_bytes(), utc + standard);"
                 )
             }
             Shape::Struct { module, .. } if module == "Elixir.Range" => {
@@ -390,18 +393,24 @@ fn iso_year_fits_sigil(year: usize, bigint: bool) -> String {
 }
 
 fn iso_time_components([hour, minute, second, microsecond]: [usize; 4], bigint: bool) -> String {
+    iso_integer_values(
+        &format!(
+            "&value.{hour}, &value.{minute}, &value.{second}, &value.{microsecond}.0, &value.{microsecond}.1"
+        ),
+        bigint,
+    )
+}
+
+fn iso_integer_values(fields: &str, bigint: bool) -> String {
     let integers = if bigint {
         r#".map(|component| match component {
             Integer::Small(value) => *value,
-            Integer::Big(_) => unreachable!("validated time component"),
+            Integer::Big(_) => unreachable!("validated ISO component"),
         })"#
     } else {
         ".map(|component| *component)"
     };
-    format!(
-        "[&value.{hour}, &value.{minute}, &value.{second}, \
-        &value.{microsecond}.0, &value.{microsecond}.1]{integers}"
-    )
+    format!("[{fields}]{integers}")
 }
 
 fn regex(

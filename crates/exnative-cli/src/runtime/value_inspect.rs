@@ -102,15 +102,34 @@ impl ValueInspection {
         }
     }
 
-    fn iso_utc_datetime(
+    fn iso_datetime(
         &mut self,
         date: [&impl std::fmt::Display; 3],
         time: [i64; 5],
-        sigil: bool,
+        sigil_year: bool,
+        zone: &[u8],
+        abbreviation: &[u8],
+        offset: i64,
     ) {
+        use std::io::Write as _;
+
+        let utc = zone == b"Etc/UTC";
+        let sigil = utc && sigil_year;
         self.text.push_str(if sigil { "~U[" } else { "#DateTime<" });
         self.iso_datetime_parts(date, time);
-        self.text.push_str(if sigil { "Z]" } else { "Z>" });
+        if utc {
+            self.text.push(b'Z');
+        } else {
+            let sign = if offset < 0 { '-' } else { '+' };
+            let magnitude = offset.unsigned_abs();
+            let hours = magnitude / 3600;
+            let minutes = magnitude % 3600 / 60;
+            write!(self.text, "{sign}{hours:02}:{minutes:02} ").unwrap();
+            self.text.extend_from_slice(abbreviation);
+            self.text.push(b' ');
+            self.text.extend_from_slice(zone);
+        }
+        self.text.push(if sigil { b']' } else { b'>' });
     }
 
     fn iso_datetime_parts(&mut self, date: [&impl std::fmt::Display; 3], time: [i64; 5]) {

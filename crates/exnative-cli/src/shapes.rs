@@ -377,7 +377,10 @@ impl Shapes {
         .then_some(([7, 5, 1], [2, 4, 6, 3]))
     }
 
-    pub fn iso_utc_datetime_inspection_fields(&self, ty: Type) -> Option<([usize; 3], [usize; 4])> {
+    pub fn iso_datetime_inspection_fields(
+        &self,
+        ty: Type,
+    ) -> Option<([usize; 3], [usize; 4], [usize; 4])> {
         let [
             _,
             day,
@@ -405,7 +408,7 @@ impl Shapes {
             && utc_offset.1 == Type::Integer
             && zone_abbr.0 == "zone_abbr"
             && zone_abbr.1 == Type::Binary)
-            .then_some(([10, 5, 1], [2, 4, 6, 3]))
+            .then_some(([10, 5, 1], [2, 4, 6, 3], [8, 11, 9, 7]))
     }
 
     pub fn version_inspection_fields(&self, ty: Type) -> Option<[usize; 5]> {
@@ -491,7 +494,7 @@ impl Shapes {
                 if self.iso_date_inspection_fields(ty).is_some()
                     || self.iso_time_inspection_fields(ty).is_some()
                     || self.iso_naive_datetime_inspection_fields(ty).is_some()
-                    || self.iso_utc_datetime_inspection_fields(ty).is_some() =>
+                    || self.iso_datetime_inspection_fields(ty).is_some() =>
             {
                 true
             }

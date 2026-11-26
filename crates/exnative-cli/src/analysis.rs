@@ -2017,14 +2017,23 @@ fn has_iso_calendar_inspection(module: &str, values: &[(&String, TypedExpr)]) ->
     if module == "Elixir.Date" {
         return true;
     }
-    if module == "Elixir.DateTime"
-        && !matches!(
-            (field("time_zone"), field("utc_offset"), field("std_offset")),
-            (Some(ExprKind::Binary(zone)), Some(ExprKind::Integer(0)), Some(ExprKind::Integer(0)))
-                if zone.as_slice() == b"Etc/UTC"
-        )
-    {
-        return false;
+    if module == "Elixir.DateTime" {
+        let (
+            Some(ExprKind::Binary(zone)),
+            Some(ExprKind::Integer(utc)),
+            Some(ExprKind::Integer(standard)),
+        ) = (field("time_zone"), field("utc_offset"), field("std_offset"))
+        else {
+            return false;
+        };
+        let supported_offset = if zone.as_slice() == b"Etc/UTC" {
+            *utc == 0 && *standard == 0
+        } else {
+            utc % 60 == 0 && standard % 60 == 0 && utc.checked_add(*standard).is_some()
+        };
+        if !supported_offset {
+            return false;
+        }
     }
 
     let Some(ExprKind::Tuple(microsecond)) = field("microsecond") else {
