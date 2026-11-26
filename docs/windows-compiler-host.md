@@ -60,9 +60,10 @@ and four workers in the ARM64 Wine guest.
 An experimental LLVM-MinGW cross-build produced ARM64 PE files for the
 pinned OTP emulator, `erl.exe`, `erlexec.dll`, and the crypto NIFs. The
 probe disabled OTP's built-in `:socket` NIF. The stock launcher reported
-ERTS 16.4.0.7 under ARM64 Wine. An instrumented run loaded the preloaded
-modules, created the first Erlang process, and started the schedulers.
-Evaluating a simple Erlang expression timed out. Separately, a source-built
+ERTS 16.4.0.7 under ARM64 Wine. Instrumented builds reached kernel
+application startup. Both the JIT and interpreter raised an access
+violation in `garbage_collect` during that step. The fault also occurred
+with full-sweep collections forced. Separately, a source-built
 ARM64 OpenSSL 3.5.9 executable produced the expected SHA-256 digest in the
 same guest setup.
 
