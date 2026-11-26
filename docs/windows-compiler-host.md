@@ -1,4 +1,4 @@
-# Windows AMD64 compiler and frontend qualification
+# Windows compiler host qualification
 
 The `compiler-mswin-amd64` package contains a Windows console `bin/exn.exe`
 compiled with pinned Rust and MinGW. It reports `PF=mswin-amd64` and uses the
@@ -21,5 +21,19 @@ a SHA-256 digest exercise the full frontend capture path.
 The stock Windows OTP archive requires Microsoft's Visual C++ Redistributable
 on a conventional Windows host. Wine supplies its own implementations for the
 runtime check. The launcher and PE check use pinned Wine 11.0 on Linux AMD64.
-Native Windows hardware and a Windows-hosted application build toolchain remain
-separate qualification cases. [Pinned OTP archive](https://github.com/erlang/otp/releases/tag/OTP-28.5.0.8) [Microsoft Visual C++ runtime documentation](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
+Native Windows hardware remains a separate qualification case. [Windows AMD64 SDK](windows-sdk.md) [Pinned OTP archive](https://github.com/erlang/otp/releases/tag/OTP-28.5.0.8) [Microsoft Visual C++ runtime documentation](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
+
+The `compiler-mswin-arm64` package builds a Windows ARM64 `bin/exn.exe`
+with pinned Rust, LLVM and MinGW UCRT. The PE check verifies its machine
+header, console subsystem, system DLL imports and empty Nix references.
+The optional guest check runs `--about`, `--help` and `version --verbose`
+under ARM64 Wine in a full AArch64 Linux QEMU guest. It runs the relocated
+compiler from the Wine `C:` drive after removing the guest's `Z:` mapping.
+
+```bash
+nix build .#compiler-mswin-arm64
+nix build .#compiler-mswin-arm64-wine-check
+```
+
+ARM64 OTP packaging, frontend capture, application compilation on Windows,
+and physical Windows host validation remain open.

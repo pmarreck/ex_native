@@ -345,12 +345,14 @@
         head -1 ${macosBeam.elixir_1_20}/bin/elixir |
           sed -E 's@/nix/store/[a-z0-9]+-@<nix>:@g' >"$out/elixir-shebang.txt"
       '';
-      windowsAmd64Compiler = import ./nix/windows-compiler-host.nix {
-        inherit pkgs rustSpec compilerSources compilerVendor unicodeCaseData;
+      windowsHostCompiler = arch: import ./nix/windows-compiler-host.nix {
+        inherit pkgs rustSpec compilerSources compilerVendor unicodeCaseData arch;
         revision = if self ? revCount && self ? shortRev
           then "r${toString self.revCount}-${builtins.substring 0 6 self.shortRev}"
           else "revision unavailable";
       };
+      windowsAmd64Compiler = windowsHostCompiler "amd64";
+      windowsArm64Compiler = windowsHostCompiler "arm64";
       windowsAmd64Frontend = import ./nix/windows-frontend-fixture.nix {
         inherit pkgs elixir;
         erlang = beam.erlang;
@@ -1881,10 +1883,12 @@
             ${./tests/m1/check-windows-pe.sh} ${./tests/m1/check-windows-wine.sh}
         '';
       };
-      windowsArm64WineCheck = import ./nix/windows-arm64-wine-check.nix {
+      windowsArm64GuestCheck = options: import ./nix/windows-arm64-wine-check.nix ({
         inherit pkgs compiler beam windowsRust allocatorSource;
         guest = import nixpkgs { system = "aarch64-linux"; };
-      };
+      } // options);
+      windowsArm64WineCheck = windowsArm64GuestCheck { };
+      windowsArm64CompilerWineCheck = windowsArm64GuestCheck { hostCompiler = windowsArm64Compiler; };
       benchmark = pkgs.writeShellApplication {
         name = "exnative-benchmark";
         runtimeInputs = [ compiler elixir beam.erlang pkgs.util-linux ];
@@ -1952,6 +1956,8 @@
         cross-application-probes = crossApplications;
         compiler-linux-arm64 = arm64Compiler;
         compiler-mswin-amd64 = windowsAmd64Compiler;
+        compiler-mswin-arm64 = windowsArm64Compiler;
+        compiler-mswin-arm64-wine-check = windowsArm64CompilerWineCheck;
         rust-mswin-amd64 = windowsAmd64Rust;
         sdk-mswin-amd64 = windowsAmd64Sdk;
         sdk-mswin-amd64-archive = sdkArchive pkgs "mswin-amd64" windowsAmd64Sdk;
