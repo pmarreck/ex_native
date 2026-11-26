@@ -709,6 +709,7 @@
         scoped-result = applicationFor comprehensionFixtures "scoped-enumerable" "NativeScopedResultEntry.main/0" null;
         enumerable-result = applicationFor comprehensionFixtures "enumerable-result" "NativeEnumerableResult.main/0" null;
         for-enumerable-result = applicationFor comprehensionFixtures "enumerable-result" "NativeEnumerableResult.comprehension/0" null;
+        enumerable-transform = applicationFor comprehensionFixtures "enumerable-transform" "NativeEnumerableTransform.main/0" null;
         collector-choice = applicationFor comprehensionFixtures "collector-choice" "NativeCollectorChoiceEntry.main/0" bigintVendor;
         custom-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.enumerable/0" null;
         delegated-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.delegated_enum/0" null;

@@ -93,6 +93,7 @@ pub enum EnumerableSource {
 pub enum EnumerableCompletion {
     Success,
     Result,
+    Transform,
     Always,
     Mixed,
     Scoped(Box<EnumerableCompletion>),
@@ -102,8 +103,16 @@ impl EnumerableCompletion {
     pub fn observes_result(&self) -> bool {
         match self {
             Self::Scoped(nested) => nested.observes_result(),
-            Self::Result => true,
+            Self::Result | Self::Transform => true,
             Self::Success | Self::Always | Self::Mixed => false,
+        }
+    }
+
+    pub fn transforms_result(&self) -> bool {
+        match self {
+            Self::Scoped(nested) => nested.transforms_result(),
+            Self::Transform => true,
+            Self::Success | Self::Result | Self::Always | Self::Mixed => false,
         }
     }
 }

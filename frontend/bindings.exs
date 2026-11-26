@@ -1,6 +1,8 @@
 defmodule ExNative.Frontend.Bindings do
+  def next_binding(term), do: last_binding(term, -1) + 1
+
   def normalize(implementation) do
-    next = last_binding(implementation, -1) + 1
+    next = next_binding(implementation)
 
     case implementation do
       %{kind: "direct", params: params, body: body} ->

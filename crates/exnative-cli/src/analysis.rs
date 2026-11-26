@@ -1648,6 +1648,7 @@ impl TypedExpr {
                 source,
                 initial,
                 body,
+                ..
             } => (
                 from_ref(source.as_ref()),
                 from_ref(initial.as_ref()),
@@ -2233,6 +2234,8 @@ pub enum ExprKind {
         source: Box<TypedExpr>,
         initial: Box<TypedExpr>,
         body: Box<TypedExpr>,
+        // A transforming completion returns body, with a separate loop layout.
+        accumulator: Option<Type>,
     },
     StreamConsume {
         operation: StreamOperation,

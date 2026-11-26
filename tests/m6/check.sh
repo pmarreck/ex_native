@@ -316,6 +316,24 @@ for_result list $'café\n{:done, {:picked, 1}}\n{:picked, 1}\n'
 for_result range $'café\n{:done, {:picked, 1}}\n{:picked, 1}\n'
 for_result empty $'café\n{:done, :seed}\n:seed\n'
 diagnostic enumerable-result NativeEnumerableResult.unsupported EXN-PROTOCOL 'requires Enum.reduce/3'
+enum_transform() {
+    check enumerable-transform enumerable-transform NativeEnumerableTransform.main "$transform_prefix$2" "$1" café
+}
+
+transform_prefix=$'source\nseed\nreducer\n'
+enum_transform plain $'1\n2\n{:pair, 1, 2}\n'
+completed_list=$'delegate\nacquire\n1\n2\nfinish\n{:done, {:pair, 1, 2}}\ncleanup\n'
+enum_transform list "$completed_list"$'{:transformed, {:pair, 1, 2}, "café"}\n'
+enum_transform halted-result "$completed_list"$'{:transformed, {:pair, 1, 2}, "café"}\n'
+enum_transform range $'delegate\n2\n1\nfinish\n{:done, {:pair, 2, 1}}\ncleanup\n{:transformed, {:pair, 2, 1}, "café"}\n'
+enum_transform empty $'delegate\nacquire\nfinish\n{:done, :seed}\ncleanup\n{:transformed, :seed, "café"}\n'
+enum_transform source-error $'delegate\nacquire\ncleanup\nsource failed\n'
+enum_transform callback-error $'delegate\nacquire\n1\ncleanup\ncallback failed\n'
+enum_transform finish-error "$completed_list"$'finish failed\n'
+enum_transform cleanup-error "$completed_list"$'cleanup failed\n'
+enum_transform double-error "$completed_list"$'cleanup failed\n'
+diagnostic enumerable-transform NativeEnumerableTransform.unsupported EXN-PROTOCOL 'transforms its delegated reduction result and requires Enum.reduce/3'
+
 
 for policy in always success; do
     for mode in range list empty; do
@@ -431,6 +449,10 @@ while IFS= read -r name; do
         guarded-enumerable) require_capabilities custom-enumerable for-list ;;
         enumerable-completion) require_capabilities custom-enumerable enumerable-completion for-list ;;
         enumerable-result) require_capabilities custom-enumerable enumerable-completion enum-reduce-layouts list-or-range-enumerable ;;
+        enumerable-transform)
+            require_capabilities custom-enumerable enumerable-cleanup enumerable-result-transform enum-reduce-layouts list-or-range-enumerable
+            graph '["Enumerable.NativeTransformSource.reduce/3", "Enumerable.NativeTransformSource.acquire/2", "Enumerable.NativeTransformSource.transform/3"]
+                - [.functions[][]] == []' ;;
         for-enumerable-result) require_capabilities custom-enumerable enumerable-completion for-reduce for-reduce-layouts list-or-range-enumerable ;;
         enumerable-branches|enumerable-mixed-cleanup)
             require_capabilities custom-enumerable enumerable-cleanup enumerable-completion list-or-range-enumerable ;;

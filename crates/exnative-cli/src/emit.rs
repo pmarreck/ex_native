@@ -3902,6 +3902,7 @@ fn expression<'a>(
             source,
             initial,
             body,
+            accumulator,
         } => {
             write!(
                 rust,
@@ -3917,15 +3918,27 @@ fn expression<'a>(
             )
             .unwrap();
             expression(initial, indices, rust, line, mappings, representation);
-            let seed = coerce("_for_initial", initial.ty, expr.ty, representation.shapes);
+            let accumulator_ty = accumulator.unwrap_or(expr.ty);
+            let seed = coerce(
+                "_for_initial",
+                initial.ty,
+                accumulator_ty,
+                representation.shapes,
+            );
             write!(
                 rust,
-                "; let mut _for_accumulator: {} = {seed}; let _ = ",
-                type_name(expr.ty, representation)
+                "; let mut _for_accumulator: {} = {seed}; ",
+                type_name(accumulator_ty, representation)
             )
             .unwrap();
+            if accumulator.is_none() {
+                rust.push_str("let _ = ");
+            }
             expression(body, indices, rust, line, mappings, representation);
-            rust.push_str("; _for_accumulator }");
+            if accumulator.is_none() {
+                rust.push_str("; _for_accumulator");
+            }
+            rust.push_str(" }");
         }
         ExprKind::ForSource { .. } => rust.push_str("_for_source"),
         ExprKind::ForEnumerable { prepare, body } => {

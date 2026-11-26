@@ -191,6 +191,14 @@ defmodule ExNative.Frontend.EnumerableDelegates do
     completion_pair(completion_pair(body, nested), "always")
   end
 
+  defp completion_pair(body, "transform") do
+    variable = %{kind: "variable", version: ExNative.Frontend.Bindings.next_binding(body)}
+    parameter = %{span: body.span, node: variable}
+    result = %{body | id: body.id <> ".result", node: variable}
+    finish = callback(body, "finish_identity", result, [parameter])
+    %{body | id: body.id <> ".completion_pair", node: %{kind: "tuple", items: [body, finish]}}
+  end
+
   defp completion_pair(body, completion) do
     empty = %{body | id: body.id <> ".noop", node: %{kind: "atom", value: "nil"}}
     parameters = if completion == "result", do: [%{span: body.span, node: %{kind: "wildcard"}}], else: []
@@ -206,7 +214,8 @@ defmodule ExNative.Frontend.EnumerableDelegates do
   defp projected_body(%{node: %{kind: "block", items: [_ | _] = items} = node} = body, control, targets) do
     {last, prefix} = List.pop_at(items, -1)
 
-    case projected_completion(last, prefix, control, targets) do
+    case projected_completion(last, prefix, control, targets) ||
+           projected_transform(last, prefix, control, targets) do
       {items, domain, completion} ->
         {%{body | node: %{node | items: items}}, domain, completion}
 
@@ -333,6 +342,30 @@ defmodule ExNative.Frontend.EnumerableDelegates do
   end
 
   defp projected_completion(_last, _items, _control, _targets), do: nil
+
+  # Forward the original controls once and defer the remaining block to the
+  # consumer. Unlike an observing callback, the block returns the protocol result.
+  defp projected_transform(last, items, control, targets) do
+    Enum.find_value(Enum.with_index(items), fn
+      {%{node: %{kind: "assignment", pattern: %{node: %{kind: "variable"}} = binding,
+                 value: reduction}}, index} ->
+        {prefix, [_binding | effects]} = Enum.split(items, index)
+        suffix = effects ++ [last]
+
+        with false <- reads_control?(prefix ++ suffix, control),
+             {source, domain, nil} <- projected_body(reduction, control, targets) do
+          body = %{last | id: last.id <> ".transform_body", node: %{kind: "block", items: suffix}}
+          finish = callback(last, "transform", body, [binding])
+          pair = %{last | node: %{kind: "tuple", items: [source, finish]}}
+          {prefix ++ [pair], domain, "transform"}
+        else
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end)
+  end
 
   defp callback(origin, label, body, parameters \\ []) do
     clause = %{patterns: parameters, guards: [], body: body}
