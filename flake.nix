@@ -1051,6 +1051,8 @@
         delegated-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.delegated_enum/0" null;
         protocol-delegate = applicationFor comprehensionFixtures "protocol-delegate" "NativeProtocolDelegate.main/0" bigintVendor;
         source-enumerable-reduce = applicationFor comprehensionFixtures "source-enumerable-reduce" "NativeOwnReductionProbe.main/0" bigintVendor;
+        source-enumerable-for = applicationFor comprehensionFixtures "source-enumerable-reduce" "NativeOwnReductionProbe.comprehension/0" null;
+        source-enumerable-for-builtins = applicationFor comprehensionFixtures "source-enumerable-reduce" "NativeOwnReductionProbe.comprehension_builtins/0" null;
         source-enumerable-range-shadow = applicationFor comprehensionFixtures "source-enumerable-range-shadow" "NativeSourceEnumerableRange.main/0" null;
         guarded-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.guarded_enum/0" null;
         enumerable-completion = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.post_effect/0" bigintVendor;

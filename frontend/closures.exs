@@ -1,9 +1,11 @@
 defmodule ExNative.Frontend.Closures do
   def lift(functions) do
     used = MapSet.new(functions, &{&1.module, &1.name, &1.arity})
+    source_reducers = Enum.any?(functions, &Map.get(&1, :enumerable_reduce_wrapper, false))
+    initial = %{next: 0, next_for: 0, used: used, lifted: [], source_reducers: source_reducers}
 
     {functions, state} =
-      Enum.map_reduce(functions, %{next: 0, used: used, lifted: []}, fn function, state ->
+      Enum.map_reduce(functions, initial, fn function, state ->
         {origins, function} = Map.pop(function, :anonymous_origins, [])
         previous = state.lifted
 
@@ -12,7 +14,9 @@ defmodule ExNative.Frontend.Closures do
 
         slots = returned_tuple_slots(implementation)
         tags = returned_case_tags(implementation)
-        lifted = assign_origins(state.lifted, origins, function.implementation, slots, tags)
+        {for_reducers, lifted} = Enum.split_with(state.lifted, &Map.get(&1, :for_reducer, false))
+        lifted = assign_origins(lifted, origins, function.implementation, slots, tags)
+        lifted = lifted ++ Enum.map(for_reducers, &Map.delete(&1, :for_reducer))
         {%{function | implementation: implementation}, %{state | lifted: lifted ++ previous}}
       end)
 
@@ -172,36 +176,30 @@ defmodule ExNative.Frontend.Closures do
 
   defp location(function), do: {Path.expand(function.span.file), function.span.line}
 
-  defp lower(%{node: %{kind: "anonymous", clauses: clauses}} = expr, {module, module_atom} = identity, state) do
-    environment = free_variables(clauses)
-    arity = length(hd(clauses).patterns)
-    total_arity = arity + length(environment)
-    {name, state} = fresh_name(module, total_arity, state)
-    {clauses, state} = lower(clauses, identity, state)
+  defp lower(%{node: %{kind: "for", list_result: list_result} = node} = expr, identity, state) do
+    {node, state} = lower(Map.delete(node, :list_result), identity, state)
 
-    function = %{
-      module: module,
-      module_atom: module_atom,
-      name: name,
-      arity: total_arity,
-      public: false,
-      lifted: true,
-      span: expr.span,
-      specs: [],
-      implementation: %{kind: "clauses", captures: environment, clauses: clauses}
-    }
+    case node do
+      %{steps: [%{binary: false, guards: [], pattern: %{node: %{kind: "variable"}} = item}],
+        result: %{kind: "collect", into: nil, unique: false, body: body}}
+      when list_result and state.source_reducers ->
+        version = ExNative.Frontend.Bindings.next_binding([item, body])
+        variable = %{kind: "variable", version: version}
+        parameter = %{span: expr.span, node: variable}
+        tail = %{id: expr.id <> ".for.accumulator", span: expr.span, node: variable}
+        next = %{expr | id: expr.id <> ".for.next", node: %{kind: "list", items: [body], tail: tail}}
+        clause = %{patterns: [item, parameter], guards: [], body: next}
+        reducer = %{expr | id: expr.id <> ".for.reducer", node: %{kind: "anonymous", clauses: [clause]}}
+        {reducer, state} = lift_anonymous(reducer, identity, state, :for_reducer)
+        {%{expr | node: Map.put(node, :source_reducer, reducer)}, state}
 
-    captures =
-      Enum.map(environment, fn version ->
-        %{
-          id: "#{expr.id}.capture.#{version}",
-          span: expr.span,
-          node: %{kind: "variable", version: version}
-        }
-      end)
+      _ ->
+        {%{expr | node: node}, state}
+    end
+  end
 
-    node = %{kind: "closure", name: name, captures: captures, arity: arity}
-    {%{expr | node: node}, %{state | lifted: [function | state.lifted]}}
+  defp lower(%{node: %{kind: "anonymous"}} = expr, identity, state) do
+    lift_anonymous(expr, identity, state, :source)
   end
 
   defp lower(term, module, state) when is_map(term) do
@@ -221,13 +219,48 @@ defmodule ExNative.Frontend.Closures do
 
   defp lower(term, _module, state), do: {term, state}
 
-  defp fresh_name(module, arity, state) do
-    name = "__exnative_fn_#{state.next}"
+  defp lift_anonymous(%{node: %{clauses: clauses}} = expr, {module, module_atom} = identity, state, kind) do
+    environment = free_variables(clauses)
+    arity = length(hd(clauses).patterns)
+    total_arity = arity + length(environment)
+    {prefix, counter} = if kind == :source, do: {"__exnative_fn", :next}, else: {"__exnative_for_step", :next_for}
+    {name, state} = fresh_name(module, total_arity, state, prefix, counter)
+    {clauses, state} = lower(clauses, identity, state)
+
+    function = %{
+      module: module,
+      module_atom: module_atom,
+      name: name,
+      arity: total_arity,
+      public: false,
+      lifted: true,
+      span: expr.span,
+      specs: [],
+      implementation: %{kind: "clauses", captures: environment, clauses: clauses}
+    }
+    function = if kind == :for_reducer, do: Map.put(function, :for_reducer, true), else: function
+
+    captures =
+      Enum.map(environment, fn version ->
+        %{
+          id: "#{expr.id}.capture.#{version}",
+          span: expr.span,
+          node: %{kind: "variable", version: version}
+        }
+      end)
+
+    node = %{kind: "closure", name: name, captures: captures, arity: arity}
+    {%{expr | node: node}, %{state | lifted: [function | state.lifted]}}
+  end
+
+  defp fresh_name(module, arity, state, prefix, counter) do
+    index = Map.fetch!(state, counter)
+    name = "#{prefix}_#{index}"
     key = {module, name, arity}
-    state = %{state | next: state.next + 1}
+    state = Map.put(state, counter, index + 1)
 
     if MapSet.member?(state.used, key) do
-      fresh_name(module, arity, state)
+      fresh_name(module, arity, state, prefix, counter)
     else
       {name, %{state | used: MapSet.put(state.used, key)}}
     end

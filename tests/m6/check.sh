@@ -411,6 +411,20 @@ source_reduction "$source_reduction_prefix"$'0\n' normal
 source_reduction "$source_reduction_prefix"$'aa\ncallback\nb\ncallback\ncafé\ncallback\n8\n' normal aa b café
 source_reduction "$source_reduction_prefix"$'aa\ncallback\n2\n' normal aa stop later
 source_reduction "$source_reduction_prefix"$'aa\ncallback\nfail\ncallback\nreducer failed\n' error aa fail later
+
+source_comprehension() {
+    local expected=$1
+    shift
+    check source-enumerable-for source-enumerable-reduce NativeOwnReductionProbe.comprehension "$expected" "$@"
+}
+
+source_for_prefix=$'prefix\nsource\nprotocol\n'
+source_comprehension "$source_for_prefix"$'[]\n' normal
+source_comprehension "$source_for_prefix"$'aa\nbody:aa\nb\nbody:b\ncafé\nbody:café\n["a:aa", "a:b", "a:café"]\n' normal aa b café
+source_comprehension "$source_for_prefix"$'aa\nbody:aa\n["a:aa"]\n' normal aa stop later
+source_comprehension "$source_for_prefix"$'aa\nbody:aa\nfail\nbody:fail\nbody failed\n' error aa fail later
+check source-enumerable-for-builtins source-enumerable-reduce NativeOwnReductionProbe.comprehension_builtins \
+    $'["aa", "café"]\n[1, 2]\n' aa café
 check source-enumerable-range-shadow source-enumerable-range-shadow NativeSourceEnumerableRange.main \
     $'[1, 2]\n2\n{:done, ["shadowed"]}\n'
 
@@ -621,6 +635,16 @@ while IFS= read -r name; do
             graph '.functions | has("Enumerable.NativeOwnReduction.reduce/3")
                 and has("Enumerable.NativeOwnReduction.walk/3")
                 and has("NativeOwnReductionProbe.callback/1")' ;;
+        source-enumerable-for)
+            require_capabilities source-enumerable-reduce source-enumerable-for tail-loop
+            reject_capability for-list
+            graph '.functions | has("Enumerable.NativeOwnReduction.reduce/3")
+                and has("Enumerable.NativeOwnReduction.walk/3")
+                and any(keys[]; startswith("NativeOwnReductionProbe.__exnative_for_step_"))' ;;
+        source-enumerable-for-builtins)
+            require_capabilities for-list for-range
+            reject_capability source-enumerable-for
+            graph '.functions | all(keys[]; contains("__exnative_for_step_") | not)' ;;
         source-enumerable-range-shadow)
             require_capabilities for-range enum-reduce
             reject_capability source-enumerable-for

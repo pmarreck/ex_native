@@ -698,33 +698,8 @@ impl Analyzer<'_> {
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let [source, initial, callee] = &args;
-        if let Some(Shape::Struct { module, .. }) = self.shapes.get(source.ty)
-            && module != "Elixir.Range"
-        {
-            let module = module.strip_prefix("Elixir.").unwrap_or(module);
-            let protocol = format!("Enumerable.{module}");
-            if let Some((wrapper, _)) = self
-                .definitions
-                .iter()
-                .find(|(id, function)| id.module == protocol && function.enumerable_reduce_wrapper)
-            {
-                let result_id = format!("{}.reduce.result", source.id);
-                let (ty, kind) = self.lower_call(wrapper.clone(), None, Vec::from(args), span)?;
-                let result = TypedExpr {
-                    id: result_id.clone(),
-                    span: span.clone(),
-                    ty,
-                    kind,
-                };
-                let index = TypedExpr {
-                    id: format!("{result_id}.index"),
-                    span: span.clone(),
-                    ty: Type::Integer,
-                    kind: ExprKind::Integer(1),
-                };
-                self.record_capability("source-enumerable-reduce", &format!("{protocol}.reduce/3"));
-                return self.lower_adapter(Adapter::TupleElement, vec![result, index], span);
-            }
+        if let Some(wrapper) = self.source_enumerable_reducer(source.ty) {
+            return self.source_reduction(wrapper, args, span);
         }
         let local = |label: &str, ty, kind| TypedExpr {
             id: format!("{}.reduce.{label}", source.id),
@@ -822,6 +797,48 @@ impl Analyzer<'_> {
             true,
             MatchFailure::Unreachable,
         ))
+    }
+
+    fn source_enumerable_reducer(&self, ty: Type) -> Option<FunctionId> {
+        let Some(Shape::Struct { module, .. }) = self.shapes.get(ty) else {
+            return None;
+        };
+        if module == "Elixir.Range" {
+            return None;
+        }
+        let module = module.strip_prefix("Elixir.").unwrap_or(module);
+        let protocol = format!("Enumerable.{module}");
+        self.definitions
+            .iter()
+            .find(|(id, function)| id.module == protocol && function.enumerable_reduce_wrapper)
+            .map(|(id, _)| id.clone())
+    }
+
+    fn source_reduction(
+        &mut self,
+        wrapper: FunctionId,
+        args: [TypedExpr; 3],
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let result_id = format!("{}.reduce.result", args[0].id);
+        self.record_capability(
+            "source-enumerable-reduce",
+            &format!("{}.reduce/3", wrapper.module),
+        );
+        let (ty, kind) = self.lower_call(wrapper, None, Vec::from(args), span)?;
+        let result = TypedExpr {
+            id: result_id.clone(),
+            span: span.clone(),
+            ty,
+            kind,
+        };
+        let index = TypedExpr {
+            id: format!("{result_id}.index"),
+            span: span.clone(),
+            ty: Type::Integer,
+            kind: ExprKind::Integer(1),
+        };
+        self.lower_adapter(Adapter::TupleElement, vec![result, index], span)
     }
 
     fn iteration_source(
@@ -1232,11 +1249,45 @@ impl Analyzer<'_> {
         &mut self,
         steps: &[ForStep],
         result: &ForResult,
+        source_reducer: Option<&Expr>,
         caller: &FunctionId,
         scope: &[(u32, Type)],
     ) -> Result<(Type, ExprKind), Diagnostic> {
         match result {
             ForResult::Collect { body, into, unique } => {
+                let mut outer_source = None;
+                if let Some(reducer) = source_reducer
+                    && let [ForStep::Generator { value, .. }] = steps
+                {
+                    let source = self.expression(value, caller, scope)?;
+                    if let Some(wrapper) = self.source_enumerable_reducer(source.ty) {
+                        let callback = self.expression(reducer, caller, scope)?;
+                        let id = format!("{}.for", source.id);
+                        let seed = TypedExpr {
+                            id: format!("{id}.initial"),
+                            span: value.span.clone(),
+                            ty: self.shapes.list(None),
+                            kind: ExprKind::List {
+                                items: Vec::new(),
+                                tail: None,
+                            },
+                        };
+                        let (ty, kind) =
+                            self.source_reduction(wrapper, [source, seed, callback], &value.span)?;
+                        self.record_capability("source-enumerable-for", "for");
+                        return self.lower_adapter(
+                            Adapter::ListSequence(ListOperation::Reverse),
+                            vec![TypedExpr {
+                                id: format!("{id}.result"),
+                                span: value.span.clone(),
+                                ty,
+                                kind,
+                            }],
+                            &value.span,
+                        );
+                    }
+                    outer_source = Some(source);
+                }
                 let seed = into
                     .as_ref()
                     .map(|seed| self.expression(seed, caller, scope))
@@ -1249,7 +1300,7 @@ impl Analyzer<'_> {
                     },
                     caller,
                     scope,
-                    None,
+                    outer_source,
                 )?;
                 if *unique {
                     self.record_capability("for-uniq", "for uniq");

@@ -38,6 +38,36 @@ defmodule NativeOwnReductionProbe do
     end
   end
 
+  def comprehension do
+    [mode | items] = System.argv()
+    prefix = prefix()
+
+    try do
+      result =
+        for item <- source(items) do
+          IO.puts("body:" <> item)
+          if mode == "error" and item == "fail", do: raise("body failed")
+          prefix <> item
+        end
+
+      IO.inspect(result)
+    rescue
+      error in RuntimeError -> IO.puts(error.message)
+    end
+  end
+
+  def comprehension_builtins do
+    items = for item <- System.argv(), do: item
+    numbers = for item <- 1..2, do: item
+    IO.inspect(items)
+    IO.inspect(numbers)
+  end
+
+  defp prefix do
+    IO.puts("prefix")
+    "a:"
+  end
+
   defp source(items) do
     IO.puts("source")
     %NativeOwnReduction{items: items}

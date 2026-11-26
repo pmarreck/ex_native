@@ -4187,7 +4187,11 @@ impl Analyzer<'_> {
                 }
                 (source.ty, source.kind)
             }
-            Node::For { steps, result } => self.comprehension(steps, result, caller, params)?,
+            Node::For {
+                steps,
+                result,
+                source_reducer,
+            } => self.comprehension(steps, result, source_reducer.as_deref(), caller, params)?,
             Node::Call { module, name, args } => {
                 return self.call(expr, caller, params, module.as_deref(), name, args);
             }

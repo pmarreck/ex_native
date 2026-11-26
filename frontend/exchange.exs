@@ -477,7 +477,8 @@ defmodule ExNative.Frontend.Exchange do
       %{
         kind: "for",
         steps: Enum.with_index(steps, &for_step(&1, "#{id}.step.#{&2}", file, origin)),
-        result: result
+        result: result,
+        list_result: Keyword.get(options, :into) == []
       }
     else
       unsupported("comprehension collection options")

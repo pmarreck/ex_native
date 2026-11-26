@@ -279,6 +279,8 @@ pub enum Node {
     For {
         steps: Vec<ForStep>,
         result: Box<ForResult>,
+        #[serde(default)]
+        source_reducer: Option<Box<Expr>>,
     },
     Call {
         module: Option<String>,
