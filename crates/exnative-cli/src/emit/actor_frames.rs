@@ -1,4 +1,6 @@
-use crate::analysis::{ExprKind, FunctionId, Program, TypedExpr, actor_division_name};
+use crate::analysis::{
+    ExprKind, FunctionId, MatchFailure, Program, TypedExpr, actor_division_name,
+};
 use std::collections::BTreeMap;
 use std::ptr;
 
@@ -12,38 +14,34 @@ pub(super) fn site(expression: &TypedExpr) -> Site<'_> {
 
 pub(super) fn collect(program: &Program) -> Frames<'_> {
     let mut frames = BTreeMap::new();
-    let native_clauses = native_clause_frames(program);
-    if program.actor_failures.is_some() || native_clauses {
+    let native = program.target == crate::analysis::Target::Native;
+    if program.actor_failures.is_some() || (native && has_native_failure(program)) {
         for function in program.functions.values() {
-            collect_calls(
-                &function.body,
-                &function.origin,
-                true,
-                native_clauses,
-                &mut frames,
-            );
+            collect_calls(&function.body, &function.origin, true, native, &mut frames);
         }
     }
     frames
 }
 
-fn native_clause_frames(program: &Program) -> bool {
-    program.target == crate::analysis::Target::Native
-        && program.functions.values().any(|function| {
-            let mut has_failure = false;
-            function.body.walk(&mut |expression| {
-                has_failure |= named_clause_failure(expression);
-            });
-            has_failure
-        })
+fn has_native_failure(program: &Program) -> bool {
+    program.functions.values().any(|function| {
+        let mut has_failure = false;
+        function.body.walk(&mut |expression| {
+            has_failure |= native_failure(expression);
+        });
+        has_failure
+    })
 }
 
-fn named_clause_failure(expression: &TypedExpr) -> bool {
+fn native_failure(expression: &TypedExpr) -> bool {
     matches!(
         expression.kind,
         ExprKind::Case {
             exhaustive: false,
-            failure: crate::analysis::MatchFailure::Function(_, _, Some(_)),
+            failure: MatchFailure::Function(_, _, Some(_))
+                | MatchFailure::SourceCase
+                | MatchFailure::Assignment(Some(_))
+                | MatchFailure::TryElse,
             ..
         }
     )
@@ -53,11 +51,11 @@ fn collect_calls<'a>(
     expression: &'a TypedExpr,
     origin: &'a FunctionId,
     tail: bool,
-    native_clauses: bool,
+    native: bool,
     frames: &mut Frames<'a>,
 ) {
-    let failure = if native_clauses {
-        named_clause_failure(expression)
+    let failure = if native {
+        native_failure(expression)
     } else {
         actor_failure(expression)
     };
@@ -70,7 +68,7 @@ fn collect_calls<'a>(
             ExprKind::ActorSpawn { body, .. } => ptr::eq(child, body.as_ref()),
             kind => tail && is_tail_child(kind, child),
         };
-        collect_calls(child, origin, child_is_tail, native_clauses, frames);
+        collect_calls(child, origin, child_is_tail, native, frames);
     }
 }
 

@@ -767,7 +767,8 @@ defmodule ExNative.Frontend.Exchange do
   end
 
   defp with_step({:=, meta, _} = value, id, file, fallback) do
-    node(value, id, file, span(file, meta, fallback))
+    origin = span(file, meta, fallback)
+    Map.put(node(value, id, file, origin), :span, origin)
   end
 
   defp with_step(value, id, file, origin),

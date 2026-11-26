@@ -276,10 +276,11 @@
         allowedReferences = [ ];
       } ''
         ${stageCrossSdk portableCompiler}
+        cp -- ${./tests/m1/cross-target.ex} cross-target.ex
         build_target() {
           jq --arg triple "$1" --argjson flags "$2" '.native = {triple: $triple, rustflags: $flags}' \
             ${sdkFixture}/lib/exnative/toolchain.json > sdk/lib/exnative/toolchain.json
-          sdk/bin/exn build ${./tests/m1/cross-target.ex} --native --release --out "$3"
+          sdk/bin/exn build cross-target.ex --native --release --out "$3"
         }
         build_target wasm32-wasip1 '[]' application.wasm
         build_target aarch64-unknown-linux-musl ${pkgs.lib.escapeShellArg (builtins.toJSON muslRustFlags)} application-linux-arm64
@@ -289,7 +290,7 @@
           printf 'Unexpected dynamic interpreter in Linux arm64 fixture\n' >&2
           exit 1
         fi
-        ${elixir}/bin/elixir -r ${./tests/m1/cross-target.ex} -e 'NativeCrossTarget.main()' -- --probe > beam.out
+        ${elixir}/bin/elixir -r cross-target.ex -e 'NativeCrossTarget.main()' -- --probe > beam.out
         printf '%s\n' '--probe says café' '239' 'abc' > expected.out
         diff -u expected.out beam.out
         wasmtime run application.wasm --probe > wasm.out
@@ -307,13 +308,17 @@
         applicationWith fixtureRoot fixture entry { inherit cargoVendor; };
       applicationWith = applicationTargetWith "native";
       applicationTargetWith = mode: fixtureRoot: fixture: entry: dependencies:
-        builder (dependencies // {
+        let
+          source = "${fixtureRoot}/${fixture}.ex";
+          relativeSource = dependencies.relativeSource or false;
+          sourceArgument = if relativeSource then "${fixture}.ex" else source;
+        in builder (builtins.removeAttrs dependencies [ "relativeSource" ] // {
           src = pkgs.runCommand "exnative-generated-${fixture}" {
             nativeBuildInputs = [ compiler ];
             ERL_FLAGS = "+S 2:2";
             LANG = "C.UTF-8";
           } ''
-            exnative emit-rust ${fixtureRoot}/${fixture}.ex --entry '${entry}' --target ${mode} --out-dir "$out"
+            ${pkgs.lib.optionalString relativeSource "cp -- ${source} ${sourceArgument}\n"}exnative emit-rust ${sourceArgument} --entry '${entry}' --target ${mode} --out-dir "$out"
           '';
         });
       application = fixture: entry: applicationFor fixtures fixture entry null;
@@ -430,6 +435,7 @@
         apply = applicationFor patternFixtures "apply" "NativeApplyProbe.main/0" bigintVendor;
         capture-arity = applicationFor patternFixtures "captures" "NativeCaptures.arity/0" null;
         compound-failure = applicationFor patternFixtures "case" "NativeCase.compound_failure/0" null;
+        source-match-frames = applicationFor patternFixtures "source-frames" "NativeMatchFrames.main/0" null;
         map-failure = applicationFor patternFixtures "case" "NativeCase.map_failure/0" null;
         cleanup = applicationFor patternFixtures "cleanup" "NativeCleanup.main/0" null;
         cleanup-else = applicationFor patternFixtures "cleanup" "NativeCleanup.else_result/0" null;
@@ -685,11 +691,12 @@
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
       } ''
         bash ${./tests/m7/check.sh} ${./tests/cli-helpers.sh} ${pruningFixtures} ${./tests/m7/specialization.ex} ${applicationPaths "m7-pruning" {
-          original = comprehensionApplications.enum-filter;
-          expanded = applicationFor pruningFixtures "collectable" "NativeCustomCollection.filtering/0" null;
+          # Both compilations use the same logical source name for the byte comparison.
+          original = applicationWith comprehensionFixtures "collectable" "NativeCustomCollection.filtering/0" { relativeSource = true; };
+          expanded = applicationWith pruningFixtures "collectable" "NativeCustomCollection.filtering/0" { relativeSource = true; };
           specialization = applicationFor ./tests/m7 "specialization" "NativePrunedLayouts.main/0" bigintVendor;
-          actor-original = applicationTargetWith "actor" ./tests/m7 "actors" "NativePrunedActor.main/0" { inherit actorVendor; };
-          actor-expanded = applicationTargetWith "actor" pruningFixtures "actors" "NativePrunedActor.main/0" { inherit actorVendor; };
+          actor-original = applicationTargetWith "actor" ./tests/m7 "actors" "NativePrunedActor.main/0" { inherit actorVendor; relativeSource = true; };
+          actor-expanded = applicationTargetWith "actor" pruningFixtures "actors" "NativePrunedActor.main/0" { inherit actorVendor; relativeSource = true; };
         }}
         touch "$out"
       '';
@@ -1255,6 +1262,7 @@
         dynamic = true;
         cargoVendor = bigintVendor;
         ryu = dynamicFloatShort;
+        relativeSource = true;
       };
       ffi = pkgs.runCommand "exnative-c-scalar-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq pkgs.binutils ];

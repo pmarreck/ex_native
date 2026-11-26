@@ -319,7 +319,8 @@ run 1 exn build "${foreign[@]}" --release --link-static invalid.a --out failed-f
 contains "$stderr" 'expected a static archive'
 [[ ! -e failed-foreign && ! -L failed-foreign ]] || fail 'invalid archive left a build output'
 
-shared=("$shared_source" --entry NativeSharedLibrary.main/0 --native --dynamic)
+ln -s -- "$shared_source" shared.ex || fail 'could not link the shared library fixture'
+shared=(shared.ex --entry NativeSharedLibrary.main/0 --native --dynamic)
 shared_output=$'library\nvalue\n31\n32\n211\n33\n2.5\n24\n54\n'
 # The conventional interpreter on NixOS is the nix-ld shim. Give the test
 # an explicit development ABI instead of depending on the caller's shell.

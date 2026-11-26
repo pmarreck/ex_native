@@ -10,6 +10,7 @@ enum Step<'a> {
         pattern: &'a Pattern,
         guards: Option<&'a [Expr]>,
         value: &'a Expr,
+        origin: Option<&'a Span>,
     },
     Effect(&'a Expr),
 }
@@ -70,11 +71,17 @@ impl Analyzer<'_> {
                     pattern,
                     guards: Some(guards),
                     value,
+                    origin: None,
                 },
-                WithStep::Assignment { pattern, value } => Step::Match {
+                WithStep::Assignment {
+                    pattern,
+                    value,
+                    span,
+                } => Step::Match {
                     pattern,
                     guards: None,
                     value,
+                    origin: span.as_ref(),
                 },
                 WithStep::Effect { value } => Step::Effect(value),
             })
@@ -105,6 +112,7 @@ impl Analyzer<'_> {
                     pattern,
                     guards: None,
                     value,
+                    origin: Some(&item.span),
                 },
                 _ => Step::Effect(item),
             })
@@ -126,16 +134,18 @@ impl Analyzer<'_> {
             return self.expression(success, context.caller, scope);
         };
         let final_step = context.success.is_none() && remaining.is_empty();
-        let (pattern, guards, rhs, generator) = match step {
+        let (pattern, guards, rhs, generator, origin) = match step {
             Step::Match {
                 pattern,
                 guards,
                 value,
+                origin,
             } => (
                 *pattern,
                 guards.unwrap_or_default(),
                 *value,
                 guards.is_some(),
+                *origin,
             ),
             Step::Effect(value) => {
                 let effect = self.expression(value, context.caller, scope)?;
@@ -200,7 +210,7 @@ impl Analyzer<'_> {
         let failure = if generator {
             MatchFailure::WithElse(None)
         } else {
-            MatchFailure::Assignment
+            MatchFailure::Assignment(origin.cloned())
         };
         let (ty, kind) = self.case_expression(vec![value], clauses, exhaustive, failure);
         Ok(TypedExpr {

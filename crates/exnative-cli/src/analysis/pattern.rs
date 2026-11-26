@@ -307,8 +307,9 @@ impl BitWidth {
 pub enum MatchFailure {
     Receive,
     Case,
+    SourceCase,
     Function(FunctionId, Option<Type>, Option<Box<FunctionClauseMfa>>),
-    Assignment,
+    Assignment(Option<Span>),
     WithElse(Option<Box<WithActorFrames>>),
     TryElse,
     TryCatch,
@@ -374,8 +375,8 @@ impl MatchFailure {
 
     pub fn exception(&self) -> Option<MatchException> {
         Some(match self {
-            Self::Case => MatchException::Case,
-            Self::Assignment => MatchException::Assignment,
+            Self::Case | Self::SourceCase => MatchException::Case,
+            Self::Assignment(_) => MatchException::Assignment,
             Self::WithElse(_) => MatchException::With,
             Self::TryElse => MatchException::Try,
             _ => return None,
@@ -545,7 +546,13 @@ impl Analyzer<'_> {
         outer: &[(u32, Type)],
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let subject = self.expression(subject, caller, outer)?;
-        self.match_clauses(vec![subject], clauses, caller, outer, MatchFailure::Case)
+        self.match_clauses(
+            vec![subject],
+            clauses,
+            caller,
+            outer,
+            MatchFailure::SourceCase,
+        )
     }
 
     pub(super) fn match_clauses(
@@ -568,15 +575,19 @@ impl Analyzer<'_> {
         let mut lowered = Vec::new();
         let mut exhaustive = false;
         let mut remaining = match (&failure, roots.as_slice()) {
-            (MatchFailure::Case, [subject]) => Some(self.shapes.alternatives(&subject.ty).to_vec()),
+            (MatchFailure::Case | MatchFailure::SourceCase, [subject]) => {
+                Some(self.shapes.alternatives(&subject.ty).to_vec())
+            }
             _ => None,
         };
         match &failure {
-            MatchFailure::Case => self.record_capability("ordered-case", "case"),
+            MatchFailure::Case | MatchFailure::SourceCase => {
+                self.record_capability("ordered-case", "case")
+            }
             MatchFailure::Function(id, _, _) => {
                 self.record_capability("function-clauses", &id.to_string())
             }
-            MatchFailure::Assignment | MatchFailure::WithElse(_) => {
+            MatchFailure::Assignment(_) | MatchFailure::WithElse(_) => {
                 self.record_capability("with", "with")
             }
             MatchFailure::TryElse => self.record_capability("try-else", "try else"),

@@ -961,7 +961,8 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     if runtime_errors {
         writeln!(
             rust,
-            "fn main() -> std::process::ExitCode {{\n    match {entry_call} {{\n        Ok(_) => std::process::ExitCode::SUCCESS,\n        Err(error) => error.report(),\n    }}\n}}"
+            "fn main() -> std::process::ExitCode {{\n    match {entry_call} {{\n        Ok(_) => std::process::ExitCode::SUCCESS,\n        Err(error) => error.report({}),\n    }}\n}}",
+            !actors,
         ).unwrap();
     } else {
         writeln!(
@@ -2721,7 +2722,7 @@ fn expression<'a>(
             write!(rust, "; {spawn}(move |child| async move {{ let _actor = &child; let _result = (async {{ Ok::<{result}, RuntimeError>(").unwrap();
             expression(body, indices, rust, line, mappings, representation);
             let reason = actor_exit_reason("error", representation);
-            write!(rust, ") }}).await; if let Err(error) = _result {{ _actor.mark_exit({reason}); if !matches!(&error, RuntimeError::Exited(_)) {{ error.report(); }} }} }}").unwrap();
+            write!(rust, ") }}).await; if let Err(error) = _result {{ _actor.mark_exit({reason}); if !matches!(&error, RuntimeError::Exited(_)) {{ error.report(false); }} }} }}").unwrap();
             match signal {
                 Some(SpawnSignal::Down(message)) => {
                     let notification = down_message(*message, representation);

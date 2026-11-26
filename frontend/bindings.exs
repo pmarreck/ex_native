@@ -252,7 +252,9 @@ defmodule ExNative.Frontend.Bindings do
     {Enum.map(prefix, &with_effect/1) ++ [%{step | value: value}], next}
   end
 
-  defp with_effect(%{node: %{kind: "assignment"} = assignment}), do: assignment
+  defp with_effect(%{node: %{kind: "assignment"} = assignment, span: span}),
+    do: Map.put(assignment, :span, span)
+
   defp with_effect(expr), do: %{kind: "effect", value: expr}
 
   defp for_step(%{kind: "filter", value: value} = step, next) do

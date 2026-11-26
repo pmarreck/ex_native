@@ -162,7 +162,7 @@ fn emit_case<'a>(
             .actor_frames
             .get(&actor_frames::site(expr))
             .copied();
-        let report_clause = origin.is_some() && representation.actor_failures.is_none();
+        let report_source = origin.is_some() && representation.actor_failures.is_none();
         let error = if let MatchFailure::Function(id, arguments, mfa) = failure {
             let function = mfa.as_ref().map(|mfa| {
                 format!(
@@ -201,7 +201,7 @@ fn emit_case<'a>(
                     items.join(", ")
                 )
             } else if let (Some(function), Some(mfa)) = (function, mfa) {
-                if report_clause {
+                if report_source {
                     let values = subjects
                         .iter()
                         .enumerate()
@@ -247,8 +247,8 @@ fn emit_case<'a>(
                 )
             } else {
                 let variant = match failure {
-                    MatchFailure::Case => "CaseClause",
-                    MatchFailure::Assignment => "Match",
+                    MatchFailure::Case | MatchFailure::SourceCase => "CaseClause",
+                    MatchFailure::Assignment(_) => "Match",
                     MatchFailure::WithElse(_) => "WithClause",
                     MatchFailure::TryElse => "TryClause",
                     _ => unreachable!(),
@@ -268,8 +268,12 @@ fn emit_case<'a>(
             } else {
                 error
             }
-        } else if report_clause && let Some(origin) = origin {
-            located_error(runtime, origin, &expr.span)
+        } else if report_source && let Some(origin) = origin {
+            let span = match failure {
+                MatchFailure::Assignment(Some(span)) => span,
+                _ => &expr.span,
+            };
+            located_error(runtime, origin, span)
         } else {
             sourced_error(runtime, origin, &expr.span, representation)
         };

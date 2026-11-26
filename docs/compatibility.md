@@ -128,7 +128,7 @@ A dispatcher can return a finite union when its members infer different return l
 
 ## Pattern errors
 
-The differential tests compare the Elixir exception message for an unmatched `with` else clause, a failed assignment, and a `case` failure that contains nested tuples, lists, binaries, charlists, maps, and structs. Diagnostics render struct fields in declaration order and use a deterministic order for map keys. Native stack traces, custom inspection, and the full range of Elixir's diagnostic formatting remain open.
+The differential tests compare the Elixir exception message for an unmatched `with` else clause, a failed assignment, and a `case` failure that contains nested tuples, lists, binaries, charlists, maps, and structs. Diagnostics render struct fields in declaration order and use a deterministic order for map keys. Uncaught native `case`, `try` else, and explicit assignment failures include the failing source line and the lines of named callers with pending work. The assignment fixture compares multiline assignments in a block and in `with` against Elixir. A failing assignment in `try after` reports the assignment line, where BEAM reports the start of the `try` in the cleanup fixture. [Source frame fixture](../tests/m3/source-frames.ex) [Cleanup fixture](../tests/m3/cleanup.ex)
 
 A bound `FunctionClauseError` from a named source function exposes the original module, function, and arity. The default normalized fields and `Exception.message/1` match pinned Elixir, including quoted function names. The fixture also checks a `List.duplicate/2` error. [Function clause rescue fixture](../tests/m3/function-clause.ex)
 

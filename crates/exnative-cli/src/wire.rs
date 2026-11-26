@@ -409,6 +409,7 @@ pub enum WithStep {
     Assignment {
         pattern: Pattern,
         value: Expr,
+        span: Option<Span>,
     },
     Effect {
         value: Expr,

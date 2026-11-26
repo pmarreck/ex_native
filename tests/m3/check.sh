@@ -35,12 +35,27 @@ check_clean() {
 }
 
 check_failure() {
-    local application=$1 fixture=$2 entry=$3 output_text=$4 error=$5 actual
+    local application=$1 fixture=$2 entry=$3 output_text=$4 error=$5 actual frames prefix
     shift 5
     pair 1 "$application" "$fixture" "$entry" "$@"
     expect_bytes "$stdout" "$output_text"
     actual=$(cat beam.err; printf '.') || exit
     [[ ${actual%.} == *"$error"* ]] || { cat beam.err >&2; die "wrong reference error for $entry"; }
+    if [[ $error == '** (CaseClauseError)'* || $error == '** (TryClauseError)'* ||
+        $error == '** (MatchError)'* ]]; then
+        prefix="    $sources/$fixture.ex:"
+        frames=$(awk -v prefix="$prefix" 'index($0, prefix) == 1 {print}' beam.err) || exit
+        [[ -n $frames ]] || die "missing reference source frames for $entry"
+        if [[ $entry == NativeCleanup.main && $error == *$'    :cleanup_failed\n\n' ]]; then
+            local try_line assignment_line
+            try_line=$(awk '/^      try do$/ {print NR; exit}' "$sources/$fixture.ex") || exit
+            assignment_line=$(awk '/^        :clean = / {print NR; exit}' "$sources/$fixture.ex") || exit
+            [[ -n $try_line && -n $assignment_line &&
+                $frames == "$prefix$try_line: $entry/0" ]] || die 'unexpected reference cleanup frame'
+            frames="$prefix$assignment_line: $entry/0"
+        fi
+        error+="$frames"$'\n'
+    fi
     expect_bytes "$stderr" "$error"
 }
 
@@ -76,6 +91,19 @@ done
 check segment case NativeCase.segment $'65\n'
 check_failure compound-failure case NativeCase.compound_failure $'before\n' \
     $'** (CaseClauseError) no case clause matching:\n\n    {:received, ["text", <<0, 255>>, 4096], ~c"ab"}\n\n'
+check_clean source-match-frames source-frames NativeMatchFrames.main $'case\naccepted\n' case match
+check_clean source-match-frames source-frames NativeMatchFrames.main $'try\naccepted\n' try match
+check_clean source-match-frames source-frames NativeMatchFrames.main $'assignment\naccepted\n' assignment match
+check_clean source-match-frames source-frames NativeMatchFrames.main $'with\naccepted\n' with match
+check_clean source-match-frames source-frames NativeMatchFrames.main $'with\nskipped\n' with 'two,values'
+check_failure source-match-frames source-frames NativeMatchFrames.main '' \
+    $'** (CaseClauseError) no case clause matching:\n\n    "café"\n\n' case café
+check_failure source-match-frames source-frames NativeMatchFrames.main '' \
+    $'** (TryClauseError) no try clause matching:\n\n    "café"\n\n' try café
+for mode in assignment with; do
+    check_failure source-match-frames source-frames NativeMatchFrames.main '' \
+        $'** (MatchError) no match of right hand side value:\n\n    "café"\n\n' "$mode" café
+done
 for app in case missing segment; do no_dependencies "$app" ordered-case; done
 
 run 1 exn check "$sources/case.ex" --native --entry NativeCase.composite_key/0 --diagnostics json

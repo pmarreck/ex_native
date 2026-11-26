@@ -272,7 +272,7 @@ impl RuntimeError {
             .to_vec()
     }
 
-    fn report(&self) -> std::process::ExitCode {
+    fn report(&self, include_source: bool) -> std::process::ExitCode {
         if let Self::Exited(reason) = self
             && let Some(status) = reason.exit_status()
         {
@@ -287,53 +287,63 @@ impl RuntimeError {
             };
         }
         eprintln!("{self}");
-        if let Self::Source(failure) = self
-            && let Self::SourceFunctionClause(function, Some(report)) = &failure.cause
-        {
-            if !report.arguments.is_empty() {
+        if include_source && let Self::Source(failure) = self {
+            if let Self::SourceFunctionClause(function, Some(report)) = &failure.cause {
+                report_function_attempts(function, report);
                 eprintln!(
-                    "\n    The following arguments were given to {}:",
-                    function.formatted
+                    "    {}:{}: {}",
+                    failure.origin.file, failure.origin.line, function.formatted
                 );
-                for (index, value) in report.arguments.iter().enumerate() {
-                    eprintln!("\n        # {}\n        {value}", index + 1);
-                }
-                eprintln!();
+            } else {
+                report_source_frame(&failure.origin);
             }
-            if !report.attempts.is_empty() {
-                eprintln!(
-                    "    Attempted function clauses (showing {} out of {}):\n",
-                    report.attempts.len(),
-                    report.total
-                );
-                for attempt in &report.attempts {
-                    eprintln!("        {}", attempt.text);
-                }
-                match report.total - report.attempts.len() {
-                    0 => {}
-                    1 => eprintln!("        ...\n        (1 clause not shown)"),
-                    count => eprintln!("        ...\n        ({count} clauses not shown)"),
-                }
-                if report.attempts.iter().any(|attempt| attempt.unexamined) {
-                    eprintln!("        Question marks indicate checks without a result.");
-                }
-                eprintln!();
-            }
-            eprintln!(
-                "    {}:{}: {}",
-                failure.origin.file, failure.origin.line, function.formatted
-            );
             for frame in &failure.callers {
-                let module = inspect_atom(frame.module);
-                let name = inspect_atom(frame.function);
-                let name = name.strip_prefix(':').unwrap_or(&name);
-                eprintln!(
-                    "    {}:{}: {module}.{name}/{}",
-                    frame.file, frame.line, frame.arity
-                );
+                report_source_frame(frame);
             }
         }
         std::process::ExitCode::FAILURE
+    }
+}
+
+fn report_source_frame(frame: &SourceFrame) {
+    let module = inspect_atom(frame.module);
+    let name = inspect_atom(frame.function);
+    let name = name.strip_prefix(':').unwrap_or(&name);
+    eprintln!(
+        "    {}:{}: {module}.{name}/{}",
+        frame.file, frame.line, frame.arity
+    );
+}
+
+fn report_function_attempts(function: &FunctionClauseInfo, report: &NativeClauseReport) {
+    if !report.arguments.is_empty() {
+        eprintln!(
+            "\n    The following arguments were given to {}:",
+            function.formatted
+        );
+        for (index, value) in report.arguments.iter().enumerate() {
+            eprintln!("\n        # {}\n        {value}", index + 1);
+        }
+        eprintln!();
+    }
+    if !report.attempts.is_empty() {
+        eprintln!(
+            "    Attempted function clauses (showing {} out of {}):\n",
+            report.attempts.len(),
+            report.total
+        );
+        for attempt in &report.attempts {
+            eprintln!("        {}", attempt.text);
+        }
+        match report.total - report.attempts.len() {
+            0 => {}
+            1 => eprintln!("        ...\n        (1 clause not shown)"),
+            count => eprintln!("        ...\n        ({count} clauses not shown)"),
+        }
+        if report.attempts.iter().any(|attempt| attempt.unexamined) {
+            eprintln!("        Question marks indicate checks without a result.");
+        }
+        eprintln!();
     }
 }
 

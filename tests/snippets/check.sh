@@ -640,7 +640,9 @@ for value in '' 'café🍊'; do check $'true\ntrue\ntrue\n' "$value"; done
 fixture xml_error xml-parser NativeXmlChecks.uncaught
 error=$'** (MatchError) no match of right hand side value:\n\n    {%{"a" => %{"b" => "nested"}}, "trailing"}\n\n'
 failure prefix '' "$error" '<a><b>nested</b></a>trailing'
-expect_bytes "$stderr" "$error"
+frames=$(awk -v prefix="    $source_file:" 'index($0, prefix) == 1 {print}' beam.err) || exit
+[[ -n $frames ]] || die 'missing reference source frames for the XML assignment'
+expect_bytes "$stderr" "$error$frames"$'\n'
 graph xml_parser '
     (.capabilities | has("recursive-map-return")) and (.adapters | has("IO.iodata_to_binary/1")) and
     (["Xml.parse/1", "Xml.element/2", "Xml.contents/5"] - (.functions | keys) == [])

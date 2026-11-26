@@ -1256,7 +1256,7 @@ impl Analyzer<'_> {
                     vec![value],
                     clauses,
                     exhaustive,
-                    MatchFailure::Assignment,
+                    MatchFailure::Assignment(None),
                 );
                 Ok((element, flow(assignment, matched)))
             }
