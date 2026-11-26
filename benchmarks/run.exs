@@ -1,5 +1,6 @@
 defmodule ExNative.Benchmark do
   @timeout_ms 60_000
+  @runtimes [:exnative, :elixir, :elixir_precompiled]
 
   def main([sequential, mailbox, parallel | arguments]) do
     {options, positional} =
@@ -12,6 +13,7 @@ defmodule ExNative.Benchmark do
       Usage: ./bm [--samples N] [--cores N] [--json FILE]
 
       Measure verified math, UTF-8 binary, and concurrent workloads.
+      Compare ExNative with Elixir source and precompiled BEAM launches.
       The default uses five fresh samples at one and up to twelve logical CPUs.
       """)
     else
@@ -76,6 +78,8 @@ defmodule ExNative.Benchmark do
       directory = String.trim(directory)
 
       try do
+        beam = compile_beam(cases, directory)
+
         cases =
           cases
           |> Enum.with_index()
@@ -86,7 +90,7 @@ defmodule ExNative.Benchmark do
         measurements =
           for workload <- cases, cores <- Enum.uniq([1, multicore]) do
             cpus = Enum.take(usable_cpus, cores)
-            measure(workload, cpus, samples, directory)
+            measure(workload, cpus, samples, directory, beam)
           end
 
         {revision, 0} = System.cmd("exn", ["version"])
@@ -118,6 +122,20 @@ defmodule ExNative.Benchmark do
     Path.join([to_string(:code.root_dir()), "releases", release, "OTP_VERSION"])
     |> File.read!()
     |> String.trim()
+  end
+
+  defp compile_beam(cases, directory) do
+    beam = Path.join(directory, "ebin")
+    File.mkdir!(beam)
+    sources = Enum.map(cases, & &1.source) |> Enum.uniq()
+
+    case System.cmd("elixirc", ["-o", beam | sources], stderr_to_stdout: true) do
+      {_output, 0} ->
+        beam
+
+      {output, status} ->
+        raise "benchmark BEAM compilation failed with status #{status}\n#{output}"
+    end
   end
 
   defp build(workload, output) do
@@ -161,14 +179,14 @@ defmodule ExNative.Benchmark do
     end
   end
 
-  defp measure(workload, cpus, samples, directory) do
+  defp measure(workload, cpus, samples, directory, beam) do
     cores = length(cpus)
     launcher = System.find_executable("taskset")
 
     results =
       for sample <- 1..samples, runtime <- sample_order(sample) do
         affinity = Enum.join(cpus, ",")
-        [command | args] = command(runtime, workload)
+        [command | args] = command(runtime, workload, beam)
 
         environment = [
           {~c"ERL_AFLAGS", false},
@@ -226,13 +244,21 @@ defmodule ExNative.Benchmark do
     }
   end
 
-  defp sample_order(sample) when rem(sample, 2) == 0, do: [:elixir, :exnative]
-  defp sample_order(_sample), do: [:exnative, :elixir]
+  defp sample_order(sample) do
+    count = length(@runtimes)
+    {first, last} = Enum.split(@runtimes, rem(sample - 1, count))
+    order = last ++ first
+    if rem(div(sample - 1, count), 2) == 0, do: order, else: Enum.reverse(order)
+  end
 
-  defp command(:exnative, workload), do: [workload.executable | workload.args]
+  defp command(:exnative, workload, _beam), do: [workload.executable | workload.args]
 
-  defp command(:elixir, workload) do
+  defp command(:elixir, workload, _beam) do
     ["elixir", "-r", workload.source, "-e", workload.entry <> "()", "--" | workload.args]
+  end
+
+  defp command(:elixir_precompiled, workload, beam) do
+    ["elixir", "-pa", beam, "-e", workload.entry <> "()", "--" | workload.args]
   end
 
   defp receive_line(port, expected, context) do
@@ -262,20 +288,22 @@ defmodule ExNative.Benchmark do
     )
 
     IO.puts(
-      "Workload                 CPUs  First output ExN / Elixir    Warmed ExN / Elixir      Speedup"
+      "Workload                 CPUs  Elixir       First output ExN / Elixir    Warmed ExN / Elixir      Speedup"
     )
 
-    for result <- report.measurements do
+    for result <- report.measurements,
+        {baseline, mode} <- [{:elixir, "source"}, {:elixir_precompiled, "precompiled"}] do
       startup_native = median(result, :exnative, :first_output_ns)
-      startup_beam = median(result, :elixir, :first_output_ns)
+      startup_beam = median(result, baseline, :first_output_ns)
       native = median(result, :exnative, :steady_state_ns)
-      beam = median(result, :elixir, :steady_state_ns)
+      beam = median(result, baseline, :steady_state_ns)
 
       :io.format(
-        "~-25s ~4B   ~8.3f / ~8.3f ms        ~8.3f / ~8.3f ms  ~7.2fx~n",
+        "~-25s ~4B  ~-11s   ~8.3f / ~8.3f ms        ~8.3f / ~8.3f ms  ~7.2fx~n",
         [
           result.workload,
           length(result.cpus),
+          mode,
           startup_native / 1.0e6,
           startup_beam / 1.0e6,
           native / 1.0e6,

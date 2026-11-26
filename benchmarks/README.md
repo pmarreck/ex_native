@@ -7,22 +7,22 @@ Run from the repository on Linux.
 ./bm --samples 9 --cores 128 --json /tmp/exnative-benchmark.json
 ```
 
-The suite builds standalone `--fast` executables and runs the same source
-with pinned Elixir. The default takes five fresh samples for each runtime
-with affinity to one and up to twelve logical CPUs. `--cores` sets the second count.
-Each pair uses the same CPUs and worker or scheduler count. Each sample
-must return the expected warmup and work checksums. `--json` records the raw
-samples, executable sizes, arguments, and exact CPU sets in a new file.
+The suite builds standalone `--fast` executables and runs the same workloads
+with pinned Elixir from source and from precompiled BEAM files. The default
+takes five fresh samples for each launch mode with affinity to one and up to
+twelve logical CPUs. `--cores` sets the second count. All three use the same
+CPUs and worker or scheduler count. Each sample must return the expected
+warmup and work checksums. `--json` records the raw samples, executable sizes,
+arguments, and exact CPU sets in a new file.
 
 First output is measured from launching the process to observing its first
 stdout line. It includes program loading, startup, and stdout delivery.
-Elixir's launch includes starting the VM and loading the source fixture.
-These are fresh-process timings with ordinary filesystem caching. A
-precompiled BEAM release has a different startup path.
-Compiler and application build times occur before the measurements. Each
-program then does warmup work in the same process. The warmed interval runs
-from the warmup checksum to the final checksum. It excludes warmup and
-includes the output observation latency.
+Elixir starts the VM in both modes and either compiles the source at launch
+or loads the precompiled modules. These are fresh-process timings with
+ordinary filesystem caching. Native builds and the separate BEAM build
+finish before the measurements. Each program then does warmup work in the
+same process. The warmed interval runs from the warmup checksum to the final
+checksum. It excludes warmup and includes the output observation latency.
 
 The workloads count primes by trial division, split and assemble UTF-8
 packets, decode fixed-width binary records, exchange messages between two
@@ -99,7 +99,8 @@ PERFORMANCE_CPUS=32-44 ./bm http --samples 9 --requests 2000 \
 
 ## Reference run
 
-These are medians from five fresh launches per runtime on linux-amd64
+These source-launch results predate the precompiled BEAM baseline. They
+are medians from five fresh launches per runtime on linux-amd64
 with an AMD Ryzen Threadripper 3990X. The run used ExNative
 `r258-d84509` with `--fast`, Elixir 1.20.5, and OTP 28.5.0.8.
 Each pair is ExNative / Elixir in milliseconds.
