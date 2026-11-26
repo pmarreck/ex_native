@@ -87,3 +87,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [Benchmarking] Add `./bm` for median time to first output and warmed math, binary and string, and actor comparisons against pinned Elixir (done 2026-11-25 12:18 EST; commit e8f68a4).
 - [x] [Numeric portability] Implement reached OTP `:math` functions with a pinned backend, verify cross-libc and cross-architecture output bits, and compare accuracy and errors with independent oracles. (done 2026-11-25 18:42 EST, commit 18d0923)
 - [x] [Numeric portability] Publish a runnable Elixir example and measured TSV demonstrating transcendental output differences in stock glibc and musl OTP builds. (done 2026-11-25 18:42 EST, commit 18d0923)
+- [x] [Portable builds] Make the shipped `exn` compiler, application build pipeline, and generated executables independent of Nix and its store. (done 2026-11-25 19:42 EST, commit b7df854, Linux amd64 SDK)

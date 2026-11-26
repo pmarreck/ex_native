@@ -21,10 +21,6 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 - [ ] Verify the full acceptance matrix on each claimed platform and prepare the release evidence, runnable examples, and license report.
 
-## Portable builds
-
-- [ ] Make the shipped `exn` compiler, application build pipeline, and generated executables independent of Nix and its store.
-
 ## Networking and benchmarking
 
 - [ ] Implement and qualify actor `:gen_tcp` sockets, including the passive binary operations needed to serve HTTP (context: docs/plan_context/networking-and-benchmarks.md).
