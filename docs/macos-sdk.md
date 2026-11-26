@@ -42,9 +42,9 @@ nix build .#sdk-macos-arm64-link-check
 
 ## System linker evidence
 
-The `r349-8bc690` SDK archive passed on a native Apple ARM64 Mac running
-macOS 27.2.1. The archive was 195,686,713 bytes with SHA-256
-`c77485cf418c6ee231c3843f99efb90d9e9f800061a47423513b3e0d2143de15`.
+The `r383-a024c2` SDK archive passed on a native Apple ARM64 Mac running
+macOS 27.2.1. The archive was 195,701,842 bytes with SHA-256
+`5df23740570fd33b1dd28e6c16ecd3725053f3bcc40a729165a4b223b22c2dc3`.
 The check unpacked it into a path with spaces and selected the installed
 Apple Command Line Tools through a process-scoped `DEVELOPER_DIR`.
 `xcrun` reported macOS SDK 15.1 and Apple clang 16.0.0.
@@ -61,6 +61,6 @@ then ran under a local sandbox that denied reads and execution under
 verified that the archive path was inaccessible and a loopback network
 canary was denied. The application profiles are debug and release.
 
-Repeat the system linker check on the shipping revision. Developer ID
-signing, Gatekeeper distribution verification, and notarization remain
-release work.
+The system linker check ran on the packaged `r383-a024c2` revision.
+Developer ID signing, Gatekeeper distribution verification, and notarization
+remain release work.

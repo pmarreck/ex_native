@@ -45,3 +45,17 @@ arbitrary-precision operands. It also checks operand evaluation order and
 successful arithmetic. Bound `Exception.message/1` keeps the generic
 `ArithmeticError` message and a raw catch matches `:badarith`.
 [Arithmetic fixture](../../tests/m3/arithmetic-blame.ex)
+
+A direct named multiplication of two parsed floats preserves both operands
+and the Erlang operation frame when the application already links the pinned
+float formatter and the pinned bytecode proves the failing BIF. The fixture
+checks overflow, the decimal inspection boundary, a successful result, a
+bound rescue, and a raw catch. Other generic float sites can still use the
+generic arithmetic diagnostic.
+[Float multiplication fixture](../../tests/m3/float-multiply-blame.ex)
+
+Pinned Elixir stores the stacktrace filename at compilation and may shorten an
+absolute source path beneath the compile working directory. The native error
+frame currently retains the supplied source path. Verification for this
+difference needs a single compilation of each executable and launches from
+two working directories.

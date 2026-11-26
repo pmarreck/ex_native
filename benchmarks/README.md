@@ -43,7 +43,7 @@ process gives native code a memory isolation and restart boundary.
 
 ## Matched optimized run
 
-ExNative `r376-dc499f` ran with `--fast` on Linux AMD64 with an AMD
+ExNative `r383-a024c2` ran with `--fast` on Linux AMD64 with an AMD
 Ryzen Threadripper 3990X. Stock Elixir used Elixir 1.20.5 and OTP 28.5.0.8.
 Each of 270 launches had to print the expected warmup and work checksums
 and exit successfully. The one-CPU comparison used CPU 16. The twelve-CPU
@@ -58,23 +58,21 @@ taskset -c 16-28 ./bm --samples 9 --cores 12 --json /tmp/exnative-performance.js
 
 | Workload | CPUs | ExNative first output | Elixir source first output | Precompiled BEAM first output | ExNative warmed | Elixir source warmed | Precompiled BEAM warmed |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| prime counting | 1 | 19.893 | 412.851 | 254.526 | 25.778 | 25.729 | 25.988 |
-| prime counting | 12 | 17.51 | 398.304 | 242.366 | 25.539 | 26.795 | 25.796 |
-| UTF-8 split and join | 1 | 15.906 | 413.939 | 250.066 | 44.142 | 67.498 | 72.351 |
-| UTF-8 split and join | 12 | 23.545 | 400.587 | 240.545 | 44.115 | 68.859 | 72.561 |
-| binary record decoding | 1 | 13.043 | 417.094 | 254.181 | 229.807 | 29.52 | 29.377 |
-| binary record decoding | 12 | 15.283 | 402.305 | 243.565 | 228.098 | 29.381 | 29.1 |
-| mailbox round trips | 1 | 11.801 | 407.301 | 254.642 | 21.063 | 20.12 | 19.723 |
-| mailbox round trips | 12 | 26.821 | 398.076 | 247.538 | 27.731 | 21.284 | 20.387 |
-| actor Mandelbrot | 1 | 11.452 | 426.241 | 269.536 | 203.243 | 800.814 | 796.276 |
-| actor Mandelbrot | 12 | 16.082 | 458.886 | 259.32 | 28.51 | 97.874 | 98.574 |
+| prime counting | 1 | 19.068 | 418.677 | 258.027 | 25.856 | 25.687 | 26.014 |
+| prime counting | 12 | 16.078 | 402.312 | 241.636 | 25.621 | 25.602 | 25.862 |
+| UTF-8 split and join | 1 | 15.717 | 443.144 | 271.114 | 45.074 | 68.014 | 73.718 |
+| UTF-8 split and join | 12 | 14.247 | 516.501 | 300.546 | 45.827 | 71.69 | 76.875 |
+| binary record decoding | 1 | 16.072 | 484.723 | 301.607 | 217.243 | 30.532 | 29.991 |
+| binary record decoding | 12 | 20.486 | 499.742 | 295.009 | 212.039 | 29.585 | 29.92 |
+| mailbox round trips | 1 | 8.354 | 440.008 | 283.165 | 21.523 | 20.254 | 20.163 |
+| mailbox round trips | 12 | 27.486 | 445.693 | 269.823 | 28.598 | 20.466 | 20.729 |
+| actor Mandelbrot | 1 | 13.899 | 481.161 | 308.68 | 198.492 | 845.011 | 834.756 |
+| actor Mandelbrot | 12 | 21.355 | 464.119 | 269.407 | 24.431 | 95.265 | 95.036 |
 
-Other work was active on the host. A repeat on CPUs 32 through 43
-gave one-CPU prime medians of 26.13 and 26.18 ms and twelve-CPU
-Mandelbrot medians of 24.34 and 98.39 ms for ExNative and precompiled
-BEAM. Process startup varied more than the warmed times. In that repeat,
-native one-CPU prime launch took 3.90 to 79.88 ms, with a 26.04 ms
-median. The repeat used the same work, checksums, and compiler revision.
+Other work was active on the host. The previous `r376-dc499f` run
+gave one-CPU warmed prime medians of 25.78 and 25.99 ms and twelve-CPU
+Mandelbrot medians of 28.51 and 98.57 ms for ExNative and precompiled
+BEAM. First-output measurements vary with host activity and CPU affinity.
 
 ### What the profiles changed
 
@@ -87,7 +85,9 @@ median. The repeat used the same work, checksums, and compiler revision.
 - Borrowed length checks, aligned integer loads, and shared aligned tail
   views reduced 5.76 million record decodes from 510.8 to 227.9 ms in a
   twelve-sample one-CPU comparison. Precompiled BEAM took 29.3 ms. This
-  remains the largest warmed performance gap in this suite.
+  remains the largest warmed performance gap in this suite. A later
+  paired test measured 230.4 to 204.7 ms after borrowing the binary tail.
+  The executable shrank by 64 bytes and precompiled BEAM took 29.4 ms.
 - Scheduling the root actor on a Tokio worker cut cross-thread wakeups.
   An independent twelve-worker comparison measured 528.6 to 28.3 ms for
   mailbox round trips. Precompiled BEAM took 21.8 ms. The original native

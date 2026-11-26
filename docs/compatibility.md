@@ -34,7 +34,7 @@ The matrix tracks full requirements and gates. The [M0 report](m0.md) records th
 | G08 | verified | Source fixtures match Elixir for message-major selection, clause order, retained messages, guards, pins, timeout exits, and a parent-child handshake. Virtual-time tests cover arrivals during suspension and after a deadline. Root completion and failure cancel suspended children. |
 | G09 | verified | Local references, PID liveness, name registration, monitors, links, and typed exit signals pass source fixtures. Source fixtures repeat registration, monitor cancellation, and unlink races 128 times in each runtime and verify normal and late monitor reasons, name cleanup, unlink-before-exit ordering, at-most-once exit delivery, and sibling progress. A fatal link notification reaches the linked process, while an unrelated sibling returns an unchanged nested map and list after the sender updates its copy. Host tests exercise unlink races and an unwinding Rust panic with explicit lifetime and per-actor isolation checks. Explicit raises and uncaught throws preserve named origins and supported non-tail caller frames. The captured anonymous raise fixture also matches the BEAM-generated frame name and captured arity. Monitors also match pinned Elixir for failed case clauses, assignments, and try-else clauses, including the original term and source frame. Division and remainder by zero preserve the raw `:badarith` reason, the Erlang operation frame with its operands, and the next Elixir source frame. The frontend can distinguish anonymous functions with equal captured arity when the BEAM line table gives each a unique source position. Other runtime exceptions and overlapping anonymous source positions remain open. |
 | G10 | verified | Literal supervisor child specs cover all three restart strategies and policies, ordered transitions, startup rollback, restart intensity and expiry, nested escalation, cooperative shutdown, timed kill, and immediate kill. A request-and-reply service verifies monitored failure, a fresh replacement, and progress in the unaffected child. |
-| G11 | planned | Offline SDK checks cover static and GNU Linux AMD64 builds and static Linux ARM64 builds in a full AArch64 guest. The r349 SDK also built apps with system Command Line Tools on an ARM64 Mac, and its host-assisted WASI workflow ran with the Nix store unavailable. Windows AMD64 SDK builds pass under Wine. The ARM64 Windows CLI and separately cross-built apps run in ARM64 Wine. The final platform and release reviews remain open. [Release checklist](release-checklist.md) [Dependency licenses](dependencies.md) [Portable tooling decision](decisions/0005-portable-tooling.md) |
+| G11 | planned | Offline SDK checks cover static and GNU Linux AMD64 builds and static Linux ARM64 builds in a full AArch64 guest. The `r383-a024c2` SDK also built apps with system Command Line Tools on an ARM64 Mac, and its host-assisted WASI workflow ran with the Nix store unavailable. Windows AMD64 SDK builds pass under Wine. The ARM64 Windows CLI and separately cross-built apps run in ARM64 Wine. The final platform and release reviews remain open. [Release checklist](release-checklist.md) [Dependency licenses](dependencies.md) [Portable tooling decision](decisions/0005-portable-tooling.md) |
 
 ## Upstream test coverage
 
@@ -135,7 +135,7 @@ The separate `compiler-wasi` command analyzes and emits Rust from a frame
 created by the pinned Elixir frontend. The host expands the source and links
 and launches applications. [WASI compiler interface](decisions/0005-portable-tooling.md#wasi-compiler-backend)
 
-The `r349-8bc690` WASI backend and relocated Linux AMD64 SDK captured,
+The `r383-a024c2` WASI backend and relocated Linux AMD64 SDK captured,
 generated, linked, and ran a Unicode macro application in an isolated
 namespace without Nix store or external network access. The WASI compiler's
 output matched the native compiler's generated project, and the linked
@@ -167,14 +167,14 @@ Windows hardware qualification remain open. [Windows SDK qualification](windows-
 
 ## Native executable size
 
-The optional `--small` profile uses a shared standard library built from the pinned Rust sources with `panic = "immediate-abort"` and without Cargo's default standard-library features. Both profiles use stripped static musl executables on linux-amd64.
+The optional `--small` profile uses a shared standard library built from the pinned Rust sources with `panic = "immediate-abort"` and without Cargo's default standard-library features. The `r383-a024c2` profiles use stripped static musl executables on Linux AMD64.
 
-| Executable | `--release` bytes | `--small` bytes |
-| --- | ---: | ---: |
-| Generated hello | 385,184 | 52,736 |
-| Binary codec | 461,824 | 112,864 |
+| Executable | `--release` bytes | `--small` bytes | `--fast` bytes |
+| --- | ---: | ---: | ---: |
+| Generated hello | 393,568 | 60,992 | Unmeasured |
+| Binary codec | 476,288 | 127,296 | 714,032 |
 
-The codec corpus compares both profiles with Elixir. The host test runs the small hello executable in an empty filesystem root and checks an ordinary Elixir arithmetic error under `--small`. Cargo build events distinguish application dependencies from the shared standard library build. A separate single-`write` C hello control measured 13,976 bytes with static musl and 14,344 bytes with dynamic glibc on the pinned Nix toolchains. [Rust panic strategies](https://doc.rust-lang.org/nightly/reference/panic.html)
+Eight inputs per codec profile matched Elixir in a filesystem root containing only the executable. Both hello profiles also ran in that environment. The host test checks an ordinary Elixir arithmetic error under `--small`. Cargo build events distinguish application dependencies from the shared standard library build. A separate single-`write` C hello control measured 13,976 bytes with static musl and 14,344 bytes with dynamic glibc on the pinned Nix toolchains. [Rust panic strategies](https://doc.rust-lang.org/nightly/reference/panic.html)
 
 ## Native tail-transfer timing
 

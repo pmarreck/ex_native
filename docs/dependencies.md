@@ -53,7 +53,7 @@ and shared objects carry their own terms.
 
 Build the application notice bundle with `nix build .#application-notices`.
 It contains ExNative's MIT notice, pinned Rust and C runtime notices, and the
-Cargo licenses from the four application lock sets. The manifest identifies each crate and
+Cargo licenses from the application lock fragments. The manifest identifies each crate and
 `SHA256SUMS` covers every file in the bundle. The casing-table notice uses the
 Unicode 17.0 release source and its database readme.
 [Unicode 17.0 release](https://github.com/unicode-org/unicodetools/releases/tag/final-17.0-20250910)

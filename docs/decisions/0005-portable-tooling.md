@@ -100,7 +100,7 @@ applications. `nix build .#wasi-compiler-probe` compares the emitted Cargo
 project with the native compiler and runs an application linked from
 the WASI compiler's output.
 
-The `r349-8bc690` WASI compiler bundle also passed an offline workflow with
+The `r383-a024c2` WASI compiler bundle also passed an offline workflow with
 the relocated Linux AMD64 SDK. Its pinned Elixir and OTP captured a Unicode
 macro with an OTP crypto call. The WASI compiler emitted the same Cargo
 project and Rust as the native compiler. The SDK's Rust and Cargo linked
