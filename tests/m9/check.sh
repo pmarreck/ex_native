@@ -303,6 +303,27 @@ for selection in direct wrapped; do
     done
 done
 
+bit_caller=$(source_line bit-size 'size = check_size(') || die 'missing bitstring size caller'
+bit_error=$'** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a bitstring\n'
+for unit in bits bytes; do
+    expression="${logger}NativeActorBitSize.main()"
+    if [[ $unit == bits ]]; then
+        origin=$(source_line bit-size 'IO.puts(bit_size(')
+        binary_size=40 partial_size=3
+    else
+        origin=$(source_line bit-size 'IO.puts(:erlang.byte_size(')
+        binary_size=5 partial_size=1
+    fi
+    for selection in direct wrapped; do
+        exact monitor-bit-size bit-size "$expression" "$binary_size"$'\nnormal\n' '' "$unit" "$selection" binary café
+        exact monitor-bit-size bit-size "$expression" "$partial_size"$'\nnormal\n' '' "$unit" "$selection" partial café
+        caller='no caller'
+        if [[ $selection == wrapped ]]; then caller=$bit_caller; fi
+        printf -v output_text '%s\n%s\n' "$origin" "$caller"
+        exact monitor-bit-size bit-size "$expression" "$output_text" "$bit_error" "$unit" "$selection" atom café
+    done
+done
+
 message='no cond clause evaluated to a truthy value'
 for value in first second missing; do
     output_text=$value$'\n'

@@ -4811,7 +4811,14 @@ fn expression<'a>(
             expression(value, indices, rust, line, mappings, representation);
             rust.push_str(").bit_view().count_ones())");
         }
-        ExprKind::BitSize { value, in_bytes } => {
+        ExprKind::BitSize {
+            value,
+            in_bytes,
+            actor_arguments,
+        } => {
+            rust.push_str("{ let _bit_input = ");
+            expression(value, indices, rust, line, mappings, representation);
+            rust.push_str("; ");
             if representation.bigint {
                 rust.push_str("Integer::Small(");
             }
@@ -4819,9 +4826,7 @@ fn expression<'a>(
                 (value.ty, representation.shapes.get(value.ty))
                 && members.iter().any(|ty| !ty.is_bit_sequence())
             {
-                rust.push_str("(match ");
-                expression(value, indices, rust, line, mappings, representation);
-                rust.push_str(" { ");
+                rust.push_str("(match &_bit_input { ");
                 for (index, _) in members
                     .iter()
                     .enumerate()
@@ -4833,11 +4838,18 @@ fn expression<'a>(
                     )
                     .unwrap();
                 }
-                rust.push_str("_ => return Err(RuntimeError::BitSizeType), })");
+                let name = if *in_bytes { "byte_size" } else { "bit_size" };
+                let error = unary_bif_error(
+                    expr,
+                    name,
+                    "BitSizeType",
+                    "_bit_input",
+                    *actor_arguments,
+                    representation,
+                );
+                write!(rust, "_ => return Err({error}), }})").unwrap();
             } else {
-                rust.push('(');
-                expression(value, indices, rust, line, mappings, representation);
-                rust.push_str(").bit_view().bits");
+                rust.push_str("_bit_input.bit_view().bits");
             }
             if *in_bytes {
                 rust.push_str(".div_ceil(8)");
@@ -4846,6 +4858,7 @@ fn expression<'a>(
             if representation.bigint {
                 rust.push(')');
             }
+            rust.push_str(" }");
         }
         ExprKind::BinaryPart(args) => {
             rust.push_str("{ ");
@@ -6800,7 +6813,7 @@ fn emit_actor_failures(
     }
     if let Some(layout) = failures.badarg {
         let reason = coerce("reason", layout, target, shapes);
-        writeln!(rust, r#"        RuntimeError::InvalidListLength | RuntimeError::TupleSizeType => {{ let reason = crate::ExnShared::new(("badarg", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
+        writeln!(rust, r#"        RuntimeError::InvalidListLength | RuntimeError::TupleSizeType | RuntimeError::BitSizeType => {{ let reason = crate::ExnShared::new(("badarg", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = &failures.function_clause {
         let reason = coerce("reason", layout.reason, target, shapes);

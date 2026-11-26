@@ -219,7 +219,9 @@ impl Proof<'_> {
                 self.expression(value, bindings)?;
                 Ok(None)
             }
-            ExprKind::BitSize { value, in_bytes } => {
+            ExprKind::BitSize {
+                value, in_bytes, ..
+            } => {
                 self.expression(value, bindings)?;
                 let bits = match &value.kind {
                     ExprKind::Binary(bytes) => bytes.len().checked_mul(8),

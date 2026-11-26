@@ -2398,6 +2398,7 @@ pub enum ExprKind {
     BitSize {
         value: Box<TypedExpr>,
         in_bytes: bool,
+        actor_arguments: Option<Type>,
     },
     BitPopulation(Box<TypedExpr>),
     BinaryPart(Vec<TypedExpr>),
@@ -3118,6 +3119,10 @@ impl Analyzer<'_> {
                     ..
                 }
                 | ExprKind::TupleSize {
+                    actor_arguments: Some(arguments),
+                    ..
+                }
+                | ExprKind::BitSize {
                     actor_arguments: Some(arguments),
                     ..
                 } => {
@@ -7391,14 +7396,19 @@ impl Analyzer<'_> {
                         &value.span,
                     ));
                 }
-                if alternatives.iter().any(|ty| !ty.is_bit_sequence()) {
+                let can_fail = alternatives.iter().any(|ty| !ty.is_bit_sequence());
+                if can_fail {
                     self.record_capability("bit-size-type-check", adapter.name());
                 }
+                let actor_arguments =
+                    (can_fail && self.target == Target::Actor && self.shapes.is_sendable(value.ty))
+                        .then(|| self.shapes.list(Some(value.ty)));
                 (
                     Type::Integer,
                     ExprKind::BitSize {
                         value: Box::new(value),
                         in_bytes: adapter == Adapter::ByteSize,
+                        actor_arguments,
                     },
                 )
             }
