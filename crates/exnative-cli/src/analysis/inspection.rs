@@ -293,16 +293,21 @@ impl Analyzer<'_> {
         let ExprKind::Map(entries) = &value.kind else {
             return false;
         };
-        // OTP 28 stores up to 32 entries in a flat map. For integer and
-        // binary keys its enumeration agrees with the exact term order.
+        // Release OTP 28 stores up to 32 entries in a flat map. Only a
+        // comparison of two top-level atoms uses VM atom IDs instead of
+        // exact term order. Atoms inside tuple keys use exact term order.
         const FLAT_MAP_LIMIT: usize = 32;
-        let max_entries = match self.shapes.get(value.ty) {
-            Some(Shape::Map(None, _)) => 0,
-            Some(Shape::Map(Some((Type::Atom, _)), _)) => 1,
-            Some(Shape::Map(Some((Type::Integer | Type::Binary, _)), _)) => FLAT_MAP_LIMIT,
-            _ => return false,
+        let Some(Shape::Map(layout, _)) = self.shapes.get(value.ty) else {
+            return false;
         };
-        entries.len() <= max_entries
+        entries.len() <= FLAT_MAP_LIMIT
+            && layout.is_none_or(|(key, _)| self.shapes.is_inspect_sort_key(key))
+            && entries
+                .iter()
+                .filter(|(key, _)| self.shapes.alternatives(&key.ty).contains(&Type::Atom))
+                .take(2)
+                .count()
+                <= 1
             && entries.iter().all(|(key, value)| {
                 let mut layouts = BTreeSet::new();
                 let mut custom = |ty| self.custom_inspection(ty).is_some();

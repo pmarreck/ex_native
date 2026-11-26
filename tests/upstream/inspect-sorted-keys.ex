@@ -32,11 +32,7 @@ defmodule NativeSortedMapKeys do
   end
 
   def unsorted do
-    IO.puts(inspect(%{{:tuple} => 2, 1 => 3, :flag => 4}))
-  end
-
-  def unsorted_single do
-    IO.puts(inspect(%{{:tuple} => 2}))
+    IO.puts(inspect(%{{:tuple} => 2, 1 => 3, :flag => 4, :other => 5}))
   end
 
   def struct_tag do

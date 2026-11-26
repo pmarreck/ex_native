@@ -378,7 +378,7 @@ impl Shapes {
         }
     }
 
-    fn is_inspect_sort_key(&self, ty: Type) -> bool {
+    pub fn is_inspect_sort_key(&self, ty: Type) -> bool {
         // Elixir sorts whole entries with ordinary term ordering. These key
         // layouts agree with exact map order and no two distinct keys tie.
         match self.get(ty) {

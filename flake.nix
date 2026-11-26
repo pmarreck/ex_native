@@ -1599,12 +1599,42 @@
         elixir -r ${./tests/upstream/inspect-sorted-keys.ex} -e "NativeSortedMapKeys.struct_tag(); NativeSortedMapKeys.float_key()" -- record > sorted-key-controls.out
         grep -Fx '%NativeSortedKeyRecord{label: "record"}' sorted-key-controls.out
         grep -Fx '%{{:n, 1.0} => "a", {:n, 1} => "z"}' sorted-key-controls.out
-        for entry in unsorted unsorted_single struct_tag float_key; do
+        for entry in unsorted struct_tag float_key; do
           if exn check ${./tests/upstream/inspect-sorted-keys.ex} --native --entry "NativeSortedMapKeys.$entry/0" > sorted-key-check.out 2> sorted-key-check.err; then
             echo "unsupported sorted map key case unexpectedly compiled: $entry" >&2
             exit 1
           fi
           grep -F 'requires a supported value layout' sorted-key-check.err
+        done
+        for order in forward reverse; do
+          if [[ "$order" == forward ]]; then
+            first=exnative_flatmap_probe_alpha
+            second=exnative_flatmap_probe_zeta
+            expected='%{exnative_flatmap_probe_alpha: "alpha value", exnative_flatmap_probe_zeta: "zeta value"}'
+          else
+            first=exnative_flatmap_probe_zeta
+            second=exnative_flatmap_probe_alpha
+            expected='%{exnative_flatmap_probe_zeta: "zeta value", exnative_flatmap_probe_alpha: "alpha value"}'
+          fi
+          for mode in atom other tuple; do
+            elixir -e '
+              [path, first, second, mode, word] = System.argv()
+              Enum.each([first, second], &String.to_atom/1)
+              Code.require_file(path)
+              NativeDefaultFlatMaps.render(mode, word)
+              NativeDefaultFlatMaps.atom_order()
+            ' -- ${./tests/upstream/inspect-default-flat-maps.ex} "$first" "$second" "$mode" café > flat-maps-beam.out
+            ${applicationFor ./tests/upstream "inspect-default-flat-maps" "NativeDefaultFlatMaps.main/0" null} "$mode" café > flat-maps-native.out
+            diff -u <(sed '$d' flat-maps-beam.out) flat-maps-native.out
+            diff -u <(printf '%s\n' "$expected") <(tail -1 flat-maps-beam.out)
+          done
+        done
+        for entry in atom_order two_possible_atoms too_large possible_struct; do
+          if exn check ${./tests/upstream/inspect-default-flat-maps.ex} --native --entry "NativeDefaultFlatMaps.$entry/0" > flat-map-check.out 2> flat-map-check.err; then
+            echo "unqualified default map unexpectedly compiled: $entry" >&2
+            exit 1
+          fi
+          grep -F 'requires a supported value layout' flat-map-check.err
         done
         for size in 0 1 198 199 200 201 4096 4097 5000; do
           elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeStructuredInspect.main()" -- "$size" > collection-beam.out
