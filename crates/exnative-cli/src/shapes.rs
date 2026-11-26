@@ -332,18 +332,15 @@ impl Shapes {
             Some(Shape::Map(None, _)) => true,
             Some(Shape::Map(Some((key, value)), fields))
                 if (sorted_maps || fields.as_ref().is_some_and(|fields| fields.len() <= 1))
-                    && match key {
-                        Type::Integer | Type::Binary => true,
-                        Type::Atom => {
-                            !self.alternatives(value).contains(&Type::Atom)
-                                || fields.as_ref().is_some_and(|fields| {
-                                    fields.get("__struct__").is_none_or(|ty| {
-                                        !self.alternatives(ty).contains(&Type::Atom)
-                                    })
-                                })
-                        }
-                        _ => false,
-                    } =>
+                    && (matches!(key, Type::Atom | Type::Integer | Type::Binary)
+                        || (sorted_maps && self.is_inspect_sort_key(*key)))
+                    && (!self.alternatives(key).contains(&Type::Atom)
+                        || !self.alternatives(value).contains(&Type::Atom)
+                        || fields.as_ref().is_some_and(|fields| {
+                            fields
+                                .get("__struct__")
+                                .is_none_or(|ty| !self.alternatives(ty).contains(&Type::Atom))
+                        })) =>
             {
                 self.inspect_layouts(*key, layouts, sorted_maps, custom)
                     && self.inspect_layouts(*value, layouts, sorted_maps, custom)
@@ -378,6 +375,17 @@ impl Shapes {
                 self.inspect_layouts(Type::Binary, layouts, sorted_maps, custom)
             }
             _ => ty.comparison_rank().is_some(),
+        }
+    }
+
+    fn is_inspect_sort_key(&self, ty: Type) -> bool {
+        // Elixir sorts whole entries with ordinary term ordering. These key
+        // layouts agree with exact map order and no two distinct keys tie.
+        match self.get(ty) {
+            Some(Shape::Tuple(fields) | Shape::Union(fields)) => {
+                fields.iter().all(|&field| self.is_inspect_sort_key(field))
+            }
+            _ => matches!(ty, Type::Atom | Type::Integer | Type::Binary),
         }
     }
 

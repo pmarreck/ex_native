@@ -112,13 +112,13 @@ impl Analyzer<'_> {
         // OTP 28 stores up to 32 entries in a flat map. For integer and
         // binary keys its enumeration agrees with the exact term order.
         const FLAT_MAP_LIMIT: usize = 32;
-        let ordered = entries.len() <= 1
-            || (entries.len() <= FLAT_MAP_LIMIT
-                && matches!(
-                    self.shapes.get(value.ty),
-                    Some(Shape::Map(Some((Type::Integer | Type::Binary, _)), _))
-                ));
-        ordered
+        let max_entries = match self.shapes.get(value.ty) {
+            Some(Shape::Map(None, _)) => 0,
+            Some(Shape::Map(Some((Type::Atom, _)), _)) => 1,
+            Some(Shape::Map(Some((Type::Integer | Type::Binary, _)), _)) => FLAT_MAP_LIMIT,
+            _ => return false,
+        };
+        entries.len() <= max_entries
             && entries.iter().all(|(key, value)| {
                 let mut layouts = BTreeSet::new();
                 let mut custom = |ty| self.custom_inspection(ty).is_some();

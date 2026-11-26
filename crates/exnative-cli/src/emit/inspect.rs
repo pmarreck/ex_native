@@ -329,15 +329,22 @@ fn sorted_map(key: Type, item: Type, representation: Representation<'_>) -> Stri
     let pair = format!(
         "{key_fn}(out, key); out.colored_text(\" => \", InspectColor::Map); {value_fn}(out, value);"
     );
-    let keyword = if key == Type::Atom {
-        "let keywords = entries.iter().all(|(key, _)| !key.starts_with(\"Elixir.\"));"
+    let (keyword, render) = if representation
+        .shapes
+        .alternatives(&key)
+        .contains(&Type::Atom)
+    {
+        let atom = typed_operand("key", key, Type::Atom, representation);
+        (
+            format!(
+                "let keywords = entries.iter().all(|(key, _)| ({atom}).is_some_and(|atom| !atom.starts_with(\"Elixir.\")));"
+            ),
+            format!(
+                "if keywords {{ out.keyword(({atom}).expect(\"keyword atom\")); {value_fn}(out, value); }} else {{ {pair} }}"
+            ),
+        )
     } else {
-        ""
-    };
-    let render = if key == Type::Atom {
-        format!("if keywords {{ out.keyword(key); {value_fn}(out, value); }} else {{ {pair} }}")
-    } else {
-        pair
+        (String::new(), pair)
     };
     format!(
         "let mut entries: Vec<_> = value.iter().collect(); entries.sort_unstable_by(|(_left, _), (_right, _)| {order}); {keyword} out.sequence(\"%{{\", \"}}\", SectionStyle::Strict, entries.into_iter(), |out, (key, value)| {{ {render} }});"

@@ -1348,6 +1348,21 @@
           exit 1
         fi
         grep -F 'requires a supported value layout' map-tag.err
+        for mode in quoted alias prefix tuple; do
+          elixir -r ${./tests/upstream/inspect-sorted-keys.ex} -e "NativeSortedMapKeys.main()" -- "$mode" café > sorted-keys-beam.out
+          ${applicationFor ./tests/upstream "inspect-sorted-keys" "NativeSortedMapKeys.main/0" bigintVendor} "$mode" café > sorted-keys-native.out
+          diff -u sorted-keys-beam.out sorted-keys-native.out
+        done
+        elixir -r ${./tests/upstream/inspect-sorted-keys.ex} -e "NativeSortedMapKeys.struct_tag(); NativeSortedMapKeys.float_key()" -- record > sorted-key-controls.out
+        grep -Fx '%NativeSortedKeyRecord{label: "record"}' sorted-key-controls.out
+        grep -Fx '%{{:n, 1.0} => "a", {:n, 1} => "z"}' sorted-key-controls.out
+        for entry in unsorted unsorted_single struct_tag float_key; do
+          if exn check ${./tests/upstream/inspect-sorted-keys.ex} --native --entry "NativeSortedMapKeys.$entry/0" > sorted-key-check.out 2> sorted-key-check.err; then
+            echo "unsupported sorted map key case unexpectedly compiled: $entry" >&2
+            exit 1
+          fi
+          grep -F 'requires a supported value layout' sorted-key-check.err
+        done
         for size in 0 1 198 199 200 201 4096 4097 5000; do
           elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeStructuredInspect.main()" -- "$size" > collection-beam.out
           ${applicationWith ./tests/upstream "inspect-scalars" "NativeStructuredInspect.main/0" {
