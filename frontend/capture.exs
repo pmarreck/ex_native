@@ -151,6 +151,14 @@ defmodule ExNative.Frontend.Capture do
           facts -> Map.update(facts, target, [slot], &[slot | &1])
         end
 
+      returned_tags =
+        for {:function, name, arity, _, instructions} <- code,
+            MapSet.member?(parents, {name, arity}),
+            {target, tag} <- returned_case_tags(instructions, module),
+            reduce: %{} do
+          facts -> Map.update(facts, target, [tag], &[tag | &1])
+        end
+
       for {:function, name, arity, _, [{:line, index} | _] = instructions} <- code,
           {:ok, location} <- [Map.fetch(lines, index)],
           into: %{},
@@ -158,7 +166,8 @@ defmodule ExNative.Frontend.Capture do
             %{location: location, literal_raise: literal_raise(instructions),
               nested_local_calls: nested_local_calls(instructions, module),
               captured_parameters: unique_capture(captures[{name, arity}]),
-              returned_slot: unique_capture(returned_slots[{name, arity}])}}
+              returned_slot: unique_capture(returned_slots[{name, arity}]),
+              returned_tag: unique_capture(returned_tags[{name, arity}])}}
     else
       _ -> %{}
     end
@@ -201,6 +210,37 @@ defmodule ExNative.Frontend.Capture do
   end
 
   defp returned_tuple_slots(_instructions, _owner), do: []
+
+  # A one-argument atom switch can return otherwise indistinguishable closures.
+  # The selection table and each label's return register prove the mapping.
+  defp returned_case_tags([
+    {:line, _}, {:label, _}, {:func_info, {:atom, owner}, _, 1}, {:label, _},
+    {:select_val, {:x, 0}, {:f, failure}, {:list, selections}} | instructions
+  ], owner) do
+    {arms, last} = Enum.split(instructions, -2)
+    selections = Enum.chunk_every(selections, 2)
+    tags = for [{:atom, tag}, {:f, label}] <- selections, into: %{}, do: {label, Atom.to_string(tag)}
+    arms = Enum.chunk_every(arms, 4)
+
+    targets =
+      for [{:label, label}, {:test_heap, _, 0},
+           {:make_fun3, {^owner, name, arity}, _, _, {:x, 0}, {:list, []}},
+           :return] <- arms, into: %{}, do: {label, {name, arity}}
+
+    with [{:label, ^failure}, {:case_end, {:x, 0}}] <- last,
+         size when size > 1 <- map_size(tags),
+         ^size <- length(selections),
+         ^size <- length(arms),
+         ^size <- map_size(targets),
+         true <- Enum.all?(Map.keys(tags), &Map.has_key?(targets, &1)),
+         ^size <- targets |> Map.values() |> Enum.uniq() |> length() do
+      Enum.map(tags, fn {label, tag} -> {Map.fetch!(targets, label), tag} end)
+    else
+      _ -> []
+    end
+  end
+
+  defp returned_case_tags(_instructions, _owner), do: []
 
   # Follow parameters through the pinned BEAM's straight-line closure creation.
   # Reject the whole proof on unknown instructions or control-flow edges.

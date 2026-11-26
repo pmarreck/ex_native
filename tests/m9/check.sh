@@ -324,6 +324,14 @@ for unit in bits bytes; do
     done
 done
 
+branch_origin=$(source_line branch-closure 'def choose(') || die 'missing branch closure origin'
+for tag in left right; do
+    if [[ $tag == left ]]; then index=0; else index=1; fi
+    printf -v output_text -- '-choose/1-fun-%s-\n%s\n' "$index" "$branch_origin"
+    exact monitor-branch-closure branch-closure "${logger}BranchClosureProbe.main()" "$output_text" \
+        $'** (RuntimeError) failure\n' "$tag"
+done
+
 message='no cond clause evaluated to a truthy value'
 for value in first second missing; do
     output_text=$value$'\n'

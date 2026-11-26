@@ -11,14 +11,15 @@ defmodule ExNative.Frontend.Closures do
           lower(function.implementation, {function.module, function.module_atom}, %{state | lifted: []})
 
         slots = returned_tuple_slots(implementation)
-        lifted = assign_origins(state.lifted, origins, function.implementation, slots)
+        tags = returned_case_tags(implementation)
+        lifted = assign_origins(state.lifted, origins, function.implementation, slots, tags)
         {%{function | implementation: implementation}, %{state | lifted: lifted ++ previous}}
       end)
 
     functions ++ Enum.reverse(state.lifted)
   end
 
-  defp assign_origins(lifted, origins, implementation, slots) do
+  defp assign_origins(lifted, origins, implementation, slots, tags) do
     parameters = parameter_indices(implementation)
     source_arities = Enum.frequencies_by(lifted, & &1.arity)
     source_locations = Enum.frequencies_by(lifted, &{&1.arity, location(&1)})
@@ -48,7 +49,8 @@ defmodule ExNative.Frontend.Closures do
                                 source_captures, :captured_parameters) ||
                   choose_origin(function, location, positions, nested_local_calls(function),
                                 source_calls, :nested_local_calls) ||
-                  returned_origin(positions, slots[{function.name, arity}])
+                  returned_origin(positions, :returned_slot, slots[{function.name, arity}]) ||
+                  returned_origin(positions, :returned_tag, tags[{function.name, arity}])
             end
         end
 
@@ -68,6 +70,28 @@ defmodule ExNative.Frontend.Closures do
   end
 
   defp returned_tuple_slots(_implementation), do: %{}
+
+  defp returned_case_tags(%{
+    kind: "direct", params: [version],
+    body: %{node: %{kind: "case", subject: %{node: %{kind: "variable", version: version}}, clauses: clauses}}
+  }) do
+    entries =
+      for %{patterns: [%{node: %{kind: "literal", value: %{node: %{kind: "atom", value: tag}}}}],
+            guards: [], body: body} <- clauses,
+          identity = closure_identity(body, %{}),
+          do: {identity, tag}
+
+    tags = Map.new(entries)
+
+    if map_size(tags) == length(clauses) and
+        length(Enum.uniq(Map.values(tags))) == length(clauses) do
+      tags
+    else
+      %{}
+    end
+  end
+
+  defp returned_case_tags(_implementation), do: %{}
 
   defp tuple_closures(%{node: %{kind: "tuple", items: items}}, bindings) do
     Enum.map(items, &closure_identity(&1, bindings))
@@ -101,9 +125,9 @@ defmodule ExNative.Frontend.Closures do
   defp closure_identity(%{node: %{kind: "variable", version: version}}, bindings), do: Map.get(bindings, version)
   defp closure_identity(_expr, _bindings), do: nil
 
-  defp returned_origin(_origins, nil), do: nil
-  defp returned_origin(origins, slot) do
-    case Enum.filter(origins, &(Map.get(&1, :returned_slot) == slot)) do
+  defp returned_origin(_origins, _fact, nil), do: nil
+  defp returned_origin(origins, fact, evidence) do
+    case Enum.filter(origins, &(Map.get(&1, fact) == evidence)) do
       [origin] -> origin
       _ -> nil
     end
