@@ -1,9 +1,15 @@
 # ExNative
 
 ExNative compiles a statically analyzable subset of Elixir to standalone
-executables. Use it for command-line programs, numeric and binary workloads,
+executables. It targets command-line programs, numeric and binary workloads,
 and concurrent services whose reached calls and data layouts can be resolved
 at build time. The resulting program starts directly on its target platform.
+
+This is an experimental implementation with a deliberately restricted scope.
+It does not compile arbitrary Elixir projects or provide the full BEAM runtime.
+The compatibility claims below apply to the named fixtures and inferred data
+layouts. Passing those fixtures does not establish general Elixir compliance
+or production readiness.
 
 The compiler uses pinned Elixir 1.20.5 and Erlang/OTP 28.5.0.8 to expand source
 and macros. It analyzes the expanded program, emits typed Rust, and builds the
@@ -28,9 +34,22 @@ work=$(mktemp -d)
 
 `exn build` creates an executable. `exn run` builds and runs the program and
 passes arguments after `--` to `System.argv/0`. Sources can use `.ex`, `.exs`,
-or `.exn`. The compiler accepts a unique public `main/0`. An `.exs` or
-`.exn` script can also end with a direct zero-argument call to a module
-defined in that file. Use `--entry Module.function/0` to choose explicitly.
+or `.exn`. In `.ex` and `.exs`, top-level statements select the
+entry, followed by a unique public `main/0` when there are no statements.
+In `.exn`, put `@entry` immediately before a public function callable with zero arguments
+to select it. Otherwise a unique public `main/0` takes precedence over
+top-level statements. Top-level statements run in the application.
+Use `--entry Module.function/0` to override inference.
+Statements before, between, and after module declarations retain their order
+in the script body. Module declarations compile before that body runs. This
+differs from directly interpreting a file with Elixir: a top-level forward
+call can succeed in ExNative where pinned Elixir raises `UndefinedFunctionError`
+because the module has not yet been defined. Module bodies and macros still
+execute during compilation with the builder's privileges.
+Script-body bindings are supported. File-level macro behavior and top-level
+values used to construct module definitions or attributes are not qualified
+by this transformation; wrapping those forms is not generally equivalent to
+Elixir's file evaluation.
 The `.exn` extension can identify source that uses APIs such as ExNative FFI.
 [Runnable examples](examples/README.md)
 
@@ -50,10 +69,16 @@ uses the host's glibc loader and enables shared-library FFI.
 
 ## Compatibility
 
+The compiler must determine the reachable functions and represent their data
+layouts at build time. A supported language feature or library operation can
+still be rejected for an unsupported combination of types, dispatch, or effects.
+The unit of coverage is a documented operation with particular data layouts,
+rather than every function in a module or every application using that module.
+
 | Area | Verified scope |
 | --- | --- |
 | Language | Macro expansion, selected built-in and custom sigils, default arguments, lexical closures, pattern matching, guards, `with`, comprehensions, and the listed exception and tail-call forms. |
-| Data and libraries | Checked integers with overflow promotion, IEEE floats, portable `:math`, byte and bitstring layouts, Unicode, PCRE2, typed `Enum` and `Stream` operations, and finite protocol dispatch. |
+| Data and libraries | Checked integers with overflow promotion, finite IEEE 754 floats, the listed portable `:math` operations, byte and bitstring layouts, Unicode, PCRE2, typed `Enum` and `Stream` operations, and finite protocol dispatch. |
 | Concurrency | Cooperative actors, selective receive, links and monitors, supervision, worker controls, and passive IPv4 TCP and UDP. |
 | BEAM interoperability | Framed ETF messages with typed payloads. Opaque PIDs, references, and functions can travel back to BEAM with their original bytes. |
 | C interoperability | Declared scalar and struct calls, borrowed binary buffers, selected callbacks, static linkage, and the supported Linux AMD64 dynamic loader. |
@@ -63,9 +88,32 @@ fixtures. Dynamic code evaluation, distributed Erlang, ETS, process
 dictionaries, native ports and transparent NIF loading are outside the
 version-1 scope. General Mix and OTP applications can reach unsupported
 operations. Reached incompatibilities produce source diagnostics.
-The suite runs 234 selected cases from pinned Elixir’s own tests
-against native builds.
+The suite compares selected cases from pinned Elixir's own tests against
+native builds, alongside project differential fixtures. This is a selected
+corpus, and it does not measure a percentage of total Elixir compatibility.
 [Supported APIs and limits](docs/compatibility.md)
+
+## Benefits and tradeoffs
+
+| Property | Evidence and limits |
+| --- | --- |
+| Standalone execution | Qualified native executables run without an installed BEAM or Nix. Building still needs a frontend and toolchain, provided by development Nix inputs or a portable SDK. |
+| Startup | The measured examples reach first output sooner than fresh Elixir VM launches, including precompiled BEAM launches. These measurements include stdout delivery and ordinary filesystem caching. |
+| Computation | Some measured numeric and string workloads are faster. Other workloads favor BEAM. The table below reports both outcomes and does not predict the speed of an arbitrary application. |
+| Executable size | Reachability pruning and `--small` reduce the measured executables. Static linking includes library code, and actor applications add runtime dependencies. Size varies with the reached program and profile. |
+| Compilation cost | Building invokes the Elixir frontend, Rust compiler, and linker. `./bm` reports build wall times separately, with existing caches left intact. Current optimized profiles use one Rust code-generation unit and fat LTO; parallel build scaling remains to be measured. |
+| Compatibility | Macros expand using pinned Elixir. Runtime behavior is reimplemented or lowered for the documented static subset and checked against pinned Elixir. Full Mix application compatibility, dynamic code evaluation, hot code loading, distributed Erlang, ETS, process dictionaries, and transparent NIF loading are outside the current scope. |
+| Actor scheduling | Actors share a cooperative scheduler. CPU-heavy code can occupy a worker until it yields. BEAM-style preemptive reductions are not implemented. |
+| Fault isolation | Supported source failures and unwinding Rust panics can be isolated in the qualified actor profiles. Native faults and C FFI crashes can terminate every actor in the OS process. `--small` aborts on a Rust panic. |
+| Networking | The qualified adapters cover passive IPv4 TCP and UDP operations. This does not establish compatibility with the complete OTP socket APIs, TLS, or a Phoenix application. |
+| Floating-point math | ExNative uses its pinned portable math implementation. Its results are not guaranteed to match every host libc used by OTP bit for bit. |
+| Interoperability | ETF supports documented typed payloads and opaque value round trips. An opaque BEAM PID or closure does not become a locally usable ExNative actor or function. FFI requires explicit declarations and the caller must respect ownership and ABI rules. |
+| Platforms | The delivery table distinguishes native hardware, virtualized guests, emulation, and backend-only checks. Windows ARM64 hosted SDK qualification and signed macOS distribution remain incomplete. |
+
+The HTTP benchmark compares two particular plaintext endpoints. ExNative's
+example does not reproduce Phoenix's application framework, routing features,
+ecosystem, or operational capabilities. Its throughput result is not evidence
+that ExNative can replace Phoenix or compile a Phoenix application.
 
 ExNative uses the same `:math` implementation across both Linux link
 modes. Stock OTP uses the platform math library. The linked Elixir example
@@ -178,6 +226,18 @@ also requires the complete release matrix, which still has an open G11 row.
 
 ## License
 
-ExNative source is [MIT licensed](LICENSE). The packaged toolchains and
-application dependencies carry their own notices.
+ExNative is an independent project built on the work of the
+[Elixir](https://elixir-lang.org/) and [Erlang/OTP](https://www.erlang.org/)
+communities. The pinned Elixir compiler provides parsing and macro expansion,
+and Elixir on BEAM supplies the behavioral reference for differential tests.
+Selected upstream test cases are attributed in the compatibility documentation.
+OTP's [binary handling documentation](https://www.erlang.org/doc/system/binaryhandling.html)
+and compiler implementation also inform the optimization work. The generated
+programs use [Rust](https://www.rust-lang.org/), with
+[Tokio](https://tokio.rs/) for the actor scheduler. These projects' mature
+implementations and documentation make this experiment possible.
+
+Original ExNative code is [MIT licensed](LICENSE). Adapted upstream files
+retain their license notices. The packaged toolchains and application
+dependencies carry their own notices.
 [Dependency and notice inventory](docs/dependencies.md)

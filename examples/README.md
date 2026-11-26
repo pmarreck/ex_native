@@ -14,11 +14,12 @@ The [math libc comparison](math-libc.md) runs an ordinary Elixir script with two
 
 ## Native executable
 
-A source file can use `.ex`, `.exs`, or `.exn`. With a unique public
-`main/0`, `exn run SOURCE --native` infers the entry. An `.exs` or `.exn`
-file can end in a direct zero-argument call to a module defined in that file,
-such as `MyScript.start()`. ExNative uses that call as the entry and executes
-it with the application's arguments. An explicit `--entry` takes precedence.
+A source file can use `.ex`, `.exs`, or `.exn`. In `.ex` and `.exs`,
+top-level statements take precedence over a unique public `main/0`.
+In `.exn`, `@entry` immediately before a public zero-argument function selects
+it, followed by a unique public `main/0`, followed by top-level statements.
+The statements run with the application's arguments. An explicit `--entry`
+takes precedence.
 Use `.exn` to identify code that calls ExNative-specific APIs such as FFI.
 
 The binary codec encodes and decodes a packet with a bit-packed header and a

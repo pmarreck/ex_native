@@ -2,15 +2,16 @@
 set -u
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")" || exit 1
-checks=(.#checks.x86_64-linux.m0 .#checks.x86_64-linux.m1 .#checks.x86_64-linux.m2Numeric .#checks.x86_64-linux.m2Values .#checks.x86_64-linux.m3Case .#checks.x86_64-linux.m4Tail .#checks.x86_64-linux.m5FixedSegments .#checks.x86_64-linux.m6Comprehensions .#checks.x86_64-linux.m7Pruning .#checks.x86_64-linux.m8Mailbox .#checks.x86_64-linux.m8Actors .#checks.x86_64-linux.m8ActorTransfers .#checks.x86_64-linux.m9Processes .#checks.x86_64-linux.m10Supervision .#checks.x86_64-linux.etf .#checks.x86_64-linux.ffi .#checks.x86_64-linux.snippets .#checks.x86_64-linux.upstream)
-checks+=(.#checks.x86_64-linux.portableBuilds)
-checks+=(.#checks.x86_64-linux.m2Math)
-checks+=(.#checks.x86_64-linux.crossApplications)
-checks+=(.#checks.x86_64-linux.wasiCompilerProbe)
-checks+=(.#checks.x86_64-linux.arm64CompilerProbe)
-checks+=(.#checks.x86_64-linux.sdkLinuxAmd64)
-checks+=(.#checks.x86_64-linux.actorNetworking)
-checks+=(.#checks.x86_64-linux.windowsCompiler .#checks.x86_64-linux.windowsFrontend .#checks.x86_64-linux.windowsSdk)
+cmp -s .push-checks .mechatron-prime/targets || {
+  printf 'Push and CI check declarations must match.\n' >&2
+  exit 1
+}
+checks=()
+while IFS= read -r check; do
+  [[ -z $check || $check == \#* ]] && continue
+  checks+=(".#$check")
+done < .push-checks || exit 1
+((${#checks[@]} > 0)) || { printf 'No required checks declared.\n' >&2; exit 1; }
 test_all() {
   nix build "${checks[@]}" --no-link -L &&
     nix run .#host-check &&
