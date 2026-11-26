@@ -47,7 +47,7 @@ Usage:
 
 Options:
   --native, --actor         Short forms of --target native and --target actor
-  --entry Module.function/0 Override the script call or unique public main/0
+  --entry Module.function/0 Override @entry, top-level statements, or public main/0
   --diagnostics human|json   Diagnostic format (default human)
   --release, --debug        Application build profile (default debug)
   --small                  Release profile with a smaller Rust standard library

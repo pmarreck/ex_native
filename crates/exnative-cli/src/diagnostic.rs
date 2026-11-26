@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -75,34 +75,49 @@ impl Diagnostic {
     }
 
     pub fn print(&self, json: bool) {
+        // Reporting an error must not panic if stderr is full or disconnected.
+        // The caller still returns the original diagnostic's exit status.
+        let _ = self.write(&mut io::stderr().lock(), json);
+    }
+
+    fn write(&self, output: &mut impl Write, json: bool) -> io::Result<()> {
         if json {
             match serde_json::to_string(self) {
-                Ok(line) => eprintln!("{line}"),
-                Err(error) => eprintln!("error[EXN-INTERNAL]: cannot encode diagnostic: {error}"),
+                Ok(line) => writeln!(output, "{line}")?,
+                Err(error) => writeln!(
+                    output,
+                    "error[EXN-INTERNAL]: cannot encode diagnostic: {error}"
+                )?,
             }
         } else {
-            eprintln!("{}[{}]: {}", self.severity, self.code, self.message);
+            writeln!(output, "{}[{}]: {}", self.severity, self.code, self.message)?;
             if let Some(span) = &self.span {
-                eprintln!("  --> {}:{}:{}", span.file, span.line, span.column);
+                writeln!(output, "  --> {}:{}:{}", span.file, span.line, span.column)?;
                 if let Some(excerpt) = &self.excerpt {
                     let width = span.line.ilog10() as usize + 1;
-                    eprintln!("{:width$} |", "");
-                    eprintln!("{:>width$} | {}", span.line, excerpt.line);
-                    eprintln!(
+                    writeln!(output, "{:width$} |", "")?;
+                    writeln!(output, "{:>width$} | {}", span.line, excerpt.line)?;
+                    writeln!(
+                        output,
                         "{:width$} | {}{}",
                         "",
                         " ".repeat(excerpt.start),
                         "^".repeat(excerpt.length),
-                    );
+                    )?;
                 }
             }
             for Related { span, message } in &self.related {
-                eprintln!("  = {}:{}:{} {message}", span.file, span.line, span.column);
+                writeln!(
+                    output,
+                    "  = {}:{}:{} {message}",
+                    span.file, span.line, span.column
+                )?;
             }
             if !self.path.is_empty() {
-                eprintln!("  = reachable through {}", self.path.join(" -> "));
+                writeln!(output, "  = reachable through {}", self.path.join(" -> "))?;
             }
         }
+        Ok(())
     }
 }
 

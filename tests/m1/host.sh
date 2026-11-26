@@ -108,6 +108,12 @@ ln -s -- "$fixture" hello.ex || fail 'could not link hello fixture'
 run 0 exn --about
 [[ $(<"$stdout") == *'PF=linux-amd64 VARIANT=musl' ]] || fail 'unexpected build identity'
 
+# /dev/full deterministically reproduces ENOSPC without filling the filesystem.
+# A diagnostic write failure must preserve the invocation error, not SIGABRT.
+for format in human json; do
+    run 2 bash -c 'exec "$@" 2>/dev/full' bash exn --invalid --diagnostics "$format"
+done
+
 cat >arguments.ex <<'ELIXIR'
 defmodule Arguments do
   def main, do: IO.puts(Enum.join(System.argv(), "|"))
@@ -168,8 +174,87 @@ output $'alternate entry\n'
 if grep -Fq '[EXN-FRONTEND-OUTPUT]' "$stderr"; then fail 'explicit entry allowed script compile-time output'; fi
 cp entry-script.exs entry-script.exn || fail 'could not prepare .exn fixture'
 run 0 exn run entry-script.exn --native --release -- 'two words' café
-output $'two words|café\n'
+output $'alternate entry\n'
 if grep -Fq '[EXN-FRONTEND-OUTPUT]' "$stderr"; then fail '.exn entry ran during compilation'; fi
+
+cp entry-script.exs entry-script.ex || fail 'could not prepare .ex fixture'
+run 0 exn run entry-script.ex --native --release -- 'two words' café
+output $'two words|café\n'
+cat >tagged.exn <<'ELIXIR'
+defmodule TaggedEntry do
+  def main, do: IO.puts("main entry")
+  @entry
+  def start, do: IO.puts("tagged entry")
+end
+IO.puts("script entry")
+ELIXIR
+run 0 exn run tagged.exn --native --release
+output $'tagged entry\n'
+run 0 exn run tagged.exn --entry TaggedEntry.main/0 --native --release
+output $'main entry\n'
+cat >tagged-default.exn <<'ELIXIR'
+defmodule TaggedDefault do
+  @entry
+  def start(message \\ "guarded default entry") when is_binary(message), do: IO.puts(message)
+end
+ELIXIR
+run 0 exn run tagged-default.exn --native --release
+output $'guarded default entry\n'
+cat >tagged-nested.exn <<'ELIXIR'
+defmodule TaggedContainer do
+  defmodule Inner do
+    @entry
+    def start, do: IO.puts("nested entry")
+  end
+end
+ELIXIR
+run 0 exn run tagged-nested.exn --native --release
+output $'nested entry\n'
+cat >statements.exn <<'ELIXIR'
+defmodule ScriptHelper do
+  def start, do: IO.puts("helper")
+end
+ScriptHelper.start()
+IO.puts(Enum.join(System.argv(), "|"))
+ELIXIR
+run 0 elixir statements.exn café 'two words'
+cp "$stdout" "$expected" || exit
+run 0 exn run statements.exn --native --release -- café 'two words'
+cmp -s "$stdout" "$expected" || fail 'top-level statement output differs'
+cat >invalid-entry.exn <<'ELIXIR'
+defmodule InvalidEntry do
+  @entry
+  def start(argument), do: argument
+end
+ELIXIR
+run 1 exn check invalid-entry.exn --native
+grep -Fq '@entry must immediately precede a public zero-arity function' "$stderr" || fail 'missing invalid entry diagnostic'
+
+cat >statement-order.ex <<'ELIXIR'
+message = "after"
+IO.puts("before")
+defmodule FirstStatementModule do
+  def main, do: IO.puts("not the script entry")
+end
+IO.puts("between")
+defmodule LastStatementModule do
+  def start, do: IO.puts("module call")
+end
+LastStatementModule.start()
+IO.puts(message)
+ELIXIR
+run 0 elixir statement-order.ex
+cp "$stdout" "$expected" || exit
+run 0 exn run statement-order.ex --native --release
+cmp -s "$stdout" "$expected" || fail 'statements outside modules changed order'
+cat >forward-entry.exn <<'ELIXIR'
+ForwardEntry.start()
+defmodule ForwardEntry do
+  def start, do: IO.puts("forward entry")
+end
+ELIXIR
+run 0 exn run forward-entry.exn --native --release
+output $'forward entry\n'
 
 worker_args=(arguments.ex --entry Arguments.wait/0 --actor --release)
 run 0 exn build "${worker_args[@]}" --workers 3 --out 'argument workers'

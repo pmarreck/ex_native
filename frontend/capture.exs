@@ -8,8 +8,13 @@ defmodule ExNative.Frontend.Capture do
       Code.with_diagnostics(fn ->
         try do
           quoted = Code.string_to_quoted!(source, file: file, columns: true, token_metadata: true)
+          {quoted, tagged} = entry_annotations(quoted, file)
           {compilation, entry} = split_script_entry(quoted, file)
-          {:ok, quoted, Code.compile_quoted(compilation, file), entry}
+          modules = Code.compile_quoted(compilation, file)
+          tagged = resolve_tagged_entry(tagged, modules, file)
+          main? = Enum.any?(modules, fn {module, _} -> function_exported?(module, :main, 0) end)
+          entry = tagged || if(Path.extname(file) == ".exn" and main?, do: nil, else: entry)
+          {:ok, quoted, modules, entry}
         rescue
           error -> {:error, error}
         end
@@ -24,28 +29,111 @@ defmodule ExNative.Frontend.Capture do
     end
   end
 
-  defp split_script_entry({:__block__, metadata, forms} = quoted, file) do
-    with true <- Path.extname(file) in [".exs", ".exn"],
-         [{{:., _, [alias_ast, name]}, call_metadata, []} | earlier] <- Enum.reverse(forms),
-         true <- is_atom(name) and Keyword.has_key?(call_metadata, :closing),
-         module when is_atom(module) and not is_nil(module) <- static_alias(alias_ast),
-         true <- Enum.any?(earlier, &defines_module?(&1, module)) do
-      {{:__block__, metadata, Enum.reverse(earlier)}, {module, name}}
+  defp split_script_entry(quoted, file) do
+    {metadata, forms} = case quoted do
+      {:__block__, metadata, forms} -> {metadata, forms}
+      {_, metadata, _} = form -> {metadata, [form]}
+      form -> {[], [form]}
+    end
+    {declarations, statements, executable?} = Enum.reduce(forms, {[], [], false}, fn form, {declarations, statements, executable?} ->
+      cond do
+        module_declaration?(form) -> {[form | declarations], statements, executable?}
+        lexical_directive?(form) -> {[form | declarations], [form | statements], executable?}
+        true -> {declarations, [form | statements], true}
+      end
+    end)
+    with true <- Path.extname(file) in [".ex", ".exs", ".exn"],
+         true <- executable? do
+      declarations = Enum.reverse(declarations)
+      statements = Enum.reverse(statements)
+      script_compilation(declarations, statements, metadata, file)
     else
       _ -> {quoted, nil}
     end
   end
 
-  defp split_script_entry(quoted, _file), do: {quoted, nil}
+  defp script_compilation(declarations, [{{:., _, [alias_ast, name]}, _, []}] = statements, metadata, file) do
+    module = static_alias(alias_ast)
+    if is_atom(module) and not is_nil(module) and Enum.any?(declarations, fn
+      {:defmodule, _, [declared, _]} -> static_alias(declared) == module
+      _ -> false
+    end) do
+      {{:__block__, metadata, declarations}, {module, name}}
+    else
+      script_wrapper(declarations, statements, metadata, file)
+    end
+  end
+  defp script_compilation(declarations, statements, metadata, file), do: script_wrapper(declarations, statements, metadata, file)
+
+  defp script_wrapper(declarations, statements, metadata, file) do
+      module = Module.concat([ExNative.Script, "S" <> Base.encode16(:crypto.hash(:sha256, file))])
+      wrapper = {:defmodule, metadata, [module, [do: {:def, metadata, [
+        {:__exnative_script__, metadata, []}, [do: {:__block__, metadata, statements}]
+      ]}]]}
+      {{:__block__, metadata, declarations ++ [wrapper]}, {module, :__exnative_script__}}
+  end
+
+  defp module_declaration?({kind, _, _}) when kind in [:defmodule, :defprotocol, :defimpl], do: true
+  defp module_declaration?(_), do: false
+  defp lexical_directive?({kind, _, _}) when kind in [:alias, :import, :require, :use], do: true
+  defp lexical_directive?(_), do: false
+
+  defp entry_annotations(quoted, file) do
+    if Path.extname(file) == ".exn" do
+      {quoted, entries} = Macro.prewalk(quoted, [], fn
+        {:defmodule, meta, [alias_ast, [do: body]]}, entries ->
+          forms = case body do {:__block__, _, forms} -> forms; form -> [form] end
+          {forms, {pending, entries}} = Enum.map_reduce(forms, {nil, entries}, fn
+            {:@, tag_meta, [{:entry, _, value}]}, {nil, entries} when value in [nil, [true]] ->
+              {nil, {tag_meta, entries}}
+            {:def, def_meta, [head, _]} = form, {tag, entries} when not is_nil(tag) ->
+              if name = entry_function_name(head) do
+                {form, {nil, [{static_alias(alias_ast), name, def_meta[:line]} | entries]}}
+              else
+                raise SyntaxError, file: file, line: tag[:line], description: "@entry must immediately precede a public zero-arity function"
+              end
+            form, {nil, entries} -> {form, {nil, entries}}
+            _, {tag, _} -> raise SyntaxError, file: file, line: tag[:line], description: "@entry must immediately precede a public zero-arity function"
+          end)
+          if pending, do: raise(SyntaxError, file: file, line: pending[:line], description: "@entry requires a following public zero-arity function")
+          {{:defmodule, meta, [alias_ast, [do: {:__block__, meta, Enum.reject(forms, &is_nil/1)}]]}, entries}
+        node, entries -> {node, entries}
+      end)
+      case entries do
+        [] -> {quoted, nil}
+        [{module, name, line}] -> {quoted, {module, name, line}}
+        _ -> raise SyntaxError, file: file, line: 1, description: "multiple or unresolved @entry functions; use one public zero-arity entry"
+      end
+    else
+      {quoted, nil}
+    end
+  end
+
+  defp resolve_tagged_entry(nil, _modules, _file), do: nil
+  defp resolve_tagged_entry({_alias, name, line}, modules, file) do
+    candidates = for {module, bytecode} <- modules,
+      function_exported?(module, name, 0),
+      {:ok, {^module, [debug_info: {:debug_info_v1, :elixir_erl, {:elixir_v1, info, _}}]}} <- [:beam_lib.chunks(bytecode, [:debug_info])],
+      {{^name, 0}, :def, metadata, _} <- [List.keyfind(info.definitions, {name, 0}, 0)],
+      metadata[:line] == line,
+      do: module
+    case candidates do
+      [module] -> {module, name}
+      _ -> raise SyntaxError, file: file, line: line, description: "@entry must identify one exported zero-arity function at this source location"
+    end
+  end
+
+  defp entry_function_name({:when, _, [head | _]}), do: entry_function_name(head)
+  defp entry_function_name({name, _, args}) when is_atom(name) and (is_list(args) or is_nil(args)) do
+    if Enum.all?(args || [], &match?({:\\, _, [_, _]}, &1)), do: name
+  end
+  defp entry_function_name(_), do: nil
 
   defp static_alias({:__aliases__, _, parts}) do
     if Enum.all?(parts, &is_atom/1), do: Module.concat(parts)
   end
 
   defp static_alias(_), do: nil
-
-  defp defines_module?({:defmodule, _, [alias_ast, _]}, module), do: static_alias(alias_ast) == module
-  defp defines_module?(_, _), do: false
 
   def static_struct(module, modules) do
     with %{struct: declared, definitions: definitions} when is_list(declared) <-
