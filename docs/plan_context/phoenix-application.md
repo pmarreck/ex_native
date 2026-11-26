@@ -44,12 +44,17 @@ test dependencies as well as production dependencies. Build native test tools
 from declared sources and provide pinned asset executables, with no downloads
 during ordinary compilation.
 
-The current compiler rejects a project directory with `EXN-BUILD` and
-`expected an ordinary file`. Source inspection confirms a single-file capture
-path and a small explicit library-definition fallback list. The next compiler
-work must add project/dependency loading and preserve source diagnostics before
-the runtime compatibility gaps can be assessed from this application. Do not
-replace its framework modules with a minimal HTTP server to pass the checks.
+The initial compiler rejected a project directory with `EXN-BUILD` and
+`expected an ordinary file`. Project loading now invokes pinned Mix compilation
+with normal dependency checks, captures project and dependency Elixir modules,
+and retains each module's source diagnostics. The focused native fixture covers
+multiple source files, atom-named Elixir modules, configured source paths,
+a dependency macro, a transitive runtime call,
+environment-specific compile configuration, and changed dependency bytecode.
+Only root-project functions participate in default entry inference.
+This loading step does not implement OTP application startup or qualify the
+generated Phoenix application's reached runtime operations. Do not replace its
+framework modules with a minimal HTTP server to pass the checks.
 
 Database acceptance must exercise an actual database through the application's
 ordinary adapter stack. Start with pinned Ecto/PostgreSQL and cover connection

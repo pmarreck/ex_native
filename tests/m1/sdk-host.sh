@@ -5,7 +5,16 @@ sdk=$1
 busybox=$2
 fixtures=$3
 scratch=$(mktemp -d -t exnative-sdk-XXXXXXXX) || exit
-trap 'rm -rf -- "$scratch"' EXIT
+cleanup() {
+    local status=$?
+    trap - EXIT
+    if ! rm -rf -- "$scratch"; then
+        printf 'ExNative SDK scratch cleanup failed: %s\n' "$scratch" >&2
+        exit 1
+    fi
+    exit "$status"
+}
+trap cleanup EXIT
 
 fail() {
     printf 'ExNative SDK check failed: %s\n' "$*" >&2
@@ -47,7 +56,15 @@ expect '' /bin/sh -c '
     test ! -e /nix && test ! -e /usr/bin &&
     ! command -v nix && ! command -v cc && ! command -v rust-lld
 '
-expect '' /bin/sh -c 'cp /fixtures/*.ex /fixtures/ffi.a .'
+expect '' /bin/sh -s <<'SH'
+cp /fixtures/*.ex /fixtures/ffi.a . || exit
+find /fixtures/project -type f | while IFS= read -r source_file; do
+    install -D -m 644 "$source_file" "project/${source_file#/fixtures/project/}" || exit
+done
+SH
+expect '' "$exn" build project --native --release --out project-native
+expect $'41\n' ./project-native
+expect $'41\n' "$exn" run project --native --release
 expect $'café!\n' "$exn" run macro.ex --native --release -- café
 expect '' "$exn" build macro.ex --native --small --out 'macro small'
 expect $'café!\n' './macro small' café

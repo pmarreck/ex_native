@@ -209,7 +209,9 @@
         doCheck = true;
         checkPhase = ''
           cargo fmt --all --check
-          ${pkgs.lib.optionalString (runner != null) ''export CARGO_TARGET_${targetEnv}_RUNNER="${runner}"''}
+          ${pkgs.lib.optionalString (runner != null) ''
+            export CARGO_TARGET_${targetEnv}_RUNNER="${runner}${pkgs.lib.optionalString (triple == "wasm32-wasip1") " --dir=$TMPDIR::/tmp --env EXN_TEST_TMPDIR=/tmp"}"
+          ''}
           cargo test --frozen --target ${triple}
         '';
         installPhase = ''
@@ -225,6 +227,11 @@
         '';
       });
       compiler = compilerFor { triple = target; platform = "linux-amd64"; toolchain = rust; };
+      projectLoading = pkgs.runCommand "exnative-project-loading-check" {
+        nativeBuildInputs = tools ++ [ compiler ];
+      } ''
+        bash ${./tests/project/check.sh} ${./tests/cli-helpers.sh} ${./tests/project} "$out" ${bigintVendor}
+      '';
       pathExport = pkgs.runCommand "exnative-path-export" {
         nativeBuildInputs = [ pkgs.gnutar ];
       } ''
@@ -494,6 +501,7 @@
       sdkLinuxAmd64Archive = sdkArchive pkgs "linux-amd64" sdkLinuxAmd64;
       sdkHostFixtures = pkgs.runCommand "exnative-sdk-host-fixtures" { allowedReferences = [ ]; } ''
         mkdir "$out"
+        cp -r ${./tests/project/simple} "$out/project"
         install -m644 ${./tests/m1/sdk-macro.ex} "$out/macro.ex"
         install -m644 ${./examples/actor-lifecycle.ex} "$out/actor.ex"
         install -m644 ${./examples/http-loopback.ex} "$out/http.ex"
@@ -2258,6 +2266,7 @@
         sdk-link = macosSdkLinkCheck;
       };
       checks.${system} = {
+        inherit projectLoading;
         phoenixBeam = phoenixAcceptance.beamCheck;
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;

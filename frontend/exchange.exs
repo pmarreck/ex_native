@@ -16,8 +16,12 @@ defmodule ExNative.Frontend.Exchange do
   )
 
   def write(source_path, output) do
-    source = File.read!(source_path)
-    {result, diagnostics} = Capture.compile(source, source_path)
+    {result, diagnostics} =
+      if File.dir?(source_path) do
+        apply(ExNative.Frontend.Project, :compile, [source_path])
+      else
+        Capture.compile(File.read!(source_path), source_path)
+      end
     diagnostics = Enum.map(diagnostics, &diagnostic(&1, source_path))
 
     packet =
@@ -57,6 +61,7 @@ defmodule ExNative.Frontend.Exchange do
 
   defp module_definitions(modules, file) do
     Enum.flat_map(Enum.sort(modules), fn {module, info} ->
+      file = Map.get(info, :project_source, file)
       contracts = specs(info.typespecs, file)
       module_atom = Atom.to_string(module)
       module = module_name(module)
@@ -86,6 +91,12 @@ defmodule ExNative.Frontend.Exchange do
           anonymous_origins: origins,
           implementation: body
         }
+
+        definition =
+          case Map.fetch(info, :entry_source) do
+            {:ok, entry_source} -> Map.put(definition, :entry_source, entry_source)
+            :error -> definition
+          end
 
         if name == :inspect and arity == 2 and String.starts_with?(module, "Inspect.")
             and ignores_inspect_options?(clauses) do

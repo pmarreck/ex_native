@@ -28,3 +28,4 @@ checks.x86_64-linux.windowsCompiler
 checks.x86_64-linux.windowsFrontend
 checks.x86_64-linux.windowsSdk
 checks.x86_64-linux.phoenixBeam
+checks.x86_64-linux.projectLoading

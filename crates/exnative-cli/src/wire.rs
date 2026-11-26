@@ -32,6 +32,8 @@ pub struct ScriptEntry {
 pub struct Function {
     pub module: String,
     #[serde(default)]
+    pub entry_source: Option<String>,
+    #[serde(default)]
     pub module_atom: Option<String>,
     pub name: String,
     pub arity: usize,

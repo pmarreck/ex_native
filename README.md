@@ -53,6 +53,19 @@ Elixir's file evaluation.
 The `.exn` extension can identify source that uses APIs such as ExNative FFI.
 [Runnable examples](examples/README.md)
 
+You can also pass a Mix project directory. The frontend runs pinned Mix
+compilation, including the project's configured source paths and available
+dependencies, then analyzes their expanded Elixir definitions. A unique public
+`main/0` in the root project is the default entry; dependency entry functions
+are excluded from inference. Use `--entry` to select another function.
+For example, `exn build path/to/project --native --out ./program` builds the
+selected entry. Mix uses its normal build cache and `MIX_ENV`; dependencies must already be
+available. This does not provide automatic OTP application startup, runtime
+configuration loading, or general framework compatibility.
+The qualified project fixture uses local path dependencies on Linux AMD64.
+Umbrella projects, fetched Hex/Git dependencies, and native dependency builds
+are not yet qualified.
+
 The development compiler invokes Nix during application builds. The
 portable SDKs bundle the frontend, toolchain, and supported libraries for
 offline builds on hosts without a Nix installation.
@@ -118,7 +131,7 @@ that ExNative can replace Phoenix or compile a Phoenix application.
 The [LiveView counter reference](examples/phoenix-counter/README.md) defines a
 full generated Phoenix application with PostgreSQL-backed shared state. It runs
 on BEAM as the behavioral reference for the planned native implementation.
-Native Mix/Phoenix application compilation is not implemented.
+Native compilation of the generated Phoenix application is not implemented.
 
 ExNative uses the same `:math` implementation across both Linux link
 modes. Stock OTP uses the platform math library. The linked Elixir example

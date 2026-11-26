@@ -125,12 +125,20 @@ impl SourceExcerpt {
     fn read(source: &Path, span: &Span) -> Option<Self> {
         let line_index = span.line.checked_sub(1)? as usize;
         let start = span.column.checked_sub(1)? as usize;
-        let same_file =
-            std::path::absolute(source).ok()? == std::path::absolute(&span.file).ok()?;
-        if !same_file {
-            return None;
-        }
-        let file = File::open(source).ok()?;
+        let selected = if source.is_dir() {
+            let root = source.canonicalize().ok()?;
+            let candidate = root.join(&span.file).canonicalize().ok()?;
+            if !candidate.starts_with(&root) {
+                return None;
+            }
+            candidate
+        } else {
+            if std::path::absolute(source).ok()? != std::path::absolute(&span.file).ok()? {
+                return None;
+            }
+            source.to_path_buf()
+        };
+        let file = File::open(selected).ok()?;
         let line = BufReader::new(file.take(1024 * 1024))
             .lines()
             .nth(line_index)?
@@ -160,5 +168,59 @@ impl SourceExcerpt {
             start,
             length: length.max(1),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SourceExcerpt, Span};
+
+    fn sandbox() -> tempfile::TempDir {
+        let root = std::env::var_os("EXN_TEST_TMPDIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        tempfile::tempdir_in(root).unwrap()
+    }
+
+    fn span(file: &std::path::Path) -> Span {
+        Span {
+            file: file.to_string_lossy().into_owned(),
+            line: 1,
+            column: 1,
+            end_line: None,
+            end_column: None,
+        }
+    }
+
+    #[test]
+    fn project_excerpts_use_the_module_file_and_reject_outside_paths() {
+        let sandbox = sandbox();
+        let project = sandbox.path().join("project");
+        std::fs::create_dir(&project).unwrap();
+        let module = project.join("module.ex");
+        let outside = sandbox.path().join("outside.ex");
+        std::fs::write(&module, "defmodule Fixture do\n").unwrap();
+        std::fs::write(&outside, "outside contents\n").unwrap();
+
+        let excerpt = SourceExcerpt::read(&project, &span(&module)).unwrap();
+        assert_eq!(excerpt.line, "defmodule Fixture do");
+        assert!(SourceExcerpt::read(&project, &span(&outside)).is_none());
+        assert!(
+            SourceExcerpt::read(&project, &span(std::path::Path::new("../outside.ex"))).is_none()
+        );
+        assert!(SourceExcerpt::read(&module, &span(&outside)).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn project_excerpts_reject_symlinks_outside_the_project() {
+        let sandbox = sandbox();
+        let project = sandbox.path().join("project");
+        std::fs::create_dir(&project).unwrap();
+        let outside = sandbox.path().join("outside.ex");
+        let link = project.join("linked.ex");
+        std::fs::write(&outside, "outside contents\n").unwrap();
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        assert!(SourceExcerpt::read(&project, &span(&link)).is_none());
     }
 }

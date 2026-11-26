@@ -566,7 +566,12 @@ fn select_entry(
             function.public
                 && function.name == "main"
                 && function.arity == 0
-                && Path::new(&function.span.file) == source
+                && Path::new(
+                    function
+                        .entry_source
+                        .as_deref()
+                        .unwrap_or(&function.span.file),
+                ) == source
         })
         .map(|function| FunctionId::new(&function.module, &function.name, 0))
         .collect();
@@ -604,10 +609,12 @@ fn capture(
 ) -> Result<(Vec<wire::Function>, Option<wire::ScriptEntry>), Failure> {
     fs::metadata(source)
         .and_then(|metadata| {
-            if metadata.is_file() {
+            if metadata.is_file() || (metadata.is_dir() && source.join("mix.exs").is_file()) {
                 Ok(())
             } else {
-                Err(io::Error::other("expected an ordinary file"))
+                Err(io::Error::other(
+                    "expected an ordinary file or a Mix project directory",
+                ))
             }
         })
         .map_err(|error| build_error(format!("cannot read {}: {error}", source.display())))?;

@@ -22,12 +22,14 @@ defmodule ExNative.Frontend.Capture do
 
     case result do
       {:ok, quoted, modules, entry} ->
-        {{:ok, %{quoted: quoted, modules: Map.new(modules, &debug_info!/1), script_entry: entry}}, diagnostics}
+        {{:ok, %{quoted: quoted, modules: compiled_modules(modules), script_entry: entry}}, diagnostics}
 
       {:error, error} ->
         {{:error, error}, diagnostics}
     end
   end
+
+  def compiled_modules(modules), do: Map.new(modules, &debug_info!/1)
 
   defp split_script_entry(quoted, file) do
     {metadata, forms} = case quoted do
