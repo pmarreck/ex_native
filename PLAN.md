@@ -23,7 +23,6 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## Networking and benchmarking
 
-- [ ] Qualify an ExNative HTTP workload and compare it with an equivalent Phoenix endpoint under the same client and server limits.
 - [ ] After scoped compatibility, profile prime counting, binary record decoding, and mailbox round trips, then optimize against pinned Elixir.
 
 ## Platform delivery
