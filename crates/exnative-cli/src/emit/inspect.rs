@@ -231,22 +231,16 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
                         inspect_integer(out, &value.2);
                     }}"#)
             }
+            Shape::Struct { fields, .. } if let Some(order) = representation.shapes.version_inspection_fields(ty) => {
+                version(fields, order, representation)
+            }
             Shape::Struct { module, fields, declaration_order } => {
                 let inspection = representation.shapes.struct_inspection(module).expect("analyzed default inspection");
-                let open = format!("%{}{{", inspection.name);
-                let mut arms = String::new();
-                let mut field_count = 0;
-                for &index in declaration_order {
+                let fields = declaration_order.iter().filter_map(|&index| {
                     let (field, ty) = &fields[index];
-                    if field == "__exception__" {
-                        continue;
-                    }
-                    let label = &inspection.labels[field];
-                    let nested = function(*ty);
-                    write!(arms, "{field_count} => {{ out.colored_text({label:?}, InspectColor::Atom); out.text.push(b' '); {nested}(out, &value.{index}); }}, ").unwrap();
-                    field_count += 1;
-                }
-                format!(r#"out.sequence({open:?}, "}}", SectionStyle::Strict, 0..{field_count}, |out, index| match index {{ {arms} _ => unreachable!("struct field index"), }});"#)
+                    (field != "__exception__").then(|| (index, inspection.labels[field].as_str(), *ty))
+                });
+                struct_fields(&inspection.name, fields, "")
             }
             Shape::Union(members) => {
                 let mut body = String::from("match value { ");
@@ -316,6 +310,66 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
             _ => unreachable!("analysis admitted a supported inspection layout"),
         },
     }
+}
+
+fn struct_fields<'a>(
+    name: &str,
+    fields: impl Iterator<Item = (usize, &'a str, Type)>,
+    filter: &str,
+) -> String {
+    let open = format!("%{name}{{");
+    let mut arms = String::new();
+    let mut field_count = 0;
+    for (index, label, ty) in fields {
+        let nested = function(ty);
+        write!(arms, "{field_count} => {{ out.colored_text({label:?}, InspectColor::Atom); out.text.push(b' '); {nested}(out, &value.{index}); }}, ").unwrap();
+        field_count += 1;
+    }
+    let indices = if filter.is_empty() {
+        format!("0..{field_count}")
+    } else {
+        format!("(0..{field_count}){filter}")
+    };
+    format!(
+        r#"out.sequence({open:?}, "}}", SectionStyle::Strict, {indices}, |out, index| match index {{ {arms} _ => unreachable!("struct field index"), }});"#
+    )
+}
+
+fn version(
+    fields: &[(String, Type)],
+    order: [usize; 5],
+    representation: Representation<'_>,
+) -> String {
+    let [_, _, _, pre, build] = order;
+    let pre_present = if representation.shapes.list_element(fields[pre].1) == Some(None) {
+        "false".to_owned()
+    } else {
+        format!("value.{pre}.len() != 0")
+    };
+    let build_type = fields[build].1;
+    let build_present = if representation
+        .shapes
+        .alternatives(&build_type)
+        .contains(&Type::Atom)
+    {
+        let atom = typed_operand(
+            &format!("&value.{build}"),
+            build_type,
+            Type::Atom,
+            representation,
+        );
+        format!("!({atom}).is_some_and(|atom| *atom == \"nil\")")
+    } else {
+        "true".to_owned()
+    };
+    let filter = format!(
+        ".filter(|index| match *index {{ 3 => {pre_present}, 4 => {build_present}, _ => true }})"
+    );
+    let fields = order
+        .into_iter()
+        .zip(["major:", "minor:", "patch:", "pre:", "build:"])
+        .map(|(index, label)| (index, label, fields[index].1));
+    struct_fields("Version", fields, &filter)
 }
 
 fn iso_year_fits_sigil(year: usize, bigint: bool) -> String {

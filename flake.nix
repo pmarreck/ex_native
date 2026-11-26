@@ -1619,6 +1619,21 @@
           fi
           grep -F 'requires a supported value layout' iso-utc-check.err
         done
+        for mode in empty pre build blank atom; do
+          version_args=()
+          if [[ $mode != empty ]]; then version_args+=("$mode"); fi
+          if [[ $mode == build ]]; then version_args+=(dev.7); fi
+          elixir -r ${./tests/upstream/inspect-version.ex} -e "NativeInspectVersion.main()" -- "''${version_args[@]}" > inspect-version-beam.out
+          ${applicationFor ./tests/upstream "inspect-version" "NativeInspectVersion.main/0" bigintVendor} "''${version_args[@]}" > inspect-version-native.out
+          diff -u inspect-version-beam.out inspect-version-native.out
+        done
+        for entry in bad_build bad_pre bad_version; do
+          if exn check ${./tests/upstream/inspect-version.ex} --native --entry "NativeInspectVersion.$entry/0" > inspect-version-check.out 2> inspect-version-check.err; then
+            echo "unsupported Version inspection unexpectedly compiled: $entry" >&2
+            exit 1
+          fi
+          grep -F 'requires a supported value layout' inspect-version-check.err
+        done
         elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeStructInspect.main()" > struct-beam.out
         ${applicationFor ./tests/upstream "inspect-scalars" "NativeStructInspect.main/0" null} > struct-native.out
         diff -u struct-beam.out struct-native.out

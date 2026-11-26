@@ -408,6 +408,37 @@ impl Shapes {
             .then_some(([10, 5, 1], [2, 4, 6, 3]))
     }
 
+    pub fn version_inspection_fields(&self, ty: Type) -> Option<[usize; 5]> {
+        let Shape::Struct { module, fields, .. } = self.get(ty)? else {
+            return None;
+        };
+        if module != "Elixir.Version" {
+            return None;
+        }
+        let [build, major, minor, patch, pre] = fields.as_slice() else {
+            return None;
+        };
+        let element = self.list_element(pre.1)?;
+        (build.0 == "build"
+            && self
+                .alternatives(&build.1)
+                .iter()
+                .all(|ty| matches!(ty, Type::Atom | Type::Binary))
+            && major.0 == "major"
+            && major.1 == Type::Integer
+            && minor.0 == "minor"
+            && minor.1 == Type::Integer
+            && patch.0 == "patch"
+            && patch.1 == Type::Integer
+            && pre.0 == "pre"
+            && element.is_none_or(|ty| {
+                self.alternatives(&ty)
+                    .iter()
+                    .all(|ty| matches!(ty, Type::Integer | Type::Binary))
+            }))
+        .then_some([1, 2, 3, 4, 0])
+    }
+
     pub fn inspect_layouts(
         &self,
         ty: Type,
@@ -463,6 +494,13 @@ impl Shapes {
                     || self.iso_utc_datetime_inspection_fields(ty).is_some() =>
             {
                 true
+            }
+            Some(Shape::Struct { fields, .. })
+                if let Some(order) = self.version_inspection_fields(ty) =>
+            {
+                order.into_iter().all(|index| {
+                    self.inspect_layouts(fields[index].1, layouts, sorted_maps, custom)
+                })
             }
             Some(Shape::Struct { module, fields, .. }) if module == "Elixir.Range" => {
                 fields.len() == 3
