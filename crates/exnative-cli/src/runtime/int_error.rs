@@ -347,13 +347,17 @@ fn report_function_attempts(function: &FunctionClauseInfo, report: &NativeClause
     }
 }
 
+enum NativeGuardPart {
+    Text(&'static str),
+    Check(&'static str, Option<bool>),
+}
+
 fn format_function_attempt(
     definition: &str,
     name: &str,
     patterns: &[&str],
     pattern_matches: &[Option<bool>],
-    guards: &[&str],
-    guard_matches: &[Option<bool>],
+    guard_parts: &[NativeGuardPart],
 ) -> NativeClauseAttempt {
     fn mark(output: &mut String, text: &str, matched: Option<bool>) {
         let marker = match matched {
@@ -374,13 +378,19 @@ fn format_function_attempt(
         mark(&mut line, pattern, *matched);
     }
     line.push(')');
-    for (guard, matched) in guards.iter().zip(guard_matches) {
-        line.push_str(" when ");
-        mark(&mut line, guard, *matched);
+    let mut unexamined = pattern_matches.contains(&None);
+    for part in guard_parts {
+        match part {
+            NativeGuardPart::Text(text) => line.push_str(text),
+            NativeGuardPart::Check(text, matched) => {
+                mark(&mut line, text, *matched);
+                unexamined |= matched.is_none();
+            }
+        }
     }
     NativeClauseAttempt {
         text: line,
-        unexamined: pattern_matches.contains(&None) || guard_matches.contains(&None),
+        unexamined,
     }
 }
 

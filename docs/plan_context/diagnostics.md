@@ -22,6 +22,9 @@ scalar patterns can be checked even when another argument fails. A question
 mark identifies a check whose outcome is unavailable, such as a guard that
 depends on a structural match the compiler could not complete. The M3 suite
 compares the report with a precompiled `.beam` file, including repeated
-variables, a tuple pattern, and the clause display limit. Leaf-level marking
-inside compound guards and further dependent matches remain open.
+variables, a tuple pattern, compound guards, and the clause display limit.
+Compound `and` and `or` guards show each operand's result, including operands
+skipped during ordinary evaluation. The error report marks invalid operands
+as failed and preserves Elixir's grouping. Additional dependent matches
+remain open.
 [Named function fixture](../../tests/m3/functions.ex)

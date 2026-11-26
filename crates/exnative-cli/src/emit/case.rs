@@ -4,12 +4,12 @@ use super::{
     needs_clone, scalar_order, source_frame, sourced_error, type_name,
 };
 use crate::analysis::{
-    BitDecoder, BitWidth, CaseClause, ClauseChecks, ExprKind, FunctionClauseAttempts, FunctionId,
-    MapFieldAccess, MatchCheck, MatchFailure, StructFieldAccess, Type, TypedExpr,
+    BitDecoder, BitWidth, BooleanOp, CaseClause, ClauseChecks, ExprKind, FunctionClauseAttempts,
+    FunctionId, MapFieldAccess, MatchCheck, MatchFailure, StructFieldAccess, Type, TypedExpr,
 };
 use crate::compare::Comparison;
 use crate::shapes::Shape;
-use crate::wire::BitEncoding;
+use crate::wire::{BitEncoding, GuardHead, GuardOperator};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -296,8 +296,26 @@ fn emit_attempts(
     for attempt in &report.clauses {
         let head = &attempt.head;
         let arity = head.patterns.len();
-        let guard_count = head.guards.len();
-        write!(rust, "{{ let mut _guards = [None; {guard_count}]; ").unwrap();
+        let lowered_guards = match &attempt.checks {
+            ClauseChecks::Lowered { index, .. } => Some(&clauses[*index].guards),
+            ClauseChecks::Rejected { .. } => None,
+        }
+        .filter(|guards| guards.len() == head.guards.len());
+        let mut guard_parts = String::new();
+        let mut guard_checks = Vec::new();
+        for (index, guard_head) in head.guards.iter().enumerate() {
+            guard_parts.push_str("NativeGuardPart::Text(\" when \"), ");
+            emit_guard_parts(
+                guard_head,
+                lowered_guards.map(|guards| &guards[index]),
+                &mut guard_parts,
+                &mut guard_checks,
+            );
+        }
+        rust.push_str("{ ");
+        if !guard_checks.is_empty() {
+            write!(rust, "let mut _guards = [None; {}]; ", guard_checks.len()).unwrap();
+        }
         match &attempt.checks {
             ClauseChecks::Rejected { pattern } => {
                 write!(rust, "let mut _patterns = [None; {arity}]; ").unwrap();
@@ -353,7 +371,7 @@ fn emit_attempts(
                     );
                 }
                 rust.push_str(" { ");
-                if !clause.guards.is_empty() && clause.guards.len() == guard_count {
+                if guard_checks.iter().any(Option::is_some) {
                     emit_bindings(
                         &clause.bindings,
                         indices,
@@ -362,7 +380,9 @@ fn emit_attempts(
                         &mut mappings,
                         representation,
                     );
-                    for (index, guard) in clause.guards.iter().enumerate() {
+                    // Blame examines each leaf on its own after the normal guard has failed.
+                    for (index, guard) in guard_checks.into_iter().enumerate() {
+                        let Some(guard) = guard else { continue };
                         write!(rust, "_guards[{index}] = Some(").unwrap();
                         emit_guard(
                             guard,
@@ -381,9 +401,55 @@ fn emit_attempts(
                 }
             }
         }
-        write!(rust, "format_function_attempt({definition:?}, {name:?}, &{:?}, &_patterns, &{:?}, &_guards) }}, ", head.patterns, head.guards).unwrap();
+        write!(rust, "format_function_attempt({definition:?}, {name:?}, &{:?}, &_patterns, &[{guard_parts}]) }}, ", head.patterns).unwrap();
     }
     (rust, report.total)
+}
+
+fn emit_guard_parts<'a>(
+    head: &GuardHead,
+    guard: Option<&'a TypedExpr>,
+    parts: &mut String,
+    checks: &mut Vec<Option<&'a TypedExpr>>,
+) {
+    match head {
+        GuardHead::Check { text } => {
+            let index = checks.len();
+            write!(
+                parts,
+                "NativeGuardPart::Check({text:?}, _guards[{index}]), "
+            )
+            .unwrap();
+            checks.push(guard);
+        }
+        GuardHead::Boolean {
+            operator,
+            parenthesized,
+            left,
+            right,
+        } => {
+            let operation = match operator {
+                GuardOperator::And => BooleanOp::And,
+                GuardOperator::Or => BooleanOp::Or,
+            };
+            let (left_guard, right_guard) = match guard.map(|guard| &guard.kind) {
+                Some(ExprKind::ShortBoolean(found, left, right)) if *found == operation => {
+                    (Some(left.as_ref()), Some(right.as_ref()))
+                }
+                _ => (None, None),
+            };
+            if *parenthesized {
+                parts.push_str("NativeGuardPart::Text(\"(\"), ");
+            }
+            emit_guard_parts(left, left_guard, parts, checks);
+            let separator = format!(" {} ", operation.name());
+            write!(parts, "NativeGuardPart::Text({separator:?}), ").unwrap();
+            emit_guard_parts(right, right_guard, parts, checks);
+            if *parenthesized {
+                parts.push_str("NativeGuardPart::Text(\")\"), ");
+            }
+        }
+    }
 }
 
 fn emit_bindings<'a>(

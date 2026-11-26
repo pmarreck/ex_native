@@ -141,7 +141,7 @@ function_app=$(artifact function-missing executable) || exit
 clause_attempts() {
     local line_count=$1
     shift
-    local section='/Attempted function clauses|^ +defp (only|composite|many)\(|^ +\.\.\.$|^ +\([0-9]+ clause(s)? not shown\)$/ {sub(/^ +/, ""); print}'
+    local section='/Attempted function clauses|^ +defp (only|composite|compound|many)\(|^ +\.\.\.$|^ +\([0-9]+ clause(s)? not shown\)$/ {sub(/^ +/, ""); print}'
     run 1 elixir -pa "$work/beam" -e 'NativeFunctionClauses.missing()' -- "$@"
     expect_bytes "$stdout" $'before\n'
     awk "$section" "$stderr" >beam-clauses
@@ -155,8 +155,11 @@ clause_attempts 4 present ''
 clause_attempts 4 absent ''
 clause_attempts 2 shape x same same
 clause_attempts 13 many unknown
+clause_attempts 4 compound café 0123456789
+clause_attempts 4 compound café ""
+check_clean function-missing functions NativeFunctionClauses.missing $'before\n!café\n' compound "!café" ""
 run 1 "$function_app" shape x first second
-grep -Fq 'defp composite(+{tag, same}+, -same-) when ?byte_size(tag) > 1?' "$stderr" ||
+grep -Fq 'defp composite(+{tag, same}+, -same-) when ?byte_size(tag) > 1? or ?byte_size(same) > 6?' "$stderr" ||
     die 'missing shape-dependent clause details'
 grep -Fq 'Question marks indicate checks without a result.' "$stderr" || die 'unexplained unknown guard'
 for app in functions function-missing; do no_dependencies "$app" function-clauses; done

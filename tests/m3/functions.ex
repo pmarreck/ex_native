@@ -18,6 +18,7 @@ defmodule NativeFunctionClauses do
     value = case arguments do
       ["shape", tag, first, second] -> composite({tag, first}, second)
       ["many", word] -> many(word)
+      ["compound", message, count] -> compound(message, byte_size(count))
       [name, word] -> only(name, word)
       _ -> only(List.first(arguments, "absent"), "café")
     end
@@ -44,7 +45,16 @@ defmodule NativeFunctionClauses do
   defp only("away", ""), do: "empty for away"
   defp only(same, same) when byte_size(same) > 4, do: same
 
-  defp composite({tag, same}, same) when byte_size(tag) > 1, do: same
+  defp composite({tag, same}, same) when byte_size(tag) > 1 or byte_size(same) > 6, do: same
+
+  defp compound(message, count) when is_binary(message) and byte_size(message) > 5 and count > 0,
+    do: message
+
+  defp compound(message, count) when (count > 12 or byte_size(message) > 10) and count >= 0,
+    do: message
+
+  defp compound(message, count) when binary_part(message, count, 1) == "!" or (count > 9 and count > 20),
+    do: message
 
   for value <- 0..10 do
     word = Integer.to_string(value)

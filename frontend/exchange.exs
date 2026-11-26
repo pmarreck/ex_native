@@ -284,11 +284,28 @@ defmodule ExNative.Frontend.Exchange do
         clause(params, guards, body, "#{id}.clause.#{index}", file, span(file, meta, origin))
         |> Map.put(:head, %{
           patterns: Enum.map(params, &Macro.to_string/1),
-          guards: Enum.map(guards, &guard_text/1)
+          guards: Enum.map(guards, &guard_head(&1, 0))
         })
       end)
     }
   end
+
+  defp guard_head({{:., _, [:erlang, operation]}, _, [left, right]}, parent)
+       when operation in [:andalso, :orelse] do
+    # Clause blame groups boolean branches by precedence and formats each check on its own.
+    operator = if operation == :andalso, do: :and, else: :or
+    {_, precedence} = Code.Identifier.binary_op(operator)
+
+    %{
+      kind: "boolean",
+      operator: Atom.to_string(operator),
+      parenthesized: precedence < parent,
+      left: guard_head(left, precedence),
+      right: guard_head(right, precedence)
+    }
+  end
+
+  defp guard_head(leaf, _parent), do: %{kind: "check", text: guard_text(leaf)}
 
   defp guard_text(guard) do
     guard

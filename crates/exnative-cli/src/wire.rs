@@ -395,7 +395,28 @@ pub struct Clause {
 #[serde(deny_unknown_fields)]
 pub struct ClauseHead {
     pub patterns: Vec<String>,
-    pub guards: Vec<String>,
+    pub guards: Vec<GuardHead>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum GuardHead {
+    Boolean {
+        operator: GuardOperator,
+        parenthesized: bool,
+        left: Box<GuardHead>,
+        right: Box<GuardHead>,
+    },
+    Check {
+        text: String,
+    },
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GuardOperator {
+    And,
+    Or,
 }
 
 #[derive(Deserialize)]
