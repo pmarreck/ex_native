@@ -1,35 +1,43 @@
 use crate::analysis::{
     ExprKind, FunctionId, MatchFailure, Program, Projection, TypedExpr, actor_division_name,
 };
-use std::collections::BTreeMap;
+use crate::wire::DirectFloatFrame;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ptr;
 
 type Site<'a> = (&'a str, &'a str, u32, u32);
 pub(super) type Frames<'a> = BTreeMap<Site<'a>, &'a FunctionId>;
+pub(super) type FloatMultiplySites<'a> = BTreeSet<Site<'a>>;
 
 pub(super) fn site(expression: &TypedExpr) -> Site<'_> {
     let span = &expression.span;
     (&expression.id, &span.file, span.line, span.column)
 }
 
-pub(super) fn collect(program: &Program) -> (Frames<'_>, bool) {
+pub(super) fn collect(program: &Program) -> (Frames<'_>, bool, FloatMultiplySites<'_>) {
     let mut frames = BTreeMap::new();
+    let mut float_multiply = BTreeSet::new();
     let native = program.target == crate::analysis::Target::Native;
     let (native_frames, native_arithmetic) = if native {
         native_failures(program)
     } else {
         (false, false)
     };
-    let native_float_frames = native
-        && program
-            .functions
-            .values()
-            .any(|function| function.direct_float_frame);
+    if native {
+        for function in program.functions.values() {
+            match function.direct_float_frame {
+                Some(DirectFloatFrame::Bare) => {}
+                Some(DirectFloatFrame::Multiply) if program.uses_float_text() => {
+                    float_multiply.insert(site(&function.body));
+                }
+                _ => continue,
+            }
+            frames.insert(site(&function.body), &function.origin);
+        }
+    }
+    let native_float_frames = !frames.is_empty();
     if program.actor_failures.is_some() || native_frames || native_float_frames {
         for function in program.functions.values() {
-            if native_float_frames && function.direct_float_frame {
-                frames.insert(site(&function.body), &function.origin);
-            }
             let callers = !native_float_frames || function.origin_verified;
             collect_calls(
                 &function.body,
@@ -41,7 +49,7 @@ pub(super) fn collect(program: &Program) -> (Frames<'_>, bool) {
             );
         }
     }
-    (frames, native_arithmetic)
+    (frames, native_arithmetic, float_multiply)
 }
 
 fn native_failures(program: &Program) -> (bool, bool) {

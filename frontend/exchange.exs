@@ -68,7 +68,7 @@ defmodule ExNative.Frontend.Exchange do
         frames = Map.get(info.with_frames, key, [])
         {body, with_helpers} = annotate_with_frames(body, frames)
         origins = Enum.reject(Map.get(info.anonymous_origins, key, []), &MapSet.member?(with_helpers, {&1.name, &1.arity}))
-        float_frame = Map.get(Map.get(info, :float_frames, %{}), key)
+        float_frame = direct_float_frame(body, Map.get(Map.get(info, :float_frames, %{}), key))
 
         definition = %{
           module: module,
@@ -77,8 +77,7 @@ defmodule ExNative.Frontend.Exchange do
           arity: arity,
           function_mfa: if(body.kind == "clauses", do: Exception.format_mfa(String.to_existing_atom(module_atom), name, arity)),
           public: visibility == :def,
-          direct_float_frame: body.kind == "direct" and
-            float_frame == {Path.expand(body.body.span.file), body.body.span.line},
+          direct_float_frame: float_frame,
           span: origin,
           specs: Map.get(contracts, key, []),
           anonymous_origins: origins,
@@ -153,6 +152,12 @@ defmodule ExNative.Frontend.Exchange do
     do: Enum.any?(value, &function_reference?(&1, module, name, arity))
 
   defp function_reference?(_value, _module, _name, _arity), do: false
+
+  defp direct_float_frame(%{kind: "direct", body: %{span: span}}, {kind, {file, line}}) do
+    if {file, line} == {Path.expand(span.file), span.line}, do: Atom.to_string(kind)
+  end
+
+  defp direct_float_frame(_body, _location), do: nil
 
   defp annotate_receive_timeout(
          %{kind: "direct", body: %{node: %{kind: "receive"} = receive_node} = body} = implementation,

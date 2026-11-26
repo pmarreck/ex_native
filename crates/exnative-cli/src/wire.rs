@@ -43,7 +43,7 @@ pub struct Function {
     pub adapter_fallback: bool,
     pub public: bool,
     #[serde(default)]
-    pub direct_float_frame: bool,
+    pub direct_float_frame: Option<DirectFloatFrame>,
     #[serde(default)]
     pub lifted: bool,
     #[serde(default)]
@@ -60,6 +60,13 @@ pub struct Function {
     #[serde(default)]
     pub specs: Vec<Spec>,
     pub implementation: Option<Implementation>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DirectFloatFrame {
+    Bare,
+    Multiply,
 }
 
 #[derive(Clone, Deserialize)]

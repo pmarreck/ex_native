@@ -92,6 +92,7 @@ struct Representation<'a> {
     actor_exit: Type,
     actor_failures: Option<&'a ActorFailures>,
     actor_frames: &'a actor_frames::Frames<'a>,
+    native_float_multiply: &'a actor_frames::FloatMultiplySites<'a>,
     optional_guard_bindings: Option<&'a BTreeMap<u32, usize>>,
 }
 
@@ -319,7 +320,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         .contains_key("exception-message");
     let match_exception_terms = program.match_exception_terms();
     let finite_atom_words = !program.atom_words.is_empty();
-    let (actor_frames, native_arithmetic) = actor_frames::collect(program);
+    let (actor_frames, native_arithmetic, native_float_multiply) = actor_frames::collect(program);
     let persistent_maps = program.updates_maps();
     let representation = Representation {
         persistent_maps,
@@ -405,6 +406,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         actor_exit: program.actor_exit,
         actor_failures: program.actor_failures.as_ref(),
         actor_frames: &actor_frames,
+        native_float_multiply: &native_float_multiply,
         optional_guard_bindings: None,
     };
     let equality = Equality::collect(program, representation);
@@ -1021,6 +1023,7 @@ fn arithmetic_operands(representation: Representation<'_>) -> bool {
 
 fn emit_error_runtime(rust: &mut String, representation: Representation<'_>) {
     let operands = arithmetic_operands(representation);
+    let float_multiply = !representation.native_float_multiply.is_empty();
     if operands {
         let ty = type_name(Type::Integer, representation);
         writeln!(rust, "struct ArithmeticOperands([{ty}; 2]);").unwrap();
@@ -1037,24 +1040,51 @@ fn emit_error_runtime(rust: &mut String, representation: Representation<'_>) {
     } else {
         r#"eprintln!("{self}");"#
     };
-    let retained = |fragment: &'static str| if operands { fragment } else { "" };
+    let report = if float_multiply {
+        Cow::Owned(format!(
+            r#"if include_source && let Self::FloatMultiply(operands) = self.source_error() {{
+            let [left, right] = (**operands).map(|bits| inspect_float(f64::from_bits(bits)));
+            let left = std::str::from_utf8(left.as_bytes()).expect("float text is ASCII");
+            let right = std::str::from_utf8(right.as_bytes()).expect("float text is ASCII");
+            eprintln!("** (ArithmeticError) {{ARITHMETIC_ERROR_MESSAGE}}: {{left}} * {{right}}");
+            eprintln!("    :erlang.*({{left}}, {{right}})");
+        }} else {{
+            {report}
+        }}"#
+        ))
+    } else {
+        Cow::Borrowed(report)
+    };
+    let retained = |integer, float| {
+        [
+            if operands { integer } else { "" },
+            if float_multiply { float } else { "" },
+        ]
+        .concat()
+    };
     emit_runtime_template(
         rust,
         include_str!("runtime/int_error.rs"),
         &[
             (
                 "arithmetic variant",
-                retained("ArithmeticCall(&'static str, Box<ArithmeticOperands>),"),
+                &retained(
+                    "ArithmeticCall(&'static str, Box<ArithmeticOperands>),",
+                    "FloatMultiply(Box<[u64; 2]>),",
+                ),
             ),
             (
                 "arithmetic frame",
-                retained(" || matches!(failure.cause, Self::ArithmeticCall(..))"),
+                &retained(
+                    " || matches!(failure.cause, Self::ArithmeticCall(..))",
+                    " || matches!(failure.cause, Self::FloatMultiply(..))",
+                ),
             ),
             (
                 "arithmetic pattern",
-                retained(" | Self::ArithmeticCall(..)"),
+                &retained(" | Self::ArithmeticCall(..)", " | Self::FloatMultiply(..)"),
             ),
-            ("arithmetic report", report),
+            ("arithmetic report", &report),
         ],
     );
 }
@@ -3849,13 +3879,26 @@ fn expression<'a>(
             expression(left, indices, rust, line, mappings, representation);
             rust.push_str("; let _right = ");
             expression(right, indices, rust, line, mappings, representation);
+            let site = actor_frames::site(expr);
+            let float_multiply = representation.native_float_multiply.contains(&site);
+            let float_operands = left.ty == Type::Float && right.ty == Type::Float;
             let left = float_operand("_left", left.ty, representation.bigint);
             let right = float_operand("_right", right.ty, representation.bigint);
             let operator = operation.symbol();
             write!(rust, "; Float(checked_float(({left}) {operator} ({right}))").unwrap();
-            if let Some(origin) = representation.actor_frames.get(&actor_frames::site(expr)) {
-                let error = located_error("error".into(), origin, &expr.span);
-                write!(rust, ".map_err(|error| {error})").unwrap();
+            if (!float_multiply || float_operands)
+                && let Some(origin) = representation.actor_frames.get(&site)
+            {
+                let (parameter, cause) = if float_multiply {
+                    (
+                        "_",
+                        "RuntimeError::FloatMultiply(Box::new([_left.0, _right.0]))",
+                    )
+                } else {
+                    ("error", "error")
+                };
+                let error = located_error(cause.into(), origin, &expr.span);
+                write!(rust, ".map_err(|{parameter}| {error})").unwrap();
             }
             rust.push_str("?.to_bits()) }");
         }
@@ -7022,13 +7065,22 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
     let shapes = representation.shapes;
     let coerce_reason = |value: &str, ty| coerce(value, ty, layout.reason, shapes);
     let mut reason = String::from("match _try_error.source_error() { ");
-    let arithmetic = if arithmetic_operands(representation) {
-        "Arithmetic | RuntimeError::ArithmeticCall(..)"
-    } else {
-        "Arithmetic"
-    };
+    let arithmetic = [
+        "Arithmetic",
+        if arithmetic_operands(representation) {
+            " | RuntimeError::ArithmeticCall(..)"
+        } else {
+            ""
+        },
+        if representation.native_float_multiply.is_empty() {
+            ""
+        } else {
+            " | RuntimeError::FloatMultiply(..)"
+        },
+    ]
+    .concat();
     for (variant, tag) in [
-        (arithmetic, "badarith"),
+        (arithmetic.as_str(), "badarith"),
         ("CondClause", "cond_clause"),
         (
             "NonAtomArgument | RuntimeError::MathArgument(..) | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..)",

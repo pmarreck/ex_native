@@ -20,8 +20,8 @@ use crate::numeric;
 use crate::shapes::{Shape, Shapes};
 use crate::type_predicate::TypePredicate;
 use crate::wire::{
-    Clause, Expr, Function, Implementation, Node, Pattern, PatternNode, RegexOption, RescueClause,
-    StructInspection,
+    Clause, DirectFloatFrame, Expr, Function, Implementation, Node, Pattern, PatternNode,
+    RegexOption, RescueClause, StructInspection,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1355,7 +1355,7 @@ pub struct LoweredFunction {
     pub span: Span,
     pub origin: FunctionId,
     pub origin_verified: bool,
-    pub direct_float_frame: bool,
+    pub direct_float_frame: Option<DirectFloatFrame>,
     pub params: Vec<(u32, Type)>,
     pub body: TypedExpr,
     pub tail: FunctionTail,
@@ -3770,9 +3770,11 @@ impl Analyzer<'_> {
         }
         self.stack.pop();
         self.active.remove(&instance);
-        let direct_float_frame = function.direct_float_frame
-            && matches!(&body.kind, ExprKind::FloatBinary(_, left, right)
-                if left.ty == Type::Float && right.ty == Type::Float);
+        let direct_float_frame = function.direct_float_frame.filter(|frame| {
+            matches!(&body.kind, ExprKind::FloatBinary(operation, left, right)
+                if left.ty == Type::Float && right.ty == Type::Float
+                    && (matches!(frame, DirectFloatFrame::Bare) || *operation == FloatOp::Multiply))
+        });
         self.lowered.insert(
             instance.clone(),
             LoweredFunction {

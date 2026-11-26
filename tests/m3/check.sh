@@ -465,6 +465,27 @@ check_clean arithmetic-blame-wide arithmetic-blame NativeArithmeticBlame.wide $'
 check_clean arithmetic-blame-wide arithmetic-blame NativeArithmeticBlame.wide $'left\nright\n0\n' rem -9223372036854775808 -1
 no_dependencies arithmetic-blame-small integer-arithmetic
 check_graph arithmetic-blame-wide '.dependencies == ["ibig"] and (.capabilities | has("integer-arithmetic"))'
+float_multiply_blame() {
+    local left=$1 right=$2 banner frames
+    pair 1 float-multiply-blame float-multiply-blame NativeFloatMultiplyBlame.main print "$left" "$right"
+    expect_bytes "$stdout" ''
+    printf -v banner '** (ArithmeticError) bad argument in arithmetic expression: %s * %s\n    :erlang.*(%s, %s)\n' \
+        "$left" "$right" "$left" "$right"
+    [[ $(head -n 2 beam.err) == "${banner%$'\n'}" ]] || die 'wrong pinned float multiplication blame'
+    frames=$(grep -F "    $sources/float-multiply-blame.ex:" beam.err) || die 'missing pinned float frames'
+    [[ $frames == *'NativeFloatMultiplyBlame.multiply/2'* &&
+        $frames == *'NativeFloatMultiplyBlame.main/0'* ]] || die 'wrong pinned float frames'
+    expect_bytes "$stderr" "$banner$frames"$'\n'
+}
+float_multiply_blame 1.7976931348623157e308 2.0
+float_multiply_blame 1000000000000000.0 1.0e305
+check_clean float-multiply-blame float-multiply-blame NativeFloatMultiplyBlame.main $'3.0\n' print 1.5 2.0
+check_clean float-multiply-blame float-multiply-blame NativeFloatMultiplyBlame.main $'3.0\n' mixed 1.5 8.0
+check_clean float-multiply-blame float-multiply-blame NativeFloatMultiplyBlame.main \
+    $'bad argument in arithmetic expression\n' rescue -1.0e308 9.0
+check_clean float-multiply-blame float-multiply-blame NativeFloatMultiplyBlame.main \
+    $'raw badarith\n' catch -1.0e308 9.0
+check_graph float-multiply-blame '.dependencies == ["otp-ryu"] and (.capabilities | has("float-formatting"))'
 for entry in unproven_parse unproven_float; do
     run 1 exn check "$sources/bound-rescue-division.ex" --native --entry "NativeBoundRescueDivision.$entry/0" --diagnostics json
     tail -n 1 "$stderr" | jq -e --arg file "$sources/bound-rescue-division.ex" --arg entry "NativeBoundRescueDivision.$entry/0" '

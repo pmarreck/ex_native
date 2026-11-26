@@ -439,9 +439,9 @@ defmodule ExNative.Frontend.Capture do
       for {:function, name, arity, _, instructions} <- code,
           key = {name, arity},
           {:ok, {operation, opcode}} <- [Map.fetch(candidates, key)],
-          {path, line} <- [direct_float_frame(instructions, lines, operation, opcode)],
+          {_, {_, _}} = frame <- [direct_float_frame(instructions, lines, operation, opcode)],
           into: %{},
-          do: {key, {path, line}}
+          do: {key, frame}
     else
       _ -> %{}
     end
@@ -451,13 +451,16 @@ defmodule ExNative.Frontend.Capture do
   defp float_operand?({name, _, context}) when is_atom(name) and is_atom(context), do: true
   defp float_operand?(_value), do: false
 
-  # A source body with one arithmetic expression cannot account for both a
-  # generic BIF and a floating instruction. Qualify only the single bare site.
+  # A source body with one arithmetic expression must have one relevant BEAM
+  # instruction. The bare float opcode and generic multiplication have different blame.
   defp direct_float_frame(instructions, lines, operation, opcode) do
     {_, sites} =
       Enum.reduce(instructions, {nil, []}, fn
         {:line, index}, {_, sites} -> {Map.get(lines, index), sites}
-        {:bif, ^opcode, {:f, 0}, _, _}, {location, sites} -> {location, [location | sites]}
+        {:bif, ^opcode, {:f, 0}, _, _}, {location, sites} ->
+          {location, [{:bare, location} | sites]}
+        {:gc_bif, :*, {:f, 0}, _, [_, _], _}, {location, sites} when operation == :* ->
+          {location, [{:multiply, location} | sites]}
         {:bif, ^operation, _, _, _}, {location, sites} -> {location, [nil | sites]}
         {:gc_bif, ^operation, _, _, _, _}, {location, sites} -> {location, [nil | sites]}
         _, state -> state
