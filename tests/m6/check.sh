@@ -191,6 +191,14 @@ failure enumerable-cleanup collectable NativeCustomCollection.enumerable_cleanup
     $'** (RuntimeError) cleanup failed\n' double-error
 check delegated-enumerable collectable NativeCustomCollection.delegated_enum $'selected delegate\nremote delegate\nprivate delegate\nfirst\nsecond\n' take
 check delegated-enumerable collectable NativeCustomCollection.delegated_enum $'direct delegate\nfirst\nsecond\n' direct
+check protocol-delegate protocol-delegate NativeProtocolDelegate.main $'protocol\nforward\n2\n4\ncleanup\n6\n' list
+check protocol-delegate protocol-delegate NativeProtocolDelegate.main $'protocol\nforward\n3\n2\n1\ncleanup\n6\n' range
+check protocol-delegate protocol-delegate NativeProtocolDelegate.main $'protocol\nforward\ncleanup\n0\n' empty
+check protocol-delegate protocol-delegate NativeProtocolDelegate.main $'protocol\nforward\n2\ncleanup\nreducer failed\n' error
+reference 1 protocol-delegate NativeProtocolDelegate.unsupported
+expect_bytes "$stdout" $'protocol\nforward\ncleanup\n'
+starts_with_error $'** (Protocol.UndefinedError) protocol Enumerable not implemented for Atom\n\nGot value:\n\n    :invalid\n'
+diagnostic protocol-delegate NativeProtocolDelegate.unsupported EXN-PROTOCOL 'delegated Enumerable reducer received an incompatible source type'
 diagnostic collectable NativeCustomCollection.result_read EXN-PROTOCOL 'requires Enum.reduce/3'
 check changing-collector collectable NativeCustomCollection.changing_collector $'first\nsecond\nnext\nthree\n' all
 check changing-collector collectable NativeCustomCollection.changing_collector $'empty\n' empty
@@ -495,7 +503,7 @@ while IFS= read -r name; do
     report=$evidence/reachability.json
     dependencies='[]'
     case $name in
-        wide-ranges|reductions|map-generators|event-index|external-width|list-layouts|enumerable-completion|mixed-enumerable|enumerable-branches|enumerable-mixed-cleanup|filter-bindings|collector-choice|collector-union)
+        wide-ranges|reductions|map-generators|event-index|external-width|list-layouts|enumerable-completion|mixed-enumerable|enumerable-branches|enumerable-mixed-cleanup|filter-bindings|collector-choice|collector-union|protocol-delegate)
             dependencies='["ibig"]' ;;
         enum-string-join) dependencies='["ibig", "otp-ryu"]' ;;
         string-split) dependencies='["unicode-segmentation"]' ;;
@@ -547,6 +555,10 @@ while IFS= read -r name; do
         delegated-enumerable)
             require_capabilities custom-enumerable for-list
             graph '["Enumerable.NativeDelegatedSource.reduce/3", "NativeDelegation.traversal/3", "NativeDelegation.finish/3"]
+                - [.functions[][]] == []' ;;
+        protocol-delegate)
+            require_capabilities custom-enumerable enumerable-cleanup list-or-range-enumerable
+            graph '["Enumerable.NativeProtocolSequence.reduce/3", "NativeProtocolBridge.forward/3", "NativeProtocolBridge.finish/3"]
                 - [.functions[][]] == []' ;;
         changing-collector) require_capabilities custom-collectable custom-collector-layouts for-into ;;
         event-index) require_capabilities for-into try-rescue typed-map with ;;

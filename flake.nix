@@ -1037,6 +1037,7 @@
         collector-union = applicationFor comprehensionFixtures "collector-union" "NativeCollectorUnionEntry.main/0" bigintVendor;
         custom-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.enumerable/0" null;
         delegated-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.delegated_enum/0" null;
+        protocol-delegate = applicationFor comprehensionFixtures "protocol-delegate" "NativeProtocolDelegate.main/0" bigintVendor;
         guarded-enumerable = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.guarded_enum/0" null;
         enumerable-completion = applicationFor comprehensionFixtures "collectable" "NativeCustomCollection.post_effect/0" bigintVendor;
         enumerable-take = applicationFor comprehensionFixtures "enumerable-take" "NativeEnumerableTake.main/0" null;

@@ -19,6 +19,16 @@ defmodule ExNative.Frontend.EnumerableDelegates do
           into: %{},
           do: {key, {:builtin, domain}}
 
+    protocol = {"Enumerable", "reduce", 3}
+
+    builtins =
+      if Map.has_key?(builtins, {"Enumerable.List", "reduce", 3}) and
+           Map.has_key?(builtins, {"Enumerable.Range", "reduce", 3}) and not MapSet.member?(used, protocol) do
+        Map.put(builtins, protocol, {:builtin, "list_or_range"})
+      else
+        builtins
+      end
+
     {targets, projected} = project_helpers(candidates, builtins, %{})
 
     companions = Map.new(projected, fn {_key, function} -> {function_key(function), function} end)
