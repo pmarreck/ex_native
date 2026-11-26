@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+sdk=${1:?relocatable SDK path}
+busybox=${2:?static BusyBox path}
+abi=${3:?Debian 12 runtime root}
+shared_source=${4:?ExNative FFI input}
+shared_libraries=${5:?FFI fixture directory}
+scratch=$(mktemp -d -t exnative-sdk-gnu-XXXXXXXX)
+trap 'rm -rf -- "$scratch"' EXIT
+
+mkdir -p "$scratch"/{bin,work}
+: > "$scratch/bin/busybox"
+"$busybox" --list | while IFS= read -r applet; do
+    [[ $applet == busybox ]] || ln -s -- busybox "$scratch/bin/$applet"
+done
+
+cat > "$scratch/work/text.ex" <<'ELIXIR'
+defmodule PortableGnuText do
+  def main do
+    [text] = System.argv()
+    IO.puts(Regex.match?(~r/^café/u, text))
+    IO.puts(Float.to_string(:math.sqrt(1.5625)))
+  end
+end
+ELIXIR
+
+sdk_path='/SDK with spaces'
+build() {
+    timeout 180s bwrap --unshare-all --die-with-parent --clearenv \
+        --ro-bind "$scratch/bin" /bin --ro-bind "$busybox" /bin/busybox \
+        --ro-bind "$sdk" "$sdk_path" --bind "$scratch/work" /work \
+        --ro-bind "$shared_source" /work/shared.ex \
+        --chdir /work --dev /dev --proc /proc --tmpfs /tmp --dir /home \
+        --setenv HOME /home --setenv PATH /bin --setenv LANG C.UTF-8 \
+        --setenv ERL_FLAGS '+S 2:2' --setenv ERL_CRASH_DUMP_SECONDS 0 \
+        /bin/sh -c 'test ! -e /nix && test ! -e /lib64 && test ! -e /usr/bin &&
+            ! command -v cc && ! command -v ld && exec "$@"' sh "$sdk_path/bin/exn" \
+        build "$@" --native --dynamic --release
+}
+
+run() {
+    local application=$1
+    shift
+    timeout 20s bwrap --unshare-all --die-with-parent --clearenv \
+        --ro-bind "$abi/lib" /lib --ro-bind "$abi/lib64" /lib64 \
+        --ro-bind "$abi/usr/lib" /usr/lib --ro-bind "$busybox" /bin/sh \
+        --ro-bind "$scratch/work/$application" /application \
+        --ro-bind "$shared_libraries" '/ffi libraries' --chdir / \
+        --setenv PATH /unavailable \
+        /bin/sh -c 'test ! -e /nix && test ! -e "/SDK with spaces" && exec /application "$@"' sh "$@"
+}
+
+for application in shared text; do
+    if ! build "$application.ex" --out "$application" > "$scratch/$application.build" 2>&1; then
+        cat "$scratch/$application.build" >&2
+        exit 1
+    fi
+done
+printf '%s\n' library value 31 32 211 33 2.5 24 54 > "$scratch/shared.expected"
+printf '%s\n' true 1.25 > "$scratch/text.expected"
+run shared '/ffi libraries/library one.so' '/ffi libraries/library two.so' > "$scratch/shared.actual"
+run text café🍊 > "$scratch/text.actual"
+diff -u "$scratch/shared.expected" "$scratch/shared.actual"
+diff -u "$scratch/text.expected" "$scratch/text.actual"
+for application in shared text; do
+    binary="$scratch/work/$application"
+    [[ -f $binary && -x $binary && ! -L $binary ]]
+    readelf -lWdV "$binary" > "$scratch/elf.info"
+    grep -F 'Requesting program interpreter: /lib64/ld-linux-x86-64.so.2' "$scratch/elf.info"
+    if grep -Eq 'RPATH|RUNPATH|GLIBC_PRIVATE' "$scratch/elf.info" ||
+        LC_ALL=C grep -aqF -- /nix/store/ "$binary"; then
+        printf 'Nonportable ELF metadata in %s\n' "$application" >&2
+        exit 1
+    fi
+    sed -nE 's/^.*Name: (GLIBC_[0-9.]+).*Flags: none.*$/\1/p' "$scratch/elf.info" > "$scratch/strong-abi"
+    printf '%s uses up to %s and is %s bytes\n' "$application" \
+        "$(sort -V "$scratch/strong-abi" | tail -1)" "$(stat -c %s "$binary")"
+done
+printf '%s\n' 'Relocated SDK compiled dynamic FFI, PCRE2, and Ryu applications without Nix or a host compiler.'

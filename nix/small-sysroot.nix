@@ -35,7 +35,20 @@ pkgs.stdenvNoCC.mkDerivation {
     [source.vendored]
     directory = "${vendor}"
     EOF
-    export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes"
+    rustflags=(
+      -Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes
+      "--remap-path-prefix=${rustWithSources}=/exnative-rust-std"
+      "--remap-path-prefix=${vendor}=/exnative-rust-std/vendor"
+      "--remap-path-prefix=$PWD=/exnative-rust-std/build"
+    )
+    for source in ${vendor}/*; do
+      resolved=$(realpath -- "$source")
+      if [[ $source != "$resolved" ]]; then
+        rustflags+=("--remap-path-prefix=$resolved=/exnative-rust-std/vendor/''${source##*/}")
+      fi
+    done
+    CARGO_ENCODED_RUSTFLAGS=$(IFS=$'\x1f'; printf '%s' "''${rustflags[*]}")
+    export CARGO_ENCODED_RUSTFLAGS
     cargo -Z build-std=std,panic_abort -Z build-std-features= -Z panic-immediate-abort build \
       --offline --release --target ${target} --message-format=json-render-diagnostics > cargo-build.jsonl
     runHook postBuild

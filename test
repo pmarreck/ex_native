@@ -7,8 +7,12 @@ checks+=(.#checks.x86_64-linux.portableBuilds)
 checks+=(.#checks.x86_64-linux.m2Math)
 checks+=(.#checks.x86_64-linux.crossApplications)
 checks+=(.#checks.x86_64-linux.arm64CompilerProbe)
+checks+=(.#checks.x86_64-linux.sdkLinuxAmd64)
 test_all() {
-  nix build "${checks[@]}" --no-link -L && nix run .#host-check
+  nix build "${checks[@]}" --no-link -L &&
+    nix run .#host-check &&
+    nix run .#sdk-linux-amd64-host-check &&
+    nix run .#sdk-linux-amd64-gnu-host-check
 }
 if [[ $# == 0 ]]; then
   test_all

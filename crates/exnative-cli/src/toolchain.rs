@@ -29,6 +29,7 @@ struct Layout {
 struct Target {
     triple: String,
     rustflags: Vec<String>,
+    linker: Option<PathBuf>,
     pcre2: Option<PathBuf>,
     ryu: Option<PathBuf>,
     small_sysroot: Option<PathBuf>,
@@ -128,6 +129,9 @@ impl Toolchain {
         }
         let directory = package.path();
         let mut rustflags = target.rustflags.clone();
+        if let Some(linker) = &target.linker {
+            rustflags.push(path_flag("-Clinker=", &self.path(linker)?)?);
+        }
         if program.uses_regex() {
             self.library_search(&mut rustflags, target.pcre2.as_deref(), "PCRE2")?;
         }

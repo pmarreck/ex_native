@@ -1,0 +1,47 @@
+{
+  pkgs, compiler, layout, frontend, beam, rust, vendor, pcre2, ryu,
+  smallSysroot, fastAllocator, notices,
+  gnu, dynamicPcre2, dynamicRyu,
+}:
+
+pkgs.runCommand "exnative-sdk-linux-amd64" {
+  allowedReferences = [ ];
+} ''
+  sdk="$out/lib/exnative"
+  install -Dm755 ${compiler}/bin/exn "$out/bin/exn"
+  install -Dm644 ${layout} "$sdk/toolchain.json"
+  cp -R -- ${frontend} "$sdk/frontend"
+  cp -R -- ${beam}/elixir ${beam}/erlang "$sdk/"
+  cp -R -- ${rust} "$sdk/rust"
+  chmod -R u+w "$sdk/rust"
+  cp -R -- ${gnu}/. "$sdk/rust"
+  install -Dm644 ${dynamicPcre2}/lib/libpcre2-8.a "$sdk/dynamic-pcre2/lib/libpcre2-8.a"
+  install -Dm644 ${dynamicRyu}/lib/libexnative_float_short.a "$sdk/dynamic-ryu/lib/libexnative_float_short.a"
+  cp -RL -- ${vendor} "$sdk/vendor"
+  install -Dm644 ${pcre2}/lib/libpcre2-8.a "$sdk/pcre2/lib/libpcre2-8.a"
+  install -Dm644 ${ryu}/lib/libexnative_float_short.a "$sdk/ryu/lib/libexnative_float_short.a"
+  install -Dm644 ${fastAllocator}/lib/libmimalloc.a "$sdk/fast-allocator/lib/libmimalloc.a"
+
+  triple=x86_64-unknown-linux-musl
+  small="$sdk/small-sysroot/lib/rustlib/$triple"
+  mkdir -p "$small/lib"
+  cp -- ${smallSysroot}/lib/rustlib/$triple/lib/*.{rlib,rmeta} "$small/lib/"
+  ln -s "../../../../rust/lib/rustlib/$triple/bin" "$small/bin"
+  ln -s "../../../../../rust/lib/rustlib/$triple/lib/self-contained" "$small/lib/self-contained"
+
+  mkdir -p "$out/share/exnative/notices"
+  cp -R -- ${notices} "$out/share/exnative/notices/applications"
+  cp -R -- ${beam}/share "$out/share/exnative/notices/frontend"
+
+  while IFS= read -r -d "" symlink; do
+    target=$(readlink -- "$symlink")
+    case "$target" in
+      /*) echo "absolute SDK symlink: $symlink -> $target" >&2; exit 1 ;;
+    esac
+    resolved=$(realpath -e -- "$symlink")
+    case "$resolved" in
+      "$out"/*) ;;
+      *) echo "SDK symlink escapes the package: $symlink -> $target" >&2; exit 1 ;;
+    esac
+  done < <(find "$out" -type l -print0)
+''

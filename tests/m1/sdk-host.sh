@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+sdk=$1
+busybox=$2
+fixtures=$3
+scratch=$(mktemp -d -t exnative-sdk-XXXXXXXX) || exit
+trap 'rm -rf -- "$scratch"' EXIT
+
+fail() {
+    printf 'ExNative SDK check failed: %s\n' "$*" >&2
+    exit 1
+}
+
+mkdir -p -- "$scratch"/{bin,work} || exit
+: >"$scratch/bin/busybox" || exit
+"$busybox" --list | while IFS= read -r applet; do
+    [[ $applet == busybox ]] || ln -s -- busybox "$scratch/bin/$applet" || exit
+done || exit
+
+inside() {
+    timeout 180s bwrap --unshare-all --die-with-parent --clearenv \
+        --ro-bind "$scratch/bin" /bin --ro-bind "$busybox" /bin/busybox \
+        --ro-bind "$sdk" '/portable SDK' --ro-bind "$fixtures" /fixtures \
+        --bind "$scratch/work" /work --chdir /work --dev /dev --proc /proc \
+        --tmpfs /tmp --dir /home --setenv HOME /home --setenv PATH /bin \
+        --setenv LANG C.UTF-8 --setenv ERL_FLAGS '+S 2:2' \
+        --setenv ERL_CRASH_DUMP_SECONDS 0 "$@"
+}
+
+expect() {
+    local want=$1
+    shift
+    if ! inside "$@" >"$scratch/stdout" 2>"$scratch/stderr"; then
+        cat "$scratch/stdout" "$scratch/stderr" >&2
+        fail "command failed: $*"
+    fi
+    printf '%s' "$want" >"$scratch/expected" || exit
+    cmp -s "$scratch/expected" "$scratch/stdout" || {
+        diff -u "$scratch/expected" "$scratch/stdout" >&2
+        fail "wrong output: $*"
+    }
+}
+
+exn='/portable SDK/bin/exn'
+expect '' /bin/sh -c '
+    test ! -e /nix && test ! -e /usr/bin &&
+    ! command -v nix && ! command -v cc && ! command -v rust-lld
+'
+expect '' /bin/sh -c 'cp /fixtures/*.ex /fixtures/ffi.a .'
+expect $'café!\n' "$exn" run macro.ex --native --release -- café
+expect '' "$exn" build macro.ex --native --small --out 'macro small'
+expect $'café!\n' './macro small' café
+expect '' "$exn" build actor.ex --actor --release --workers 2 --out actor
+expect $'worker ready\nhellohello\nworker stopped\n' ./actor
+
+cat >"$scratch/work/text.ex" <<'ELIXIR' || exit
+defmodule PortableText do
+  def main do
+    [text] = System.argv()
+    IO.puts(Regex.match?(~r/^café/u, text))
+    IO.puts(Float.to_string(:math.sqrt(1.5625)))
+  end
+end
+ELIXIR
+expect '' "$exn" build text.ex --native --fast --out text
+expect $'true\n1.25\n' ./text café🍊
+
+expect '' "$exn" build ffi.ex --native --release --link-static ffi.a --out ffi
+inside /fixtures/ffi-oracle >"$scratch/ffi-expected" || exit
+inside ./ffi >"$scratch/ffi-actual" || fail 'static FFI executable failed'
+diff -u "$scratch/ffi-expected" "$scratch/ffi-actual" || fail 'static FFI output differs from C'
+
+for application in 'macro small' actor text ffi; do
+    path="$scratch/work/$application"
+    [[ -f $path && ! -L $path && -x $path ]] || fail "expected an executable at $application"
+    readelf -l "$path" >"$scratch/program-headers" || exit
+    readelf -d "$path" >"$scratch/dynamic-section" || exit
+    if grep -Eq 'INTERP|NEEDED|RPATH|RUNPATH' "$scratch/program-headers" "$scratch/dynamic-section"; then
+        fail "unexpected dynamic dependency in $application"
+    fi
+    if grep -aqF '/nix/store/' "$path"; then
+        fail "store path in $application"
+    fi
+done
+printf 'Relocated SDK compiled native and actor executables without Nix or its store\n'

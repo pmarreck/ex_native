@@ -28,12 +28,38 @@ Cargo the supplied vendor directory and uses `--frozen` for offline builds.
 An optional dynamic target lets an SDK select its own compiler flags and
 libraries for applications using shared libraries.
 
-The linux-amd64 check relocates the compiler and SDK fixture to a path with
-spaces and exercises native and actor builds with a `PATH` that has no Nix
-executable. It checks static linking, application arguments, build profiles,
-PCRE2, OTP float formatting, and a C archive against the native C oracle.
-The fixture links to pinned Nix development inputs for its tools and libraries.
-The distributable SDK and the portable dynamic target still need qualification.
+The linux-amd64 SDK contains regular files and relative symlinks. Its bundled
+Elixir and Rust launchers use `/bin/sh` and their own musl loaders. The package
+has an empty Nix reference list. The host check places it at a path with spaces
+in a fresh namespace without `/nix`, a system C compiler, or an ambient linker.
+It exercises macro expansion, UTF-8 arguments, actor workers, static C FFI
+against an independent C executable, and PCRE2, OTP float formatting, and
+`:math` together in a fast build. It checks that the generated executables
+are regular, static ELF files with no store paths.
+
+Use the following from the development checkout to build the distribution.
+
+```bash
+nix build .#sdk-linux-amd64-archive
+```
+
+On the destination Linux amd64 system, extract the archive into a directory
+and keep its `bin`, `lib`, and `share` trees together. The application build
+commands use the bundled toolchain and Cargo sources.
+
+```bash
+mkdir exnative-sdk
+tar --zstd -xf exnative-sdk-linux-amd64.tar.zst -C exnative-sdk
+./exnative-sdk/bin/exn run hello.ex --native --release
+```
+
+The SDK supports static native and actor applications and GNU dynamic builds.
+The dynamic link inputs pin the Debian 12 glibc ABI. A separate Debian 12
+runtime test runs shared C FFI and programs using regexes, float formatting,
+and `:math` through the ordinary system loader. Those fixtures require at most
+`GLIBC_2.34`. The loader resolves the host's ABI and any user libraries.
+The glibc and GCC corresponding sources for the GNU link components are
+available from `nix build .#sdk-linux-amd64-gnu-sources`.
 
 The development check selects `wasm32-wasip1` and `aarch64-unknown-linux-musl`
 in the fixture manifest. Wasmtime and QEMU run the generated applications.

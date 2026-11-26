@@ -72,6 +72,7 @@
       };
       cRuntime = import ./nix/c-runtime.nix { inherit pkgs; erlang = beam.erlang; };
       regexPcre2 = cRuntime.buildRegexPcre2 pkgs.pkgsMusl;
+      dynamicRegexPcre2 = cRuntime.buildRegexPcre2 pkgs;
       floatShort = cRuntime.buildFloatShort pkgs.pkgsMusl;
       dynamicFloatShort = cRuntime.buildFloatShort pkgs;
       gnuLoader = "${pkgs.stdenv.cc.libc}/lib/ld-linux-x86-64.so.2";
@@ -189,7 +190,8 @@
         name = "exnative-sdk-vendor";
         paths = [ bigintVendor actorVendor graphemeVendor mathVendor smallAllocatorVendor ];
       };
-      sdkLayout = pkgs.writeText "exnative-toolchain.json" (builtins.toJSON {
+      sdkGnu = import ./nix/sdk-gnu.nix { inherit pkgs rustSpec; };
+      sdkLayoutContent = {
         version = 1;
         frontend = "frontend";
         elixir = "elixir/bin/elixir";
@@ -205,7 +207,8 @@
           small_sysroot = "small-sysroot";
           fast_allocator = "fast-allocator/lib/libmimalloc.a";
         };
-      });
+      };
+      sdkLayout = pkgs.writeText "exnative-toolchain.json" (builtins.toJSON sdkLayoutContent);
       # Qualification links to declared Nix development inputs. A release SDK
       # must provide these files on hosts without a Nix store.
       sdkFixture = pkgs.runCommand "exnative-sdk-fixture" { } ''
@@ -230,6 +233,67 @@
           ${./tests/m1/fixtures/hello.ex} ${./examples/actor-lifecycle.ex} ${./tests/ffi/scalars.ex} ${cFixtures}
         touch "$out"
       '';
+      sdkFullLayout = pkgs.writeText "exnative-toolchain.json" (builtins.toJSON (
+        sdkLayoutContent // {
+          dynamic = {
+            triple = "x86_64-unknown-linux-gnu";
+            rustflags = [ "-Clinker-flavor=ld.lld" "-Ctarget-feature=-crt-static" ];
+            linker = "rust/bin/exn-gnu-linker";
+            pcre2 = "dynamic-pcre2/lib";
+            ryu = "dynamic-ryu/lib";
+          };
+        }
+      ));
+      sdkLinuxAmd64 = import ./nix/sdk-linux-amd64.nix {
+        inherit pkgs smallSysroot fastAllocator;
+        compiler = portableCompiler;
+        layout = sdkFullLayout;
+        frontend = ./frontend;
+        beam = import ./nix/portable-otp.nix { inherit pkgs elixir; };
+        rust = import ./nix/sdk-rust.nix { inherit pkgs rustSpec; };
+        gnu = sdkGnu;
+        dynamicPcre2 = dynamicRegexPcre2.out;
+        dynamicRyu = dynamicFloatShort;
+        vendor = sdkVendor;
+        pcre2 = regexPcre2.out;
+        ryu = floatShort;
+        notices = applicationNotices;
+      };
+      sdkLinuxAmd64Archive = pkgs.runCommand "exnative-sdk-linux-amd64-archive" {
+        allowedReferences = [ ];
+        nativeBuildInputs = [ pkgs.gnutar pkgs.zstd ];
+      } ''
+        set -o pipefail
+        mkdir "$out"
+        tar --format=posix --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+          --pax-option=exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime \
+          -C ${sdkLinuxAmd64} -cf - . |
+          zstd -q -T1 -3 -o "$out/exnative-sdk-linux-amd64.tar.zst"
+      '';
+      sdkHostFixtures = pkgs.runCommand "exnative-sdk-host-fixtures" { allowedReferences = [ ]; } ''
+        mkdir "$out"
+        install -m644 ${./tests/m1/sdk-macro.ex} "$out/macro.ex"
+        install -m644 ${./examples/actor-lifecycle.ex} "$out/actor.ex"
+        install -m644 ${./tests/ffi/scalars.ex} "$out/ffi.ex"
+        install -m644 ${cFixtures}/libexnative-fixture.a "$out/ffi.a"
+        install -m755 ${cFixtures}/oracle "$out/ffi-oracle"
+      '';
+      sdkLinuxAmd64HostCheck = pkgs.writeShellApplication {
+        name = "exnative-sdk-linux-amd64-host-check";
+        runtimeInputs = [ pkgs.bubblewrap pkgs.binutils pkgs.diffutils pkgs.findutils pkgs.gnugrep ];
+        text = ''
+          exec bash ${./tests/m1/sdk-host.sh} ${sdkLinuxAmd64} ${pkgs.pkgsStatic.busybox}/bin/busybox ${sdkHostFixtures}
+        '';
+      };
+      sdkLinuxAmd64GnuHostCheck = pkgs.writeShellApplication {
+        name = "exnative-sdk-linux-amd64-gnu-host-check";
+        runtimeInputs = [ pkgs.bubblewrap pkgs.binutils pkgs.coreutils pkgs.diffutils pkgs.gnugrep pkgs.gnused ];
+        text = ''
+          exec bash ${./tests/m1/sdk-gnu-host.sh} ${sdkLinuxAmd64} \
+            ${pkgs.pkgsStatic.busybox}/bin/busybox ${sdkGnu.runtimeRoot} \
+            ${./tests/ffi/shared.ex} ${sharedLibraries}
+        '';
+      };
       crossRust = pkgs.rust-bin.fromRustupToolchain (rustSpec // {
         targets = rustSpec.targets ++ [ "wasm32-wasip1" "aarch64-unknown-linux-musl" ];
       });
@@ -1226,9 +1290,10 @@
         dontUnpack = true;
         strictDeps = true;
         buildPhase = ''
-          "$CC" -std=c11 -O2 -pthread -c ${./tests/ffi/scalars.c} -o scalars.o
+          cp -- ${./tests/ffi/scalars.c} scalars.c
+          "$CC" -std=c11 -O2 -pthread -c scalars.c -o scalars.o
           "$AR" rcs libexnative-fixture.a scalars.o
-          "$CC" -std=c11 -O2 -static -pthread -DEXN_C_ORACLE ${./tests/ffi/scalars.c} -o oracle
+          "$CC" -std=c11 -O2 -static -pthread -DEXN_C_ORACLE scalars.c -o oracle
         '';
         installPhase = ''
           mkdir -p "$out"
@@ -1441,7 +1506,12 @@
         cross-application-probes = crossApplications;
         compiler-linux-arm64 = arm64Compiler;
         application-notices = applicationNotices;
+        sdk-linux-amd64 = sdkLinuxAmd64;
+        sdk-linux-amd64-archive = sdkLinuxAmd64Archive;
+        sdk-linux-amd64-gnu-sources = sdkGnu.correspondingSources;
+        sdk-linux-amd64-gnu-host-check = sdkLinuxAmd64GnuHostCheck;
+        sdk-linux-amd64-host-check = sdkLinuxAmd64HostCheck;
       };
-      checks.${system} = { inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe; };
+      checks.${system} = { inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64; };
     };
 }
