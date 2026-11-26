@@ -29,7 +29,7 @@ pub(super) fn emit<'a>(
     rust.push_str(include_str!("../runtime/value_inspect.rs"));
     let shapes = representation.shapes;
     let mut layouts = BTreeSet::new();
-    let mut custom_layouts = BTreeMap::new();
+    let mut custom_layouts = BTreeMap::<_, BTreeMap<_, _>>::new();
     for entry in program.functions.values() {
         entry.body.walk(&mut |expression| {
             if let ExprKind::InspectValue {
@@ -39,11 +39,16 @@ pub(super) fn emit<'a>(
                 ..
             } = &expression.kind
             {
-                for call in custom {
-                    let ExprKind::Call(_, arguments) = &call.kind else {
-                        unreachable!("nested inspection requires a source call");
-                    };
-                    custom_layouts.entry(arguments[0].ty).or_insert(call);
+                if let Some(dispatch) = custom {
+                    for call in &dispatch.calls {
+                        let ExprKind::Call(_, arguments) = &call.kind else {
+                            unreachable!("nested inspection requires a source call");
+                        };
+                        custom_layouts
+                            .entry(arguments[0].ty)
+                            .or_default()
+                            .insert(dispatch.site, call);
+                    }
                 }
                 assert!(
                     shapes.inspect_layouts(value.ty, &mut layouts, *sorted_maps, &mut |ty| {
@@ -66,11 +71,15 @@ pub(super) fn emit<'a>(
     for ty in layouts {
         let name = function(ty);
         let rust_type = type_name(ty, representation);
-        if let Some(&call) = custom_layouts.get(&ty) {
+        if let Some(dispatch) = custom_layouts.get(&ty) {
             let line = rust.lines().count() + 1;
-            write!(rust, "fn {name}(out: &mut ValueInspection, value: &{rust_type}) {{ let document = (|| -> Result<Binary, RuntimeError> {{ Ok(").unwrap();
-            expression(call, indices, rust, line, mappings, representation);
-            rust.push_str(") })().expect(\"verified binary inspection document\"); out.text.extend_from_slice(document.as_bytes()); }\n");
+            write!(rust, "fn {name}(out: &mut ValueInspection, value: &{rust_type}) {{ let document = (|| -> Result<Binary, RuntimeError> {{ Ok(match out.custom_site {{ ").unwrap();
+            for (site, call) in dispatch {
+                write!(rust, "Some({site}) => ").unwrap();
+                expression(call, indices, rust, line, mappings, representation);
+                rust.push_str(", ");
+            }
+            rust.push_str("_ => unreachable!(\"analyzed inspection dispatch\"), }) })().expect(\"verified binary inspection document\"); out.text.extend_from_slice(document.as_bytes()); }\n");
         } else {
             let body = render(ty, representation, explicit_radix);
             writeln!(

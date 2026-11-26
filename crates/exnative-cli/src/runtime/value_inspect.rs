@@ -16,6 +16,7 @@ struct ValueInspection {
     modes: InspectModes,
     colors: &'static [(InspectColor, &'static str)],
     reset_color: &'static str,
+    custom_site: Option<usize>,
     colored: Vec<ColoredSection>,
 }
 
@@ -27,6 +28,7 @@ impl ValueInspection {
         modes: InspectModes,
         colors: &'static [(InspectColor, &'static str)],
         reset_color: &'static str,
+        custom_site: Option<usize>,
     ) -> Self {
         Self {
             text: Vec::new(),
@@ -36,6 +38,7 @@ impl ValueInspection {
             modes,
             colors,
             reset_color,
+            custom_site,
             colored: Vec::new(),
         }
     }

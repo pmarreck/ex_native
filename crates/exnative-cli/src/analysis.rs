@@ -1384,7 +1384,13 @@ impl TypedExpr {
                 ..
             } => (arguments, from_ref(callback.as_ref()), Some(body.as_ref())),
             ExprKind::List { items, tail } => (items, &[], tail.as_deref()),
-            ExprKind::InspectValue { value, custom, .. } => (from_ref(value), custom, None),
+            ExprKind::InspectValue { value, custom, .. } => (
+                from_ref(value),
+                custom
+                    .as_ref()
+                    .map_or(&[], |dispatch| dispatch.calls.as_slice()),
+                None,
+            ),
             ExprKind::ConsVariants { items, tail, .. } => (items, &[], Some(tail.as_ref())),
             ExprKind::Puts(value, _)
             | ExprKind::ActorAlive(value)
@@ -1704,6 +1710,7 @@ impl TypedExpr {
             | ExprKind::StreamField(_)
             | ExprKind::ForAccumulator
             | ExprKind::CustomInspectInput
+            | ExprKind::CustomInspectLimit
             | ExprKind::CollectorValue(_)
             | ExprKind::BitOffset(_)
             | ExprKind::Map(_)
@@ -1932,6 +1939,11 @@ pub enum SpawnSignal {
 pub struct ForeignInvocation {
     pub index: usize,
     pub body: TypedExpr,
+}
+
+pub struct InspectionDispatch {
+    pub site: usize,
+    pub calls: Vec<TypedExpr>,
 }
 
 pub enum ExprKind {
@@ -2364,6 +2376,7 @@ pub enum ExprKind {
     },
     InspectScalar(Box<TypedExpr>),
     CustomInspectInput,
+    CustomInspectLimit,
     InspectValue {
         value: Box<TypedExpr>,
         sorted_maps: bool,
@@ -2373,7 +2386,7 @@ pub enum ExprKind {
         modes: InspectModes,
         colors: BTreeMap<InspectColor, String>,
         reset_color: String,
-        custom: Vec<TypedExpr>,
+        custom: Option<InspectionDispatch>,
     },
     RecursiveList(Box<TypedExpr>),
     RecursiveMapReturn {
@@ -2786,6 +2799,7 @@ fn lower_functions<'a>(
             lowered: BTreeMap::new(),
             instances: BTreeMap::new(),
             next_instance: 0,
+            next_inspection_site: 0,
             active: BTreeMap::new(),
             pending_recursive_maps: BTreeMap::new(),
             recursive: BTreeSet::new(),
@@ -2973,6 +2987,7 @@ struct Analyzer<'a> {
     lowered: BTreeMap<FunctionId, LoweredFunction>,
     instances: BTreeMap<FunctionId, BTreeMap<Vec<Type>, FunctionId>>,
     next_instance: usize,
+    next_inspection_site: usize,
     active: BTreeMap<FunctionId, Vec<Type>>,
     pending_recursive_maps: BTreeMap<FunctionId, RecursiveMapReturn>,
     recursive: BTreeSet<FunctionId>,

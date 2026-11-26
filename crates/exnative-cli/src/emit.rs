@@ -5094,6 +5094,11 @@ fn expression<'a>(
             write!(rust, "; {printed} }}").unwrap();
         }
         ExprKind::CustomInspectInput => rust.push_str("(*value).clone()"),
+        ExprKind::CustomInspectLimit => rust.push_str(if representation.bigint {
+            "Integer::from_usize(out.remaining)"
+        } else {
+            "i64::try_from(out.remaining).expect(\"finite inspection limit\")"
+        }),
         ExprKind::InspectValue {
             value,
             limit,
@@ -5102,6 +5107,7 @@ fn expression<'a>(
             modes,
             colors,
             reset_color,
+            custom,
             ..
         } => {
             rust.push_str("{ let _inspected = ");
@@ -5116,7 +5122,8 @@ fn expression<'a>(
                 .map(|(kind, text)| format!("(InspectColor::{kind:?}, {text:?})"))
                 .collect::<Vec<_>>()
                 .join(", ");
-            write!(rust, "; let mut _out = ValueInspection::new({limit}, {printable_limit}, {width:?}, {styles}, &[{colors}], {reset_color:?}); {name}(&mut _out, &_inspected); Binary::from_buffer(_out.finish()) }}").unwrap();
+            let site = custom.as_ref().map(|dispatch| dispatch.site);
+            write!(rust, "; let mut _out = ValueInspection::new({limit}, {printable_limit}, {width:?}, {styles}, &[{colors}], {reset_color:?}, {site:?}); {name}(&mut _out, &_inspected); Binary::from_buffer(_out.finish()) }}").unwrap();
         }
         ExprKind::MatchExceptionMessage(exception, value) => {
             rust.push_str("{ let _term = ");

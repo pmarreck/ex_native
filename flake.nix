@@ -1005,8 +1005,9 @@
       '';
       upstreamCodepoints = applicationFor ./tests/upstream "grapheme-range" "NativeUtf8Traversal.codepoints/0" null;
       upstreamAsciiCase = applicationFor ./tests/upstream "string-case" "NativeStringCase.ascii/0" null;
+      nestedInspectOptions = applicationFor ./tests/upstream "inspect-nested-protocol" "NativeNestedInspection.option_sensitive/0" null;
       upstream = pkgs.runCommand "exnative-upstream-check" {
-        nativeBuildInputs = [ compiler elixir beam.erlang ];
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
         ERL_FLAGS = "+S 2:2";
         LANG = "C.UTF-8";
       } ''
@@ -1131,11 +1132,13 @@
           ${applicationFor ./tests/upstream "inspect-nested-protocol" "NativeNestedInspection.main/0" null} "$word" > nested-inspect-native.out
           diff -u nested-inspect-beam.out nested-inspect-native.out
         done
-        if exn check ${./tests/upstream/inspect-nested-protocol.ex} --native --entry NativeNestedInspection.option_sensitive/0 > nested-inspect.out 2> nested-inspect.err; then
-          echo "expected a diagnostic for an option-sensitive nested Inspect implementation" >&2
-          exit 1
-        fi
-        grep -E 'error\[EXN-PROTOCOL\].*must ignore its options argument' nested-inspect.err
+        elixir -r ${./tests/upstream/inspect-nested-protocol.ex} -e "NativeNestedInspection.option_sensitive()" > nested-options-beam.out
+        ${nestedInspectOptions} > nested-options-native.out
+        diff -u nested-options-beam.out nested-options-native.out
+        jq -e '.dependencies == [] and
+          (.capabilities | has("custom-inspect")) and
+          (.excluded_functions | index("Inspect.NativeNestedDocument.inspect/2") != null)' \
+          ${nestedInspectOptions.evidence}/reachability.json >/dev/null
         for word in A café "café🍊"; do
           elixir -r ${./tests/upstream/inspect-colors.ex} -e "NativeInspectColors.main()" -- "$word" > inspect-colors-beam.out
           ${applicationWith ./tests/upstream "inspect-colors" "NativeInspectColors.main/0" { pcre2 = regexPcre2.out; }} "$word" > inspect-colors-native.out

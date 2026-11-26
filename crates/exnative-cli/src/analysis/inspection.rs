@@ -1,6 +1,6 @@
 use super::{
-    Adapter, Analyzer, CaseClause, ExprKind, FunctionId, MatchFailure, OutputChannel, Projection,
-    Target, Type, TypedExpr,
+    Adapter, Analyzer, CaseClause, ExprKind, FunctionId, InspectionDispatch, MatchFailure,
+    OutputChannel, Projection, Target, Type, TypedExpr,
 };
 use crate::diagnostic::Diagnostic;
 use crate::inspect_modes::{
@@ -142,8 +142,12 @@ impl Analyzer<'_> {
             let module = module.strip_prefix("Elixir.").unwrap_or(module);
             let implementation = FunctionId::new(&format!("Inspect.{module}"), "inspect", 2);
             if self.definitions.contains_key(&implementation) {
-                let result =
-                    self.binary_inspection_call(implementation, value, &options.protocol_fields)?;
+                let result = self.binary_inspection_call(
+                    implementation,
+                    value,
+                    &options.protocol_fields,
+                    false,
+                )?;
                 return Ok((Type::Binary, result.kind));
             }
         }
@@ -167,10 +171,17 @@ impl Analyzer<'_> {
                 &value.span,
             ));
         }
-        let custom = custom
+        let calls = custom
             .into_iter()
-            .map(|(ty, implementation)| self.nested_binary_document(ty, implementation, &value))
+            .map(|(ty, implementation)| {
+                self.nested_binary_document(ty, implementation, &value, &options.protocol_fields)
+            })
             .collect::<Result<Vec<_>, _>>()?;
+        let custom = (!calls.is_empty()).then(|| {
+            let site = self.next_inspection_site;
+            self.next_inspection_site += 1;
+            InspectionDispatch { site, calls }
+        });
         if layouts.contains(&Type::Float) {
             self.record_capability("float-formatting", name);
         }
@@ -229,21 +240,19 @@ impl Analyzer<'_> {
         ty: Type,
         implementation: FunctionId,
         enclosing: &TypedExpr,
+        fields: &BTreeMap<String, Rc<TypedExpr>>,
     ) -> Result<TypedExpr, Diagnostic> {
-        if !self.definitions[&implementation].inspect_ignores_options {
-            return Err(self.reject(
-                "EXN-PROTOCOL",
-                format!("nested {implementation} must ignore its options argument"),
-                &enclosing.span,
-            ));
-        }
         let value = TypedExpr {
             id: format!("{}.inspect-input", enclosing.id),
             span: enclosing.span.clone(),
             ty,
             kind: ExprKind::CustomInspectInput,
         };
-        self.binary_inspection_call(implementation, value, &BTreeMap::new())
+        if self.definitions[&implementation].inspect_ignores_options {
+            self.binary_inspection_call(implementation, value, &BTreeMap::new(), false)
+        } else {
+            self.binary_inspection_call(implementation, value, fields, true)
+        }
     }
 
     fn binary_inspection_call(
@@ -251,8 +260,9 @@ impl Analyzer<'_> {
         implementation: FunctionId,
         value: TypedExpr,
         fields: &BTreeMap<String, Rc<TypedExpr>>,
+        container_limit: bool,
     ) -> Result<TypedExpr, Diagnostic> {
-        let options = self.inspect_protocol_options(&value, fields);
+        let options = self.inspect_protocol_options(&value, fields, container_limit);
         let span = value.span.clone();
         let id = format!("{}.inspect-protocol", value.id);
         let (ty, kind) =
@@ -439,6 +449,7 @@ impl Analyzer<'_> {
         &mut self,
         value: &TypedExpr,
         overrides: &BTreeMap<String, Rc<TypedExpr>>,
+        container_limit: bool,
     ) -> TypedExpr {
         let function = self
             .shapes
@@ -476,15 +487,25 @@ impl Analyzer<'_> {
         let values: Vec<_> = options
             .into_iter()
             .map(|(name, (ty, kind))| {
-                if let Some(option) = overrides.get(name) {
-                    copy_option_literal(option).expect("inspection options have literal values")
+                let declared = overrides.get(name);
+                // Inspect.Algebra passes its current budget to each child. An
+                // infinite budget remains the original :infinity atom.
+                let kind = if container_limit
+                    && name == "limit"
+                    && declared.is_none_or(|option| option.ty == Type::Integer)
+                {
+                    ExprKind::CustomInspectLimit
+                } else if let Some(option) = declared {
+                    return copy_option_literal(option)
+                        .expect("inspection options have literal values");
                 } else {
-                    TypedExpr {
-                        id: format!("{}.options.{name}", value.id),
-                        span: value.span.clone(),
-                        ty,
-                        kind,
-                    }
+                    kind
+                };
+                TypedExpr {
+                    id: format!("{}.options.{name}", value.id),
+                    span: value.span.clone(),
+                    ty,
+                    kind,
                 }
             })
             .collect();

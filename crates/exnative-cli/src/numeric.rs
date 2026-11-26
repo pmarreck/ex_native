@@ -524,6 +524,7 @@ impl Proof<'_> {
             | ExprKind::StreamField(_)
             | ExprKind::ForAccumulator
             | ExprKind::CustomInspectInput
+            | ExprKind::CustomInspectLimit
             | ExprKind::CollectorValue(_)
             | ExprKind::BitOffset(_)
             | ExprKind::Argv => Ok(None),
