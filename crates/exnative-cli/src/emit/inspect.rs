@@ -188,6 +188,16 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
             {
                 regex(source, options, fields[options].1, representation)
             }
+            Shape::Struct { .. }
+                if let Some([year, month, day]) = representation.shapes.iso_date_inspection_fields(ty) =>
+            {
+                let sigil = if representation.bigint {
+                    format!("matches!(&value.{year}, Integer::Small(-9999..=9999))")
+                } else {
+                    format!("(-9999..=9999).contains(&value.{year})")
+                };
+                format!("out.iso_date(&value.{year}, &value.{month}, &value.{day}, {sigil});")
+            }
             Shape::Struct { module, .. } if module == "Elixir.Range" => {
                 let compare = scalar_order(Comparison::LessEqual, Type::Integer, Type::Integer, representation);
                 let one = if representation.bigint { "Integer::Small(1)" } else { "1" };

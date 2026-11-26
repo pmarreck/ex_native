@@ -1529,6 +1529,24 @@
           }} "$argument" > inspect-native.out
           diff -u inspect-beam.out inspect-native.out
         done
+        for date in "2024 2 29" "-9999 1 1" "9999 12 31" "-10000 4 7" "10000 2 3" "5 -3 1000" "9999 1 -9223372036854775808" "5 123456789012345678901 0" "-123456789012345678901 10 1"; do
+          read -r year month day <<< "$date"
+          elixir -r ${./tests/upstream/inspect-iso-date.ex} -e "NativeInspectIsoDate.main()" -- "$year" "$month" "$day" > iso-date-beam.out
+          ${applicationFor ./tests/upstream "inspect-iso-date" "NativeInspectIsoDate.main/0" bigintVendor} "$year" "$month" "$day" > iso-date-native.out
+          diff -u iso-date-beam.out iso-date-native.out
+        done
+        elixir -r ${./tests/upstream/inspect-iso-date.ex} -e "NativeInspectIsoDate.small()" > iso-date-small-beam.out
+        ${applicationFor ./tests/upstream "inspect-iso-date" "NativeInspectIsoDate.small/0" null} > iso-date-small-native.out
+        diff -u iso-date-small-beam.out iso-date-small-native.out
+        elixir -r ${./tests/upstream/inspect-iso-date.ex} -e "NativeInspectIsoDate.custom()" > custom-date-beam.out
+        grep -Fx '~D[2024/2/29 NativeDateCustomCalendar]' custom-date-beam.out
+        for entry in custom possible_custom malformed; do
+          if exn check ${./tests/upstream/inspect-iso-date.ex} --native --entry "NativeInspectIsoDate.$entry/0" > iso-date-check.out 2> iso-date-check.err; then
+            echo "unsupported Date inspection unexpectedly compiled: $entry" >&2
+            exit 1
+          fi
+          grep -F 'requires a supported value layout' iso-date-check.err
+        done
         elixir -r ${./tests/upstream/inspect-scalars.ex} -e "NativeStructInspect.main()" > struct-beam.out
         ${applicationFor ./tests/upstream "inspect-scalars" "NativeStructInspect.main/0" null} > struct-native.out
         diff -u struct-beam.out struct-native.out

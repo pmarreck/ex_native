@@ -4208,6 +4208,13 @@ impl Analyzer<'_> {
                     .map(|(field, value)| ((*field).clone(), value.ty))
                     .collect();
                 let layout: Vec<_> = layout.into_iter().collect();
+                let iso_date = module == "Elixir.Date"
+                    && values
+                        .iter()
+                        .rfind(|(field, _)| field.as_str() == "calendar")
+                        .is_some_and(|(_, value)| {
+                            matches!(&value.kind, ExprKind::Atom(calendar) if calendar == "Elixir.Calendar.ISO")
+                        });
                 let values = values
                     .into_iter()
                     .map(|(field, value)| {
@@ -4217,11 +4224,13 @@ impl Analyzer<'_> {
                         (index, value)
                     })
                     .collect();
+                let ty = if iso_date {
+                    self.shapes.iso_date_type(layout, declared)
+                } else {
+                    self.shapes.struct_type(module.clone(), layout, declared)
+                };
                 self.record_capability("typed-struct", "struct literal");
-                (
-                    self.shapes.struct_type(module.clone(), layout, declared),
-                    ExprKind::Struct(values),
-                )
+                (ty, ExprKind::Struct(values))
             }
             Node::Field { receiver, name } => {
                 let value = self.expression(receiver, caller, params)?;

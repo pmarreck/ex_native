@@ -61,6 +61,37 @@ impl ValueInspection {
         }
     }
 
+    fn iso_date<T: std::fmt::Display>(&mut self, year: &T, month: &T, day: &T, sigil: bool) {
+        use std::io::Write as _;
+
+        if sigil {
+            self.text.push_str("~D[");
+            self.padded_decimal(year, 4);
+            self.text.push(b'-');
+            self.padded_decimal(month, 2);
+            self.text.push(b'-');
+            self.padded_decimal(day, 2);
+            self.text.push(b']');
+        } else {
+            write!(self.text, "Date.new!({year}, {month}, {day})").unwrap();
+        }
+    }
+
+    fn padded_decimal(&mut self, value: &impl std::fmt::Display, width: usize) {
+        use std::io::Write as _;
+
+        let start = self.text.len();
+        write!(self.text, "{value}").unwrap();
+        let digits = start + usize::from(self.text[start] == b'-');
+        let end = self.text.len();
+        let padding = width.saturating_sub(end - digits);
+        if padding != 0 {
+            self.text.resize(end + padding, b'0');
+            self.text.copy_within(digits..end, digits + padding);
+            self.text[digits..digits + padding].fill(b'0');
+        }
+    }
+
     fn paint(&mut self, color: InspectColor, render: impl FnOnce(&mut Self)) {
         let start = self.text.len();
         render(self);

@@ -90,6 +90,8 @@ struct ShapeLayout {
     // These facts constrain the alternative without changing its storage.
     tuple_tags: BTreeMap<Type, BTreeSet<String>>,
     recursive_map: Option<Box<RecursiveMapKey>>,
+    // Retain the calendar proof without changing the runtime struct fields.
+    iso_date: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -130,6 +132,7 @@ impl Shapes {
                 arguments,
                 field,
             })),
+            iso_date: false,
         })
     }
 
@@ -299,6 +302,29 @@ impl Shapes {
         Some([source, options])
     }
 
+    pub fn iso_date_inspection_fields(&self, ty: Type) -> Option<[usize; 3]> {
+        let Type::Shape(id) = ty else {
+            return None;
+        };
+        let layout = &self.shapes[id];
+        let Shape::Struct { fields, .. } = &layout.shape else {
+            return None;
+        };
+        let [calendar, day, month, year] = fields.as_slice() else {
+            return None;
+        };
+        (layout.iso_date
+            && calendar.0 == "calendar"
+            && calendar.1 == Type::Atom
+            && day.0 == "day"
+            && day.1 == Type::Integer
+            && month.0 == "month"
+            && month.1 == Type::Integer
+            && year.0 == "year"
+            && year.1 == Type::Integer)
+            .then_some([3, 2, 1])
+    }
+
     pub fn inspect_layouts(
         &self,
         ty: Type,
@@ -345,6 +371,7 @@ impl Shapes {
                 self.inspect_layouts(*key, layouts, sorted_maps, custom)
                     && self.inspect_layouts(*value, layouts, sorted_maps, custom)
             }
+            Some(Shape::Struct { .. }) if self.iso_date_inspection_fields(ty).is_some() => true,
             Some(Shape::Struct { module, fields, .. }) if module == "Elixir.Range" => {
                 fields.len() == 3
                     && fields
@@ -574,6 +601,7 @@ impl Shapes {
                     .filter_map(|(ty, tags)| tags.map(|tags| (ty, tags)))
                     .collect(),
                 recursive_map: None,
+                iso_date: false,
             }),
         }
     }
@@ -709,6 +737,19 @@ impl Shapes {
         fields: Vec<(String, Type)>,
         declared: &[String],
     ) -> Type {
+        self.intern(Self::struct_shape(module, fields, declared))
+    }
+
+    pub fn iso_date_type(&mut self, fields: Vec<(String, Type)>, declared: &[String]) -> Type {
+        self.intern_layout(ShapeLayout {
+            shape: Self::struct_shape("Elixir.Date".into(), fields, declared),
+            tuple_tags: BTreeMap::new(),
+            recursive_map: None,
+            iso_date: true,
+        })
+    }
+
+    fn struct_shape(module: String, fields: Vec<(String, Type)>, declared: &[String]) -> Shape {
         let order: Option<Vec<_>> = declared
             .iter()
             .map(|field| fields.binary_search_by(|(name, _)| name.cmp(field)).ok())
@@ -716,11 +757,11 @@ impl Shapes {
         let declaration_order = order
             .filter(|order| order.len() == fields.len())
             .unwrap_or_else(|| (0..fields.len()).collect());
-        self.intern(Shape::Struct {
+        Shape::Struct {
             module,
             fields,
             declaration_order,
-        })
+        }
     }
 
     pub fn function(&mut self, id: FunctionId, remote: bool) -> Type {
@@ -768,6 +809,7 @@ impl Shapes {
             shape,
             tuple_tags: BTreeMap::new(),
             recursive_map: None,
+            iso_date: false,
         })
     }
 

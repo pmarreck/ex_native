@@ -89,6 +89,8 @@ Top-level custom implementations that produce a nonraising binary document recei
 
 Typed ranges use the pinned `Inspect.Range` form. Tests cover ascending, descending, empty, explicitly stepped, nested, and arbitrary-precision ranges, including nondecimal output.
 
+Typed Date values with a proven literal `Calendar.ISO` calendar render as `~D[yyyy-mm-dd]` for years from −9999 through 9999 and `Date.new!(year, month, day)` outside that range. This includes dates expanded from `~D` and dates passed through typed helpers. The renderer preserves signed padding and treats the date as one uncolored document within the enclosing width and item limit. Custom calendars and noninteger Date fields retain a layout diagnostic. [ISO Date fixture](../tests/upstream/inspect-iso-date.ex)
+
 Typed Regex inspection uses the regex source and options fields and works inside typed containers. It preserves modifier order and escapes delimiters, interpolation markers, malformed bytes, and invisible Unicode characters. Options without a sigil equivalent render as a `Regex.compile!/2` expression with the enclosing inspection settings. A metadata-only Regex fixture builds without PCRE2. [Regex inspection fixture](../tests/upstream/regex-effects.ex)
 
 External function captures use their pinned Elixir display form, including Erlang modules and quoted function names. Tests cover a runtime choice among captures and inspection inside a typed container. [External capture fixture](../tests/upstream/inspect-captures.ex)
