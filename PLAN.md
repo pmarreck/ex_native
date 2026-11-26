@@ -23,7 +23,6 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## Networking and benchmarking
 
-- [ ] Implement and qualify actor `:gen_tcp` sockets, including the passive binary operations needed to serve HTTP (context: docs/plan_context/networking-and-benchmarks.md).
 - [ ] Implement and qualify actor `:gen_udp` sockets against pinned Elixir.
 - [ ] Qualify an ExNative HTTP workload and compare it with an equivalent Phoenix endpoint under the same client and server limits.
 - [ ] After scoped compatibility, profile prime counting, binary record decoding, and mailbox round trips, then optimize against pinned Elixir.
