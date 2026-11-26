@@ -385,6 +385,28 @@ impl Proof<'_> {
                 self.expression(cleanup, bindings)?;
                 Ok(result)
             }
+            ExprKind::TryHandle {
+                body,
+                success,
+                rescues,
+                caught,
+            } => {
+                self.expression(body, bindings)?;
+                if let Some(success) = success {
+                    self.expression(success, bindings)?;
+                }
+                for handler in rescues {
+                    let mut scope = Cow::Borrowed(bindings);
+                    if let Some(binding) = &handler.binding {
+                        scope.to_mut().insert(binding.version, None);
+                    }
+                    self.expression(&handler.body, &scope)?;
+                }
+                for (_, handler) in caught {
+                    self.expression(handler, bindings)?;
+                }
+                Ok(None)
+            }
             ExprKind::Puts(value, _)
             | ExprKind::InspectScalar(value)
             | ExprKind::FlattenInspectionDocument { value, .. }
@@ -434,7 +456,6 @@ impl Proof<'_> {
             | ExprKind::RegexEscape(_)
             | ExprKind::Cond(_)
             | ExprKind::ShortBoolean(_, _, _)
-            | ExprKind::TryHandle { .. }
             | ExprKind::BooleanNot(_)
             | ExprKind::BadBoolean { .. }
             | ExprKind::BadMap { .. }
