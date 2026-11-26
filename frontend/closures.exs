@@ -100,6 +100,7 @@ defmodule ExNative.Frontend.Closures do
 
   defp returned_case_tag(%{kind: "atom", value: value}), do: {:atom, value}
   defp returned_case_tag(%{kind: "integer", decimal: decimal}), do: {:integer, decimal}
+  defp returned_case_tag(%{kind: "binary", hex: hex}), do: {:binary, hex}
   defp returned_case_tag(_literal), do: nil
 
   defp tuple_closures(%{node: %{kind: "tuple", items: items}}, bindings) do

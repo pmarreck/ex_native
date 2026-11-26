@@ -276,7 +276,54 @@ defmodule ExNative.Frontend.Capture do
     ]
   end
 
+  # Prove each complete binary from the 16-bit prefix selection and the arm's
+  # exact-length suffix comparison. OTP sorts the selection independently of source order.
+  defp returned_case_tags([
+    {:line, _}, {:label, _}, {:func_info, {:atom, owner}, _, 1}, {:label, _},
+    {:test, :bs_start_match3, {:f, not_bits}, 1, [x: 0], {:x, 1}},
+    {:bs_get_position, {:x, 1}, {:x, 0}, 2},
+    {:bs_match, {:f, failure}, {:x, 1},
+      {:commands, [{:ensure_at_least, 16, 1}, {:integer, 2, {:literal, []}, 16, 1, {:x, 2}}]}},
+    {:select_val, {:tr, {:x, 2}, {:t_integer, {0, 65535}}}, {:f, failure},
+      {:list, [{:integer, first}, {:f, first_label}, {:integer, second}, {:f, second_label}]}}
+    | instructions
+  ], owner) when first in 0..65535 and second in 0..65535 and first != second and
+      first_label != second_label and failure not in [first_label, second_label] and
+      not_bits not in [first_label, second_label, failure] do
+    {arms, tail} = Enum.split(instructions, -6)
+    prefixes = %{first_label => first, second_label => second}
+
+    with [{:label, ^failure}, {:bs_set_position, {:x, 1}, {:x, 0}},
+          {:bs_get_tail, {:x, 1}, {:x, 0}, 2}, {:case_end, {:x, 0}},
+          {:label, ^not_bits}, {:case_end, {:x, 0}}] <- tail,
+         [left, right] <- Enum.chunk_every(arms, 5),
+         {left_label, left_target, left_tag} <- binary_case_arm(left, owner, failure, prefixes),
+         {right_label, right_target, right_tag} <- binary_case_arm(right, owner, failure, prefixes),
+         true <- left_label != right_label and left_target != right_target do
+      [{left_target, left_tag}, {right_target, right_tag}]
+    else
+      _ -> []
+    end
+  end
+
   defp returned_case_tags(_instructions, _owner), do: []
+
+  defp binary_case_arm([
+    {:label, label},
+    {:bs_match, {:f, failure}, {:x, 1}, {:commands, [{:ensure_exactly, width}, {:"=:=", nil, width, suffix}]}},
+    {:test_heap, {:alloc, [words: 0, floats: 0, funs: 1]}, 0},
+    {:make_fun3, {owner, name, 0}, _, _, {:x, 0}, {:list, []}}, :return
+  ], owner, failure, prefixes) when width in [8, 16, 24] and is_integer(suffix) and suffix >= 0 do
+    with {:ok, prefix} <- Map.fetch(prefixes, label),
+         true <- suffix < Integer.pow(2, width) do
+      value = <<prefix::16, suffix::size(width)>>
+      {label, {name, 0}, {:binary, Base.encode16(value, case: :lower)}}
+    else
+      _ -> nil
+    end
+  end
+
+  defp binary_case_arm(_instructions, _owner, _failure, _prefixes), do: nil
 
   defp returned_case_tag({:atom, value}), do: {:atom, Atom.to_string(value)}
   defp returned_case_tag({:integer, value}), do: {:integer, Integer.to_string(value)}

@@ -1370,6 +1370,9 @@
           monitor-mixed-branch-closure = applicationTargetWith "actor" ./tests/m9 "mixed-branch-closure" "MixedBranchClosureProbe.main/0" {
             inherit actorVendor;
           };
+          monitor-binary-branch-closure = applicationTargetWith "actor" ./tests/m9 "binary-branch-closure" "NativeBinaryBranchClosure.main/0" {
+            inherit actorVendor;
+          };
           rescue-map-key = applicationFor ./tests/m9 "map-key" "NativeMapKey.rescue_key/0" null;
           monitor-cond = applicationTargetWith "actor" ./tests/m9 "cond-clause" "NativeCondClause.monitor_cond/0" {
             inherit actorVendor;

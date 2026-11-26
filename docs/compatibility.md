@@ -660,6 +660,8 @@ Same-line closures with identical bodies retain separate names when a one-argume
 
 The frontend also recognizes the pinned two-arm test chain for one atom and one integer. The fixture uses `:"23"` and `23` in both source orders and verifies that each value retains its own closure name even when OTP emits the atom test first. [Mixed branch fixture](../tests/m9/mixed-branch-closure.ex)
 
+Two literal binary arms can retain distinct closure names when the bytecode selects a 16-bit prefix and verifies the full literal suffix and length. The differential fixture includes reversed source order and a multiline macro whose expansion reports both closures on the invocation line. A shared-prefix instruction sequence remains unqualified. [Binary branch fixture](../tests/m9/binary-branch-closure.ex)
+
 Macro-expanded `with` forms on the same line can retain distinct helper names in monitor reasons. The frontend verifies a unique correspondence between single unguarded `else` clauses and pinned BEAM helpers that test a literal atom or one captured pin and return a literal atom. When two clauses have the same recognized signature, the monitor falls back to `:error`. [With helper frame fixture](../tests/m9/with-frame-identity.ex)
 
 | Event | Receiver traps exits | Receiver does not trap exits |
