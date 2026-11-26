@@ -114,14 +114,15 @@ precompiled BEAM files. Startup varied across pools and with host load.
 | UTF-8 split and join | 1 | 45.07 | 73.72 |
 | Binary record decoding | 1 | 217.24 | 29.99 |
 | Mailbox round trips | 12 | 28.60 | 20.73 |
+| Mandelbrot, 128 actors | 1 | 198.49 | 834.76 |
 | Mandelbrot, 128 actors | 12 | 24.43 | 95.04 |
 
 These are medians from nine fresh launches. Trial division is at parity
 for the default 150,000-candidate run. A separate 600,000-candidate run
 measured 172.5 ms for ExNative and 178.4 ms for precompiled BEAM. ExNative
-used 3.3% less time for that input on one CPU. The Mandelbrot workload was 3.9 times
-faster in this run. Binary record decoding and multicore mailbox
-round trips still favor BEAM.
+used 3.3% less time for that input on one CPU. Mandelbrot ran 4.2 times
+as fast as precompiled BEAM on one CPU and 3.9 times as fast on twelve.
+Binary record decoding and multicore mailbox round trips still favor BEAM.
 
 The separate HTTP loopback test used ExNative `r376-dc499f` in the standard
 release profile and checked 72,000 timed responses. On one server CPU
@@ -151,10 +152,10 @@ with only the executable mounted. `--small` aborts on a Rust panic.
 | --- | --- |
 | Linux AMD64 | Relocated SDK builds and runs static native and actor apps without Nix. A separate check qualifies dynamically linked GNU apps. |
 | Linux ARM64 | A relocated SDK built and ran apps on an AArch64 Linux guest under QEMU without Nix or a system compiler. Hardware qualification is open. |
-| macOS ARM64 | The `r383-a024c2` SDK built and ran apps on Apple hardware using system Command Line Tools. The test denied access to the Nix store and network. Signed distribution remains open. |
+| macOS ARM64 | The `r387-2ac91d` SDK built and ran apps on Apple hardware using system Command Line Tools. The test denied access to the Nix store and network. Signed distribution remains open. |
 | Windows AMD64 | Relocated SDK builds and runs native and actor applications under Wine. Native Windows qualification is open. |
 | Windows ARM64 | The compiler reports its platform, help, and version in ARM64 Wine. Independently cross-built apps run in that guest. The pinned frontend and full hosted SDK remain open. |
-| WebAssembly | The `r383-a024c2` WASI Preview 1 backend emitted Rust from an Elixir frontend frame in an offline test with the Nix store unavailable. The relocated Linux SDK captured source and linked the output. Wasmtime ran the resulting application. |
+| WebAssembly | The `r387-2ac91d` WASI Preview 1 backend emitted Rust from an Elixir frontend frame in an offline test with the Nix store unavailable. The relocated Linux SDK captured source and linked the output. Wasmtime ran the resulting application. |
 
 To build a Linux AMD64 SDK archive, use the development checkout.
 

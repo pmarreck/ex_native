@@ -42,9 +42,9 @@ nix build .#sdk-macos-arm64-link-check
 
 ## System linker evidence
 
-The `r383-a024c2` SDK archive passed on a native Apple ARM64 Mac running
-macOS 27.2.1. The archive was 195,701,842 bytes with SHA-256
-`5df23740570fd33b1dd28e6c16ecd3725053f3bcc40a729165a4b223b22c2dc3`.
+The `r387-2ac91d` SDK archive passed on a native Apple ARM64 Mac running
+macOS 27.2.1. The archive was 195,681,322 bytes with SHA-256
+`3f8cc1c609be0f6c868e02aea18eed883c61ea7df84947394c7d15c216e7c422`.
 The check unpacked it into a path with spaces and selected the installed
 Apple Command Line Tools through a process-scoped `DEVELOPER_DIR`.
 `xcrun` reported macOS SDK 15.1 and Apple clang 16.0.0.
@@ -52,8 +52,10 @@ Apple Command Line Tools through a process-scoped `DEVELOPER_DIR`.
 The SDK's pinned frontend checked, emitted, built, and ran a Unicode macro
 fixture. Its result matched Elixir and an independent SHA-256 check. The
 actor lifecycle executable matched pinned Elixir at one and four workers.
-The compiler and both release applications passed strict ad hoc signature
+The compiler and these two applications passed strict ad hoc signature
 verification and imported only `/usr/lib/libSystem.B.dylib`.
+The native overflow fixture matched the operands and application frames
+reported by pinned Elixir. Its finite multiplication completed successfully.
 
 Archive extraction used an existing zstd decoder. The tools and executables
 then ran under a local sandbox that denied reads and execution under
@@ -61,6 +63,6 @@ then ran under a local sandbox that denied reads and execution under
 verified that the archive path was inaccessible and a loopback network
 canary was denied. The application profiles are debug and release.
 
-The system linker check ran on the packaged `r383-a024c2` revision.
+The system linker check ran on the packaged `r387-2ac91d` revision.
 Developer ID signing, Gatekeeper distribution verification, and notarization
 remain release work.
