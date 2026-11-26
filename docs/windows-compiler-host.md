@@ -57,6 +57,15 @@ An offline actor probe also built the lifecycle example with vendored Tokio
 1.48.0 and this ARM64 toolchain. Its output matched pinned Elixir at one
 and four workers in the ARM64 Wine guest.
 
+An experimental LLVM-MinGW cross-build produced ARM64 PE files for the
+pinned OTP emulator, `erl.exe`, `erlexec.dll`, and the crypto NIFs. The
+probe disabled OTP's built-in `:socket` NIF. The stock launcher reported
+ERTS 16.4.0.7 under ARM64 Wine. An instrumented run loaded the preloaded
+modules, created the first Erlang process, and started the schedulers.
+Evaluating a simple Erlang expression timed out. Separately, a source-built
+ARM64 OpenSSL 3.5.9 executable produced the expected SHA-256 digest in the
+same guest setup.
+
 The pinned OTP source includes native ARM64 and x64-to-ARM64 Windows build
 modes. Its release provides Windows x86 and AMD64 archives. A hosted ARM64
 SDK still needs a pinned ARM64 OTP build, frontend capture, and application
