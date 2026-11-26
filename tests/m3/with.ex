@@ -45,11 +45,28 @@ defmodule NativeWith do
   def unmatched_else do
     IO.puts("before")
 
-    with :ok <- identity(:bad) do
-      "unexpected success"
-    else
-      :other -> "unexpected else"
+    case System.argv() do
+      ["non-tail", value] -> IO.puts(framed_else({:payload, value}, {:payload, "retry"}))
+      ["matched", value] -> IO.puts(framed_else({:ok, value}, {:payload, "retry"}))
+      _ ->
+        with :ok <- identity(:bad) do
+          "unexpected success"
+        else
+          :other -> "unexpected else"
+        end
     end
+  end
+
+  defp framed_else(input, retry) do
+    result =
+      with {:ok, value} <- input do
+        value
+      else
+        ^retry -> "retried"
+      end
+
+    IO.puts("after with")
+    result
   end
 
   def bad_assignment do

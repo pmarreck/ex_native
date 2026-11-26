@@ -309,6 +309,21 @@ impl RuntimeError {
 
 fn report_source_frame(frame: &SourceFrame) {
     let module = inspect_atom(frame.module);
+    // The pinned BEAM names anonymous helpers `-parent/arity-fun-index-`.
+    if let Some((parent, suffix)) = frame
+        .function
+        .strip_prefix('-')
+        .and_then(|name| name.rsplit_once('/'))
+        && let [arity, "fun", _, ""] = suffix.splitn(4, '-').collect::<Vec<_>>().as_slice()
+    {
+        let parent = inspect_atom(parent);
+        let parent = parent.strip_prefix(':').unwrap_or(&parent);
+        eprintln!(
+            "    {}:{}: anonymous fn/{} in {module}.{parent}/{arity}",
+            frame.file, frame.line, frame.arity
+        );
+        return;
+    }
     let name = inspect_atom(frame.function);
     let name = name.strip_prefix(':').unwrap_or(&name);
     eprintln!(

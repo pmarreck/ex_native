@@ -310,7 +310,7 @@ pub enum MatchFailure {
     SourceCase,
     Function(FunctionId, Option<Type>, Option<Box<FunctionClauseMfa>>),
     Assignment(Option<Span>),
-    WithElse(Option<Box<WithActorFrames>>),
+    WithElse(Option<Box<WithFailureFrames>>),
     TryElse,
     TryCatch,
     Comprehension,
@@ -349,7 +349,7 @@ pub enum ClauseChecks {
 }
 
 #[derive(Clone)]
-pub struct WithActorFrames {
+pub struct WithFailureFrames {
     pub helper: FunctionId,
     pub caller: Option<FunctionId>,
 }

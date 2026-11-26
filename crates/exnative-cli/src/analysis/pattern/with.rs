@@ -1,6 +1,6 @@
 use super::{
     Analyzer, ExprKind, FunctionId, MatchFailure, PatternPlan, Subject, Type, TypedExpr,
-    WithActorFrames,
+    WithFailureFrames,
 };
 use crate::diagnostic::{Diagnostic, Span};
 use crate::wire::{Clause, Expr, Node, Pattern, WithStep};
@@ -21,7 +21,7 @@ struct Sequence<'a> {
     caller: &'a FunctionId,
     outer: &'a [(u32, Type)],
     with_span: Option<&'a Span>,
-    actor_frames: Option<WithActorFrames>,
+    failure_frames: Option<WithFailureFrames>,
 }
 
 impl Analyzer<'_> {
@@ -40,16 +40,16 @@ impl Analyzer<'_> {
         else {
             unreachable!("with lowering requires a with form");
         };
-        let actor_frames = failure_frame.as_ref().and_then(|frame| {
-            let origin = self.source_origin()?;
+        let failure_frames = failure_frame.as_ref().map(|frame| {
+            let origin = self.stack_origin();
             let identity = |name, arity| FunctionId::new(&origin.module, name, arity);
-            Some(WithActorFrames {
+            WithFailureFrames {
                 helper: identity(frame.name.as_str(), frame.arity),
                 caller: frame
                     .caller
                     .as_ref()
                     .map(|caller| identity(caller.name.as_str(), caller.arity)),
-            })
+            }
         });
         self.record_capability("with", "with");
         let context = Sequence {
@@ -58,7 +58,7 @@ impl Analyzer<'_> {
             caller,
             outer,
             with_span: Some(&expression.span),
-            actor_frames,
+            failure_frames,
         };
         let steps: Vec<_> = steps
             .iter()
@@ -103,7 +103,7 @@ impl Analyzer<'_> {
             caller,
             outer,
             with_span: None,
-            actor_frames: None,
+            failure_frames: None,
         };
         let steps: Vec<_> = items
             .iter()
@@ -193,7 +193,7 @@ impl Analyzer<'_> {
                     otherwise,
                     context.caller,
                     context.outer,
-                    MatchFailure::WithElse(context.actor_frames.clone().map(Box::new)),
+                    MatchFailure::WithElse(context.failure_frames.clone().map(Box::new)),
                 )?;
                 TypedExpr {
                     id: format!("{}.else", rhs.id),

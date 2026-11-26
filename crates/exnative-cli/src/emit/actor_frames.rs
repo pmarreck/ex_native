@@ -41,7 +41,8 @@ fn native_failure(expression: &TypedExpr) -> bool {
             failure: MatchFailure::Function(_, _, Some(_))
                 | MatchFailure::SourceCase
                 | MatchFailure::Assignment(Some(_))
-                | MatchFailure::TryElse,
+                | MatchFailure::TryElse
+                | MatchFailure::WithElse(Some(_)),
             ..
         }
     )

@@ -42,7 +42,7 @@ check_failure() {
     actual=$(cat beam.err; printf '.') || exit
     [[ ${actual%.} == *"$error"* ]] || { cat beam.err >&2; die "wrong reference error for $entry"; }
     if [[ $error == '** (CaseClauseError)'* || $error == '** (TryClauseError)'* ||
-        $error == '** (MatchError)'* ]]; then
+        $error == '** (MatchError)'* || $error == '** (WithClauseError)'* ]]; then
         prefix="    $sources/$fixture.ex:"
         frames=$(awk -v prefix="$prefix" 'index($0, prefix) == 1 {print}' beam.err) || exit
         [[ -n $frames ]] || die "missing reference source frames for $entry"
@@ -245,6 +245,10 @@ check with-nested with NativeWith.nested $'inner\ninner\nnote\nnote\nstep\nouter
 check with-nested with NativeWith.nested $'inner\ninner\nouter\nouter\n' denied
 check_failure with-else-error with NativeWith.unmatched_else $'before\n' \
     $'** (WithClauseError) no with clause matching:\n\n    :bad\n\n'
+check_failure with-else-error with NativeWith.unmatched_else $'before\n' \
+    $'** (WithClauseError) no with clause matching:\n\n    {:payload, "café"}\n\n' non-tail café
+check_clean with-else-error with NativeWith.unmatched_else $'before\nafter with\ncafé\n' matched café
+check_clean with-else-error with NativeWith.unmatched_else $'before\nafter with\nretried\n' non-tail retry
 check_failure with-match-error with NativeWith.bad_assignment $'before\n' \
     $'** (MatchError) no match of right hand side value:\n\n    :bad\n\n'
 for app in with with-nested with-else-error with-match-error; do no_dependencies "$app" with; done
