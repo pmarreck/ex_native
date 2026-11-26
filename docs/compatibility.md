@@ -555,6 +555,8 @@ A named source function whose clauses all fail reports `{:function_clause, frame
 
 An actor that calls `length/1` on an improper list or a non-list value can deliver `{:badarg, frames}` with the original sendable argument in the `:erlang.length/1` frame. The monitor check compares successful proper lists, both invalid inputs, BIF error metadata, and the direct and non-tail source frames with pinned Elixir. [List length fixture](../tests/m9/list-length.ex)
 
+An actor that calls `tuple_size/1` with a sendable non-tuple argument delivers `{:badarg, frames}`. The first frame holds the original argument and OTP error metadata for `:erlang.tuple_size/1`. The differential tests cover binary and atom arguments, direct and non-tail callers, and valid tuple sizes of zero and two. [Tuple size fixture](../tests/m9/tuple-size.ex)
+
 Two closures defined on the same line can retain distinct BEAM frame names when the pinned bytecode matches their different nested local calls. The differential fixture checks both generated names and arities when the same exception message propagates through either non-tail caller. [Local call frame fixture](../tests/m9/local-call-frames.ex)
 
 Macro-expanded `with` forms on the same line can retain distinct helper names in monitor reasons. The frontend verifies a unique correspondence between single unguarded `else` clauses and pinned BEAM helpers that test a literal atom or one captured pin and return a literal atom. When two clauses have the same recognized signature, the monitor falls back to `:error`. [With helper frame fixture](../tests/m9/with-frame-identity.ex)

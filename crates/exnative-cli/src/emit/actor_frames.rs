@@ -91,6 +91,9 @@ fn actor_failure(expression: &TypedExpr) -> bool {
             } | ExprKind::ListLength {
                 actor_arguments: Some(_),
                 ..
+            } | ExprKind::TupleSize {
+                actor_arguments: Some(_),
+                ..
             }
         )
         || matches!(

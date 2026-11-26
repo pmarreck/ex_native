@@ -288,6 +288,21 @@ for selection in direct wrapped; do
     done
 done
 
+tuple_origin=$(source_line tuple-size 'def check_size(') || die 'missing tuple size origin'
+tuple_caller=$(source_line tuple-size 'size = check_size(') || die 'missing tuple size caller'
+tuple_error=$'** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a tuple\n\n'
+for selection in direct wrapped; do
+    expression="${logger}NativeActorTupleSize.main()"
+    exact monitor-tuple-size tuple-size "$expression" $'2\nnormal\n' '' "$selection" pair café
+    exact monitor-tuple-size tuple-size "$expression" $'0\nnormal\n' '' "$selection" empty café
+    caller='no caller'
+    if [[ $selection == wrapped ]]; then caller=$tuple_caller; fi
+    printf -v output_text '%s\n%s\n' "$tuple_origin" "$caller"
+    for mode in binary atom; do
+        exact monitor-tuple-size tuple-size "$expression" "$output_text" "$tuple_error" "$selection" "$mode" café
+    done
+done
+
 message='no cond clause evaluated to a truthy value'
 for value in first second missing; do
     output_text=$value$'\n'

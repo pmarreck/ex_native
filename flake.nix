@@ -1256,6 +1256,9 @@
           monitor-list-length = applicationTargetWith "actor" ./tests/m9 "list-length" "NativeActorListLength.main/0" {
             inherit actorVendor;
           };
+          monitor-tuple-size = applicationTargetWith "actor" ./tests/m9 "tuple-size" "NativeActorTupleSize.main/0" {
+            inherit actorVendor;
+          };
           rescue-map-key = applicationFor ./tests/m9 "map-key" "NativeMapKey.rescue_key/0" null;
           monitor-cond = applicationTargetWith "actor" ./tests/m9 "cond-clause" "NativeCondClause.monitor_cond/0" {
             inherit actorVendor;

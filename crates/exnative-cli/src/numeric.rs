@@ -492,6 +492,7 @@ impl Proof<'_> {
             | ExprKind::MapHasKey { .. }
             | ExprKind::MapSize(_)
             | ExprKind::ListLength { .. }
+            | ExprKind::TupleSize { .. }
             | ExprKind::Tuple(_)
             | ExprKind::List { .. }
             | ExprKind::ListAppend(..)

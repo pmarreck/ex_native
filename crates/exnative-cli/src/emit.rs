@@ -1862,10 +1862,6 @@ fn project(
             result,
             shapes,
         ),
-        (Some(Shape::Tuple(fields)), Projection::TupleSize) if representation.bigint => {
-            format!("Integer::Small({}i64)", fields.len())
-        }
-        (Some(Shape::Tuple(fields)), Projection::TupleSize) => format!("{}i64", fields.len()),
         (Some(Shape::Struct { module, .. }), Projection::StructField(field))
             if field == "__struct__" =>
         {
@@ -1895,7 +1891,6 @@ fn project(
             read
         }
         (_, Projection::TupleElement(_)) => "return Err(RuntimeError::TupleElementType)".into(),
-        (_, Projection::TupleSize) => "return Err(RuntimeError::TupleSizeType)".into(),
         _ => unreachable!("invalid field projection"),
     }
 }
@@ -4449,21 +4444,14 @@ fn expression<'a>(
             {
                 rust.push_str("{ let _list = ");
                 expression(value, indices, rust, line, mappings, representation);
-                let mut error = "RuntimeError::InvalidListLength".to_owned();
-                if let Some(arguments) = actor_arguments
-                    && let Some(failures) = representation.actor_failures
-                    && failures.builtin_arguments.contains(arguments)
-                    && let Some(origin) = representation.actor_frames.get(&actor_frames::site(expr))
-                {
-                    let member = representation
-                        .match_exception_terms
-                        .binary_search(arguments)
-                        .expect("actor BIF arguments retained");
-                    let frame = source_frame(origin, &expr.span);
-                    error = format!(
-                        r#"RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, origin_arguments: None, builtin: Some(BuiltinFrame {{ function: "length", arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([_list.clone()]))) }}), callers: Vec::new() }}))"#
-                    );
-                }
+                let error = unary_bif_error(
+                    expr,
+                    "length",
+                    "InvalidListLength",
+                    "_list",
+                    *actor_arguments,
+                    representation,
+                );
                 let outcome = list_length("&_list", value.ty, &error, representation);
                 write!(rust, "; {outcome} }}").unwrap();
                 return;
@@ -4478,6 +4466,23 @@ fn expression<'a>(
             if representation.bigint {
                 rust.push(')');
             }
+        }
+        ExprKind::TupleSize {
+            value,
+            actor_arguments,
+        } => {
+            rust.push_str("{ let _tuple = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let error = unary_bif_error(
+                expr,
+                "tuple_size",
+                "TupleSizeType",
+                "_tuple",
+                *actor_arguments,
+                representation,
+            );
+            let size = tuple_size("&_tuple", value.ty, &error, representation);
+            write!(rust, "; {size} }}").unwrap();
         }
         ExprKind::Tuple(items) => {
             rust.push_str("crate::ExnShared::new(");
@@ -5772,6 +5777,28 @@ fn list_length(value: &str, ty: Type, error: &str, representation: Representatio
     }
 }
 
+fn tuple_size(value: &str, ty: Type, error: &str, representation: Representation<'_>) -> String {
+    match representation.shapes.get(ty) {
+        Some(Shape::Tuple(fields)) if representation.bigint => {
+            format!("Integer::Small({}i64)", fields.len())
+        }
+        Some(Shape::Tuple(fields)) => format!("{}i64", fields.len()),
+        Some(Shape::Union(members)) => {
+            let Type::Shape(id) = ty else {
+                unreachable!("union layout");
+            };
+            let mut result = format!("match {value} {{ ");
+            for (index, &member) in members.iter().enumerate() {
+                let size = tuple_size("_member", member, error, representation);
+                write!(result, "Shape{id}::V{index}(_member) => {size}, ").unwrap();
+            }
+            result.push('}');
+            result
+        }
+        _ => format!("return Err({error})"),
+    }
+}
+
 fn prepend_cons(items: &[TypedExpr], tail: Type, result: Type, shapes: &Shapes) -> String {
     if let Some(Shape::ImproperList { item, terminal }) = shapes.get(result) {
         let mut text = String::from("{ let _prefix = [");
@@ -6422,6 +6449,35 @@ fn source_frame(origin: &FunctionId, span: &Span) -> String {
     )
 }
 
+fn unary_bif_error(
+    expression: &TypedExpr,
+    function: &str,
+    variant: &str,
+    argument: &str,
+    arguments: Option<Type>,
+    representation: Representation<'_>,
+) -> String {
+    let error = format!("RuntimeError::{variant}");
+    if let Some(arguments) = arguments
+        && let Some(failures) = representation.actor_failures
+        && failures.builtin_arguments.contains(&arguments)
+        && let Some(origin) = representation
+            .actor_frames
+            .get(&actor_frames::site(expression))
+    {
+        let member = representation
+            .match_exception_terms
+            .binary_search(&arguments)
+            .expect("actor BIF arguments retained");
+        let frame = source_frame(origin, &expression.span);
+        format!(
+            "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, origin_arguments: None, builtin: Some(BuiltinFrame {{ function: {function:?}, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{argument}.clone()]))) }}), callers: Vec::new() }}))"
+        )
+    } else {
+        error
+    }
+}
+
 fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<'_>) -> String {
     let shapes = representation.shapes;
     let coerce_reason = |value: &str, ty| coerce(value, ty, layout.reason, shapes);
@@ -6719,7 +6775,7 @@ fn emit_actor_failures(
     }
     if let Some(layout) = failures.badarg {
         let reason = coerce("reason", layout, target, shapes);
-        writeln!(rust, r#"        RuntimeError::InvalidListLength => {{ let reason = crate::ExnShared::new(("badarg", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
+        writeln!(rust, r#"        RuntimeError::InvalidListLength | RuntimeError::TupleSizeType => {{ let reason = crate::ExnShared::new(("badarg", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = &failures.function_clause {
         let reason = coerce("reason", layout.reason, target, shapes);

@@ -1437,6 +1437,7 @@ impl TypedExpr {
             | ExprKind::TypePredicate(_, value)
             | ExprKind::MapSize(value)
             | ExprKind::ListLength { value, .. }
+            | ExprKind::TupleSize { value, .. }
             | ExprKind::BitLengthCheck { value, .. }
             | ExprKind::BitLiteralCheck { value, .. }
             | ExprKind::BitSize { value, .. }
@@ -1857,7 +1858,6 @@ impl TypedExpr {
 }
 
 pub enum Projection {
-    TupleSize,
     TupleElement(usize),
     StructField(String),
 }
@@ -2327,6 +2327,10 @@ pub enum ExprKind {
     },
     MapSize(Box<TypedExpr>),
     ListLength {
+        value: Box<TypedExpr>,
+        actor_arguments: Option<Type>,
+    },
+    TupleSize {
         value: Box<TypedExpr>,
         actor_arguments: Option<Type>,
     },
@@ -3099,6 +3103,10 @@ impl Analyzer<'_> {
                     matched.insert((MatchException::BadMap, *term));
                 }
                 ExprKind::ListLength {
+                    actor_arguments: Some(arguments),
+                    ..
+                }
+                | ExprKind::TupleSize {
                     actor_arguments: Some(arguments),
                     ..
                 } => {
@@ -7643,31 +7651,51 @@ impl Analyzer<'_> {
                     },
                 )
             }
-            Adapter::TupleSize | Adapter::TupleElement => {
+            Adapter::TupleSize => {
                 let tuple = args.next().expect("resolved tuple arity");
-                let index =
-                    args.next()
-                        .map(|index| match index.kind {
-                            ExprKind::Integer(value) if value >= 0 => usize::try_from(value)
-                                .map_err(|_| {
-                                    self.reject(
-                                        "EXN-TYPE",
-                                        "tuple index exceeds the native index range",
-                                        &index.span,
-                                    )
-                                }),
-                            ExprKind::Integer(_) | ExprKind::LargeInteger(_) => Err(self.reject(
+                let can_fail = self
+                    .shapes
+                    .alternatives(&tuple.ty)
+                    .iter()
+                    .any(|&member| !matches!(self.shapes.get(member), Some(Shape::Tuple(_))));
+                if can_fail {
+                    self.record_capability("tuple-size-type-check", adapter.name());
+                }
+                let actor_arguments =
+                    (can_fail && self.target == Target::Actor && self.shapes.is_sendable(tuple.ty))
+                        .then(|| self.shapes.list(Some(tuple.ty)));
+                (
+                    Type::Integer,
+                    ExprKind::TupleSize {
+                        value: Box::new(tuple),
+                        actor_arguments,
+                    },
+                )
+            }
+            Adapter::TupleElement => {
+                let tuple = args.next().expect("resolved tuple arity");
+                let index = args.next().expect("resolved tuple index");
+                let index = match index.kind {
+                    ExprKind::Integer(value) if value >= 0 => {
+                        usize::try_from(value).map_err(|_| {
+                            self.reject(
                                 "EXN-TYPE",
-                                "tuple index is outside the supported range",
+                                "tuple index exceeds the native index range",
                                 &index.span,
-                            )),
-                            _ => Err(self.reject(
-                                "EXN-UNSUPPORTED",
-                                "Kernel.elem/2 currently requires a literal index",
-                                &index.span,
-                            )),
+                            )
                         })
-                        .transpose()?;
+                    }
+                    ExprKind::Integer(_) | ExprKind::LargeInteger(_) => Err(self.reject(
+                        "EXN-TYPE",
+                        "tuple index is outside the supported range",
+                        &index.span,
+                    )),
+                    _ => Err(self.reject(
+                        "EXN-UNSUPPORTED",
+                        "Kernel.elem/2 currently requires a literal index",
+                        &index.span,
+                    )),
+                }?;
                 let mut invalid_layout = false;
                 let mut members = Vec::new();
                 for ty in self.shapes.alternatives(&tuple.ty) {
@@ -7675,22 +7703,19 @@ impl Analyzer<'_> {
                         invalid_layout = true;
                         continue;
                     };
-                    let member = match index {
-                        Some(index) => fields.get(index).copied().ok_or_else(|| {
-                            self.reject(
-                                "EXN-TYPE",
-                                format!(
-                                    "tuple index {index} is out of bounds for a tuple of arity {}",
-                                    fields.len()
-                                ),
-                                span,
-                            )
-                        })?,
-                        None => Type::Integer,
-                    };
+                    let member = fields.get(index).copied().ok_or_else(|| {
+                        self.reject(
+                            "EXN-TYPE",
+                            format!(
+                                "tuple index {index} is out of bounds for a tuple of arity {}",
+                                fields.len()
+                            ),
+                            span,
+                        )
+                    })?;
                     members.push(member);
                 }
-                if members.is_empty() && index.is_some() {
+                if members.is_empty() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         "expected a fixed-shape tuple",
@@ -7698,23 +7723,13 @@ impl Analyzer<'_> {
                     ));
                 }
                 if invalid_layout {
-                    let check = if index.is_some() {
-                        "tuple-element-type-check"
-                    } else {
-                        "tuple-size-type-check"
-                    };
-                    self.record_capability(check, adapter.name());
+                    self.record_capability("tuple-element-type-check", adapter.name());
                 }
-                let ty = if index.is_some() {
-                    self.shapes.union(members)
-                } else {
-                    Type::Integer
-                };
                 (
-                    ty,
+                    self.shapes.union(members),
                     ExprKind::Project {
                         value: Box::new(tuple),
-                        projection: index.map_or(Projection::TupleSize, Projection::TupleElement),
+                        projection: Projection::TupleElement(index),
                     },
                 )
             }
