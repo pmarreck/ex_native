@@ -153,13 +153,12 @@ defmodule ExNative.Frontend.Exchange do
   defp annotate_with_frames(body, []), do: {body, MapSet.new()}
 
   defp annotate_with_frames(body, frames) do
-    counts = body |> with_locations() |> Enum.frequencies()
+    nodes = body |> with_nodes() |> Enum.group_by(&elem(&1, 0), fn {_, id, signature} -> {id, signature} end)
     unique =
       frames
       |> Enum.group_by(& &1.location)
-      |> Enum.flat_map(fn
-        {location, [frame]} -> if counts[location] == 1, do: [{location, frame}], else: []
-        _ -> []
+      |> Enum.flat_map(fn {location, candidates} ->
+        match_with_frames(Map.get(nodes, location, []), candidates)
       end)
       |> Map.new()
 
@@ -167,22 +166,51 @@ defmodule ExNative.Frontend.Exchange do
     {attach_with_frames(body, unique), helpers}
   end
 
-  defp with_locations(value) when is_map(value) do
-    nested = value |> Map.values() |> Enum.flat_map(&with_locations/1)
+  defp with_nodes(value) when is_map(value) do
+    nested = value |> Map.values() |> Enum.flat_map(&with_nodes/1)
     case value do
-      %{span: span, node: %{kind: "with", otherwise: clauses}} when is_list(clauses) ->
-        [{Path.expand(span.file), span.line} | nested]
+      %{id: id, span: span, node: %{kind: "with", otherwise: clauses}} when is_list(clauses) ->
+        [{{Path.expand(span.file), span.line}, id, with_clause_signature(clauses)} | nested]
       _ -> nested
     end
   end
 
-  defp with_locations(items) when is_list(items), do: Enum.flat_map(items, &with_locations/1)
-  defp with_locations(_value), do: []
+  defp with_nodes(items) when is_list(items), do: Enum.flat_map(items, &with_nodes/1)
+  defp with_nodes(_value), do: []
+
+  defp with_clause_signature([
+         %{patterns: [%{node: pattern}], guards: [], body: %{node: %{kind: "atom", value: result}}}
+       ]) do
+    case pattern do
+      %{kind: "literal", value: %{node: %{kind: "atom", value: atom}}} -> {{:literal, atom}, result}
+      %{kind: "pin"} -> {:pin, result}
+      _ -> nil
+    end
+  end
+
+  defp with_clause_signature(_clauses), do: nil
+
+  defp match_with_frames([{id, _signature}], [frame]), do: [{id, frame}]
+
+  # Each member of a same-line group needs a unique source and BEAM signature.
+  defp match_with_frames(nodes, candidates) when length(nodes) == length(candidates) do
+    sources = Map.new(nodes, fn {id, signature} -> {signature, id} end)
+    compiled = Map.new(candidates, &{&1.signature, &1})
+
+    if map_size(sources) == length(nodes) and map_size(compiled) == length(candidates) and
+         Enum.all?(sources, fn {signature, _} -> signature != nil and Map.has_key?(compiled, signature) end) do
+      Enum.map(sources, fn {signature, id} -> {id, Map.fetch!(compiled, signature)} end)
+    else
+      []
+    end
+  end
+
+  defp match_with_frames(_nodes, _candidates), do: []
 
   defp attach_with_frames(value, frames) when is_map(value) do
     value = Map.new(value, fn {key, child} -> {key, attach_with_frames(child, frames)} end)
-    with %{span: span, node: %{kind: "with", otherwise: clauses} = node} when is_list(clauses) <- value,
-         {:ok, frame} <- Map.fetch(frames, {Path.expand(span.file), span.line}) do
+    with %{id: id, node: %{kind: "with", otherwise: clauses} = node} when is_list(clauses) <- value,
+         {:ok, frame} <- Map.fetch(frames, id) do
       %{value | node: Map.put(node, :failure_frame, Map.take(frame, [:name, :arity, :caller]))}
     else
       _ -> value

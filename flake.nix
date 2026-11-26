@@ -1075,6 +1075,9 @@
           with-failures = applicationTargetWith "actor" ./tests/m9 "failures" "NativeActorFailures.with_frames/0" {
             inherit actorVendor;
           };
+          with-frame-identity = applicationTargetWith "actor" ./tests/m9 "with-frame-identity" "NativeWithFrameIdentity.main/0" {
+            inherit actorVendor;
+          };
           bad-boolean = applicationTargetWith "actor" ./tests/m9 "bad-boolean" "NativeBadBoolean.main/0" {
             inherit actorVendor;
           };

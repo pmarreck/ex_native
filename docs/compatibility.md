@@ -535,6 +535,8 @@ An actor that calls `length/1` on an improper list or a non-list value can deliv
 
 Two closures defined on the same line can retain distinct BEAM frame names when the pinned bytecode matches their different nested local calls. The differential fixture checks both generated names and arities when the same exception message propagates through either non-tail caller. [Local call frame fixture](../tests/m9/local-call-frames.ex)
 
+Macro-expanded `with` forms on the same line can retain distinct helper names in monitor reasons. The frontend verifies a unique correspondence between single unguarded `else` clauses and pinned BEAM helpers that test a literal atom or one captured pin and return a literal atom. When two clauses have the same recognized signature, the monitor falls back to `:error`. [With helper frame fixture](../tests/m9/with-frame-identity.ex)
+
 | Event | Receiver traps exits | Receiver does not trap exits |
 | --- | --- | --- |
 | Death of an actively linked process with reason `:normal` | Queues `:normal` | Continues |

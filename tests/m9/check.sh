@@ -151,6 +151,35 @@ with_failure() {
 with_failure tail with_tail 1 1
 with_failure non-tail with_non_tail 2 2
 
+with_frame_error=$'** (WithClauseError) no with clause matching:\n\n    {:payload, "café"}\n\n'
+for mode in first second; do
+    if [[ $mode == first ]]; then arity=1; else arity=2; fi
+    pair with-frame-identity with-frame-identity "${logger}NativeWithFrameIdentity.main()" 0 distinct "$mode" retry other
+    expect_bytes beam.err ''
+    expect_bytes "$stderr" "$with_frame_error"
+    mapfile -t lines <"$stdout"
+    [[ ${#lines[@]} == 4 && ${lines[0]} == '-distinct/3-fun-'* &&
+        ${lines[1]} == "$arity" && ${lines[2]} == "$sources/with-frame-identity.ex" ]] ||
+        die "wrong same-line with identity for $mode"
+    line_contains with-frame-identity "${lines[3]}" 'NativeWithFrameExpansion.distinct(mode, input, retry)'
+done
+
+ambiguous_app=$(artifact with-frame-identity executable) || exit
+ambiguous_frames=()
+for mode in first second; do
+    run 0 elixir -r "$sources/with-frame-identity.ex" -e "${logger}NativeWithFrameIdentity.main()" -- ambiguous "$mode" retry other
+    expect_bytes "$stderr" ''
+    mapfile -t lines <"$stdout"
+    [[ ${#lines[@]} == 4 && ${lines[0]} == '-ambiguous/4-fun-'* && ${lines[1]} == 2 ]] ||
+        die "control did not compile distinct same-line with helpers"
+    line_contains with-frame-identity "${lines[3]}" 'NativeWithFrameExpansion.ambiguous(mode, input, first, second)'
+    ambiguous_frames+=("${lines[0]}")
+    run 0 "$ambiguous_app" ambiguous "$mode" retry other
+    expect_bytes "$stdout" $'unresolved\n'
+    expect_bytes "$stderr" "$with_frame_error"
+done
+[[ ${ambiguous_frames[0]} != "${ambiguous_frames[1]}" ]] || die 'control reused one BEAM helper'
+
 for operator in and or; do
     if [[ $operator == and ]]; then boolean=false; else boolean=true; fi
     for value in on off café; do

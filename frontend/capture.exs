@@ -330,14 +330,21 @@ defmodule ExNative.Frontend.Capture do
             {_, _} <- [Code.Identifier.extract_anonymous_fun_parent(name)],
             with_failure_helper?(instructions),
             into: %{},
-            do: {{module, name, arity}, {name, arity, location}}
+            do: {{module, name, arity}, {name, arity, location, with_clause_signature(instructions, arity)}}
 
       for {:function, name, arity, _, instructions} <- code,
           MapSet.member?(parents, {name, arity}),
           {location, helper, helper_arity, caller} <- with_calls(instructions, helpers, lines, {name, arity}),
           reduce: %{} do
         frames ->
-          frame = %{location: location, name: Atom.to_string(helper), arity: helper_arity, caller: caller}
+          {_, _, _, signature} = Map.fetch!(helpers, {module, helper, helper_arity})
+          frame = %{
+            location: location,
+            name: Atom.to_string(helper),
+            arity: helper_arity,
+            caller: caller,
+            signature: signature
+          }
           Map.update(frames, {name, arity}, [frame], &[frame | &1])
       end
     else
@@ -352,6 +359,25 @@ defmodule ExNative.Frontend.Capture do
        ]), do: true
   defp with_failure_helper?([_ | rest]), do: with_failure_helper?(rest)
   defp with_failure_helper?([]), do: false
+
+  # A single atom-returning else clause tests the failed value in x0, and
+  # either returns that atom or raises with the original value still in x0.
+  defp with_clause_signature([
+         {:line, _}, {:label, _}, {:func_info, _, _, _}, {:label, _},
+         {:test, :is_eq_exact, {:f, failure}, operands},
+         {:move, {:atom, result}, {:x, 0}}, :return,
+         {:label, failure}, {:test_heap, 3, 1},
+         {:put_tuple2, {:x, 0}, {:list, [{:atom, :else_clause}, {:x, 0}]}},
+         {:call_ext_only, 1, {:extfunc, :erlang, :error, 1}}
+       ], arity) do
+    case {arity, operands} do
+      {1, [{:x, 0}, {:atom, atom}]} -> {{:literal, Atom.to_string(atom)}, Atom.to_string(result)}
+      {2, [{:x, 1}, {:x, 0}]} -> {:pin, Atom.to_string(result)}
+      _ -> nil
+    end
+  end
+
+  defp with_clause_signature(_instructions, _arity), do: nil
 
   defp with_calls(instructions, helpers, lines, {name, arity}) do
     {_, calls} =
@@ -379,10 +405,10 @@ defmodule ExNative.Frontend.Capture do
 
   defp with_call(helpers, target, site, caller, calls) do
     case Map.get(helpers, target) do
-      {name, arity, location} when location == site or site == :tail ->
+      {name, arity, location, _signature} when location == site or site == :tail ->
         [{location, name, arity, caller} | calls]
 
-      {name, arity, _location} -> [{:unknown, name, arity, nil} | calls]
+      {name, arity, _location, _signature} -> [{:unknown, name, arity, nil} | calls]
       _ -> calls
     end
   end
