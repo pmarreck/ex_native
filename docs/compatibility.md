@@ -629,6 +629,8 @@ An actor that calls `Atom.to_string/1` with a sendable non-atom delivers `{:bada
 
 `bit_size/1` and `byte_size/1` preserve the original non-bitstring alternative from a sendable typed union in the monitor's Erlang BIF frame. The tests also compare both results for a UTF-8 binary and a three-bit value, which measures three bits or one byte. [Bitstring size fixture](../tests/m9/bit-size.ex)
 
+For `binary_part/3` with a known binary and two integer bounds, a monitored bounds failure delivers `{:badarg, frames}`. The Erlang BIF frame retains all three original arguments and OTP error metadata, even when a bound exceeds the native integer width. The tests compare forward and backward slices, distinct position and length diagnostics, and direct and non-tail callers. [Binary part fixture](../tests/m9/binary-part.ex)
+
 Two closures defined on the same line can retain distinct BEAM frame names when the pinned bytecode matches their different nested local calls. The differential fixture checks both generated names and arities when the same exception message propagates through either non-tail caller. [Local call frame fixture](../tests/m9/local-call-frames.ex)
 
 Same-line closures with identical bodies retain separate names when a one-argument function returns them from distinct literal atom or integer arms of a `case` that compiles to a selection table. The frontend matches each source arm to a bytecode selection of the same value and type and checks that the branch returns its own closure. The differential fixtures cover both returned names with the same failure message. [Atom branch fixture](../tests/m9/branch-closure.ex) · [Integer branch fixture](../tests/m9/integer-branch-closure.ex)

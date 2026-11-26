@@ -5083,7 +5083,10 @@ fn expression<'a>(
             }
             rust.push_str(" }");
         }
-        ExprKind::BinaryPart(args) => {
+        ExprKind::BinaryPart {
+            args,
+            actor_arguments,
+        } => {
             rust.push_str("{ ");
             for (index, arg) in args.iter().enumerate() {
                 write!(rust, "let _part_{index} = ").unwrap();
@@ -5107,14 +5110,34 @@ fn expression<'a>(
                 ("_part_1", "_part_2")
             };
             if representation.bigint {
-                write!(rust, "binary_part(_part_0, narrow_binary_position(&{start}), narrow_binary_length(&{len}), {pair})? }}").unwrap();
+                write!(rust, "binary_part(&_part_0, narrow_binary_position(&{start}), narrow_binary_length(&{len}), {pair})").unwrap();
             } else {
                 write!(
                     rust,
-                    "binary_part(_part_0, Some({start}), Some({len}), {pair})? }}"
+                    "binary_part(&_part_0, Some({start}), Some({len}), {pair})"
                 )
                 .unwrap();
             }
+            let error = located_bif_error(
+                expr,
+                "binary_part",
+                "error".into(),
+                *actor_arguments,
+                |arguments| {
+                    let shapes = representation.shapes;
+                    let element =
+                        list_element(arguments, shapes).expect("BIF arguments have an element");
+                    let input = coerce("_part_0.clone()", Type::Binary, element, shapes);
+                    let position = coerce("_part_1.clone()", Type::Integer, element, shapes);
+                    let length = coerce("_part_2.clone()", Type::Integer, element, shapes);
+                    format!("{input}, {position}, {length}")
+                },
+                representation,
+            );
+            if error != "error" {
+                write!(rust, ".map_err(|error| {error})").unwrap();
+            }
+            rust.push_str("? }");
         }
         ExprKind::Case { .. } => case::emit(expr, indices, rust, line, mappings, representation),
         ExprKind::TryAfter { body, cleanup } => {
@@ -7128,7 +7151,7 @@ fn emit_actor_failures(
     }
     if let Some(layout) = failures.badarg {
         let reason = coerce("reason", layout, target, shapes);
-        writeln!(rust, r#"        RuntimeError::InvalidListLength | RuntimeError::TupleSizeType | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..) | RuntimeError::BitSizeType | RuntimeError::NonAtomArgument => {{ let reason = crate::ExnShared::new(("badarg", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
+        writeln!(rust, r#"        RuntimeError::InvalidListLength | RuntimeError::TupleSizeType | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..) | RuntimeError::BitSizeType | RuntimeError::NonAtomArgument | RuntimeError::ArgumentRange(..) => {{ let reason = crate::ExnShared::new(("badarg", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = &failures.function_clause {
         let reason = coerce("reason", layout.reason, target, shapes);

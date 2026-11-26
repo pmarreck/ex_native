@@ -1334,6 +1334,10 @@
           monitor-bit-size = applicationTargetWith "actor" ./tests/m9 "bit-size" "NativeActorBitSize.main/0" {
             inherit actorVendor;
           };
+          monitor-binary-part = applicationTargetWith "actor" ./tests/m9 "binary-part" "NativeActorBinaryPart.main/0" {
+            inherit actorVendor;
+            cargoVendor = bigintVendor;
+          };
           monitor-map-size = applicationTargetWith "actor" ./tests/m9 "map-size" "NativeActorMapSize.main/0" {
             inherit actorVendor;
           };

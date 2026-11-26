@@ -1399,7 +1399,7 @@ impl TypedExpr {
             | ExprKind::TailCall { args: items, .. }
             | ExprKind::Block(items)
             | ExprKind::Tuple(items)
-            | ExprKind::BinaryPart(items)
+            | ExprKind::BinaryPart { args: items, .. }
             | ExprKind::Math(_, items)
             | ExprKind::Tcp(TcpCall { args: items, .. })
             | ExprKind::Udp(UdpCall { args: items, .. })
@@ -2500,7 +2500,10 @@ pub enum ExprKind {
         actor_arguments: Option<Type>,
     },
     BitPopulation(Box<TypedExpr>),
-    BinaryPart(Vec<TypedExpr>),
+    BinaryPart {
+        args: Vec<TypedExpr>,
+        actor_arguments: Option<Type>,
+    },
     BitOffset(BitPosition),
     Case {
         subjects: Vec<TypedExpr>,
@@ -3239,6 +3242,10 @@ impl Analyzer<'_> {
                     ..
                 }
                 | ExprKind::BitSize {
+                    actor_arguments: Some(arguments),
+                    ..
+                }
+                | ExprKind::BinaryPart {
                     actor_arguments: Some(arguments),
                     ..
                 }
@@ -7716,7 +7723,19 @@ impl Analyzer<'_> {
                     }
                     _ => unreachable!("resolved binary_part arity"),
                 }
-                (Type::Binary, ExprKind::BinaryPart(args))
+                let actor_arguments =
+                    (self.target == Target::Actor && args.len() == 3 && subject.ty == Type::Binary)
+                        .then(|| {
+                            let element = self.shapes.union([Type::Binary, Type::Integer]);
+                            self.shapes.list(Some(element))
+                        });
+                (
+                    Type::Binary,
+                    ExprKind::BinaryPart {
+                        args,
+                        actor_arguments,
+                    },
+                )
             }
             Adapter::BinaryCopy => {
                 let binary = args.next().expect("resolved binary copy arity");

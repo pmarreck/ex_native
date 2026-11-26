@@ -1,5 +1,5 @@
 fn binary_part(
-    input: Binary,
+    input: &Binary,
     position: Option<i64>,
     length: Option<i64>,
     pair: bool,

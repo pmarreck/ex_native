@@ -419,6 +419,25 @@ for unit in bits bytes; do
     done
 done
 
+part_origin=$(source_line binary-part 'IO.puts(binary_part(') || die 'missing binary part origin'
+part_caller=$(source_line binary-part 'result = slice(') || die 'missing binary part caller'
+for selection in direct wrapped; do
+    caller='no caller'
+    if [[ $selection == wrapped ]]; then caller=$part_caller; fi
+    for bounds in '1 2' '3 -2' '-1 -1 2nd' '12 0 2nd' '2 19 3rd' '2 -19 3rd' \
+        '9223372036854775808 0 2nd' '2 -9223372036854775809 3rd'; do
+        read -r position length argument <<< "$bounds"
+        output_text=$'af\nnormal\n'
+        message=''
+        if [[ -n $argument ]]; then
+            printf -v output_text '%s\n%s\n' "$part_origin" "$caller"
+            printf -v message '** (ArgumentError) errors were found at the given arguments:\n\n  * %s argument: out of range\n\n' "$argument"
+        fi
+        exact monitor-binary-part binary-part "${logger}NativeActorBinaryPart.main()" \
+            "$output_text" "$message" "$selection" "$position" "$length" café
+    done
+done
+
 branch_origin=$(source_line branch-closure 'def choose(') || die 'missing branch closure origin'
 for tag in left right; do
     if [[ $tag == left ]]; then index=0; else index=1; fi

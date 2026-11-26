@@ -492,7 +492,7 @@ impl Proof<'_> {
             | ExprKind::BitLengthCheck { .. }
             | ExprKind::BitLiteralCheck { .. }
             | ExprKind::BitBuild(_)
-            | ExprKind::BinaryPart(_)
+            | ExprKind::BinaryPart { .. }
             | ExprKind::StringToCharlist(_)
             | ExprKind::SplitWords(_)
             | ExprKind::AtomWords(_)
