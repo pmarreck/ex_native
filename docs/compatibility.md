@@ -196,6 +196,12 @@ The compiler combines type restrictions from both sides of a guard conjunction a
 
 A case narrows a typed subject and its root aliases for guards that test the subject's layout. Once an earlier pattern and guard cover a layout, later clauses work with the remaining layouts. Predicates that may depend on the value leave that layout available to later clauses. Tests cover integer, atom, and binary branches, bound aliases, a negated predicate, and an overlapping integer condition. [Guard coverage fixture](../tests/m3/guard-coverage.ex)
 
+Guards can also narrow fixed tuple layouts by comparing `tuple_size/1`
+with an integer literal. A scalar alternative fails the guard even when the
+comparison is negated. Outside a guard, a scalar raises `ArgumentError`.
+The fixture selects two- and three-element tuples and a scalar at runtime.
+[Tuple arity fixture](../tests/m3/tuple-guards.ex)
+
 ## Function captures
 
 A named capture can be stored, returned, and passed to a function. The tests cover a local private function, a captured `IO.puts/1` adapter, and a tail call through a capture. Anonymous functions retain the values of their lexical captures, including captures used in pins. Fixtures exercise nested closures, multiple clauses and guards, capture shorthand, and exact and loose equality of captured values. A call can choose among several typed targets at runtime if each accepts the supplied arity. It evaluates the receiver before the arguments and evaluates each argument once. A source function can have distinct native bodies for different reachable argument layouts, including separately typed recursive loops. Runtime errors for non-callable values remain open.

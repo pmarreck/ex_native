@@ -504,6 +504,7 @@
         capture-arity = applicationFor patternFixtures "captures" "NativeCaptures.arity/0" null;
         compound-failure = applicationFor patternFixtures "case" "NativeCase.compound_failure/0" null;
         source-match-frames = applicationFor patternFixtures "source-frames" "NativeMatchFrames.main/0" null;
+        tuple-guards = applicationFor patternFixtures "tuple-guards" "NativeTupleArity.main/0" null;
         map-failure = applicationFor patternFixtures "case" "NativeCase.map_failure/0" null;
         cleanup = applicationFor patternFixtures "cleanup" "NativeCleanup.main/0" null;
         cleanup-else = applicationFor patternFixtures "cleanup" "NativeCleanup.else_result/0" null;

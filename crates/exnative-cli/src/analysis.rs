@@ -7759,7 +7759,7 @@ impl Analyzer<'_> {
                     };
                     members.push(member);
                 }
-                if members.is_empty() || (invalid_layout && index.is_none()) {
+                if members.is_empty() && index.is_some() {
                     return Err(self.reject(
                         "EXN-TYPE",
                         "expected a fixed-shape tuple",
@@ -7767,9 +7767,18 @@ impl Analyzer<'_> {
                     ));
                 }
                 if invalid_layout {
-                    self.record_capability("tuple-element-type-check", adapter.name());
+                    let check = if index.is_some() {
+                        "tuple-element-type-check"
+                    } else {
+                        "tuple-size-type-check"
+                    };
+                    self.record_capability(check, adapter.name());
                 }
-                let ty = self.shapes.union(members);
+                let ty = if index.is_some() {
+                    self.shapes.union(members)
+                } else {
+                    Type::Integer
+                };
                 (
                     ty,
                     ExprKind::Project {

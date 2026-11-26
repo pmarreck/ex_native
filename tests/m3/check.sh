@@ -104,6 +104,10 @@ for mode in assignment with; do
     check_failure source-match-frames source-frames NativeMatchFrames.main '' \
         $'** (MatchError) no match of right hand side value:\n\n    "café"\n\n' "$mode" café
 done
+check_clean tuple-guards tuple-guards NativeTupleArity.main $'two\nfallthrough\n2\n' pair
+check_clean tuple-guards tuple-guards NativeTupleArity.main $'three\nlarger tuple\n3\n' triple
+check_clean tuple-guards tuple-guards NativeTupleArity.main $'many\nfallthrough\n2\n' other
+check_clean tuple-guards tuple-guards NativeTupleArity.main $'scalar\nfallthrough\nexpected tuple\n' scalar
 for app in case missing segment; do no_dependencies "$app" ordered-case; done
 
 run 1 exn check "$sources/case.ex" --native --entry NativeCase.composite_key/0 --diagnostics json

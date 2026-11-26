@@ -119,6 +119,20 @@ fn case_guard_result(guard: &Expr, versions: &[u32], ty: Type, shapes: &Shapes) 
                 case_guard_result(right, versions, ty, shapes)
             }
         }
+        [left, right] => {
+            use crate::compare::Comparison::*;
+            let comparison = crate::compare::Comparison::from_call(name)?;
+            let left = guard_integer(left, versions, ty, shapes)?;
+            let right = guard_integer(right, versions, ty, shapes)?;
+            Some(match comparison {
+                Equal | ExactEqual => left == right,
+                NotEqual | ExactNotEqual => left != right,
+                Less => left < right,
+                LessEqual => left <= right,
+                Greater => left > right,
+                GreaterEqual => left >= right,
+            })
+        }
         [
             Expr {
                 node: Node::Variable { version },
@@ -127,6 +141,40 @@ fn case_guard_result(guard: &Expr, versions: &[u32], ty: Type, shapes: &Shapes) 
         ] if versions.contains(version) => TypePredicate::from_call(name)?.result_for(ty, shapes),
         _ => None,
     }
+}
+
+fn guard_integer(expression: &Expr, versions: &[u32], ty: Type, shapes: &Shapes) -> Option<i64> {
+    if let Node::Integer { decimal } = &expression.node {
+        return decimal.parse().ok();
+    }
+    let Node::Call {
+        module: Some(module),
+        name,
+        args,
+    } = &expression.node
+    else {
+        return None;
+    };
+    if !matches!(module.as_str(), "erlang" | "Kernel") || name != "tuple_size" {
+        return None;
+    }
+    let [
+        Expr {
+            node: Node::Variable { version },
+            ..
+        },
+    ] = args.as_slice()
+    else {
+        return None;
+    };
+    if !versions.contains(version) {
+        return None;
+    }
+    let Some(Shape::Tuple(fields)) = shapes.get(ty) else {
+        // An invalid tuple_size call cannot become true through negation.
+        return None;
+    };
+    i64::try_from(fields.len()).ok()
 }
 
 fn pattern_atom(pattern: &Pattern) -> Option<&str> {
@@ -1827,7 +1875,7 @@ fn guard_may_succeed(guard: &Expr, version: u32, ty: Type, shapes: &Shapes) -> b
             },
         ] if *operand == version => TypePredicate::from_call(name)
             .is_none_or(|predicate| predicate.result_for(ty, shapes) != Some(false)),
-        _ => true,
+        _ => case_guard_result(guard, &[version], ty, shapes).is_none_or(|result| result),
     }
 }
 

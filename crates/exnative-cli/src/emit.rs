@@ -423,6 +423,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         "bit-construction",
         "bit-size-type-check",
         "tuple-element-type-check",
+        "tuple-size-type-check",
         "try-after",
         "try-else",
         "try-rescue",
@@ -1894,6 +1895,7 @@ fn project(
             read
         }
         (_, Projection::TupleElement(_)) => "return Err(RuntimeError::TupleElementType)".into(),
+        (_, Projection::TupleSize) => "return Err(RuntimeError::TupleSizeType)".into(),
         _ => unreachable!("invalid field projection"),
     }
 }
