@@ -75,8 +75,8 @@ It prints `worker ready`, `hellohello`, and `worker stopped`.
 ### Parallel Mandelbrot
 
 Each actor computes an independent set of rows in a Mandelbrot image. The
-main process adds the escape-time counts into a checksum. The arguments
-specify image width and height, iteration limit, and actor count.
+main process adds the escape-time counts into a checksum. The three arguments
+specify the square image side length, iteration limit, and actor count.
 
 ```sh
 ./bin/exn build examples/parallel-mandelbrot.ex --entry ExNativeParallelMandelbrot.main/0 \
