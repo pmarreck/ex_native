@@ -5170,12 +5170,22 @@ fn expression<'a>(
             let printed = inspect_scalar("_inspected", value.ty, representation.shapes);
             write!(rust, "; {printed} }}").unwrap();
         }
-        ExprKind::FlattenInspectionDocument { value, layout } => {
+        ExprKind::FlattenInspectionDocument {
+            value,
+            layout,
+            width,
+        } => {
             rust.push_str("{ let document = &(");
             expression(value, indices, rust, line, mappings, representation);
-            rust.push_str("); let mut bytes = Vec::new(); ");
-            inspect::append_document(rust, layout);
-            rust.push_str("Binary::from_buffer(bytes) }");
+            if matches!(layout, crate::analysis::InspectionDocumentLayout::Group(_)) {
+                write!(rust, "); let mut out = ValueInspection::new(usize::MAX, usize::MAX, {width:?}, InspectModes::default(), &[], \"\", None); ").unwrap();
+                inspect::append_document(rust, layout, "out.text");
+                rust.push_str("Binary::from_buffer(out.finish()) }");
+            } else {
+                rust.push_str("); let mut bytes = Vec::new(); ");
+                inspect::append_document(rust, layout, "bytes");
+                rust.push_str("Binary::from_buffer(bytes) }");
+            }
         }
         ExprKind::CustomInspectInput => rust.push_str("(*value).clone()"),
         ExprKind::CustomInspectLimit => rust.push_str(if representation.bigint {

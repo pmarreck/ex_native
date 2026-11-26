@@ -36,18 +36,6 @@ defimpl Inspect, for: NativeFlatInspectBadDoc do
   def inspect(_term, _options), do: [65, "bytes"]
 end
 
-defmodule NativeFlatInspectBreak do
-  defstruct []
-end
-
-defimpl Inspect, for: NativeFlatInspectBreak do
-  def inspect(_term, _options) do
-    Inspect.Algebra.group(
-      Inspect.Algebra.concat("left", Inspect.Algebra.concat(Inspect.Algebra.break("~"), "right"))
-    )
-  end
-end
-
 defmodule NativeFlatInspectEmpty do
   defstruct []
 end
@@ -89,10 +77,6 @@ defmodule NativeFlatInspection do
 
   def unsupported do
     IO.puts(inspect(%NativeFlatInspectBadDoc{}))
-  end
-
-  def grouped_break do
-    IO.puts(inspect(%NativeFlatInspectBreak{}, pretty: true, width: 4))
   end
 
   def raising do

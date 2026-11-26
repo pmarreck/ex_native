@@ -1528,23 +1528,39 @@
           echo "raising custom inspection unexpectedly compiled without Inspect.Error formatting" >&2
           exit 1
         fi
-        grep -F 'must return a binary or a list of binary fragments without raising' custom-inspect.err
+        grep -F 'must return a binary, a list of binary fragments, or a supported group without raising' custom-inspect.err
         for word in "" café "é🍊"; do
           elixir -r ${./tests/upstream/inspect-algebra-flat.ex} -e "NativeFlatInspection.main()" -- "$word" > algebra-flat-beam.out
           ${applicationFor ./tests/upstream "inspect-algebra-flat" "NativeFlatInspection.main/0" null} "$word" > algebra-flat-native.out
           diff -u algebra-flat-beam.out algebra-flat-native.out
         done
-        elixir -r ${./tests/upstream/inspect-algebra-flat.ex} -e "NativeFlatInspection.nested_empty(); NativeFlatInspection.grouped_break()" > algebra-controls.out
-        diff -u <(printf '%s\n' '[:start, :stop]' left right) algebra-controls.out
-        for entry in unsupported raising nested_empty grouped_break; do
+        elixir -r ${./tests/upstream/inspect-algebra-flat.ex} -e "NativeFlatInspection.nested_empty()" > algebra-controls.out
+        diff -u <(printf '%s\n' '[:start, :stop]') algebra-controls.out
+        for entry in unsupported raising nested_empty; do
           if exn check ${./tests/upstream/inspect-algebra-flat.ex} --native --entry "NativeFlatInspection.$entry/0" > algebra-unsupported.out 2> algebra-unsupported.err; then
             echo "unsupported Inspect document unexpectedly compiled: $entry" >&2
             exit 1
           fi
           case "$entry" in
-            unsupported|raising) grep -F 'must return a binary or a list of binary fragments without raising' algebra-unsupported.err ;;
+            unsupported|raising) grep -F 'must return a binary, a list of binary fragments, or a supported group without raising' algebra-unsupported.err ;;
             nested_empty) grep -F 'may return an empty list in nested inspection' algebra-unsupported.err ;;
-            grouped_break) grep -F 'no native definition or adapter for Inspect.Algebra.group/1' algebra-unsupported.err ;;
+          esac
+        done
+        for word in "" café "é🍊"; do
+          for separator in "" "~" "é!"; do
+            elixir -r ${./tests/upstream/inspect-algebra-group.ex} -e "NativeGroupedInspect.main()" -- "$word" "$separator" > algebra-group-beam.out
+            ${applicationFor ./tests/upstream "inspect-algebra-group" "NativeGroupedInspect.main/0" null} "$word" "$separator" > algebra-group-native.out
+            diff -u algebra-group-beam.out algebra-group-native.out
+          done
+        done
+        for entry in finite_list inner_group; do
+          if exn check ${./tests/upstream/inspect-algebra-group.ex} --native --entry "NativeGroupedInspect.$entry/0" > algebra-group-unsupported.out 2> algebra-group-unsupported.err; then
+            echo "unsupported grouped Inspect document unexpectedly compiled: $entry" >&2
+            exit 1
+          fi
+          case "$entry" in
+            finite_list) grep -F 'finite-width custom Inspect groups require a top-level document or a tuple with scalar siblings' algebra-group-unsupported.err ;;
+            inner_group) grep -F 'strict breaks without inner groups' algebra-group-unsupported.err ;;
           esac
         done
         for text in "" café; do

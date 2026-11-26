@@ -29,7 +29,7 @@ use std::fmt;
 use std::rc::Rc;
 
 pub use bit_build::{BitPart, BitPartKind};
-pub use inspection::FlatInspectionDocument;
+pub use inspection::InspectionDocumentLayout;
 pub use math::MathFunction;
 pub use pattern::{
     BitDecoder, BitPosition, BitWidth, CaseClause, ClauseChecks, FunctionClauseAttempts,
@@ -179,6 +179,8 @@ pub enum Adapter {
     IoInspect { options: bool },
     Inspect { options: bool },
     InspectConcat,
+    InspectBreak { separator: bool },
+    InspectGroup,
     ExceptionMessage,
     Argv,
     Join { separator: bool },
@@ -373,6 +375,10 @@ impl Adapter {
                 options: arity == 2,
             }),
             ("Inspect.Algebra", "concat", 2) => Some(Self::InspectConcat),
+            ("Inspect.Algebra", "break", arity @ (0 | 1)) => Some(Self::InspectBreak {
+                separator: arity == 1,
+            }),
+            ("Inspect.Algebra", "group", 1) => Some(Self::InspectGroup),
             ("Exception", "message", 1) => Some(Self::ExceptionMessage),
             ("System", "argv", 0) => Some(Self::Argv),
             ("math", name, arity) => MathFunction::resolve(name, arity).map(Self::Math),
@@ -623,6 +629,9 @@ impl Adapter {
             Self::Inspect { options: false } => "Kernel.inspect/1",
             Self::Inspect { options: true } => "Kernel.inspect/2",
             Self::InspectConcat => "Inspect.Algebra.concat/2",
+            Self::InspectBreak { separator: false } => "Inspect.Algebra.break/0",
+            Self::InspectBreak { separator: true } => "Inspect.Algebra.break/1",
+            Self::InspectGroup => "Inspect.Algebra.group/1",
             Self::ExceptionMessage => "Exception.message/1",
             Self::StringToCharlist => "String.to_charlist/1",
             Self::Grapheme(operation) => operation.name(),
@@ -855,7 +864,9 @@ impl Adapter {
             Self::IoInspect { .. } => "io-inspection",
             Self::KeywordGet { .. } => "keyword-lookup",
             Self::Inspect { .. } => "scalar-inspection",
-            Self::InspectConcat => "custom-inspect",
+            Self::InspectConcat | Self::InspectBreak { .. } | Self::InspectGroup => {
+                "custom-inspect"
+            }
             Self::ExceptionMessage => "exception-message",
             Self::StringToCharlist | Self::ListToString | Self::ListToCharlist => "utf8-chardata",
             Self::Grapheme(GraphemeOp::Codepoints | GraphemeOp::NextCodepoint) => "utf8-codepoints",
@@ -2420,7 +2431,8 @@ pub enum ExprKind {
     InspectScalar(Box<TypedExpr>),
     FlattenInspectionDocument {
         value: Box<TypedExpr>,
-        layout: FlatInspectionDocument,
+        layout: InspectionDocumentLayout,
+        width: Option<usize>,
     },
     CustomInspectInput,
     CustomInspectLimit,
@@ -5618,6 +5630,18 @@ impl Analyzer<'_> {
                 let left = args.next().expect("resolved concat arity");
                 let right = args.next().expect("resolved concat arity");
                 return self.inspection_concat(left, right);
+            }
+            Adapter::InspectBreak { .. } => {
+                let separator = args.next().unwrap_or_else(|| TypedExpr {
+                    id: "inspect-break-separator".into(),
+                    span: span.clone(),
+                    ty: Type::Binary,
+                    kind: ExprKind::Binary(b" ".to_vec()),
+                });
+                return self.inspection_break(separator);
+            }
+            Adapter::InspectGroup => {
+                return self.inspection_group(args.next().expect("resolved group arity"));
             }
             Adapter::ExceptionMessage => {
                 let value = args.next().expect("resolved Exception.message arity");

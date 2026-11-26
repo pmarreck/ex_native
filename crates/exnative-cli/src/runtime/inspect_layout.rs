@@ -51,9 +51,13 @@ struct InspectionSection {
     opening_end: usize,
     closing_start: usize,
     end: usize,
-    style: SectionStyle,
-    separators: Vec<usize>,
+    kind: InspectionSectionKind,
     children: Vec<usize>,
+}
+
+enum InspectionSectionKind {
+    Container(SectionStyle, Vec<usize>),
+    Group(Vec<std::ops::Range<usize>>),
 }
 
 struct InspectionLayout {
@@ -74,14 +78,30 @@ impl InspectionLayout {
     }
 
     fn begin(&mut self, style: SectionStyle, start: usize, opening_end: usize) {
+        self.begin_section(
+            InspectionSectionKind::Container(style, Vec::new()),
+            start,
+            opening_end,
+        );
+    }
+
+    fn begin_group(&mut self, offset: usize) {
+        self.begin_section(InspectionSectionKind::Group(Vec::new()), offset, offset);
+    }
+
+    fn begin_section(
+        &mut self,
+        kind: InspectionSectionKind,
+        start: usize,
+        opening_end: usize,
+    ) {
         self.active.push(self.sections.len());
         self.sections.push(InspectionSection {
             start,
             opening_end,
             closing_start: opening_end,
             end: opening_end,
-            style,
-            separators: Vec::new(),
+            kind,
             children: Vec::new(),
         });
     }
@@ -91,13 +111,27 @@ impl InspectionLayout {
             .active
             .last()
             .expect("separator belongs to a container");
-        self.sections[index].separators.push(offset);
+        let InspectionSectionKind::Container(_, separators) = &mut self.sections[index].kind else {
+            unreachable!("separator belongs to a container");
+        };
+        separators.push(offset);
+    }
+
+    fn group_break(&mut self, range: std::ops::Range<usize>) {
+        let index = *self.active.last().expect("break belongs to a group");
+        let InspectionSectionKind::Group(breaks) = &mut self.sections[index].kind else {
+            unreachable!("break belongs to a group");
+        };
+        breaks.push(range);
     }
 
     fn end(&mut self, closing_start: usize, end: usize) {
         let index = self.active.pop().expect("container was started");
         let current = &mut self.sections[index];
-        if current.opening_end == closing_start {
+        if current.opening_end == closing_start
+            && current.children.is_empty()
+            && !matches!(&current.kind, InspectionSectionKind::Group(breaks) if !breaks.is_empty())
+        {
             self.sections.pop();
             return;
         }
@@ -159,7 +193,10 @@ impl FormattedInspection<'_> {
         indentation: usize,
         children: &mut std::iter::Peekable<impl Iterator<Item = usize>>,
     ) {
-        while let Some(index) = children.next_if(|&index| self.layout.sections[index].start < end) {
+        while let Some(index) = children.next_if(|&index| {
+            let section = &self.layout.sections[index];
+            section.start < end || section.end == end
+        }) {
             let section = &self.layout.sections[index];
             self.write(start, section.start);
             self.section(section, indentation);
@@ -175,13 +212,26 @@ impl FormattedInspection<'_> {
             return;
         }
 
-        let strict = match section.style {
+        let (style, separators) = match &section.kind {
+            InspectionSectionKind::Container(style, separators) => (*style, separators),
+            InspectionSectionKind::Group(breaks) => {
+                let mut start = section.start;
+                for range in breaks {
+                    self.write(start, range.start);
+                    self.newline(indentation);
+                    start = range.end;
+                }
+                self.write(start, section.end);
+                return;
+            }
+        };
+        let strict = match style {
             SectionStyle::Strict | SectionStyle::Keywords => true,
             SectionStyle::List => !section.children.is_empty(),
             SectionStyle::Flexible | SectionStyle::Bitstring => false,
         };
         let inner = indentation
-            + if strict || matches!(section.style, SectionStyle::Bitstring) {
+            + if strict || matches!(style, SectionStyle::Bitstring) {
                 2
             } else {
                 1
@@ -193,7 +243,7 @@ impl FormattedInspection<'_> {
 
         let mut start = section.opening_end;
         let mut children = section.children.iter().copied().peekable();
-        let mut separators = section.separators.iter().copied().peekable();
+        let mut separators = separators.iter().copied().peekable();
         while let Some(separator) = separators.next() {
             self.range(start, separator, inner, &mut children);
             let next = separators.peek().copied().unwrap_or(section.end);

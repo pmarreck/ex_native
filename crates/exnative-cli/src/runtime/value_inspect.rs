@@ -108,6 +108,27 @@ impl ValueInspection {
         self.text.push(b' ');
     }
 
+    fn begin_group(&mut self) {
+        if let Some(layout) = &mut self.layout {
+            layout.begin_group(self.text.len());
+        }
+    }
+
+    fn document_break(&mut self, separator: &[u8]) {
+        let start = self.text.len();
+        self.text.extend_from_slice(separator);
+        if let Some(layout) = &mut self.layout {
+            layout.group_break(start..self.text.len());
+        }
+    }
+
+    fn end_group(&mut self) {
+        let end = self.text.len();
+        if let Some(layout) = &mut self.layout {
+            layout.end(end, end);
+        }
+    }
+
     fn items<T>(
         &mut self,
         items: impl Iterator<Item = T>,

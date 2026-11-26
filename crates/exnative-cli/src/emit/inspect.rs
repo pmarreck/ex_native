@@ -1,5 +1,5 @@
 use super::{Mapping, Representation, expression, scalar_order, type_name, typed_operand};
-use crate::analysis::{ExprKind, FlatInspectionDocument, FunctionId, Program, Type};
+use crate::analysis::{ExprKind, FunctionId, InspectionDocumentLayout, Program, Type};
 use crate::compare::Comparison;
 use crate::shapes::{Shape, Shapes};
 use std::collections::{BTreeMap, BTreeSet};
@@ -80,10 +80,10 @@ pub(super) fn emit<'a>(
             write!(rust, "fn {name}(out: &mut ValueInspection, value: &{rust_type}) {{ (|| -> Result<(), RuntimeError> {{ match out.custom_site {{ ").unwrap();
             for (site, call) in dispatch {
                 write!(rust, "Some({site}) => {{ let document = &(").unwrap();
-                if let ExprKind::FlattenInspectionDocument { value, layout } = &call.kind {
+                if let ExprKind::FlattenInspectionDocument { value, layout, .. } = &call.kind {
                     expression(value, indices, rust, line, mappings, representation);
-                    rust.push_str("); let bytes = &mut out.text; ");
-                    append_document(rust, layout);
+                    rust.push_str("); ");
+                    append_document(rust, layout, "out.text");
                 } else {
                     expression(call, indices, rust, line, mappings, representation);
                     rust.push_str("); out.text.extend_from_slice(document.as_bytes()); ");
@@ -102,32 +102,41 @@ pub(super) fn emit<'a>(
     }
 }
 
-pub(super) fn append_document(rust: &mut String, layout: &FlatInspectionDocument) {
+pub(super) fn append_document(rust: &mut String, layout: &InspectionDocumentLayout, output: &str) {
+    use InspectionDocumentLayout as Document;
     match layout {
-        FlatInspectionDocument::Binary => {
-            rust.push_str("bytes.extend_from_slice(document.as_bytes()); ");
+        Document::Binary => {
+            write!(rust, "{output}.extend_from_slice(document.as_bytes()); ").unwrap();
         }
-        FlatInspectionDocument::Empty => {}
-        FlatInspectionDocument::List(item) => {
+        Document::Empty => {}
+        Document::List(item) => {
             rust.push_str("for document in document.iter() { ");
-            append_document(rust, item);
+            append_document(rust, item, output);
             rust.push_str("} ");
         }
-        FlatInspectionDocument::Cons(head, tail) => {
+        Document::Cons(head, tail) => {
             for (index, part) in [head, tail].into_iter().enumerate() {
                 write!(rust, "{{ let document = &document.{index}; ").unwrap();
-                append_document(rust, part);
+                append_document(rust, part, output);
                 rust.push_str("} ");
             }
         }
-        FlatInspectionDocument::Union { id, members } => {
+        Document::Union { id, members } => {
             rust.push_str("match document { ");
             for (index, member) in members.iter().enumerate() {
                 write!(rust, "Shape{id}::V{index}(document) => {{ ").unwrap();
-                append_document(rust, member);
+                append_document(rust, member, output);
                 rust.push_str("}, ");
             }
             rust.push_str("} ");
+        }
+        Document::Break => {
+            rust.push_str("out.document_break(document.1.as_bytes()); ");
+        }
+        Document::Group(body) => {
+            rust.push_str("{ out.begin_group(); let document = &document.1; ");
+            append_document(rust, body, output);
+            rust.push_str("out.end_group(); } ");
         }
     }
 }

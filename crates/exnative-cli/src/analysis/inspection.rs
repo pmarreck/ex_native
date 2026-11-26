@@ -11,15 +11,18 @@ use crate::wire::{Pattern, PatternNode};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-pub enum FlatInspectionDocument {
+#[derive(PartialEq, Eq)]
+pub enum InspectionDocumentLayout {
     Binary,
     Empty,
     List(Box<Self>),
     Cons(Box<Self>, Box<Self>),
     Union { id: usize, members: Vec<Self> },
+    Break,
+    Group(Box<Self>),
 }
 
-impl FlatInspectionDocument {
+impl InspectionDocumentLayout {
     fn from_type(ty: Type, shapes: &Shapes) -> Option<Self> {
         match (ty, shapes.get(ty)) {
             (Type::Binary, _) => Some(Self::Binary),
@@ -44,6 +47,16 @@ impl FlatInspectionDocument {
                     .collect::<Option<_>>()?,
             }),
             _ => None,
+        }
+    }
+
+    fn contains_group(&self) -> bool {
+        match self {
+            Self::Group(_) => true,
+            Self::Cons(head, tail) => head.contains_group() || tail.contains_group(),
+            Self::Union { members, .. } => members.iter().any(Self::contains_group),
+            Self::List(item) => item.contains_group(),
+            Self::Binary | Self::Empty | Self::Break => false,
         }
     }
 }
@@ -84,10 +97,13 @@ impl Analyzer<'_> {
         right: TypedExpr,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         for argument in [&left, &right] {
-            if FlatInspectionDocument::from_type(argument.ty, &self.shapes).is_none() {
+            if self
+                .inspection_document_layout(argument, &mut BTreeSet::new())
+                .is_none_or(|layout| layout.contains_group())
+            {
                 return Err(self.reject(
                     "EXN-UNSUPPORTED",
-                    "native Inspect.Algebra.concat/2 supports binaries and lists of binary fragments",
+                    "native Inspect.Algebra.concat/2 supports binary fragments and strict breaks",
                     &argument.span,
                 ));
             }
@@ -95,6 +111,118 @@ impl Analyzer<'_> {
         // The pinned concat/2 builds a cons cell. Keep its original value
         // layout and flatten documents only when an inspector returns one.
         self.list_literal(vec![left], Some(Box::new(right)))
+    }
+
+    pub(super) fn inspection_break(
+        &mut self,
+        separator: TypedExpr,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        if separator.ty != Type::Binary {
+            return Err(self.reject(
+                "EXN-TYPE",
+                "native Inspect.Algebra.break/1 requires a binary separator",
+                &separator.span,
+            ));
+        }
+        Ok(self.inspection_algebra_tuple("doc_break", separator, "strict"))
+    }
+
+    pub(super) fn inspection_group(
+        &mut self,
+        document: TypedExpr,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        if self
+            .inspection_document_layout(&document, &mut BTreeSet::new())
+            .is_none_or(|layout| layout.contains_group())
+        {
+            return Err(self.reject(
+                "EXN-UNSUPPORTED",
+                "native Inspect.Algebra.group/1 supports binary fragments and strict breaks without inner groups",
+                &document.span,
+            ));
+        }
+        Ok(self.inspection_algebra_tuple("doc_group", document, "normal"))
+    }
+
+    fn inspection_algebra_tuple(
+        &mut self,
+        tag: &str,
+        body: TypedExpr,
+        mode: &str,
+    ) -> (Type, ExprKind) {
+        let atom = |name: &str| TypedExpr {
+            id: format!("{}.algebra.{name}", body.id),
+            span: body.span.clone(),
+            ty: Type::Atom,
+            kind: ExprKind::Atom(name.into()),
+        };
+        let tag = atom(tag);
+        let mode = atom(mode);
+        let fields = vec![tag, body, mode];
+        let ty = self
+            .shapes
+            .tuple(fields.iter().map(|field| field.ty).collect());
+        (ty, ExprKind::Tuple(fields))
+    }
+
+    fn inspection_document_layout(
+        &self,
+        value: &TypedExpr,
+        active: &mut BTreeSet<FunctionId>,
+    ) -> Option<InspectionDocumentLayout> {
+        use InspectionDocumentLayout as Document;
+        if let Some(flat) = Document::from_type(value.ty, &self.shapes) {
+            return Some(flat);
+        }
+        match &value.kind {
+            ExprKind::Tuple(fields) => {
+                let [tag, document, mode] = fields.as_slice() else {
+                    return None;
+                };
+                let (ExprKind::Atom(tag), ExprKind::Atom(mode)) = (&tag.kind, &mode.kind) else {
+                    return None;
+                };
+                match (tag.as_str(), mode.as_str()) {
+                    ("doc_break", "strict") if document.ty == Type::Binary => Some(Document::Break),
+                    ("doc_group", "normal") => {
+                        let body = self.inspection_document_layout(document, active)?;
+                        (!body.contains_group()).then(|| Document::Group(Box::new(body)))
+                    }
+                    _ => None,
+                }
+            }
+            ExprKind::ConsVariants { items, tail, .. }
+                if matches!(self.shapes.get(value.ty), Some(Shape::ImproperCons { .. })) =>
+            {
+                let tail = self.inspection_document_layout(tail, active)?;
+                items.iter().rev().try_fold(tail, |tail, item| {
+                    let head = self.inspection_document_layout(item, active)?;
+                    Some(Document::Cons(Box::new(head), Box::new(tail)))
+                })
+            }
+            ExprKind::Call(target, _) if active.insert(target.clone()) => {
+                let result = self
+                    .lowered
+                    .get(target)
+                    .and_then(|function| self.inspection_document_layout(&function.body, active));
+                active.remove(target);
+                result
+            }
+            ExprKind::Block(items) => self.inspection_document_layout(items.last()?, active),
+            ExprKind::Case { clauses, .. } => {
+                let mut layouts = clauses.iter().map(|clause| {
+                    let body = &clause.body;
+                    (body.ty == value.ty)
+                        .then(|| self.inspection_document_layout(body, active))
+                        .flatten()
+                });
+                let first = layouts.next()??;
+                layouts
+                    .all(|layout| layout.as_ref() == Some(&first))
+                    .then_some(first)
+            }
+            _ => None,
+        }
     }
 
     pub(super) fn inspect_value(
@@ -202,7 +330,8 @@ impl Analyzer<'_> {
                     implementation,
                     value,
                     &options.protocol_fields,
-                    false,
+                    None,
+                    width,
                 )?;
                 return Ok((Type::Binary, result.kind));
             }
@@ -230,7 +359,13 @@ impl Analyzer<'_> {
         let calls = custom
             .into_iter()
             .map(|(ty, implementation)| {
-                self.nested_custom_document(ty, implementation, &value, &options.protocol_fields)
+                self.nested_custom_document(
+                    ty,
+                    implementation,
+                    &value,
+                    &options.protocol_fields,
+                    width,
+                )
             })
             .collect::<Result<Vec<_>, _>>()?;
         let custom = (!calls.is_empty()).then(|| {
@@ -297,6 +432,7 @@ impl Analyzer<'_> {
         implementation: FunctionId,
         enclosing: &TypedExpr,
         fields: &BTreeMap<String, Rc<TypedExpr>>,
+        width: Option<usize>,
     ) -> Result<TypedExpr, Diagnostic> {
         let value = TypedExpr {
             id: format!("{}.inspect-input", enclosing.id),
@@ -305,9 +441,15 @@ impl Analyzer<'_> {
             kind: ExprKind::CustomInspectInput,
         };
         if self.definitions[&implementation].inspect_ignores_options {
-            self.custom_inspection_call(implementation, value, &BTreeMap::new(), true)
+            self.custom_inspection_call(
+                implementation,
+                value,
+                &BTreeMap::new(),
+                Some(enclosing.ty),
+                width,
+            )
         } else {
-            self.custom_inspection_call(implementation, value, fields, true)
+            self.custom_inspection_call(implementation, value, fields, Some(enclosing.ty), width)
         }
     }
 
@@ -316,8 +458,11 @@ impl Analyzer<'_> {
         implementation: FunctionId,
         value: TypedExpr,
         fields: &BTreeMap<String, Rc<TypedExpr>>,
-        nested: bool,
+        enclosing: Option<Type>,
+        width: Option<usize>,
     ) -> Result<TypedExpr, Diagnostic> {
+        let nested = enclosing.is_some();
+        let input = value.ty;
         let container_limit = nested && !self.definitions[&implementation].inspect_ignores_options;
         let options = self.inspect_protocol_options(&value, fields, container_limit);
         let span = value.span.clone();
@@ -331,19 +476,40 @@ impl Analyzer<'_> {
             self.reject(
                 "EXN-PROTOCOL",
                 format!(
-                    "{implementation} must return a binary or a list of binary fragments without raising"
+                    "{implementation} must return a binary, a list of binary fragments, or a supported group without raising"
                 ),
                 &span,
             )
         };
-        let layout =
-            FlatInspectionDocument::from_type(ty, &self.shapes).ok_or_else(&unsupported)?;
         let Some(function) = self.lowered.get(target).filter(|function| {
             self.nonraising_document(&function.body, &mut BTreeSet::from([target.clone()]))
         }) else {
             return Err(unsupported());
         };
-        if nested && !self.keeps_document_item(&function.body) {
+        let layout = match InspectionDocumentLayout::from_type(ty, &self.shapes) {
+            Some(flat) => flat,
+            None => self
+                .inspection_document_layout(&function.body, &mut BTreeSet::from([target.clone()]))
+                .filter(|layout| matches!(layout, InspectionDocumentLayout::Group(_)))
+                .ok_or_else(&unsupported)?,
+        };
+        if matches!(layout, InspectionDocumentLayout::Group(_)) {
+            if let (Some(enclosing), Some(_)) = (enclosing, width)
+                && !matches!(
+                    self.shapes.get(enclosing),
+                    Some(Shape::Tuple(fields)) if fields.iter().all(|field| {
+                        *field == input || matches!(field, Type::Atom | Type::Integer | Type::Float)
+                    })
+                )
+            {
+                return Err(self.reject(
+                    "EXN-PROTOCOL",
+                    "finite-width custom Inspect groups require a top-level document or a tuple with scalar siblings",
+                    &span,
+                ));
+            }
+            self.record_capability("structured-inspection", &implementation.to_string());
+        } else if nested && !self.keeps_document_item(&function.body) {
             return Err(self.reject(
                 "EXN-PROTOCOL",
                 format!("{implementation} may return an empty list in nested inspection"),
@@ -352,7 +518,7 @@ impl Analyzer<'_> {
         }
         self.record_capability("custom-inspect", &implementation.to_string());
         let call = TypedExpr { id, span, ty, kind };
-        if matches!(layout, FlatInspectionDocument::Binary) {
+        if matches!(layout, InspectionDocumentLayout::Binary) {
             return Ok(call);
         }
         let id = format!("{}.formatted", call.id);
@@ -361,6 +527,7 @@ impl Analyzer<'_> {
         let kind = ExprKind::FlattenInspectionDocument {
             value: Box::new(call),
             layout,
+            width,
         };
         Ok(TypedExpr { id, span, ty, kind })
     }
