@@ -1,8 +1,8 @@
 defmodule ExNative.Frontend.Closures do
-  def lift(functions) do
+  def lift(functions, replays) do
     used = MapSet.new(functions, &{&1.module, &1.name, &1.arity})
     source_reducers = Enum.any?(functions, &Map.get(&1, :enumerable_reduce_wrapper, false))
-    initial = %{next: 0, next_for: 0, used: used, lifted: [], source_reducers: source_reducers}
+    initial = %{next: 0, next_for: 0, used: used, lifted: [], source_reducers: source_reducers, replays: replays}
 
     {functions, state} =
       Enum.map_reduce(functions, initial, fn function, state ->
@@ -16,11 +16,39 @@ defmodule ExNative.Frontend.Closures do
         tags = returned_case_tags(implementation)
         {for_reducers, lifted} = Enum.split_with(state.lifted, &Map.get(&1, :for_reducer, false))
         lifted = assign_origins(lifted, origins, function.implementation, slots, tags)
-        lifted = lifted ++ Enum.map(for_reducers, &Map.delete(&1, :for_reducer))
-        {%{function | implementation: implementation}, %{state | lifted: lifted ++ previous}}
+        {lifted, replays} = resolve_replayed_origins(lifted, origins, function.module_atom, state.replays)
+        lifted = lifted ++ Enum.map(for_reducers, &Map.drop(&1, [:for_reducer, :origin_site]))
+        {%{function | implementation: implementation}, %{state | lifted: lifted ++ previous, replays: replays}}
       end)
 
     functions ++ Enum.reverse(state.lifted)
+  end
+
+  defp resolve_replayed_origins(lifted, origins, module, replays) do
+    counts = Enum.frequencies_by(origins, & &1.arity)
+    Enum.map_reduce(lifted, replays, fn function, replays ->
+      {site, function} = Map.pop(function, :origin_site)
+      with true <- is_integer(site) and not Map.has_key?(function, :stack_origin),
+           true <- Map.get(counts, function.arity, 0) > 1,
+           replay when not is_nil(replay) <- Map.get(replays, module) do
+        {facts, replays} =
+          if is_function(replay, 0) do
+            facts = replay.()
+            {facts, Map.put(replays, module, facts)}
+          else
+            {replay, replays}
+          end
+
+        case Map.get(facts, site) do
+          %{arity: arity} = origin when arity == function.arity ->
+            if Enum.any?(origins, &(Map.take(&1, [:name, :arity]) == origin)),
+              do: {Map.put(function, :stack_origin, origin), replays}, else: {function, replays}
+          _ -> {function, replays}
+        end
+      else
+        _ -> {function, replays}
+      end
+    end)
   end
 
   defp assign_origins(lifted, origins, implementation, slots, tags) do
@@ -239,7 +267,12 @@ defmodule ExNative.Frontend.Closures do
       specs: [],
       implementation: %{kind: "clauses", captures: environment, clauses: clauses}
     }
-    function = if kind == :for_reducer, do: Map.put(function, :for_reducer, true), else: function
+    function =
+      case {kind, Map.get(expr.node, :origin_site)} do
+        {:for_reducer, _} -> Map.put(function, :for_reducer, true)
+        {:source, site} when is_integer(site) -> Map.put(function, :origin_site, site)
+        {:source, _} -> function
+      end
 
     captures =
       Enum.map(environment, fn version ->

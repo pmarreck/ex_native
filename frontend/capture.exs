@@ -85,15 +85,18 @@ defmodule ExNative.Frontend.Capture do
   # process until it can be normalized into the frontend exchange format.
   defp debug_info!({module, bytecode}) do
     case :beam_lib.chunks(bytecode, [:debug_info]) do
-      {:ok, {^module, [debug_info: {:debug_info_v1, :elixir_erl, {:elixir_v1, info, typespecs}}]}} ->
+      {:ok, {^module, [debug_info: {:debug_info_v1, :elixir_erl, {:elixir_v1, info, typespecs} = payload}]}} ->
         origins = anonymous_origins(bytecode, info.definitions)
         with_frames = with_frames(bytecode, info.definitions)
         float_frames = direct_float_frames(bytecode, info.definitions)
         receive_timeout_frames = receive_timeout_frames(bytecode, info.definitions)
+        {definitions, replay} = prepare_origin_replay(bytecode, payload, origins)
         {module,
          Map.merge(info, %{
+           definitions: definitions,
            typespecs: typespecs,
            anonymous_origins: origins,
+           origin_replay: replay,
            with_frames: with_frames,
            float_frames: float_frames,
            receive_timeout_frames: receive_timeout_frames
@@ -102,6 +105,144 @@ defmodule ExNative.Frontend.Capture do
       _other ->
         raise ArgumentError, "missing supported Elixir debug information for #{inspect(module)}"
     end
+  end
+
+  defp prepare_origin_replay(bytecode, {:elixir_v1, info, _} = payload, origins) do
+    ambiguous =
+      for {parent, frames} <- origins,
+          length(frames) > length(Enum.uniq_by(frames, & &1.arity)),
+          into: MapSet.new(), do: parent
+
+    if info.compile_opts == [] and MapSet.size(ambiguous) != 0 do
+      {definitions, _} = map_origin_sites(info.definitions, 0, fn
+        {:fn, meta, clauses}, parent, index ->
+          if MapSet.member?(ambiguous, parent) do
+            {{:fn, Keyword.put(meta, :exnative_origin_site, index), clauses}, index + 1}
+          else
+            {{:fn, meta, clauses}, index}
+          end
+        node, _, index -> {node, index}
+      end)
+      {definitions, fn -> replay_origins(bytecode, payload, definitions) end}
+    else
+      {info.definitions, nil}
+    end
+  end
+
+  defp map_origin_sites(definitions, state, visit) do
+    Enum.map_reduce(definitions, state, fn {parent, kind, meta, clauses}, state ->
+      {clauses, state} = Enum.map_reduce(clauses, state, fn {meta, params, guards, body}, state ->
+        {body, state} = Macro.prewalk(body, state, fn node, state -> visit.(node, parent, state) end)
+        {{meta, params, guards, body}, state}
+      end)
+      {{parent, kind, meta, clauses}, state}
+    end)
+  end
+
+  defp replay_origins(bytecode, {:elixir_v1, info, specs} = payload, definitions) do
+    with {:ok, original} <- replay_core(info.module, payload),
+         first_column = :cerl_trees.fold(&largest_core_column/2, 0, original) + 1,
+         {definitions, locations} <- mark_origin_columns(definitions, first_column),
+         {:ok, marked} <- replay_core(info.module, {:elixir_v1, %{info | definitions: definitions}, specs}),
+         ^original <- restore_origin_columns(marked, locations),
+         {:ok, _, replay, _warnings} <- :compile.noenv_forms(marked,
+           [:no_spawn_compiler_process, :from_core, :no_core_prepare, :no_auto_import, :return,
+            {:source, String.to_charlist(info.file)}]),
+         true <- matching_executable_chunks?(bytecode, replay) do
+      replayed_origins(marked, locations, final_fun_targets(bytecode))
+    else
+      _ -> %{}
+    end
+  rescue
+    _ -> %{}
+  end
+
+  # Only replay the pinned default lowering. Emit warnings from the original
+  # compilation and keep user-supplied compiler directives out of this pass.
+  defp replay_core(module, payload) do
+    with {:ok, forms} <- :elixir_erl.debug_info(:erlang_v1, module, payload, []),
+         [[:no_auto_import]] <- for({:attribute, _, :compile, options} <- forms, do: options),
+         {:ok, core, _warnings} <- :elixir_erl_compiler.erl_to_core(forms, []) do
+      {:ok, core}
+    end
+  end
+
+  defp largest_core_column(node, largest) do
+    Enum.reduce(:cerl.get_ann(node), largest, fn
+      {line, column}, largest when is_integer(line) and is_integer(column) -> max(column, largest)
+      _, largest -> largest
+    end)
+  end
+
+  defp mark_origin_columns(definitions, first_column) do
+    map_origin_sites(definitions, %{}, fn
+      {:fn, meta, clauses} = node, _parent, locations ->
+        case Keyword.fetch(meta, :exnative_origin_site) do
+          {:ok, site} ->
+            column = first_column + site
+            location = :erl_anno.location(:elixir_erl.get_ann(meta))
+            {{:fn, Keyword.put(meta, :column, column), clauses}, Map.put(locations, column, {site, location})}
+          :error -> {node, locations}
+        end
+      node, _, locations -> {node, locations}
+    end)
+  end
+
+  defp restore_origin_columns(core, locations) do
+    :cerl_trees.map(fn node ->
+      annotations = Enum.map(:cerl.get_ann(node), fn
+        {line, column} when is_integer(line) and is_map_key(locations, column) ->
+          elem(Map.fetch!(locations, column), 1)
+        annotation -> annotation
+      end)
+      :cerl.set_ann(node, annotations)
+    end, core)
+  end
+
+  defp matching_executable_chunks?(bytecode, replay) do
+    # An identity is accepted only when every original executable chunk,
+    # including code, lines, and the function table, is byte-for-byte identical.
+    ignored = [~c"Dbgi", ~c"Docs", ~c"ExCk"]
+    with {:ok, module, original} <- :beam_lib.all_chunks(bytecode),
+         {:ok, ^module, marked} <- :beam_lib.all_chunks(replay) do
+      Map.drop(Map.new(original), ignored) == Map.drop(Map.new(marked), ignored)
+    else
+      _ -> false
+    end
+  end
+
+  defp final_fun_targets(bytecode) do
+    with {:ok, {_, [{:atoms, atoms}, {~c"FunT", <<count::32, entries::binary>>}]}} <-
+           :beam_lib.chunks(bytecode, [:atoms, ~c"FunT"]),
+         true <- byte_size(entries) == count * 24 do
+      atoms = Map.new(atoms)
+      for <<index::32, arity::32, _label::32, _number::32, _captured::32, _uniq::32 <- entries>>,
+          {:ok, name} <- [Map.fetch(atoms, index)],
+          reduce: %{} do
+        targets -> Map.update(targets, name, [arity], &[arity | &1])
+      end
+    else
+      _ -> %{}
+    end
+  end
+
+  defp replayed_origins(core, locations, final_targets) do
+    :cerl_trees.fold(fn node, origins ->
+      annotations = :cerl.get_ann(node)
+      with :fun <- :cerl.type(node),
+           {:id, {0, 0, name}} <- List.keyfind(annotations, :id, 0),
+           [{line, column}] when is_integer(line) <- Enum.filter(annotations, &match?({line, _} when is_integer(line), &1)),
+           {:ok, {site, _}} <- Map.fetch(locations, column) do
+        origin =
+          case Map.get(final_targets, name, []) do
+            [arity] -> %{name: Atom.to_string(name), arity: arity}
+            _ -> nil
+          end
+        Map.update(origins, site, origin, fn _ -> nil end)
+      else
+        _ -> origins
+      end
+    end, %{}, core)
   end
 
   defp anonymous_origins(bytecode, definitions) do

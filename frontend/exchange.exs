@@ -46,10 +46,12 @@ defmodule ExNative.Frontend.Exchange do
 
   defp definitions(modules, file) do
     source = module_definitions(modules, file)
+    replays = for {module, %{origin_replay: replay}} <- modules, is_function(replay, 0),
+      into: %{}, do: {Atom.to_string(module), replay}
 
     (source ++ library_definitions(source, modules))
     |> EnumerableDelegates.add()
-    |> Closures.lift()
+    |> Closures.lift(replays)
     |> Enum.map(&%{&1 | implementation: Bindings.normalize(&1.implementation)})
   end
 
@@ -537,7 +539,7 @@ defmodule ExNative.Frontend.Exchange do
     end
   end
 
-  defp node({:fn, _, clauses}, id, file, origin) do
+  defp node({:fn, meta, clauses}, id, file, origin) do
     clauses = Enum.with_index(clauses, fn {:->, meta, [head, body]}, index ->
       origin = span(file, meta, origin)
       {patterns, guards} = case head do
@@ -552,7 +554,7 @@ defmodule ExNative.Frontend.Exchange do
       clause(patterns, guards, body, "#{id}.clause.#{index}", file, origin)
     end)
 
-    %{kind: "anonymous", clauses: clauses}
+    %{kind: "anonymous", clauses: clauses, origin_site: meta[:exnative_origin_site]}
   end
 
   defp node({:&, _, [{:/, _, [{name, _, context}, arity]}]}, _id, _file, _origin)

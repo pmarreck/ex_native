@@ -528,18 +528,19 @@ for style in direct reversed expanded; do
     done
 done
 origin=$(source_line binary-branch-closure 'def shared_prefix(') || die 'missing binary branch boundary origin'
-executable=$(artifact monitor-binary-branch-closure executable) || exit
 for tag in left leaf; do
     if [[ $tag == left ]]; then index=0; else index=1; fi
-    run 0 elixir -r "$sources/binary-branch-closure.ex" -e "$binary_branch_expression" -- shared_prefix "$tag"
     printf -v output_text -- '-shared_prefix/1-fun-%s-\n%s\n' "$index" "$origin"
-    expect_bytes "$stdout" "$output_text"
-    expect_bytes "$stderr" ''
-    run 0 "$executable" shared_prefix "$tag"
-    mapfile -t lines <"$stdout"
-    [[ ${#lines[@]} == 2 && ${lines[0]} =~ ^__exnative_fn_[0-9]+$ && ${lines[1]} == "$origin" ]] ||
-        die 'unexpected provenance for the shared-prefix instruction schedule'
-    expect_bytes "$stderr" $'** (RuntimeError) failure\n'
+    exact monitor-binary-branch-closure binary-branch-closure "$binary_branch_expression" \
+        "$output_text" $'** (RuntimeError) failure\n' shared_prefix "$tag"
+done
+origin=$(source_line binary-branch-closure 'def captured(') || die 'missing captured macro closure origin'
+for tag in false true; do
+    if [[ $tag == false ]]; then index=0; else index=1; fi
+    printf -v output_text -- '-captured/2-fun-%s-\n%s\n' "$index" "$origin"
+    exact monitor-binary-branch-closure binary-branch-closure "$binary_branch_expression" \
+        "$output_text" $'** (RuntimeError) failure\n' captured "$tag"
+    exact monitor-binary-branch-closure binary-branch-closure "$binary_branch_expression" $'live\nnormal\n' '' live "$tag"
 done
 
 message='no cond clause evaluated to a truthy value'
