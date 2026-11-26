@@ -37,3 +37,11 @@ fails the leaf. A short circuit can skip that read. The M3 fixture compares
 both outcomes with pinned Elixir and covers a guard-only failure and a normal
 return.
 [Named function fixture](../../tests/m3/functions.ex)
+
+Uncaught native integer division and remainder by zero include the original
+operator, both operands and the Erlang call frame. The M3 fixture checks the
+banner and application frames for both operations with fixed-width and
+arbitrary-precision operands. It also checks operand evaluation order and
+successful arithmetic. Bound `Exception.message/1` keeps the generic
+`ArithmeticError` message and a raw catch matches `:badarith`.
+[Arithmetic fixture](../../tests/m3/arithmetic-blame.ex)

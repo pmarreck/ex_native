@@ -84,6 +84,13 @@ check_numeric radix-base RadixInvalidBase 1 false ArgumentError before
 check_numeric zero ZeroDivisor 1 false ArithmeticError before
 check_numeric zero-big BigZeroDivisor 1 true ArithmeticError before
 
+for name in bitwise bitwise-big; do
+    evidence=$(artifact "$name" evidence) || exit
+    if grep -Eq 'ArithmeticCall|ArithmeticOperands|ArithmeticSite|integer_binary_at|integer_zero_divisor' "$evidence/main.rs"; then
+        die "unused arithmetic blame was emitted for $name"
+    fi
+done
+
 sort checked-fixtures >checked || exit
 jq -er 'keys[]' "$paths" | sort >built || exit
 find "$fixtures" -maxdepth 1 -name '*.ex' -printf '%f\n' | sed 's/\.ex$//' | sort >sources || exit

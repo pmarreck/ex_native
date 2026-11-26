@@ -190,7 +190,8 @@ hello=$(artifact hello executable) && pruned=$(artifact pruned executable) || ex
 cmp -s "$hello" "$pruned" || die 'unreached code changed the executable'
 hello_evidence=$(artifact hello evidence) && pruned_evidence=$(artifact pruned evidence) || exit
 cmp -s "$hello_evidence/main.rs" "$pruned_evidence/main.rs" || die 'unreached code changed emitted Rust'
-for word in spawn tokio ibig unreachable puts_integer puts_atom pcre2_compile_8 unicode_segmentation split_words exnative_float_short; do
+for word in spawn tokio ibig unreachable puts_integer puts_atom pcre2_compile_8 unicode_segmentation split_words exnative_float_short \
+    ArithmeticCall ArithmeticOperands ArithmeticSite integer_binary_at integer_zero_divisor; do
     if grep -Fq "$word" "$hello_evidence/main.rs"; then die "unreachable $word was emitted"; fi
 done
 check_json "$pruned_evidence/reachability.json" '

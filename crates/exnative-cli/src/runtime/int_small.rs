@@ -10,9 +10,10 @@ fn integer_binary(
     operation: BinaryOp,
     left: Integer,
     right: Integer,
+    /*exn:integer site*/
 ) -> Result<Integer, RuntimeError> {
     operation.checked(left, right).map_err(|error| match error {
-        CheckedError::ZeroDivisor => RuntimeError::Arithmetic,
+        CheckedError::ZeroDivisor => { /*exn:integer zero*/ }
         CheckedError::Overflow => RuntimeError::IntegerInvariant,
     })
 }

@@ -2,7 +2,7 @@
 enum RuntimeError {
     Io(std::io::Error),
     Arithmetic,
-    ArithmeticCall(&'static str, ArithmeticOperands),
+    /*exn:arithmetic variant*/
     SystemLimit,
     InvalidIntegerText,
     InvalidRadix,
@@ -81,14 +81,6 @@ enum RuntimeError {
     AtomWordInvariant,
 }
 
-impl std::fmt::Debug for ArithmeticOperands {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("ArithmeticOperands")
-            .finish_non_exhaustive()
-    }
-}
-
 #[derive(Debug)]
 struct BadArityFailure {
     function: &'static str,
@@ -134,7 +126,7 @@ struct NativeClauseAttempt {
     unexamined: bool,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct SourceFrame {
     module: &'static str,
     function: &'static str,
@@ -158,9 +150,7 @@ impl RuntimeError {
         if let Self::Source(failure) = &mut self
             && failure.callers.len()
                 + 1
-                + usize::from(
-                    failure.builtin.is_some() || matches!(failure.cause, Self::ArithmeticCall(..)),
-                )
+                + usize::from(failure.builtin.is_some() /*exn:arithmetic frame*/)
                 < DEFAULT_BACKTRACE_DEPTH
             && failure.callers.last().unwrap_or(&failure.origin) != &frame
         {
@@ -211,7 +201,7 @@ impl RuntimeError {
 
     fn class(&self) -> Option<&'static str> {
         Some(match self {
-            Self::Arithmetic | Self::ArithmeticCall(..) => "ArithmeticError",
+            Self::Arithmetic/*exn:arithmetic pattern*/ => "ArithmeticError",
             Self::SystemLimit | Self::RegexLimit(..) => "SystemLimitError",
             Self::InvalidIntegerText
             | Self::InvalidRadix
@@ -298,7 +288,7 @@ impl RuntimeError {
                 }
             };
         }
-        eprintln!("{self}");
+        /*exn:arithmetic report*/
         if include_source && let Self::Source(failure) = self {
             if let Self::SourceFunctionClause(function, Some(report)) = &failure.cause {
                 report_function_attempts(function, report);
@@ -426,7 +416,7 @@ impl std::fmt::Display for RuntimeError {
         match self {
             Self::Io(error) => error.fmt(formatter),
             Self::Source(failure) => failure.cause.fmt(formatter),
-            Self::Arithmetic | Self::ArithmeticCall(..) => {
+            Self::Arithmetic/*exn:arithmetic pattern*/ => {
                 write!(formatter, "** (ArithmeticError) {ARITHMETIC_ERROR_MESSAGE}")
             }
             Self::SystemLimit => {

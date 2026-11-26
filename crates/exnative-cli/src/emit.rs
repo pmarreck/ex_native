@@ -79,6 +79,7 @@ struct Representation<'a> {
     chardata: bool,
     bigint: bool,
     integer_runtime: bool,
+    native_arithmetic: bool,
     shapes: &'a Shapes,
     transfer_type: Type,
     match_exception_terms: &'a [Type],
@@ -318,7 +319,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         .contains_key("exception-message");
     let match_exception_terms = program.match_exception_terms();
     let finite_atom_words = !program.atom_words.is_empty();
-    let actor_frames = actor_frames::collect(program);
+    let (actor_frames, native_arithmetic) = actor_frames::collect(program);
     let persistent_maps = program.updates_maps();
     let representation = Representation {
         persistent_maps,
@@ -391,6 +392,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
                 .reachability
                 .capabilities
                 .contains_key("integer-arithmetic"),
+        native_arithmetic,
         shapes: &program.shapes,
         transfer_type: program.transfer_type,
         match_exception_terms: &match_exception_terms,
@@ -656,20 +658,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         );
     }
     if runtime_errors {
-        let arithmetic_operand = if representation
-            .actor_failures
-            .is_some_and(|failures| failures.arithmetic.is_some())
-        {
-            type_name(Type::Integer, representation)
-        } else {
-            Cow::Borrowed("()")
-        };
-        writeln!(
-            rust,
-            "struct ArithmeticOperands([{arithmetic_operand}; 2]);"
-        )
-        .unwrap();
-        rust.push_str(include_str!("runtime/int_error.rs"));
+        emit_error_runtime(&mut rust, representation);
         emit_match_exception_terms(&mut rust, representation);
         let ty = program.transfer_type;
         let type_text = type_name(ty, representation);
@@ -766,13 +755,9 @@ fn narrow_binary_length(length: &Integer) -> Option<i64> {
         rust.push_str("\nmod int_checked {\n");
         rust.push_str(include_str!("runtime/int_checked.rs"));
         rust.push_str("\n}\nuse int_checked::{BinaryOp, CheckedError, Unary};\n");
-        if bigint {
-            rust.push_str(include_str!("runtime/int_big.rs"));
-            if program.shapes.iter().next().is_some() {
-                rust.push_str(include_str!("runtime/integer_key.rs"));
-            }
-        } else {
-            rust.push_str(include_str!("runtime/int_small.rs"));
+        emit_integer_runtime(&mut rust, representation);
+        if bigint && program.shapes.iter().next().is_some() {
+            rust.push_str(include_str!("runtime/integer_key.rs"));
         }
         rust.push('\n');
     }
@@ -1025,6 +1010,117 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     fs::write(directory.join("Cargo.lock"), lock)?;
     fs::write(directory.join("source-map.json"), source_map)?;
     fs::write(directory.join("reachability.json"), report)
+}
+
+fn arithmetic_operands(representation: Representation<'_>) -> bool {
+    representation.native_arithmetic
+        || representation
+            .actor_failures
+            .is_some_and(|failures| failures.arithmetic.is_some())
+}
+
+fn emit_error_runtime(rust: &mut String, representation: Representation<'_>) {
+    let operands = arithmetic_operands(representation);
+    if operands {
+        let ty = type_name(Type::Integer, representation);
+        writeln!(rust, "struct ArithmeticOperands([{ty}; 2]);").unwrap();
+        rust.push_str(include_str!("runtime/int_operands.rs"));
+    }
+    let report = if representation.native_arithmetic {
+        r#"if include_source && let Self::ArithmeticCall(name, operands) = self.source_error() {
+            let [left, right] = &operands.0;
+            eprintln!("** (ArithmeticError) {ARITHMETIC_ERROR_MESSAGE}: {name}({left}, {right})");
+            eprintln!("    :erlang.{name}({left}, {right})");
+        } else {
+            eprintln!("{self}");
+        }"#
+    } else {
+        r#"eprintln!("{self}");"#
+    };
+    let retained = |fragment: &'static str| if operands { fragment } else { "" };
+    emit_runtime_template(
+        rust,
+        include_str!("runtime/int_error.rs"),
+        &[
+            (
+                "arithmetic variant",
+                retained("ArithmeticCall(&'static str, Box<ArithmeticOperands>),"),
+            ),
+            (
+                "arithmetic frame",
+                retained(" || matches!(failure.cause, Self::ArithmeticCall(..))"),
+            ),
+            (
+                "arithmetic pattern",
+                retained(" | Self::ArithmeticCall(..)"),
+            ),
+            ("arithmetic report", report),
+        ],
+    );
+}
+
+fn emit_integer_runtime(rust: &mut String, representation: Representation<'_>) {
+    let native = representation.native_arithmetic;
+    if native {
+        let inline = if representation.bigint {
+            "#[inline(always)]"
+        } else {
+            ""
+        };
+        emit_runtime_template(
+            rust,
+            include_str!("runtime/int_blame.rs"),
+            &[("integer wrapper inline", inline)],
+        );
+    }
+    let source = if representation.bigint {
+        include_str!("runtime/int_big.rs")
+    } else {
+        include_str!("runtime/int_small.rs")
+    };
+    let source = if native {
+        let signature = if representation.bigint {
+            "fn integer_binary_at("
+        } else {
+            "#[inline(always)]\nfn integer_binary_at("
+        };
+        Cow::Owned(source.replacen("fn integer_binary(", signature, 1))
+    } else {
+        Cow::Borrowed(source)
+    };
+    let site = |fragment: &'static str| if native { fragment } else { "" };
+    let zero = if native {
+        "integer_zero_divisor(site, left, right)"
+    } else {
+        "RuntimeError::Arithmetic"
+    };
+    emit_runtime_template(
+        rust,
+        &source,
+        &[
+            (
+                "integer site",
+                site("site: Option<&'static ArithmeticSite>,"),
+            ),
+            ("integer forward", site(", site")),
+            ("integer zero", zero),
+        ],
+    );
+}
+
+fn emit_runtime_template(rust: &mut String, source: &str, fragments: &[(&str, &str)]) {
+    // Expand only explicit slots before the generated Rust reaches Cargo.
+    let mut parts = source.split("/*exn:");
+    rust.push_str(parts.next().expect("runtime template source"));
+    for part in parts {
+        let (key, remainder) = part.split_once("*/").expect("closed runtime template slot");
+        let (_, fragment) = fragments
+            .iter()
+            .find(|(name, _)| *name == key)
+            .expect("known runtime template slot");
+        rust.push_str(fragment);
+        rust.push_str(remainder);
+    }
 }
 
 fn runtime_package(
@@ -3630,6 +3726,25 @@ fn expression<'a>(
             }
         }
         ExprKind::IntegerBinary(operation, left, right)
+            if representation.native_arithmetic
+                && let Some(name) = actor_division_name(&expr.kind)
+                && let Some(origin) = representation
+                    .actor_frames
+                    .get(&actor_frames::site(expr))
+                    .copied() =>
+        {
+            write!(rust, "integer_binary_at(BinaryOp::{operation:?}, ").unwrap();
+            expression(left, indices, rust, line, mappings, representation);
+            rust.push_str(", ");
+            expression(right, indices, rust, line, mappings, representation);
+            let origin = source_frame(origin, &expr.span);
+            write!(
+                rust,
+                ", Some(&ArithmeticSite {{ name: {name:?}, origin: {origin} }}))?"
+            )
+            .unwrap();
+        }
+        ExprKind::IntegerBinary(operation, left, right)
             if representation
                 .actor_failures
                 .is_some_and(|failures| failures.arithmetic.is_some())
@@ -3650,7 +3765,7 @@ fn expression<'a>(
             };
             let error = sourced_error(
                 format!(
-                    "RuntimeError::ArithmeticCall({name:?}, ArithmeticOperands([_left, _right]))"
+                    "RuntimeError::ArithmeticCall({name:?}, Box::new(ArithmeticOperands([_left, _right])))"
                 ),
                 Some(origin),
                 &expr.span,
@@ -6878,8 +6993,13 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
     let shapes = representation.shapes;
     let coerce_reason = |value: &str, ty| coerce(value, ty, layout.reason, shapes);
     let mut reason = String::from("match _try_error.source_error() { ");
+    let arithmetic = if arithmetic_operands(representation) {
+        "Arithmetic | RuntimeError::ArithmeticCall(..)"
+    } else {
+        "Arithmetic"
+    };
     for (variant, tag) in [
-        ("Arithmetic | RuntimeError::ArithmeticCall(..)", "badarith"),
+        (arithmetic, "badarith"),
         ("CondClause", "cond_clause"),
         (
             "NonAtomArgument | RuntimeError::MathArgument(..) | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..)",

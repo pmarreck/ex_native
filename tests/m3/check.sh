@@ -441,6 +441,30 @@ check bound-rescue-div-big bound-rescue-division NativeBoundRescueDivision.big $
 check bound-rescue-div-big bound-rescue-division NativeBoundRescueDivision.big $'41152263004115226300\n1\n41152263004115226300\n1\n' 123456789012345678901 3
 check bound-rescue-div-promoted bound-rescue-division NativeBoundRescueDivision.quotient_at_limit $'9223372036854775808\n'
 expect_bytes "$stderr" ''
+arithmetic_blame() {
+    local entry=$1 operator=$2 operand=$3 function banner frames
+    shift 3
+    pair 1 "arithmetic-blame-$entry" arithmetic-blame "NativeArithmeticBlame.$entry" "$operator" "$@"
+    expect_bytes "$stdout" $'left\nright\n'
+    printf -v banner '** (ArithmeticError) bad argument in arithmetic expression: %s(%s, 0)\n    :erlang.%s(%s, 0)\n' \
+        "$operator" "$operand" "$operator" "$operand"
+    [[ $(head -n 2 beam.err) == "${banner%$'\n'}" ]] || die 'wrong pinned arithmetic blame'
+    frames=$(grep -F "    $sources/arithmetic-blame.ex:" beam.err) || die 'missing pinned arithmetic frames'
+    if [[ $operator == div ]]; then function=divide; else function=remainder; fi
+    [[ $frames == *"NativeArithmeticBlame.$function/2"* &&
+        $frames == *"NativeArithmeticBlame.$entry/0"* ]] || die 'wrong pinned arithmetic frames'
+    expect_bytes "$stderr" "$banner$frames"$'\n'
+}
+for operation in div rem; do
+    arithmetic_blame small "$operation" -17 zero
+    arithmetic_blame wide "$operation" 123456789012345678901 123456789012345678901 0
+done
+check_clean arithmetic-blame-small arithmetic-blame NativeArithmeticBlame.small $'left\nright\n-5\n' div nonzero
+check_clean arithmetic-blame-small arithmetic-blame NativeArithmeticBlame.small $'left\nright\n-2\n' rem nonzero
+check_clean arithmetic-blame-wide arithmetic-blame NativeArithmeticBlame.wide $'left\nright\n9223372036854775808\n' div -9223372036854775808 -1
+check_clean arithmetic-blame-wide arithmetic-blame NativeArithmeticBlame.wide $'left\nright\n0\n' rem -9223372036854775808 -1
+no_dependencies arithmetic-blame-small integer-arithmetic
+check_graph arithmetic-blame-wide '.dependencies == ["ibig"] and (.capabilities | has("integer-arithmetic"))'
 for entry in unproven_parse unproven_float; do
     run 1 exn check "$sources/bound-rescue-division.ex" --native --entry "NativeBoundRescueDivision.$entry/0" --diagnostics json
     tail -n 1 "$stderr" | jq -e --arg file "$sources/bound-rescue-division.ex" --arg entry "NativeBoundRescueDivision.$entry/0" '

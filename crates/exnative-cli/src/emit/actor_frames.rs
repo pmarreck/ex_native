@@ -12,28 +12,39 @@ pub(super) fn site(expression: &TypedExpr) -> Site<'_> {
     (&expression.id, &span.file, span.line, span.column)
 }
 
-pub(super) fn collect(program: &Program) -> Frames<'_> {
+pub(super) fn collect(program: &Program) -> (Frames<'_>, bool) {
     let mut frames = BTreeMap::new();
     let native = program.target == crate::analysis::Target::Native;
-    if program.actor_failures.is_some() || (native && has_native_failure(program)) {
+    let (native_frames, native_arithmetic) = if native {
+        native_failures(program)
+    } else {
+        (false, false)
+    };
+    if program.actor_failures.is_some() || native_frames {
         for function in program.functions.values() {
             collect_calls(&function.body, &function.origin, true, native, &mut frames);
         }
     }
-    frames
+    (frames, native_arithmetic)
 }
 
-fn has_native_failure(program: &Program) -> bool {
-    program.functions.values().any(|function| {
-        let mut has_failure = false;
+fn native_failures(program: &Program) -> (bool, bool) {
+    let mut has_failure = false;
+    let mut has_arithmetic = false;
+    for function in program.functions.values() {
         function.body.walk(&mut |expression| {
-            has_failure |= native_failure(expression);
+            has_arithmetic |= actor_division_name(&expression.kind).is_some();
+            has_failure |= native_match_failure(expression);
         });
-        has_failure
-    })
+    }
+    (has_failure || has_arithmetic, has_arithmetic)
 }
 
 fn native_failure(expression: &TypedExpr) -> bool {
+    actor_division_name(&expression.kind).is_some() || native_match_failure(expression)
+}
+
+fn native_match_failure(expression: &TypedExpr) -> bool {
     matches!(
         expression.kind,
         ExprKind::Case {

@@ -846,6 +846,8 @@
         bound-rescue-div-small = applicationFor patternFixtures "bound-rescue-division" "NativeBoundRescueDivision.small/0" null;
         bound-rescue-div-big = applicationFor patternFixtures "bound-rescue-division" "NativeBoundRescueDivision.big/0" bigintVendor;
         bound-rescue-div-promoted = applicationFor patternFixtures "bound-rescue-division" "NativeBoundRescueDivision.quotient_at_limit/0" bigintVendor;
+        arithmetic-blame-small = applicationFor patternFixtures "arithmetic-blame" "NativeArithmeticBlame.small/0" null;
+        arithmetic-blame-wide = applicationFor patternFixtures "arithmetic-blame" "NativeArithmeticBlame.wide/0" bigintVendor;
         bound-rescue-structural = applicationFor patternFixtures "bound-rescue-structural" "NativeBoundRescueStructural.main/0" null;
         cleanup-match-terms = applicationFor patternFixtures "cleanup" "NativeCleanup.rescued_match_terms/0" null;
         cleanup-throw = applicationFor patternFixtures "cleanup" "NativeCleanup.caught_throw/0" null;

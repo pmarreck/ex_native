@@ -77,15 +77,16 @@ fn integer_binary(
     operation: BinaryOp,
     left: Integer,
     right: Integer,
+    /*exn:integer site*/
 ) -> Result<Integer, RuntimeError> {
-    if let (Integer::Small(left), Integer::Small(right)) = (&left, &right) {
-        match operation.checked(*left, *right) {
+    if let (Integer::Small(small_left), Integer::Small(small_right)) = (&left, &right) {
+        match operation.checked(*small_left, *small_right) {
             Ok(result) => return Ok(Integer::Small(result)),
-            Err(CheckedError::ZeroDivisor) => return Err(RuntimeError::Arithmetic),
+            Err(CheckedError::ZeroDivisor) => return Err(/*exn:integer zero*/),
             Err(CheckedError::Overflow) => {}
         }
     }
-    integer_binary_promoted(operation, left, right)
+    integer_binary_promoted(operation, left, right /*exn:integer forward*/)
 }
 
 #[cold]
@@ -94,9 +95,10 @@ fn integer_binary_promoted(
     operation: BinaryOp,
     left: Integer,
     right: Integer,
+    /*exn:integer site*/
 ) -> Result<Integer, RuntimeError> {
     if operation.needs_nonzero_rhs() && right.is_zero() {
-        return Err(RuntimeError::Arithmetic);
+        return Err(/*exn:integer zero*/);
     }
     if matches!(operation, BinaryOp::ShiftLeft | BinaryOp::ShiftRight) && right.is_zero() {
         return Ok(left);
