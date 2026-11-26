@@ -38,25 +38,25 @@ impl Binary {
         }
     }
 
-    fn bit_slice(source: Self, start: usize, width: usize) -> Self {
+    fn bit_slice(&self, start: usize, width: usize) -> Self {
         debug_assert!(width.is_multiple_of(8));
-        debug_assert!(start + width <= source.as_bytes().len() * 8);
+        debug_assert!(start + width <= self.as_bytes().len() * 8);
         if width == 0 {
             return Self::Literal(&[]);
         }
         let len = width / 8;
-        if let Self::Literal(bytes) = source
+        if let Self::Literal(bytes) = self
             && start.is_multiple_of(8)
         {
             return Self::Literal(&bytes[start / 8..start / 8 + len]);
         }
         if start.is_multiple_of(8)
-            && let Some(view) = source.buffer_slice(start / 8, len)
+            && let Some(view) = self.buffer_slice(start / 8, len)
         {
             return view;
         }
         Self::Slice(crate::ExnShared::new(BinarySlice {
-            source,
+            source: self.clone(),
             start,
             len,
             packed: crate::ExnOnceCell::new(),
@@ -226,7 +226,7 @@ impl BitView<'_> {
 
     fn binary_slice(&self, offset: usize, width: usize) -> Binary {
         debug_assert!(offset + width <= self.bits);
-        Binary::bit_slice(self.backing.clone(), self.start + offset, width)
+        self.backing.bit_slice(self.start + offset, width)
     }
 
     fn bitstring_slice(&self, offset: usize, width: usize) -> Bitstring {
