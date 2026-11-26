@@ -67,6 +67,7 @@ defmodule ExNative.Frontend.Exchange do
         frames = Map.get(info.with_frames, key, [])
         {body, with_helpers} = annotate_with_frames(body, frames)
         origins = Enum.reject(Map.get(info.anonymous_origins, key, []), &MapSet.member?(with_helpers, {&1.name, &1.arity}))
+        float_frame = Map.get(Map.get(info, :float_frames, %{}), key)
 
         definition = %{
           module: module,
@@ -75,6 +76,8 @@ defmodule ExNative.Frontend.Exchange do
           arity: arity,
           function_mfa: if(body.kind == "clauses", do: Exception.format_mfa(String.to_existing_atom(module_atom), name, arity)),
           public: visibility == :def,
+          direct_float_frame: body.kind == "direct" and
+            float_frame == {Path.expand(body.body.span.file), body.body.span.line},
           span: origin,
           specs: Map.get(contracts, key, []),
           anonymous_origins: origins,

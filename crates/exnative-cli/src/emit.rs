@@ -3852,11 +3852,12 @@ fn expression<'a>(
             let left = float_operand("_left", left.ty, representation.bigint);
             let right = float_operand("_right", right.ty, representation.bigint);
             let operator = operation.symbol();
-            write!(
-                rust,
-                "; Float(checked_float(({left}) {operator} ({right}))?.to_bits()) }}"
-            )
-            .unwrap();
+            write!(rust, "; Float(checked_float(({left}) {operator} ({right}))").unwrap();
+            if let Some(origin) = representation.actor_frames.get(&actor_frames::site(expr)) {
+                let error = located_error("error".into(), origin, &expr.span);
+                write!(rust, ".map_err(|error| {error})").unwrap();
+            }
+            rust.push_str("?.to_bits()) }");
         }
         ExprKind::IntegerRadix {
             operation,

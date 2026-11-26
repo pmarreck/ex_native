@@ -1354,6 +1354,8 @@ pub struct Reachability {
 pub struct LoweredFunction {
     pub span: Span,
     pub origin: FunctionId,
+    pub origin_verified: bool,
+    pub direct_float_frame: bool,
     pub params: Vec<(u32, Type)>,
     pub body: TypedExpr,
     pub tail: FunctionTail,
@@ -3768,11 +3770,16 @@ impl Analyzer<'_> {
         }
         self.stack.pop();
         self.active.remove(&instance);
+        let direct_float_frame = function.direct_float_frame
+            && matches!(&body.kind, ExprKind::FloatBinary(_, left, right)
+                if left.ty == Type::Float && right.ty == Type::Float);
         self.lowered.insert(
             instance.clone(),
             LoweredFunction {
                 span: function.span.clone(),
                 origin,
+                origin_verified: !function.lifted || function.stack_origin.is_some(),
+                direct_float_frame,
                 params,
                 body,
                 tail: FunctionTail::Ordinary,

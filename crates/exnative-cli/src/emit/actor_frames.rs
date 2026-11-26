@@ -20,9 +20,25 @@ pub(super) fn collect(program: &Program) -> (Frames<'_>, bool) {
     } else {
         (false, false)
     };
-    if program.actor_failures.is_some() || native_frames {
+    let native_float_frames = native
+        && program
+            .functions
+            .values()
+            .any(|function| function.direct_float_frame);
+    if program.actor_failures.is_some() || native_frames || native_float_frames {
         for function in program.functions.values() {
-            collect_calls(&function.body, &function.origin, true, native, &mut frames);
+            if native_float_frames && function.direct_float_frame {
+                frames.insert(site(&function.body), &function.origin);
+            }
+            let callers = !native_float_frames || function.origin_verified;
+            collect_calls(
+                &function.body,
+                &function.origin,
+                true,
+                native,
+                callers,
+                &mut frames,
+            );
         }
     }
     (frames, native_arithmetic)
@@ -64,6 +80,7 @@ fn collect_calls<'a>(
     origin: &'a FunctionId,
     tail: bool,
     native: bool,
+    callers: bool,
     frames: &mut Frames<'a>,
 ) {
     let failure = if native {
@@ -71,7 +88,7 @@ fn collect_calls<'a>(
     } else {
         actor_failure(expression)
     };
-    if failure || (!tail && matches!(expression.kind, ExprKind::Call(..))) {
+    if failure || (callers && !tail && matches!(expression.kind, ExprKind::Call(..))) {
         frames.insert(site(expression), origin);
     }
     for child in expression.children() {
@@ -80,7 +97,7 @@ fn collect_calls<'a>(
             ExprKind::ActorSpawn { body, .. } => ptr::eq(child, body.as_ref()),
             kind => tail && is_tail_child(kind, child),
         };
-        collect_calls(child, origin, child_is_tail, native, frames);
+        collect_calls(child, origin, child_is_tail, native, callers, frames);
     }
 }
 

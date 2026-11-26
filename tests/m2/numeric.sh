@@ -22,6 +22,9 @@ check_numeric() {
     run "$status" elixir -r "$source_file" -e "$module.main()"
     cmp -s "$stdout" reference || { diff -u reference "$stdout" >&2; die "wrong oracle output for $name"; }
     if ((status)); then grep -Fq "$exception" "$stderr" || die "wrong oracle exception for $name"; fi
+    if [[ $name == float-zero || $name == float-overflow ]]; then
+        sed -n '1,3p' "$stderr" > beam-float-error || exit
+    fi
 
     executable=$(artifact "$name" executable) && evidence=$(artifact "$name" evidence) || exit
     run "$status" "$executable"
@@ -29,6 +32,9 @@ check_numeric() {
     if ((status)); then
         grep -Fq "$exception" "$stderr" || die "wrong native exception for $name"
         if grep -Fq panicked "$stderr"; then die "native panic for $name"; fi
+        if [[ $name == float-zero || $name == float-overflow ]]; then
+            diff -u beam-float-error "$stderr" || die "float source frames differ for $name"
+        fi
     else
         expect_bytes "$stderr" ''
     fi

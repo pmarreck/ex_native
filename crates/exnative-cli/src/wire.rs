@@ -43,6 +43,8 @@ pub struct Function {
     pub adapter_fallback: bool,
     pub public: bool,
     #[serde(default)]
+    pub direct_float_frame: bool,
+    #[serde(default)]
     pub lifted: bool,
     #[serde(default)]
     pub stack_origin: Option<StackOrigin>,

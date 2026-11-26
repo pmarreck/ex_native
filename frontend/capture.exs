@@ -88,7 +88,8 @@ defmodule ExNative.Frontend.Capture do
       {:ok, {^module, [debug_info: {:debug_info_v1, :elixir_erl, {:elixir_v1, info, typespecs}}]}} ->
         origins = anonymous_origins(bytecode, info.definitions)
         with_frames = with_frames(bytecode, info.definitions)
-        {module, Map.merge(info, %{typespecs: typespecs, anonymous_origins: origins, with_frames: with_frames})}
+        float_frames = direct_float_frames(bytecode, info.definitions)
+        {module, Map.merge(info, %{typespecs: typespecs, anonymous_origins: origins, with_frames: with_frames, float_frames: float_frames})}
 
       _other ->
         raise ArgumentError, "missing supported Elixir debug information for #{inspect(module)}"
@@ -365,6 +366,51 @@ defmodule ExNative.Frontend.Capture do
       {:ok, module, code, lines}
     else
       _ -> :error
+    end
+  end
+
+  defp direct_float_frames(bytecode, definitions) do
+    operations = %{:+ => :fadd, :- => :fsub, :* => :fmul, :/ => :fdiv}
+    candidates =
+      for {key, visibility, _, [{_, _, [], {{:., _, [:erlang, operation]}, _, [left, right]}}]} <- definitions,
+          visibility in [:def, :defp],
+          float_operand?(left) and float_operand?(right),
+          {:ok, opcode} <- [Map.fetch(operations, operation)],
+          into: %{},
+          do: {key, {operation, opcode}}
+
+    with false <- map_size(candidates) == 0,
+         {:ok, _, code, lines} <- beam_locations(bytecode) do
+      for {:function, name, arity, _, instructions} <- code,
+          key = {name, arity},
+          {:ok, {operation, opcode}} <- [Map.fetch(candidates, key)],
+          {path, line} <- [direct_float_frame(instructions, lines, operation, opcode)],
+          into: %{},
+          do: {key, {path, line}}
+    else
+      _ -> %{}
+    end
+  end
+
+  defp float_operand?(value) when is_number(value), do: true
+  defp float_operand?({name, _, context}) when is_atom(name) and is_atom(context), do: true
+  defp float_operand?(_value), do: false
+
+  # A source body with one arithmetic expression cannot account for both a
+  # generic BIF and a floating instruction. Qualify only the single bare site.
+  defp direct_float_frame(instructions, lines, operation, opcode) do
+    {_, sites} =
+      Enum.reduce(instructions, {nil, []}, fn
+        {:line, index}, {_, sites} -> {Map.get(lines, index), sites}
+        {:bif, ^opcode, {:f, 0}, _, _}, {location, sites} -> {location, [location | sites]}
+        {:bif, ^operation, _, _, _}, {location, sites} -> {location, [nil | sites]}
+        {:gc_bif, ^operation, _, _, _, _}, {location, sites} -> {location, [nil | sites]}
+        _, state -> state
+      end)
+
+    case sites do
+      [location] -> location
+      _ -> nil
     end
   end
 
