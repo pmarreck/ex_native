@@ -92,6 +92,7 @@ struct Representation<'a> {
     actor_exit: Type,
     actor_failures: Option<&'a ActorFailures>,
     actor_frames: &'a actor_frames::Frames<'a>,
+    native_frame_files: &'a BTreeMap<&'a FunctionId, (&'a str, &'a str)>,
     native_float_multiply: &'a actor_frames::FloatMultiplySites<'a>,
     optional_guard_bindings: Option<&'a BTreeMap<u32, usize>>,
 }
@@ -321,6 +322,18 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
     let match_exception_terms = program.match_exception_terms();
     let finite_atom_words = !program.atom_words.is_empty();
     let (actor_frames, native_arithmetic, native_float_multiply) = actor_frames::collect(program);
+    let native_frame_files = if program.target == Target::Native {
+        program
+            .functions
+            .values()
+            .filter_map(|function| {
+                let file = function.native_frame_file.as_deref()?;
+                Some((&function.origin, (function.span.file.as_str(), file)))
+            })
+            .collect()
+    } else {
+        BTreeMap::new()
+    };
     let persistent_maps = program.updates_maps();
     let representation = Representation {
         persistent_maps,
@@ -406,6 +419,7 @@ pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io
         actor_exit: program.actor_exit,
         actor_failures: program.actor_failures.as_ref(),
         actor_frames: &actor_frames,
+        native_frame_files: &native_frame_files,
         native_float_multiply: &native_float_multiply,
         optional_guard_bindings: None,
     };
@@ -2816,7 +2830,7 @@ fn expression<'a>(
                     .match_exception_terms
                     .binary_search(&arguments.ty)
                     .expect("source error arguments retained");
-                let frame = source_frame(origin, &expr.span);
+                let frame = source_frame(origin, &expr.span, representation);
                 format!(
                     "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, origin_arguments: Some(Box::new(MatchExceptionTerm::V{member}(_source_arguments))), builtin: None, callers: Vec::new() }}))"
                 )
@@ -3816,7 +3830,7 @@ fn expression<'a>(
             expression(left, indices, rust, line, mappings, representation);
             rust.push_str(", ");
             expression(right, indices, rust, line, mappings, representation);
-            let origin = source_frame(origin, &expr.span);
+            let origin = source_frame(origin, &expr.span, representation);
             write!(
                 rust,
                 ", Some(&ArithmeticSite {{ name: {name:?}, origin: {origin} }}))?"
@@ -3897,7 +3911,7 @@ fn expression<'a>(
                 } else {
                     ("error", "error")
                 };
-                let error = located_error(cause.into(), origin, &expr.span);
+                let error = located_error(cause.into(), origin, &expr.span, representation);
                 write!(rust, ".map_err(|{parameter}| {error})").unwrap();
             }
             rust.push_str("?.to_bits()) }");
@@ -4745,7 +4759,7 @@ fn expression<'a>(
                         .match_exception_terms
                         .binary_search(&arguments)
                         .expect("actor BIF arguments retained");
-                    let frame = source_frame(origin, &expr.span);
+                    let frame = source_frame(origin, &expr.span, representation);
                     format!(
                         r#"RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, origin_arguments: None, builtin: Some(BuiltinFrame {{ function: "is_map_key", arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{key}, {bad_value}]))) }}), callers: Vec::new() }}))"#
                     )
@@ -5583,7 +5597,7 @@ fn expression<'a>(
                 ")"
             });
             if let Some(origin) = representation.actor_frames.get(&actor_frames::site(expr)) {
-                let frame = source_frame(origin, &expr.span);
+                let frame = source_frame(origin, &expr.span, representation);
                 write!(rust, ".map_err(|error| error.with_source_frame({frame}))").unwrap();
             }
             rust.push('?');
@@ -6442,6 +6456,7 @@ fn list_sequence(
             ),
             owner,
             span,
+            representation,
         );
         format!(
             "usize::try_from({count}u64).ok().and_then(|count| _list.drop_prefix(count)).ok_or_else(|| {error})?"
@@ -6840,7 +6855,7 @@ fn actor_sourced_delay(
             .actor_failures
             .is_some_and(|failures| failures.timeout_value.is_some())
     {
-        let error = located_error("error".into(), origin, span);
+        let error = located_error("error".into(), origin, span, representation);
         return format!("{delay}.map_err(|error| {error})");
     }
     delay.to_owned()
@@ -6994,23 +7009,33 @@ fn sourced_error(
 ) -> String {
     match origin {
         Some(origin) if representation.actor_failures.is_some() => {
-            located_error(error, origin, span)
+            located_error(error, origin, span, representation)
         }
         _ => error,
     }
 }
 
-fn located_error(error: String, origin: &FunctionId, span: &Span) -> String {
-    let origin = source_frame(origin, span);
+fn located_error(
+    error: String,
+    origin: &FunctionId,
+    span: &Span,
+    representation: Representation<'_>,
+) -> String {
+    let origin = source_frame(origin, span, representation);
     format!(
         "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {origin}, origin_arguments: None, builtin: None, callers: Vec::new() }}))"
     )
 }
 
-fn source_frame(origin: &FunctionId, span: &Span) -> String {
+fn source_frame(origin: &FunctionId, span: &Span, representation: Representation<'_>) -> String {
+    let file = representation
+        .native_frame_files
+        .get(origin)
+        .filter(|(source, _)| *source == span.file.as_str())
+        .map_or(span.file.as_str(), |(_, file)| *file);
     format!(
         "SourceFrame {{ module: {:?}, function: {:?}, arity: {}, file: {:?}, line: {}, column: {} }}",
-        origin.module, origin.name, origin.arity, span.file, span.line, span.column
+        origin.module, origin.name, origin.arity, file, span.line, span.column
     )
 }
 
@@ -7051,7 +7076,7 @@ fn located_bif_error(
             .match_exception_terms
             .binary_search(&arguments)
             .expect("actor BIF arguments retained");
-        let frame = source_frame(origin, &expression.span);
+        let frame = source_frame(origin, &expression.span, representation);
         let values = values(arguments);
         format!(
             "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, origin_arguments: None, builtin: Some(BuiltinFrame {{ function: {function:?}, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{values}]))) }}), callers: Vec::new() }}))"

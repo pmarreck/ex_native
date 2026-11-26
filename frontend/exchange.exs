@@ -78,6 +78,7 @@ defmodule ExNative.Frontend.Exchange do
           function_mfa: if(body.kind == "clauses", do: Exception.format_mfa(String.to_existing_atom(module_atom), name, arity)),
           public: visibility == :def,
           direct_float_frame: float_frame,
+          native_frame_file: native_frame_file(info, file, meta, clauses),
           span: origin,
           specs: Map.get(contracts, key, []),
           anonymous_origins: origins,
@@ -117,6 +118,34 @@ defmodule ExNative.Frontend.Exchange do
 
       _ -> false
     end)
+  end
+
+  defp native_frame_file(%{file: file, relative_file: relative}, file, meta, clauses)
+       when is_binary(relative) and relative != file do
+    ordinary_definition = fn metadata ->
+      Enum.all?([:file, :keep, :context, :generated], &(not Keyword.has_key?(metadata, &1)))
+    end
+
+    if ordinary_definition.(meta) and
+         Enum.all?(clauses, fn {metadata, _params, _guards, body} ->
+           ordinary_definition.(metadata) and not has_explicit_source_file?(body)
+         end) do
+      relative
+    end
+  end
+
+  defp native_frame_file(_info, _file, _meta, _clauses), do: nil
+
+  defp has_explicit_source_file?(body) do
+    {_, found} =
+      Macro.prewalk(body, false, fn
+        {_, metadata, _} = node, found when is_list(metadata) ->
+          {node, found or Keyword.has_key?(metadata, :file) or Keyword.has_key?(metadata, :keep)}
+
+        node, found -> {node, found}
+      end)
+
+    found
   end
 
   defp library_definitions(source, modules) do

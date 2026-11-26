@@ -261,14 +261,14 @@ fn emit_case<'a>(
         let runtime = format!("RuntimeError::{error}");
         let runtime = if let MatchFailure::WithElse(Some(frames)) = failure {
             let error = if report_source {
-                located_error(runtime, &frames.helper, &expr.span)
+                located_error(runtime, &frames.helper, &expr.span, representation)
             } else {
                 sourced_error(runtime, Some(&frames.helper), &expr.span, representation)
             };
             if let Some(caller) = &frames.caller {
                 format!(
                     "{error}.with_source_frame({})",
-                    source_frame(caller, &expr.span)
+                    source_frame(caller, &expr.span, representation)
                 )
             } else {
                 error
@@ -278,7 +278,7 @@ fn emit_case<'a>(
                 MatchFailure::Assignment(Some(span)) => span,
                 _ => &expr.span,
             };
-            located_error(runtime, origin, span)
+            located_error(runtime, origin, span, representation)
         } else {
             sourced_error(runtime, origin, &expr.span, representation)
         };

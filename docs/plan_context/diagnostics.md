@@ -55,7 +55,9 @@ generic arithmetic diagnostic.
 [Float multiplication fixture](../../tests/m3/float-multiply-blame.ex)
 
 Pinned Elixir stores the stacktrace filename at compilation and may shorten an
-absolute source path beneath the compile working directory. The native error
-frame currently retains the supplied source path. Verification for this
-difference needs a single compilation of each executable and launches from
-two working directories.
+absolute source path beneath the compile working directory. Native frames
+use that compiled spelling for qualified ordinary source definitions. The
+same compiled native and BEAM artifacts matched when launched from two
+working directories. Builds compiled from outside the project used absolute
+paths in both cases. Raw source maps and explicit macro or file locations
+keep their original spelling.

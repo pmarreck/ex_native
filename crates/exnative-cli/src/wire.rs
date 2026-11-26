@@ -45,6 +45,8 @@ pub struct Function {
     #[serde(default)]
     pub direct_float_frame: Option<DirectFloatFrame>,
     #[serde(default)]
+    pub native_frame_file: Option<String>,
+    #[serde(default)]
     pub lifted: bool,
     #[serde(default)]
     pub stack_origin: Option<StackOrigin>,

@@ -486,6 +486,15 @@ check_clean float-multiply-blame float-multiply-blame NativeFloatMultiplyBlame.m
 check_clean float-multiply-blame float-multiply-blame NativeFloatMultiplyBlame.main \
     $'raw badarith\n' catch -1.0e308 9.0
 check_graph float-multiply-blame '.dependencies == ["otp-ryu"] and (.capabilities | has("float-formatting"))'
+(
+    mkdir -p frame-file/src && cd frame-file || exit
+    cp "$sources/float-multiply-blame.ex" src/failure.ex || exit
+    run 0 exn emit-rust "$PWD/src/failure.ex" --entry NativeFloatMultiplyBlame.main/0 --native --out-dir generated
+    grep -Eq 'function: "multiply", arity: 2, file: "src/failure.ex"' generated/src/main.rs ||
+        die 'compiled native frame lost the pinned relative filename'
+    jq -e --arg file "$PWD/src/failure.ex" 'any(.[]; .source.file == $file)' generated/source-map.json >/dev/null ||
+        die 'diagnostic frame filename replaced the original source map path'
+) || exit
 for entry in unproven_parse unproven_float; do
     run 1 exn check "$sources/bound-rescue-division.ex" --native --entry "NativeBoundRescueDivision.$entry/0" --diagnostics json
     tail -n 1 "$stderr" | jq -e --arg file "$sources/bound-rescue-division.ex" --arg entry "NativeBoundRescueDivision.$entry/0" '

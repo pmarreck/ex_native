@@ -1354,6 +1354,7 @@ pub struct Reachability {
 pub struct LoweredFunction {
     pub span: Span,
     pub origin: FunctionId,
+    pub native_frame_file: Option<String>,
     pub origin_verified: bool,
     pub direct_float_frame: Option<DirectFloatFrame>,
     pub params: Vec<(u32, Type)>,
@@ -3780,6 +3781,10 @@ impl Analyzer<'_> {
             LoweredFunction {
                 span: function.span.clone(),
                 origin,
+                native_frame_file: function
+                    .native_frame_file
+                    .clone()
+                    .filter(|_| !function.lifted),
                 origin_verified: !function.lifted || function.stack_origin.is_some(),
                 direct_float_frame,
                 params,
