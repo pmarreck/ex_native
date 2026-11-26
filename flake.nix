@@ -1316,6 +1316,12 @@
           monitor-tuple-element = applicationTargetWith "actor" ./tests/m9 "tuple-element" "NativeActorTupleElement.main/0" {
             inherit actorVendor;
           };
+          runtime-tuple-element = applicationFor ./tests/m9 "runtime-tuple-element" "NativeRuntimeTupleElement.main/0" bigintVendor;
+          handled-tuple-element = applicationFor ./tests/m9 "runtime-tuple-element" "NativeRuntimeTupleElement.handled/0" bigintVendor;
+          monitor-runtime-tuple-element = applicationTargetWith "actor" ./tests/m9 "runtime-tuple-element" "NativeRuntimeTupleElement.monitored/0" {
+            inherit actorVendor;
+            cargoVendor = bigintVendor;
+          };
           monitor-atom-binary = applicationTargetWith "actor" ./tests/m9 "atom-binary" "NativeActorAtomBinary.main/0" {
             inherit actorVendor;
           };

@@ -100,6 +100,9 @@ fn actor_failure(expression: &TypedExpr) -> bool {
             } | ExprKind::Project {
                 projection: Projection::ActorTupleElement { .. },
                 ..
+            } | ExprKind::DynamicTupleElement {
+                actor_arguments: Some(_),
+                ..
             } | ExprKind::BitSize {
                 actor_arguments: Some(_),
                 ..

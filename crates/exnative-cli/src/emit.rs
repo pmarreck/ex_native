@@ -1939,6 +1939,52 @@ fn project_with_tuple_error(
     }
 }
 
+fn tuple_element_at(
+    value: &str,
+    ty: Type,
+    result: Type,
+    error: &impl Fn(&str) -> String,
+    representation: Representation<'_>,
+) -> String {
+    let shapes = representation.shapes;
+    match shapes.get(ty) {
+        Some(Shape::Tuple(fields)) => {
+            let mut read = String::from("match _position { ");
+            for (index, &field) in fields.iter().enumerate() {
+                let field = coerce(&format!("({value}).{index}.clone()"), field, result, shapes);
+                write!(read, "Some({index}) => {field}, ").unwrap();
+            }
+            write!(
+                read,
+                "_ => return Err({}), }}",
+                error("TupleElementIndex(false)")
+            )
+            .unwrap();
+            read
+        }
+        Some(Shape::Union(members)) => {
+            let Type::Shape(id) = ty else { unreachable!() };
+            let mut read = format!("match {value} {{ ");
+            for (index, &member) in members.iter().enumerate() {
+                let field = tuple_element_at("_member", member, result, error, representation);
+                write!(read, "Shape{id}::V{index}(_member) => {field}, ").unwrap();
+            }
+            read.push('}');
+            read
+        }
+        _ => {
+            let negative = if representation.bigint {
+                "match &_index { Integer::Small(value) => *value < 0, Integer::Big(value) => value.as_ref() < &IBig::from(0) }"
+            } else {
+                "_index < 0"
+            };
+            let both = error("TupleElementIndex(true)");
+            let non_tuple = error("TupleElementType");
+            format!("return Err(if {negative} {{ {both} }} else {{ {non_tuple} }})")
+        }
+    }
+}
+
 fn puts_function(channel: OutputChannel, ty: Type) -> String {
     let prefix = match channel {
         OutputChannel::Stdout => "puts",
@@ -4727,6 +4773,41 @@ fn expression<'a>(
             let read = project(value.ty, projection, expr.ty, representation);
             write!(rust, "; {read} }}").unwrap();
         }
+        ExprKind::DynamicTupleElement {
+            tuple,
+            index,
+            actor_arguments,
+        } => {
+            rust.push_str("{ let _tuple = ");
+            expression(tuple, indices, rust, line, mappings, representation);
+            rust.push_str("; let _index = ");
+            expression(index, indices, rust, line, mappings, representation);
+            let position = integer_option("_index", "usize", representation);
+            let error = |variant: &str| {
+                bif_error(
+                    expr,
+                    "element",
+                    variant,
+                    *actor_arguments,
+                    |arguments| {
+                        let shapes = representation.shapes;
+                        let element =
+                            list_element(arguments, shapes).expect("BIF arguments have an element");
+                        let one_based = if representation.bigint {
+                            "integer_binary(BinaryOp::Add, _index.clone(), Integer::Small(1))?"
+                        } else {
+                            "(_index + 1)"
+                        };
+                        let position = coerce(one_based, Type::Integer, element, shapes);
+                        let argument = coerce("_tuple.clone()", tuple.ty, element, shapes);
+                        format!("{position}, {argument}")
+                    },
+                    representation,
+                )
+            };
+            let read = tuple_element_at("&_tuple", tuple.ty, expr.ty, &error, representation);
+            write!(rust, "; let _position = {position}; {read} }}").unwrap();
+        }
         ExprKind::ListAccess(operation, value) => {
             rust.push_str("{ let _list = ");
             expression(value, indices, rust, line, mappings, representation);
@@ -5917,6 +5998,16 @@ fn emit_explicit_range_step(
     }
 }
 
+fn integer_option(value: &str, primitive: &str, representation: Representation<'_>) -> String {
+    if representation.bigint {
+        format!(
+            "match &{value} {{ Integer::Small(value) => {primitive}::try_from(*value).ok(), Integer::Big(value) => {primitive}::try_from(value.as_ref()).ok() }}"
+        )
+    } else {
+        format!("{primitive}::try_from({value}).ok()")
+    }
+}
+
 fn signed_offset(bigint: bool) -> &'static str {
     if bigint {
         "; let (_negative, _offset) = match _number { Integer::Small(value) => (value < 0, usize::try_from(value.unsigned_abs()).map_err(|_| ())), Integer::Big(value) => (value.as_ref() < &IBig::from(0), usize::try_from(value.as_ref().unsigned_abs()).map_err(|_| ())), }; "
@@ -6739,7 +6830,10 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
     for (variant, tag) in [
         ("Arithmetic | RuntimeError::ArithmeticCall(..)", "badarith"),
         ("CondClause", "cond_clause"),
-        ("NonAtomArgument | RuntimeError::MathArgument(..)", "badarg"),
+        (
+            "NonAtomArgument | RuntimeError::MathArgument(..) | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..)",
+            "badarg",
+        ),
         (
             "FunctionClause(_) | RuntimeError::SourceFunctionClause(..) | RuntimeError::TypedFunctionClause { .. }",
             "function_clause",
@@ -7034,7 +7128,7 @@ fn emit_actor_failures(
     }
     if let Some(layout) = failures.badarg {
         let reason = coerce("reason", layout, target, shapes);
-        writeln!(rust, r#"        RuntimeError::InvalidListLength | RuntimeError::TupleSizeType | RuntimeError::TupleElementType | RuntimeError::BitSizeType | RuntimeError::NonAtomArgument => {{ let reason = crate::ExnShared::new(("badarg", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
+        writeln!(rust, r#"        RuntimeError::InvalidListLength | RuntimeError::TupleSizeType | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..) | RuntimeError::BitSizeType | RuntimeError::NonAtomArgument => {{ let reason = crate::ExnShared::new(("badarg", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = &failures.function_clause {
         let reason = coerce("reason", layout.reason, target, shapes);

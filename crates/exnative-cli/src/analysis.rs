@@ -1580,6 +1580,11 @@ impl TypedExpr {
             }
             ExprKind::IntegerBinary(_, left, right)
             | ExprKind::FloatBinary(_, left, right)
+            | ExprKind::DynamicTupleElement {
+                tuple: left,
+                index: right,
+                ..
+            }
             | ExprKind::Compare(_, left, right)
             | ExprKind::Extremum(_, left, right)
             | ExprKind::StringMyersDifference(left, right)
@@ -2434,6 +2439,11 @@ pub enum ExprKind {
         value: Box<TypedExpr>,
         projection: Projection,
     },
+    DynamicTupleElement {
+        tuple: Box<TypedExpr>,
+        index: Box<TypedExpr>,
+        actor_arguments: Option<Type>,
+    },
     ListEndpoint {
         end: ListEnd,
         empty: ListFallback,
@@ -3213,6 +3223,10 @@ impl Analyzer<'_> {
                 }
                 | ExprKind::Project {
                     projection: Projection::ActorTupleElement { arguments, .. },
+                    ..
+                }
+                | ExprKind::DynamicTupleElement {
+                    actor_arguments: Some(arguments),
                     ..
                 }
                 | ExprKind::BitSize {
@@ -7920,9 +7934,12 @@ impl Analyzer<'_> {
                         "tuple index is outside the supported range",
                         &index.span,
                     )),
+                    _ if index.ty == Type::Integer => {
+                        return self.dynamic_tuple_element(tuple, index);
+                    }
                     _ => Err(self.reject(
                         "EXN-UNSUPPORTED",
-                        "Kernel.elem/2 currently requires a literal index",
+                        "Kernel.elem/2 requires an integer index",
                         &index.span,
                     )),
                 }?;
@@ -7977,6 +7994,45 @@ impl Analyzer<'_> {
             }
         };
         Ok(kind)
+    }
+
+    fn dynamic_tuple_element(
+        &mut self,
+        tuple: TypedExpr,
+        index: TypedExpr,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let mut has_tuple = false;
+        let mut fields = Vec::new();
+        for &member in self.shapes.alternatives(&tuple.ty) {
+            if let Some(Shape::Tuple(members)) = self.shapes.get(member) {
+                has_tuple = true;
+                fields.extend(members.iter().copied());
+            }
+        }
+        if !has_tuple {
+            return Err(self.reject("EXN-TYPE", "expected a fixed-shape tuple", &tuple.span));
+        }
+        self.record_capability("tuple-element-type-check", "Kernel.elem/2");
+        let actor_arguments = if self.target == Target::Actor && self.shapes.is_sendable(tuple.ty) {
+            self.record_capability("integer-arithmetic", "actor tuple-element index");
+            let element = self.shapes.union([Type::Integer, tuple.ty]);
+            Some(self.shapes.list(Some(element)))
+        } else {
+            None
+        };
+        let result = if fields.is_empty() {
+            Type::Atom
+        } else {
+            self.shapes.union(fields)
+        };
+        Ok((
+            result,
+            ExprKind::DynamicTupleElement {
+                tuple: Box::new(tuple),
+                index: Box::new(index),
+                actor_arguments,
+            },
+        ))
     }
 
     fn regex_program_input(&mut self, regex: TypedExpr) -> Result<TypedExpr, Diagnostic> {

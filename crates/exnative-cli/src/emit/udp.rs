@@ -1,5 +1,5 @@
 use super::{FunctionId, Mapping, Representation, Type, UdpCall, UdpOperation};
-use super::{coerce, expression, tcp};
+use super::{coerce, expression, integer_option, tcp};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -35,7 +35,7 @@ pub(super) fn emit<'a>(
             format!("_udp_arg0.send({address}, {port}, _udp_arg3.as_bytes()).await")
         }
         Receive => {
-            let length = tcp::integer_option("_udp_arg1", "i64", representation);
+            let length = integer_option("_udp_arg1", "i64", representation);
             let timeout = if call
                 .args
                 .get(2)
@@ -43,7 +43,7 @@ pub(super) fn emit<'a>(
             {
                 "None".into()
             } else {
-                let duration = tcp::integer_option("_udp_arg2", "u64", representation);
+                let duration = integer_option("_udp_arg2", "u64", representation);
                 format!(
                     "Some(std::time::Duration::from_millis(({duration}).unwrap_or(u64::from(u32::MAX))))"
                 )

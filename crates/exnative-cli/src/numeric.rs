@@ -171,6 +171,22 @@ impl Proof<'_> {
         self.visits -= 1;
         match &expr.kind {
             ExprKind::Integer(value) => Ok(Some(*value)),
+            ExprKind::DynamicTupleElement {
+                tuple,
+                index,
+                actor_arguments,
+            } => {
+                self.expression(tuple, bindings)?;
+                if actor_arguments.is_some() {
+                    let index = self.integer(index, bindings)?;
+                    index
+                        .checked_add(1)
+                        .ok_or_else(|| self.reason("one-based tuple index may exceed i64"))?;
+                } else {
+                    self.expression(index, bindings)?;
+                }
+                Ok(None)
+            }
             ExprKind::ActorWait { timeout, after } => {
                 self.expression(timeout, bindings)?;
                 self.expression(after, bindings)

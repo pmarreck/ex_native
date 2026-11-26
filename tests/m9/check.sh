@@ -336,6 +336,52 @@ tail -n 1 "$stderr" | jq -e --arg file "$sources/tuple-element.ex" '
     and .span.file == $file and (.span.line > 0)
 ' >/dev/null || die 'wrong out-of-bounds tuple element diagnostic'
 
+element_effects=$'tuple\nindex\n'
+range_error=$'** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: out of range'
+type_error=$'** (ArgumentError) errors were found at the given arguments:\n\n  * 2nd argument: not a tuple'
+both_errors=$range_error$'\n  * 2nd argument: not a tuple'
+element_values=(':first' '"café"' '27')
+for index in 0 1 2; do
+    exact runtime-tuple-element runtime-tuple-element 'NativeRuntimeTupleElement.main()' \
+        "$element_effects${element_values[index]}"$'\n' '' tuple "$index"
+done
+for values in 'tuple -1' 'tuple 3' 'empty 0' 'non 1' 'non -1' 'non -9223372036854775809'; do
+    read -r kind index <<< "$values"
+    expected=$range_error
+    if [[ $kind == non ]]; then
+        expected=$type_error
+        if [[ $index == -* ]]; then expected=$both_errors; fi
+    fi
+    pair runtime-tuple-element runtime-tuple-element 'NativeRuntimeTupleElement.main()' 1 "$kind" "$index"
+    expect_bytes "$stdout" "$element_effects"
+    expect_banner beam.err "$expected"
+    expect_bytes "$stderr" "$expected"$'\n\n'
+done
+for values in 'tuple 3' 'non 1' 'non -1'; do
+    read -r kind index <<< "$values"
+    exact handled-tuple-element runtime-tuple-element 'NativeRuntimeTupleElement.handled()' \
+        "$element_effects"$'caught badarg\n' '' catch "$kind" "$index"
+done
+exact handled-tuple-element runtime-tuple-element 'NativeRuntimeTupleElement.handled()' \
+    "$element_effects""${both_errors#'** (ArgumentError) '}"$'\n\n' '' rescue non -1
+
+runtime_element_origin=$(source_line runtime-tuple-element 'def fetch_element(') || die 'missing runtime tuple element origin'
+runtime_element_caller=$(source_line runtime-tuple-element 'result = fetch_element(') || die 'missing runtime tuple element caller'
+for selection in direct wrapped; do
+    expression="${logger}NativeRuntimeTupleElement.monitored()"
+    exact monitor-runtime-tuple-element runtime-tuple-element "$expression" \
+        "$element_effects"$'"café"\nnormal\n' '' "$selection" tuple 1 2
+    caller='no caller'
+    if [[ $selection == wrapped ]]; then caller=$runtime_element_caller; fi
+    printf -v output_text '%s%s\n%s\n' "$element_effects" "$runtime_element_origin" "$caller"
+    exact monitor-runtime-tuple-element runtime-tuple-element "$expression" "$output_text" \
+        "$range_error"$'\n\n' "$selection" tuple 9223372036854775807 9223372036854775808
+    exact monitor-runtime-tuple-element runtime-tuple-element "$expression" "$output_text" \
+        "$type_error"$'\n\n' "$selection" non 1 2
+    exact monitor-runtime-tuple-element runtime-tuple-element "$expression" "$output_text" \
+        "$both_errors"$'\n\n' "$selection" non -9223372036854775809 -9223372036854775808
+done
+
 atom_origin=$(source_line atom-binary 'def render_atom(') || die 'missing atom conversion origin'
 atom_caller=$(source_line atom-binary 'result = render_atom(') || die 'missing atom conversion caller'
 atom_error=$'** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not an atom\n\n'

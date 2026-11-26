@@ -20,6 +20,7 @@ enum RuntimeError {
     NonAtomArgument,
     BitSizeType,
     TupleElementType,
+    TupleElementIndex(bool),
     TupleSizeType,
     ArgumentRange(&'static str),
     ForeignArgument(usize, &'static str),
@@ -226,6 +227,7 @@ impl RuntimeError {
             | Self::NonAtomArgument
             | Self::BitSizeType
             | Self::TupleElementType
+            | Self::TupleElementIndex(_)
             | Self::TupleSizeType
             | Self::ArgumentRange(_)
             | Self::ForeignArgument(..)
@@ -456,6 +458,13 @@ impl std::fmt::Display for RuntimeError {
             Self::NonAtomArgument => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not an atom\n"),
             Self::BitSizeType => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a bitstring"),
             Self::TupleElementType => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 2nd argument: not a tuple\n"),
+            Self::TupleElementIndex(non_tuple) => {
+                formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: out of range\n")?;
+                if *non_tuple {
+                    formatter.write_str("  * 2nd argument: not a tuple\n")?;
+                }
+                Ok(())
+            }
             Self::TupleSizeType => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a tuple\n"),
             Self::ArgumentRange(argument) => write!(formatter,
                 "** (ArgumentError) errors were found at the given arguments:\n\n  * {argument} argument: out of range\n"

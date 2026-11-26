@@ -1,5 +1,5 @@
 use super::{FunctionId, Mapping, Representation, TcpCall, TcpOperation, Type};
-use super::{coerce, expression};
+use super::{coerce, expression, integer_option};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -121,18 +121,4 @@ fn timeout(call: &TcpCall, index: usize, representation: Representation<'_>) -> 
 pub(super) fn unsigned(value: &str, primitive: &str, representation: Representation<'_>) -> String {
     let conversion = integer_option(value, primitive, representation);
     format!("({conversion}).ok_or(RuntimeError::SocketArgument)?")
-}
-
-pub(super) fn integer_option(
-    value: &str,
-    primitive: &str,
-    representation: Representation<'_>,
-) -> String {
-    if representation.bigint {
-        format!(
-            "match &{value} {{ Integer::Small(value) => {primitive}::try_from(*value).ok(), Integer::Big(value) => {primitive}::try_from(value.as_ref()).ok() }}"
-        )
-    } else {
-        format!("{primitive}::try_from({value}).ok()")
-    }
 }
