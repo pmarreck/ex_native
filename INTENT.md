@@ -13,9 +13,10 @@ supervision above Tokio. Both targets should preserve the verified subset of
 Elixir semantics, including bounded-stack tail calls and arbitrary-precision
 integers where used. Deployment should require no BEAM installation.
 
-Once behavior matches, aim for sustained execution at least as fast as pinned
-Elixir wherever practical. Minimize executable size and startup latency.
-Measure startup separately from sustained execution on representative workloads.
+Once behavior matches, aim to outperform pinned Elixir on representative
+workloads, with math as a priority. Minimize executable size and startup
+latency. Measure startup separately from warmed execution with matching
+program inputs and comparable runtime settings.
 
 The [technical specification](docs/ExNative-SPEC.md) defines the supported
 subset, exclusions, milestones, and acceptance evidence.
