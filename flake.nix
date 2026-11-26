@@ -360,11 +360,21 @@
         nativeBuildInputs = [ pkgs.wine64Packages.minimal pkgs.llvmPackages.llvm ];
         allowedReferences = [ ];
       } ''
-        bash ${./tests/m1/check-windows-host.sh} ${mode} ${product} "$out" ${./tests/m1/windows-host-macro.ex}
+        bash ${./tests/m1/check-windows-host.sh} ${mode} ${product} "$out" ${./tests/m1/windows-host-macro.ex} \
+          ${./tests/m1/windows-sdk-app.ex}
       '';
+      windowsAmd64Rust = import ./nix/sdk-rust-windows.nix { inherit pkgs rustSpec; };
       sdkVendor = pkgs.symlinkJoin {
         name = "exnative-sdk-vendor";
         paths = [ bigintVendor networkVendor graphemeVendor mathVendor smallAllocatorVendor ];
+      };
+      windowsAmd64Sdk = import ./nix/sdk-windows-amd64.nix {
+        inherit pkgs;
+        fixture = windowsAmd64Frontend;
+        rust = windowsAmd64Rust;
+        cargo = rust;
+        vendor = sdkVendor;
+        erlang = beam.erlang;
       };
       sdkGnu = import ./nix/sdk-gnu.nix { inherit pkgs rustSpec; };
       sdkWasi = import ./nix/sdk-wasi.nix {
@@ -1924,6 +1934,10 @@
         cross-application-probes = crossApplications;
         compiler-linux-arm64 = arm64Compiler;
         compiler-mswin-amd64 = windowsAmd64Compiler;
+        rust-mswin-amd64 = windowsAmd64Rust;
+        sdk-mswin-amd64 = windowsAmd64Sdk;
+        sdk-mswin-amd64-archive = sdkArchive pkgs "mswin-amd64" windowsAmd64Sdk;
+        sdk-mswin-amd64-wine-check = windowsAmd64WineCheck "sdk" windowsAmd64Sdk;
         frontend-mswin-amd64-fixture = windowsAmd64Frontend;
         compiler-mswin-amd64-wine-check = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         frontend-mswin-amd64-wine-check = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;
@@ -1949,6 +1963,7 @@
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;
+        windowsSdk = windowsAmd64WineCheck "sdk" windowsAmd64Sdk;
       };
     };
 }

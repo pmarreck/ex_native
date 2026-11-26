@@ -18,8 +18,8 @@ fixtures also use components with their own terms, listed below.
 | Tokio | 1.48.0 | MIT | Actor target |
 | `dlmalloc` | 0.2.14 | MIT or Apache-2.0 | Small native builds with reached persistent map updates |
 | mimalloc | 3.5.3 | MIT in the pinned source's `LICENSE` and allocator source headers | Static `--fast` allocator |
-| PCRE2 | 10.47 | BSD-3-Clause with the PCRE2 exception | Reached regex paths on Linux and WASI, with JIT disabled |
-| Ryu from Erlang/OTP | 28.5.0.8 | BSL-1.0 or Apache-2.0, with BSL-1.0 selected in the Nix derivation | Reached float formatting paths on Linux and WASI |
+| PCRE2 | 10.47 | BSD-3-Clause with the PCRE2 exception | Reached regex paths on Linux, macOS, and WASI, with JIT disabled |
+| Ryu from Erlang/OTP | 28.5.0.8 | BSL-1.0 or Apache-2.0, with BSL-1.0 selected in the Nix derivation | Reached float formatting paths on Linux, macOS, and WASI |
 
 MPFR and GMP are test-only inputs for checking portable math against independently rounded binary64 results.
 
@@ -37,6 +37,11 @@ library and its self-contained WASI libc. Its Rust component notices include
 the redistribution terms and the exact source archive metadata. Wasmtime is
 used for testing the generated modules. An application can run in any
 compatible WASI Preview 1 runtime.
+
+The macOS ARM64 SDK includes license and source records for its relocated
+frontend libraries and Rust tools. The Windows AMD64 SDK includes notices
+and source provenance for the Windows Elixir and OTP distributions, Rust's
+MinGW components, and the vendored crates. [macOS SDK](macos-sdk.md) [Windows SDK](windows-sdk.md)
 
 The compiler's reached dependency report is available from
 `exn explain-reachability SOURCE --entry Module.main/0 --native`. An

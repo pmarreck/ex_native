@@ -34,7 +34,7 @@ The matrix tracks full requirements and gates. The [M0 report](m0.md) records th
 | G08 | verified | Source fixtures match Elixir for message-major selection, clause order, retained messages, guards, pins, timeout exits, and a parent-child handshake. Virtual-time tests cover arrivals during suspension and after a deadline. Root completion and failure cancel suspended children. |
 | G09 | verified | Local references, PID liveness, name registration, monitors, links, and typed exit signals pass source fixtures. Source fixtures repeat registration, monitor cancellation, and unlink races 128 times in each runtime and verify normal and late monitor reasons, name cleanup, unlink-before-exit ordering, at-most-once exit delivery, and sibling progress. A fatal link notification reaches the linked process, while an unrelated sibling returns an unchanged nested map and list after the sender updates its copy. Host tests exercise unlink races and an unwinding Rust panic with explicit lifetime and per-actor isolation checks. Explicit raises and uncaught throws preserve named origins and supported non-tail caller frames. The captured anonymous raise fixture also matches the BEAM-generated frame name and captured arity. Monitors also match pinned Elixir for failed case clauses, assignments, and try-else clauses, including the original term and source frame. Division and remainder by zero preserve the raw `:badarith` reason, the Erlang operation frame with its operands, and the next Elixir source frame. The frontend can distinguish anonymous functions with equal captured arity when the BEAM line table gives each a unique source position. Other runtime exceptions and overlapping anonymous source positions remain open. |
 | G10 | verified | Literal supervisor child specs cover all three restart strategies and policies, ordered transitions, startup rollback, restart intensity and expiry, nested escalation, cooperative shutdown, timed kill, and immediate kill. A request-and-reply service verifies monitored failure, a fresh replacement, and progress in the unaffected child. |
-| G11 | planned | Linux amd64 has a relocatable SDK that builds static native, actor, and GNU dynamic executables in an isolated environment without Nix or its store. The pinned dependency inventory, application notices, and runnable ETF and C FFI examples are available. ExNative source is licensed under MIT. Further platform qualification and the final release review remain open. [Source license](../LICENSE) [Portable tooling decision](decisions/0005-portable-tooling.md) |
+| G11 | planned | The Linux amd64 SDK builds static native, actor, and GNU dynamic executables without Nix. The Linux arm64 SDK builds static executables and runs Cargo subprocesses in a full AArch64 guest. The macOS SDK passes native Darwin checks with a development linker, and the Windows AMD64 SDK builds offline under Wine. The final platform and release reviews remain open. [Dependency licenses](dependencies.md) [Portable tooling decision](decisions/0005-portable-tooling.md) |
 
 ## Upstream test coverage
 
@@ -132,9 +132,9 @@ profiles. The development CLI checks both PE machine headers and Nix
 store independence. Pinned Wine runs the amd64 fixture. A separate
 AArch64 Linux guest runs the ARM64 fixture under pinned Wine. Both compare
 flag handling, Unicode arguments, stdout, and binary matching with Elixir.
-The Windows AMD64 compiler and relocated Elixir and OTP frontend also pass
-source checks and Rust emission under pinned Wine. Native Windows hosts
-remain unverified. [Windows compiler qualification](windows-compiler-host.md)
+The Windows AMD64 SDK also expands macros and builds offline using Windows
+Elixir, Cargo, Rust, and GNU ld under pinned Wine. Native Windows hardware
+and a Windows ARM64 compiler host remain unverified. [Windows SDK qualification](windows-sdk.md)
 
 ## Native executable size
 

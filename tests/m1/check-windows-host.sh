@@ -53,7 +53,7 @@ grep -F 'exn emit-rust SOURCE' "$out/help.txt"
 grep -Fx 'Elixir 1.20.5 / OTP 28.5.0.8' "$out/version.txt"
 grep -Fx 'Rust nightly-2026-11-15 / x86_64-pc-windows-gnu' "$out/version.txt"
 
-if [[ $mode == frontend ]]; then
+if [[ $mode == frontend || $mode == sdk ]]; then
     runtime="$sdk/lib/exnative/erlang"
     otp_bins=("$runtime"/erts-*/bin/beam.smp.dll)
     (( ${#otp_bins[@]} == 1 ))
@@ -90,6 +90,56 @@ if [[ $mode == frontend ]]; then
 elif [[ $mode != compiler ]]; then
     printf 'Unknown Windows host check: %s\n' "$mode" >&2
     exit 1
+fi
+
+if [[ $mode == sdk ]]; then
+    app_fixture=${5:?Windows-hosted build fixture}
+    export CARGO_NET_OFFLINE=true CARGO_TERM_COLOR=never CARGO_TERM_PROGRESS_WHEN=never
+    win_rust="$win_sdk\lib\exnative\rust"
+    win_ld="$win_rust\lib\rustlib\x86_64-pc-windows-gnu\bin\self-contained\ld.exe"
+    run_windows "$win_rust\bin\rustc.exe" --version --verbose | tr -d '\r' > "$out/rustc.txt"
+    run_windows "$win_rust\bin\cargo.exe" --version | tr -d '\r' > "$out/cargo.txt"
+    run_windows "$win_ld" --version | tr -d '\r' > "$out/linker.txt"
+    grep -Fx 'host: x86_64-pc-windows-gnu' "$out/rustc.txt"
+    grep -F 'release: 1.102.0-nightly' "$out/rustc.txt"
+    grep -F 'cargo 1.102.0-nightly' "$out/cargo.txt"
+    grep -Fx 'GNU ld (GNU Binutils) 2.44' "$out/linker.txt"
+    test "$(run_windows "$win_rust\bin\rustc.exe" --print sysroot | tr -d '\r')" = "$win_rust"
+
+    cp -- "$app_fixture" "$WINEPREFIX/drive_c/Windows app café.ex"
+    source='C:\Windows app café.ex'
+    argument=$'cafe\u0301🍊'
+    run_windows "$win_erl" -noshell -elixir_root "$elixir_lib" -pa "$elixir_lib\elixir\ebin" \
+        -s elixir start_cli -extra -r "$source" -e 'WindowsSdkApp.main()' -- "$argument" |
+        tr -d '\r' > "$out/beam.stdout"
+    printf '5\n%s\n' "$argument" | diff -u - "$out/beam.stdout"
+    if ! run_windows "$exe" build "$source" --native --release --out 'C:\Windows app.exe' 2> build.stderr; then
+        cat build.stderr >&2
+        exit 1
+    fi
+    run_windows 'C:\Windows app.exe' "$argument" | tr -d '\r' > "$out/app.stdout"
+    diff -u "$out/beam.stdout" "$out/app.stdout"
+    if ! run_windows "$exe" run "$source" --native -- "$argument" 2> run.stderr | tr -d '\r' > "$out/run.stdout"; then
+        cat run.stderr >&2
+        exit 1
+    fi
+    diff -u "$out/beam.stdout" "$out/run.stdout"
+    llvm-readobj --file-headers --coff-imports 'Windows app.exe' > "$out/app.pe.txt"
+    grep -Fx '  Machine: IMAGE_FILE_MACHINE_AMD64 (0x8664)' "$out/app.pe.txt"
+    grep -Fx '  Subsystem: IMAGE_SUBSYSTEM_WINDOWS_CUI (0x3)' "$out/app.pe.txt"
+    awk '/^Import [{]$|^DelayImport [{]$/ { active = 1 } active && /^  Name: / { print tolower($2) } /^}$/ { active = 0 }' \
+        "$out/app.pe.txt" | sort -u > "$out/app.imports.txt"
+    while IFS= read -r dll; do
+        case "$dll" in
+            api-ms-win-core-synch-l1-2-0.dll|advapi32.dll|bcrypt.dll|bcryptprimitives.dll|kernel32.dll|msvcrt.dll|ntdll.dll|userenv.dll|ws2_32.dll) ;;
+            *) printf 'Unexpected Windows application import: %s\n' "$dll" >&2; exit 1 ;;
+        esac
+    done < "$out/app.imports.txt"
+    if LC_ALL=C grep -aqF '/nix/store/' 'Windows app.exe'; then
+        printf '%s\n' 'Generated application contains a Nix store path.' >&2
+        exit 1
+    fi
+    install -Dm755 'Windows app.exe' "$out/bin/application.exe"
 fi
 
 test ! -L "$host_drive"
