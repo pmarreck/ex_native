@@ -1142,10 +1142,18 @@ fn emit_match_check<'a>(
             write!(rust, "let Some(_bit_end{id}) = ").unwrap();
             match width {
                 BitWidth::Constant(width) => {
-                    write!(rust, "({value}).bit_view().checked_end({start}, {width})").unwrap();
+                    write!(
+                        rust,
+                        "checked_bit_end(({value}).bit_length(), {start}, {width})"
+                    )
+                    .unwrap();
                 }
                 BitWidth::Remaining(unit) => {
-                    write!(rust, "({value}).bit_view().remainder_end({start}, {unit})").unwrap();
+                    write!(
+                        rust,
+                        "bit_remainder_end(({value}).bit_length(), {start}, {unit})"
+                    )
+                    .unwrap();
                 }
                 BitWidth::Sized {
                     value: size,
@@ -1157,7 +1165,7 @@ fn emit_match_check<'a>(
                     rust.push_str("let _size = (|| -> Result<_, RuntimeError> { Ok(");
                     expression(size, indices, rust, line, mappings, representation);
                     let size = integer_size(size.ty, representation);
-                    write!(rust, ") }})().ok(); _size.and_then({size}).and_then(|size| size.checked_mul({unit})).and_then(|width| ({value}).bit_view().checked_end({start}, width)) }}").unwrap();
+                    write!(rust, ") }})().ok(); _size.and_then({size}).and_then(|size| size.checked_mul({unit})).and_then(|width| checked_bit_end(({value}).bit_length(), {start}, width)) }}").unwrap();
                 }
             }
         }

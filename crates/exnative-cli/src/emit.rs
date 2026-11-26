@@ -1334,6 +1334,10 @@ impl std::ops::Deref for Shape{id} {{
                 for index in 0..types.len() {
                     writeln!(rust, "    Self::V{index}(value) => value.bit_view(),").unwrap();
                 }
+                rust.push_str("} } fn bit_length(&self) -> usize { match self {\n");
+                for index in 0..types.len() {
+                    writeln!(rust, "    Self::V{index}(value) => value.bit_length(),").unwrap();
+                }
                 rust.push_str("} } }\n\n");
             }
             if representation.shapes.is_flattenable_list(Type::Shape(id)) {
@@ -5147,10 +5151,10 @@ fn expression<'a>(
         }
         ExprKind::BitLengthCheck { value, width } => {
             rust.push_str("if (");
-            expression(value, indices, rust, line, mappings, representation);
+            borrow_expression(value, indices, rust, line, mappings, representation);
             write!(
                 rust,
-                ").bit_view().bits == {} {{ \"true\" }} else {{ \"false\" }}",
+                ").bit_length() == {} {{ \"true\" }} else {{ \"false\" }}",
                 bit_position(*width)
             )
             .unwrap();

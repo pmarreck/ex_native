@@ -14,6 +14,10 @@ struct BitView<'a> {
 }
 
 impl Binary {
+    fn bit_length(&self) -> usize {
+        self.byte_length() * 8
+    }
+
     fn bit_view(&self) -> BitView<'_> {
         match self {
             Self::Slice(slice) => BitView {
@@ -56,6 +60,10 @@ impl Binary {
 }
 
 impl Bitstring {
+    fn bit_length(&self) -> usize {
+        self.bits
+    }
+
     fn literal(bytes: &'static [u8], bits: usize) -> Self {
         Self {
             backing: Binary::Literal(bytes),
@@ -113,7 +121,20 @@ impl std::hash::Hash for Bitstring {
     }
 }
 
+fn checked_bit_end(bits: usize, offset: usize, width: usize) -> Option<usize> {
+    offset.checked_add(width).filter(|end| *end <= bits)
+}
+
+fn bit_remainder_end(bits: usize, offset: usize, unit: usize) -> Option<usize> {
+    let remaining = bits.checked_sub(offset)?;
+    remaining.is_multiple_of(unit).then_some(bits)
+}
+
 impl BitView<'_> {
+    fn bit_length(&self) -> usize {
+        self.bits
+    }
+
     fn bit_view(&self) -> Self {
         *self
     }
@@ -214,12 +235,11 @@ impl BitView<'_> {
     }
 
     fn checked_end(&self, offset: usize, width: usize) -> Option<usize> {
-        offset.checked_add(width).filter(|end| *end <= self.bits)
+        checked_bit_end(self.bits, offset, width)
     }
 
     fn remainder_end(&self, offset: usize, unit: usize) -> Option<usize> {
-        let remaining = self.bits.checked_sub(offset)?;
-        remaining.is_multiple_of(unit).then_some(self.bits)
+        bit_remainder_end(self.bits, offset, unit)
     }
 
     fn matches(&self, offset: usize, literal: &[u8]) -> bool {
