@@ -383,6 +383,23 @@ enum_slice last argument-error $'argument\nargument failed\n'
 enum_slice last slice-error $'argument\nslice\nslice failed\n'
 enum_slice last callback-error "$slice_prefix"$'callback 2 1 1\ncallback failed\n'
 
+runtime_slice() {
+    local expected=$1
+    shift
+    check enumerable-runtime-slice enumerable-runtime-slice NativeEnumerableRuntimeSlice.main "$expected" "$@"
+}
+
+runtime_slice "$slice_prefix"$'callback 2 1 1\n["café"]\n' last ok first second café
+runtime_slice "$slice_prefix"$'callback 1 2 1\n["second", "café"]\n' two ok first second café
+runtime_slice "$slice_prefix"$'callback 0 1 1\n["café"]\n' two ok café
+runtime_slice "$slice_prefix"$'callback 0 2 1\n["first", "café"]\n' clamp ok first café
+runtime_slice "$slice_prefix"$'callback 0 2 1\n["first", "café"]\n' min ok first café
+runtime_slice "$slice_prefix"$'[]\n' last ok
+runtime_slice "$slice_prefix"$'[]\n' min callback-error
+runtime_slice $'argument\nargument failed\n' last argument-error café
+runtime_slice $'argument\nslice\nslice failed\n' last slice-error café
+runtime_slice "$slice_prefix"$'callback 1 1 1\ncallback failed\n' last callback-error first café
+
 enum_list_slice() {
     check enumerable-list-slice enumerable-slice NativeEnumerableSlice.list_callback "$3" "$1" "$2" café
 }
@@ -539,7 +556,7 @@ while IFS= read -r name; do
     report=$evidence/reachability.json
     dependencies='[]'
     case $name in
-        wide-ranges|reductions|map-generators|event-index|external-width|list-layouts|enumerable-completion|mixed-enumerable|enumerable-branches|enumerable-mixed-cleanup|filter-bindings|collector-choice|collector-union|protocol-delegate)
+        wide-ranges|reductions|map-generators|event-index|external-width|list-layouts|enumerable-completion|mixed-enumerable|enumerable-branches|enumerable-mixed-cleanup|filter-bindings|collector-choice|collector-union|protocol-delegate|enumerable-runtime-slice)
             dependencies='["ibig"]' ;;
         enum-string-join) dependencies='["ibig", "otp-ryu"]' ;;
         string-split) dependencies='["unicode-segmentation"]' ;;
@@ -579,6 +596,11 @@ while IFS= read -r name; do
                 and has("Enumerable.NativeEmptyListSlice.callback/0")
                 and (has("Enumerable.NativeListSliceCallback.reduce/3") | not)
                 and (has("Enumerable.NativeEmptyListSlice.empty_result/1") | not)' ;;
+        enumerable-runtime-slice)
+            require_capabilities enumerable-slice enumerable-runtime-slice
+            graph '.functions | has("Enumerable.NativeRuntimeSlice.slice/1")
+                and has("Enumerable.NativeRuntimeSlice.callback/2")
+                and (has("Enumerable.NativeRuntimeSlice.reduce/3") | not)' ;;
         for-enumerable-result) require_capabilities custom-enumerable enumerable-completion for-reduce for-reduce-layouts list-or-range-enumerable ;;
         enumerable-branches|enumerable-mixed-cleanup)
             require_capabilities custom-enumerable enumerable-cleanup enumerable-completion list-or-range-enumerable ;;

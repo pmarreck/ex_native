@@ -6,7 +6,9 @@ use crate::analysis::{
     Adapter, CollectionArm, CollectorValue, CustomCollector, ForCollection, ForDomain, Iteration,
     ListDomain, ListOperation, ListPredicate, Projection, ResourceMode, StreamOperation,
 };
+use crate::compare::Comparison;
 use crate::diagnostic::{Diagnostic, Span};
+use crate::int_checked::BinaryOp;
 use crate::shapes::{Shape, Shapes};
 use crate::wire::{
     BitSegment, Clause, EnumerableCompletion, EnumerableSource, Expr, ForResult, ForStep, Node,
@@ -942,29 +944,31 @@ impl Analyzer<'_> {
         let Some(size) = self
             .lowered
             .get(target)
-            .and_then(|function| declared_slice_size(&function.body))
+            .and_then(|function| declared_slice_size(&function.body, &self.shapes))
         else {
             return Err(self.reject(
                 "EXN-PROTOCOL",
                 format!(
-                    "{implementation} must return {{:ok, size, callback}} with one nonnegative literal size"
+                    "{implementation} must return {{:ok, size, callback}} with one nonnegative literal size or a typed proper list length"
                 ),
                 span,
             ));
         };
         let descriptor = local("descriptor", ty, kind);
-        let reference = local(
-            "result",
-            descriptor.ty,
-            ExprKind::CaseValue {
-                subject: 1,
-                steps: Vec::new(),
-            },
-        );
+        let reference = || {
+            local(
+                "result",
+                descriptor.ty,
+                ExprKind::CaseValue {
+                    subject: 1,
+                    steps: Vec::new(),
+                },
+            )
+        };
         let integer = |label, value| local(label, Type::Integer, ExprKind::Integer(value));
         let (ty, kind) = self.lower_adapter(
             Adapter::TupleElement,
-            vec![reference, integer("callback_field", 2)],
+            vec![reference(), integer("callback_field", 2)],
             span,
         )?;
         let callback = local("callback", ty, kind);
@@ -981,7 +985,28 @@ impl Analyzer<'_> {
         // Callback dispatch can introduce another case. A local binding keeps
         // the original source accessible after that case shadows its subjects.
         let source_binding = u32::MAX;
-        let body = if size == 0 {
+        let mut bindings = Vec::new();
+        let body = if size == DeclaredSliceSize::ListLength {
+            if arity != 3 {
+                return Err(self.reject(
+                    "EXN-CALL",
+                    format!(
+                        "{implementation} with a runtime list length requires a function of arity 3"
+                    ),
+                    &callback.span,
+                ));
+            }
+            let (ty, kind) = self.lower_adapter(
+                Adapter::TupleElement,
+                vec![reference(), integer("size_field", 1)],
+                span,
+            )?;
+            let size = local("size", ty, kind);
+            let (body, arguments) =
+                self.runtime_slice_body(size, callback, amount, &implementation)?;
+            bindings = arguments;
+            body
+        } else if size == DeclaredSliceSize::Literal(0) {
             local(
                 "empty",
                 self.shapes.list(None),
@@ -991,10 +1016,14 @@ impl Analyzer<'_> {
                 },
             )
         } else {
+            let DeclaredSliceSize::Literal(size) = size else {
+                unreachable!("runtime sizes were lowered separately");
+            };
             // The proven size is nonnegative and amount is negative, so this
             // sum is exact even for the minimum signed amount.
             let start = (size + amount).max(0);
             let args = if arity == 1 {
+                bindings.push((source_binding, source_reference()));
                 vec![local(
                     "callback_source",
                     source.ty,
@@ -1030,11 +1059,7 @@ impl Analyzer<'_> {
         self.record_capability("enumerable-slice", &implementation.to_string());
         let clause = CaseClause {
             checks: Vec::new(),
-            bindings: if arity == 1 && size != 0 {
-                vec![(source_binding, source_reference())]
-            } else {
-                Vec::new()
-            },
+            bindings,
             guards: Vec::new(),
             body,
         };
@@ -1045,6 +1070,115 @@ impl Analyzer<'_> {
             MatchFailure::Unreachable,
         );
         Ok(local("take", ty, kind))
+    }
+
+    fn runtime_slice_body(
+        &mut self,
+        size: TypedExpr,
+        callback: TypedExpr,
+        amount: i64,
+        implementation: &FunctionId,
+    ) -> Result<(TypedExpr, Vec<(u32, TypedExpr)>), Diagnostic> {
+        let id = size.id.clone();
+        let span = size.span.clone();
+        let local = |label, ty, kind| TypedExpr {
+            id: format!("{id}.{label}"),
+            span: span.clone(),
+            ty,
+            kind,
+        };
+        let integer = |label, value| local(label, Type::Integer, ExprKind::Integer(value));
+        let size_binding = u32::MAX - 1;
+        let count_binding = u32::MAX - 2;
+        let size_ref = || local("size_ref", Type::Integer, ExprKind::Variable(size_binding));
+        let count_ref = || {
+            local(
+                "count_ref",
+                Type::Integer,
+                ExprKind::Variable(count_binding),
+            )
+        };
+        // The list length fits a signed machine integer. The minimum request
+        // takes the whole list without negating i64::MIN.
+        let count = if amount == i64::MIN {
+            size_ref()
+        } else {
+            local(
+                "count",
+                Type::Integer,
+                ExprKind::Extremum(
+                    Comparison::LessEqual,
+                    Box::new(size_ref()),
+                    Box::new(integer("requested", -amount)),
+                ),
+            )
+        };
+        let start = local(
+            "start",
+            Type::Integer,
+            ExprKind::IntegerBinary(
+                BinaryOp::Subtract,
+                Box::new(size_ref()),
+                Box::new(count_ref()),
+            ),
+        );
+        let (ty, kind) = self.invoke_values(
+            &id,
+            &span,
+            callback,
+            vec![start, count_ref(), integer("step", 1)],
+        )?;
+        if !self.shapes.is_list_domain(ty) {
+            return Err(self.reject(
+                "EXN-PROTOCOL",
+                format!("{implementation} callback must return a typed proper list"),
+                &span,
+            ));
+        }
+        let result = local("output", ty, kind);
+        let empty = local(
+            "empty",
+            self.shapes.list(None),
+            ExprKind::List {
+                items: Vec::new(),
+                tail: None,
+            },
+        );
+        let zero = local(
+            "zero",
+            Type::Atom,
+            ExprKind::Compare(
+                Comparison::ExactEqual,
+                Box::new(size_ref()),
+                Box::new(integer("zero_value", 0)),
+            ),
+        );
+        let otherwise = local("otherwise", Type::Atom, ExprKind::Atom("true".into()));
+        let body = local(
+            "select",
+            self.shapes.union([empty.ty, result.ty]),
+            ExprKind::Cond(vec![(zero, empty), (otherwise, result)]),
+        );
+        // A case binding's operands use its outer scope. Bind the computed
+        // count in a nested case after the enclosing case has bound the size.
+        let count_subject = local(
+            "count_subject",
+            Type::Integer,
+            ExprKind::CaseValue {
+                subject: 0,
+                steps: Vec::new(),
+            },
+        );
+        let clause = CaseClause {
+            checks: Vec::new(),
+            bindings: vec![(count_binding, count_subject)],
+            guards: Vec::new(),
+            body,
+        };
+        let (ty, kind) =
+            self.case_expression(vec![count], vec![clause], true, MatchFailure::Unreachable);
+        self.record_capability("enumerable-runtime-slice", &implementation.to_string());
+        Ok((local("bounds", ty, kind), vec![(size_binding, size)]))
     }
 
     fn iteration_callback(
@@ -2320,7 +2454,13 @@ fn fixed_width(segment: &BitSegment) -> Option<usize> {
     }
 }
 
-fn declared_slice_size(expr: &TypedExpr) -> Option<i64> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DeclaredSliceSize {
+    Literal(i64),
+    ListLength,
+}
+
+fn declared_slice_size(expr: &TypedExpr, shapes: &Shapes) -> Option<DeclaredSliceSize> {
     match &expr.kind {
         ExprKind::Tuple(items) => {
             let [tag, size, _] = items.as_slice() else {
@@ -2328,18 +2468,23 @@ fn declared_slice_size(expr: &TypedExpr) -> Option<i64> {
             };
             match (&tag.kind, &size.kind) {
                 (ExprKind::Atom(tag), ExprKind::Integer(size)) if tag == "ok" && *size >= 0 => {
-                    Some(*size)
+                    Some(DeclaredSliceSize::Literal(*size))
+                }
+                (ExprKind::Atom(tag), ExprKind::ListLength { value, .. })
+                    if tag == "ok" && shapes.is_list_domain(value.ty) =>
+                {
+                    Some(DeclaredSliceSize::ListLength)
                 }
                 _ => None,
             }
         }
-        ExprKind::Block(items) => declared_slice_size(items.last()?),
-        ExprKind::TryAfter { body, .. } => declared_slice_size(body),
+        ExprKind::Block(items) => declared_slice_size(items.last()?, shapes),
+        ExprKind::TryAfter { body, .. } => declared_slice_size(body, shapes),
         ExprKind::Case { clauses, .. } => {
             let mut sizes = clauses
                 .iter()
                 .filter(|clause| !clause.body.diverges())
-                .map(|clause| declared_slice_size(&clause.body));
+                .map(|clause| declared_slice_size(&clause.body, shapes));
             let size = sizes.next()??;
             sizes.all(|other| other == Some(size)).then_some(size)
         }
