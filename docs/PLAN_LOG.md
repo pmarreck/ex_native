@@ -97,3 +97,4 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 ## Retired 2026-11-26
 
 - [x] [M3] Extend M3 control flow to nested binding expressions, closures, and exception handling. The canonical suite and five focused comparisons verified earlier bindings, closure captures, cross-module defaults, and exception cleanup (done 2026-11-26 01:01 EST, commit 21855e8).
+- [x] [M3] Extend structural matching and guard narrowing across multiple compatible shapes and complete source errors. The full suite and pinned shape comparisons verified nested maps and structs, exact keys, and alias narrowing (done 2026-11-26 01:14 EST, commit 54eab76).

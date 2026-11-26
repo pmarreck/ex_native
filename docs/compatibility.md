@@ -255,7 +255,7 @@ Bitstring construction preserves the binding versions for segment values and siz
 
 A `cond` condition can bind variables used by its body, including variables captured by a closure. Earlier clauses short-circuit before later bindings run, and a failed condition leaves the following clause's source bindings intact. A one-million-call tail loop with a condition binding passes with a 256 KiB stack. [Conditional fixture](../tests/m3/conditionals.ex)
 
-List construction with `[head | tail]` shares a persistent tail when all new elements fit its native layout. When a prefix changes the element layout or the tail is an argv view, native code walks the tail once to build a list in the inferred layout. Tests cover choosing between tail layouts at runtime, sharing where the layout agrees, and evaluating the prefix before the tail. Improper lists remain open.
+List construction with `[head | tail]` shares a persistent tail when all new elements fit its native layout. When a prefix changes the element layout or the tail is an argv view, native code walks the tail once to build a list in the inferred layout. Tests cover choosing between tail layouts at runtime, sharing where the layout agrees, and evaluating the prefix before the tail.
 
 Native `hd/1` and `tl/1` read typed nonempty lists and argv. The tests select between list layouts and a nonlist value at runtime, compare the argument error for an empty list, and verify guard fallthrough. A bitstring construction also computes its segment width through `hd/1`.
 
