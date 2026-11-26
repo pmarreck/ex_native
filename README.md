@@ -43,7 +43,8 @@ Nix store. To copy that application for deployment, copy the executable
 bytes with `cp -L`.
 
 Use `--release` for an optimized build. On supported Linux targets, `--small`
-uses a compact Rust standard library and `--fast` adds mimalloc.
+uses a compact Rust standard library. `--fast` optimizes for execution speed
+and uses mimalloc, with a possible increase in executable size.
 Linux applications link musl by default. The Linux AMD64 `--dynamic` option
 uses the host's glibc loader and enables shared-library FFI.
 
@@ -123,6 +124,11 @@ measured 172.5 ms for ExNative and 178.4 ms for precompiled BEAM. ExNative
 used 3.3% less time for that input on one CPU. Mandelbrot ran 4.2 times
 as fast as precompiled BEAM on one CPU and 3.9 times as fast on twelve.
 Binary record decoding and multicore mailbox round trips still favor BEAM.
+
+In a later matched run with speed-first compilation, summing two million
+2D distances with `:math.sqrt/1` took 48.10 ms in ExNative and 77.95 ms
+in precompiled BEAM on one CPU. Both produced the same floating-point bits.
+[Profile comparison and checksums](benchmarks/README.md#speed-first-compilation)
 
 The separate HTTP loopback test used ExNative `r376-dc499f` in the standard
 release profile and checked 72,000 timed responses. On one server CPU

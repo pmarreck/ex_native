@@ -21,6 +21,31 @@ defmodule ExNativeBenchmarkMath do
   end
 end
 
+defmodule ExNativeBenchmarkGeometry do
+  def main do
+    [warmup, points] = Enum.map(System.argv(), &String.to_integer/1)
+    IO.puts("ready")
+    IO.puts(distance_bits(warmup))
+    IO.puts(distance_bits(points))
+  end
+
+  @spec distance_bits(integer()) :: integer()
+  defp distance_bits(points) do
+    distance = sum_distances(points, 0.0)
+    <<bits::64>> = <<distance::float-64>>
+    bits
+  end
+
+  @spec sum_distances(integer(), float()) :: float()
+  defp sum_distances(0, total), do: total
+
+  defp sum_distances(index, total) do
+    x = (rem(index, 1021) - 510) * 0.125
+    y = (rem(index, 257) - 128) * 0.25
+    sum_distances(index - 1, total + :math.sqrt(x * x + y * y))
+  end
+end
+
 defmodule ExNativeBenchmarkBinary do
   def main do
     [warmup, rounds] = Enum.map(System.argv(), &String.to_integer/1)

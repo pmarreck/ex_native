@@ -51,7 +51,7 @@ Options:
   --diagnostics human|json   Diagnostic format (default human)
   --release, --debug        Application build profile (default debug)
   --small                  Release profile with a smaller Rust standard library
-  --fast                   Release profile with mimalloc for allocation-heavy applications
+  --fast                   Optimize for speed and use mimalloc
   --workers N              Worker threads for actor build (default) or run (override)
   --link-static FILE       Link a static archive for reached C declarations
   --dynamic               Enable the glibc shared-library loader for build or run
@@ -289,7 +289,7 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
             fs::create_dir(&path).map_err(|error| {
                 build_error(format!("cannot create {}: {error}", path.display()))
             })?;
-            emit::package(&program, &path, false)
+            emit::package(&program, &path, false, ApplicationProfile::Release)
                 .map_err(|error| build_error(format!("cannot emit {}: {error}", path.display())))?;
         }
         Action::Build => {
@@ -763,7 +763,7 @@ fn build(
                 .reachability
                 .capabilities
                 .contains_key("enum-map-join"));
-    emit::package(program, scratch.path(), small_allocator).map_err(internal)?;
+    emit::package(program, scratch.path(), small_allocator, profile).map_err(internal)?;
     if let Some(sdk) = sdk {
         let options = toolchain::BuildOptions {
             profile,

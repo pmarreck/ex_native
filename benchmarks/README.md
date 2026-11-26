@@ -24,9 +24,11 @@ finish before the measurements. Each program then does warmup work in the
 same process. The warmed interval runs from the warmup checksum to the final
 checksum. It excludes warmup and includes the output observation latency.
 
-The workloads count primes by trial division, split and assemble UTF-8
-packets, decode fixed-width binary records, exchange messages between two
-actors, and distribute Mandelbrot rows across 128 actors. The speedup
+The workloads count primes by trial division, sum 2D distances with
+`:math.sqrt/1`, split and assemble UTF-8 packets, decode fixed-width binary
+records, exchange messages between two actors, and distribute Mandelbrot
+rows across 128 actors. The distance check compares the final IEEE 754
+bits after summing 2,000,000 point distances. The speedup
 column divides Elixir's warmed median by ExNative's, so a value below
 `1.00x` means ExNative took longer. ExNative's scheduling is cooperative.
 CPU-heavy actors can occupy a worker until they yield.
@@ -93,6 +95,31 @@ BEAM. First-output measurements vary with host activity and CPU affinity.
   mailbox round trips. Precompiled BEAM took 21.8 ms. The original native
   time varied substantially across cohorts. The one-worker path remained
   near parity.
+
+### Speed-first compilation
+
+The reference run above used Rust's size-first optimization for `--fast`.
+Rebuilding the same emitted Rust from `r387-2ac91d` with optimization level 3
+and the same allocator gave the following one-CPU results. Each cell is the
+median warmed time in milliseconds across nine interleaved launches on a
+Ryzen Threadripper 3990X. The Elixir column uses precompiled BEAM files from
+the same source with Elixir 1.20.5 and OTP 28.5.0.8. Each launch verified the
+warmup and work checksums.
+
+| Workload | Size-first Rust | Speed-first Rust | Precompiled BEAM |
+| --- | ---: | ---: | ---: |
+| Prime counting, 150,000 candidates | 25.57 | 24.79 | 25.62 |
+| Prime counting, 600,000 candidates | 168.33 | 166.91 | 174.46 |
+| 2D distance sums | 66.35 | 48.10 | 77.95 |
+| UTF-8 split and join | 43.29 | 40.42 | 70.73 |
+| Binary record decoding | 200.83 | 169.03 | 28.89 |
+| Mandelbrot, 128 actors | 191.67 | 151.70 | 776.48 |
+
+The speed-first binaries grew by 4% to 12%. `--fast` now uses level 3.
+The `--release` and `--small` profiles retain size-first optimization.
+A separate record decoding experiment used the size-first build and removed
+one redundant clone of each binary tail. The median fell from 202.89 to
+191.81 ms on one CPU and the executable shrank by 64 bytes.
 
 ## HTTP loopback
 

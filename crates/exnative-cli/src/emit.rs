@@ -11,6 +11,7 @@ mod tail;
 mod tcp;
 mod udp;
 
+use crate::ApplicationProfile;
 use crate::analysis::atom_words::{self, Domains, WordError};
 use crate::analysis::{
     ActorFailures, Adapter, BitPosition, BooleanOp, CollectionArm, CollectorValue, DotFieldAccess,
@@ -105,7 +106,12 @@ struct Mapping<'a> {
     source: &'a Span,
 }
 
-pub fn package(program: &Program, directory: &Path, small_allocator: bool) -> io::Result<()> {
+pub fn package(
+    program: &Program,
+    directory: &Path,
+    small_allocator: bool,
+    profile: ApplicationProfile,
+) -> io::Result<()> {
     let indices: BTreeMap<_, _> = program
         .functions
         .keys()
@@ -1027,6 +1033,11 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         program.uses_tcp(),
         program.uses_udp(),
     );
+    let manifest = if profile == ApplicationProfile::Fast {
+        manifest.replace("opt-level = \"s\"", "opt-level = 3")
+    } else {
+        manifest
+    };
     fs::write(directory.join("Cargo.toml"), manifest)?;
     fs::write(directory.join("Cargo.lock"), lock)?;
     fs::write(directory.join("source-map.json"), source_map)?;
@@ -5213,7 +5224,10 @@ fn expression<'a>(
         }
         ExprKind::CaseValue { subject, steps } => {
             rust.push_str(&match_value(*subject, steps, representation));
-            if needs_clone(expr.ty, representation) {
+            // A segment slice already produces an owned value.
+            if needs_clone(expr.ty, representation)
+                && !matches!(steps.last(), Some(MatchStep::Slice { .. }))
+            {
                 rust.push_str(".clone()");
             }
         }

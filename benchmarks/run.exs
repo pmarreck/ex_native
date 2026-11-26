@@ -35,6 +35,14 @@ defmodule ExNative.Benchmark do
           checksums: ["309", "13848"]
         },
         %{
+          name: "2D distance sums",
+          source: sequential,
+          entry: "ExNativeBenchmarkGeometry.main",
+          target: "native",
+          args: ["4096", "2000000"],
+          checksums: ["4684600967574002871", "4724861769814633260"]
+        },
+        %{
           name: "UTF-8 split and join",
           source: sequential,
           entry: "ExNativeBenchmarkBinary.main",
