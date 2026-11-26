@@ -140,7 +140,8 @@ AArch64 Linux guest runs the ARM64 fixture under pinned Wine. Both compare
 flag handling, Unicode arguments, stdout, and binary matching with Elixir.
 The Windows AMD64 SDK also expands macros and builds offline using Windows
 Elixir, Cargo, Rust, and GNU ld under pinned Wine. Its actor checks cover
-worker precedence and passive TCP socket ownership. The Windows ARM64
+worker precedence, passive TCP socket ownership, and Winsock's passive UDP
+receive behavior. The Windows ARM64
 compiler runs its help, version, and identity commands in an AArch64 Wine
 guest. ARM64 OTP, Windows-hosted ARM64 application builds, and native
 Windows hardware qualification remain open. [Windows SDK qualification](windows-sdk.md) [Windows compiler qualification](windows-compiler-host.md)

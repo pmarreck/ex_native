@@ -53,7 +53,7 @@ impl Analyzer<'_> {
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         use UdpOperation::*;
-        if self.target != super::Target::Actor || !cfg!(unix) {
+        if self.target != super::Target::Actor || !cfg!(any(unix, windows)) {
             return Err(self.actor_error(adapter.name, span));
         }
         self.record_capability("actor-context", adapter.name);

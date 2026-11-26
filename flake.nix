@@ -364,7 +364,9 @@
       } ''
         bash ${./tests/m1/check-windows-host.sh} ${mode} ${product} "$out" ${./tests/m1/windows-host-macro.ex} \
           ${./tests/m1/windows-sdk-app.ex} \
-          ${pkgs.lib.optionalString (mode == "sdk-actors") "${./examples/actor-lifecycle.ex} ${./tests/networking/shared-listener.ex}"}
+          ${pkgs.lib.optionalString (mode == "sdk-actors") ''
+            ${./examples/actor-lifecycle.ex} ${./tests/networking/shared-listener.ex} ${./tests/networking/windows-passive-udp.ex}
+          ''}
       '';
       windowsAmd64Rust = import ./nix/sdk-rust-windows.nix { inherit pkgs rustSpec; };
       sdkVendor = pkgs.symlinkJoin {

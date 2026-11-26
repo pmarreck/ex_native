@@ -1,4 +1,4 @@
-#![cfg(unix)]
+#![cfg(any(unix, windows))]
 #![forbid(unsafe_code)]
 
 use std::fmt;
@@ -7,16 +7,25 @@ use std::io::{self, ErrorKind};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket as StdUdpSocket};
 use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::task::{Poll, ready};
+use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use socket2::{Domain, Protocol, Socket as RawSocket, Type};
+#[cfg(windows)]
+use tokio::io::Interest;
+#[cfg(unix)]
 use tokio::io::unix::AsyncFd;
+#[cfg(windows)]
+use tokio::net::UdpSocket as TokioUdpSocket;
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 
 const RECEIVE_BUFFER_SIZE: usize = 9 * 1024;
 const MAX_PAYLOAD_SIZE: usize = u16::MAX as usize - 20 - 8;
 const MAX_FINITE_TIMEOUT: Duration = Duration::from_millis(u32::MAX as u64 - 1);
+#[cfg(unix)]
+const MESSAGE_TOO_LARGE: i32 = libc::EMSGSIZE;
+#[cfg(windows)]
+const MESSAGE_TOO_LARGE: i32 = 10040; // WSAEMSGSIZE
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct UdpOptions;
@@ -68,7 +77,7 @@ impl UdpError {
 
 impl From<io::Error> for UdpError {
     fn from(error: io::Error) -> Self {
-        if error.raw_os_error() == Some(libc::EMSGSIZE) {
+        if error.raw_os_error() == Some(MESSAGE_TOO_LARGE) {
             return Self::MessageTooLarge;
         }
         match error.kind() {
@@ -150,9 +159,9 @@ impl Drop for UdpOwner {
 
 struct Socket {
     port: u16,
-    fd: Mutex<Option<AsyncFd<StdUdpSocket>>>,
+    fd: Mutex<Option<UdpIo>>,
     closed: Notify,
-    // AsyncFd holds one poll waker in each direction. Reject overlapping reads
+    // The reactor holds one poll waker per direction. Reject overlapping reads
     // as inet does, and serialize writes so all writers can make progress.
     reader: AsyncMutex<()>,
     writer: AsyncMutex<()>,
@@ -164,6 +173,80 @@ enum Direction {
     Write,
 }
 
+#[cfg(unix)]
+struct UdpIo(AsyncFd<StdUdpSocket>);
+
+#[cfg(unix)]
+impl UdpIo {
+    fn new(socket: StdUdpSocket) -> io::Result<Self> {
+        Ok(Self(AsyncFd::new(socket)?))
+    }
+
+    fn socket(&self) -> &StdUdpSocket {
+        self.0.get_ref()
+    }
+
+    fn poll_io<T>(
+        &self,
+        context: &mut Context<'_>,
+        direction: Direction,
+        operation: impl Fn(&StdUdpSocket) -> io::Result<T>,
+    ) -> Poll<io::Result<T>> {
+        loop {
+            let mut guard = ready!(match direction {
+                Direction::Read => self.0.poll_read_ready(context),
+                Direction::Write => self.0.poll_write_ready(context),
+            })?;
+            if let Ok(result) = guard.try_io(|socket| operation(socket.get_ref())) {
+                return Poll::Ready(result);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+struct UdpIo {
+    socket: StdUdpSocket,
+    reactor: TokioUdpSocket,
+}
+
+#[cfg(windows)]
+impl UdpIo {
+    fn new(socket: StdUdpSocket) -> io::Result<Self> {
+        // Keep a handle for the immediate OS read before the reactor observes readiness.
+        let reactor = TokioUdpSocket::from_std(socket.try_clone()?)?;
+        Ok(Self { socket, reactor })
+    }
+
+    fn socket(&self) -> &StdUdpSocket {
+        &self.socket
+    }
+
+    fn poll_io<T>(
+        &self,
+        context: &mut Context<'_>,
+        direction: Direction,
+        operation: impl Fn(&StdUdpSocket) -> io::Result<T>,
+    ) -> Poll<io::Result<T>> {
+        loop {
+            let interest = match direction {
+                Direction::Read => {
+                    ready!(self.reactor.poll_recv_ready(context))?;
+                    Interest::READABLE
+                }
+                Direction::Write => {
+                    ready!(self.reactor.poll_send_ready(context))?;
+                    Interest::WRITABLE
+                }
+            };
+            match self.reactor.try_io(interest, || operation(&self.socket)) {
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+                result => return Poll::Ready(result),
+            }
+        }
+    }
+}
+
 impl UdpSocket {
     /// The current Tokio runtime must have its I/O driver enabled.
     pub fn open(ip: Ipv4Addr, port: u16, _options: UdpOptions) -> Result<Self, UdpError> {
@@ -172,7 +255,7 @@ impl UdpSocket {
         socket.bind(&SocketAddrV4::new(ip, port).into())?;
         let socket = StdUdpSocket::from(socket);
         let port = socket.local_addr()?.port();
-        let fd = AsyncFd::new(socket)?;
+        let fd = UdpIo::new(socket)?;
         Ok(Self(Arc::new(Socket {
             port,
             fd: Mutex::new(Some(fd)),
@@ -231,8 +314,8 @@ impl UdpSocket {
             return Err(UdpError::Invalid);
         }
         let _reader = self.0.reader.try_lock().map_err(|_| UdpError::Already)?;
-        // The pinned inet driver ignores the requested length for UDP and
-        // retains at most its 9 KiB default buffer. A zero-byte datagram is data.
+        // The pinned inet driver ignores the requested length for UDP. The
+        // system receive call determines what happens beyond its 9 KiB buffer.
         let (source, data) = self
             .io(Direction::Read, timeout, |socket| {
                 let mut buffer = [0; RECEIVE_BUFFER_SIZE];
@@ -262,7 +345,7 @@ impl UdpSocket {
     ) -> Result<T, UdpError> {
         {
             let fd = lock(&self.0.fd);
-            let socket = fd.as_ref().ok_or(UdpError::Closed)?.get_ref();
+            let socket = fd.as_ref().ok_or(UdpError::Closed)?.socket();
             // A queued packet is readable before Tokio's reactor has observed
             // the readiness event. Check the OS socket even for zero timeout.
             match operation(socket) {
@@ -282,15 +365,8 @@ impl UdpSocket {
             }
             let fd = lock(&self.0.fd);
             let fd = fd.as_ref().ok_or(UdpError::Closed)?;
-            loop {
-                let mut guard = ready!(match direction {
-                    Direction::Read => fd.poll_read_ready(context),
-                    Direction::Write => fd.poll_write_ready(context),
-                })?;
-                if let Ok(result) = guard.try_io(|socket| operation(socket.get_ref())) {
-                    return Poll::Ready(result.map_err(UdpError::from));
-                }
-            }
+            fd.poll_io(context, direction, &operation)
+                .map(|result| result.map_err(UdpError::from))
         });
         match timeout {
             Some(duration) => tokio::time::timeout(duration, ready)

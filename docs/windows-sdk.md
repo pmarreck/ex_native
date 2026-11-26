@@ -39,6 +39,12 @@ checks that another actor can run during accept, that the accepted socket
 closes when its owner exits, and that the listener can accept again. Both
 fixtures use stock Windows BEAM as the output oracle.
 
+The passive UDP fixture compares immediate and waiting receives, an empty
+datagram, and a finite timeout. A datagram over the default 9,216-byte receive
+buffer is consumed and returns `{:error, :emsgsize}` on Windows. A payload
+beyond IPv4's UDP send limit returns the same error. A subsequent valid
+datagram is delivered normally.
+
 Component license texts, vendor notices, source provenance, and checksums are
 under `share/exnative/notices`. The Rust component comes from Rust 1.102.0
 nightly's official Windows GNU target. The linker and import libraries come

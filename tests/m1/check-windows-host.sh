@@ -154,6 +154,7 @@ fi
 if [[ $mode == sdk-actors ]]; then
     lifecycle_fixture=${6:?actor lifecycle example}
     tcp_fixture=${7:?shared TCP listener fixture}
+    udp_fixture=${8:?passive UDP fixture}
 
     actor_oracle() {
         local source=$1 entry=$2
@@ -202,6 +203,20 @@ if [[ $mode == sdk-actors ]]; then
     audit_application 'Actor lifecycle.exe' actor
     audit_application 'Shared TCP listener.exe' tcp
     grep -Fx 'ws2_32.dll' "$out/tcp.imports.txt"
+
+    cp -- "$udp_fixture" 'Passive UDP.ex'
+    udp_source='C:\Passive UDP.ex'
+    udp_exe='C:\Passive UDP.exe'
+    actor_oracle "$udp_source" 'NativeWindowsPassiveUdp.main()' > "$out/udp.beam.stdout"
+    test "$(grep -Fxc '{:error, :emsgsize}' "$out/udp.beam.stdout")" = 2
+    if ! run_windows_build "$exe" build "$udp_source" --actor --release --workers 1 --out "$udp_exe" 2> udp-build.stderr; then
+        cat udp-build.stderr >&2
+        exit 1
+    fi
+    env -u ERL_FLAGS timeout 45s wine "$udp_exe" | tr -d '\r' > "$out/udp.app.stdout"
+    diff -u "$out/udp.beam.stdout" "$out/udp.app.stdout"
+    audit_application 'Passive UDP.exe' udp
+    grep -Fx 'ws2_32.dll' "$out/udp.imports.txt"
 fi
 
 test ! -L "$host_drive"
