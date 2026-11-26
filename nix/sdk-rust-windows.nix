@@ -8,8 +8,18 @@ let
     inherit (source) url;
     sha256 = source.outputHash;
   });
+  producerName = "x86_64-14.2.0-release-posix-seh-msvcrt-rt_v12-rev2.7z";
+  assembler = {
+    url = "https://ci-mirrors.rust-lang.org/rustc/${producerName}";
+    hash = "sha256-m4850EUhwHjWp/iK5PnwUutXTzA/QTTHthQHTTTiE2M=";
+    member = "mingw64/bin/as.exe";
+  };
+  producerArchive = pkgs.fetchurl {
+    inherit (assembler) url hash;
+  };
   provenance = pkgs.writeText "windows-rust-components.json" (builtins.toJSON {
     inherit (rustSpec) channel;
+    inherit assembler;
     host = target;
     inherit target;
     components = pkgs.lib.genAttrs names (name: {
@@ -22,7 +32,7 @@ assert builtins.all (name: release.${name}.platform == target) names;
 pkgs.runCommand "exnative-sdk-rust-mswin-amd64" {
   sources = map (name: archives.${name}) names;
   allowedReferences = [ ];
-  nativeBuildInputs = [ pkgs.gnutar pkgs.xz ];
+  nativeBuildInputs = [ pkgs.gnutar pkgs.xz pkgs._7zz ];
 } ''
   set -euo pipefail
   mkdir -p "$out/share/exnative-rust"
@@ -55,6 +65,9 @@ pkgs.runCommand "exnative-sdk-rust-mswin-amd64" {
       done
     done < "$staging/components"
   done
+  # GNU dlltool finds the assembler next to itself when generating import libraries.
+  7zz x -y "-o$PWD/mingw" ${producerArchive} ${assembler.member} >/dev/null
+  install -Dm755 "mingw/${assembler.member}" "$out/$target_bin/self-contained/as.exe"
   test -f "$out/bin/rustc.exe"
   test -f "$out/bin/cargo.exe"
   test -f "$out/$target_bin/self-contained/ld.exe"

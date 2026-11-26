@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-mode=${1:?compiler or frontend}
+mode=${1:?compiler, frontend, sdk, or sdk-actors}
 product=${2:?Windows artifact}
 out=${3:?evidence directory}
 fixture=${4:-}
@@ -16,6 +16,29 @@ install -d -m700 "$XDG_RUNTIME_DIR"
 
 run_windows() {
     timeout 45s wine "$@"
+}
+
+run_windows_build() {
+    timeout --verbose 120s wine "$@"
+}
+
+audit_application() {
+    local application=$1 report=$2 dll
+    llvm-readobj --file-headers --coff-imports "$application" > "$out/$report.pe.txt"
+    grep -Fx '  Machine: IMAGE_FILE_MACHINE_AMD64 (0x8664)' "$out/$report.pe.txt"
+    grep -Fx '  Subsystem: IMAGE_SUBSYSTEM_WINDOWS_CUI (0x3)' "$out/$report.pe.txt"
+    awk '/^Import [{]$|^DelayImport [{]$/ { active = 1 } active && /^  Name: / { print tolower($2) } /^}$/ { active = 0 }' \
+        "$out/$report.pe.txt" | sort -u > "$out/$report.imports.txt"
+    while IFS= read -r dll; do
+        case "$dll" in
+            api-ms-win-core-synch-l1-2-0.dll|advapi32.dll|bcrypt.dll|bcryptprimitives.dll|kernel32.dll|msvcrt.dll|ntdll.dll|userenv.dll|ws2_32.dll) ;;
+            *) printf 'Unexpected Windows import in %s: %s\n' "$application" "$dll" >&2; exit 1 ;;
+        esac
+    done < "$out/$report.imports.txt"
+    if LC_ALL=C grep -aqF '/nix/store/' "$application"; then
+        printf 'Generated %s contains a Nix store path.\n' "$application" >&2
+        exit 1
+    fi
 }
 
 wine --version > "$out/wine.txt"
@@ -53,7 +76,7 @@ grep -F 'exn emit-rust SOURCE' "$out/help.txt"
 grep -Fx 'Elixir 1.20.5 / OTP 28.5.0.8' "$out/version.txt"
 grep -Fx 'Rust nightly-2026-11-15 / x86_64-pc-windows-gnu' "$out/version.txt"
 
-if [[ $mode == frontend || $mode == sdk ]]; then
+if [[ $mode == frontend || $mode == sdk || $mode == sdk-actors ]]; then
     runtime="$sdk/lib/exnative/erlang"
     otp_bins=("$runtime"/erts-*/bin/beam.smp.dll)
     (( ${#otp_bins[@]} == 1 ))
@@ -92,7 +115,7 @@ elif [[ $mode != compiler ]]; then
     exit 1
 fi
 
-if [[ $mode == sdk ]]; then
+if [[ $mode == sdk || $mode == sdk-actors ]]; then
     app_fixture=${5:?Windows-hosted build fixture}
     export CARGO_NET_OFFLINE=true CARGO_TERM_COLOR=never CARGO_TERM_PROGRESS_WHEN=never
     win_rust="$win_sdk\lib\exnative\rust"
@@ -113,33 +136,72 @@ if [[ $mode == sdk ]]; then
         -s elixir start_cli -extra -r "$source" -e 'WindowsSdkApp.main()' -- "$argument" |
         tr -d '\r' > "$out/beam.stdout"
     printf '5\n%s\n' "$argument" | diff -u - "$out/beam.stdout"
-    if ! run_windows "$exe" build "$source" --native --release --out 'C:\Windows app.exe' 2> build.stderr; then
+    if ! run_windows_build "$exe" build "$source" --native --release --out 'C:\Windows app.exe' 2> build.stderr; then
         cat build.stderr >&2
         exit 1
     fi
     run_windows 'C:\Windows app.exe' "$argument" | tr -d '\r' > "$out/app.stdout"
     diff -u "$out/beam.stdout" "$out/app.stdout"
-    if ! run_windows "$exe" run "$source" --native -- "$argument" 2> run.stderr | tr -d '\r' > "$out/run.stdout"; then
+    if ! run_windows_build "$exe" run "$source" --native -- "$argument" 2> run.stderr | tr -d '\r' > "$out/run.stdout"; then
         cat run.stderr >&2
         exit 1
     fi
     diff -u "$out/beam.stdout" "$out/run.stdout"
-    llvm-readobj --file-headers --coff-imports 'Windows app.exe' > "$out/app.pe.txt"
-    grep -Fx '  Machine: IMAGE_FILE_MACHINE_AMD64 (0x8664)' "$out/app.pe.txt"
-    grep -Fx '  Subsystem: IMAGE_SUBSYSTEM_WINDOWS_CUI (0x3)' "$out/app.pe.txt"
-    awk '/^Import [{]$|^DelayImport [{]$/ { active = 1 } active && /^  Name: / { print tolower($2) } /^}$/ { active = 0 }' \
-        "$out/app.pe.txt" | sort -u > "$out/app.imports.txt"
-    while IFS= read -r dll; do
-        case "$dll" in
-            api-ms-win-core-synch-l1-2-0.dll|advapi32.dll|bcrypt.dll|bcryptprimitives.dll|kernel32.dll|msvcrt.dll|ntdll.dll|userenv.dll|ws2_32.dll) ;;
-            *) printf 'Unexpected Windows application import: %s\n' "$dll" >&2; exit 1 ;;
-        esac
-    done < "$out/app.imports.txt"
-    if LC_ALL=C grep -aqF '/nix/store/' 'Windows app.exe'; then
-        printf '%s\n' 'Generated application contains a Nix store path.' >&2
+    audit_application 'Windows app.exe' app
+    install -Dm755 'Windows app.exe' "$out/bin/application.exe"
+fi
+
+if [[ $mode == sdk-actors ]]; then
+    lifecycle_fixture=${6:?actor lifecycle example}
+    tcp_fixture=${7:?shared TCP listener fixture}
+
+    actor_oracle() {
+        local source=$1 entry=$2
+        run_windows "$win_erl" -noshell -elixir_root "$elixir_lib" -pa "$elixir_lib\\elixir\\ebin" \
+            -s elixir start_cli -extra -r "$source" -e "$entry" | tr -d '\r'
+    }
+
+    cp -- "$lifecycle_fixture" 'Actor lifecycle.ex'
+    actor_source='C:\Actor lifecycle.ex'
+    actor_exe='C:\Actor lifecycle.exe'
+    actor_oracle "$actor_source" 'ExNativeActorLifecycle.main()' > "$out/actor.beam.stdout"
+    printf '%s\n' 'worker ready' 'hellohello' 'worker stopped' | diff -u - "$out/actor.beam.stdout"
+    if ! run_windows_build "$exe" build "$actor_source" --actor --release --workers 2 --out "$actor_exe" 2> actor-build.stderr; then
+        cat actor-build.stderr >&2
         exit 1
     fi
-    install -Dm755 'Windows app.exe' "$out/bin/application.exe"
+    env -u ERL_FLAGS timeout 45s wine "$actor_exe" | tr -d '\r' > "$out/actor.default.stdout"
+    diff -u "$out/actor.beam.stdout" "$out/actor.default.stdout"
+    env -u ERL_FLAGS EXN_WORKER_THREADS=1 timeout 45s wine "$actor_exe" |
+        tr -d '\r' > "$out/actor.app.stdout"
+    diff -u "$out/actor.beam.stdout" "$out/actor.app.stdout"
+    worker_status=0
+    EXN_WORKER_THREADS=0 run_windows "$actor_exe" > "$out/actor.invalid.stdout" 2> "$out/actor.invalid.stderr" || worker_status=$?
+    test "$worker_status" = 1
+    test ! -s "$out/actor.invalid.stdout"
+    grep -F 'EXN_WORKER_THREADS requires a positive integer' "$out/actor.invalid.stderr"
+    if ! EXN_WORKER_THREADS=0 run_windows_build "$exe" run "$actor_source" --actor --workers 1 2> actor-run.stderr |
+        tr -d '\r' > "$out/actor.run.stdout"; then
+        cat actor-run.stderr >&2
+        exit 1
+    fi
+    diff -u "$out/actor.beam.stdout" "$out/actor.run.stdout"
+
+    cp -- "$tcp_fixture" 'Shared TCP listener.ex'
+    tcp_source='C:\Shared TCP listener.ex'
+    tcp_exe='C:\Shared TCP listener.exe'
+    actor_oracle "$tcp_source" 'NativeSharedTcpListener.main()' > "$out/tcp.beam.stdout"
+    grep -Fx 'listener accepted another connection after the worker exited' "$out/tcp.beam.stdout"
+    if ! run_windows_build "$exe" build "$tcp_source" --actor --release --workers 1 --out "$tcp_exe" 2> tcp-build.stderr; then
+        cat tcp-build.stderr >&2
+        exit 1
+    fi
+    env -u ERL_FLAGS timeout 45s wine "$tcp_exe" | tr -d '\r' > "$out/tcp.app.stdout"
+    diff -u "$out/tcp.beam.stdout" "$out/tcp.app.stdout"
+
+    audit_application 'Actor lifecycle.exe' actor
+    audit_application 'Shared TCP listener.exe' tcp
+    grep -Fx 'ws2_32.dll' "$out/tcp.imports.txt"
 fi
 
 test ! -L "$host_drive"

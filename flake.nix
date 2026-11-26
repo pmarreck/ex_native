@@ -363,7 +363,8 @@
         allowedReferences = [ ];
       } ''
         bash ${./tests/m1/check-windows-host.sh} ${mode} ${product} "$out" ${./tests/m1/windows-host-macro.ex} \
-          ${./tests/m1/windows-sdk-app.ex}
+          ${./tests/m1/windows-sdk-app.ex} \
+          ${pkgs.lib.optionalString (mode == "sdk-actors") "${./examples/actor-lifecycle.ex} ${./tests/networking/shared-listener.ex}"}
       '';
       windowsAmd64Rust = import ./nix/sdk-rust-windows.nix { inherit pkgs rustSpec; };
       sdkVendor = pkgs.symlinkJoin {
@@ -2005,7 +2006,7 @@
         sdk-mswin-amd64-gnu-source-materials = windowsAmd64GnuSources;
         binutils-mswin-amd64-source-probe = windowsAmd64SourceBinutils;
         sdk-mswin-amd64-source-built-binutils-check = windowsAmd64SourceBinutilsCheck;
-        sdk-mswin-amd64-wine-check = windowsAmd64WineCheck "sdk" windowsAmd64Sdk;
+        sdk-mswin-amd64-wine-check = windowsAmd64WineCheck "sdk-actors" windowsAmd64Sdk;
         frontend-mswin-amd64-fixture = windowsAmd64Frontend;
         compiler-mswin-amd64-wine-check = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         frontend-mswin-amd64-wine-check = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;
@@ -2031,7 +2032,7 @@
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;
-        windowsSdk = windowsAmd64WineCheck "sdk" windowsAmd64Sdk;
+        windowsSdk = windowsAmd64WineCheck "sdk-actors" windowsAmd64Sdk;
       };
     };
 }

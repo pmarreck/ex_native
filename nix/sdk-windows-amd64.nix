@@ -26,6 +26,7 @@ let
     native = {
       triple = target;
       linker = "rust/lib/rustlib/${target}/bin/self-contained/ld.exe";
+      dlltool = "rust/lib/rustlib/${target}/bin/self-contained/dlltool.exe";
       rustflags = [
         "-Zunstable-options"
         "-Clinker-flavor=gnu"

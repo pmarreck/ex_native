@@ -32,11 +32,20 @@ capture, Windows-hosted Rust, Cargo and GNU ld. It builds an AMD64 PE in
 release mode and runs the same source in debug mode. Both results are
 compared with pinned Windows BEAM using a decomposed Unicode argument.
 
+The same check builds and runs the actor lifecycle example and a passive
+TCP listener on IPv4 loopback. It exercises a compiled worker default,
+`EXN_WORKER_THREADS`, and `exn run --workers` precedence. The TCP fixture
+checks that another actor can run during accept, that the accepted socket
+closes when its owner exits, and that the listener can accept again. Both
+fixtures use stock Windows BEAM as the output oracle.
+
 Component license texts, vendor notices, source provenance, and checksums are
 under `share/exnative/notices`. The Rust component comes from Rust 1.102.0
 nightly's official Windows GNU target. The linker and import libraries come
-from that release's official MinGW component. The qualification covers basic
-native debug and release builds. [Pinned Rust MinGW configuration](https://github.com/rust-lang/rust/blob/5f4effd579500175af844241eb179e756190f1e7/src/ci/scripts/install-mingw.sh)
+from that release's official MinGW component. Its `dlltool.exe` uses
+`as.exe` from the same MinGW build to assemble raw DLL import libraries.
+The SDK build records the assembler's archive hash and path.
+[Pinned Rust MinGW configuration](https://github.com/rust-lang/rust/blob/5f4effd579500175af844241eb179e756190f1e7/src/ci/scripts/install-mingw.sh)
 
 The GNU source-materials package records the supplier files, sources,
 patches, and checksums used to assess redistribution. [GNU source materials](windows-gnu-sources.md)
