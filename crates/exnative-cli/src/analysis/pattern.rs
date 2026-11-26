@@ -1940,19 +1940,39 @@ impl Analyzer<'_> {
         width: BitWidth,
         check_each: bool,
     ) -> Result<BitPosition, Diagnostic> {
-        if !check_each
-            && let (BitPosition::Constant(start), BitWidth::Constant(width)) = (start, &width)
-        {
-            return start
-                .checked_add(*width)
-                .map(BitPosition::Constant)
-                .ok_or_else(|| {
-                    self.reject(
+        let fixed_end =
+            if let (BitPosition::Constant(start), BitWidth::Constant(width)) = (start, &width) {
+                let end = start.checked_add(*width).map(BitPosition::Constant);
+                if !check_each && end.is_none() {
+                    return Err(self.reject(
                         "EXN-PATTERN",
                         "bit segment widths exceed the native size range",
                         span,
-                    )
-                });
+                    ));
+                }
+                end
+            } else {
+                None
+            };
+        if !check_each && let Some(end) = fixed_end {
+            return Ok(end);
+        }
+        // Adjacent fixed fields on one subject need a single prefix bound.
+        // Intervening literal, guard, or decoder checks stop this fusion.
+        // Their order and failure behavior therefore remain unchanged.
+        if let (BitPosition::Constant(start), Some(BitPosition::Constant(end))) = (start, fixed_end)
+            && subject.steps.is_empty()
+            && let Some(MatchCheck::BitExtent {
+                value,
+                start: BitPosition::Constant(previous_start),
+                width: BitWidth::Constant(previous_width),
+                ..
+            }) = plan.checks.last_mut()
+            && matches!(&value.kind, ExprKind::CaseValue { subject: previous, steps } if *previous == subject.index && steps.is_empty())
+            && previous_start.checked_add(*previous_width) == Some(start)
+        {
+            *previous_width = end - *previous_start;
+            return Ok(BitPosition::Constant(end));
         }
         let id = plan.slot();
         plan.checks.push(MatchCheck::BitExtent {
@@ -1961,7 +1981,9 @@ impl Analyzer<'_> {
             width,
             id,
         });
-        Ok(BitPosition::SegmentEnd(id))
+        // Keep constant offsets in extraction even when an ordered length
+        // check is required. This exposes fixed-width native loads to LLVM.
+        Ok(fixed_end.unwrap_or(BitPosition::SegmentEnd(id)))
     }
 }
 

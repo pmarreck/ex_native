@@ -3,6 +3,7 @@ defmodule ExNative.Benchmark do
   @runtimes [:exnative, :elixir, :elixir_precompiled]
 
   def main([sequential, mailbox, parallel | arguments]) do
+    [sequential, mailbox, parallel] = Enum.map([sequential, mailbox, parallel], &Path.expand/1)
     {options, positional} =
       OptionParser.parse!(arguments,
         strict: [samples: :integer, cores: :integer, json: :string, help: :boolean]
@@ -76,6 +77,15 @@ defmodule ExNative.Benchmark do
         }
       ]
 
+      cases = cases ++ for {name, entry, checksums} <- [
+        {"binary append and checksum", "append", ["1073774592", "80533094400"]},
+        {"binary literal dispatch", "literals", ["1792000", "80640000"]},
+        {"unaligned binary decoding", "unaligned", ["30592000", "1376640000"]}
+      ] do
+        %{name: name, source: sequential, entry: "ExNativeBenchmarkBinaryPatterns." <> entry,
+          target: "native", args: if(entry == "append", do: ["2", "150"], else: ["1000", "45000"]), checksums: checksums}
+      end
+
       if length(usable_cpus) < multicore do
         raise ArgumentError, "requested #{multicore} CPUs, have #{length(usable_cpus)}"
       end
@@ -86,7 +96,7 @@ defmodule ExNative.Benchmark do
       directory = String.trim(directory)
 
       try do
-        beam = compile_beam(cases, directory)
+        {beam, beam_build_ns} = compile_beam(cases, directory)
 
         cases =
           cases
@@ -101,7 +111,7 @@ defmodule ExNative.Benchmark do
             measure(workload, cpus, samples, directory, beam)
           end
 
-        {revision, 0} = System.cmd("exn", ["version"])
+        {revision, 0} = System.cmd(compiler(), ["version"])
 
         report = %{
           compiler: String.trim(revision),
@@ -110,6 +120,14 @@ defmodule ExNative.Benchmark do
           architecture: to_string(:erlang.system_info(:system_architecture)),
           profile: "--fast",
           samples: samples,
+          builds: %{
+            cache_condition: "uncontrolled existing toolchain and artifact caches",
+            allowed_cpus: usable_cpus,
+            rust_profile: %{opt_level: 3, codegen_units: 1, lto: "fat"},
+            exnative: Enum.map(cases, &%{workload: &1.name, wall_ns: &1.build_ns}),
+            elixir_precompiled: %{wall_ns: beam_build_ns, scope: "all unique workload source files in one elixirc invocation"},
+            execution: "workload builds run sequentially; Cargo/Nix may build independent dependencies concurrently; actual internal worker counts are not observed"
+          },
           measurements: measurements
         }
 
@@ -136,10 +154,11 @@ defmodule ExNative.Benchmark do
     beam = Path.join(directory, "ebin")
     File.mkdir!(beam)
     sources = Enum.map(cases, & &1.source) |> Enum.uniq()
+    started = System.monotonic_time(:nanosecond)
 
     case System.cmd("elixirc", ["-o", beam | sources], stderr_to_stdout: true) do
       {_output, 0} ->
-        beam
+        {beam, System.monotonic_time(:nanosecond) - started}
 
       {output, status} ->
         raise "benchmark BEAM compilation failed with status #{status}\n#{output}"
@@ -158,14 +177,18 @@ defmodule ExNative.Benchmark do
       output
     ]
 
-    {text, status} = System.cmd("exn", args, stderr_to_stdout: true)
+    started = System.monotonic_time(:nanosecond)
+    {text, status} = System.cmd(compiler(), args, stderr_to_stdout: true)
+    build_ns = System.monotonic_time(:nanosecond) - started
 
     if status != 0 do
       raise "benchmark build failed for #{workload.name}\n#{text}"
     end
 
-    Map.merge(workload, %{executable: output, bytes: File.stat!(output).size})
+    Map.merge(workload, %{executable: output, bytes: File.stat!(output).size, build_ns: build_ns})
   end
+
+  defp compiler, do: System.get_env("EXN_BENCH_COMPILER", "exn")
 
   defp available_cpus do
     scheduling =
@@ -290,6 +313,11 @@ defmodule ExNative.Benchmark do
 
   defp print_report(report) do
     IO.puts("#{report.compiler}, Elixir #{report.elixir}, OTP #{report.otp}, #{report.profile}")
+    IO.puts("Build wall times (cache state uncontrolled; includes frontend/toolchain/cache lookup):")
+    for build <- report.builds.exnative do
+      :io.format("  ~-30s ~10.3f ms~n", [build.workload, build.wall_ns / 1.0e6])
+    end
+    :io.format("  BEAM, all sources together     ~10.3f ms~n~n", [report.builds.elixir_precompiled.wall_ns / 1.0e6])
 
     IO.puts(
       "#{report.samples} launches per runtime. Median milliseconds with matched CPU affinity.\n"

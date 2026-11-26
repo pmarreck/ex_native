@@ -5,8 +5,8 @@ use super::{
 };
 use crate::analysis::{
     BitDecoder, BitWidth, BooleanOp, CaseClause, ClauseChecks, ClausePatternChecks, ExprKind,
-    FunctionClauseAttempts, FunctionId, MapFieldAccess, MatchCheck, MatchFailure,
-    StructFieldAccess, Type, TypedExpr,
+    FunctionClauseAttempts, FunctionId, MapFieldAccess, MatchCheck, MatchFailure, MatchStep,
+    StructFieldAccess, TailMechanism, Type, TypedExpr,
 };
 use crate::compare::Comparison;
 use crate::shapes::Shape;
@@ -72,6 +72,16 @@ fn emit_case<'a>(
     }
     rust.push_str("'exn_case: { ");
     for (index, clause) in clauses.iter().enumerate() {
+        let append = if select {
+            None
+        } else {
+            tail_append(subjects, clause)
+        };
+        let cursor = if select || append.is_some() {
+            None
+        } else {
+            tail_cursor(subjects, clause)
+        };
         let has_checks = !clause.checks.is_empty();
         let guarded = !clause.guards.is_empty();
         let needs_scope = !has_checks && guarded;
@@ -92,7 +102,12 @@ fn emit_case<'a>(
             rust.push_str(" { ");
         }
         emit_bindings(
-            &clause.bindings,
+            clause.bindings.iter().filter(|(version, _)| {
+                cursor
+                    .as_ref()
+                    .is_none_or(|cursor| *version != cursor.binding)
+                    && append.is_none_or(|(binding, _, _)| *version != binding)
+            }),
             indices,
             rust,
             line,
@@ -115,6 +130,47 @@ fn emit_case<'a>(
                 write!(rust, "v{version}, ").unwrap();
             }
             rust.push_str(")); ");
+        } else if let Some((_, parameter, argument)) = append {
+            let ExprKind::TailCall {
+                args,
+                mechanism: TailMechanism::Loop(params),
+                ..
+            } = &clause.body.kind
+            else {
+                unreachable!()
+            };
+            rust.push_str("{ ");
+            for (index, arg) in args.iter().enumerate() {
+                write!(rust, "let _next{index} = ").unwrap();
+                if index == argument {
+                    super::bit_build::build_prefix(
+                        arg,
+                        indices,
+                        rust,
+                        line,
+                        mappings,
+                        representation,
+                        Some(parameter),
+                    );
+                } else {
+                    expression(arg, indices, rust, line, mappings, representation);
+                }
+                rust.push_str("; ");
+            }
+            for (index, parameter) in params.iter().enumerate() {
+                write!(rust, "v{parameter} = _next{index}; ").unwrap();
+            }
+            rust.push_str("continue 'exn_self; } ");
+        } else if let Some(cursor) = cursor {
+            emit_cursor_transfer(
+                &clause.body,
+                cursor,
+                indices,
+                rust,
+                line,
+                mappings,
+                representation,
+            );
         } else if clause.body.diverges() {
             expression(&clause.body, indices, rust, line, mappings, representation);
             rust.push_str("; ");
@@ -285,6 +341,210 @@ fn emit_case<'a>(
         write!(rust, "return Err({runtime}); ").unwrap();
     }
     rust.push_str("} }");
+}
+
+struct TailCursor {
+    binding: u32,
+    parameter: u32,
+    argument: usize,
+    start: crate::analysis::BitPosition,
+}
+
+fn tail_append(subjects: &[TypedExpr], clause: &CaseClause) -> Option<(u32, u32, usize)> {
+    use crate::analysis::BitPartKind;
+    let ExprKind::TailCall {
+        args,
+        mechanism: TailMechanism::Loop(params),
+        ..
+    } = &clause.body.kind
+    else {
+        return None;
+    };
+    // Taking the prefix in the final argument preserves all earlier reads.
+    let argument = args.len().checked_sub(1)?;
+    let ExprKind::BitBuild(parts) = &args[argument].kind else {
+        return None;
+    };
+    let prefix = parts.first()?;
+    if prefix.value.ty != Type::Binary
+        || !matches!(
+            prefix.kind,
+            BitPartKind::Slice(BitWidth::Remaining(1 | 2 | 4 | 8))
+        )
+    {
+        return None;
+    }
+    let ExprKind::Variable(binding) = prefix.value.kind else {
+        return None;
+    };
+    let (_, value) = clause
+        .bindings
+        .iter()
+        .find(|(version, _)| *version == binding)?;
+    let ExprKind::CaseValue { subject, steps } = &value.kind else {
+        return None;
+    };
+    let parameter = params[argument];
+    if !steps.is_empty()
+        || !matches!(subjects[*subject].kind, ExprKind::Variable(version) if version == parameter)
+    {
+        return None;
+    }
+    let mut uses = 0;
+    let mut count = |expr: &TypedExpr| {
+        if matches!(expr.kind, ExprKind::Variable(version) if version == binding) {
+            uses += 1;
+        }
+    };
+    clause.body.walk(&mut count);
+    for guard in &clause.guards {
+        guard.walk(&mut count);
+    }
+    for check in &clause.checks {
+        for value in check.expressions() {
+            value.walk(&mut count);
+        }
+    }
+    for (version, value) in &clause.bindings {
+        if *version != binding {
+            value.walk(&mut count);
+        }
+    }
+    (uses == 1).then_some((binding, parameter, argument))
+}
+
+// Only remove a tail value when its sole use transfers it back to the same
+// loop parameter. Guards, aliases, closures and escaping tails keep ordinary
+// immutable binary values. Pattern checks still run in their original order.
+fn tail_cursor(subjects: &[TypedExpr], clause: &CaseClause) -> Option<TailCursor> {
+    let ExprKind::TailCall {
+        args,
+        mechanism: TailMechanism::Loop(params),
+        ..
+    } = &clause.body.kind
+    else {
+        return None;
+    };
+    for (argument, (arg, parameter)) in args.iter().zip(params).enumerate() {
+        let ExprKind::Variable(binding) = arg.kind else {
+            continue;
+        };
+        let Some((_, value)) = clause
+            .bindings
+            .iter()
+            .find(|(version, _)| *version == binding)
+        else {
+            continue;
+        };
+        let ExprKind::CaseValue { subject, steps } = &value.kind else {
+            continue;
+        };
+        let [
+            MatchStep::Slice {
+                start,
+                end,
+                ty: Type::Binary,
+            },
+        ] = steps.as_slice()
+        else {
+            continue;
+        };
+        if subjects[*subject].ty != Type::Binary
+            || !matches!(subjects[*subject].kind, ExprKind::Variable(version) if version == *parameter)
+        {
+            continue;
+        }
+        // Require a remaining-tail check, rather than an arbitrary sized slice.
+        if !clause.checks.iter().any(|check| matches!(check,
+            MatchCheck::BitExtent { value, width: BitWidth::Remaining(8), start: tail_start, id }
+                if bit_position(*tail_start) == bit_position(*start)
+                    && bit_position(crate::analysis::BitPosition::SegmentEnd(*id)) == bit_position(*end)
+                    && matches!(&value.kind, ExprKind::CaseValue { subject: source, steps } if source == subject && steps.is_empty())
+        )) { continue; }
+        let mut uses = 0;
+        for check in &clause.checks {
+            for value in check.expressions() {
+                value.walk(&mut |expr| {
+                    if matches!(expr.kind, ExprKind::Variable(version) if version == binding) {
+                        uses += 1;
+                    }
+                });
+            }
+        }
+        clause.body.walk(&mut |expr| {
+            if matches!(expr.kind, ExprKind::Variable(version) if version == binding) {
+                uses += 1;
+            }
+        });
+        for guard in &clause.guards {
+            guard.walk(&mut |expr| {
+                if matches!(expr.kind, ExprKind::Variable(version) if version == binding) {
+                    uses += 1;
+                }
+            });
+        }
+        for (version, value) in &clause.bindings {
+            if *version != binding {
+                value.walk(&mut |expr| {
+                    if matches!(expr.kind, ExprKind::Variable(version) if version == binding) {
+                        uses += 1;
+                    }
+                });
+            }
+        }
+        if uses == 1 {
+            return Some(TailCursor {
+                binding,
+                parameter: *parameter,
+                argument,
+                start: *start,
+            });
+        }
+    }
+    None
+}
+
+fn emit_cursor_transfer<'a>(
+    body: &'a TypedExpr,
+    cursor: TailCursor,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    let ExprKind::TailCall {
+        args,
+        mechanism: TailMechanism::Loop(params),
+        ..
+    } = &body.kind
+    else {
+        unreachable!()
+    };
+    rust.push_str("{ ");
+    // Complete all argument evaluation before changing the cursor, including
+    // operations that can raise. Earlier aliases still see the original input.
+    for (index, arg) in args.iter().enumerate() {
+        if index == cursor.argument {
+            continue;
+        }
+        write!(rust, "let _next{index} = ").unwrap();
+        expression(arg, indices, rust, line, mappings, representation);
+        rust.push_str("; ");
+    }
+    write!(
+        rust,
+        "v{}.advance_match({}); ",
+        cursor.parameter,
+        bit_position(cursor.start)
+    )
+    .unwrap();
+    for (index, parameter) in params.iter().enumerate() {
+        if index != cursor.argument {
+            write!(rust, "v{parameter} = _next{index}; ").unwrap();
+        }
+    }
+    rust.push_str("continue 'exn_self; } ");
 }
 
 fn emit_attempts(

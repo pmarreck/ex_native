@@ -12,6 +12,18 @@ pub(super) fn build<'a>(
     mappings: &mut Vec<Mapping<'a>>,
     representation: Representation<'_>,
 ) {
+    build_prefix(expr, indices, rust, line, mappings, representation, None);
+}
+
+pub(super) fn build_prefix<'a>(
+    expr: &'a TypedExpr,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+    owned_prefix: Option<u32>,
+) {
     let ExprKind::BitBuild(parts) = &expr.kind else {
         unreachable!("bit builder requires bit construction");
     };
@@ -38,7 +50,17 @@ pub(super) fn build<'a>(
     // bitstring. Keep errors from a later operand ahead of construction errors.
     for (index, part) in parts.iter().enumerate() {
         write!(rust, "let _segment_value{index} = ").unwrap();
-        expression(&part.value, indices, rust, line, mappings, representation);
+        if index == 0
+            && let Some(parameter) = owned_prefix
+        {
+            write!(
+                rust,
+                "std::mem::replace(&mut v{parameter}, Binary::Literal(&[]))"
+            )
+            .unwrap();
+        } else {
+            expression(&part.value, indices, rust, line, mappings, representation);
+        }
         rust.push_str("; ");
         if let Some(BitWidth::Sized { value, .. }) = part.kind.width() {
             write!(rust, "let _segment_size{index} = ").unwrap();

@@ -24,6 +24,18 @@ finish before the measurements. Each program then does warmup work in the
 same process. The warmed interval runs from the warmup checksum to the final
 checksum. It excludes warmup and includes the output observation latency.
 
+Build wall times are reported separately: one `exn build` invocation per
+workload, and one `elixirc` invocation for all unique source files together.
+They include process startup, frontend and toolchain work, linking, and any
+artifact-cache lookup. Existing caches are not cleared, so these are not
+controlled cold-build measurements or comparable per-module compile costs.
+The JSON records the build CPU allowance. Workload builds run sequentially.
+Cargo and Nix can build independent dependencies concurrently; actual internal
+worker counts are not measured. The generated `--fast` Rust profile currently
+uses optimization level 3, one code-generation unit, and fat LTO. More code-
+generation units or different LTO settings may improve compilation parallelism
+at a cost to execution speed or size; that tradeoff has not been qualified.
+
 The workloads count primes by trial division, sum 2D distances with
 `:math.sqrt/1`, split and assemble UTF-8 packets, decode fixed-width binary
 records, exchange messages between two actors, and distribute Mandelbrot
@@ -32,6 +44,11 @@ bits after summing 2,000,000 point distances. The speedup
 column divides Elixir's warmed median by ExNative's, so a value below
 `1.00x` means ExNative took longer. ExNative's scheduling is cooperative.
 CPU-heavy actors can occupy a worker until they yield.
+
+The suite also measures repeated binary appends, dispatch on literal binary
+prefixes, and record decoding from an unaligned binary view. Set
+`EXN_BENCH_COMPILER` to an absolute compiler path to compare compiler snapshots
+with the same harness, source, inputs, and CPU settings. The default is `exn`.
 
 The record benchmark decodes 45,000 packets of 128 records per measured
 launch. The longer interval reduces the effect of stdout observation
@@ -55,6 +72,105 @@ after a median 8.19 ms in ExNative, 413.06 ms in Elixir from source, and
 ```sh
 taskset -c 32-44 ./bm --samples 9 --cores 12 --json /tmp/exnative-performance.json
 ```
+
+## Binary optimization development run
+
+Five optimization snapshots and the final guarded compiler ran sequentially with `--fast`, Elixir 1.20.5 and
+OTP 28.5.0.8, and affinity to CPU 32 or CPUs 32 through 43 on the same
+Threadripper 3990X host. Each snapshot verified 270 fresh launches across
+all nine workloads, both CPU counts, and three runtimes. Each table cell
+is a median of five warmed observations in milliseconds. These binary
+workloads are sequential; allowing twelve CPUs does not parallelize them.
+
+The baseline compiler was `r392-235b7b`. The intermediate development
+compilers reported `revision unavailable`; their binary SHA-256 fingerprints
+are retained with the raw reports, rather than assigning them release labels.
+The successive changes were private tail-descriptor reuse, retaining constant
+field offsets, transferring an exclusively used append prefix, and combining
+adjacent fixed-field bounds checks. Literal, guard, and decoder checks stop
+bounds combining. Retained or escaping binary aliases keep ordinary values.
+The final guard changes prioritize one reuse strategy when input scanning and
+output appending coexist, and retain the wide slice fallback when a compact
+view offset would overflow. The final run includes those correctness changes.
+
+
+Allowed CPUs: 1
+
+| Workload | Before | Tail reuse | Constant offsets | Owned append | Combined bounds | Final guards | BEAM |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| UTF-8 split and join | 41.75 | 40.68 | 40.27 | 45.58 | 39.96 | 45.93 | 76.95 |
+| binary record decoding | 157.60 | 95.74 | 101.79 | 108.50 | 66.59 | 71.10 | 29.74 |
+| binary append and checksum | 7679.21 | 8928.21 | 7506.68 | 150.10 | 139.32 | 172.22 | 75.95 |
+| binary literal dispatch | 343.69 | 217.74 | 220.38 | 225.69 | 215.93 | 224.49 | 58.37 |
+| unaligned binary decoding | 225.94 | 108.16 | 130.10 | 111.18 | 85.42 | 83.85 | 29.80 |
+
+Allowed CPUs: 12
+
+| Workload | Before | Tail reuse | Constant offsets | Owned append | Combined bounds | Final guards | BEAM |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| UTF-8 split and join | 41.44 | 40.75 | 40.52 | 45.74 | 40.29 | 40.11 | 76.52 |
+| binary record decoding | 158.59 | 96.34 | 101.79 | 117.75 | 66.61 | 77.23 | 32.27 |
+| binary append and checksum | 7503.18 | 8217.63 | 7525.32 | 142.24 | 138.73 | 182.34 | 64.89 |
+| binary literal dispatch | 345.58 | 218.57 | 240.72 | 237.50 | 216.55 | 218.92 | 60.81 |
+| unaligned binary decoding | 224.92 | 106.43 | 101.95 | 108.41 | 85.39 | 83.77 | 30.30 |
+
+The append case constructs 32,768 two-byte fields per packet and consumes all
+of them in a checksum, for 150 packets in the measured interval. Its large
+improvement includes the decoder changes; the owned-append column isolates
+ownership transfer after those earlier changes. The old loop repeatedly
+copied its growing prefix. The new loop allows the existing writer to reuse
+a uniquely owned buffer. It still pays runtime and allocation overhead.
+
+Constant offsets did not show an independent speed win. They expose fixed
+loads and enable the later bounds combining. The final aligned and unaligned
+record medians improved by about 2.22x and 2.69x on one CPU. BEAM still led
+record decoding, unaligned decoding, literal dispatch, and append/checksum.
+UTF-8 split and join remained around 40 to 46 ms in the baseline and final
+snapshots. This pass does not establish parity with BEAM's binary handling.
+
+Other builds were active on the host. The intermediate fluctuations, including
+the append slowdown before ownership transfer, should not be interpreted as
+isolated causal estimates or statistical significance. Reports retain every
+sample and each stage's contemporaneous BEAM observations. SIMD was deferred:
+these loops retain ordered matching and checked arbitrary-precision arithmetic;
+safe vector reductions need additional proofs about effects and integer ranges.
+
+[Baseline](results/2026-11-26-binary/before.json) ·
+[Tail reuse](results/2026-11-26-binary/step1.json) ·
+[Constant offsets](results/2026-11-26-binary/step2.json) ·
+[Owned append](results/2026-11-26-binary/step3.json) ·
+[Combined bounds](results/2026-11-26-binary/step4.json) ·
+[Final guards](results/2026-11-26-binary/final.json) ·
+[Compiler fingerprints](results/2026-11-26-binary/compiler-sha256.tsv)
+
+## Build wall-time observations
+
+The build-timing validation run made one build invocation for each workload,
+under active host load with 128 CPUs allowed. This is the CPU allowance, not
+an observed internal thread count. Existing toolchain and artifact caches were
+not cleared. Timings include frontend startup, Cargo/linking when required,
+Nix scheduling or cache lookup, and command overhead. They are single wall-time
+observations, not medians or controlled cold-build results.
+
+| Native workload | Build invocation wall time (ms) |
+| --- | ---: |
+| prime counting | 12734.82 |
+| 2D distance sums | 10785.84 |
+| UTF-8 split and join | 12352.34 |
+| binary record decoding | 11648.35 |
+| mailbox round trips | 4311.07 |
+| actor Mandelbrot | 3335.27 |
+| binary append and checksum | 10177.48 |
+| binary literal dispatch | 17408.98 |
+| unaligned binary decoding | 15143.13 |
+One `elixirc` invocation compiled all three workload source files together in
+642.06 ms. That build scope differs from nine independent native executables,
+so the table does not imply a per-module compilation speed ratio. Compiling
+through Rust has costs that are separate from the resulting executable's
+startup and warmed execution. Parallel build scaling and controlled cache
+experiments remain on the plan.
+
+[Raw build and validation observations](results/2026-11-26-binary/build-timing.json)
 
 ## Earlier r383 run
 

@@ -21,6 +21,51 @@ defmodule ExNativeBenchmarkMath do
   end
 end
 
+defmodule ExNativeBenchmarkBinaryPatterns do
+  def append do
+    [warmup, rounds] = Enum.map(System.argv(), &String.to_integer/1)
+    IO.puts("ready")
+    IO.puts(append_rounds(warmup, 0))
+    IO.puts(append_rounds(rounds, 0))
+  end
+
+  defp append_rounds(0, checksum), do: checksum
+  defp append_rounds(n, checksum) do
+    packet = build(32768, <<>>)
+    append_rounds(n - 1, checksum + consume(packet, 0))
+  end
+  defp build(0, packet), do: packet
+  defp build(n, packet), do: build(n - 1, <<packet::binary, n::16>>)
+  defp consume(<<>>, sum), do: sum
+  defp consume(<<value::16, tail::binary>>, sum), do: consume(tail, sum + value)
+
+  def literals do
+    [warmup, rounds] = Enum.map(System.argv(), &String.to_integer/1)
+    IO.puts("ready")
+    packet = :binary.copy(<<"AB", 3, "CD", 7>>, 128)
+    IO.puts(literal_rounds(warmup, packet, 0))
+    IO.puts(literal_rounds(rounds, packet, 0))
+  end
+  defp literal_rounds(0, _, sum), do: sum
+  defp literal_rounds(n, packet, sum), do: literal_rounds(n - 1, packet, sum + tags(packet, 0))
+  defp tags(<<>>, sum), do: sum
+  defp tags(<<"AB", value, tail::binary>>, sum), do: tags(tail, sum + value)
+  defp tags(<<"CD", value, tail::binary>>, sum), do: tags(tail, sum + value + 4)
+
+  def unaligned do
+    [warmup, rounds] = Enum.map(System.argv(), &String.to_integer/1)
+    IO.puts("ready")
+    packet = :binary.copy(<<100::16, 131::16, 8::16>>, 128)
+    <<_::3, view::binary-size(byte_size(^packet)), _::5>> = <<7::3, packet::binary, 0::5>>
+    IO.puts(scan(warmup, view, 0))
+    IO.puts(scan(rounds, view, 0))
+  end
+  defp scan(0, _, sum), do: sum
+  defp scan(n, packet, sum), do: scan(n - 1, packet, sum + decode(packet, 0))
+  defp decode(<<>>, sum), do: sum
+  defp decode(<<a::16, b::16, c::16, tail::binary>>, sum), do: decode(tail, sum + a + b + c)
+end
+
 defmodule ExNativeBenchmarkGeometry do
   def main do
     [warmup, points] = Enum.map(System.argv(), &String.to_integer/1)

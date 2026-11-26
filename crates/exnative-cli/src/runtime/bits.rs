@@ -14,6 +14,32 @@ struct BitView<'a> {
 }
 
 impl Binary {
+    // Reuse the loop's private descriptor. Other references retain their old
+    // immutable slice, and the byte storage itself is never modified.
+    fn advance_match(&mut self, offset: usize) {
+        let bits = self.bit_length();
+        debug_assert!(offset <= bits && offset.is_multiple_of(8));
+        if let Self::BufferView { start, len, .. } = self {
+            let bytes = (offset / 8) as u32;
+            // A view's start and length can each fit u32 while their sum
+            // exceeds it. Fall back to the usize slice descriptor there.
+            if let Some(next) = start.checked_add(bytes) {
+                *start = next;
+                *len -= bytes;
+                return;
+            }
+        }
+        if let Self::Slice(slice) = self
+            && let Some(slice) = crate::ExnShared::get_mut(slice)
+        {
+            slice.start += offset;
+            slice.len -= offset / 8;
+            slice.packed = crate::ExnOnceCell::new();
+            return;
+        }
+        *self = self.bit_view().binary_slice(offset, bits - offset);
+    }
+
     fn bit_length(&self) -> usize {
         self.byte_length() * 8
     }
