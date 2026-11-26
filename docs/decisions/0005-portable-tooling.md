@@ -72,7 +72,10 @@ references. [Rust WASI target](https://doc.rust-lang.org/rustc/platform-support/
 The `compiler-linux-arm64` output is a static compiler executable. The
 `sdk-linux-arm64-archive` package adds the relocatable, pinned tools and
 application libraries. The development suite builds and runs static arm64
-applications under user-mode QEMU. A native arm64 hardware run is pending.
+applications under user-mode QEMU. The `r387-2ac91d` archive also built
+and ran applications on ARM64 hardware in a Linux guest using Apple's
+Virtualization framework. The guest had no Nix store or system compiler.
+[Hardware guest evidence](../release-checklist.md#platform-qualification)
 
 ## WASI compiler backend
 

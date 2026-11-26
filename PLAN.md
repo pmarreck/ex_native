@@ -8,4 +8,4 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## Platform delivery
 
-- [ ] Qualify `exn` delivery on mswin-arm64 and mswin-amd64 when supported by the pinned toolchain and available verification hosts.
+- [ ] Qualify `exn` delivery on Windows ARM64 with the pinned OTP frontend, hosted application builds, and a Windows ARM64 verifier.

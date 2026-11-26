@@ -151,10 +151,10 @@ with only the executable mounted. `--small` aborts on a Rust panic.
 | Platform | Qualified path |
 | --- | --- |
 | Linux AMD64 | Relocated SDK builds and runs static native and actor apps without Nix. A separate check qualifies dynamically linked GNU apps. |
-| Linux ARM64 | A relocated SDK built and ran apps on an AArch64 Linux guest under QEMU without Nix or a system compiler. Hardware qualification is open. |
+| Linux ARM64 | The relocated SDK built and ran apps on Apple ARM64 hardware in a hardware-virtualized Linux guest without Nix, a system compiler, or external network access. Separate QEMU checks cover emulated execution. |
 | macOS ARM64 | The `r387-2ac91d` SDK built and ran apps on Apple hardware using system Command Line Tools. The test denied access to the Nix store and network. Signed distribution remains open. |
-| Windows AMD64 | Relocated SDK builds and runs native and actor applications under Wine. Native Windows qualification is open. |
-| Windows ARM64 | The compiler reports its platform, help, and version in ARM64 Wine. Independently cross-built apps run in that guest. The pinned frontend and full hosted SDK remain open. |
+| Windows AMD64 | The relocated SDK built and ran native and actor apps on Windows 10 AMD64 without Nix. Separate Wine checks cover toolchain and runtime behavior. |
+| Windows ARM64 | The compiler and cross-built apps run in ARM64 Wine. The pinned Windows ARM64 Rust toolchain also built an emitted application in that guest. The pinned frontend and full hosted SDK remain open. |
 | WebAssembly | The `r387-2ac91d` WASI Preview 1 backend emitted Rust from an Elixir frontend frame in an offline test with the Nix store unavailable. The relocated Linux SDK captured source and linked the output. Wasmtime ran the resulting application. |
 
 To build a Linux AMD64 SDK archive, use the development checkout.

@@ -21,7 +21,8 @@ a SHA-256 digest exercise the full frontend capture path.
 The stock Windows OTP archive requires Microsoft's Visual C++ Redistributable
 on a conventional Windows host. Wine supplies its own implementations for the
 runtime check. The launcher and PE check use pinned Wine 11.0 on Linux AMD64.
-Native Windows hardware remains a separate qualification case. [Windows AMD64 SDK](windows-sdk.md) [Pinned OTP archive](https://github.com/erlang/otp/releases/tag/OTP-28.5.0.8) [Microsoft Visual C++ runtime documentation](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
+The relocated SDK also built applications on Windows 10 AMD64.
+[Windows AMD64 SDK](windows-sdk.md) [Pinned OTP archive](https://github.com/erlang/otp/releases/tag/OTP-28.5.0.8) [Microsoft Visual C++ runtime documentation](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
 
 The `compiler-mswin-arm64` package builds a Windows ARM64 `bin/exn.exe`
 with pinned Rust, LLVM and MinGW UCRT. The PE check verifies its machine
@@ -35,7 +36,16 @@ nix build .#compiler-mswin-arm64
 nix build .#compiler-mswin-arm64-wine-check
 ```
 
-The pinned OTP release provides Windows x86 and AMD64 archives. ARM64 OTP
-packaging, frontend capture, application compilation on Windows, and physical
-Windows host validation remain open.
-[Pinned OTP release assets](https://github.com/erlang/otp/releases/expanded_assets/OTP-28.5.0.8)
+The `nightly-2026-11-15` Rust pin publishes ARM64-hosted Cargo, rustc, the
+standard library, and the MinGW component. In the ARM64 Wine guest, the
+relocated tools built and ran the Rust project emitted by `r387-2ac91d`
+for the hello fixture. Cargo used the bundled Rust linker with
+`--frozen --offline`, and the guest's host drive mapping was unavailable
+during the build.
+[Rust Windows GNU LLVM host support](https://doc.rust-lang.org/rustc/platform-support/windows-gnullvm.html)
+
+The pinned OTP source includes native ARM64 and x64-to-ARM64 Windows build
+modes. Its release provides Windows x86 and AMD64 archives. A hosted ARM64
+SDK still needs a pinned ARM64 OTP build, frontend capture, and application
+qualification on Windows.
+[Pinned OTP build script](https://github.com/erlang/otp/blob/OTP-28.5.0.8/otp_build) · [Pinned OTP release assets](https://github.com/erlang/otp/releases/expanded_assets/OTP-28.5.0.8)

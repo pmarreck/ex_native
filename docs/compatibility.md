@@ -34,7 +34,7 @@ The matrix tracks full requirements and gates. The [M0 report](m0.md) records th
 | G08 | verified | Source fixtures match Elixir for message-major selection, clause order, retained messages, guards, pins, timeout exits, and a parent-child handshake. Virtual-time tests cover arrivals during suspension and after a deadline. Root completion and failure cancel suspended children. |
 | G09 | verified | Local references, PID liveness, name registration, monitors, links, and typed exit signals pass source fixtures. Source fixtures repeat registration, monitor cancellation, and unlink races 128 times in each runtime and verify normal and late monitor reasons, name cleanup, unlink-before-exit ordering, at-most-once exit delivery, and sibling progress. A fatal link notification reaches the linked process, while an unrelated sibling returns an unchanged nested map and list after the sender updates its copy. Host tests exercise unlink races and an unwinding Rust panic with explicit lifetime and per-actor isolation checks. Explicit raises and uncaught throws preserve named origins and supported non-tail caller frames. The captured anonymous raise fixture also matches the BEAM-generated frame name and captured arity. Monitors also match pinned Elixir for failed case clauses, assignments, and try-else clauses, including the original term and source frame. Division and remainder by zero preserve the raw `:badarith` reason, the Erlang operation frame with its operands, and the next Elixir source frame. Anonymous closures retain their BEAM names when bytecode inspection or verified compiler replay identifies a unique origin. Ordinary named frames use their compile-time filenames. Frame cases without a proven origin and other source exceptions use the documented fallbacks. |
 | G10 | verified | Literal supervisor child specs cover all three restart strategies and policies, ordered transitions, startup rollback, restart intensity and expiry, nested escalation, cooperative shutdown, timed kill, and immediate kill. A request-and-reply service verifies monitored failure, a fresh replacement, and progress in the unaffected child. |
-| G11 | planned | Offline SDK checks cover static and GNU Linux AMD64 builds and static Linux ARM64 builds in a full AArch64 guest. The `r387-2ac91d` SDK also built apps with system Command Line Tools on an ARM64 Mac, and its host-assisted WASI workflow ran with the Nix store unavailable. Windows AMD64 SDK builds pass under Wine. The ARM64 Windows CLI and separately cross-built apps run in ARM64 Wine. The final platform and release reviews remain open. [Release checklist](release-checklist.md) [Dependency licenses](dependencies.md) [Portable tooling decision](decisions/0005-portable-tooling.md) |
+| G11 | planned | The `r387-2ac91d` candidate passed offline static and GNU builds on Linux AMD64, static builds in a hardware-virtualized Linux ARM64 guest, builds with Apple Command Line Tools on macOS ARM64, native builds on Windows AMD64, and the host-assisted WASI workflow. The Windows ARM64 CLI, cross-built applications, and pinned hosted Rust tools run in ARM64 Wine. The Windows ARM64 OTP frontend and full hosted SDK still need qualification. [Release checklist](release-checklist.md) [Dependency licenses](dependencies.md) [Portable tooling decision](decisions/0005-portable-tooling.md) |
 
 ## Upstream test coverage
 
@@ -160,10 +160,11 @@ flag handling, Unicode arguments, stdout, and binary matching with Elixir.
 The Windows AMD64 SDK also expands macros and builds offline using Windows
 Elixir, Cargo, Rust, and GNU ld under pinned Wine. Its actor checks cover
 worker precedence, passive TCP socket ownership, and Winsock's passive UDP
-receive behavior. The Windows ARM64
-compiler runs its help, version, and identity commands in an AArch64 Wine
-guest. ARM64 OTP, Windows-hosted ARM64 application builds, and native
-Windows hardware qualification remain open. [Windows SDK qualification](windows-sdk.md) [Windows compiler qualification](windows-compiler-host.md)
+receive behavior. The `r387-2ac91d` SDK built and ran native and actor
+programs on Windows 10 AMD64 with Nix unavailable. The Windows ARM64
+compiler and pinned ARM64 Rust tools run in an AArch64 Wine guest. A pinned
+ARM64 OTP frontend and full application builds on Windows ARM64 remain
+open. [Windows SDK qualification](windows-sdk.md) [Windows compiler qualification](windows-compiler-host.md)
 
 ## Native executable size
 
@@ -770,9 +771,12 @@ The test invokes AArch64 executables through the emulator. The separate
 without a Nix store or system compiler. It verifies direct child execution,
 Cargo build scripts, and the exact HTTP response from the compiled TCP
 application. The `r329-fcf01c` SDK passed the guest check and its archive
-passed compression, revision, and Nix reference checks. Native hardware
-qualification remains open.
-[Arm64 SDK check](../tests/m1/sdk-arm64-host.sh)
+passed compression, revision, and Nix reference checks. The `r387-2ac91d`
+archive also passed on Apple ARM64 hardware in a Linux guest using Apple's
+Virtualization framework. That guest ran the compiler and its child
+processes directly on ARM64 and verified native and actor applications
+with no Nix store, system compiler, or external network interface.
+[Arm64 SDK check](../tests/m1/sdk-arm64-host.sh) · [Hardware guest evidence](release-checklist.md#platform-qualification)
 
 The macOS ARM64 SDK archive includes the relocated pinned frontend, compiler,
 Rust, Cargo, PCRE2, and Ryu. Native Darwin checks exercise a moved SDK, a

@@ -22,8 +22,9 @@ from PowerShell.
 The Windows binaries use the portable toolchain beside the compiler. Stock OTP
 requires the Microsoft Visual C++ Redistributable on a conventional Windows
 system. The qualification runs under pinned Wine 11.0 on Linux AMD64 with
-Wine's built-in equivalents. Native Windows hardware remains a separate
-qualification case. [Microsoft Visual C++ runtime documentation](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
+Wine's built-in equivalents. The archive was also tested on Windows with
+the redistributable already installed.
+[Microsoft Visual C++ runtime documentation](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
 
 The Wine check moves the SDK into a path with spaces and excludes the host
 drive after verifying that its original Nix input was reachable through that
@@ -45,6 +46,30 @@ buffer is consumed and returns `{:error, :emsgsize}` on Windows. A payload
 beyond IPv4's UDP send limit returns the same error. A subsequent valid
 datagram is delivered normally. Winsock error code 10054 maps to
 `{:error, :econnreset}` when the socket reports a connection reset.
+
+## Native Windows verification
+
+The `r387-2ac91d` archive passed on Windows 10 AMD64 build 19045. Its
+decoded TAR digest matched the original release asset before extraction.
+The verifier unpacked the SDK and source workspace into paths with spaces
+and used an ordinary Windows system PATH. The compiler used the bundled
+Elixir 1.20.5, OTP 28.5.0.8, and pinned Windows Cargo and Rust. Nix was
+unavailable.
+
+The SDK built and ran a Unicode codec, the actor lifecycle example, and
+the passive TCP HTTP example in release mode. Bundled Elixir provided the
+codec and lifecycle oracles. A loopback client checked the HTTP response
+bytes and server exit. The emitted AMD64 executables measured 331,776 bytes
+for the codec, 486,912 bytes for the actor lifecycle, and 591,360 bytes for
+the HTTP example.
+
+The SDK also ran a debug build from a Unicode source filename and matched
+the UTF-8 macro and SHA-256 result from bundled Elixir. The passive UDP
+fixture matched pinned BEAM on native Winsock, including empty datagrams,
+timeouts, oversized packets, and recovery. The ETF example exchanged opaque
+values with its BEAM peer and passed the supervisor restart check.
+
+## Notices
 
 Component license texts, vendor notices, source provenance, and checksums are
 under `share/exnative/notices`. The Rust component comes from Rust 1.102.0
