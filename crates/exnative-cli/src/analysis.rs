@@ -1483,6 +1483,9 @@ impl TypedExpr {
                 (from_ref(body.as_ref()), &[], seed.as_deref())
             }
             ExprKind::ForCustomCollect { body, .. } => (from_ref(body.as_ref()), &[], None),
+            ExprKind::ForTake { body, .. } | ExprKind::ForTakeItem(body) => {
+                (from_ref(body.as_ref()), &[], None)
+            }
             ExprKind::ForEnumerable { prepare, body } => (from_ref(prepare), from_ref(body), None),
             ExprKind::ActorReceive { matcher, after } => {
                 let (duration, body) =
@@ -1737,6 +1740,7 @@ impl TypedExpr {
             | ExprKind::CustomInspectInput
             | ExprKind::CustomInspectLimit
             | ExprKind::CollectorValue(_)
+            | ExprKind::ForTakeResult
             | ExprKind::BitOffset(_)
             | ExprKind::Map(_)
             | ExprKind::Cond(_)
@@ -2237,6 +2241,13 @@ pub enum ExprKind {
         value: Box<TypedExpr>,
         unique: bool,
     },
+    ForTake {
+        body: Box<TypedExpr>,
+        amount: i64,
+        element: Option<Type>,
+    },
+    ForTakeItem(Box<TypedExpr>),
+    ForTakeResult,
     ForReduce {
         source: Box<TypedExpr>,
         initial: Box<TypedExpr>,
@@ -7483,6 +7494,12 @@ impl Analyzer<'_> {
                         StreamOperation::Fetch
                     };
                     return self.consume_stream(operation, list, bound, span);
+                }
+                if operation == ListOperation::Take
+                    && matches!(self.shapes.get(list.ty), Some(Shape::Struct { .. }))
+                {
+                    let amount = args.next().expect("resolved take amount");
+                    return self.take_enumerable(list, amount, span);
                 }
                 if !self.shapes.is_list_domain(list.ty) {
                     return Err(self.reject(

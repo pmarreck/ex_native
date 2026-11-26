@@ -439,6 +439,8 @@ impl Proof<'_> {
             | ExprKind::ForCollect { .. }
             | ExprKind::ForCustomCollect { .. }
             | ExprKind::ForYield { .. }
+            | ExprKind::ForTake { .. }
+            | ExprKind::ForTakeItem(_)
             | ExprKind::ForReduce { .. }
             | ExprKind::ForEnumerable { .. }
             | ExprKind::StreamConsume { .. }
@@ -529,6 +531,7 @@ impl Proof<'_> {
             | ExprKind::CustomInspectInput
             | ExprKind::CustomInspectLimit
             | ExprKind::CollectorValue(_)
+            | ExprKind::ForTakeResult
             | ExprKind::BitOffset(_)
             | ExprKind::Argv => Ok(None),
             ExprKind::BadArity {

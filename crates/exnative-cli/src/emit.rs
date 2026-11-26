@@ -3887,6 +3887,31 @@ fn expression<'a>(
             }
             rust.push_str("\"nil\" }");
         }
+        ExprKind::ForTake {
+            body,
+            amount,
+            element,
+        } => {
+            let item = element.map_or_else(|| "()".into(), |ty| type_name(ty, representation));
+            write!(rust, "{{ let mut _for_taken: Vec<{item}> = Vec::new(); let mut _for_remaining = {amount}i64; let _ = ").unwrap();
+            expression(body, indices, rust, line, mappings, representation);
+            rust.push_str("; List::from_values(_for_taken.into_iter()) }");
+        }
+        ExprKind::ForTakeItem(value) => {
+            rust.push_str("{ _for_taken.push(");
+            expression(value, indices, rust, line, mappings, representation);
+            rust.push_str(
+                "); _for_remaining -= 1; if _for_remaining == 0 { break 'exn_for; } \"nil\" }",
+            );
+        }
+        ExprKind::ForTakeResult => {
+            let remaining = if representation.bigint {
+                "Integer::Small(_for_remaining)"
+            } else {
+                "_for_remaining"
+            };
+            write!(rust, "crate::ExnShared::new((if _for_remaining == 0 {{ \"halted\" }} else {{ \"done\" }}, crate::ExnShared::new((List::from_values(_for_taken.iter().rev().cloned()), {remaining}))))").unwrap();
+        }
         ExprKind::StreamConsume { .. } => {
             comprehension::consume_stream(expr, indices, rust, line, mappings, representation)
         }

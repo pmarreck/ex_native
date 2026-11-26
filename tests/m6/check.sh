@@ -334,6 +334,31 @@ enum_transform cleanup-error "$completed_list"$'cleanup failed\n'
 enum_transform double-error "$completed_list"$'cleanup failed\n'
 diagnostic enumerable-transform NativeEnumerableTransform.unsupported EXN-PROTOCOL 'transforms its delegated reduction result and requires Enum.reduce/3'
 
+enum_take() {
+    check enumerable-take enumerable-take NativeEnumerableTake.main "$3" "$1" "$2"
+}
+
+take_list=$'argument\nsetup\nacquire\ncomplete\n'
+take_range=$'argument\nsetup\ncomplete\n'
+taken_one="$take_list"$'{:halted, {["a"], 0}}\ncleanup\n'
+enum_take one list "$taken_one"$'["a"]\n'
+enum_take two list "$take_list"$'{:halted, {["b", "a"], 0}}\ncleanup\n["a", "b"]\n'
+enum_take four list "$take_list"$'{:done, {["b", "a"], 2}}\ncleanup\n["a", "b"]\n'
+enum_take wide list "$take_list"$'{:done, {["b", "a"], 9223372036854775805}}\ncleanup\n["a", "b"]\n'
+enum_take one range "$take_range"$'{:halted, {[3], 0}}\ncleanup\n[3]\n'
+enum_take four range "$take_range"$'{:done, {[1, 2, 3], 1}}\ncleanup\n[3, 2, 1]\n'
+enum_take one wide-range "$take_range"$'{:halted, {[1], 0}}\ncleanup\n[1]\n'
+enum_take one empty "$take_list"$'{:done, {[], 1}}\ncleanup\n[]\n'
+enum_take zero list $'argument\n[]\n'
+enum_take zero argument-error $'argument\nargument failed\n'
+enum_take one setup-error $'argument\nsetup\nsetup failed\n'
+enum_take one source-error $'argument\nsetup\nacquire\ncleanup\nsource failed\n'
+enum_take one finish-error "$taken_one"$'finish failed\n'
+enum_take one cleanup-error "$taken_one"$'cleanup failed\n'
+enum_take one double-error "$taken_one"$'cleanup failed\n'
+reference 0 enumerable-take NativeEnumerableTake.negative
+expect_bytes "$stdout" $'argument\nslice\nsetup\nacquire\ncomplete\n{:done, {["b", "a"], 2}}\ncleanup\n["b"]\n'
+diagnostic enumerable-take NativeEnumerableTake.negative EXN-UNSUPPORTED 'requires a nonnegative integer literal'
 
 for policy in always success; do
     for mode in range list empty; do
@@ -477,6 +502,9 @@ while IFS= read -r name; do
             require_capabilities custom-enumerable enumerable-cleanup enumerable-result-transform enum-reduce-layouts list-or-range-enumerable
             graph '["Enumerable.NativeTransformSource.reduce/3", "Enumerable.NativeTransformSource.acquire/2", "Enumerable.NativeTransformSource.transform/3"]
                 - [.functions[][]] == []' ;;
+        enumerable-take)
+            require_capabilities custom-enumerable enumerable-completion enumerable-cleanup list-or-range-enumerable
+            graph '.functions | has("Enumerable.NativeTakeSource.observe/2")' ;;
         for-enumerable-result) require_capabilities custom-enumerable enumerable-completion for-reduce for-reduce-layouts list-or-range-enumerable ;;
         enumerable-branches|enumerable-mixed-cleanup)
             require_capabilities custom-enumerable enumerable-cleanup enumerable-completion list-or-range-enumerable ;;

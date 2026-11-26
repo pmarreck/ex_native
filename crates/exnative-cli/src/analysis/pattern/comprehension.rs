@@ -31,6 +31,12 @@ enum ReductionConsumer {
     Ordinary,
     ForReduce,
     EnumReduce,
+    EnumTake,
+}
+
+enum ReductionResult {
+    Done(Type),
+    Take(Type),
 }
 
 struct IterationSource {
@@ -749,7 +755,7 @@ impl Analyzer<'_> {
             self.iteration_callback(callee, "Enum.reduce/3", 2)?;
             (initial.ty, None)
         };
-        self.finish_enumerable_reduction(&mut projected, ty)?;
+        self.finish_enumerable_reduction(&mut projected, ReductionResult::Done(ty))?;
         let transforms = projected
             .completions
             .last()
@@ -802,6 +808,85 @@ impl Analyzer<'_> {
         };
         let (domain, element) = self.generator_domain(domain_source)?;
         Ok((projected, domain, element))
+    }
+
+    pub(in crate::analysis) fn take_enumerable(
+        &mut self,
+        source: TypedExpr,
+        bound: TypedExpr,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let amount = match bound.kind {
+            ExprKind::Integer(amount) if amount >= 0 => amount,
+            _ => {
+                return Err(self.reject(
+                    "EXN-UNSUPPORTED",
+                    "native Enum.take/2 on a struct requires a nonnegative integer literal",
+                    &bound.span,
+                ));
+            }
+        };
+        let local = |label, ty, kind| TypedExpr {
+            id: format!("{}.take.{label}", source.id),
+            span: span.clone(),
+            ty,
+            kind,
+        };
+        let body = if amount == 0 {
+            local(
+                "empty",
+                self.shapes.list(None),
+                ExprKind::List {
+                    items: Vec::new(),
+                    tail: None,
+                },
+            )
+        } else {
+            let reference = local(
+                "source",
+                source.ty,
+                ExprKind::CaseValue {
+                    subject: 0,
+                    steps: Vec::new(),
+                },
+            );
+            let (mut projected, domain, element) =
+                self.iteration_source(&source, reference, ReductionConsumer::EnumTake)?;
+            let step = element.map(|element| {
+                let item = local(
+                    "item",
+                    element,
+                    ExprKind::ForItem {
+                        bit_frame: false,
+                        preserve: false,
+                    },
+                );
+                local("yield", Type::Atom, ExprKind::ForTakeItem(Box::new(item)))
+            });
+            let items = self.shapes.list(element);
+            self.finish_enumerable_reduction(&mut projected, ReductionResult::Take(items))?;
+            local(
+                "output",
+                items,
+                ExprKind::ForTake {
+                    body: Box::new(projected.traverse(domain, step)),
+                    amount,
+                    element,
+                },
+            )
+        };
+        let clause = CaseClause {
+            checks: Vec::new(),
+            bindings: Vec::new(),
+            guards: Vec::new(),
+            body,
+        };
+        Ok(self.case_expression(
+            vec![source, bound],
+            vec![clause],
+            true,
+            MatchFailure::Unreachable,
+        ))
     }
 
     fn iteration_callback(
@@ -1390,7 +1475,10 @@ impl Analyzer<'_> {
                 };
                 let Some(ty) = element else {
                     if let Some(initial) = initial {
-                        self.finish_enumerable_reduction(&mut source, initial)?;
+                        self.finish_enumerable_reduction(
+                            &mut source,
+                            ReductionResult::Done(initial),
+                        )?;
                     }
                     return Ok((None, source.traverse(domain, None)));
                 };
@@ -1404,7 +1492,10 @@ impl Analyzer<'_> {
                     || !self.refine_guard(guards, &mut plan)
                 {
                     if let Some(initial) = initial {
-                        self.finish_enumerable_reduction(&mut source, initial)?;
+                        self.finish_enumerable_reduction(
+                            &mut source,
+                            ReductionResult::Done(initial),
+                        )?;
                     }
                     return Ok((None, source.traverse(domain, None)));
                 }
@@ -1429,7 +1520,10 @@ impl Analyzer<'_> {
                     MatchFailure::Comprehension,
                 );
                 if let Some(accumulator) = initial.map(|initial| element.unwrap_or(initial)) {
-                    self.finish_enumerable_reduction(&mut source, accumulator)?;
+                    self.finish_enumerable_reduction(
+                        &mut source,
+                        ReductionResult::Done(accumulator),
+                    )?;
                 }
                 Ok((element, source.traverse(domain, Some(flow(value, matched)))))
             }
@@ -1695,7 +1789,7 @@ impl Analyzer<'_> {
     fn finish_enumerable_reduction(
         &mut self,
         iteration: &mut IterationSource,
-        accumulator: Type,
+        result: ReductionResult,
     ) -> Result<(), Diagnostic> {
         let Some(completion) = iteration.completions.last_mut() else {
             return Ok(());
@@ -1711,10 +1805,19 @@ impl Analyzer<'_> {
             ty,
             kind,
         };
-        let done = expression("done", Type::Atom, ExprKind::Atom("done".into()));
-        let value = expression("accumulator", accumulator, ExprKind::ForAccumulator);
-        let tuple = self.shapes.tuple(vec![done.ty, accumulator]);
-        let result = expression("tuple", tuple, ExprKind::Tuple(vec![done, value]));
+        let result = match result {
+            ReductionResult::Done(accumulator) => {
+                let done = expression("done", Type::Atom, ExprKind::Atom("done".into()));
+                let value = expression("accumulator", accumulator, ExprKind::ForAccumulator);
+                let ty = self.shapes.tuple(vec![Type::Atom, accumulator]);
+                expression("tuple", ty, ExprKind::Tuple(vec![done, value]))
+            }
+            ReductionResult::Take(items) => {
+                let accumulator = self.shapes.tuple(vec![items, Type::Integer]);
+                let ty = self.shapes.tuple(vec![Type::Atom, accumulator]);
+                expression("tuple", ty, ExprKind::ForTakeResult)
+            }
+        };
         let (ty, kind) = self.invoke_values(&id, &span, callback, vec![result])?;
         let call = TypedExpr { id, span, ty, kind };
         if transforms {
