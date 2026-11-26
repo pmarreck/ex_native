@@ -472,6 +472,7 @@ pub struct AttemptedClause {
 pub enum ClausePatternChecks {
     Scalar,
     Independent,
+    SingletonListRepeat,
     Prefix,
 }
 
@@ -885,6 +886,8 @@ impl Analyzer<'_> {
                     }
                 {
                     ClausePatternChecks::Independent
+                } else if plan.singleton_list_repeat(&clause.patterns, &roots, &pattern_ends) {
+                    ClausePatternChecks::SingletonListRepeat
                 } else {
                     ClausePatternChecks::Prefix
                 };
@@ -2015,6 +2018,57 @@ fn static_field_key(pattern: &Pattern) -> Option<&str> {
 }
 
 impl PatternPlan {
+    // A later plain variable can supply the binding when the singleton list
+    // fails. Require both sources to use the same layout and avoid projections
+    // or narrowing checks that would depend on the successful list match.
+    fn singleton_list_repeat(
+        &self,
+        patterns: &[Pattern],
+        roots: &[Subject],
+        pattern_ends: &[usize],
+    ) -> bool {
+        let ([list, repeated], [_, second]) = (patterns, roots) else {
+            return false;
+        };
+        let PatternNode::List { items, tail: None } = &list.node else {
+            return false;
+        };
+        let [
+            Pattern {
+                node:
+                    PatternNode::Variable {
+                        version: Some(version),
+                    },
+                ..
+            },
+        ] = items.as_slice()
+        else {
+            return false;
+        };
+        let [
+            MatchCheck::ListPrefix {
+                value,
+                id,
+                len: 1,
+                exact: true,
+            },
+            MatchCheck::Predicate(_),
+        ] = self.checks.as_slice()
+        else {
+            return false;
+        };
+        let Some((head, _)) = self.bindings.get(version) else {
+            return false;
+        };
+        pattern_ends == [1, 2]
+            && self.bindings.len() == 1
+            && matches!(repeated.node, PatternNode::Variable { version: Some(other) } if other == *version)
+            && matches!(&value.kind, ExprKind::CaseValue { subject: 0, steps } if steps.is_empty())
+            && matches!(&head.steps[..], [MatchStep::ListItem { prefix, index: 0 }] if prefix == id)
+            && head.index == 0
+            && head.ty == second.ty
+    }
+
     fn scope(&self, outer: &[(u32, Type)]) -> Vec<(u32, Type)> {
         outer
             .iter()

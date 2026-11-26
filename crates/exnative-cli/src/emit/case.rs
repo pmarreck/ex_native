@@ -355,6 +355,33 @@ fn emit_attempts(
             }
             ClauseChecks::Lowered {
                 index,
+                pattern_checks: ClausePatternChecks::SingletonListRepeat,
+                ..
+            } => {
+                let clause = &clauses[*index];
+                emit_singleton_list_repeat(
+                    clause,
+                    indices,
+                    &mut rust,
+                    line,
+                    &mut mappings,
+                    representation,
+                );
+                emit_attempt_guards(
+                    guard_checks
+                        .into_iter()
+                        .enumerate()
+                        .filter_map(|(index, guard)| guard.map(|guard| (index, guard))),
+                    std::iter::empty(),
+                    indices,
+                    &mut rust,
+                    line,
+                    &mut mappings,
+                    representation,
+                );
+            }
+            ClauseChecks::Lowered {
+                index,
                 pattern_ends,
                 pattern_checks,
             } => {
@@ -574,6 +601,34 @@ fn emit_independent_guards<'a>(
             ..representation
         },
     );
+}
+
+fn emit_singleton_list_repeat<'a>(
+    clause: &'a CaseClause,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    let [list, repeated] = clause.checks.as_slice() else {
+        unreachable!("singleton list and repeated variable checks");
+    };
+    let [(version, head)] = clause.bindings.as_slice() else {
+        unreachable!("singleton list head binding");
+    };
+    write!(rust, "let (_patterns, v{version}) = if ").unwrap();
+    emit_match_check(list, indices, rust, line, mappings, representation);
+    rust.push_str(" { let _repeated = ");
+    emit_match_check(repeated, indices, rust, line, mappings, representation);
+    rust.push_str("; ([Some(true), Some(_repeated)], ");
+    expression(head, indices, rust, line, mappings, representation);
+    rust.push_str(") } else { ([Some(false), Some(true)], ");
+    rust.push_str(&match_value(1, &[], representation));
+    if needs_clone(head.ty, representation) {
+        rust.push_str(".clone()");
+    }
+    rust.push_str(") }; ");
 }
 
 fn emit_attempt_guards<'a>(

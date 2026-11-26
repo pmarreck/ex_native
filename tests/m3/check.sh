@@ -201,17 +201,19 @@ clause_attempts 2 conditional wrong a right
 clause_attempts 2 conditional wrong a ''
 check_clean function-missing functions NativeFunctionClauses.missing $'before\naright\n' \
     conditional first a right
+clause_attempts 2 queued missing
+clause_attempts 2 queued ""
+clause_attempts 2 queued "!long" first second
+clause_attempts 2 queued x x
+clause_attempts 2 queued s first
 clause_attempts 2 queued second first
 clause_attempts 2 queued second ""
 check_clean function-missing functions NativeFunctionClauses.missing $'before\n!pass\n' queued "!pass" "!pass"
+check_clean function-missing functions NativeFunctionClauses.missing $'before\nwide\n' queued wide wide
 clause_attempts 13 many unknown
 clause_attempts 4 compound café 0123456789
 clause_attempts 4 compound café ""
 check_clean function-missing functions NativeFunctionClauses.missing $'before\n!café\n' compound "!café" ""
-run 1 "$function_app" queued missing
-grep -Fq 'defp queued(-[head]-, ?head?) when ?binary_part(head, 0, 1) == "!"? or ?byte_size(head) > 3?' "$stderr" ||
-    die 'missing unknown guard after an unmatched list'
-grep -Fq 'Question marks indicate checks without a result.' "$stderr" || die 'unexplained unknown guard'
 for app in functions function-missing; do no_dependencies "$app" function-clauses; done
 
 map_error() {
