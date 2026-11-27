@@ -27,7 +27,7 @@ use crate::analysis::{
     actor_division_name, cond_failure_span, puts_types,
 };
 use crate::analysis::{
-    CatchErrorLayout, CatchReason, RawErrorKind, SystemEnvOp, UdpCall, UdpOperation,
+    CatchErrorLayout, CatchReason, FailureLayout, RawErrorKind, SystemEnvOp, UdpCall, UdpOperation,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -4319,22 +4319,23 @@ fn expression<'a>(
             );
             write!(rust, "return Err({error})").unwrap();
         }
-        ExprKind::RaiseKeyError { exception } => {
+        ExprKind::RaiseKeyError { exception, origin } => {
             rust.push_str("{ let _exception = ");
             expression(exception, indices, rust, line, mappings, representation);
             let error = exception::key_struct(exception.ty, representation);
-            let error = sourced_error(error, None, &expr.span, representation);
+            let error = sourced_error(error, origin.as_ref(), &expr.span, representation);
             write!(rust, "; return Err({error}); }}").unwrap();
         }
         ExprKind::RaiseException {
             module,
             message,
             exception,
+            origin,
         } => {
             rust.push_str("{ let _exception = ");
             expression(exception, indices, rust, line, mappings, representation);
             let error = exception::raised(module, message, exception.ty, indices, representation);
-            let error = sourced_error(error, None, &expr.span, representation);
+            let error = sourced_error(error, origin.as_ref(), &expr.span, representation);
             write!(rust, "; return Err({error}); }}").unwrap();
         }
         ExprKind::ErlangRaise { reason, origin } => {
@@ -7814,6 +7815,22 @@ fn emit_actor_failures(
             writeln!(rust, "            MatchExceptionTerm::V{member}(term) => {{ let payload: {payload} = crate::ExnShared::new((\"badbool\", *operation, (*term).clone())); let reason = crate::ExnShared::new((payload, actor_source_stack(failure, false))); {reason} }},").unwrap();
         }
         writeln!(rust, "            _ => {fallback},\n        }},").unwrap();
+    }
+    if !failures.exceptions.is_empty() {
+        let reason = |ty: Type, layout: &FailureLayout| {
+            let name = type_name(ty, representation);
+            let reason = coerce("reason", layout.reason, target, shapes);
+            format!(
+                "if let Some(value) = value.downcast_ref::<{name}>() {{ let reason = crate::ExnShared::new((value.clone(), actor_source_stack(failure, false))); {reason} }} else "
+            )
+        };
+        let arms: String = failures
+            .exceptions
+            .iter()
+            .map(|(&ty, layout)| reason(ty, layout))
+            .collect();
+        writeln!(rust, "        RuntimeError::KeyStruct(error) => {{ let value: &dyn std::any::Any = error.value.as_ref(); {arms}{{ {fallback} }} }},").unwrap();
+        writeln!(rust, "        RuntimeError::Exception(error) => {{ let value: &dyn std::any::Any = error.value.as_ref(); {arms}{{ {fallback} }} }},").unwrap();
     }
     if !failures.thrown.is_empty() {
         let source = representation.transfer_type;

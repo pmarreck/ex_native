@@ -1,5 +1,7 @@
 # 1. Capture expanded definitions with the pinned Elixir compiler
 
+Superseded in stages by [decision 0010](0010-independent-implementation.md): ExNative is replacing this frontend with its own, and library capture with its own standard library.
+
 Use the Elixir 1.20.5 compiler to validate source and perform lexical expansion. Capture original token metadata with `Code.string_to_quoted!/2` and expanded definitions from the `elixir_v1` debug information in the compiled BEAM module. Keep the internal debug representation behind one version-specific boundary. The bootstrap fixture exercises competing lexical aliases, a nested import, an expanded attribute, a default-argument wrapper, a generated definition, a private function, and compiler-assigned variable versions across a hygienic macro expansion. A compile-failure fixture exercises source validation in an uncalled function. [Elixir compiler adapter source](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/src/elixir_erl.erl)
 
 Before exporting definitions, normalize spans and the supported expression vocabulary into a versioned, bounded, length-framed exchange. Use the parsed source for token extents and compiler metadata for binding identity and semantic resolution. Expanded metadata alone can lose original token ranges and the macro call chain. Investigate Elixir compiler tracers where the two captures leave provenance gaps. Application compilation trusts and executes build-time macros with the caller's build privileges.

@@ -384,3 +384,13 @@ processes, so `phoenix-actor-probe` runs the same probe with the actor
 target. It first stopped at the KeyError struct that `Keyword.fetch!/2`
 raises, since actor builds rejected exception structs, which is the next
 item.
+
+Processes (r419): actor builds now raise and rescue exception structs, and
+a process killed by one exits with `{exception, stacktrace}`. The
+actor-target probe passes `Keyword.fetch!/2` and `Keyword.validate!/2` and
+stops at `gen_server:call/3`, which the application controller uses. Actor
+builds have no GenServer yet. By the owner's decisions, GenServer and the
+application controller become runtime implementations written from
+documentation and test suites, and nothing of OTP's is compiled
+(docs/plan_context/otp-behaviours.md and
+docs/decisions/0010-independent-implementation.md).

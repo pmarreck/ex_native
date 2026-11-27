@@ -6,20 +6,35 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 - [ ] Verify the full acceptance matrix on each claimed platform and prepare the release evidence, runnable examples, and license report (on hold at owner request, 2026-11-26).
 
+## Independent implementation
+
+- [ ] Ship no original Elixir or Erlang code, with Elixir's and OTP's test suites and pinned BEAM verifying behavior, standard library first (owner decision 2026-11-27 13:00 EST; context: docs/decisions/0010-independent-implementation.md).
+	- [ ] Count what native output takes from original Elixir or Erlang code, for the test corpus and the Phoenix probe: functions from captured or translated modules, and functions and expressions that standard macros such as defstruct, defexception, and use GenServer inject into other modules; report the counts from ./test and list the most-reached sources, as the measure that drives replacement to zero (macro-injected code: owner 2026-11-27 13:10 EST).
+	- [ ] Add ExNative's own standard library: a source tree of our own Elixir modules compiled with precedence over library capture, verified against Elixir's and OTP's test suites, replacing captured modules in order of reach and disabling each captured module once replaced.
+	- [ ] Note on stderr each dependency macro the compiler executes at build time.
+	- [ ] Write ExNative's own frontend in Rust: a tokenizer and parser checked against Code.string_to_quoted/2 on a corpus, then a macro expander with our own Kernel and a compile-time evaluator for user and dependency macros.
+	- [ ] Write ExNative's own Erlang frontend for third-party Erlang dependencies such as cowboy, ranch, and telemetry.
+	- [ ] Precompile the runtime's non-generic parts once into a cached static library, linked with link-time optimization, to cut per-program build time.
+
 ## Future framework compatibility
 
 - [ ] Compile and deploy a full Phoenix application, including a LiveView example, embedded templates, framework runtime dependencies, and packaged assets, with differential application tests and representative benchmarks (context: docs/plan_context/phoenix-application.md).
 	- [x] When a native build reaches an operation that needs processes, such as spawning, sending, receiving, self/0, or a gen_server or application controller call, report that the program needs the actor target, naming the operation and its call path and suggesting --actor, instead of a missing-definition error (owner request 2026-11-27 10:50 EST; done 2026-11-27 11:45 EST; commit r418).
 	- [x] Run the Phoenix probe with the actor target, since a Phoenix server needs processes, and take its next diagnostic. Answer: it stops at the KeyError struct Keyword.fetch!/2 raises, because actor builds rejected exception structs (context: docs/plan_context/phoenix-application.md; done 2026-11-27 11:45 EST; commit r418).
-	- [ ] Support in actor builds what tonight's work supports only natively: raising, reporting, and rescuing exception structs, and evaluating config/runtime.exs, which needs the per-actor process dictionary below.
+	- [x] Raise, report, and rescue exception structs in actor builds: a process killed by one exits with {exception, stacktrace}, and the message is computed when raising, where message/1 provably cannot raise (done 2026-11-27 13:20 EST; commit r419).
+	- [x] Rerun the actor-target Phoenix probe with exception structs supported. Answer: it passes Keyword.fetch!/2 and Keyword.validate!/2 and stops at gen_server:call/3 under the application controller, since actor builds have no GenServer (context: docs/plan_context/phoenix-application.md; done 2026-11-27 13:20 EST; commit r419).
+	- [ ] Evaluate config/runtime.exs in actor builds, which needs the per-actor process dictionary.
 	- [x] Rescue exception structs raised with erlang:error/1, by class and with class-less bindings, binding the struct with its typed fields, and give Exception.message/1 the module's message/1 when it returns a binary without raising (owner priority 2026-11-27 10:15 EST; done 2026-11-27 10:20 EST; commit r417).
 	- [ ] Bind exception structs in catch :error clauses, and rescue bindings of a class the protected code raises both as a struct and natively.
 	- [ ] Give Exception.message/1 a message/1 that may raise or return a non-binary, describing the failure as Exception.message/1 does.
 	- [ ] Give each actor its own process dictionary so actor builds can use Process.put/get and evaluate config/runtime.exs.
-	- [x] Compile the KeyError path from Keyword.fetch!/2: literal `raise Module, fields`, `Module.exception/1`, and `Kernel.struct!/2` calls build the struct directly, and erlang:error/1 reports exception structs natively (done 2026-11-27 10:05 EST; commit r417).
 	- [x] Rerun the native Phoenix probe on r417 and take its next diagnostic. Answer: it passed Keyword.fetch!/2 and stopped in Keyword.validate!/2, where code after an always-raising case was still typed; with calls and statements after an always-raising expression no longer lowered, Application.ensure_all_started/2 reaches OTP's application controller through gen_server:call/3 (context: docs/plan_context/phoenix-application.md; done 2026-11-27 11:45 EST; commit r418).
-	- [ ] Start OTP applications natively: Application.ensure_all_started/1,2 calls the application controller through gen_server:call/3, so the actor runtime needs an application controller that loads each application's specification and starts its callback module in dependency order (context: docs/plan_context/phoenix-application.md).
-	- [x] Fix native reports of exception structs passed to erlang:error/1, which printed `** (ErlangError) Erlang error: %Overdrawn{...}`: KeyError uses the native KeyError report and other exceptions their module's message/1, called when the error is reported; maps that may be exceptions are rejected (owner request 2026-11-27) (done 2026-11-27 10:05 EST; commit r417).
+	- [ ] Run GenServer in actor builds as a runtime implementation of OTP's behaviour, chosen by the owner over compiling OTP's gen_server for a working Phoenix sooner, written from documentation and test suites and each behaviour tested against BEAM (owner decision 2026-11-27 12:30 EST; context: docs/plan_context/otp-behaviours.md).
+		- [ ] GenServer.start_link/2,3 and start/2,3 with a literal callback module: init/1 results and the :name option.
+		- [ ] GenServer.call/2,3, cast/2, and reply/2 with the callback return shapes, handle_continue/2, and timeouts.
+		- [ ] GenServer.stop/1,2,3, {:stop, ...} returns, terminate/2, and Logger crash report text.
+		- [ ] GenServer child specifications under the native supervisor.
+		- [ ] Start applications natively from their .app specifications in dependency order, as Application.ensure_all_started/1,2 does.
 	- [ ] Apply blame/2 for raised exception modules other than KeyError, which are rejected today, passing a stacktrace only where blame/2 uses it.
 	- [ ] Support raise/1 with an exception struct value, such as `raise %Overdrawn{}`, which native raise rejects as a non-binary message.
 	- [x] Fix native KeyError reports, which omitted the `Did you mean:` hints KeyError.blame/2 adds at top level, for map dot access and raised KeyError structs, with OTP's Jaro similarity over grapheme clusters; error messages also show keyword lists in keyword form (owner request 2026-11-27) (done 2026-11-27 10:05 EST; commit r417).

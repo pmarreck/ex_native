@@ -1,0 +1,68 @@
+# Independent implementation
+
+ExNative ships no original Elixir or Erlang code, by the owner's decision
+(2026-11-27). Nothing from Elixir's or OTP's source is compiled,
+translated, copied, or injected into a native program or into the
+compiler's own output. Today three paths bring original code in, and each
+is replaced:
+
+1. The frontend runs Elixir's compiler to parse and macro-expand
+   programs, so code that standard macros inject, such as the
+   `child_spec/1` that `use GenServer` adds, becomes part of the program.
+2. Library capture compiles Elixir's standard library from its own
+   definitions.
+3. OTP modules, and Erlang dependencies, are translated through OTP's own
+   compiler.
+
+## Decisions
+
+- **Our own standard library**, written as ExNative's own Elixir source
+  and compiled by the same pipeline as user code, so it is specialized to
+  each program's types and only reachable functions are compiled. Rust
+  fast paths replace functions where measurements justify them. There is
+  no Erlang layer underneath: our `Enum` does not call our `lists`.
+- **Standard library first.** Until the new frontend exists, the current
+  frontend compiles our standard library's Elixir source as a build tool,
+  which lets Phoenix work continue on reimplemented pieces. Each captured
+  or translated module is disabled once ours replaces it. Binaries are
+  not free of original code until the new frontend lands, because the
+  current frontend still expands Elixir's own macros: `defstruct`,
+  `defexception`, and `use GenServer` inject functions written by
+  Elixir's authors into user and library modules.
+- **Our own frontend**, written in Rust: tokenizer, parser, a macro
+  expander with our own `Kernel`, and a compile-time evaluator for the
+  macros of user code and dependencies, which run arbitrary Elixir at
+  build time.
+- **Our own Erlang frontend** compiles third-party Erlang dependencies,
+  such as cowboy, ranch, and telemetry, from their source. They are part
+  of the application, not of OTP.
+- **Compile-time execution.** As in Elixir, building an application runs
+  its dependencies' macro code with the builder's privileges. The
+  compiler notes on stderr which macros it executes.
+- **Verification.** Elixir's and OTP's test suites verify behavior within
+  the supported scope, and tests may run pinned BEAM and Elixir's compiler
+  as differential oracles, as they compare output with `mix run` today and
+  will check our parser against `Code.string_to_quoted/2`. None of it
+  ships.
+- **Reading source.** Elixir's and OTP's source may be read for
+  optimization ideas. Behavior is taken from documentation and test
+  suites.
+- **Dead code stays out.** Reachability decides what is compiled, as now,
+  so a program carries only the library code it can call.
+- **Shared libraries were considered and rejected.** A prebuilt
+  `elixir_stdlib.so` could not be specialized to each program's types and
+  would ship every function, giving up both the speed and the dead-code
+  removal; Rust also has no stable ABI. Build time, the real cost of
+  rebuilding the library per program, is better addressed by a cached,
+  precompiled static library of the runtime's non-generic parts, which
+  link-time optimization still trims.
+
+## Measure
+
+A counter reports how much of native output comes from original code,
+for the test corpus and the Phoenix probe: functions compiled from
+captured or translated modules, and functions and expressions that
+standard macros inject into other modules, identified by their quote
+context or generated-definition metadata. Counting only library modules
+could read zero while macro-injected code remains. It is driven to zero,
+and then a check keeps it there.

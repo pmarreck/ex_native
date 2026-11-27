@@ -1283,6 +1283,7 @@ pub struct ActorFailures {
     pub error_info: Type,
     pub raised: BTreeMap<RaiseKind, FailureLayout>,
     pub thrown: BTreeMap<Type, FailureLayout>,
+    pub exceptions: BTreeMap<Type, FailureLayout>,
     pub matched: BTreeMap<(MatchException, Type), FailureLayout>,
     pub bad_boolean: BTreeMap<Type, FailureLayout>,
     pub arithmetic: Option<ArithmeticFailureLayout>,
@@ -1625,7 +1626,9 @@ impl TypedExpr {
             | ExprKind::Raise(_, value, _)
             | ExprKind::EnvWrite { value, .. }
             | ExprKind::ErlangRaise { reason: value, .. }
-            | ExprKind::RaiseKeyError { exception: value }
+            | ExprKind::RaiseKeyError {
+                exception: value, ..
+            }
             | ExprKind::RaiseException {
                 exception: value, ..
             }
@@ -2511,18 +2514,21 @@ pub enum ExprKind {
         reason: Box<TypedExpr>,
         origin: Option<FunctionId>,
     },
-    /// erlang:error/1 with a KeyError struct, in a native program.
+    /// erlang:error/1 with a KeyError struct. In actor builds, `origin`
+    /// locates the raise for the exit reason's stack.
     RaiseKeyError {
         exception: Box<TypedExpr>,
+        origin: Option<FunctionId>,
     },
-    /// erlang:error/1 with another exception struct, in a native program.
-    /// `message` is the module's message/1 instance, which the runtime calls
-    /// with the raised value only when it reports the error, so it is not a
-    /// child of the raise.
+    /// erlang:error/1 with another exception struct. `message` is the
+    /// module's message/1 instance, which the runtime calls with the raised
+    /// value only when it reports the error, so it is not a child of the
+    /// raise.
     RaiseException {
         module: String,
         message: FunctionId,
         exception: Box<TypedExpr>,
+        origin: Option<FunctionId>,
     },
     BadMap {
         value: Box<TypedExpr>,
@@ -3313,6 +3319,7 @@ fn lower_functions<'a>(
                         .raised
                         .values()
                         .chain(failures.thrown.values())
+                        .chain(failures.exceptions.values())
                         .chain(failures.matched.values())
                         .chain(failures.bad_boolean.values())
                         .map(|layout| layout.reason),
@@ -3484,6 +3491,7 @@ impl Analyzer<'_> {
         let mut checked = BTreeSet::new();
         let mut raised = BTreeSet::new();
         let mut thrown = BTreeSet::new();
+        let mut exceptions = BTreeSet::new();
         let mut matched = BTreeSet::new();
         let mut bad_boolean = BTreeSet::new();
         let mut builtin_arguments = BTreeSet::new();
@@ -3500,6 +3508,17 @@ impl Analyzer<'_> {
                 }
                 ExprKind::Raise(kind, _, Some(_)) => {
                     raised.insert(*kind);
+                }
+                ExprKind::RaiseKeyError {
+                    exception,
+                    origin: Some(_),
+                }
+                | ExprKind::RaiseException {
+                    exception,
+                    origin: Some(_),
+                    ..
+                } => {
+                    exceptions.insert(exception.ty);
                 }
                 ExprKind::Transfer(TransferKind::Throw, value, Some(_))
                     if self.shapes.is_sendable(value.ty) =>
@@ -3588,6 +3607,7 @@ impl Analyzer<'_> {
         }
         if raised.is_empty()
             && thrown.is_empty()
+            && exceptions.is_empty()
             && matched.is_empty()
             && bad_boolean.is_empty()
             && !has_arithmetic
@@ -3649,6 +3669,21 @@ impl Analyzer<'_> {
                 (ty, FailureLayout { payload, reason })
             })
             .collect();
+        // A raised exception struct exits its process with
+        // `{exception, stacktrace}`.
+        let exceptions = exceptions
+            .into_iter()
+            .map(|ty| {
+                let reason = self.shapes.tuple(vec![ty, stack]);
+                (
+                    ty,
+                    FailureLayout {
+                        payload: ty,
+                        reason,
+                    },
+                )
+            })
+            .collect();
         let matched = matched
             .into_iter()
             .map(|(exception, ty)| {
@@ -3673,6 +3708,7 @@ impl Analyzer<'_> {
             error_info,
             raised,
             thrown,
+            exceptions,
             matched,
             bad_boolean,
             arithmetic,
@@ -3685,7 +3721,7 @@ impl Analyzer<'_> {
         })
     }
 
-    fn source_origin(&self) -> Option<FunctionId> {
+    pub(super) fn source_origin(&self) -> Option<FunctionId> {
         (self.target == Target::Actor).then(|| self.stack_origin())
     }
 

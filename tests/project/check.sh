@@ -359,6 +359,22 @@ run 0 mix run --no-start --no-compile -e 'Unreachable.run()'
 expect_bytes "$stdout" "$unreachable_expected"
 popd >/dev/null || exit
 
+# Actor builds raise exception structs, deliver them to monitors as typed
+# exit reasons, and rescue them. BEAM's Logger crash reports are silenced;
+# native builds print the crash banners to stderr.
+actor_exceptions_expected=$'{:key_error, :b, [a: 1]}\n{:overdrawn, 7}\n{3, "overdrawn"}\n'
+run 0 exnative emit-rust "$erlangdep" --actor --entry ActorExceptions.run/0 --diagnostics json --out-dir "$work/erl-actor-exceptions"
+check_json 'all(.[]; .severity != "error")'
+run 0 env CARGO_HOME="$work/cargo-actor" cargo build --manifest-path "$work/erl-actor-exceptions/Cargo.toml" \
+    --frozen --release --target x86_64-unknown-linux-musl
+run 0 env -i PATH=/unavailable "$work/erl-actor-exceptions/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$actor_exceptions_expected"
+grep -Fqx '** (ActorOverdrawn) overdrawn' "$stderr" || { cat "$stderr" >&2; die 'actor exception report missing'; }
+pushd "$erlangdep" >/dev/null || exit
+run 0 mix run --no-start --no-compile -e 'Logger.configure(level: :none); ActorExceptions.run()'
+expect_bytes "$stdout" "$actor_exceptions_expected"
+popd >/dev/null || exit
+
 # A native build names the outermost call into a process service and the
 # target that supports it.
 run 1 exnative check "$erlangdep" --native --entry NeedsActors.start_applications/0 --diagnostics json

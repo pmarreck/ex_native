@@ -230,7 +230,7 @@
       projectLoading = pkgs.runCommand "exnative-project-loading-check" {
         nativeBuildInputs = tools ++ [ compiler ];
       } ''
-        bash ${./tests/project/check.sh} ${./tests/cli-helpers.sh} ${./tests/project} "$out" ${bigintVendor} ${./frontend} ${actorVendor}
+        bash ${./tests/project/check.sh} ${./tests/cli-helpers.sh} ${./tests/project} "$out" ${bigintVendor} ${./frontend} ${actorBigintVendor}
       '';
       erlangTranslation = pkgs.runCommand "exnative-erlang-translation-check" {
         nativeBuildInputs = [ elixir beam.erlang ];
@@ -1178,6 +1178,12 @@
         touch "$out"
       '';
       actorVendor = pkgs.rustPlatform.importCargoLock { lockFile = ./tests/m8/Cargo.lock; };
+      # Actor programs that also use big integers, as the project check's
+      # actor fixtures do through captured library code.
+      actorBigintVendor = pkgs.symlinkJoin {
+        name = "exnative-actor-bigint-vendor";
+        paths = [ actorVendor bigintVendor ];
+      };
       networkVendor = pkgs.rustPlatform.importCargoLock {
         lockFile = ./crates/exnative-cli/src/runtime/Cargo.net.lock;
       };

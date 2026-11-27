@@ -50,9 +50,20 @@ pub(super) fn raised(
         "_message.to_vec()"
     };
     let inspected = case::value_text("&_exception", ty, representation);
+    let index = indices[&message];
+    // Actor builds compute the message now, since functions need the
+    // running actor; the analysis proved message/1 cannot raise there.
+    let message = if representation.actor_context {
+        format!(
+            "{{ let _message: Vec<u8> = match exn_{index}(_exception.clone(), _actor) {{ Ok(_message) => {bytes}, Err(error) => return Err(error) }}; Box::new(move || Ok(_message.clone())) }}"
+        )
+    } else {
+        format!(
+            "{{ let _raised = _exception.clone(); Box::new(move || exn_{index}(_raised.clone()).map(|_message| {bytes})) }}"
+        )
+    };
     format!(
-        "{{ let _raised = _exception.clone(); let _value = _exception.clone(); RuntimeError::Exception(Box::new(RaisedException {{ module: {module:?}, message: Box::new(move || exn_{}(_raised.clone()).map(|_message| {bytes})), inspected: Box::new(move || {inspected}), value: Box::new(_value) }})) }}",
-        indices[&message]
+        "{{ let _value = _exception.clone(); RuntimeError::Exception(Box::new(RaisedException {{ module: {module:?}, message: {message}, inspected: Box::new(move || {inspected}), value: Box::new(_value) }})) }}"
     )
 }
 

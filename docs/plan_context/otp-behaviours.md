@@ -1,0 +1,107 @@
+# OTP behaviours in actor builds
+
+A Phoenix server is a tree of OTP processes: the application controller
+starts each application's supervision tree, and endpoints, PubSub,
+registries, telemetry pollers, HTTP acceptors, and LiveView sessions are
+`gen_server` processes or supervisors. The actor-target Phoenix probe, after
+r420, stops at the first of them: `Application.ensure_all_started/2` calls
+the application controller through `gen_server:call/3`, which has no
+definition in actor builds. A program that calls `GenServer.start_link/3`
+directly stops the same way.
+
+## Why gen_server has no definition
+
+Library capture translates OTP's Erlang modules through Core Erlang and
+keeps a module external when translation fails. Probing the behaviour
+modules with the frontend's translator (Elixir 1.20.5, OTP 28):
+
+| Module | Translation |
+|---|---|
+| `application_controller` | 135 definitions |
+| `sys` | 66 definitions |
+| `gen_server` | fails: Core Erlang primop `recv_peek_message` |
+| `proc_lib` | fails: Core Erlang primop `recv_peek_message` |
+| `gen` | fails: unsupported `receive` clause |
+| `supervisor` | fails: unsupported `receive` clause |
+| `gen_statem` | fails: Core Erlang primop `raw_raise` |
+
+Core Erlang lowers some `receive` expressions into a loop of message
+primops (`recv_peek_message`, `recv_next`, `remove_message`,
+`recv_wait_timeout`, `timeout`) instead of a `receive` node, notably the
+reference-matching receives that `gen:call/4` uses for replies.
+
+## Options
+
+1. **Compile OTP's own modules.** Teach the Erlang translator to rebuild
+   `receive` from the primop loops and to translate `raw_raise`, then
+   compile `gen_server`, `gen`, `proc_lib`, and `supervisor` with the actor
+   backend. Behaviour then matches OTP by construction: call timeouts and
+   monitors, `handle_continue`, hibernation, `sys` messages, `proc_lib`
+   crash reports, `$ancestors` and `$callers`. The backend must specialize
+   the callback module, which reaches the loop through `proc_lib` spawn
+   argument lists and process state, and type a mailbox that carries any
+   message the callback module handles. The receive translation helps
+   every other translated OTP and dependency module that receives
+   messages, such as HTTP acceptors.
+2. **A runtime gen_server**, as the actor runtime already implements
+   supervisors in Rust: the compiler lowers `GenServer.start_link/3`,
+   `call/3`, `cast/2`, and `reply/2` with a literal callback module to a
+   generated loop that dispatches typed messages to the callbacks. Less
+   work for the common path, but every OTP detail Phoenix relies on, from
+   timeouts to `sys` and crash report formats, has to be reimplemented and
+   kept in step with OTP.
+3. **An Elixir-source gen_server** compiled by the compiler itself from
+   actor primitives. Its fidelity cost is the same as option 2's, with the
+   protocol written in Elixir instead of Rust.
+
+## Decision
+
+Option 2, by the owner's choice (2026-11-27), for a working Phoenix
+sooner at the cost of small differences. The compiler lowers `GenServer`
+calls with a literal callback module to a generated loop over the
+callbacks, with a runtime helper like the native supervisor's; OTP's
+`gen_server` module is not compiled.
+
+Option 1 is also ruled out by [decision 0010](../decisions/0010-independent-implementation.md),
+which forbids compiling original Elixir or Erlang code. "Copied by hand"
+means each behaviour is written again from Elixir's and OTP's
+documentation and test suites, with their source read only for
+optimization ideas, and each gets its own differential test against BEAM,
+pinned to the OTP version, since nothing makes the native version follow
+when OTP changes. In order:
+
+1. `start_link/2,3` and `start/2,3` block until `init/1` returns;
+   `{:ok, state}` with an optional timeout, `:hibernate`, or
+   `{:continue, term}`, `:ignore`, and `{:stop, reason}`; the `:name`
+   option and `{:error, {:already_started, pid}}`.
+2. `call/2,3` monitors the server and exits the caller with
+   `{:noproc, ...}`, `{reason, ...}`, or `{:timeout, ...}`, each carrying
+   `{GenServer, :call, [server, request, timeout]}`; `cast/2`;
+   `reply/2`; the `handle_call/3`, `handle_cast/2`, and `handle_info/2`
+   return shapes; `handle_continue/2`; and timeouts delivered as
+   `:timeout` to `handle_info/2`.
+3. `stop/1,2,3` and `{:stop, ...}` returns, `terminate/2` on stop and on
+   exit signals when trapping exits, and the Logger crash report text.
+4. Supervision: GenServer child specifications under the native
+   supervisor.
+5. Starting applications: application specifications read from the
+   `.app` files at compile time, callback modules started in dependency
+   order, as `Application.ensure_all_started/1,2` does, written the same
+   way.
+
+Known gaps to record as they are reached rather than discover later:
+`:sys` messages and `:sys.get_state/1`, `format_status/1`, `$ancestors`
+and `$callers`, `multi_call`, and `abcast`.
+
+The receive translation done first is kept for third-party Erlang
+dependencies that receive messages, until ExNative's own Erlang frontend
+replaces the translator.
+
+## Original recommendation
+
+
+Option 1. It is the specification rather than an imitation of it, its
+first step (receive translation) is needed for translated Erlang code in
+general, and progress is measurable the way the native Erlang oracle
+measures native compilation. The first step is translating the primop
+receive loops, checked against BEAM with the translation oracle.

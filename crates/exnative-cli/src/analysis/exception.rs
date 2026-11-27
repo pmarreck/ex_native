@@ -9,9 +9,10 @@
 //! structs keep their value and the module's message/1 instance, which runs
 //! when the error is reported, as Exception.message/1 runs it.
 //!
-//! Until rescue binds these exceptions, a handler that could catch one is
-//! rejected, as are actor builds, modules with their own blame/2, and
-//! reasons that may be exceptions without a known module.
+//! In actor builds, a raised struct can also be a process's exit reason.
+//! Modules with their own blame/2, reasons that may be exceptions without a
+//! known module, and `catch :error` clauses that could catch one are
+//! rejected until supported.
 
 use super::{Analyzer, ExprKind, FunctionId, Shape, Target, Type, TypedExpr};
 use crate::diagnostic::{Diagnostic, Span};
@@ -38,10 +39,11 @@ impl Analyzer<'_> {
             return Ok(Err(reason));
         }
         let name = module.strip_prefix("Elixir.").unwrap_or(&module).to_owned();
-        if self.target == Target::Actor {
+        // In an actor build the struct may become a process's exit reason.
+        if self.target == Target::Actor && !self.shapes.is_sendable(reason.ty) {
             return Err(self.reject(
-                "EXN-TARGET",
-                format!("raising {name} with erlang.error requires the native target"),
+                "EXN-ACTOR-UNSUPPORTED",
+                format!("raising {name} needs a struct layout that can cross the actor boundary"),
                 span,
             ));
         }
@@ -51,6 +53,7 @@ impl Analyzer<'_> {
                 Type::Atom,
                 ExprKind::RaiseKeyError {
                     exception: Box::new(reason),
+                    origin: self.source_origin(),
                 },
             )));
         }
@@ -91,6 +94,23 @@ impl Analyzer<'_> {
                 span,
             ));
         }
+        // Actor builds compute the message when raising, since functions
+        // there need the running actor. That is only unobservable when
+        // message/1 cannot raise.
+        if self.target == Target::Actor
+            && !self.lowered.get(&instance).is_some_and(|function| {
+                self.nonraising_document(
+                    &function.body,
+                    &mut std::collections::BTreeSet::from([instance.clone()]),
+                )
+            })
+        {
+            return Err(self.reject(
+                "EXN-ACTOR-UNSUPPORTED",
+                format!("raising {name} in an actor build needs a {message} that returns a binary without raising"),
+                span,
+            ));
+        }
         self.record_capability("raise-exception", &name);
         Ok(Ok((
             Type::Atom,
@@ -98,6 +118,7 @@ impl Analyzer<'_> {
                 module: name,
                 message: instance,
                 exception: Box::new(reason),
+                origin: self.source_origin(),
             },
         )))
     }
@@ -159,7 +180,7 @@ impl Analyzer<'_> {
             "WithClauseError",
         ];
         let raised = self.caught_layouts(body, |kind| match kind {
-            ExprKind::RaiseKeyError { exception } if class == "KeyError" => Some(exception.ty),
+            ExprKind::RaiseKeyError { exception, .. } if class == "KeyError" => Some(exception.ty),
             ExprKind::RaiseException {
                 module, exception, ..
             } if module == class => Some(exception.ty),

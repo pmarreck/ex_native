@@ -1,7 +1,11 @@
 # ExNative
 
 ExNative compiles a statically analyzable subset of ordinary Elixir through Rust
-to native executables. Use pinned Elixir as the semantic oracle. Use Nix for
+to native executables. Use pinned Elixir as the semantic oracle. ExNative is an
+independent implementation: what it ships, including its standard library and
+the code its frontend expands, contains no original Elixir or Erlang code.
+Elixir's and OTP's test suites and pinned BEAM verify its behavior
+([decision 0010](docs/decisions/0010-independent-implementation.md)). Use Nix for
 repository builds and verification. The delivered compiler and application
 build commands work on hosts without Nix, and generated executables deploy
 without access to the Nix store.
