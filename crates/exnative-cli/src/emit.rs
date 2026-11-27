@@ -5,6 +5,7 @@ mod case;
 mod comprehension;
 mod equality;
 mod etf;
+mod exception;
 mod inspect;
 mod resource;
 mod supervisor;
@@ -726,6 +727,31 @@ pub fn package(
     }
     if runtime_errors {
         emit_error_runtime(&mut rust, representation);
+        let send = if program.target == Target::Actor {
+            "+ Send"
+        } else {
+            ""
+        };
+        rust.push_str(&include_str!("runtime/exception_report.rs").replace("/*exn:send*/", send));
+        if program.uses_key_hints() {
+            // The analysis links grapheme segmentation when an atom literal
+            // is not ASCII, the only way a program gets such an atom, and a
+            // KeyError report can suggest keys.
+            let unicode_atoms = if graphemes {
+                "return graphemes(bytes).collect();"
+            } else {
+                r#"unreachable!("KeyError hints compare only ASCII atom names here")"#
+            };
+            rust.push_str(
+                &include_str!("runtime/key_hint.rs")
+                    .replace("/*exn:unicode atom graphemes*/", unicode_atoms),
+            );
+        } else {
+            // No KeyError report in this program can suggest keys.
+            rust.push_str(
+                "impl RuntimeError {\n    fn blame_hint(&self) -> String {\n        String::new()\n    }\n}\n",
+            );
+        }
         emit_match_exception_terms(&mut rust, representation);
         let ty = program.transfer_type;
         let type_text = type_name(ty, representation);
@@ -1051,7 +1077,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     if runtime_errors {
         writeln!(
             rust,
-            "fn main() -> std::process::ExitCode {{\n    match {entry_call} {{\n        Ok(_) => std::process::ExitCode::SUCCESS,\n        Err(error) => error.report({}),\n    }}\n}}",
+            "fn main() -> std::process::ExitCode {{\n    match {entry_call} {{\n        Ok(_) => std::process::ExitCode::SUCCESS,\n        Err(error) => error.report({}, true),\n    }}\n}}",
             !actors,
         ).unwrap();
     } else {
@@ -1124,10 +1150,10 @@ fn emit_error_runtime(rust: &mut String, representation: Representation<'_>) {
             eprintln!("** (ArithmeticError) {ARITHMETIC_ERROR_MESSAGE}: {name}({left}, {right})");
             eprintln!("    :erlang.{name}({left}, {right})");
         } else {
-            eprintln!("{self}");
+            eprintln!("{self}{}", if blame { self.blame_hint() } else { String::new() });
         }"#
     } else {
-        r#"eprintln!("{self}");"#
+        r#"eprintln!("{self}{}", if blame { self.blame_hint() } else { String::new() });"#
     };
     let report = if float_multiply {
         let render_operands = if representation.float_diagnostic_text {
@@ -1718,7 +1744,11 @@ fn dot_field_read(
                     format!("Some(Box::new(MatchExceptionTerm::V{index}(crate::ExnShared::new((_key, {value})))))")
                 },
             );
-        let error = format!("RuntimeError::MapKey {{ key: _key, map: {map}, payload: {payload} }}");
+        let keys = exception::atom_keys("&_product", member, representation);
+        // The payload may take the map, so the keys are read first.
+        let error = format!(
+            "{{ let _keys = {keys}; RuntimeError::MapKey {{ key: _key, map: {map}, payload: {payload}, keys: _keys }} }}"
+        );
         format!(
             "return Err({})",
             sourced_error(error, origin, span, representation)
@@ -3132,7 +3162,7 @@ fn expression<'a>(
             write!(rust, "; {spawn}(move |child| async move {{ let _actor = &child; let _result = (async {{ Ok::<{result}, RuntimeError>(").unwrap();
             expression(body, indices, rust, line, mappings, representation);
             let reason = actor_exit_reason("error", representation);
-            write!(rust, ") }}).await; if let Err(error) = _result {{ _actor.mark_exit({reason}); if !matches!(&error, RuntimeError::Exited(_)) {{ error.report(false); }} }} }}").unwrap();
+            write!(rust, ") }}).await; if let Err(error) = _result {{ _actor.mark_exit({reason}); if !matches!(&error, RuntimeError::Exited(_)) {{ error.report(false, false); }} }} }}").unwrap();
             match signal {
                 Some(SpawnSignal::Down(message)) => {
                     let notification = down_message(*message, representation);
@@ -4288,6 +4318,24 @@ fn expression<'a>(
                 representation,
             );
             write!(rust, "return Err({error})").unwrap();
+        }
+        ExprKind::RaiseKeyError { exception } => {
+            rust.push_str("{ let _exception = ");
+            expression(exception, indices, rust, line, mappings, representation);
+            let error = exception::key_struct(exception.ty, representation);
+            let error = sourced_error(error, None, &expr.span, representation);
+            write!(rust, "; return Err({error}); }}").unwrap();
+        }
+        ExprKind::RaiseException {
+            module,
+            message,
+            exception,
+        } => {
+            rust.push_str("{ let _exception = ");
+            expression(exception, indices, rust, line, mappings, representation);
+            let error = exception::raised(module, message, exception.ty, indices, representation);
+            let error = sourced_error(error, None, &expr.span, representation);
+            write!(rust, "; return Err({error}); }}").unwrap();
         }
         ExprKind::ErlangRaise { reason, origin } => {
             rust.push_str("{ let _reason = ");
@@ -5638,7 +5686,12 @@ fn expression<'a>(
                 rust.push_str(") => ");
                 if let Some(binding) = &rescue.binding {
                     let ty = type_name(binding.ty, representation);
+                    if let RescueMessage::ExceptionStruct = binding.message {
+                        let value = exception::rescued(binding.ty, representation);
+                        write!(rust, "{{ let v{}: {ty} = {value}; ", binding.version).unwrap();
+                    }
                     let message = match binding.message {
+                        RescueMessage::ExceptionStruct => "",
                         RescueMessage::Raised => {
                             rust.push_str("{ let RuntimeError::Raised(bytes) = _try_error.source_error() else { unreachable!(\"RuntimeError has a message\") }; ");
                             "Binary::from_buffer(bytes.clone())"
@@ -5737,12 +5790,14 @@ fn expression<'a>(
                             fields
                         }
                     };
-                    write!(
-                        rust,
-                        "let v{}: {ty} = crate::ExnShared::new((\"true\", {message})); ",
-                        binding.version
-                    )
-                    .unwrap();
+                    if !matches!(binding.message, RescueMessage::ExceptionStruct) {
+                        write!(
+                            rust,
+                            "let v{}: {ty} = crate::ExnShared::new((\"true\", {message})); ",
+                            binding.version
+                        )
+                        .unwrap();
+                    }
                 }
                 emit_rescue_result(
                     &rescue.body,

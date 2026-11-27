@@ -56,7 +56,14 @@ enum RuntimeError {
         key: &'static str,
         map: String,
         payload: Option<Box<MatchExceptionTerm>>,
+        /// The map's keys in Map.keys/1 order when they are all atoms, for
+        /// the hint of KeyError.blame/2.
+        keys: Option<Box<[&'static str]>>,
     },
+    /// A KeyError struct passed to erlang:error/1.
+    KeyStruct(Box<KeyStructError>),
+    /// Another exception struct passed to erlang:error/1.
+    Exception(Box<RaisedException>),
     BadMap(String),
     Match(String),
     WithClause(String),
@@ -253,7 +260,8 @@ impl RuntimeError {
             | Self::TypedFunctionClause { .. } => "FunctionClauseError",
             Self::BadFunction(_) => "BadFunctionError",
             Self::BadArity(_) => "BadArityError",
-            Self::Key(_) | Self::MapKey { .. } => "KeyError",
+            Self::Key(_) | Self::MapKey { .. } | Self::KeyStruct(_) => "KeyError",
+            Self::Exception(exception) => exception.module,
             Self::BadMap(_) => "BadMapError",
             Self::Match(_) => "MatchError",
             Self::WithClause(_) => "WithClauseError",
@@ -283,7 +291,9 @@ impl RuntimeError {
             .to_vec()
     }
 
-    fn report(&self, include_source: bool) -> std::process::ExitCode {
+    // `blame` marks the program's top-level report, where Elixir applies
+    // Exception.blame/3; a crashed process's report does not.
+    fn report(&self, include_source: bool, blame: bool) -> std::process::ExitCode {
         if let Self::Exited(reason) = self
             && let Some(status) = reason.exit_status()
         {
@@ -524,6 +534,8 @@ impl std::fmt::Display for RuntimeError {
             Self::MapKey { key, map, .. } => {
                 write!(formatter, "** (KeyError) {}", key_error_message_in(&inspect_atom(key), map))
             }
+            Self::KeyStruct(error) => error.fmt_banner(formatter),
+            Self::Exception(exception) => exception.fmt_banner(formatter),
             Self::BadMap(term) => write!(formatter, "** (BadMapError) {}", bad_map_message(term)),
             Self::Match(value) => write!(formatter, "** (MatchError) no match of right hand side value:\n\n    {value}\n"),
             Self::WithClause(value) => write!(formatter, "** (WithClauseError) {}", match_exception_message("no with clause matching:", value)),

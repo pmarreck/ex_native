@@ -16,10 +16,10 @@ Consequences:
 
 - Results a program observes must not depend on the secret. Inspection,
   comparison, equality, and pattern matching never consult the hash.
-  Native map iteration order is documented as unspecified and can follow
-  the hashed layout, so it can differ between runs; making iteration follow
-  BEAM's order is separate work, and until then programs must not depend
-  on it.
+  Map iteration order is unspecified in Elixir and Erlang, and native maps
+  use whatever order is fastest, such as insertion order for small maps
+  and the hashed layout for large ones, so it can differ from BEAM and
+  between runs. Nothing sorts entries to imitate BEAM's order.
 - Hashing should be as fast as it can be without giving up the secret:
   - The secret is created once per process rather than once per map.
   - Small maps need no hash at all. They can search their entries by
@@ -29,10 +29,13 @@ Consequences:
     rehashing when the map reorganizes.
   - Binary keys, the realistic attack vector, use SipHash-1-3 or a hash
     with comparable published resistance to collision attacks.
-  - Fixed-width keys such as integers and atom identifiers may use a keyed
-    universal hash with the secret as its parameter, but only where the
-    code states the construction and the collision guarantee it relies on,
-    and the map consumes the bits that guarantee covers.
+  - Fixed-width keys use the same keyed hash as binaries. A keyed
+    universal hash, such as multiply-add-shift with a secret multiplier,
+    bounds collisions only for an attacker who cannot see hash values, and
+    a map's iteration order follows its hashed layout, so any program that
+    echoes a large map, as JSON or through `inspect`, reveals that order.
+    A keyed pseudorandom function such as SipHash holds up when its
+    outputs are observed.
 - Replacing the keyed hash with an unkeyed or weakly keyed one is a change
   to this decision and needs the project owner's approval, whatever the
   measured speedup.

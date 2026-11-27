@@ -556,6 +556,8 @@ impl Proof<'_> {
             | ExprKind::Dictionary { .. }
             | ExprKind::TupleSet { .. }
             | ExprKind::ErlangRaise { .. }
+            | ExprKind::RaiseKeyError { .. }
+            | ExprKind::RaiseException { .. }
             | ExprKind::BifArgumentError { .. } => {
                 for child in expr.children() {
                     self.expression(child, bindings)?;

@@ -1248,6 +1248,13 @@ pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'
 fn list_text(value: &str, element: Type, representation: Representation<'_>) -> String {
     let item = value_text("_item", element, representation);
     let list = format!("inspect_sequence(\"[\", \"]\", ({value}).iter().map(|_item| {item}))");
+    if let Some(keyword) = keyword_item_text("_item", element, representation) {
+        // Inspect.List shows a list as a keyword list when every item is a
+        // pair whose key is an atom other than an alias.
+        return format!(
+            "match ({value}).iter().map(|_item| {keyword}).collect::<Option<Vec<String>>>() {{ Some(_items) => inspect_sequence(\"[\", \"]\", _items), None => {list} }}"
+        );
+    }
     if element != Type::Integer {
         return list;
     }
@@ -1257,6 +1264,45 @@ fn list_text(value: &str, element: Type, representation: Representation<'_>) -> 
         "u8::try_from(*_item).ok()"
     };
     format!("inspect_charlist(({value}).iter().map(|_item| {ascii})).unwrap_or_else(|| {list})")
+}
+
+/// `Option<String>`: a list item shown as `key: value`, when it is a pair
+/// whose first element is an atom that does not start with `Elixir.`.
+fn keyword_item_text(value: &str, ty: Type, representation: Representation<'_>) -> Option<String> {
+    match representation.shapes.get(ty)? {
+        Shape::Tuple(fields) if fields.len() == 2 => {
+            let key = match (fields[0], representation.shapes.get(fields[0])) {
+                (Type::Atom, _) => format!("Some(*(&({value}).0))"),
+                (Type::Shape(id), Some(Shape::Union(members))) if members.contains(&Type::Atom) => {
+                    let index = members.iter().position(|&member| member == Type::Atom)?;
+                    format!(
+                        "match &({value}).0 {{ Shape{id}::V{index}(_key) => Some(*_key), _ => None }}"
+                    )
+                }
+                _ => return None,
+            };
+            let item = value_text(&format!("&({value}).1"), fields[1], representation);
+            Some(format!(
+                "({key}).filter(|_key: &&'static str| !_key.starts_with(\"Elixir.\")).map(|_key| format!(\"{{}}: {{}}\", atom_label(_key), {item}))"
+            ))
+        }
+        Shape::Union(members) => {
+            let Type::Shape(id) = ty else { return None };
+            let arms: Vec<_> = members
+                .iter()
+                .enumerate()
+                .map(|(index, &member)| {
+                    let text = keyword_item_text("_member", member, representation)
+                        .unwrap_or_else(|| "None".into());
+                    format!("Shape{id}::V{index}(_member) => {text}, ")
+                })
+                .collect();
+            arms.iter()
+                .any(|arm| !arm.ends_with("=> None, "))
+                .then(|| format!("match {value} {{ {} }}", arms.concat()))
+        }
+        _ => None,
+    }
 }
 
 pub(super) fn emit_recursive_map_text(rust: &mut String, representation: Representation<'_>) {

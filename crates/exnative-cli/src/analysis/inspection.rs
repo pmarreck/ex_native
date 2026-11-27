@@ -867,7 +867,11 @@ impl Analyzer<'_> {
 
     // Elixir formats failing Inspect implementations through Inspect.Error.
     // Admit reached documents whose construction cannot raise.
-    fn nonraising_document(&self, expr: &TypedExpr, active: &mut BTreeSet<FunctionId>) -> bool {
+    pub(super) fn nonraising_document(
+        &self,
+        expr: &TypedExpr,
+        active: &mut BTreeSet<FunctionId>,
+    ) -> bool {
         let defined = match &expr.kind {
             ExprKind::Call(id, _) => {
                 if !active.insert(id.clone()) {

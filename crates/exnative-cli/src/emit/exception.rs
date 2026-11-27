@@ -1,0 +1,191 @@
+//! Reports of exception structs passed to erlang:error/1 (see
+//! analysis/exception.rs), their rescue bindings, and the atom keys
+//! KeyError.blame/2 suggests from.
+
+use super::{Representation, case};
+use crate::analysis::FunctionId;
+use crate::analysis::Type;
+use crate::shapes::Shape;
+use std::fmt::Write;
+
+/// A `RuntimeError::KeyStruct` built from the KeyError struct in
+/// `_exception`.
+pub(super) fn key_struct(ty: Type, representation: Representation<'_>) -> String {
+    let Some(Shape::Struct { fields, .. }) = representation.shapes.get(ty) else {
+        unreachable!("the analysis raises KeyError structs");
+    };
+    let field = |name: &str| {
+        let index = fields
+            .iter()
+            .position(|(field, _)| field == name)
+            .expect("KeyError declares key, term, and message");
+        (format!("&(_exception).{index}"), fields[index].1)
+    };
+    let (key, key_ty) = field("key");
+    let (term, term_ty) = field("term");
+    let (message, message_ty) = field("message");
+    format!(
+        "RuntimeError::KeyStruct(Box::new(KeyStructError {{ message: {}, key: {}, key_atom: {}, term_atom: {}, term: {}, keys: {}, value: Box::new(_exception) }}))",
+        binary_of(&message, message_ty, representation),
+        case::value_text(&key, key_ty, representation),
+        atom_of(&key, key_ty, representation),
+        atom_of(&term, term_ty, representation),
+        case::value_text(&term, term_ty, representation),
+        atom_keys(&term, term_ty, representation),
+    )
+}
+
+/// A `RuntimeError::Exception` for the exception struct in `_exception`,
+/// whose report calls the message/1 instance `message`.
+pub(super) fn raised(
+    module: &str,
+    message: &FunctionId,
+    ty: Type,
+    indices: &std::collections::BTreeMap<&FunctionId, usize>,
+    representation: Representation<'_>,
+) -> String {
+    let bytes = if representation.owned_binary {
+        "_message.as_bytes().to_vec()"
+    } else {
+        "_message.to_vec()"
+    };
+    let inspected = case::value_text("&_exception", ty, representation);
+    format!(
+        "{{ let _raised = _exception.clone(); let _value = _exception.clone(); RuntimeError::Exception(Box::new(RaisedException {{ module: {module:?}, message: Box::new(move || exn_{}(_raised.clone()).map(|_message| {bytes})), inspected: Box::new(move || {inspected}), value: Box::new(_value) }})) }}",
+        indices[&message]
+    )
+}
+
+/// `Option<&'static str>`: the value's name when it is an atom.
+fn atom_of(value: &str, ty: Type, representation: Representation<'_>) -> String {
+    match (ty, representation.shapes.get(ty)) {
+        (Type::Atom, _) => format!("Some(*({value}))"),
+        (Type::Shape(id), Some(Shape::Union(members))) => {
+            union_match(value, id, members, |member, ty| {
+                atom_of(member, ty, representation)
+            })
+        }
+        _ => "None".into(),
+    }
+}
+
+/// `Option<Vec<u8>>`: the value's bytes when it is a binary.
+fn binary_of(value: &str, ty: Type, representation: Representation<'_>) -> String {
+    match (ty, representation.shapes.get(ty)) {
+        (Type::Binary, _) if representation.owned_binary => {
+            format!("Some(({value}).as_bytes().to_vec())")
+        }
+        (Type::Binary, _) => format!("Some(({value}).to_vec())"),
+        (Type::Shape(id), Some(Shape::Union(members))) => {
+            union_match(value, id, members, |member, ty| {
+                binary_of(member, ty, representation)
+            })
+        }
+        _ => "None".into(),
+    }
+}
+
+/// `Option<Box<[&'static str]>>`: the keys KeyError.blame/2 suggests from,
+/// when the value is a map whose keys are all atoms, in the map's iteration
+/// order, or a keyword list, in list order. Map order is unspecified, as on
+/// BEAM, so it only decides ties in similarity at the fifth suggestion.
+pub(super) fn atom_keys(value: &str, ty: Type, representation: Representation<'_>) -> String {
+    match representation.shapes.get(ty) {
+        Some(Shape::Union(members)) => {
+            let Type::Shape(id) = ty else {
+                unreachable!("unions are shapes")
+            };
+            union_match(value, id, members, |member, ty| {
+                atom_keys(member, ty, representation)
+            })
+        }
+        Some(Shape::Map(Some((key, _)), _)) => {
+            let atom = atom_of("_key", *key, representation);
+            if atom == "None" {
+                return "None".into();
+            }
+            format!(
+                "{{ let mut _keys = Vec::new(); let mut _atoms = true; for (_key, _) in ({value}).iter() {{ match {atom} {{ Some(_name) => _keys.push(_name), None => {{ _atoms = false; break; }} }} }} _atoms.then(|| _keys.into_boxed_slice()) }}"
+            )
+        }
+        Some(Shape::List(Some(element)) | Shape::ListPrefix { element, .. }) => {
+            let pair = keyword_atom("_item", *element, representation);
+            if pair == "None" {
+                return "None".into();
+            }
+            format!(
+                "{{ let mut _keys = Vec::new(); let mut _keyword = true; for _item in ({value}).iter() {{ match {pair} {{ Some(_name) => _keys.push(_name), None => {{ _keyword = false; break; }} }} }} _keyword.then(|| _keys.into_boxed_slice()) }}"
+            )
+        }
+        _ => "None".into(),
+    }
+}
+
+/// `Option<&'static str>`: the key of a keyword list item, a two-element
+/// tuple whose first element is an atom.
+fn keyword_atom(value: &str, ty: Type, representation: Representation<'_>) -> String {
+    match representation.shapes.get(ty) {
+        Some(Shape::Tuple(fields)) if fields.len() == 2 => {
+            atom_of(&format!("&({value}).0"), fields[0], representation)
+        }
+        Some(Shape::Union(members)) => {
+            let Type::Shape(id) = ty else {
+                unreachable!("unions are shapes")
+            };
+            union_match(value, id, members, |member, ty| {
+                keyword_atom(member, ty, representation)
+            })
+        }
+        _ => "None".into(),
+    }
+}
+
+fn union_match(
+    value: &str,
+    id: usize,
+    members: &[Type],
+    arm: impl Fn(&str, Type) -> String,
+) -> String {
+    let mut text = format!("match {value} {{ ");
+    for (index, &member) in members.iter().enumerate() {
+        write!(
+            text,
+            "Shape{id}::V{index}(_member) => {}, ",
+            arm("_member", member)
+        )
+        .unwrap();
+    }
+    text.push('}');
+    text
+}
+
+/// The rescue binding of a raised exception struct: the value the error
+/// carries, taken back as one of the layouts the protected body raises.
+pub(super) fn rescued(ty: Type, representation: Representation<'_>) -> String {
+    let raised = "match _try_error.source_error() { RuntimeError::Exception(_raised) => _raised.value.as_ref(), RuntimeError::KeyStruct(_raised) => _raised.value.as_ref(), _ => unreachable!(\"a raised exception struct\") }";
+    let take = |ty: Type| {
+        format!(
+            "_raised.downcast_ref::<{}>()",
+            super::type_name(ty, representation)
+        )
+    };
+    match (ty, representation.shapes.get(ty)) {
+        (Type::Shape(id), Some(Shape::Union(members))) => {
+            let mut text = format!("{{ let _raised: &dyn std::any::Any = {raised}; ");
+            for (index, &member) in members.iter().enumerate() {
+                write!(
+                    text,
+                    "if let Some(_value) = {} {{ Shape{id}::V{index}(_value.clone()) }} else ",
+                    take(member)
+                )
+                .unwrap();
+            }
+            text.push_str("{ unreachable!(\"a raised layout\") } }");
+            text
+        }
+        _ => format!(
+            "{{ let _raised: &dyn std::any::Any = {raised}; {}.expect(\"the raised layout\").clone() }}",
+            take(ty)
+        ),
+    }
+}

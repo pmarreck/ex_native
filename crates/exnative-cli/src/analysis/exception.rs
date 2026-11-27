@@ -1,0 +1,209 @@
+//! Exception structs passed to erlang:error/1.
+//!
+//! `raise Module, fields` builds an exception struct and passes it to
+//! erlang:error/1. Elixir keeps such a reason as the exception itself
+//! (Exception.normalize/3) and reports it as `** (Module) message`, with the
+//! message from Module.message/1 after Exception.blame/3 has applied any
+//! Module.blame/2. A KeyError struct is reported by the runtime's KeyError
+//! formatting, including the hint of KeyError.blame/2. Other exception
+//! structs keep their value and the module's message/1 instance, which runs
+//! when the error is reported, as Exception.message/1 runs it.
+//!
+//! Until rescue binds these exceptions, a handler that could catch one is
+//! rejected, as are actor builds, modules with their own blame/2, and
+//! reasons that may be exceptions without a known module.
+
+use super::{Analyzer, ExprKind, FunctionId, Shape, Target, Type, TypedExpr};
+use crate::diagnostic::{Diagnostic, Span};
+
+impl Analyzer<'_> {
+    /// Lowers an erlang:error/1 reason that Elixir reports as an exception,
+    /// or returns the reason for the ErlangError lowering.
+    pub(super) fn exception_struct_raise(
+        &mut self,
+        reason: TypedExpr,
+        span: &Span,
+    ) -> Result<Result<(Type, ExprKind), TypedExpr>, Diagnostic> {
+        let Some(Shape::Struct { module, fields, .. }) = self.shapes.get(reason.ty).cloned() else {
+            if self.may_be_exception(reason.ty) {
+                return Err(self.reject(
+                    "EXN-UNSUPPORTED",
+                    "this erlang.error reason may be an exception struct whose module is not known statically",
+                    span,
+                ));
+            }
+            return Ok(Err(reason));
+        };
+        if !fields.iter().any(|(field, _)| field == "__exception__") {
+            return Ok(Err(reason));
+        }
+        let name = module.strip_prefix("Elixir.").unwrap_or(&module).to_owned();
+        if self.target == Target::Actor {
+            return Err(self.reject(
+                "EXN-TARGET",
+                format!("raising {name} with erlang.error requires the native target"),
+                span,
+            ));
+        }
+        if module == "Elixir.KeyError" {
+            self.record_capability("raise-key-error", "raise KeyError");
+            return Ok(Ok((
+                Type::Atom,
+                ExprKind::RaiseKeyError {
+                    exception: Box::new(reason),
+                },
+            )));
+        }
+        if self
+            .definitions
+            .contains_key(&FunctionId::new(&name, "blame", 2))
+        {
+            return Err(self.reject(
+                "EXN-UNSUPPORTED",
+                format!("{name}.blame/2 changes the reported exception, which native programs cannot apply yet"),
+                span,
+            ));
+        }
+        let message = FunctionId::new(&name, "message", 1);
+        if !self.definitions.contains_key(&message) {
+            return Err(self.reject(
+                "EXN-CALL",
+                format!("no native definition of {message} for the raised exception"),
+                span,
+            ));
+        }
+        // The placeholder stands for the raised value, which the runtime
+        // passes when it reports the error.
+        let placeholder = TypedExpr {
+            id: format!("{}.raised", reason.id),
+            span: reason.span.clone(),
+            ty: reason.ty,
+            kind: ExprKind::TryValue,
+        };
+        let (ty, kind) = self.lower_call(message.clone(), None, vec![placeholder], span)?;
+        let ExprKind::Call(instance, _) = kind else {
+            unreachable!("message/1 is a source definition");
+        };
+        if ty != Type::Binary {
+            return Err(self.reject(
+                "EXN-TYPE",
+                format!("{message} must return a binary for a native exception report"),
+                span,
+            ));
+        }
+        self.record_capability("raise-exception", &name);
+        Ok(Ok((
+            Type::Atom,
+            ExprKind::RaiseException {
+                module: name,
+                message: instance,
+                exception: Box::new(reason),
+            },
+        )))
+    }
+
+    /// A map that may hold `__exception__: true` with an atom `__struct__`,
+    /// which Elixir would report as that exception.
+    fn may_be_exception(&self, ty: Type) -> bool {
+        self.shapes
+            .alternatives(&ty)
+            .iter()
+            .any(|&member| match self.shapes.get(member) {
+                Some(Shape::Map(entries, fields)) => {
+                    let named = |field: &str| {
+                        fields
+                            .as_ref()
+                            .is_some_and(|fields| fields.contains_key(field))
+                    };
+                    let dynamic_atoms = entries.as_ref().is_some_and(|(key, _)| {
+                        self.shapes.alternatives(key).contains(&Type::Atom)
+                    });
+                    dynamic_atoms || (named("__exception__") && named("__struct__"))
+                }
+                Some(Shape::Struct { fields, .. }) => {
+                    fields.iter().any(|(field, _)| field == "__exception__")
+                }
+                _ => false,
+            })
+    }
+
+    /// The binding type of a rescue of `class` when the protected body raises
+    /// exception structs of that class: the union of their layouts. A class
+    /// the runtime also raises natively in the same body is rejected, since a
+    /// binding takes one representation.
+    pub(super) fn raised_struct_binding(
+        &mut self,
+        body: &TypedExpr,
+        class: &str,
+        span: &Span,
+    ) -> Result<Option<Type>, Diagnostic> {
+        const NATIVE_CLASSES: [&str; 19] = [
+            "ArgumentError",
+            "ArithmeticError",
+            "BadArityError",
+            "BadBooleanError",
+            "BadFunctionError",
+            "BadMapError",
+            "CaseClauseError",
+            "CondClauseError",
+            "Enum.EmptyError",
+            "ErlangError",
+            "FunctionClauseError",
+            "MatchError",
+            "Protocol.UndefinedError",
+            "Regex.CompileError",
+            "RuntimeError",
+            "SystemLimitError",
+            "TryClauseError",
+            "UnicodeConversionError",
+            "WithClauseError",
+        ];
+        let raised = self.caught_layouts(body, |kind| match kind {
+            ExprKind::RaiseKeyError { exception } if class == "KeyError" => Some(exception.ty),
+            ExprKind::RaiseException {
+                module, exception, ..
+            } if module == class => Some(exception.ty),
+            _ => None,
+        })?;
+        if raised.is_empty() {
+            return Ok(None);
+        }
+        let native = if class == "KeyError" {
+            self.key_error_binding(body, span)?.is_some()
+        } else {
+            NATIVE_CLASSES.contains(&class)
+        };
+        if native {
+            return Err(self.reject(
+                "EXN-UNSUPPORTED",
+                format!("a rescue binding of {class} that the body raises both as a struct and natively is not supported natively yet"),
+                span,
+            ));
+        }
+        Ok(Some(
+            self.shapes.union(raised.into_iter().collect::<Vec<_>>()),
+        ))
+    }
+
+    /// Rejects a try whose `catch :error` clauses could catch an exception
+    /// struct raised in its body, which they do not bind natively yet.
+    pub(super) fn reject_caught_exception_structs(
+        &self,
+        body: &TypedExpr,
+        span: &Span,
+    ) -> Result<(), Diagnostic> {
+        let raised = self.caught_layouts(body, |kind| match kind {
+            ExprKind::RaiseKeyError { .. } => Some("KeyError".to_owned()),
+            ExprKind::RaiseException { module, .. } => Some(module.clone()),
+            _ => None,
+        })?;
+        if let Some(module) = raised.into_iter().next() {
+            return Err(self.reject(
+                "EXN-UNSUPPORTED",
+                format!("catch :error clauses that may catch {module} raised from an exception struct are not supported natively yet"),
+                span,
+            ));
+        }
+        Ok(())
+    }
+}

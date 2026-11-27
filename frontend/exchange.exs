@@ -126,7 +126,7 @@ defmodule ExNative.Frontend.Exchange do
           visibility in [:def, :defp] do
         origin = span(file, meta, nil)
         id = "#{module}.#{name}/#{arity}"
-        body = implementation(prepare_struct_calls(clauses, modules), id, file, origin)
+        body = implementation(prepare_struct_calls(clauses, module_key, modules), id, file, origin)
         body = if Map.has_key?(info, :erlang_natives), do: without_clause_heads(body), else: body
         body = annotate_receive_timeout(body, Map.get(info.receive_timeout_frames, key), file)
         frames = Map.get(info.with_frames, key, [])
@@ -428,7 +428,7 @@ defmodule ExNative.Frontend.Exchange do
     do: Enum.map(items, &attach_with_frames(&1, frames))
   defp attach_with_frames(value, _frames), do: value
 
-  defp prepare_struct_calls(clauses, modules) do
+  defp prepare_struct_calls(clauses, current, modules) do
     Enum.map(clauses, fn {meta, params, guards, body} ->
       body =
         Macro.prewalk(body, fn
@@ -441,12 +441,55 @@ defmodule ExNative.Frontend.Exchange do
                 call
             end
 
+          # `raise Module, key: value` calls Module.exception/1 with a literal
+          # keyword list, which defexception's exception/1 passes to
+          # Kernel.struct!/2.
+          {{:., _, [module, :exception]}, meta, [fields]} = call when is_atom(module) and is_list(fields) ->
+            literal_exception(call, module, fields, meta, modules)
+
+          {:exception, meta, [fields]} = call when is_list(fields) ->
+            literal_exception(call, current, fields, meta, modules)
+
+          {{:., _, [Kernel, :struct!]}, meta, [module, fields]} = call when is_atom(module) and is_list(fields) ->
+            literal_struct(call, module, fields, meta, modules)
+
           node ->
             node
         end)
 
       {meta, params, guards, body}
     end)
+  end
+
+  # RuntimeError and ArgumentError keep their native raises: the raise
+  # recognizer below and the ArgumentError.exception/1 adapter.
+  defp literal_exception(call, module, _fields, _meta, _modules) when module in [RuntimeError, ArgumentError],
+    do: call
+
+  defp literal_exception(call, module, fields, meta, modules) do
+    if Capture.default_exception?(module, modules),
+      do: literal_struct(call, module, fields, meta, modules),
+      else: call
+  end
+
+  # Kernel.struct!(Module, [key: value, ...]) with distinct known keys that
+  # include every enforced key builds exactly %Module{key: value, ...}: the
+  # struct's __struct__/1 replaces each given field of its defaults and
+  # nothing raises. Elixir writes such a literal with the defaults of the
+  # fields not given, then the given fields in their written order, which is
+  # the order their values evaluate in.
+  defp literal_struct(call, module, fields, meta, modules) do
+    with true <- Keyword.keyword?(fields),
+         keys = Keyword.keys(fields),
+         true <- length(Enum.uniq(keys)) == length(keys),
+         {:ok, defaults, declared, enforced} <- Capture.literal_struct(module, modules),
+         true <- Enum.all?(keys, &Keyword.has_key?(defaults, &1)),
+         true <- Enum.all?(enforced, &(&1 in keys)) do
+      missing = for {key, _value} = default <- defaults, key not in keys, do: default
+      {:%, Keyword.put(meta, :exnative_struct_fields, declared), [module, {:%{}, [], missing ++ fields}]}
+    else
+      _ -> call
+    end
   end
 
   defp specs(typespecs, file) do

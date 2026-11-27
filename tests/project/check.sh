@@ -307,6 +307,48 @@ for entry in mismatch no_branch no_clause bad_key bad_env; do
         { diff "$work/erl-$entry.beam.err" "$work/erl-$entry.native.err" >&2; die "native $entry error report differs from BEAM"; }
 done
 
+# Structs built from literal fields, and exceptions raised with erlang:error/1
+# reported as Elixir's top-level report shows them, KeyError hints included.
+built_expected=$'%Point{x: 1, y: 0}\n%Point{x: 3, y: 2}\n%Overdrawn{amount: 5, message: "overdrawn"}\n'
+erl_build erl-built --entry Raising.built/0
+run 0 env -i PATH=/unavailable "$work/erl-built/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$built_expected"
+pushd "$erlangdep" >/dev/null || exit
+run 0 mix run --no-start --no-compile -e 'Raising.built()'
+expect_bytes "$stdout" "$built_expected"
+popd >/dev/null || exit
+for entry in missing_key near_keyword near_map overdrawn overdrawn_message keyword_match; do
+    erl_build "raise-$entry" --entry "Raising.$entry/0"
+    run 1 env -i PATH=/unavailable "$work/raise-$entry/target/x86_64-unknown-linux-musl/release/exnative-application"
+    error_report > "$work/raise-$entry.native.err" || exit
+    pushd "$erlangdep" >/dev/null || exit
+    run 1 mix run --no-start --no-compile -e "Raising.$entry()"
+    popd >/dev/null || exit
+    error_report > "$work/raise-$entry.beam.err" || exit
+    [[ -s "$work/raise-$entry.beam.err" ]] || die "reference $entry error report is empty"
+    cmp -s "$work/raise-$entry.native.err" "$work/raise-$entry.beam.err" ||
+        { diff "$work/raise-$entry.beam.err" "$work/raise-$entry.native.err" >&2; die "native $entry error report differs from BEAM"; }
+done
+grep -Fqx 'Did you mean:' "$work/raise-near_keyword.native.err" || die 'the keyword KeyError report lacks its hint'
+grep -Fqx '    * :maple' "$work/raise-near_map.native.err" || die 'the map KeyError report lacks its hint'
+rescues_expected=$'{:b, [a: 1]}\n7\n%Overdrawn{amount: nil, message: "custom"}\n:caught\noverdrawn\n'
+erl_build erl-rescues --entry Raising.rescues/0
+run 0 env -i PATH=/unavailable "$work/erl-rescues/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$rescues_expected"
+pushd "$erlangdep" >/dev/null || exit
+run 0 mix run --no-start --no-compile -e 'Raising.rescues()'
+expect_bytes "$stdout" "$rescues_expected"
+popd >/dev/null || exit
+# A map that may be an exception, a catch :error clause that may catch an
+# exception struct, and a rescue binding of a class the body also raises
+# natively are rejected rather than handled differently from BEAM.
+run 1 exnative check "$erlangdep" --native --entry Raising.map_reason/0 --diagnostics json
+check_json 'any(.[]; .code == "EXN-UNSUPPORTED" and (.message | contains("may be an exception struct")))'
+run 1 exnative check "$erlangdep" --native --entry Raising.caught_error/0 --diagnostics json
+check_json 'any(.[]; .code == "EXN-UNSUPPORTED" and (.message | contains("catch :error clauses that may catch KeyError")))'
+run 1 exnative check "$erlangdep" --native --entry Raising.mixed_rescue/0 --diagnostics json
+check_json 'any(.[]; .code == "EXN-UNSUPPORTED" and (.message | contains("both as a struct and natively")))'
+
 # The frontend's dependency reachability walk.
 run 0 elixir -r "$frontend/reach.exs" "$fixtures/reach-test.exs"
 grep -Fqx 'Result: 6 passed' "$stdout" || { cat "$stdout" "$stderr" >&2; die 'reachability tests failed'; }

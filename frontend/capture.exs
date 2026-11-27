@@ -151,6 +151,50 @@ defmodule ExNative.Frontend.Capture do
     end
   end
 
+  # A defstruct struct's default fields as quoted pairs, its declared fields,
+  # and its enforced keys.
+  def literal_struct(module, modules) do
+    with {:ok, defaults, declared} <- static_struct(module, modules),
+         %{struct: info} <- Map.get_lazy(modules, module, fn -> installed_debug_info(module) end) do
+      {:ok, defaults, declared, for(%{field: field, required: true} <- info, do: field)}
+    else
+      _ -> :unavailable
+    end
+  end
+
+  # Whether exception/1 is the one defexception defines: an optional
+  # `exception(msg) when is_binary(msg)` clause, which no list matches, and
+  # `exception(args) when is_list(args)` calling Kernel.struct!(module, args).
+  # Defining any exception/1 clause replaces both.
+  def default_exception?(module, modules) do
+    with %{definitions: definitions} <- Map.get_lazy(modules, module, fn -> installed_debug_info(module) end),
+         {{:exception, 1}, :def, _meta, clauses} <- List.keyfind(definitions, {:exception, 1}, 0) do
+      Enum.any?(clauses, &struct_exception_clause?(&1, module)) and
+        Enum.all?(clauses, &(struct_exception_clause?(&1, module) or message_exception_clause?(&1)))
+    else
+      _ -> false
+    end
+  end
+
+  defp struct_exception_clause?(
+         {_meta, [{name, _, context}], [{{:., _, [:erlang, :is_list]}, _, [{name, _, context}]}],
+          {{:., _, [Kernel, :struct!]}, _, [module, {name, _, context}]}},
+         module
+       )
+       when is_atom(name) and is_atom(context),
+       do: true
+
+  defp struct_exception_clause?(_clause, _module), do: false
+
+  defp message_exception_clause?(
+         {_meta, [{name, _, context}], [{{:., _, [:erlang, :is_binary]}, _, [{name, _, context}]}],
+          {:exception, _, [[message: {name, _, context}]]}}
+       )
+       when is_atom(name) and is_atom(context),
+       do: true
+
+  defp message_exception_clause?(_clause), do: false
+
   def installed_function(module, key) do
     with %{definitions: definitions, relative_file: file} <- installed_debug_info(module),
          {^key, visibility, _, _} = definition <- List.keyfind(definitions, key, 0),
