@@ -167,40 +167,73 @@ pub enum Adapter {
     ForeignSharedCall,
     ForeignWithHandle,
     EtfServe(EtfPayload),
+    /// erlang:node/0 and node/1: native programs are not distributed.
+    Node {
+        argument: bool,
+    },
     ActorSelf,
     ActorMakeRef,
     ActorAlive,
     ActorRegister,
     ActorUnregister,
     ActorWhereis,
-    ActorMonitor { direct: bool },
-    ActorDemonitor { options: bool },
-    ActorSpawn { mode: ActorSpawnMode, mfa: bool },
-    ActorLink { unlink: bool },
+    ActorMonitor {
+        direct: bool,
+    },
+    ActorDemonitor {
+        options: bool,
+    },
+    ActorSpawn {
+        mode: ActorSpawnMode,
+        mfa: bool,
+    },
+    ActorLink {
+        unlink: bool,
+    },
     ActorTrapExit,
     ActorExitSignal,
     ActorSend,
     SupervisorStart,
-    Puts { device: bool },
-    IoInspect { options: bool },
-    Inspect { options: bool },
+    Puts {
+        device: bool,
+    },
+    IoInspect {
+        options: bool,
+    },
+    Inspect {
+        options: bool,
+    },
     InspectConcat,
-    InspectBreak { separator: bool },
+    InspectBreak {
+        separator: bool,
+    },
     InspectGroup,
-    InspectNest { explicit_mode: bool },
+    InspectNest {
+        explicit_mode: bool,
+    },
     ExceptionMessage,
     Argv,
     ApplicationEnv(app_env::EnvOp),
     Dictionary(dictionary::DictOp),
-    Join { separator: bool },
+    Join {
+        separator: bool,
+    },
     IodataToBinary,
-    RangeNew { step: bool },
+    RangeNew {
+        step: bool,
+    },
     SplitWords,
     StringMatch(StringMatch),
     ReplacePrefix,
-    SplitPattern { options: bool, regex_first: bool },
+    SplitPattern {
+        options: bool,
+        regex_first: bool,
+    },
     TrimWhitespace(TrimOp),
-    StringCase { uppercase: bool, has_mode: bool },
+    StringCase {
+        uppercase: bool,
+        has_mode: bool,
+    },
     TrimPattern(TrimOp),
     Iterate(Iteration),
     EnumReduce,
@@ -212,17 +245,26 @@ pub enum Adapter {
     StringMyersDifference,
     GraphemeRange(GraphemeRange),
     Regex(RegexCall),
-    RegexField { options: bool },
+    RegexField {
+        options: bool,
+    },
     RegexNames,
     RegexEscape,
-    RegexReplace { options: bool },
-    CompileRegex { raising: bool, options: bool },
+    RegexReplace {
+        options: bool,
+    },
+    CompileRegex {
+        raising: bool,
+        options: bool,
+    },
     BinaryContains,
     StringChars,
     AtomToBinary,
     FloatParse,
     Round,
-    FloatToString { erlang: bool },
+    FloatToString {
+        erlang: bool,
+    },
     ListToString,
     ListToCharlist,
     BooleanNot,
@@ -245,26 +287,40 @@ pub enum Adapter {
     Math(MathFunction),
     ParseInteger,
     ParseIntegerRadix,
-    ParseIntegerPrefix { explicit: bool },
+    ParseIntegerPrefix {
+        explicit: bool,
+    },
     FormatInteger,
     FormatIntegerRadix,
     Compare(Comparison),
-    Extremum { max: bool },
+    Extremum {
+        max: bool,
+    },
     TypePredicate(TypePredicate),
     ShortBoolean(BooleanOp),
     MapGet,
     MapGetDefault,
-    AccessGet { default: bool },
-    KeywordGet { default: bool },
-    MapFetch { key_first: bool },
-    MapPut { map_first: bool },
+    AccessGet {
+        default: bool,
+    },
+    KeywordGet {
+        default: bool,
+    },
+    MapFetch {
+        key_first: bool,
+    },
+    MapPut {
+        map_first: bool,
+    },
     MapHasKey(MapKeyCall),
     MapsFromList,
     MapSize,
     ListLength,
     ListEndpoint(ListEnd, ListFallback),
     ListAppend,
-    ListFlatten { tail: bool },
+    ListFlatten {
+        tail: bool,
+    },
     ListDuplicate,
     ListSequence(ListOperation),
     StreamIterate,
@@ -414,6 +470,8 @@ impl Adapter {
             }
             ("gen_udp", name, arity) => UdpAdapter::resolve(name, arity).map(Self::Udp),
             ("erlang" | "Kernel", "self", 0) => Some(Self::ActorSelf),
+            ("erlang" | "Kernel", "node", 0) => Some(Self::Node { argument: false }),
+            ("erlang" | "Kernel", "node", 1) => Some(Self::Node { argument: true }),
             ("erlang" | "Kernel", "make_ref", 0) => Some(Self::ActorMakeRef),
             (
                 module @ ("erlang" | "Process"),
@@ -803,6 +861,8 @@ impl Adapter {
             Self::ForeignSharedCall => "ExNative.FFI.call_shared/3",
             Self::ForeignWithHandle => "ExNative.FFI.with_handle/4",
             Self::ActorSelf => "erlang.self/0",
+            Self::Node { argument: false } => "erlang.node/0",
+            Self::Node { argument: true } => "erlang.node/1",
             Self::Tcp(adapter) => adapter.name,
             Self::Udp(adapter) => adapter.name,
             Self::ActorMakeRef => "erlang.make_ref/0",
@@ -968,6 +1028,7 @@ impl Adapter {
             Self::Random(_) => "random",
             Self::Extremum { .. } => "comparison",
             Self::ForeignCall | Self::ForeignSharedCall | Self::ForeignWithHandle => "c-ffi",
+            Self::Node { .. } => "node",
             Self::ActorSelf
             | Self::ActorSpawn { .. }
             | Self::ActorLink { .. }
@@ -3508,6 +3569,11 @@ impl Analyzer<'_> {
                 }
                 ExprKind::Raise(kind, _, Some(_)) => {
                     raised.insert(*kind);
+                }
+                ExprKind::BifArgumentError {
+                    origin: Some(_), ..
+                } => {
+                    has_badarg = true;
                 }
                 ExprKind::RaiseKeyError {
                     exception,
@@ -7551,6 +7617,26 @@ impl Analyzer<'_> {
                         span,
                     )
                 };
+                let badmap = matches!(&reason.kind, ExprKind::Tuple(pair)
+                    if matches!(pair.first().map(|tag| &tag.kind), Some(ExprKind::Atom(name)) if name == "badmap"));
+                if !badmap {
+                    // The argument list only names the arguments of the top
+                    // stack frame, so the error is erlang:error/1's. The
+                    // arguments evaluate first here, which is unobservable
+                    // only when they have no effects.
+                    if !self.shapes.is_list_domain(arguments.ty) || !effect_free(&arguments) {
+                        return Err(unsupported());
+                    }
+                    let (ty, raised) =
+                        self.lower_adapter(Adapter::ErlangError, vec![reason], span)?;
+                    let raised = TypedExpr {
+                        id: format!("{}.raised", arguments.id),
+                        span: span.clone(),
+                        ty,
+                        kind: raised,
+                    };
+                    return Ok((ty, ExprKind::Block(vec![arguments, raised])));
+                }
                 let ExprKind::Tuple(pair) = reason.kind else {
                     return Err(unsupported());
                 };
@@ -7606,6 +7692,18 @@ impl Analyzer<'_> {
                         span,
                     )
                 };
+                // erlang:error(badarg) is the BIF argument error without error
+                // information, which Elixir reports as "argument error".
+                if matches!(&reason.kind, ExprKind::Atom(name) if name == "badarg") {
+                    self.record_capability("erlang-error", adapter.name());
+                    return Ok((
+                        Type::Atom,
+                        ExprKind::BifArgumentError {
+                            details: String::new(),
+                            origin: self.source_origin(),
+                        },
+                    ));
+                }
                 let bad_boolean = matches!(&reason.kind, ExprKind::Tuple(fields)
                     if fields.len() == 3 && matches!(&fields[0].kind, ExprKind::Atom(tag) if tag == "badbool"));
                 if !bad_boolean {
@@ -7848,6 +7946,31 @@ impl Analyzer<'_> {
                 )
             }
             Adapter::ActorSelf => (self.shapes.actor_pid(), ExprKind::ActorSelf),
+            // Every process and reference belongs to the one local node,
+            // named as a BEAM node that is not distributed names itself.
+            Adapter::Node { argument } => {
+                let node = TypedExpr {
+                    id: format!("{span:?}.node"),
+                    span: span.clone(),
+                    ty: Type::Atom,
+                    kind: ExprKind::Atom("nonode@nohost".into()),
+                };
+                if !argument {
+                    return Ok((Type::Atom, node.kind));
+                }
+                let value = args.next().expect("resolved erlang.node arity");
+                if !matches!(
+                    self.shapes.get(value.ty),
+                    Some(Shape::ActorPid | Shape::ActorReference)
+                ) {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "erlang.node/1 requires a local PID or reference",
+                        &value.span,
+                    ));
+                }
+                (Type::Atom, ExprKind::Block(vec![value, node]))
+            }
             Adapter::SupervisorStart => {
                 let children = args.next().expect("resolved supervisor children");
                 let options = args.next().expect("resolved supervisor options");
@@ -10455,6 +10578,23 @@ fn is_actor_operation(id: &FunctionId) -> bool {
         "Process" => dictionary::DictOp::resolve("Process", &id.name, id.arity).is_none(),
         "Supervisor" | "gen_tcp" | "gen_udp" => true,
         "inet" => TcpAdapter::resolve("inet", &id.name, id.arity).is_some(),
+        _ => false,
+    }
+}
+
+/// Whether evaluating an expression can have no effect and cannot raise:
+/// literals and variables, and lists and tuples of them.
+fn effect_free(expr: &TypedExpr) -> bool {
+    match &expr.kind {
+        ExprKind::Atom(_)
+        | ExprKind::Integer(_)
+        | ExprKind::Binary(_)
+        | ExprKind::Variable(_)
+        | ExprKind::CaseValue { .. } => true,
+        ExprKind::Tuple(items) => items.iter().all(effect_free),
+        ExprKind::List { items, tail } => {
+            items.iter().all(effect_free) && tail.as_deref().is_none_or(effect_free)
+        }
         _ => false,
     }
 }

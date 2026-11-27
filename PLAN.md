@@ -37,12 +37,11 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 		- [ ] Start applications natively from their .app specifications in dependency order, as Application.ensure_all_started/1,2 does.
 	- [ ] Apply blame/2 for raised exception modules other than KeyError, which are rejected today, passing a stacktrace only where blame/2 uses it.
 	- [ ] Support raise/1 with an exception struct value, such as `raise %Overdrawn{}`, which native raise rejects as a non-binary message.
-	- [x] Fix native KeyError reports, which omitted the `Did you mean:` hints KeyError.blame/2 adds at top level, for map dot access and raised KeyError structs, with OTP's Jaro similarity over grapheme clusters; error messages also show keyword lists in keyword form (owner request 2026-11-27) (done 2026-11-27 10:05 EST; commit r417).
 - [ ] Translate Erlang abstract code from captured dependencies and OTP modules into the native exchange format, keeping native implementations only for BEAM built-in functions (owner decision 2026-11-27; context: docs/plan_context/phoenix-application.md).
 	- [x] Compile the Erlang translation oracle corpus natively and compare each function's results with BEAM. Answer: 62 of 157 functions compile natively and match BEAM after fixing keyword-list inspection the comparison found (context: docs/plan_context/erlang-native-coverage.md) (done 2026-11-27 10:05 EST; commit r416).
 	- [x] Keep a manifest of the oracle functions that compile natively and match BEAM, checked by ./test as `erlangNative`, so native Erlang coverage cannot shrink silently (done 2026-11-27 10:05 EST; commit r416).
 	- [ ] Close the native gaps the oracle survey finds, adding each newly native function to the manifest (context: docs/plan_context/erlang-native-coverage.md).
-		- [ ] Lower erlang:error/2 with an argument list, which OTP uses for badarg, as Elixir reports it.
+		- [x] Lower erlang:error/2 with an argument list, which OTP uses for badarg, as Elixir reports it: badarg as the argument error, other reasons as erlang:error/1 when the arguments have no effects; with node/0,1, pruning of clauses after one whose guards the argument types prove, and translation of Core Erlang's single-clause and unused-value receive loops and raw_raise for Erlang dependencies (done 2026-11-27 14:10 EST; commit r420).
 		- [ ] Compile grapheme segmentation through unicode_util and unicode:characters_to_list/1,2 natively, which every `string` function needs.
 		- [ ] Define maps:keys/1, maps:remove/2, erlang:binary_to_list/1, and erlang:apply/3 natively.
 		- [ ] Accept map keys and ordered comparisons over non-scalar layouts, and arithmetic on operands not proven to be integers, where the oracle needs them.

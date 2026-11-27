@@ -375,6 +375,20 @@ run 0 mix run --no-start --no-compile -e 'Logger.configure(level: :none); ActorE
 expect_bytes "$stdout" "$actor_exceptions_expected"
 popd >/dev/null || exit
 
+# Erlang dependency code: erlang:error/2 with badarg, node/0, and a clause
+# that the argument types make unreachable, which must not compile; when
+# the guard is not proven, the unsupported clause is compiled and rejected.
+erlang_errors_expected=$'42\n{:items, 2}\n:nonode@nohost\nargument error\n'
+erl_build erl-errors --entry ErlangErrors.run/0
+run 0 env -i PATH=/unavailable "$work/erl-errors/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$erlang_errors_expected"
+pushd "$erlangdep" >/dev/null || exit
+run 0 mix run --no-start --no-compile -e 'ErlangErrors.run()'
+expect_bytes "$stdout" "$erlang_errors_expected"
+popd >/dev/null || exit
+run 1 exnative check "$erlangdep" --native --entry ErlangErrors.unproven/0 --diagnostics json
+check_json 'any(.[]; .code == "EXN-TARGET" and .message == "erlang.self/0 requires the actor target; build with --actor")'
+
 # A native build names the outermost call into a process service and the
 # target that supports it.
 run 1 exnative check "$erlangdep" --native --entry NeedsActors.start_applications/0 --diagnostics json

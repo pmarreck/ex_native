@@ -60,7 +60,10 @@ defmodule ErlangTranslationCases do
       for(l <- [[], [1, 2, 3, 4], [:a, 6]], do: {:nested, [l]}) ++
       for(b <- ["", "abc", <<0, 255>>], do: {:bits, [b]}) ++
       for(a <- [1, 1.5, :x], b <- [2, 2.5, :y], do: {:maybe_sum, [a, b]}) ++
-      for(t <- [0, 1, -1, :x, 1.5], do: {:nap, [t]})
+      for(t <- [0, 1, -1, :x, 1.5], do: {:nap, [t]}) ++
+      for(n <- [0, 1, 3], do: {:drain, [n]}) ++
+      for(tag <- [:a, :other], do: {:flush_first, [tag]}) ++
+      for(kind <- [:throw, :exit, :error, :none], do: {:rethrow, [kind]})
   end
 
   defp lists do

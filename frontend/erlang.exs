@@ -331,6 +331,9 @@ defmodule ExNative.Frontend.Erlang do
       # Re-raising keeps the class that the innermost try handler caught.
       {:raise, [stack, reason]} -> {erlang(:raise, [Map.fetch!(env, :exception_class), reason, stack]), state}
       {:build_stacktrace, [raw]} -> {raw, state}
+      # A rethrow with an explicit class, reason, and caught stacktrace,
+      # which a catch handler binds through __STACKTRACE__.
+      {:raw_raise, [class, reason, stack]} -> {erlang(:raise, [class, reason, stack]), state}
       # Binary comprehensions start from a writable empty binary.
       {:bs_init_writable, [_size]} -> {"", state}
       {name, _} -> raise ArgumentError, "unsupported Core Erlang primop #{name}"

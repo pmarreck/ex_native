@@ -1,4 +1,4 @@
-use super::{Analyzer, ExprKind, FunctionId, Type, TypedExpr, decode_hex};
+use super::{Analyzer, BooleanOp, ExprKind, FunctionId, Type, TypedExpr, decode_hex};
 use crate::compare::Comparison;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::{Shape, Shapes};
@@ -759,6 +759,27 @@ impl Analyzer<'_> {
         )
     }
 
+    /// Whether a guard is true for every value its inputs' types allow:
+    /// `true`, a type test that every alternative passes, or a conjunction
+    /// of such guards, as Erlang writes `is_atom(M), is_list(A)`.
+    fn statically_true(&self, guard: &TypedExpr) -> bool {
+        match &guard.kind {
+            ExprKind::Atom(atom) => atom == "true",
+            ExprKind::TypePredicate(predicate, input)
+                if matches!(input.kind, ExprKind::Variable(_)) =>
+            {
+                self.shapes
+                    .alternatives(&input.ty)
+                    .iter()
+                    .all(|&ty| predicate.result_for(ty, &self.shapes) == Some(true))
+            }
+            ExprKind::ShortBoolean(BooleanOp::And, left, right) => {
+                self.statically_true(left) && self.statically_true(right)
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn match_clauses(
         &mut self,
         subjects: Vec<TypedExpr>,
@@ -921,18 +942,10 @@ impl Analyzer<'_> {
             }
             let scope = plan.scope(outer);
             let mut guards = self.collection_items(&clause.guards, caller, &scope)?;
-            if guards.iter().any(|guard| match &guard.kind {
-                ExprKind::Atom(atom) => atom == "true",
-                ExprKind::TypePredicate(predicate, input)
-                    if matches!(input.kind, ExprKind::Variable(_)) =>
-                {
-                    self.shapes
-                        .alternatives(&input.ty)
-                        .iter()
-                        .all(|&ty| predicate.result_for(ty, &self.shapes) == Some(true))
-                }
-                _ => false,
-            }) {
+            // A guard alternative that the subject types make true always
+            // passes, so the clause matches whenever its patterns do, and
+            // later clauses can only run when the patterns fail.
+            if guards.iter().any(|guard| self.statically_true(guard)) {
                 guards.clear();
             }
             if let MatchFailure::Function(id, _, _) = &failure

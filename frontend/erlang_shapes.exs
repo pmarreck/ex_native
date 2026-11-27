@@ -185,8 +185,10 @@ defmodule ExNative.Frontend.Erlang.Shapes do
   #   in apply 'recv$^N'/0()
   #
   # Matching clauses start with primop 'remove_message'(); the fallback
-  # clause calls primop 'recv_next'() and loops. The result describes the
-  # receive expression those primops implement.
+  # clause calls primop 'recv_next'() and loops. A receive whose only
+  # clause matches any message has no case: the 'true' branch removes the
+  # message and runs the clause body, as in gen_server's main loop. The
+  # result describes the receive expression those primops implement.
   def receive_loop(node) do
     with [{fname, fun}] <- :cerl.letrec_defs(node),
          {name, 0} when is_atom(name) <- :cerl.var_name(fname),
@@ -215,12 +217,24 @@ defmodule ExNative.Frontend.Erlang.Shapes do
          [found, message] <- :cerl.let_vars(peek),
          true <- primop?(:cerl.let_arg(peek), :recv_peek_message),
          {:ok, matched, waiting} <- boolean_branches(:cerl.let_body(peek), found),
-         :case <- :cerl.type(matched),
-         true <- same_var?(:cerl.case_arg(matched), message),
+         {:ok, clauses} <- message_clauses(matched, message),
          {:ok, timeout} <- receive_timeout(waiting, name) do
-      {:ok, %{name: name, message: message, clauses: :cerl.case_clauses(matched), timeout: timeout}}
+      {:ok, %{name: name, message: message, clauses: clauses, timeout: timeout}}
     else
       _ -> :error
+    end
+  end
+
+  defp message_clauses(matched, message) do
+    cond do
+      :cerl.type(matched) == :case and same_var?(:cerl.case_arg(matched), message) ->
+        {:ok, :cerl.case_clauses(matched)}
+
+      :cerl.type(matched) == :seq and primop?(:cerl.seq_arg(matched), :remove_message) ->
+        {:ok, [:cerl.c_clause([message], matched)]}
+
+      true ->
+        :error
     end
   end
 
@@ -252,6 +266,11 @@ defmodule ExNative.Frontend.Erlang.Shapes do
     cond do
       :cerl.type(body) == :seq and primop?(:cerl.seq_arg(body), :remove_message) ->
         {:match, :cerl.seq_body(body)}
+
+      # A clause whose value goes unused, such as `receive {'DOWN', Ref,
+      # ...} -> ok end` before another expression, ends at the removal.
+      primop?(body, :remove_message) ->
+        {:match, :cerl.c_atom(:ok)}
 
       :cerl.type(body) == :seq and primop?(:cerl.seq_arg(body), :recv_next) and
           loop_call?(:cerl.seq_body(body), name) ->

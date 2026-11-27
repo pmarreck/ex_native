@@ -1,5 +1,5 @@
 -module(erl_helper).
--export([classify/1, sum/1, tally/2, safe_div/2, squares/1, decode/1, guarded/1, strict/1, describe/1, sign/1, remember/1, call_double/2]).
+-export([classify/1, sum/1, tally/2, safe_div/2, squares/1, decode/1, guarded/1, strict/1, describe/1, sign/1, remember/1, call_double/2, checked_double/1, tagged/2, where/0]).
 -record(acc, {count = 0, total = 0}).
 
 classify(X) when is_integer(X), X > 0 -> positive;
@@ -67,3 +67,16 @@ remember(X) ->
 
 %% A call through a module variable, resolved for a literal module.
 call_double(M, X) -> M:double(X).
+
+%% erlang:error/2 with badarg, as OTP code reports a bad argument.
+checked_double(X) when is_integer(X), X >= 0 -> 2 * X;
+checked_double(X) -> erlang:error(badarg, [X]).
+
+%% When the argument types prove the first clause's guards, the second
+%% clause is unreachable, so its unsupported built-in call is never
+%% compiled.
+tagged(Name, Items) when is_atom(Name), is_list(Items) -> {Name, length(Items)};
+tagged(Name, Items) -> erlang:process_info(self(), [Name | Items]).
+
+%% Native programs run on one node that is not distributed.
+where() -> node().
