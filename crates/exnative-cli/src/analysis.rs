@@ -307,6 +307,8 @@ pub enum Adapter {
     ShortBoolean(BooleanOp),
     MapGet,
     MapGetDefault,
+    // maps:get/2, which raises a key error for an absent key.
+    MapGetStrict,
     AccessGet {
         default: bool,
     },
@@ -361,6 +363,11 @@ pub enum ListFallback {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ListOperation {
     Reverse,
+    Sum,
+    Count,
+    ToList,
+    Sort,
+    Uniq,
     Min,
     Max,
     Take,
@@ -665,6 +672,7 @@ impl Adapter {
             }
             ("Map", "get", 2) => Some(Self::MapGet),
             ("Map", "get", 3) => Some(Self::MapGetDefault),
+            ("maps", "get", 2) => Some(Self::MapGetStrict),
             ("Access", "get", 2) => Some(Self::AccessGet { default: false }),
             ("Access", "get", 3) => Some(Self::AccessGet { default: true }),
             ("Keyword", "get", 2) => Some(Self::KeywordGet { default: false }),
@@ -690,6 +698,11 @@ impl Adapter {
             ("List", "flatten", 2) => Some(Self::ListFlatten { tail: true }),
             ("List", "duplicate", 2) => Some(Self::ListDuplicate),
             ("Enum", "reverse", 1) => Some(Self::ListSequence(ListOperation::Reverse)),
+            ("Enum", "sum", 1) => Some(Self::ListSequence(ListOperation::Sum)),
+            ("Enum", "count", 1) => Some(Self::ListSequence(ListOperation::Count)),
+            ("Enum", "to_list", 1) => Some(Self::ListSequence(ListOperation::ToList)),
+            ("Enum", "sort", 1) => Some(Self::ListSequence(ListOperation::Sort)),
+            ("Enum", "uniq", 1) => Some(Self::ListSequence(ListOperation::Uniq)),
             ("Enum", "min", 1) => Some(Self::ListSequence(ListOperation::Min)),
             ("Enum", "max", 1) => Some(Self::ListSequence(ListOperation::Max)),
             ("Enum", "take", 2) => Some(Self::ListSequence(ListOperation::Take)),
@@ -947,6 +960,7 @@ impl Adapter {
             Self::ShortBoolean(BooleanOp::Or) => "erlang.orelse/2",
             Self::MapGet => "Map.get/2",
             Self::MapGetDefault => "Map.get/3",
+            Self::MapGetStrict => "maps.get/2",
             Self::AccessGet { default: false } => "Access.get/2",
             Self::AccessGet { default: true } => "Access.get/3",
             Self::KeywordGet { default: false } => "Keyword.get/2",
@@ -974,6 +988,11 @@ impl Adapter {
             Self::ListFlatten { tail: true } => "List.flatten/2",
             Self::ListDuplicate => "List.duplicate/2",
             Self::ListSequence(ListOperation::Reverse) => "Enum.reverse/1",
+            Self::ListSequence(ListOperation::Sum) => "Enum.sum/1",
+            Self::ListSequence(ListOperation::Count) => "Enum.count/1",
+            Self::ListSequence(ListOperation::ToList) => "Enum.to_list/1",
+            Self::ListSequence(ListOperation::Sort) => "Enum.sort/1",
+            Self::ListSequence(ListOperation::Uniq) => "Enum.uniq/1",
             Self::ListSequence(ListOperation::Min) => "Enum.min/1",
             Self::ListSequence(ListOperation::Max) => "Enum.max/1",
             Self::ListSequence(ListOperation::Take) => "Enum.take/2",
@@ -1096,6 +1115,7 @@ impl Adapter {
             Self::Transfer(TransferKind::Exit) => "exit",
             Self::MapGet
             | Self::MapGetDefault
+            | Self::MapGetStrict
             | Self::AccessGet { .. }
             | Self::MapFetch { .. }
             | Self::MapPut { .. }
@@ -2719,6 +2739,8 @@ pub enum ExprKind {
         key: Box<TypedExpr>,
         default: Option<Box<TypedExpr>>,
         known: Option<MapFieldAccess>,
+        // An absent key is a key error instead of the default.
+        strict: bool,
     },
     KeywordGet {
         list: Box<TypedExpr>,
@@ -8525,10 +8547,18 @@ impl Analyzer<'_> {
             }
             Adapter::MapGet
             | Adapter::MapGetDefault
+            | Adapter::MapGetStrict
             | Adapter::AccessGet { .. }
             | Adapter::KeywordGet { .. } => {
-                let map = args.next().expect("resolved lookup container");
-                let key = args.next().expect("resolved lookup key");
+                let strict = matches!(adapter, Adapter::MapGetStrict);
+                let (map, key) = if strict {
+                    let key = args.next().expect("resolved lookup key");
+                    let map = args.next().expect("resolved lookup container");
+                    (map, key)
+                } else {
+                    let map = args.next().expect("resolved lookup container");
+                    (map, args.next().expect("resolved lookup key"))
+                };
                 let default = args.next().map(Box::new);
                 if matches!(adapter, Adapter::KeywordGet { .. })
                     || (matches!(adapter, Adapter::AccessGet { .. })
@@ -8559,8 +8589,18 @@ impl Analyzer<'_> {
                 }
                 let entries = self.map_members(&map)?;
                 self.require_map_key(key.ty, "map lookup keys", &key.span)?;
-                if let (ExprKind::Atom(name), [Some((domain, storage))]) =
-                    (&key.kind, entries.as_slice())
+                if strict && key.ty != Type::Atom {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "native maps.get/2 requires an atom key",
+                        &key.span,
+                    ));
+                }
+                if strict {
+                    self.record_capability("dot-field-errors", adapter.name());
+                }
+                if let (false, ExprKind::Atom(name), [Some((domain, storage))]) =
+                    (strict, &key.kind, entries.as_slice())
                     && let Some(field) = self.known_map_field(&map, name)
                 {
                     self.record_capability("known-map-field", adapter.name());
@@ -8575,6 +8615,7 @@ impl Analyzer<'_> {
                                 storage: *storage,
                                 field,
                             }),
+                            strict: false,
                         },
                     ));
                 }
@@ -8585,9 +8626,13 @@ impl Analyzer<'_> {
                     .filter_map(|(domain, value)| {
                         self.shapes.overlaps(domain, key.ty).then_some(value)
                     })
-                    .chain(std::iter::once(fallback))
+                    .chain((!strict).then_some(fallback))
                     .collect();
-                let result = self.shapes.union(values);
+                let result = if values.is_empty() {
+                    Type::Atom
+                } else {
+                    self.shapes.union(values)
+                };
                 (
                     result,
                     ExprKind::MapGet {
@@ -8595,6 +8640,7 @@ impl Analyzer<'_> {
                         key: Box::new(key),
                         default,
                         known: None,
+                        strict,
                     },
                 )
             }
@@ -8874,7 +8920,34 @@ impl Analyzer<'_> {
                 };
                 let ty = match operation {
                     ListOperation::DropExact(_) if list.ty == Type::BinaryList => Type::BinaryList,
-                    ListOperation::Reverse | ListOperation::Take | ListOperation::DropExact(_) => {
+                    ListOperation::Reverse
+                    | ListOperation::Take
+                    | ListOperation::DropExact(_)
+                    | ListOperation::ToList => self.shapes.list(element),
+                    ListOperation::Count => Type::Integer,
+                    ListOperation::Sum => {
+                        if element.is_some_and(|ty| ty != Type::Integer) {
+                            return Err(self.reject(
+                                "EXN-TYPE",
+                                "Enum.sum/1 requires a list of integers",
+                                &list.span,
+                            ));
+                        }
+                        Type::Integer
+                    }
+                    ListOperation::Sort | ListOperation::Uniq => {
+                        if element.is_some_and(|ty| {
+                            !matches!(ty, Type::Integer | Type::Atom | Type::Binary)
+                        }) {
+                            return Err(self.reject(
+                                "EXN-TYPE",
+                                format!(
+                                    "{} requires a list of integers, atoms or binaries",
+                                    adapter.name()
+                                ),
+                                &list.span,
+                            ));
+                        }
                         self.shapes.list(element)
                     }
                     ListOperation::Fetch => self.shapes.union(hit.into_iter().chain([Type::Atom])),

@@ -62,6 +62,31 @@ check_update map-update missing '' present
 check_update map-update missing 1.0
 check_update empty-map-update empty_update '{:vis, 1, 2}'
 
+differential list-ops list-ops NativeListOps.main $'32\n0\n9223372036854775809\n-9223372036854775813\n10\n0\n-7 -7 0 3 3 5 5 9 9 12\n\n-9223372036854775813 3 7 9223372036854775812\n5 3 9 -7 0 12\n\n9223372036854775812 3\n5 3 9 3 -7 0 9 12 5 -7\n\n,apple,apple,banana,fig,fig,pear\npear,apple,fig,banana,\nBanana,apple,apple,fig,fig,pear,zebra\npear,apple,fig,zebra,Banana\n552385\n' 
+# Native and BEAM must agree on the output and on the key error with its map.
+check_deep() {
+    local app=$1 entry=$2 status=$3 executable
+    executable=$(artifact "$app" executable) || exit
+    run "$status" elixir -r "$fixtures/deep-maps.ex" -e "NativeDeepMaps.$entry()"
+    cp "$stdout" deep-beam.out
+    banner() { awk '/^\*\* \(KeyError\)/ { show = 1 } show { print } show && /%\{/ { exit }' "$1"; }
+    if ((status)); then banner "$stderr" >deep-beam.banner; fi
+    run "$status" "$executable"
+    cmp -s deep-beam.out "$stdout" || { diff -u deep-beam.out "$stdout" >&2; die "deep map output differs for $entry"; }
+    if ((status)); then
+        banner "$stderr" >deep-native.banner
+        [[ -s deep-beam.banner ]] || die "missing oracle KeyError for $entry"
+        cmp -s deep-beam.banner deep-native.banner || {
+            diff -u deep-beam.banner deep-native.banner >&2
+            die "native KeyError differs for $entry"
+        }
+    fi
+}
+check_deep deep-maps main 0
+check_deep deep-maps-inner missing_inner 1
+check_deep deep-maps-update missing_update 1
+check_deep deep-maps-fetch missing_fetch 1
+
 collection_prefix=$'0\n1\npayload\n42\nnone\nmissing\nevaluate default\nfirst\n\n'
 collection_suffix=$'append left\nappend right\nnorth south west east\ntrue\ntrue\ntrue\ntrue\n'
 differential collections collections TypedCollections.main \
@@ -157,6 +182,6 @@ check_graph contracts '["typed-tuple", "stdout"]'
 check_graph equality '["comparison", "typed-list", "typed-map", "typed-tuple"]'
 check_graph structs '["typed-struct"]'
 find "$fixtures" -maxdepth 1 -name '*.ex' -printf '%f\n' | LC_ALL=C sort >known || exit
-expect_bytes known $'collections.ex\ncontracts.ex\nequality.ex\nmaps.ex\nsequence.ex\nstructs.ex\n'
+expect_bytes known $'collections.ex\ncontracts.ex\ndeep-maps.ex\nequality.ex\nlist-ops.ex\nmaps.ex\nsequence.ex\nstructs.ex\n'
 
 printf 'Typed value and native contract checks passed\n'

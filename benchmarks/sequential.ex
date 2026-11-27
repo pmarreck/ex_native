@@ -190,3 +190,93 @@ defmodule ExNativeBenchmarkMaps do
     run(n - 1, tree, checksum + rem(tree.left.right.left.sum, 13))
   end
 end
+
+defmodule ExNativeBenchmarkListOps do
+  def main do
+    [warmup, rounds] = Enum.map(System.argv(), &String.to_integer/1)
+    IO.puts("ready")
+    IO.puts(rounds_of(warmup, 0))
+    IO.puts(rounds_of(rounds, 0))
+  end
+
+  defp rounds_of(0, checksum), do: checksum
+
+  defp rounds_of(n, checksum) do
+    values = Enum.map(1..1500, &rem(&1 * 7919 + n, 1009))
+    sorted = Enum.sort(values)
+    unique = Enum.uniq(values)
+    rounds_of(n - 1, checksum + Enum.sum(sorted) + Enum.count(unique) + hd(sorted) + Enum.count(Enum.to_list(values)))
+  end
+end
+
+defmodule ExNativeBenchmarkDeepMaps do
+  def main do
+    [warmup, rounds] = Enum.map(System.argv(), &String.to_integer/1)
+    IO.puts("ready")
+    IO.puts(run(warmup, tree(), 0))
+    IO.puts(run(rounds, tree(), 0))
+  end
+
+  defp cell, do: %{count: 0, sum: 0}
+  defp level(child), do: %{left: child, right: child}
+  defp tree, do: level(level(level(cell())))
+
+  defp run(0, tree, checksum), do: checksum + tree.left.right.left.count + tree.right.left.right.sum
+
+  defp run(n, tree, checksum) do
+    tree = update_in(tree.left.right.left.count, &(&1 + 1))
+    tree = update_in(tree.left.right.left.sum, &(&1 + rem(n, 7)))
+    tree = put_in(tree.right.left.right.count, n)
+    tree = update_in(tree.right.left.right.sum, &(&1 + tree.left.right.left.count))
+    run(n - 1, tree, checksum + rem(tree.left.right.left.sum, 13))
+  end
+end
+
+defmodule ExNativeBenchmarkIntegers do
+  import Bitwise
+
+  def main do
+    [warmup, limit] = Enum.map(System.argv(), &String.to_integer/1)
+    IO.puts("ready")
+    IO.puts(collatz_total(warmup, 1, 0) + mix(warmup, 1, 0))
+    IO.puts(collatz_total(limit, 1, 0) + mix(limit * 40, 1, 0))
+  end
+
+  # Total steps of the Collatz walks from 1 through limit.
+  defp collatz_total(limit, n, total) when n > limit, do: total
+  defp collatz_total(limit, n, total), do: collatz_total(limit, n + 1, total + steps(n, 0))
+
+  defp steps(1, count), do: count
+  defp steps(n, count) when rem(n, 2) == 0, do: steps(div(n, 2), count + 1)
+  defp steps(n, count), do: steps(3 * n + 1, count + 1)
+
+  # A linear congruential generator folded with shifts and masks.
+  defp mix(0, state, sum), do: sum + state
+  defp mix(count, state, sum) do
+    next = band(state * 1_103_515_245 + 12_345, 0x7FFFFFFF)
+    folded = bxor(next, bsr(next, 7)) + band(bsl(next, 3), 0xFFFF) + rem(next, 97) - div(next, 1_000_003)
+    mix(count - 1, next, sum + folded)
+  end
+end
+
+defmodule ExNativeBenchmarkTrig do
+  def main do
+    [warmup, points] = Enum.map(System.argv(), &String.to_integer/1)
+    IO.puts("ready")
+    IO.puts(sum_bits(warmup))
+    IO.puts(sum_bits(points))
+  end
+
+  defp sum_bits(points) do
+    total = waves(points, 0.0)
+    <<bits::64>> = <<total::float-64>>
+    bits
+  end
+
+  defp waves(0, total), do: total
+
+  defp waves(index, total) do
+    angle = index * 0.0007
+    waves(index - 1, total + :math.sin(angle) * :math.cos(angle * 0.5) + :math.sqrt(angle + 1.0) - :math.exp(-angle * 0.001))
+  end
+end

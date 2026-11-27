@@ -148,3 +148,37 @@ Remaining gaps: append and checksum (within 4 percent), and multicore
 mailbox round trips, which predate this work. A run overlapped the end of
 the 12-CPU rows with other machine load, so differences of a few percent are
 within noise.
+
+Blocks still stocked when a thread exits are leaked, at most 16,384 blocks
+for each of four size classes (about 4 MB) per thread. That is acceptable
+for long-lived workers; a program that spawns many short-lived threads that
+each build large lists would retain that much per thread until exit.
+
+## Deep maps, list operations, math rows (pass 4)
+
+- `Map.update!/3` and `Map.fetch!/2` now compile from the Elixir standard
+  library definitions, which makes the dot forms `put_in(m.a.b, v)` and
+  `update_in(m.a.b, f)` native. `maps:get/2` is a native adapter that raises
+  the key error with the map, like BEAM. It requires an atom key. A
+  differential fixture (`tests/m2/values/deep-maps.ex`) compares results
+  and the `KeyError` banner for a missing key in an intermediate map, in an
+  update, and in a fetch. Banners for maps too long for one line are not
+  wrapped like BEAM's inspect output, so the fixture keeps them short.
+- `Enum.sum/1` (integers), `count/1`, `to_list/1`, `sort/1` and `uniq/1`
+  (integers, atoms and binaries) are native list operations, compared with
+  BEAM in `tests/m2/values/list-ops.ex`, including values beyond 64 bits.
+- Small persistent maps no longer hash a key to replace an existing entry,
+  and the trie uses a fixed multiplicative hash instead of SipHash.
+- The suite gained rows for list sorting and summing, `put_in` and
+  `update_in` paths, integer loops with bit operations, and trigonometric
+  sums.
+
+Not done: the function forms `get_in/2`, `put_in/3` and `update_in/3` with a
+list path (a missing key yields `nil`, which the static map types cannot
+express for every intermediate), multi-key map update syntax (BEAM reports
+the first missing key in key order, not written order, and the values must
+still evaluate in written order), float `Enum.sum/1` (an empty list sums to
+the integer 0), `Enum.zip/2`, and keeping the append writer across loop
+iterations. Persistent maps still allocate a map header, a trie node and its
+entry vector for every update, so update-heavy small maps trail BEAM by a
+wide margin.

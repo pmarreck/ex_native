@@ -102,6 +102,38 @@ defmodule ExNative.Benchmark do
           target: "native",
           args: ["1000", "100000"],
           checksums: ["6148", "685722"]
+        },
+        %{
+          name: "list sort and sum",
+          source: sequential,
+          entry: "ExNativeBenchmarkListOps.main",
+          target: "native",
+          args: ["50", "2000"],
+          checksums: ["37960407", "1517010553"]
+        },
+        %{
+          name: "put_in and update_in",
+          source: sequential,
+          entry: "ExNativeBenchmarkDeepMaps.main",
+          target: "native",
+          args: ["1000", "100000"],
+          checksums: ["507506", "5000750002"]
+        },
+        %{
+          name: "integer loops",
+          source: sequential,
+          entry: "ExNativeBenchmarkIntegers.main",
+          target: "native",
+          args: ["2000", "30000"],
+          checksums: ["2145462451458", "1289085575566892"]
+        },
+        %{
+          name: "trigonometric sums",
+          source: sequential,
+          entry: "ExNativeBenchmarkTrig.main",
+          target: "native",
+          args: ["4096", "1000000"],
+          checksums: ["4661230742074029349", "4715317337865812942"]
         }
       ]
 

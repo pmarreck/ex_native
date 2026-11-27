@@ -4727,16 +4727,7 @@ fn expression<'a>(
                 rust.push_str("; ");
             }
             let shapes = representation.shapes;
-            let missing_key = require_present.then(|| {
-                if let Ok(member) = representation.match_exception_terms.binary_search(&key.ty) {
-                    let error = format!("RuntimeError::TypedMatchException {{ class: \"KeyError\", description: None, term: Box::new(MatchExceptionTerm::V{member}(_key.clone())) }}");
-                    let origin = representation.actor_frames.get(&actor_frames::site(expr)).copied();
-                    sourced_error(error, origin, &expr.span, representation)
-                } else {
-                    let inspected = case::value_text("&_key", key.ty, representation);
-                    format!("RuntimeError::Key({inspected})")
-                }
-            });
+            let missing_key = require_present.then(|| missing_key_error(expr, key, representation));
             if let (Type::Shape(id), Some(Shape::Union(members))) = (map.ty, shapes.get(map.ty)) {
                 rust.push_str("match _map { ");
                 for (index, &member) in members.iter().enumerate() {
@@ -4822,6 +4813,7 @@ fn expression<'a>(
             key,
             default,
             known,
+            strict,
         } => {
             let shapes = representation.shapes;
             let union = match (map.ty, shapes.get(map.ty)) {
@@ -4877,11 +4869,32 @@ fn expression<'a>(
                 .unwrap();
                 return;
             }
-            let fallback = coerce("_fallback", fallback_type, expr.ty, shapes);
+            let fallback_for = |member: Type| {
+                if *strict {
+                    let map = case::value_text("&_map", member, representation);
+                    let keys = exception::atom_keys("&_map", member, representation);
+                    // The error takes the map's text first, so the keys are read before.
+                    let error = format!(
+                        "{{ let _keys = {keys}; RuntimeError::MapKey {{ key: _key, map: {map}, payload: None, keys: _keys }} }}"
+                    );
+                    let origin = representation
+                        .actor_frames
+                        .get(&actor_frames::site(expr))
+                        .copied();
+                    format!(
+                        "return Err({})",
+                        sourced_error(error, origin, &expr.span, representation)
+                    )
+                } else {
+                    coerce("_fallback", fallback_type, expr.ty, shapes)
+                }
+            };
+            let fallback = fallback_for(map.ty);
             if let Some((id, members)) = union {
                 rust.push_str("; match _map { ");
                 for (index, &member) in members.iter().enumerate() {
                     let field = map_fields(member, shapes);
+                    let fallback = fallback_for(member);
                     let read = match field {
                         Some((domain, value)) if shapes.overlaps(domain, key.ty) => {
                             let search =
@@ -6783,7 +6796,18 @@ fn list_sequence(
     };
     let Some(source_element) = list_element(source, shapes) else {
         return match operation {
-            ListOperation::Reverse | ListOperation::Take => match element {
+            ListOperation::Sum | ListOperation::Count => {
+                if representation.bigint {
+                    "Integer::Small(0)".into()
+                } else {
+                    "0i64".into()
+                }
+            }
+            ListOperation::Reverse
+            | ListOperation::Take
+            | ListOperation::ToList
+            | ListOperation::Sort
+            | ListOperation::Uniq => match element {
                 Some(ty) => format!("List::<{}>::from_array([])", type_name(ty, representation)),
                 None => "List::<()>::from_array([])".into(),
             },
@@ -6807,6 +6831,56 @@ fn list_sequence(
     let items = format!("_list.iter().cloned().map(|item| {item})");
     match operation {
         ListOperation::Reverse => format!("List::reversed({items})"),
+        ListOperation::Count if representation.bigint => {
+            "Integer::Small(_list.len() as i64)".into()
+        }
+        ListOperation::Count => "_list.len() as i64".into(),
+        ListOperation::Sum => {
+            let zero = if representation.bigint {
+                "Integer::Small(0)"
+            } else {
+                "0i64"
+            };
+            format!(
+                "let mut _sum = {zero}; for item in {items} {{ _sum = integer_binary(BinaryOp::Add, _sum, item)?; }} _sum"
+            )
+        }
+        ListOperation::ToList if source == result => "_list.clone()".into(),
+        ListOperation::ToList => {
+            format!("List::from_values(({items}).collect::<Vec<_>>().into_iter())")
+        }
+        ListOperation::Sort => {
+            let compare = match element {
+                Type::Integer if representation.bigint => {
+                    "match (_left, _right) { (Integer::Small(left), Integer::Small(right)) => left.cmp(right), _ => _left.as_big().cmp(&_right.as_big()) }"
+                }
+                Type::Binary => "_left.as_bytes().cmp(_right.as_bytes())",
+                _ => "_left.cmp(_right)",
+            };
+            format!(
+                "let mut _sorted = ({items}).collect::<Vec<_>>(); _sorted.sort_by(|_left, _right| {compare}); List::from_values(_sorted.into_iter())"
+            )
+        }
+        ListOperation::Uniq => {
+            let kept = match element {
+                Type::Integer if representation.bigint => {
+                    "match &item { Integer::Small(value) => _seen_small.insert(*value), Integer::Big(_) => { let fresh = !_seen_big.iter().any(|seen: &Integer| seen.as_big() == item.as_big()); if fresh { _seen_big.push(item.clone()); } fresh } }"
+                }
+                Type::Integer => "_seen_small.insert(item)",
+                Type::Binary => "_seen_text.insert(item.clone())",
+                _ => "_seen_text.insert(item)",
+            };
+            let seen = match element {
+                Type::Integer if representation.bigint => {
+                    "let mut _seen_small = std::collections::HashSet::new(); let mut _seen_big: Vec<Integer> = Vec::new();"
+                }
+                Type::Integer => "let mut _seen_small = std::collections::HashSet::new();",
+                _ => "let mut _seen_text = std::collections::HashSet::new();",
+            };
+            format!(
+                "{seen} let mut _unique = Vec::new(); for item in {items} {{ if {kept} {{ _unique.push(item); }} }} List::from_values(_unique.into_iter())"
+            )
+        }
         ListOperation::Take => format!(
             "let _skip = if _negative {{ _list.len().saturating_sub(_offset) }} else {{ 0 }}; List::from_values(({items}).skip(_skip).take(_offset).collect::<Vec<_>>().into_iter())"
         ),
@@ -8337,5 +8411,26 @@ fn borrow_bit_subject<'a>(
             write!(rust, "_case_view{subject}").unwrap();
         }
         _ => borrow_expression(expr, indices, rust, line, mappings, representation),
+    }
+}
+
+// The key error for a lookup or update that requires its key to be present.
+fn missing_key_error(
+    expr: &TypedExpr,
+    key: &TypedExpr,
+    representation: Representation<'_>,
+) -> String {
+    if let Ok(member) = representation.match_exception_terms.binary_search(&key.ty) {
+        let error = format!(
+            "RuntimeError::TypedMatchException {{ class: \"KeyError\", description: None, term: Box::new(MatchExceptionTerm::V{member}(_key.clone())) }}"
+        );
+        let origin = representation
+            .actor_frames
+            .get(&actor_frames::site(expr))
+            .copied();
+        sourced_error(error, origin, &expr.span, representation)
+    } else {
+        let inspected = case::value_text("&_key", key.ty, representation);
+        format!("RuntimeError::Key({inspected})")
     }
 }

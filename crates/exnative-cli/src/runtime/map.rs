@@ -1,13 +1,73 @@
 use super::ExnShared;
 use std::borrow::Borrow;
-use std::collections::hash_map::RandomState;
-use std::hash::{BuildHasher, Hash};
+use std::hash::{BuildHasher, Hash, Hasher};
+
+// A fixed hash, like the one BEAM uses for map keys: keys are program atoms
+// and values, so there is no adversarial input to randomize against, and a
+// short-key multiplicative mix is several times cheaper than SipHash.
+#[derive(Clone, Copy, Default)]
+struct KeyHash;
+
+struct KeyHasher(u64);
+
+impl BuildHasher for KeyHash {
+    type Hasher = KeyHasher;
+
+    fn build_hasher(&self) -> KeyHasher {
+        KeyHasher(0x9E37_79B9_7F4A_7C15)
+    }
+}
+
+impl KeyHasher {
+    #[inline(always)]
+    fn add(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x517C_C1B7_2722_0A95);
+    }
+}
+
+impl Hasher for KeyHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let (words, rest) = bytes.as_chunks::<8>();
+        for word in words {
+            self.add(u64::from_le_bytes(*word));
+        }
+        if !rest.is_empty() {
+            let mut last = [0u8; 8];
+            last[..rest.len()].copy_from_slice(rest);
+            self.add(u64::from_le_bytes(last) ^ ((rest.len() as u64) << 56));
+        }
+    }
+
+    #[inline]
+    fn write_u8(&mut self, value: u8) {
+        self.add(u64::from(value));
+    }
+
+    #[inline]
+    fn write_u64(&mut self, value: u64) {
+        self.add(value);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, value: usize) {
+        self.add(value as u64);
+    }
+
+    #[inline]
+    fn finish(&self) -> u64 {
+        // The trie consumes the low bits first, so fold the high bits down.
+        let mixed = self.0 ^ (self.0 >> 32);
+        let mixed = mixed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        mixed ^ (mixed >> 29)
+    }
+}
 
 const LEAF_SIZE: usize = 8;
 
 #[derive(Clone)]
 pub struct Map<K, V> {
-    seed: RandomState,
+    seed: KeyHash,
     len: usize,
     root: ExnShared<Node<K, V>>,
 }
@@ -35,7 +95,7 @@ impl<K, V> Map<K, V> {
 
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
-            seed: RandomState::new(),
+            seed: KeyHash,
             len: 0,
             root: ExnShared::new(Node::Leaf(Vec::with_capacity(capacity.min(LEAF_SIZE)))),
         }
@@ -110,6 +170,13 @@ impl<K, V> Map<K, V> {
 
 impl<K: Clone + Eq + Hash, V: Clone> Map<K, V> {
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
+        // A key already in a single-leaf map is replaced without hashing it.
+        if let Node::Leaf(entries) = &*self.root
+            && let Some(index) = entries.iter().position(|(_, stored, _)| *stored == key)
+            && let Node::Leaf(entries) = ExnShared::make_mut(&mut self.root)
+        {
+            return Some(std::mem::replace(&mut entries[index].2, value));
+        }
         let hash = self.seed.hash_one(&key);
         let previous = insert(&mut self.root, (hash, key, value), 0);
         self.len += usize::from(previous.is_none());
@@ -120,6 +187,15 @@ impl<K: Clone + Eq + Hash, V: Clone> Map<K, V> {
     where
         K: Borrow<Q>,
     {
+        if let Node::Leaf(entries) = &*self.root {
+            let index = entries
+                .iter()
+                .position(|(_, stored, _)| <K as Borrow<Q>>::borrow(stored) == key)?;
+            let Node::Leaf(entries) = ExnShared::make_mut(&mut self.root) else {
+                unreachable!("the root stays a leaf");
+            };
+            return Some(&mut entries[index].2);
+        }
         let hash = self.seed.hash_one(key);
         let mut node = &mut self.root;
         let mut shift = 0;
