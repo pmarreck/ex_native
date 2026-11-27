@@ -65,13 +65,13 @@ check_update empty-map-update empty_update '{:vis, 1, 2}'
 differential list-ops list-ops NativeListOps.main $'32\n0\n9223372036854775809\n-9223372036854775813\n10\n0\n-7 -7 0 3 3 5 5 9 9 12\n\n-9223372036854775813 3 7 9223372036854775812\n5 3 9 -7 0 12\n\n9223372036854775812 3\n5 3 9 3 -7 0 9 12 5 -7\n\n,apple,apple,banana,fig,fig,pear\npear,apple,fig,banana,\nBanana,apple,apple,fig,fig,pear,zebra\npear,apple,fig,zebra,Banana\n552385\n' 
 differential map-aliasing map-aliasing NativeMapAliasing.main $'1 100 2 2\n5 10 15 1055\n5 7 15 7028\n1 11 1 11\n8 8 99 8\n2 2 4\n7 8 1\n20\n1 2\n'
 differential map-sizes map-sizes NativeMapSizes.main $'0 0 true 0 0 true 0\n1 1 true 10 1 false 11\n2 2 true 30 2 false 32\n3 3 true 60 3 false 63\n4 4 true 100 4 false 104\n5 5 true 150 5 false 155\n15 15 true 1200 15 false 1215\n16 16 true 1360 16 false 1376\n17 17 true 1530 17 false 1547\n18 18 true 1710 18 false 1728\n33 33 true 5610 33 false 5643\n64 64 true 20800 64 false 20864\n6840\n'
-# Small maps never hash, so iterating one gives the same bytes on every run, even
-# for maps that no code updates. The control shows the comparison can see a
-# difference: the same program with different arguments must print different
-# bytes, and with equal arguments equal bytes.
+# Maps iterate in insertion order at every size, so iterating one gives the same
+# bytes on every run, even for maps that no code updates. The control prints
+# its arguments, so the same comparison must see runs with different arguments differ.
 check_determinism() {
-    local small control run_index
+    local small large control run_index
     small=$(artifact map-determinism-small executable) || exit
+    large=$(artifact map-determinism-large executable) || exit
     control=$(artifact map-determinism-control executable) || exit
     run 0 "$small"
     cp "$stdout" determinism-first.out
@@ -79,6 +79,13 @@ check_determinism() {
     for run_index in 1 2 3 4 5; do
         run 0 "$small"
         cmp -s determinism-first.out "$stdout" || { diff -u determinism-first.out "$stdout" >&2; die 'small map iteration differs between runs'; }
+    done
+    run 0 "$large"
+    cp "$stdout" determinism-large.out
+    [[ $(head -n 1 determinism-large.out) == true ]] || die 'large map did not iterate in insertion order'
+    for run_index in 1 2 3 4 5; do
+        run 0 "$large"
+        cmp -s determinism-large.out "$stdout" || die 'large map iteration differs between runs'
     done
     run 0 "$control" one two
     cp "$stdout" determinism-control-a.out

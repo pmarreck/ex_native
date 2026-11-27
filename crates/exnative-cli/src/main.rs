@@ -16,6 +16,7 @@ mod inspect_modes;
 mod int_checked;
 #[path = "runtime/int_digits.rs"]
 mod int_digits;
+mod map_order;
 #[cfg(test)]
 #[expect(
     dead_code,
@@ -33,7 +34,25 @@ mod toolchain;
 mod type_predicate;
 #[cfg(test)]
 #[path = "runtime/map.rs"]
+#[expect(
+    dead_code,
+    reason = "generated programs use the template's whole interface; the compiler only tests it"
+)]
 mod typed_map;
+#[cfg(test)]
+#[path = "runtime/map_hashed.rs"]
+#[expect(
+    dead_code,
+    reason = "generated programs use the template's whole interface; the compiler only tests it"
+)]
+mod typed_map_hashed;
+#[cfg(test)]
+#[path = "runtime/map_sorted.rs"]
+#[expect(
+    dead_code,
+    reason = "generated programs use the template's whole interface; the compiler only tests it"
+)]
+mod typed_map_sorted;
 mod wire;
 
 use analysis::{FunctionId, Target};
@@ -374,6 +393,7 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
                 false,
                 ApplicationProfile::Release,
                 options.preference,
+                map_order::MapOrder::default(),
             )
             .map_err(|error| build_error(format!("cannot emit {}: {error}", path.display())))?;
         }
@@ -954,6 +974,7 @@ fn build(
         small_allocator,
         profile,
         preference,
+        map_order::MapOrder::default(),
     )
     .map_err(internal)?;
     if let Some(sdk) = sdk {

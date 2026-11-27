@@ -82,6 +82,7 @@ const LIBC_DEPENDENCY: &str = "libc = { version = \"=0.2.191\", default-features
 
 #[derive(Clone, Copy)]
 struct Representation<'a> {
+    map_order: crate::map_order::MapOrder,
     owned_binary: bool,
     chardata: bool,
     bigint: bool,
@@ -118,6 +119,7 @@ pub fn package(
     small_allocator: bool,
     profile: ApplicationProfile,
     preference: crate::runtime_alternatives::Preference,
+    map_order: crate::map_order::MapOrder,
 ) -> io::Result<()> {
     let indices: BTreeMap<_, _> = program
         .functions
@@ -345,6 +347,7 @@ pub fn package(
         })
         .collect();
     let representation = Representation {
+        map_order,
         owned_binary: chardata
             || program.uses_network()
             || program
@@ -1451,7 +1454,7 @@ fn reachable_declarations(source: &str, representation: Representation<'_>) -> S
         // Every map uses the typed map, whose small maps keep insertion order
         // without hashing, so iteration order is the same on every run.
         result.push_str("mod typed_map {\n");
-        result.push_str(include_str!("runtime/map.rs"));
+        result.push_str(representation.map_order.template());
         result.push_str("}\nuse typed_map::Map as NativeMap;\n");
     }
     result.push_str(&declarations);

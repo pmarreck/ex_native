@@ -376,3 +376,51 @@ driftsort path, the non-panicking merge for comparators that may be
 inconsistent, `1` versus `1.0` ordering and the stability tests have nothing
 to attach to yet. They need the integration branch's call and closure
 machinery and a stdlib of our own rather than captured library code.
+
+## Map orders (pass 6)
+
+Observable behavior must not change with a map's size, so the previous
+"insertion order up to sixteen entries, hash order above" is replaced by one
+order per program, chosen by `MapOrder` in `map_order.rs` (default
+`Insertion`, passed to `emit::package`; the command line flag, environment
+variable and configuration layers are for the integration branch to add).
+Each order has a runtime template with the same interface and its own tests:
+
+* `Insertion` (`runtime/map.rs`): a dense entry array in insertion order plus,
+  above sixteen entries, an open-addressing index of positions with the keyed
+  SipHash-1-3 hashes stored beside the entries. Replacing a value keeps the
+  key's position. There is no removal yet; when there is, tombstones with
+  compaction when they outnumber live entries are the plan, to be measured
+  against shifting. A shared map that is updated is copied whole (linear in
+  its size); a uniquely owned one is updated in place. This replaced the
+  persistent hash trie, which copied only a path.
+* `Hash` (`runtime/map_hashed.rs`): iteration in ascending keyed-hash order
+  at every size, an ordered tree on (hash, collision counter). Different from
+  run to run, same within a run and for equal key sets regardless of
+  insertion order.
+* `Sorted` (`runtime/map_sorted.rs`): iteration in key term order at every
+  size, an ordered tree. Keys supply their order through a `TermOrder`
+  trait; the template implements it for machine integers and atoms. The
+  emitter does not yet generate it for `Integer`, binaries, tuples, floats or
+  shapes, so a program with such keys does not compile in this order yet.
+
+Measured on one pinned core, fast profile (ms, lower is better; the trie row
+is the previous default):
+
+| Row | Trie | Insertion | Hash | Sorted | BEAM |
+|---|---:|---:|---:|---:|---:|
+| nested map updates | 38 | 27 | 121 | 48 | |
+| put_in and update_in | 86 | 91 | 214 | 105 | 40 |
+| large maps | 83 | 52 | 174 | no key order yet | 116 |
+| read-only maps | 347 | 291 | 1260 | no key order yet | 369 |
+
+Insertion order is faster than the trie on three of the four rows (large maps
+83 to 52 ms, now 2.2 times faster than BEAM) and about 5 percent slower on
+`put_in`, which copies small maps whole. Hash and sorted pay for an ordered
+tree. `map-determinism.ex` checks that small and large maps give identical
+bytes across runs, that a 40 entry map written in scrambled order iterates in
+that order, and a control (a program that prints its arguments) whose output the check must see
+change. Tests per order are the unit tests in each template (order at sizes
+0, 1, 2, 3, 15 to 18, 100 and 1000, replacement and clone behavior, exact hash
+collisions); only the insertion order is reachable from a built program until
+the flag exists.

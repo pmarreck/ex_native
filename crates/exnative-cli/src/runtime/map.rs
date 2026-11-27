@@ -1,32 +1,29 @@
-use super::ExnShared;
+// A map is a dense array of entries in insertion order, plus, once the map is
+// large enough, a hash index from keys to positions in that array (the shape of
+// an indexmap). Iteration walks the array, so it follows insertion order at
+// every size; replacing the value of an existing key keeps its position. The
+// order is a property of this representation, not a documented guarantee.
+//
+// Maps of at most SCAN_LIMIT entries have no index and are searched by
+// equality, which is invisible apart from speed. Larger maps hash every key
+// with SipHash-1-3 keyed by a secret drawn once per process, so a client that
+// controls map keys (request parameters, decoded documents, headers) cannot
+// choose keys that collide. Every key type goes through the same keyed PRF: the
+// index never shows its order, but it must still resist flooding.
+//
+// There is no removal yet. When there is, deleting should leave a tombstone in
+// the array and compact it when tombstones outnumber live entries, which keeps
+// removal amortized constant time instead of shifting the array.
+//
+// Copying: a shared map that is updated is copied whole (Rc::make_mut), which
+// costs time linear in its size. Updating a uniquely owned map does not copy.
 use std::borrow::Borrow;
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hash};
 use std::sync::OnceLock;
 
-const LEAF_SIZE: usize = 8;
+const SCAN_LIMIT: usize = 16;
 
-// A map with at most this many entries is one vector that is searched
-// linearly, without hashing. Larger maps are a persistent hash trie. The
-// limit was picked by measuring updates of nested maps.
-const FLAT_LIMIT: usize = 16;
-const INLINE_LIMIT: usize = 3;
-
-// Key hashing is SipHash-1-3 keyed with a secret drawn once per process, so a
-// client that controls map keys (request parameters, decoded documents,
-// headers) cannot choose keys that collide. Two things follow from how the
-// hash is used:
-//
-// * Maps with at most FLAT_LIMIT entries never hash. They are searched by
-//   equality, so there is nothing to flood, and the trie, where a flood would
-//   hurt, only exists for larger maps.
-// * Every key type, integers included, goes through the same keyed PRF. A
-//   cheaper universal hash for fixed-width keys would resist an attacker who
-//   cannot see hash values, but a map above FLAT_LIMIT entries iterates in
-//   trie order, which follows the hash, and a server that echoes such a map
-//   (encoding it, inspecting it, listing its keys) shows that order to the
-//   client. Observed outputs of a linear scheme constrain its secret;
-//   SipHash is designed to hold up under observation.
 //
 // The secret source is a seam for tests: production draws a random secret, but
 // a test build uses a fixed one (the standard hasher with zero keys), so that
@@ -66,50 +63,72 @@ fn key_hash<Q: Hash + ?Sized>(key: &Q) -> u64 {
 
 #[derive(Clone)]
 pub struct Map<K, V> {
-    root: Root<K, V>,
+    entries: Vec<(K, V)>,
+    index: Option<Index>,
 }
 
+// Open addressing with linear probing. A slot holds one more than the position
+// of an entry, so zero marks an empty slot. `hashes` is parallel to the entries
+// so that growing the table never rehashes keys.
 #[derive(Clone)]
-enum Root<K, V> {
-    // Up to INLINE_LIMIT entries live in the map header itself, so a record
-    // sized map is one allocation (the shared pointer around it) in all.
-    Inline([Option<(K, V)>; INLINE_LIMIT]),
-    Flat(Vec<(K, V)>),
-    Trie {
-        len: usize,
-        root: ExnShared<Node<K, V>>,
-    },
+struct Index {
+    slots: Vec<u32>,
+    hashes: Vec<u64>,
 }
 
-// Clone only the nodes on the modified path. Other branches remain shared.
-#[derive(Clone)]
-enum Node<K, V> {
-    Leaf(Vec<(u64, K, V)>),
-    Branch {
-        present: u16,
-        children: Vec<ExnShared<Node<K, V>>>,
-    },
-}
+impl Index {
+    fn with_entries(hashes: Vec<u64>) -> Self {
+        let mut index = Self {
+            slots: vec![0; (hashes.len() * 2).next_power_of_two().max(32)],
+            hashes: Vec::new(),
+        };
+        index.hashes = hashes;
+        index.rebuild();
+        index
+    }
 
-fn location(present: u16, hash: u64, shift: u32) -> (u16, usize) {
-    let bit = 1 << ((hash >> shift) & 15);
-    let index = (present & (bit - 1)).count_ones() as usize;
-    (bit, index)
-}
+    fn rebuild(&mut self) {
+        self.slots.iter_mut().for_each(|slot| *slot = 0);
+        for position in 0..self.hashes.len() {
+            self.place(position);
+        }
+    }
 
-enum Either<A, B> {
-    Left(A),
-    Right(B),
-}
+    fn place(&mut self, position: usize) {
+        let mask = self.slots.len() - 1;
+        let mut at = self.hashes[position] as usize & mask;
+        while self.slots[at] != 0 {
+            at = (at + 1) & mask;
+        }
+        self.slots[at] = u32::try_from(position + 1).unwrap_or_else(|_| std::process::abort());
+    }
 
-impl<T, A: Iterator<Item = T>, B: Iterator<Item = T>> Iterator for Either<A, B> {
-    type Item = T;
+    fn push(&mut self, hash: u64) {
+        self.hashes.push(hash);
+        if self.hashes.len() * 2 > self.slots.len() {
+            self.slots.resize(self.slots.len() * 2, 0);
+            self.rebuild();
+        } else {
+            self.place(self.hashes.len() - 1);
+        }
+    }
 
-    #[inline]
-    fn next(&mut self) -> Option<T> {
-        match self {
-            Self::Left(iterator) => iterator.next(),
-            Self::Right(iterator) => iterator.next(),
+    fn find<K, V, Q: Eq + ?Sized>(&self, entries: &[(K, V)], hash: u64, key: &Q) -> Option<usize>
+    where
+        K: Borrow<Q>,
+    {
+        let mask = self.slots.len() - 1;
+        let mut at = hash as usize & mask;
+        loop {
+            let slot = self.slots[at];
+            if slot == 0 {
+                return None;
+            }
+            let position = slot as usize - 1;
+            if self.hashes[position] == hash && entries[position].0.borrow() == key {
+                return Some(position);
+            }
+            at = (at + 1) & mask;
         }
     }
 }
@@ -120,42 +139,34 @@ impl<K, V> Map<K, V> {
     }
 
     pub fn with_capacity(capacity: usize) -> Self {
-        let root = if capacity <= INLINE_LIMIT {
-            Root::Inline([const { None }; INLINE_LIMIT])
-        } else if capacity <= FLAT_LIMIT {
-            Root::Flat(Vec::with_capacity(capacity))
-        } else {
-            Root::Trie {
-                len: 0,
-                root: ExnShared::new(Node::Leaf(Vec::with_capacity(LEAF_SIZE))),
-            }
-        };
-        Self { root }
-    }
-
-    pub fn len(&self) -> usize {
-        match &self.root {
-            Root::Inline(items) => items.iter().take_while(|item| item.is_some()).count(),
-            Root::Flat(entries) => entries.len(),
-            Root::Trie { len, .. } => *len,
+        Self {
+            entries: Vec::with_capacity(capacity),
+            index: None,
         }
     }
 
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.entries.is_empty()
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
-        match &self.root {
-            Root::Inline(items) => Either::Left(Either::Left(
-                items
-                    .iter()
-                    .map_while(|item| item.as_ref().map(|(key, value)| (key, value))),
-            )),
-            Root::Flat(entries) => Either::Left(Either::Right(
-                entries.iter().map(|(key, value)| (key, value)),
-            )),
-            Root::Trie { root, .. } => Either::Right(trie_iter(root)),
+        self.entries.iter().map(|(key, value)| (key, value))
+    }
+
+    fn position<Q: Eq + Hash + ?Sized>(&self, key: &Q) -> Option<usize>
+    where
+        K: Borrow<Q>,
+    {
+        match &self.index {
+            None => self
+                .entries
+                .iter()
+                .position(|(candidate, _)| candidate.borrow() == key),
+            Some(index) => index.find(&self.entries, key_hash(key), key),
         }
     }
 
@@ -163,212 +174,49 @@ impl<K, V> Map<K, V> {
     where
         K: Borrow<Q>,
     {
-        let root = match &self.root {
-            Root::Inline(items) => {
-                return items
-                    .iter()
-                    .map_while(Option::as_ref)
-                    .find_map(|(candidate, value)| (candidate.borrow() == key).then_some(value));
-            }
-            Root::Flat(entries) => {
-                return entries
-                    .iter()
-                    .find_map(|(candidate, value)| (candidate.borrow() == key).then_some(value));
-            }
-            Root::Trie { root, .. } => root,
-        };
-        let mut node = &**root;
-        let hash = key_hash(key);
-        let mut shift = 0;
-        loop {
-            match node {
-                Node::Leaf(entries) => {
-                    return entries.iter().find_map(|(stored, candidate, value)| {
-                        (*stored == hash && candidate.borrow() == key).then_some(value)
-                    });
-                }
-                Node::Branch { present, children } => {
-                    let (bit, index) = location(*present, hash, shift);
-                    if bit & *present == 0 {
-                        return None;
-                    }
-                    node = &children[index];
-                    shift += 4;
-                }
-            }
-        }
+        self.position(key).map(|position| &self.entries[position].1)
     }
-}
-
-fn trie_iter<K, V>(root: &ExnShared<Node<K, V>>) -> impl Iterator<Item = (&K, &V)> {
-    let mut branch = Vec::<std::slice::Iter<'_, ExnShared<Node<K, V>>>>::new();
-    let mut next = Some(&**root);
-    let mut leaf = [].iter();
-    std::iter::from_fn(move || {
-        loop {
-            if let Some((_, key, value)) = leaf.next() {
-                return Some((key, value));
-            }
-            match next.take() {
-                Some(Node::Leaf(entries)) => leaf = entries.iter(),
-                Some(Node::Branch { children, .. }) => branch.push(children.iter()),
-                None => {
-                    let siblings = branch.last_mut()?;
-                    if let Some(child) = siblings.next() {
-                        next = Some(child.as_ref());
-                    } else {
-                        branch.pop();
-                    }
-                }
-            }
-        }
-    })
 }
 
 impl<K: Clone + Eq + Hash, V: Clone> Map<K, V> {
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
-        let entries = match &mut self.root {
-            Root::Inline(items) => {
-                let mut free = None;
-                for (index, item) in items.iter_mut().enumerate() {
-                    match item {
-                        Some((candidate, stored)) if *candidate == key => {
-                            return Some(std::mem::replace(stored, value));
-                        }
-                        Some(_) => {}
-                        None => {
-                            free = Some(index);
-                            break;
-                        }
-                    }
+        let hash = match &self.index {
+            None => {
+                if let Some((_, stored)) = self
+                    .entries
+                    .iter_mut()
+                    .find(|(candidate, _)| *candidate == key)
+                {
+                    return Some(std::mem::replace(stored, value));
                 }
-                if let Some(index) = free {
-                    items[index] = Some((key, value));
-                    return None;
+                self.entries.push((key, value));
+                if self.entries.len() > SCAN_LIMIT {
+                    let hashes = self.entries.iter().map(|(key, _)| key_hash(key)).collect();
+                    self.index = Some(Index::with_entries(hashes));
                 }
-                let spilled: Vec<_> = items.iter_mut().filter_map(Option::take).collect();
-                self.root = Root::Flat(spilled);
-                return self.insert(key, value);
+                return None;
             }
-            Root::Flat(entries) => entries,
-            Root::Trie { len, root } => {
+            Some(index) => {
                 let hash = key_hash(&key);
-                let previous = insert(root, (hash, key, value), 0);
-                *len += usize::from(previous.is_none());
-                return previous;
+                if let Some(position) = index.find(&self.entries, hash, &key) {
+                    return Some(std::mem::replace(&mut self.entries[position].1, value));
+                }
+                hash
             }
         };
-        if let Some((_, stored)) = entries.iter_mut().find(|(candidate, _)| *candidate == key) {
-            return Some(std::mem::replace(stored, value));
+        self.entries.push((key, value));
+        if let Some(index) = &mut self.index {
+            index.push(hash);
         }
-        if entries.len() < FLAT_LIMIT {
-            entries.push((key, value));
-            return None;
-        }
-        self.promote();
-        self.insert(key, value)
-    }
-
-    // Moves a full flat map to the hash trie.
-    fn promote(&mut self) {
-        let Root::Flat(entries) = &mut self.root else {
-            return;
-        };
-        let entries = std::mem::take(entries);
-        let mut root = ExnShared::new(Node::Leaf(Vec::with_capacity(LEAF_SIZE)));
-        let mut len = 0;
-        for (key, value) in entries {
-            let hash = key_hash(&key);
-            insert(&mut root, (hash, key, value), 0);
-            len += 1;
-        }
-        self.root = Root::Trie { len, root };
+        None
     }
 
     pub fn get_mut<Q: Eq + Hash + ?Sized>(&mut self, key: &Q) -> Option<&mut V>
     where
         K: Borrow<Q>,
     {
-        let root = match &mut self.root {
-            Root::Inline(items) => {
-                return items.iter_mut().map_while(Option::as_mut).find_map(
-                    |(candidate, value)| ((*candidate).borrow() == key).then_some(value),
-                );
-            }
-            Root::Flat(entries) => {
-                return entries.iter_mut().find_map(|(candidate, value)| {
-                    ((*candidate).borrow() == key).then_some(value)
-                });
-            }
-            Root::Trie { root, .. } => root,
-        };
-        let hash = key_hash(key);
-        let mut node = root;
-        let mut shift = 0;
-        loop {
-            match ExnShared::make_mut(node) {
-                Node::Leaf(entries) => {
-                    return entries.iter_mut().find_map(|(stored, candidate, value)| {
-                        (*stored == hash && <K as Borrow<Q>>::borrow(candidate) == key)
-                            .then_some(value)
-                    });
-                }
-                Node::Branch { present, children } => {
-                    let (bit, index) = location(*present, hash, shift);
-                    if bit & *present == 0 {
-                        return None;
-                    }
-                    node = &mut children[index];
-                    shift += 4;
-                }
-            }
-        }
-    }
-}
-
-fn insert<K: Clone + Eq, V: Clone>(
-    node: &mut ExnShared<Node<K, V>>,
-    entry: (u64, K, V),
-    shift: u32,
-) -> Option<V> {
-    let node = ExnShared::make_mut(node);
-    match node {
-        Node::Leaf(entries) => {
-            if let Some((_, _, value)) = entries
-                .iter_mut()
-                .find(|old| old.0 == entry.0 && old.1 == entry.1)
-            {
-                return Some(std::mem::replace(value, entry.2));
-            }
-            if entries.len() < LEAF_SIZE || shift == 64 {
-                entries.push(entry);
-            } else {
-                let mut present = 0;
-                let mut children = Vec::new();
-                for item in std::mem::take(entries).into_iter().chain([entry]) {
-                    insert_child(&mut present, &mut children, item, shift);
-                }
-                *node = Node::Branch { present, children };
-            }
-            None
-        }
-        Node::Branch { present, children } => insert_child(present, children, entry, shift),
-    }
-}
-
-fn insert_child<K: Clone + Eq, V: Clone>(
-    present: &mut u16,
-    children: &mut Vec<ExnShared<Node<K, V>>>,
-    entry: (u64, K, V),
-    shift: u32,
-) -> Option<V> {
-    let (bit, index) = location(*present, entry.0, shift);
-    if bit & *present == 0 {
-        children.insert(index, ExnShared::new(Node::Leaf(vec![entry])));
-        *present |= bit;
-        None
-    } else {
-        insert(&mut children[index], entry, shift + 4)
+        let position = self.position(key)?;
+        Some(&mut self.entries[position].1)
     }
 }
 
@@ -412,136 +260,86 @@ mod tests {
     }
     use std::hash::Hasher;
 
-    // The trie reads the hash four bits at a time from the bottom, so regular
-    // key patterns must spread evenly over every one of the first levels.
-    fn assert_spread(hashes: &[u64], label: &str) {
-        for shift in [0, 4, 8, 12] {
-            let mut buckets = [0usize; 16];
-            for hash in hashes {
-                buckets[((hash >> shift) & 15) as usize] += 1;
-            }
-            let expected = hashes.len() / 16;
-            for count in buckets {
-                assert!(
-                    count > expected / 2 && count < expected * 2,
-                    "{label}: bucket {count} against {expected} at shift {shift}"
-                );
-            }
-        }
+    fn keys<K: Clone, V>(map: &Map<K, V>) -> Vec<K> {
+        map.iter().map(|(key, _)| key.clone()).collect()
     }
 
     #[test]
-    fn regular_keys_spread_over_the_trie() {
-        for stride in [1u64, 2, 8, 64, 4096, 1 << 20, 1 << 32] {
-            let hashes: Vec<u64> = (0..8192u64)
-                .map(|index| key_hash(&index.wrapping_mul(stride)))
+    fn iteration_follows_insertion_order_at_every_size() {
+        for size in [0, 1, 2, 3, 4, 15, 16, 17, 18, 31, 32, 33, 100, 1000] {
+            // Keys are scrambled so that neither numeric nor hash order matches.
+            let order: Vec<u64> = (0..size as u64)
+                .map(|n| n.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 20)
                 .collect();
-            assert_spread(&hashes, &format!("integers with stride {stride}"));
-        }
-        let atoms: Vec<u64> = (0..8192)
-            .map(|index| key_hash(format!("atom_{index}").as_str()))
-            .collect();
-        assert_spread(&atoms, "numbered atoms");
-        let tuples: Vec<u64> = (0..8192u64)
-            .map(|index| key_hash(&(index % 64 * 8, index / 64 * 64)))
-            .collect();
-        assert_spread(&tuples, "tuples of strided integers");
-        let words: Vec<u64> = (0..8192)
-            .map(|index| key_hash(("k".repeat(index % 40) + &index.to_string()).as_str()))
-            .collect();
-        assert_spread(&words, "long keys");
-    }
-
-    #[test]
-    fn strided_integer_keys_stay_shallow_in_the_trie() {
-        let mut map = Map::new();
-        for index in 0..20_000u64 {
-            map.insert(index * 4096, index);
-        }
-        fn depth<K, V>(node: &Node<K, V>) -> usize {
-            match node {
-                Node::Leaf(_) => 1,
-                Node::Branch { children, .. } => {
-                    1 + children.iter().map(|child| depth(child)).max().unwrap_or(0)
-                }
+            let mut map = Map::new();
+            for (position, key) in order.iter().enumerate() {
+                assert_eq!(map.insert(*key, position), None);
+            }
+            assert_eq!(keys(&map), order, "size {size}");
+            assert_eq!(map.len(), size);
+            for (position, key) in order.iter().enumerate() {
+                assert_eq!(map.get(key), Some(&position), "size {size}");
             }
         }
-        // 20,000 keys over 16-way branches with leaves of 8 need about 4 levels.
-        assert!(depth(trie_root(&map.root)) <= 7);
-        assert_eq!(map.get(&(777 * 4096)), Some(&777));
     }
 
-    fn trie_root<K, V>(root: &Root<K, V>) -> &Node<K, V> {
-        match root {
-            Root::Trie { root, .. } => root,
-            Root::Inline(_) | Root::Flat(_) => panic!("map should be a trie"),
+    #[test]
+    fn replacing_a_value_keeps_the_key_position() {
+        for size in [5usize, 40] {
+            let mut map: Map<usize, usize> = (0..size).map(|n| (n, n)).collect();
+            assert_eq!(map.insert(2, 99), Some(2));
+            *map.get_mut(&3).unwrap() = 77;
+            assert_eq!(keys(&map), (0..size).collect::<Vec<_>>());
+            assert_eq!(map.get(&2), Some(&99));
+            assert_eq!(map.get(&3), Some(&77));
+            assert_eq!(map.len(), size);
         }
     }
 
     #[test]
-    fn small_maps_are_flat_until_they_outgrow_the_limit() {
-        let mut map = Map::new();
-        for key in 0..FLAT_LIMIT {
-            assert_eq!(map.insert(key, key + 100), None);
-            assert!(matches!(map.root, Root::Inline(_) | Root::Flat(_)));
-        }
-        let before = map.clone();
-        assert_eq!(map.insert(3, 0), Some(103));
-        assert!(matches!(map.root, Root::Inline(_) | Root::Flat(_)));
-        assert_eq!(map.insert(FLAT_LIMIT, 7), None);
-        assert!(matches!(map.root, Root::Trie { .. }));
-        assert_eq!(map.len(), FLAT_LIMIT + 1);
-        assert_eq!(before.len(), FLAT_LIMIT);
-        assert_eq!(before.get(&3), Some(&103));
-        assert_eq!(map.get(&3), Some(&0));
-        assert_eq!(map.get(&FLAT_LIMIT), Some(&7));
-        let mut found: Vec<_> = map.iter().map(|(key, value)| (*key, *value)).collect();
-        found.sort_unstable();
-        assert_eq!(found.len(), FLAT_LIMIT + 1);
-        *map.get_mut(&5).unwrap() = 55;
-        assert_eq!(map.get(&5), Some(&55));
-        assert_eq!(before.get(&5), Some(&105));
-    }
-
-    #[test]
-    fn shared_paths_preserve_all_history() {
-        let mut map = Map::new();
-        assert!(map.is_empty());
-        for key in 0..1024 {
-            assert_eq!(map.insert(key, key * 2), None);
-        }
+    fn clones_are_independent_copies() {
+        let mut map: Map<u32, u32> = (0..64).map(|n| (n, n)).collect();
         let original = map.clone();
-        let branch = match trie_root(&original.root) {
-            Node::Branch { children, .. } => children,
-            Node::Leaf(_) => panic!("map should have split"),
-        };
-        assert_eq!(map.insert(1, 10), Some(2));
-        let changed = match trie_root(&map.root) {
-            Node::Branch { children, .. } => children,
-            Node::Leaf(_) => panic!("map should retain branches"),
-        };
-        assert!(
-            branch
-                .iter()
-                .zip(changed)
-                .any(|(before, after)| ExnShared::ptr_eq(before, after))
-        );
-        assert_eq!(map.len(), original.len());
+        map.insert(5, 500);
+        map.insert(1000, 1);
+        assert_eq!(original.get(&5), Some(&5));
+        assert_eq!(original.get(&1000), None);
+        assert_eq!(original.len(), 64);
+        assert_eq!(map.len(), 65);
+        assert_eq!(map.get(&1000), Some(&1));
+    }
 
-        *map.get_mut(&42).expect("existing key") = -42;
-        assert_eq!(map.insert(1040, 100), None);
-        assert!(map.get_mut(&1041).is_none());
-        let expected = (0..1024).map(|key| (key, key * 2));
-        let mut found: Vec<_> = original.iter().map(|(key, value)| (*key, *value)).collect();
-        found.sort_unstable();
-        assert!(found.into_iter().eq(expected));
-        assert_eq!(map.get(&42), Some(&-42));
-        assert_eq!(original.get(&42), Some(&84));
-        assert_eq!(map.get(&1), Some(&10));
-        assert_eq!(original.get(&1), Some(&2));
-        assert_eq!(map.get(&1040), Some(&100));
-        assert_eq!(original.get(&1040), None);
-        assert_eq!(map.len(), 1025);
+    #[test]
+    fn strided_and_text_keys_stay_findable_and_probe_short() {
+        let mut map = Map::new();
+        for n in 0..5000u64 {
+            map.insert(n * 4096, n);
+        }
+        for n in 0..5000u64 {
+            assert_eq!(map.get(&(n * 4096)), Some(&n));
+        }
+        assert_eq!(map.get(&1), None);
+        let index = map.index.as_ref().unwrap();
+        // Probe length from each home slot: the keyed hash spreads strided keys.
+        let mask = index.slots.len() - 1;
+        let longest = (0..index.hashes.len())
+            .map(|position| {
+                let home = index.hashes[position] as usize & mask;
+                let mut at = home;
+                while index.slots[at] as usize != position + 1 {
+                    at = (at + 1) & mask;
+                }
+                (at + index.slots.len() - home) & mask
+            })
+            .max()
+            .unwrap();
+        assert!(longest < 64, "longest probe {longest}");
+        let mut texts = Map::new();
+        for n in 0..300 {
+            texts.insert(format!("key-{n}"), n);
+        }
+        assert_eq!(texts.get("key-299"), Some(&299));
+        assert_eq!(texts.get("key-300"), None);
     }
 
     #[test]
@@ -568,5 +366,16 @@ mod tests {
         assert_eq!(original.get(&Collision(25)), Some(&25));
         assert_eq!(map.get(&Collision(25)), Some(&250));
         assert_eq!(map.get(&Collision(32)), None);
+    }
+
+    #[test]
+    fn the_index_exists_only_above_the_scan_limit() {
+        let mut map = Map::new();
+        for n in 0..SCAN_LIMIT {
+            map.insert(n, n);
+        }
+        assert!(map.index.is_none());
+        map.insert(SCAN_LIMIT, 0);
+        assert!(map.index.is_some());
     }
 }
