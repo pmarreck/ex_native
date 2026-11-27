@@ -285,3 +285,14 @@ into the application environment with `Config.Reader.merge/2` semantics.
 The entry calls this function first. That needs native support for the
 process dictionary with literal keys, `os:getenv/1`, and the built-in
 functions `Config` and `Keyword` reach; library capture supplies the rest.
+
+Environment variables (r410): `System.get_env/2` compiled from its
+definition fails to type, because `case :os.getenv(name) do false ->
+default; other -> List.to_string(other) end` cannot narrow `other` to the
+charlist: the native type lattice has one `atom` type, so matching the
+literal `false` does not remove the atom alternative. `System.get_env/1,2`
+and `System.fetch_env/1` therefore have typed adapters, and `os:getenv/1`
+has its own for Erlang callers. Singleton atom types would let the library
+definitions compile and would help every `nil`, `false`, `:error`, and
+`:ok` idiom, but they touch every place that handles `Type::Atom`, so they
+are a separate PLAN item.

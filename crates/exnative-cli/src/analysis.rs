@@ -201,6 +201,8 @@ pub enum Adapter {
     EnumReduce,
     ListAccess(ListAccess),
     StringToCharlist,
+    OsGetenv,
+    SystemEnv(SystemEnvOp),
     Grapheme(GraphemeOp),
     StringMyersDifference,
     GraphemeRange(GraphemeRange),
@@ -440,6 +442,10 @@ impl Adapter {
             ("Range", "new", 2) => Some(Self::RangeNew { step: false }),
             ("Range", "new", 3) => Some(Self::RangeNew { step: true }),
             ("String", "to_charlist", 1) => Some(Self::StringToCharlist),
+            ("os", "getenv", 1) => Some(Self::OsGetenv),
+            ("System", "get_env", 1) => Some(Self::SystemEnv(SystemEnvOp::Get)),
+            ("System", "get_env", 2) => Some(Self::SystemEnv(SystemEnvOp::GetDefault)),
+            ("System", "fetch_env", 1) => Some(Self::SystemEnv(SystemEnvOp::Fetch)),
             ("String", "reverse", 1) => Some(Self::Grapheme(GraphemeOp::Reverse)),
             ("String", "codepoints", 1) => Some(Self::Grapheme(GraphemeOp::Codepoints)),
             ("String", "next_codepoint", 1) => Some(Self::Grapheme(GraphemeOp::NextCodepoint)),
@@ -665,6 +671,10 @@ impl Adapter {
             } => "Inspect.Algebra.nest/3",
             Self::ExceptionMessage => "Exception.message/1",
             Self::StringToCharlist => "String.to_charlist/1",
+            Self::OsGetenv => "os.getenv/1",
+            Self::SystemEnv(SystemEnvOp::Get) => "System.get_env/1",
+            Self::SystemEnv(SystemEnvOp::GetDefault) => "System.get_env/2",
+            Self::SystemEnv(SystemEnvOp::Fetch) => "System.fetch_env/1",
             Self::Grapheme(operation) => operation.name(),
             Self::StringMyersDifference => "String.myers_difference/2",
             Self::GraphemeRange(operation) => operation.name(),
@@ -907,6 +917,7 @@ impl Adapter {
             Self::ExceptionMessage => "exception-message",
             Self::ApplicationEnv(_) => "application-env",
             Self::StringToCharlist | Self::ListToString | Self::ListToCharlist => "utf8-chardata",
+            Self::OsGetenv | Self::SystemEnv(_) => "os-environment",
             Self::Grapheme(GraphemeOp::Codepoints | GraphemeOp::NextCodepoint) => "utf8-codepoints",
             Self::Grapheme(_) | Self::GraphemeRange(_) => "unicode-grapheme",
             Self::StringMyersDifference => "unicode-grapheme",
@@ -1516,6 +1527,9 @@ impl TypedExpr {
                 ..
             } => (arguments, from_ref(callback.as_ref()), Some(body.as_ref())),
             ExprKind::List { items, tail } => (items, &[], tail.as_deref()),
+            ExprKind::SystemEnv { name, default, .. } => {
+                (from_ref(name.as_ref()), &[], default.as_deref())
+            }
             ExprKind::InspectValue { value, custom, .. } => (
                 from_ref(value),
                 custom
@@ -1554,6 +1568,7 @@ impl TypedExpr {
             | ExprKind::BitPopulation(value)
             | ExprKind::ForYield { value, .. }
             | ExprKind::StringToCharlist(value)
+            | ExprKind::OsGetenv { name: value, .. }
             | ExprKind::RegexNames(value)
             | ExprKind::RegexEscape(value)
             | ExprKind::SplitWords(value)
@@ -2082,6 +2097,16 @@ pub enum RawErrorKind {
     Term(Type),
 }
 
+/// The System environment variable lookups with native adapters. They are
+/// typed more precisely than the library definitions, whose
+/// `case :os.getenv(...)` cannot narrow away the `false` atom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SystemEnvOp {
+    Get,
+    GetDefault,
+    Fetch,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RaiseKind {
     Runtime,
@@ -2319,6 +2344,19 @@ pub enum ExprKind {
     },
     BitBuild(Vec<BitPart>),
     StringToCharlist(Box<TypedExpr>),
+    /// os:getenv/1: the value as a charlist of this list type, or false.
+    OsGetenv {
+        name: Box<TypedExpr>,
+        value: Type,
+    },
+    /// System.get_env/1,2 or System.fetch_env/1. `found` is the type of a
+    /// present result: a binary, or {:ok, binary} for fetch_env/1.
+    SystemEnv {
+        op: SystemEnvOp,
+        name: Box<TypedExpr>,
+        default: Option<Box<TypedExpr>>,
+        found: Type,
+    },
     SplitWords(Box<TypedExpr>),
     AtomWords(Box<TypedExpr>),
     StringMatch(StringMatch, Box<TypedExpr>, Box<TypedExpr>),
@@ -6412,6 +6450,61 @@ impl Analyzer<'_> {
                 (
                     self.shapes.list(Some(Type::Integer)),
                     ExprKind::StringToCharlist(Box::new(value)),
+                )
+            }
+            Adapter::OsGetenv => {
+                let name = args.next().expect("resolved os.getenv/1 arity");
+                let charlist = self.shapes.list(Some(Type::Integer));
+                if name.ty != charlist {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "os.getenv/1 requires a flat list of integers",
+                        &name.span,
+                    ));
+                }
+                (
+                    self.shapes.union([Type::Atom, charlist]),
+                    ExprKind::OsGetenv {
+                        name: Box::new(name),
+                        value: charlist,
+                    },
+                )
+            }
+            Adapter::SystemEnv(op) => {
+                let name = args.next().expect("resolved System environment name");
+                if name.ty != Type::Binary {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        format!("{} requires a binary variable name", adapter.name()),
+                        &name.span,
+                    ));
+                }
+                let default = args.next();
+                if let Some(default) = &default
+                    && default.ty != Type::Binary
+                    && !matches!(&default.kind, ExprKind::Atom(atom) if atom == "nil")
+                {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "System.get_env/2 requires a binary or nil default",
+                        &default.span,
+                    ));
+                }
+                // String.to_charlist/1 of the name reports invalid UTF-8.
+                self.record_capability("utf8-chardata", adapter.name());
+                let found = match op {
+                    SystemEnvOp::Fetch => self.shapes.tuple(vec![Type::Atom, Type::Binary]),
+                    SystemEnvOp::Get | SystemEnvOp::GetDefault => Type::Binary,
+                };
+                let missing = default.as_ref().map_or(Type::Atom, |default| default.ty);
+                (
+                    self.shapes.union([found, missing]),
+                    ExprKind::SystemEnv {
+                        op,
+                        name: Box::new(name),
+                        default: default.map(Box::new),
+                        found,
+                    },
                 )
             }
             Adapter::StringMyersDifference => {

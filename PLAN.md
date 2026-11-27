@@ -15,7 +15,9 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 	- [x] Capture Erlang dependency modules in project loading so reachability, pruning, and the exchange format include them, with a native differential test against an Erlang dependency (done 2026-11-27 04:40 EST; commit r406).
 	- [x] Capture Elixir standard library and OTP functions the program reaches when no native adapter covers the call, with the compiler naming its adapters to the frontend (done 2026-11-27 05:40 EST; commit r407).
 	- [x] Define the pure lists key, member, and reverse built-in functions in Erlang, checked against the BIFs, with BEAM's argument error reports (done 2026-11-27 06:20 EST; commit r409).
-	- [ ] Implement the remaining built-in functions that captured library code reaches, starting with those the Phoenix probe and config/runtime.exs need: os:getenv/1, the process dictionary, and binary:match/2.
+	- [x] Read environment variables natively through os:getenv/1 and typed System.get_env/1,2 and fetch_env/1 adapters, with BEAM's name errors and byte-wise decoding of non-UTF-8 values (done 2026-11-27 06:35 EST; commit r410).
+	- [ ] Implement the remaining built-in functions that captured library code reaches, starting with those the Phoenix probe and config/runtime.exs need: the process dictionary and binary:match/2.
+	- [ ] Add singleton atom types so a case clause on a literal atom narrows the remaining alternatives, which library idioms such as `case :os.getenv(name) do false -> default; value -> List.to_string(value) end` need (context: docs/plan_context/phoenix-application.md).
 	- [ ] Support Erlang `catch` expressions, which need a native stacktrace value for errors.
 	- [ ] Lower `erlang:error/1` reasons that Elixir converts into other exceptions, such as `badarg` and `{badkey, Key}`, to those exceptions.
 - [ ] Qualify IPv6 TCP/UDP, DNS, TLS, HTTP/WebSockets, Plug/session behavior, and real Ecto/PostgreSQL integration for the Phoenix application; inventory other database adapters and development tooling gaps (context: docs/plan_context/phoenix-application.md).

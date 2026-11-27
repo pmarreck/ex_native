@@ -24,7 +24,9 @@ use crate::analysis::{
     StringMatch, Target, TcpCall, TcpOperation, TransferKind, TrimOp, Type, TypedExpr,
     actor_division_name, cond_failure_span, puts_types,
 };
-use crate::analysis::{CatchErrorLayout, CatchReason, RawErrorKind, UdpCall, UdpOperation};
+use crate::analysis::{
+    CatchErrorLayout, CatchReason, RawErrorKind, SystemEnvOp, UdpCall, UdpOperation,
+};
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
 use crate::ffi::{Callback, Parameter, Prototype, Scalar, Value as CValue};
@@ -497,6 +499,7 @@ pub fn package(
         || formatting
         || pattern_runtime
         || capabilities.contains_key("dot-field-errors")
+        || capabilities.contains_key("os-environment")
         || chardata
         || output_types.iter().any(|(_, ty)| *ty == Type::Binary);
     if representation.owned_binary {
@@ -593,6 +596,37 @@ pub fn package(
                 rust.push_str(include_str!("runtime/bits_write_big.rs"));
                 rust.push('\n');
             }
+        }
+    }
+    if program
+        .reachability
+        .capabilities
+        .contains_key("os-environment")
+    {
+        rust.push_str(include_str!("runtime/os_env.rs"));
+        rust.push('\n');
+        if program
+            .reachability
+            .adapters
+            .contains_key(Adapter::OsGetenv.name())
+        {
+            rust.push_str(include_str!("runtime/os_getenv.rs"));
+            rust.push('\n');
+        }
+        if [
+            SystemEnvOp::Get,
+            SystemEnvOp::GetDefault,
+            SystemEnvOp::Fetch,
+        ]
+        .into_iter()
+        .any(|op| {
+            program
+                .reachability
+                .adapters
+                .contains_key(Adapter::SystemEnv(op).name())
+        }) {
+            rust.push_str(include_str!("runtime/system_env.rs"));
+            rust.push('\n');
         }
     }
     if argv {
@@ -3512,6 +3546,63 @@ fn expression<'a>(
         }
         ExprKind::BitBuild(_) => {
             bit_build::build(expr, indices, rust, line, mappings, representation)
+        }
+        ExprKind::OsGetenv { name, value } => {
+            rust.push_str("{ let _name = ");
+            expression(name, indices, rust, line, mappings, representation);
+            let (point, codepoint) = if representation.bigint {
+                (
+                    "match point { Integer::Small(point) => u32::try_from(*point).ok(), _ => None }",
+                    "|point| Integer::Small(i64::from(point))",
+                )
+            } else {
+                ("u32::try_from(*point).ok()", "|point| i64::from(point)")
+            };
+            let found = coerce("_value", *value, expr.ty, representation.shapes);
+            let missing = coerce("\"false\"", Type::Atom, expr.ty, representation.shapes);
+            write!(
+                rust,
+                "; match os_getenv(_name.iter().map(|point| {point}), {codepoint})? {{ Some(_value) => {found}, None => {missing} }} }}"
+            )
+            .unwrap();
+        }
+        ExprKind::SystemEnv {
+            op,
+            name,
+            default,
+            found,
+        } => {
+            rust.push_str("{ let _name = ");
+            expression(name, indices, rust, line, mappings, representation);
+            // Arguments are evaluated before the lookup, as on BEAM.
+            let missing = if let Some(default) = default {
+                rust.push_str("; let _default = ");
+                expression(default, indices, rust, line, mappings, representation);
+                coerce("_default", default.ty, expr.ty, representation.shapes)
+            } else {
+                let atom = if *op == SystemEnvOp::Fetch {
+                    "error"
+                } else {
+                    "nil"
+                };
+                coerce(
+                    &format!("{atom:?}"),
+                    Type::Atom,
+                    expr.ty,
+                    representation.shapes,
+                )
+            };
+            let value = if *op == SystemEnvOp::Fetch {
+                "crate::ExnShared::new((\"ok\", _value))"
+            } else {
+                "_value"
+            };
+            let present = coerce(value, *found, expr.ty, representation.shapes);
+            write!(
+                rust,
+                "; match system_getenv(&_name)? {{ Some(_value) => {present}, None => {missing} }} }}"
+            )
+            .unwrap();
         }
         ExprKind::StringToCharlist(value) => {
             rust.push_str("binary_to_charlist(");

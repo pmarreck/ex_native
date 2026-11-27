@@ -494,6 +494,8 @@ impl Proof<'_> {
             | ExprKind::BitBuild(_)
             | ExprKind::BinaryPart { .. }
             | ExprKind::StringToCharlist(_)
+            | ExprKind::OsGetenv { .. }
+            | ExprKind::SystemEnv { .. }
             | ExprKind::SplitWords(_)
             | ExprKind::AtomWords(_)
             | ExprKind::ReplacePrefix { .. }

@@ -33,6 +33,18 @@ defmodule ErlangEntrypoint do
 
   def bad_key, do: :lists.keymember(:a, 0, :not_a_list)
 
+  # The check sets EXN_TEST_TEXT to UTF-8 text and EXN_TEST_BYTES to bytes
+  # that are not UTF-8, and leaves EXN_TEST_MISSING unset.
+  def env do
+    IO.inspect(System.get_env("EXN_TEST_TEXT"))
+    IO.inspect(System.get_env("EXN_TEST_MISSING"))
+    IO.inspect(System.get_env("EXN_TEST_MISSING", "fallback"))
+    IO.inspect(System.fetch_env("EXN_TEST_TEXT"))
+    IO.inspect(:os.getenv(~c"EXN_TEST_BYTES"))
+  end
+
+  def bad_env, do: :os.getenv(~c"EXN=TEST")
+
   def mismatch, do: :erl_helper.strict(:nope)
   def no_branch, do: :erl_helper.sign(0)
   def no_clause, do: :erl_helper.classify(:atom)

@@ -182,7 +182,17 @@ pushd "$erlangdep" >/dev/null || exit
 run 0 mix run --no-start --no-compile -e 'ErlangEntrypoint.library()'
 expect_bytes "$stdout" "$lib_expected"
 popd >/dev/null || exit
-for entry in mismatch no_branch no_clause bad_key; do
+env_expected=$'"h\xc3\xa9llo"\nnil\n"fallback"\n{:ok, "h\xc3\xa9llo"}\n[97, 255, 98]\n'
+erl_build erl-env --entry ErlangEntrypoint.env/0
+run 0 env -i PATH=/unavailable EXN_TEST_TEXT=$'h\xc3\xa9llo' EXN_TEST_BYTES=$'a\xffb' \
+    "$work/erl-env/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$env_expected"
+pushd "$erlangdep" >/dev/null || exit
+run 0 env -u EXN_TEST_MISSING EXN_TEST_TEXT=$'h\xc3\xa9llo' EXN_TEST_BYTES=$'a\xffb' \
+    mix run --no-start --no-compile -e 'ErlangEntrypoint.env()'
+expect_bytes "$stdout" "$env_expected"
+popd >/dev/null || exit
+for entry in mismatch no_branch no_clause bad_key bad_env; do
     erl_build "erl-$entry" --entry "ErlangEntrypoint.$entry/0"
     run 1 env -i PATH=/unavailable "$work/erl-$entry/target/x86_64-unknown-linux-musl/release/exnative-application"
     error_report > "$work/erl-$entry.native.err" || exit
