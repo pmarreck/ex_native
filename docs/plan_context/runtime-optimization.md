@@ -331,3 +331,22 @@ time. Run at the commit that follows this entry (built compiler labeled by that
 commit), cold for both: default configuration 592 s, prefer-safe 584 s. Suite
 time is mostly compilation of generated Rust and compiler builds, so the
 benchmarks above remain the runtime measure of the unsafe pool's effect.
+
+## Deterministic maps in programs that never update one (pass 6)
+
+Programs without a map update used `std::collections::HashMap` with a
+per-process random state, so even a four entry literal iterated in a
+different order on each run. Every program now uses the typed map, whose maps
+of up to sixteen entries keep insertion order without hashing (decision 0006).
+Large maps still hash with the keyed SipHash and may iterate differently
+between runs. `map-determinism.ex` prints the iteration of small integer,
+atom, binary and sixteen entry maps built only from literals (`for`,
+`Enum.map`, `Enum.reduce`) and the `values.sh` check runs it six times and
+requires identical bytes; the control prints its arguments, so the same
+comparison must see two runs with different arguments differ.
+
+The read-only map row (build literal maps of 4 and 12 entries, look up by
+key and by dot, iterate) measured on one pinned core: previous `HashMap`
+path 495 ms, typed map 348 ms, BEAM 369 ms (about 0.75x before and 1.06x
+after). The typed map was faster as well as deterministic. No order
+guarantee is documented or claimed; the fixture checks only that runs agree.

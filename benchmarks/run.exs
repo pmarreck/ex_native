@@ -120,6 +120,14 @@ defmodule ExNative.Benchmark do
           checksums: ["150790080", "1507924856"]
         },
         %{
+          name: "read-only maps",
+          source: sequential,
+          entry: "ExNativeBenchmarkMapReads.main",
+          target: "native",
+          args: ["100", "2000"],
+          checksums: ["168642250", "7235545000"]
+        },
+        %{
           name: "nested map updates",
           source: sequential,
           entry: "ExNativeBenchmarkMaps.main",

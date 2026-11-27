@@ -309,3 +309,26 @@ defmodule ExNativeBenchmarkBigMaps do
   defp read_words(_map, 0, sum), do: sum
   defp read_words(map, k, sum), do: read_words(map, k - 1, sum + Map.get(map, "key-" <> Integer.to_string(k), 0))
 end
+
+defmodule ExNativeBenchmarkMapReads do
+  # Maps that no code updates: built from literals, read by key and iterated.
+  def main do
+    [warmup, rounds] = Enum.map(System.argv(), &String.to_integer/1)
+    IO.puts("ready")
+    IO.puts(rounds_of(warmup, 0))
+    IO.puts(rounds_of(rounds, 0))
+  end
+
+  defp rounds_of(0, checksum), do: checksum
+  defp rounds_of(n, checksum), do: rounds_of(n - 1, checksum + inner(n, 400, 0))
+
+  defp inner(_n, 0, acc), do: acc
+
+  defp inner(n, i, acc) do
+    small = %{a: n, b: i, c: n + i, d: 4}
+    medium = %{1 => n, 2 => i, 3 => 3, 4 => 4, 5 => 5, 6 => 6, 7 => 7, 8 => 8, 9 => 9, 10 => 10, 11 => 11, 12 => i}
+    looked = Map.get(medium, rem(i, 12) + 1, 0) + Map.get(medium, 13, 7) + small.a + small.c
+    summed = Enum.reduce(medium, 0, fn {key, value}, total -> total + key * value end)
+    inner(n, i - 1, acc + looked + summed + Enum.reduce(small, 0, fn {_, value}, total -> total + value end))
+  end
+end

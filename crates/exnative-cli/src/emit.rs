@@ -83,7 +83,6 @@ const LIBC_DEPENDENCY: &str = "libc = { version = \"=0.2.191\", default-features
 #[derive(Clone, Copy)]
 struct Representation<'a> {
     owned_binary: bool,
-    persistent_maps: bool,
     chardata: bool,
     bigint: bool,
     integer_runtime: bool,
@@ -345,9 +344,7 @@ pub fn package(
             Some((&function.origin, (function.span.file.as_str(), file)))
         })
         .collect();
-    let persistent_maps = program.updates_maps();
     let representation = Representation {
-        persistent_maps,
         owned_binary: chardata
             || program.uses_network()
             || program
@@ -1451,13 +1448,11 @@ fn reachable_declarations(source: &str, representation: Representation<'_>) -> S
         result.push('\n');
     }
     if identifiers().any(|name| name == "NativeMap") {
-        if representation.persistent_maps {
-            result.push_str("mod typed_map {\n");
-            result.push_str(include_str!("runtime/map.rs"));
-            result.push_str("}\nuse typed_map::Map as NativeMap;\n");
-        } else {
-            result.push_str("use std::collections::HashMap as NativeMap;\n");
-        }
+        // Every map uses the typed map, whose small maps keep insertion order
+        // without hashing, so iteration order is the same on every run.
+        result.push_str("mod typed_map {\n");
+        result.push_str(include_str!("runtime/map.rs"));
+        result.push_str("}\nuse typed_map::Map as NativeMap;\n");
     }
     result.push_str(&declarations);
     result
@@ -4852,11 +4847,6 @@ fn expression<'a>(
                 (ExprKind::Tuple(items), Some((domain, _))) if domain == key.ty => Some(items),
                 _ => None,
             };
-            let scan_small_map = tuple.is_some_and(|items| {
-                items
-                    .iter()
-                    .all(|item| matches!(item.ty, Type::Atom | Type::Integer))
-            });
             rust.push_str("{ let _map = ");
             expression(map, indices, rust, line, mappings, representation);
             if let Some(items) = tuple {
@@ -4937,12 +4927,7 @@ fn expression<'a>(
             }
             match fields {
                 Some((domain, value)) if shapes.overlaps(domain, key.ty) => {
-                    let search = if scan_small_map && !representation.persistent_maps {
-                        // A small allocated table is cheaper to scan than to hash the tuple.
-                        "if _map.capacity() <= 3 { _map.iter().find_map(|(key, value)| (key.as_ref() == &_key).then_some(value)) } else { _map.get(&_key) }".into()
-                    } else {
-                        map_lookup("_map", "&_key", key.ty, domain, representation)
-                    };
+                    let search = map_lookup("_map", "&_key", key.ty, domain, representation);
                     let found = coerce("(*value).clone()", value, expr.ty, shapes);
                     write!(
                         rust,

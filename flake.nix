@@ -858,6 +858,8 @@
         map-update = applicationFor valueFixtures "maps" "TypedMaps.missing/0" null;
         empty-map-update = applicationFor valueFixtures "maps" "TypedMaps.empty_update/0" null;
         map-aliasing = applicationFor valueFixtures "map-aliasing" "NativeMapAliasing.main/0" bigintVendor;
+        map-determinism-small = applicationFor valueFixtures "map-determinism" "NativeMapDeterminism.small/0" bigintVendor;
+        map-determinism-control = applicationFor valueFixtures "map-determinism" "NativeMapDeterminism.control/0" bigintVendor;
         map-sizes = applicationFor valueFixtures "map-sizes" "NativeMapSizes.main/0" bigintVendor;
         list-ops = applicationFor valueFixtures "list-ops" "NativeListOps.main/0" bigintVendor;
         deep-maps = applicationFor valueFixtures "deep-maps" "NativeDeepMaps.main/0" bigintVendor;
