@@ -84,6 +84,7 @@ fn emit_case<'a>(
         })
         .collect();
     let views = super::view::Scope::enter(views);
+    let _case_moves = super::moves::CaseScope::enter();
     let view_at = rust.len();
     rust.push_str("'exn_case: { ");
     for (index, clause) in clauses.iter().enumerate() {
@@ -116,6 +117,12 @@ fn emit_case<'a>(
             );
             rust.push_str(" { ");
         }
+        let movable = !select && append.is_none() && cursor.is_none();
+        if movable {
+            super::moves::set_subjects(super::moves::movable_subjects(clause, subjects, failure));
+        }
+        let _moved = movable
+            .then(|| super::moves::ClauseScope::enter(super::moves::single_use_bindings(clause)));
         emit_bindings(
             clause.bindings.iter().filter(|(version, _)| {
                 cursor
@@ -129,6 +136,7 @@ fn emit_case<'a>(
             mappings,
             representation,
         );
+        super::moves::set_subjects(Default::default());
         if guarded {
             rust.push_str("if ");
             for (index, guard) in clause.guards.iter().enumerate() {

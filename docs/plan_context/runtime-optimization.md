@@ -263,3 +263,35 @@ figures in parentheses:
 | Nested map updates | 39.9 (52.2) | 119.8 | 3.00x |
 | put_in and update_in | 95.9 (121.1) | 40.1 | 0.42x |
 | Large maps (600 integer and 300 binary keys per round) | 141.8 | 116.3 | 0.82x |
+
+## Moves instead of clones (pass 6)
+
+The generated code cloned every variable at every use, so a map held by a
+loop parameter, copied into a clause binding and then cloned again into an
+`insert`, always had three owners and every `Map.put` in a loop copied its
+whole path through the trie. `emit/moves.rs` removes the extra owners in two
+safe cases: a clause binding that the body reads exactly once, in
+straight-line code (not in a loop, comprehension or handler), is moved at
+that read, and a function parameter that a guard-free clause copies into
+exactly one binding, with nothing else reading it, is moved into that
+binding. `tests/m2/values/map-aliasing.ex` checks against BEAM that the old
+map still shows its old contents after updates made directly, through a loop
+parameter, through shared loops, and through chains of three nested levels
+that reuse an earlier version.
+
+The large map row (a loop that fills 600 integer and 300 binary keys per
+round and reads them back) went from 148 ms to 86 ms against BEAM's 116 ms.
+Nested `put_in` and `update_in` chains gain little (about 90 ms to 87 ms
+against 40): each level's map is shared with its parent while the child is
+updated, so each level still copies its own map once, which is what BEAM
+does as well. Removing that copy would need the child taken out of its
+parent slot during the update, which needs a placeholder value of the child
+type; the remaining cost there is allocation (each level also allocates its
+closure environment) rather than copying. Trie leaves of 4, 8 and 16 entries
+measured 138, 140 and 153 ms on the large map row before this change, so
+the leaf size stays 8.
+
+Not covered yet: accumulators of reductions and comprehensions are still
+cloned into their callbacks, and a `KeyError` from `maps:get/2` carries no
+payload, so a `rescue KeyError` does not catch it (the uncaught banner matches
+BEAM).

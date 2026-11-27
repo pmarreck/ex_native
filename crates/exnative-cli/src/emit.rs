@@ -7,6 +7,7 @@ mod equality;
 mod etf;
 mod exception;
 mod inspect;
+mod moves;
 mod resource;
 mod supervisor;
 mod tail;
@@ -5477,16 +5478,24 @@ fn expression<'a>(
             write!(rust, "{read} }}").unwrap();
         }
         ExprKind::Variable(binding) => {
-            if let Some(place) = optional_guard_place(*binding, representation) {
+            let place = optional_guard_place(*binding, representation);
+            let moved = place.is_none() && moves::is_moved(*binding);
+            if let Some(place) = place {
                 rust.push_str(&place);
             } else {
                 write!(rust, "v{binding}").unwrap();
             }
-            if needs_clone(expr.ty, representation) {
+            if needs_clone(expr.ty, representation) && !moved {
                 rust.push_str(".clone()");
             }
         }
         ExprKind::CaseValue { subject, steps } => {
+            if steps.is_empty()
+                && let Some(parameter) = moves::subject_move(*subject)
+            {
+                rust.push_str(&parameter);
+                return;
+            }
             rust.push_str(&match_value(*subject, steps, representation));
             // A segment slice already produces an owned value.
             if needs_clone(expr.ty, representation)
