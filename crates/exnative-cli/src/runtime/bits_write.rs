@@ -22,6 +22,7 @@ struct BitWriter {
 }
 
 impl BitWriter {
+    #[inline(always)]
     fn from_binary(binary: Binary) -> Result<Self, RuntimeError> {
         let binary = match binary {
             Binary::Buffer(mut shell) => match crate::ExnShared::get_mut(&mut shell) {
@@ -46,6 +47,7 @@ impl BitWriter {
         Ok(writer)
     }
 
+    #[inline(always)]
     fn small_integer(
         &mut self,
         value: i64,
@@ -55,9 +57,9 @@ impl BitWriter {
         // Whole bytes at a byte boundary are the common case for packets.
         if self.bits.is_multiple_of(8) && width.is_multiple_of(8) && width <= 64 {
             let count = width / 8;
-            self.bytes
-                .try_reserve(count)
-                .map_err(|_| RuntimeError::SystemLimit)?;
+            if self.bytes.capacity() - self.bytes.len() < count {
+                self.grow(count)?;
+            }
             if little {
                 self.bytes
                     .extend_from_slice(&(value as u64).to_le_bytes()[..count]);
@@ -111,7 +113,14 @@ impl BitWriter {
         Ok(())
     }
 
-    fn reserve_bits(&mut self, width: usize) -> Result<usize, RuntimeError> {
+#[inline(never)]
+    fn grow(&mut self, count: usize) -> Result<(), RuntimeError> {
+        self.bytes
+            .try_reserve(count)
+            .map_err(|_| RuntimeError::SystemLimit)
+    }
+
+        fn reserve_bits(&mut self, width: usize) -> Result<usize, RuntimeError> {
         let start = self.bits;
         let end = start.checked_add(width).ok_or(RuntimeError::SystemLimit)?;
         let bytes = end.div_ceil(8);
@@ -135,6 +144,7 @@ impl BitWriter {
         }
     }
 
+    #[inline(always)]
     fn into_binary(self) -> Binary {
         debug_assert!(self.bits.is_multiple_of(8));
         if let Some(mut shell) = self.shell

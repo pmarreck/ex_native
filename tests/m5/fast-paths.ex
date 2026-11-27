@@ -11,7 +11,18 @@ defmodule NativeBinaryFastPaths do
     IO.inspect({ends(tail), ends(<<9, 8>>), ends(<<>>)})
     <<_::3, odd::bitstring-size(30), _::7>> = <<255, 254, 253, 252, 251>>
     IO.inspect({bit_size(odd), widths_be(odd), widths_le(odd)})
+    for skip <- 0..7, do: IO.inspect({skip, fused(skip(skip, data)), fused(skip(skip, <<255, 255, 255, 255, 255, 255, 255, 255, 255>>))})
   end
+
+  # Adjacent fixed fields, signed and unsigned, with a gap and with a span of
+  # exactly 56 bits, which share one window load.
+  defp fused(<<a::8, b::signed-16, c::signed-8, _::5, d::3, e::24, f::signed-1, g::7, rest::bitstring>>),
+    do: {:wide, a, b, c, d, e, f, g, bit_size(rest)}
+
+  defp fused(<<a::4, b::signed-4, c::16, d::signed-32, _::bitstring>>), do: {:narrow, a, b, c, d}
+  defp fused(<<a::56, _::bitstring>>), do: {:span, a}
+  defp fused(<<a::signed-3, b::signed-5, _::bitstring>>), do: {:pair, a, b}
+  defp fused(_), do: :short
 
   defp skip(0, d), do: d
   defp skip(1, <<_::1, v::bitstring>>), do: v

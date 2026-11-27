@@ -10,8 +10,11 @@ mod int_checked;
 #[path = "runtime/int_digits.rs"]
 mod int_digits;
 #[cfg(test)]
-#[path = "runtime/list.rs"]
-mod list;
+mod list {
+    type ExnListCount = ListLocalCount;
+    include!("runtime/list_cell.rs");
+    include!("runtime/list.rs");
+}
 mod numeric;
 mod shapes;
 mod toolchain;

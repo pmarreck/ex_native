@@ -13,11 +13,21 @@ fn integer_low_byte(value: Integer) -> u8 {
 }
 
 impl BitWriter {
+    #[inline(always)]
     fn integer(&mut self, value: Integer, width: usize, little: bool) -> Result<(), RuntimeError> {
-        let value = match value {
-            Integer::Small(value) => return self.small_integer(value, width, little),
-            Integer::Big(value) => value,
-        };
+        match value {
+            Integer::Small(value) => self.small_integer(value, width, little),
+            Integer::Big(value) => self.big_integer(value, width, little),
+        }
+    }
+
+    #[inline(never)]
+    fn big_integer(
+        &mut self,
+        value: crate::ExnShared<IBig>,
+        width: usize,
+        little: bool,
+    ) -> Result<(), RuntimeError> {
         let negative = value.as_ref() < &IBig::from(0);
         let mut bytes = value.as_ref().unsigned_abs().to_le_bytes();
         let fill = if negative {

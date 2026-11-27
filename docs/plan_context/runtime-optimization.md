@@ -88,3 +88,39 @@ window. Many `Enum` functions (zip, sum, sort, to_list, count, uniq) and
 `put_in`/`update_in`/`get_in` have no native lowering yet, so they could not
 be benchmarked. Maps with mixed value types lose static typing of their
 fields, so the nested map workload uses homogeneous levels.
+
+## Pooled list cells, fused field loads, inlined appends (pass 3)
+
+- List cells are a small reference-counted type (`runtime/list_cell.rs`)
+  instead of `Rc` or `Arc`. Freed cells go to a bounded per-thread stock of
+  untyped blocks and are reused by the next list built on that thread, so
+  list-heavy code mostly stops calling the allocator. Counts are plain in
+  native builds and atomic in actor builds, where the cell is `Send` and
+  `Sync` exactly when `Arc<T>` would be. A block freed on another thread
+  joins that thread's stock or returns to the global allocator when the stock
+  is full, so one-way list traffic between actors cannot grow memory without
+  bound. Chains are released iteratively. `tests/m8/list-transfer.ex`
+  compares BEAM and native for lists of tens of thousands of cells that are
+  built, shared by prepending, sent between actors and dropped on other
+  threads, larger than the stock limit.
+- Adjacent fixed-width big-endian integer fields of one binary subject are
+  bound from a single window load (`emit/window.rs`) when they span at most
+  56 bits, with the fields extracted by shifts. `tests/m5/fast-paths.ex`
+  covers signed fields, gaps and a span of exactly 56 bits at every bit
+  offset.
+- The writer's integer append is inlined for small integers, with the big
+  integer path and buffer growth kept out of line.
+
+Median steady-state milliseconds in an ad hoc run from a working tree, one
+CPU, `--fast`:
+
+| Workload | Pass 2 | Pass 3 | Elixir |
+| --- | ---: | ---: | ---: |
+| List pipelines | 69 | 35 | 62 |
+| Unaligned binary decoding | 40 | 24 | 29 |
+| Binary record decoding | 26 | 22 | 29 |
+| Binary append and checksum | 66 | 58 | 57 |
+
+Append profiles as one loop dominated by moves of the large error result
+and by counting checks around the owned buffer; closing the last millisecond
+would need the loop to keep its writer across iterations.

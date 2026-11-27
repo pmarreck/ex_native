@@ -1248,6 +1248,10 @@
             inherit actorVendor;
             cargoVendor = bigintVendor;
           };
+          list-transfer = applicationTargetWith "actor" ./tests/m8 "list-transfer" "NativeListTransfer.main/0" {
+            inherit actorVendor;
+            cargoVendor = bigintVendor;
+          };
           lifecycle = applicationTargetWith "actor" ./examples "actor-lifecycle" "ExNativeActorLifecycle.main/0" {
             inherit actorVendor;
             cargoVendor = bigintVendor;

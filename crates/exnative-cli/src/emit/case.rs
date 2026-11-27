@@ -993,6 +993,10 @@ fn emit_bindings<'a>(
     mappings: &mut Vec<Mapping<'a>>,
     representation: Representation<'_>,
 ) {
+    let bindings: Vec<_> = bindings.into_iter().collect();
+    rust.push_str(&super::window::plan(
+        bindings.iter().map(|(_, value)| value),
+    ));
     for (version, value) in bindings {
         write!(
             rust,
@@ -1003,6 +1007,7 @@ fn emit_bindings<'a>(
         expression(value, indices, rust, line, mappings, representation);
         rust.push_str("; ");
     }
+    super::window::finish();
 }
 
 pub(super) fn field_lookup(

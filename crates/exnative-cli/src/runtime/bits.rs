@@ -374,6 +374,13 @@ impl BitView<'_> {
         }
     }
 
+    // The `width` bits at `offset` as an unsigned big-endian number, for
+    // widths up to 56 bits.
+    #[inline(always)]
+    fn window(&self, offset: usize, width: usize) -> u64 {
+        self.integer(offset, width, false, false) as u64
+    }
+
     fn integer_chunks(&self, offset: usize, width: usize, little: bool) -> u64 {
         let mut value = 0u64;
         for consumed in (0..width).step_by(8) {

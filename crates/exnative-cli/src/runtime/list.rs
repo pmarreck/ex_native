@@ -1,11 +1,6 @@
 struct List<T> {
-    head: Option<crate::ExnShared<ListNode<T>>>,
+    head: Option<ListRef<T>>,
     len: usize,
-}
-
-struct ListNode<T> {
-    value: T,
-    next: Option<crate::ExnShared<ListNode<T>>>,
 }
 
 impl<T> List<T> {
@@ -26,21 +21,18 @@ impl<T> List<T> {
     fn prepend(mut self, items: impl ExactSizeIterator<Item = T> + DoubleEndedIterator) -> Self {
         self.len += items.len();
         for value in items.rev() {
-            self.head = Some(crate::ExnShared::new(ListNode {
-                value,
-                next: self.head.take(),
-            }));
+            self.head = Some(ListRef::new(value, self.head.take()));
         }
         self
     }
 
     fn first(&self) -> Option<&T> {
-        self.head.as_deref().map(|node| &node.value)
+        self.head.as_ref().map(|node| &node.cell().value)
     }
 
     fn iter(&self) -> ListIter<'_, T> {
         ListIter {
-            node: self.head.as_deref(),
+            node: self.head.as_ref().map(ListRef::cell),
             remaining: self.len,
         }
     }
@@ -53,7 +45,7 @@ impl<T> List<T> {
         let len = self.len.checked_sub(count)?;
         let mut next = self.head.as_ref();
         for _ in 0..count {
-            next = next.expect("checked prefix length").next.as_ref();
+            next = next.expect("checked prefix length").cell().next.as_ref();
         }
         Some(Self {
             head: next.cloned(),
@@ -68,8 +60,8 @@ impl<T> List<T> {
         let mut next = self.head.as_ref();
         let prefix = std::array::from_fn(|_| {
             let node = next.expect("checked prefix length");
-            next = node.next.as_ref();
-            &node.value
+            next = node.cell().next.as_ref();
+            &node.cell().value
         });
         let tail = Self {
             head: next.cloned(),
@@ -80,7 +72,7 @@ impl<T> List<T> {
 }
 
 struct ListIter<'a, T> {
-    node: Option<&'a ListNode<T>>,
+    node: Option<&'a ListCell<T>>,
     remaining: usize,
 }
 
@@ -90,7 +82,7 @@ impl<'a, T> Iterator for ListIter<'a, T> {
     #[inline]
     fn next(&mut self) -> Option<&'a T> {
         let node = self.node?;
-        self.node = node.next.as_deref();
+        self.node = node.next.as_ref().map(ListRef::cell);
         self.remaining -= 1;
         Some(&node.value)
     }
@@ -129,32 +121,17 @@ impl<T: std::hash::Hash> std::hash::Hash for List<T> {
     }
 }
 
-impl<T> Drop for List<T> {
-    fn drop(&mut self) {
-        let mut head = self.head.take();
-        while let Some(mut node) = head {
-            // A shared suffix belongs to another list and can be left intact.
-            // Detaching the link first frees this cell without recursion.
-            match crate::ExnShared::get_mut(&mut node) {
-                Some(cell) => head = cell.next.take(),
-                None => break,
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::List;
-    use std::rc::Rc;
-
+    
     #[test]
     fn drops_long_lists_iteratively_and_leaves_shared_tails_intact() {
         let check_drop = || {
             let tail = List::from_values(0..100_000);
             let prefix = tail.clone().prepend([-1].into_iter());
-            let suffix = prefix.head.as_ref().unwrap().next.as_ref().unwrap();
-            assert!(Rc::ptr_eq(suffix, tail.head.as_ref().unwrap()));
+            let suffix = prefix.head.as_ref().unwrap().cell().next.as_ref().unwrap();
+            assert!(suffix.ptr_eq(tail.head.as_ref().unwrap()));
             let small = List::from_array([1, 2]);
             assert_eq!(small.first(), Some(&1));
             assert!(small.iter().eq([&1, &2]));

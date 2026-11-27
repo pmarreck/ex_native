@@ -127,6 +127,7 @@ check_process pid "$sources/pid.ex" NativeActorPid $'true\ntrue\ntrue\ntrue\nsam
 check_process processes "$sources/processes.ex" NativeActorProcesses $'true\nfalse\ntrue\n192\n'
 check_process selective "$sources/selective.ex" NativeSelective \
     $'earlier\nfirst\n17\nlater\nlast\nempty\ntimeout evaluated\ntimer expired after 2\ntimeout evaluated\nmatched with invalid timeout\ntimeout evaluated\ninvalid timeout after scan\nretained after timeout\n128\nreply from child\nroot finished\n'
+check_process list-transfer "$sources/list-transfer.ex" NativeListTransfer $'3601440080\n160026\n40000\n2400060000\n'
 check_process lifecycle "$examples/actor-lifecycle.ex" ExNativeActorLifecycle $'worker ready\nhellohello\nworker stopped\n'
 
 mandelbrot=$(artifact mandelbrot executable) || exit

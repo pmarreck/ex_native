@@ -12,6 +12,7 @@ mod tail;
 mod tcp;
 mod udp;
 mod view;
+mod window;
 
 use crate::ApplicationProfile;
 use crate::analysis::atom_words::{self, Domains, WordError};
@@ -1383,6 +1384,15 @@ fn reachable_declarations(source: &str, representation: Representation<'_>) -> S
     let identifiers = || rust_identifiers(source).chain(rust_identifiers(&declarations));
     let mut result = String::new();
     if identifiers().any(|name| name == "List") {
+        // Cells are counted atomically exactly when shared values may
+        // cross threads.
+        result.push_str(if representation.actor_context {
+            "type ExnListCount = ListAtomicCount;\n"
+        } else {
+            "type ExnListCount = ListLocalCount;\n"
+        });
+        result.push_str(include_str!("runtime/list_cell.rs"));
+        result.push('\n');
         result.push_str(include_str!("runtime/list.rs"));
         result.push('\n');
     }
@@ -8121,12 +8131,24 @@ fn match_value(subject: usize, steps: &[MatchStep], representation: Representati
                 signed,
                 wide,
             } => {
+                let fused = match (start, end, order, wide) {
+                    (
+                        BitPosition::Constant(from),
+                        BitPosition::Constant(to),
+                        BitOrder::Big,
+                        false,
+                    ) if steps.len() == 1 && value == format!("_case_view{subject}") => {
+                        window::read(subject, *from, *to, *signed)
+                    }
+                    _ => None,
+                };
                 let width = bit_width(*start, *end);
                 let start = bit_position(*start);
                 let little = little_endian(*order);
                 let decode = if *wide { "wide_integer" } else { "integer" };
-                value =
-                    format!("({value}).bit_view().{decode}({start}, {width}, {little}, {signed})");
+                value = fused.unwrap_or_else(|| {
+                    format!("({value}).bit_view().{decode}({start}, {width}, {little}, {signed})")
+                });
                 if representation.bigint && !wide {
                     value = format!("Integer::Small({value})");
                 }
