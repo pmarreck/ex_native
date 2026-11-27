@@ -230,7 +230,7 @@
       projectLoading = pkgs.runCommand "exnative-project-loading-check" {
         nativeBuildInputs = tools ++ [ compiler ];
       } ''
-        bash ${./tests/project/check.sh} ${./tests/cli-helpers.sh} ${./tests/project} "$out" ${bigintVendor} ${./frontend}
+        bash ${./tests/project/check.sh} ${./tests/cli-helpers.sh} ${./tests/project} "$out" ${bigintVendor} ${./frontend} ${actorVendor}
       '';
       pathExport = pkgs.runCommand "exnative-path-export" {
         nativeBuildInputs = [ pkgs.gnutar ];

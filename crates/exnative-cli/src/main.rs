@@ -222,7 +222,7 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
         toolchain::Toolchain::discover()
             .map_err(|error| invocation(format!("cannot load the ExNative toolchain: {error}")))?
     };
-    let (definitions, script_entry) = capture(
+    let (definitions, script_entry, project) = capture(
         &options.source,
         options.frontend_frame.as_deref(),
         sdk.as_ref(),
@@ -231,10 +231,11 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
     )
     .map_err(|(status, error)| (status, error.source_excerpt(&options.source, json)))?;
     let entry = select_entry(options.entry, script_entry, &definitions, &options.source)?;
-    let mut program = analysis::analyze(&definitions, entry, options.target).map_err(|error| {
-        let status = if error.code == "EXN-INTERNAL" { 70 } else { 1 };
-        (status, error.source_excerpt(&options.source, json))
-    })?;
+    let mut program =
+        analysis::analyze(&definitions, &project, entry, options.target).map_err(|error| {
+            let status = if error.code == "EXN-INTERNAL" { 70 } else { 1 };
+            (status, error.source_excerpt(&options.source, json))
+        })?;
     if matches!(options.action, Action::Build | Action::Run)
         && options.link_target == LinkTarget::Host
         && options.profile != ApplicationProfile::Small
@@ -602,13 +603,20 @@ fn select_entry(
     }
 }
 
+/// Definitions, an inferred script entry, and Mix project data.
+type Captured = (
+    Vec<wire::Function>,
+    Option<wire::ScriptEntry>,
+    wire::Project,
+);
+
 fn capture(
     source: &Path,
     supplied_frame: Option<&Path>,
     sdk: Option<&toolchain::Toolchain>,
     entry: Option<&FunctionId>,
     json: bool,
-) -> Result<(Vec<wire::Function>, Option<wire::ScriptEntry>), Failure> {
+) -> Result<Captured, Failure> {
     fs::metadata(source)
         .and_then(|metadata| {
             if metadata.is_file() || (metadata.is_dir() && source.join("mix.exs").is_file()) {
@@ -686,22 +694,26 @@ fn capture(
     read_frame(&frame, source, json)
 }
 
-fn read_frame(
-    frame: &Path,
-    source: &Path,
-    json: bool,
-) -> Result<(Vec<wire::Function>, Option<wire::ScriptEntry>), Failure> {
+fn read_frame(frame: &Path, source: &Path, json: bool) -> Result<Captured, Failure> {
     let packet = wire::decode(fs::File::open(frame).map_err(internal)?).map_err(internal)?;
     match packet {
         wire::Packet::Ok {
             functions,
             diagnostics,
             script_entry,
+            applications,
+            application_env,
+            runtime_config,
         } => {
             for diagnostic in diagnostics {
                 diagnostic.source_excerpt(source, json).print(json);
             }
-            Ok((functions, script_entry))
+            let project = wire::Project {
+                applications,
+                application_env,
+                runtime_config,
+            };
+            Ok((functions, script_entry, project))
         }
         wire::Packet::SourceError { mut diagnostics } => {
             let last = diagnostics

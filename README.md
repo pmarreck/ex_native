@@ -65,8 +65,11 @@ does. Only dependency functions reachable from the root project, application
 callback modules, or an explicit `--entry` are converted for analysis. The
 walk follows direct calls, captures, protocol implementations, and the
 functions a module can receive through dispatch where its name appears as a
-value. This does not provide automatic OTP application startup, runtime
-configuration loading, or general framework compatibility.
+value. Application environment reads and writes with literal application
+and key atoms start from the project's configuration over each
+application's `.app` defaults. This does not provide automatic OTP
+application startup, `config/runtime.exs` evaluation, or general framework
+compatibility.
 The qualified project fixture uses local path dependencies on Linux AMD64.
 Umbrella projects, fetched Hex/Git dependencies, and native dependency builds
 are not yet qualified.

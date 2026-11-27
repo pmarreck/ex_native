@@ -5,6 +5,7 @@ fixtures=$2
 out=$3
 vendor=$4
 frontend=$5
+actor_vendor=$6
 setup project
 test_timeout=90s
 project=$work/project
@@ -87,6 +88,62 @@ run 1 exnative check "$work/unsupported" --native
 grep -Eq '^[[:space:]]*[0-9]+ \|.*System.cmd' "$stderr" ||
     { cat "$stderr" >&2; die 'dependency error lost its source excerpt'; }
 grep -Fq '/packages/helper/lib/helper.ex:' "$stderr" || die 'dependency error lost its source file'
+
+# Application environment: configuration over .app defaults, stores that
+# widen a key's layout, absent keys, and preloaded applications.
+appenv=$work/appenv
+cp -r --no-preserve=mode,ownership "$fixtures/appenv" "$appenv" || exit
+env_expected=$'"hello"\nnil\n7\n{:ok, [max: 10, min: 1]}\n:error\n{:fast, 3}\n"changed"\nnil\n1\n:auto\n5\n{:error, {:already_loaded, :native_env}}\n{:error, {:already_loaded, :env_helper}}\n'
+env_missing='** (ArgumentError) could not fetch application environment :never_set for application :native_env because configuration at :never_set was not set'
+env_build() {
+    local name=$1 cargo_home=$2
+    shift 2
+    run 0 exnative emit-rust "$appenv" "$@" --diagnostics json --out-dir "$work/$name"
+    check_json 'all(.[]; .severity != "error")'
+    run 0 env CARGO_HOME="$cargo_home" cargo build --manifest-path "$work/$name/Cargo.toml" \
+        --frozen --release --target x86_64-unknown-linux-musl
+}
+env_build env-native "$work/cargo" --native
+run 0 env -i PATH=/unavailable "$work/env-native/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$env_expected"
+mkdir -p "$work/cargo-actor" || exit
+cat > "$work/cargo-actor/config.toml" <<TOML
+[source.crates-io]
+replace-with = "vendored"
+[source.vendored]
+directory = "$actor_vendor"
+TOML
+env_build env-actor "$work/cargo-actor" --actor
+run 0 env -i PATH=/unavailable "$work/env-actor/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$env_expected"
+env_build env-missing "$work/cargo" --native --entry EnvEntrypoint.missing/0
+run 1 env -i PATH=/unavailable "$work/env-missing/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" $'before\n'
+grep -Fqx -- "$env_missing" "$stderr" || { cat "$stderr" >&2; die 'native fetch_env! error differs'; }
+pushd "$appenv" >/dev/null || exit
+run 0 mix run --no-start --no-compile -e 'EnvEntrypoint.main()'
+expect_bytes "$stdout" "$env_expected"
+run 1 mix run --no-start --no-compile -e 'EnvEntrypoint.missing()'
+expect_bytes "$stdout" $'before\n'
+grep -Fqx -- "$env_missing" "$stderr" || { cat "$stderr" >&2; die 'reference fetch_env! error differs'; }
+popd >/dev/null || exit
+
+# Values config/runtime.exs would set must never be silently skipped.
+cp -r --no-preserve=mode,ownership "$fixtures/appenv" "$work/env-runtime" || exit
+printf 'import Config\nconfig :native_env, greeting: "runtime"\n' > "$work/env-runtime/config/runtime.exs" || exit
+run 1 exnative check "$work/env-runtime" --native --diagnostics json
+check_json 'any(.[]; .code == "EXN-UNSUPPORTED" and (.message | contains("runtime.exs")))'
+env_reject() {
+    local name=$1 body=$2 code=$3 text=$4
+    cp -r --no-preserve=mode,ownership "$fixtures/appenv" "$work/$name" || exit
+    printf 'defmodule EnvEntrypoint do\n%s\nend\n' "$body" > "$work/$name/lib/env_entrypoint.ex" || exit
+    run 1 exnative check "$work/$name" --native --diagnostics json
+    check_json "any(.[]; .code == \"$code\" and (.message | contains(\"$text\")))"
+}
+env_reject env-dynamic-key $'  def main, do: IO.inspect(Application.get_env(:native_env, key()))\n  defp key, do: :greeting' \
+    EXN-TYPE 'needs a literal key'
+env_reject env-unknown-app '  def main, do: IO.inspect(Application.get_env(:not_in_project, :greeting))' \
+    EXN-CALL 'not part of this Mix project'
 
 # The frontend's dependency reachability walk.
 run 0 elixir -r "$frontend/reach.exs" "$fixtures/reach-test.exs"

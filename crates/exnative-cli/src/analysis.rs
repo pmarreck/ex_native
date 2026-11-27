@@ -1,3 +1,4 @@
+mod app_env;
 pub mod atom_words;
 mod bit_build;
 mod bit_fold;
@@ -20,7 +21,7 @@ use crate::numeric;
 use crate::shapes::{Shape, Shapes};
 use crate::type_predicate::TypePredicate;
 use crate::wire::{
-    Clause, DirectFloatFrame, Expr, Function, Implementation, Node, Pattern, PatternNode,
+    Clause, DirectFloatFrame, Expr, Function, Implementation, Node, Pattern, PatternNode, Project,
     RegexOption, RescueClause, StructInspection,
 };
 use serde::Serialize;
@@ -28,6 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::rc::Rc;
 
+pub use app_env::EnvCell;
 pub use bit_build::{BitPart, BitPartKind};
 pub use inspection::InspectionDocumentLayout;
 pub use math::MathFunction;
@@ -184,6 +186,7 @@ pub enum Adapter {
     InspectNest { explicit_mode: bool },
     ExceptionMessage,
     Argv,
+    ApplicationEnv(app_env::EnvOp),
     Join { separator: bool },
     IodataToBinary,
     RangeNew { step: bool },
@@ -386,6 +389,9 @@ impl Adapter {
             }),
             ("Exception", "message", 1) => Some(Self::ExceptionMessage),
             ("System", "argv", 0) => Some(Self::Argv),
+            ("Application", name, arity) => {
+                app_env::EnvOp::resolve(name, arity).map(Self::ApplicationEnv)
+            }
             ("math", name, arity) => MathFunction::resolve(name, arity).map(Self::Math),
             (module @ ("gen_tcp" | "inet"), name, arity) => {
                 TcpAdapter::resolve(module, name, arity).map(Self::Tcp)
@@ -743,6 +749,7 @@ impl Adapter {
             Self::Transfer(TransferKind::Throw) => "Kernel.throw/1",
             Self::Transfer(TransferKind::Exit) => "Kernel.exit/1",
             Self::Argv => "System.argv/0",
+            Self::ApplicationEnv(op) => op.name(),
             Self::EtfServe(EtfPayload::Int64) => "ExNative.ETF.serve_int64/1",
             Self::EtfServe(EtfPayload::Integer) => "ExNative.ETF.serve_integer/1",
             Self::EtfServe(EtfPayload::Binary) => "ExNative.ETF.serve_binary/1",
@@ -881,6 +888,7 @@ impl Adapter {
             | Self::InspectGroup
             | Self::InspectNest { .. } => "custom-inspect",
             Self::ExceptionMessage => "exception-message",
+            Self::ApplicationEnv(_) => "application-env",
             Self::StringToCharlist | Self::ListToString | Self::ListToCharlist => "utf8-chardata",
             Self::Grapheme(GraphemeOp::Codepoints | GraphemeOp::NextCodepoint) => "utf8-codepoints",
             Self::Grapheme(_) | Self::GraphemeRange(_) => "unicode-grapheme",
@@ -1217,6 +1225,7 @@ pub struct Program {
     pub transfer_type: Type,
     pub atom_words: atom_words::Domains,
     pub atom_inspections: BTreeMap<String, String>,
+    pub application_env: Vec<EnvCell>,
 }
 
 pub struct ActorFailures {
@@ -1547,6 +1556,7 @@ impl TypedExpr {
             | ExprKind::BadFunction(value)
             | ExprKind::BadBoolean { value, .. }
             | ExprKind::Raise(_, value, _)
+            | ExprKind::EnvWrite { value, .. }
             | ExprKind::Transfer(_, value, _)
             | ExprKind::ForUpdate { value, .. }
             | ExprKind::Project { value, .. }
@@ -1558,6 +1568,9 @@ impl TypedExpr {
                 (from_ref(body.as_ref()), &[], seed.as_deref())
             }
             ExprKind::ForCustomCollect { body, .. } => (from_ref(body.as_ref()), &[], None),
+            ExprKind::EnvRead {
+                present, absent, ..
+            } => (from_ref(present.as_ref()), &[], absent.as_deref()),
             ExprKind::ForTake { body, .. } | ExprKind::ForTakeItem(body) => {
                 (from_ref(body.as_ref()), &[], None)
             }
@@ -1812,6 +1825,7 @@ impl TypedExpr {
             | ExprKind::RegexReplacement
             | ExprKind::RegexReplacementCapture(_)
             | ExprKind::Argv
+            | ExprKind::EnvValue
             | ExprKind::RandomUniform
             | ExprKind::ForItem { .. }
             | ExprKind::ForSource { .. }
@@ -2610,6 +2624,19 @@ pub enum ExprKind {
         fields: [usize; 4],
     },
     Argv,
+    /// Reads an application environment cell. `present` sees the stored
+    /// value as `EnvValue`; `absent` runs when nothing is stored.
+    EnvRead {
+        cell: usize,
+        present: Box<TypedExpr>,
+        absent: Option<Box<TypedExpr>>,
+    },
+    EnvValue,
+    EnvWrite {
+        cell: usize,
+        layout: Type,
+        value: Box<TypedExpr>,
+    },
     LegacyRandomSeed(Box<TypedExpr>, Type),
     LegacyRandomUniform(Box<TypedExpr>),
     RandomUniform,
@@ -2707,6 +2734,7 @@ pub enum ForCollection {
 
 pub fn analyze(
     definitions: &[Function],
+    project: &Project,
     entry: FunctionId,
     target: Target,
 ) -> Result<Program, Diagnostic> {
@@ -2727,7 +2755,7 @@ pub fn analyze(
         .ok_or_else(|| {
             Diagnostic::error("EXN-ENTRY", format!("public entry {entry} is missing"))
         })?;
-    let mut analyzer = lower_functions(&functions, &entry, &function.span, target)?;
+    let mut analyzer = lower_functions(&functions, project, &entry, &function.span, target)?;
     analyzer.validate_recursive_maps()?;
     if analyzer.reachability.adapters.contains_key("rand.seed/2") {
         for function in analyzer.lowered.values() {
@@ -2825,6 +2853,7 @@ pub fn analyze(
         transfer_type,
         atom_words: BTreeMap::new(),
         atom_inspections,
+        application_env: analyzer.env.cells,
     };
     if program.reachability.capabilities.contains_key("etf-worker") {
         for function in program.functions.values() {
@@ -2994,11 +3023,13 @@ pub fn analyze(
 
 fn lower_functions<'a>(
     definitions: &'a BTreeMap<FunctionId, &'a Function>,
+    project: &'a Project,
     entry: &FunctionId,
     span: &Span,
     target: Target,
 ) -> Result<Analyzer<'a>, Diagnostic> {
     let mut shapes = Shapes::default();
+    let mut env_layouts = BTreeMap::new();
     let mut return_layouts = ReturnLayouts::new();
     let mut actor_message = None;
     let mut actor_exit = Type::Atom;
@@ -3010,6 +3041,9 @@ fn lower_functions<'a>(
         let mut analyzer = Analyzer {
             target,
             definitions,
+            project,
+            env: app_env::EnvState::default(),
+            env_layouts: env_layouts.clone(),
             lowered: BTreeMap::new(),
             instances: BTreeMap::new(),
             next_instance: 0,
@@ -3039,6 +3073,23 @@ fn lower_functions<'a>(
         };
         analyzer.visit(entry, &[], span)?;
         analyzer.retain_reached_functions(entry);
+        // Widen written application environment cells, then analyze again
+        // with every store's layout known.
+        let refined_env = analyzer.refined_environment();
+        if refined_env != analyzer.env_layouts {
+            remaining -= 1;
+            if remaining == 0 {
+                return Err(Diagnostic::error(
+                    "EXN-TYPE-UNRESOLVED",
+                    "application environment layouts did not stabilize",
+                )
+                .at(span));
+            }
+            shapes = analyzer.shapes;
+            env_layouts = refined_env;
+            return_layouts = ReturnLayouts::new();
+            continue;
+        }
         if target == Target::Actor {
             let mut messages = BTreeSet::new();
             let mut reasons = BTreeSet::from([Type::Atom]);
@@ -3205,6 +3256,9 @@ type ReturnLayouts = BTreeMap<FunctionId, BTreeMap<Vec<Type>, Type>>;
 struct Analyzer<'a> {
     target: Target,
     definitions: &'a BTreeMap<FunctionId, &'a Function>,
+    project: &'a Project,
+    env: app_env::EnvState,
+    env_layouts: BTreeMap<app_env::EnvKey, Type>,
     lowered: BTreeMap<FunctionId, LoweredFunction>,
     instances: BTreeMap<FunctionId, BTreeMap<Vec<Type>, FunctionId>>,
     next_instance: usize,
@@ -6990,6 +7044,9 @@ impl Analyzer<'_> {
                 )
             }
             Adapter::Argv => (Type::BinaryList, ExprKind::Argv),
+            Adapter::ApplicationEnv(op) => {
+                return self.lower_application_env(op, args.collect(), span);
+            }
             Adapter::Random(operation) => {
                 if self.target == Target::Actor {
                     return Err(self.actor_error(adapter.name(), span));

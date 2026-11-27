@@ -17,10 +17,32 @@ pub enum Packet {
         diagnostics: Vec<Diagnostic>,
         #[serde(default)]
         script_entry: Option<ScriptEntry>,
+        #[serde(default)]
+        applications: Vec<String>,
+        #[serde(default)]
+        application_env: Vec<ApplicationEnv>,
+        #[serde(default)]
+        runtime_config: Option<String>,
     },
     SourceError {
         diagnostics: Vec<Diagnostic>,
     },
+}
+
+/// A Mix project's applications and the environment a release starts with.
+#[derive(Default)]
+pub struct Project {
+    pub applications: Vec<String>,
+    pub application_env: Vec<ApplicationEnv>,
+    pub runtime_config: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApplicationEnv {
+    pub app: String,
+    pub key: String,
+    pub value: Expr,
 }
 
 #[derive(Deserialize)]

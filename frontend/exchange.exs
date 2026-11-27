@@ -27,8 +27,9 @@ defmodule ExNative.Frontend.Exchange do
 
     packet =
       case result do
-        {:ok, %{modules: modules, script_entry: entry}} ->
+        {:ok, %{modules: modules, script_entry: entry} = project} ->
           packet = %{status: "ok", functions: definitions(modules, source_path), diagnostics: diagnostics}
+          packet = add_project(packet, project, source_path)
 
           case entry do
             {module, name} -> Map.put(packet, :script_entry, %{module: module_name(module), name: Atom.to_string(name)})
@@ -47,6 +48,38 @@ defmodule ExNative.Frontend.Exchange do
     end
 
     File.write!(output, [<<"EXNF", 1::16, size::32>>, payload], [:exclusive])
+  end
+
+  # Mix projects also carry their application environment and whether
+  # config/runtime.exs would run before the application.
+  defp add_project(packet, %{applications: applications} = project, source_path) do
+    file =
+      [Path.join([source_path, "config", "config.exs"]), Path.join(source_path, "mix.exs")]
+      |> Enum.find(&File.regular?/1)
+      |> Path.expand()
+
+    environment =
+      for {app, key, value} <- project.application_env do
+        %{app: Atom.to_string(app), key: Atom.to_string(key), value: environment_value(app, key, value, file)}
+      end
+
+    Map.merge(packet, %{
+      applications: Enum.map(applications, &Atom.to_string/1),
+      application_env: environment,
+      runtime_config: project.runtime_config
+    })
+  end
+
+  defp add_project(packet, _project, _source_path), do: packet
+
+  defp environment_value(app, key, value, file) do
+    id = "application_env.#{app}.#{key}"
+    try do
+      expression(Macro.escape(value), id, file, nil)
+    rescue
+      ArgumentError ->
+        %{id: id, span: span(file, [], nil), node: unsupported("application environment value #{inspect(value)}")}
+    end
   end
 
   defp definitions(modules, file) do

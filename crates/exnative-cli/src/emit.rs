@@ -1,4 +1,5 @@
 mod actor_frames;
+mod app_env;
 mod bit_build;
 mod case;
 mod comprehension;
@@ -848,6 +849,14 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         emit_puts(&mut rust, channel, ty, representation);
     }
     tail::dispatchers(
+        program,
+        indices,
+        &mut rust,
+        &mut mappings,
+        representation,
+        runtime_errors,
+    );
+    app_env::cells(
         program,
         indices,
         &mut rust,
@@ -5772,6 +5781,37 @@ fn expression<'a>(
             }
         }
         ExprKind::Argv => rust.push_str("system_argv()"),
+        ExprKind::EnvValue => rust.push_str("_env_value.clone()"),
+        ExprKind::EnvRead {
+            cell,
+            present,
+            absent,
+            ..
+        } => app_env::read(
+            expr,
+            *cell,
+            present,
+            absent.as_deref(),
+            indices,
+            rust,
+            line,
+            mappings,
+            representation,
+        ),
+        ExprKind::EnvWrite {
+            cell,
+            layout,
+            value,
+        } => app_env::write(
+            *cell,
+            *layout,
+            value,
+            indices,
+            rust,
+            line,
+            mappings,
+            representation,
+        ),
         ExprKind::LegacyRandomSeed(seed, previous) => {
             rust.push_str("{ let _seed = ");
             expression(seed, indices, rust, line, mappings, representation);

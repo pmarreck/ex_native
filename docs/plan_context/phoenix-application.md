@@ -158,3 +158,40 @@ The reachability inventory reaches 761 external functions in 118 modules and
 `Task`, `Agent`, `DynamicSupervisor`, `:gen_statem`, `:persistent_term`,
 `:counters`, `Logger`, `:zlib`, `:crypto`, and the calendar modules. The first
 native analysis failure is `Application.load/1` in the acceptance entry.
+
+### Erlang code
+
+Owner decision on 2026-11-27: compile Erlang code as well, rather than
+rewriting Erlang libraries and OTP behavior by hand in Rust. Phoenix depends
+on Erlang dependencies such as `telemetry` and on OTP modules such as
+`gen_server`, `supervisor`, `proc_lib`, and the logger. Modules compiled with
+debug information keep their abstract code (`erl_abstract_code`), which the
+frontend can translate into the same exchange format it builds from Elixir
+definitions. Built-in functions implemented inside the BEAM, such as process
+primitives, ETS, sockets, and the cryptography and TLS NIFs, still need native
+implementations; the reachability inventory should measure which of them the
+application reaches. Elixir standard library functions keep their native
+adapters where those exist.
+
+The first measurement walked Erlang abstract code from the 324 external
+Erlang functions that the acceptance entry reaches. It reached about 3,200
+Erlang functions in 169 modules, mostly from `stdlib`, `kernel`, and Elixir's
+own Erlang modules. The remaining native surface was 205 built-in functions,
+161 of them in `erlang` and the rest in `prim_inet`, `prim_file`, `zlib`,
+`persistent_term`, `atomics`, and `counters`, plus 90 NIF stubs, chiefly in
+`ets`, `binary`, `zstd`, `maps`, and `lists`. The walk found 98 dynamic call
+sites. Calls into Elixir standard library modules without native adapters
+add more Erlang code, so these counts are a lower bound.
+
+Working design, a reversible choice recorded on 2026-11-27: lower each
+Erlang module to Core Erlang with the pinned OTP compiler and translate Core
+into the expanded Elixir definition format the frontend already consumes.
+Core Erlang makes Erlang's implicit pattern pinning and variables exported
+from case branches explicit, and the compiler has already expanded records,
+macros, and comprehensions. Reachability, pruning, closure lifting, and the
+exchange format then apply to Erlang modules unchanged. A translator
+prototype verifies itself differentially: the translated definitions compile
+as Elixir and must agree with the original module on every call. Its first
+runs agreed on all calls for `orddict`, `proplists`, and a sample module
+covering records, comprehensions, `try`, guards, and exported case
+variables.

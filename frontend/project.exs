@@ -13,7 +13,15 @@ defmodule ExNative.Frontend.Project do
             Mix.Task.run("loadconfig")
             case Mix.Task.run("compile", ["--return-errors", "--no-listeners"]) do
               {status, diagnostics} when status in [:ok, :noop] ->
-                {:ok, modules(path, entry), diagnostics}
+                {modules, applications} = modules(path, entry)
+                project = %{
+                  modules: modules,
+                  script_entry: nil,
+                  applications: applications,
+                  application_env: environment(applications),
+                  runtime_config: runtime_config()
+                }
+                {:ok, project, diagnostics}
 
               {:error, diagnostics} ->
                 {:error, RuntimeError.exception("Mix project compilation failed"), diagnostics}
@@ -29,8 +37,8 @@ defmodule ExNative.Frontend.Project do
 
     {result, returned} =
       case result do
-        {:ok, modules, diagnostics} ->
-          {{:ok, %{modules: modules, script_entry: nil}}, diagnostics}
+        {:ok, project, diagnostics} ->
+          {{:ok, project}, diagnostics}
 
         {:error, error, diagnostics} ->
           {{:error, error}, diagnostics}
@@ -75,27 +83,47 @@ defmodule ExNative.Frontend.Project do
 
     {reachable, functions} = reachable(loaded, roots, applications, entry)
 
-    loaded
-    |> Enum.filter(fn {_app, module, _binary, _info} -> MapSet.member?(reachable, module) end)
-    |> Enum.group_by(&elem(&1, 0), fn {_app, module, binary, _info} -> {module, binary} end)
-    |> Enum.reduce(%{}, fn {app, bytecode}, modules ->
-      captured =
-        for {module, info} <- Capture.compiled_modules(bytecode), into: %{} do
-          info = Map.put(info, :project_source, info.file)
-          info =
-            if app in roots do
-              Map.put(info, :entry_source, entry_source)
-            else
-              # Struct construction reads the generated __struct__ functions.
-              kept = Enum.filter(info.definitions, fn {{name, arity}, _, _, _} ->
-                name == :__struct__ or MapSet.member?(functions, {module, name, arity})
-              end)
-              %{info | definitions: kept}
-            end
-          {module, info}
-        end
-      Map.merge(modules, captured)
-    end)
+   captured =
+      loaded
+      |> Enum.filter(fn {_app, module, _binary, _info} -> MapSet.member?(reachable, module) end)
+      |> Enum.group_by(&elem(&1, 0), fn {_app, module, binary, _info} -> {module, binary} end)
+      |> Enum.reduce(%{}, fn {app, bytecode}, modules ->
+        converted =
+          for {module, info} <- Capture.compiled_modules(bytecode), into: %{} do
+            info = Map.put(info, :project_source, info.file)
+            info =
+              if app in roots do
+                Map.put(info, :entry_source, entry_source)
+              else
+                # Struct construction reads the generated __struct__ functions.
+                kept = Enum.filter(info.definitions, fn {{name, arity}, _, _, _} ->
+                  name == :__struct__ or MapSet.member?(functions, {module, name, arity})
+                end)
+                %{info | definitions: kept}
+              end
+            {module, info}
+          end
+        Map.merge(modules, converted)
+      end)
+
+    {captured, Enum.map(applications, &elem(&1, 0))}
+  end
+
+  # The application environment a release of this project starts with: each
+  # application's .app defaults overridden by the loaded configuration. Mix
+  # loaded the configuration persistently, so loading the application now
+  # keeps configured values over defaults.
+  defp environment(applications) do
+    for app <- applications, _ = Application.load(app), {key, value} <- Application.get_all_env(app),
+        is_atom(key),
+        do: {app, key, value}
+  end
+
+  # Mix evaluates config/runtime.exs before running a project. Report it so
+  # the compiler never reads configuration without it.
+  defp runtime_config do
+    path = Mix.Project.config()[:config_path] |> Path.dirname() |> Path.join("runtime.exs") |> Path.expand()
+    if File.regular?(path), do: path
   end
 
   defp elixir_debug_info(binary) do

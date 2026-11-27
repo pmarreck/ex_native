@@ -547,7 +547,9 @@ impl Proof<'_> {
             | ExprKind::BinaryCopy(..)
             | ExprKind::Project { .. }
             | ExprKind::Struct(_)
-            | ExprKind::ListEndpoint { .. } => {
+            | ExprKind::ListEndpoint { .. }
+            | ExprKind::EnvRead { .. }
+            | ExprKind::EnvWrite { .. } => {
                 for child in expr.children() {
                     self.expression(child, bindings)?;
                 }
@@ -572,6 +574,7 @@ impl Proof<'_> {
             | ExprKind::CollectorValue(_)
             | ExprKind::ForTakeResult
             | ExprKind::BitOffset(_)
+            | ExprKind::EnvValue
             | ExprKind::Argv => Ok(None),
             ExprKind::BadArity {
                 arguments: value, ..
