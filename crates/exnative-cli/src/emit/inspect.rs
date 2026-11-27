@@ -595,6 +595,24 @@ fn keyword_item(ty: Type, shapes: &Shapes, render: bool) -> Option<String> {
                 "!item.0.starts_with(\"Elixir.\")".into()
             })
         }
+        // A pair whose key may be an atom or another term, such as a
+        // proplist, is a keyword item when its key is an atom.
+        Some(Shape::Tuple(fields))
+            if let [key @ Type::Shape(id), value] = fields.as_slice()
+                && let Some(Shape::Union(keys)) = shapes.get(*key)
+                && let Some(index) = keys.iter().position(|&key| key == Type::Atom) =>
+        {
+            Some(if render {
+                let nested = function(*value);
+                format!(
+                    "match &item.0 {{ Shape{id}::V{index}(key) => {{ out.keyword(key); {nested}(out, &item.1); }} _ => unreachable!(\"keyword item was checked\"), }}"
+                )
+            } else {
+                format!(
+                    "matches!(&item.0, Shape{id}::V{index}(key) if !key.starts_with(\"Elixir.\"))"
+                )
+            })
+        }
         Some(Shape::Union(members)) => {
             let Type::Shape(id) = ty else { unreachable!() };
             let mut arms = String::new();

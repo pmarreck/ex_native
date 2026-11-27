@@ -1,3 +1,5 @@
+Code.require_file("case_funs.ex", __DIR__)
+
 defmodule ErlangTranslationCases do
   @moduledoc false
   # Calls for the Erlang translation oracle: hand-picked edge cases plus
@@ -69,8 +71,8 @@ defmodule ErlangTranslationCases do
       for(l <- @inputs, n <- [1, 2], do: {:split, [n, l]}) ++
       for(l <- @inputs, do: {:keyfind, [:k, 1, l]}) ++
       for(l <- @inputs, do: {:zip, [l, l]}) ++
-      for(l <- @inputs, do: {:foldl, [fn x, acc -> [x | acc] end, [], l]}) ++
-      for(l <- @inputs, do: {:filtermap, [fn x -> is_integer(x) and {true, x * 2} end, l]})
+      for(l <- @inputs, do: {:foldl, [&ErlangTranslationCases.Funs.cons/2, [], l]}) ++
+      for(l <- @inputs, do: {:filtermap, [&ErlangTranslationCases.Funs.double_integer/1, l]})
   end
 
   defp random_lists do
@@ -92,7 +94,7 @@ defmodule ErlangTranslationCases do
       {:nthtail, [:rand.uniform(5) - 1, list]},
       {:split, [:rand.uniform(5) - 1, list]},
       {:partition, [&is_integer/1, list]},
-      {:foldr, [fn x, acc -> [x | acc] end, [:end], list]},
+      {:foldr, [&ErlangTranslationCases.Funs.cons/2, [:end], list]},
       {:flatten, [[list, [random_list(1)]]]},
       {:zip3, [list, list, list]},
       {:unzip, [pairs]},
@@ -226,9 +228,9 @@ defmodule ErlangTranslationCases do
       {:fetch, [key, dict]},
       {:update_counter, [key, 1, Enum.map(dict, fn {k, _} -> {k, 0} end)]},
       {:append, [key, :x, Enum.map(dict, fn {k, _} -> {k, []} end)]},
-      {:merge, [fn _k, a, b -> {a, b} end, dict, :orddict.from_list([{key, :other}])]},
-      {:filter, [fn k, _ -> rem(k, 2) == 0 end, dict]},
-      {:fold, [fn k, v, acc -> [{v, k} | acc] end, [], dict]}
+      {:merge, [&ErlangTranslationCases.Funs.pair_values/3, dict, :orddict.from_list([{key, :other}])]},
+      {:filter, [&ErlangTranslationCases.Funs.even_key/2, dict]},
+      {:fold, [&ErlangTranslationCases.Funs.swap_cons/3, [], dict]}
     ])
   end
 

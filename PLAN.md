@@ -17,11 +17,13 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 	- [x] Resolve calls through module parameters when every call passes a literal module, directly or forwarded, for Elixir and translated Erlang (done 2026-11-27 08:25 EST; commit r415).
 	- [ ] Compile the KeyError path from Keyword.fetch!/2, which stops at Kernel.validate_struct!/3 inspecting the map KeyError.__struct__/1 builds with a dynamic key, then rerun the Phoenix probe (context: docs/plan_context/phoenix-application.md).
 - [ ] Translate Erlang abstract code from captured dependencies and OTP modules into the native exchange format, keeping native implementations only for BEAM built-in functions (owner decision 2026-11-27; context: docs/plan_context/phoenix-application.md).
-	- [ ] Compile the Erlang translation oracle corpus natively and compare each function's results with BEAM, recording native coverage per module; the BEAM-only oracle proves the translation, not native support (owner request 2026-11-27; context: docs/plan_context/erlang-native-coverage.md).
-	- [ ] Keep a manifest of the oracle functions that compile natively and match BEAM, checked by ./test, so native Erlang coverage cannot shrink silently.
-	- [ ] Close the native gaps the oracle survey finds, by category: built-in functions, charlists, processes, and error handling.
-	- [x] Capture Elixir standard library and OTP functions the program reaches when no native adapter covers the call, with the compiler naming its adapters to the frontend (done 2026-11-27 05:40 EST; commit r407).
-	- [x] Define the pure lists key, member, and reverse built-in functions in Erlang, checked against the BIFs, with BEAM's argument error reports (done 2026-11-27 06:20 EST; commit r409).
+	- [x] Compile the Erlang translation oracle corpus natively and compare each function's results with BEAM. Answer: 62 of 157 functions compile natively and match BEAM after fixing keyword-list inspection the comparison found (context: docs/plan_context/erlang-native-coverage.md) (done 2026-11-27 10:05 EST; commit r416).
+	- [x] Keep a manifest of the oracle functions that compile natively and match BEAM, checked by ./test as `erlangNative`, so native Erlang coverage cannot shrink silently (done 2026-11-27 10:05 EST; commit r416).
+	- [ ] Close the native gaps the oracle survey finds, adding each newly native function to the manifest (context: docs/plan_context/erlang-native-coverage.md).
+		- [ ] Lower erlang:error/2 with an argument list, which OTP uses for badarg, as Elixir reports it.
+		- [ ] Compile grapheme segmentation through unicode_util and unicode:characters_to_list/1,2 natively, which every `string` function needs.
+		- [ ] Define maps:keys/1, maps:remove/2, erlang:binary_to_list/1, and erlang:apply/3 natively.
+		- [ ] Accept map keys and ordered comparisons over non-scalar layouts, and arithmetic on operands not proven to be integers, where the oracle needs them.
 	- [x] Read environment variables natively through os:getenv/1 and typed System.get_env/1,2 and fetch_env/1 adapters, with BEAM's name errors and byte-wise decoding of non-UTF-8 values (done 2026-11-27 06:35 EST; commit r410).
 	- [x] Support the process dictionary with literal keys in native programs, with typed cells shared with the application environment, and infer accumulator returns built with ++ and lists:reverse so Keyword.merge and Config's deep merge compile (done 2026-11-27 06:50 EST; commit r411).
 	- [ ] Implement the remaining built-in functions that captured library code reaches, starting with those the Phoenix probe needs, such as binary:match/2.

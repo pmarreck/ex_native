@@ -238,6 +238,35 @@
         bash ${./tests/erlang/check.sh} ${./tests/cli-helpers.sh} ${./tests/erlang} ${./frontend}
         touch "$out"
       '';
+      # The translation oracle's cases as a Mix project, its native build,
+      # and a byte comparison with BEAM (tests/erlang/native.sh).
+      erlangNativeProject = pkgs.runCommand "exnative-erlang-native-project" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        LANG = "C.UTF-8";
+      } ''
+        export HOME="$TMPDIR"
+        elixir ${./tests/erlang/native_oracle.exs} ${./tests/erlang} "$out" ${./tests/erlang/native-manifest.txt}
+      '';
+      erlangNativeApplication = builder {
+        src = pkgs.runCommand "exnative-generated-erlang-native" {
+          nativeBuildInputs = [ compiler elixir beam.erlang ];
+          ERL_FLAGS = "+S 2:2";
+          LANG = "C.UTF-8";
+        } ''
+          export HOME="$TMPDIR"
+          cp -r --no-preserve=mode,ownership ${erlangNativeProject} project
+          exnative emit-rust project --entry 'NativeOracle.main/0' --target native --out-dir "$out"
+        '';
+        cargoVendor = bigintVendor;
+        ryu = floatShort;
+      };
+      erlangNative = pkgs.runCommand "exnative-erlang-native-check" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        LANG = "C.UTF-8";
+      } ''
+        bash ${./tests/erlang/native.sh} ${./tests/cli-helpers.sh} ${erlangNativeProject} ${erlangNativeApplication} ${./tests/erlang/native-manifest.txt}
+        touch "$out"
+      '';
       pathExport = pkgs.runCommand "exnative-path-export" {
         nativeBuildInputs = [ pkgs.gnutar ];
       } ''
@@ -2287,7 +2316,7 @@
         sdk-link = macosSdkLinkCheck;
       };
       checks.${system} = {
-        inherit projectLoading erlangTranslation;
+        inherit projectLoading erlangTranslation erlangNative;
         phoenixBeam = phoenixAcceptance.beamCheck;
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
