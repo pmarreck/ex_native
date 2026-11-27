@@ -182,3 +182,28 @@ the integer 0), `Enum.zip/2`, and keeping the append writer across loop
 iterations. Persistent maps still allocate a map header, a trie node and its
 entry vector for every update, so update-heavy small maps trail BEAM by a
 wide margin.
+
+Labeled run: ExNative r411-d23ad5, Elixir 1.20.5, OTP 28.5.0.8, `--fast`, `./bm --samples 5 --cores 12`
+pinned to CPUs 32 through 44, warmed medians in milliseconds against
+precompiled BEAM, one CPU.
+
+| Workload | ExNative | Elixir | Speedup |
+| --- | ---: | ---: | ---: |
+| Prime counting | 24.5 | 25.0 | 1.02x |
+| 2D distance sums | 43.7 | 63.4 | 1.45x |
+| UTF-8 split and join | 25.5 | 70.2 | 2.75x |
+| Binary record decoding | 22.8 | 28.4 | 1.25x |
+| Binary literal dispatch | 42.8 | 53.4 | 1.25x |
+| Unaligned binary decoding | 24.8 | 28.6 | 1.15x |
+| Binary append and checksum | 58.6 | 55.8 | 0.95x |
+| List pipelines | 35.7 | 60.3 | 1.69x |
+| List sort and sum | 207.1 | 571.5 | 2.76x |
+| Nested map updates | 52.2 | 110.1 | 2.11x |
+| put_in and update_in | 121.1 | 38.5 | 0.32x |
+| Integer loops | 24.1 | 61.4 | 2.55x |
+| Trigonometric sums | 32.7 | 101.7 | 3.11x |
+| Actor Mandelbrot | 148.8 | 764.8 | 5.14x |
+
+The put_in and update_in row is the one large loss: every update on a
+persistent map allocates, while BEAM copies a two-entry flat map in a bump
+allocation.
