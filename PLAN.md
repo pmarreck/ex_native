@@ -9,9 +9,13 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 ## Future framework compatibility
 
 - [ ] Compile and deploy a full Phoenix application, including a LiveView example, embedded templates, framework runtime dependencies, and packaged assets, with differential application tests and representative benchmarks (context: docs/plan_context/phoenix-application.md).
+	- [ ] Evaluate config/runtime.exs natively before the entry runs, the first diagnostic of the native Phoenix probe since r405 (context: docs/plan_context/phoenix-application.md).
 - [ ] Translate Erlang abstract code from captured dependencies and OTP modules into the native exchange format, keeping native implementations only for BEAM built-in functions (owner decision 2026-11-27; context: docs/plan_context/phoenix-application.md).
 	- [x] Translate Core Erlang into expanded Elixir definitions and verify the translation differentially against OTP modules and Erlang fixtures (done 2026-11-27 04:10 EST; commit r405).
-	- [ ] Capture Erlang dependency and OTP modules in project loading so reachability, pruning, and the exchange format include them, with a native differential test against an Erlang dependency.
+	- [x] Capture Erlang dependency modules in project loading so reachability, pruning, and the exchange format include them, with a native differential test against an Erlang dependency (done 2026-11-27 04:40 EST; commit r406).
+	- [ ] Capture OTP Erlang modules the program reaches when no native adapter covers the call, which needs the backend to tell the frontend which functions its adapters implement.
+	- [ ] Support Erlang `catch` expressions, which need a native stacktrace value for errors.
+	- [ ] Lower `erlang:error/1` reasons that Elixir converts into other exceptions, such as `badarg` and `{badkey, Key}`, to those exceptions.
 	- [ ] Implement the BEAM built-in functions and NIFs that the translated OTP code reaches, natively.
 - [ ] Qualify IPv6 TCP/UDP, DNS, TLS, HTTP/WebSockets, Plug/session behavior, and real Ecto/PostgreSQL integration for the Phoenix application; inventory other database adapters and development tooling gaps (context: docs/plan_context/phoenix-application.md).
 

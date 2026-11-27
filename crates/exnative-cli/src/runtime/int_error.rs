@@ -77,6 +77,10 @@ enum RuntimeError {
     ProcessRegistration(String, &'static str),
     BadBoolean(&'static str, String),
     TypedBadBoolean(&'static str, Box<MatchExceptionTerm>),
+    // erlang:error/1 with a reason Elixir does not convert: the inspected
+    // term, or the term itself when a catch site needs it.
+    Erlang(String),
+    TypedErlang(Box<MatchExceptionTerm>),
     IntegerInvariant,
     AtomWordInvariant,
 }
@@ -254,7 +258,9 @@ impl RuntimeError {
             Self::TryClause(_) => "TryClauseError",
             Self::CondClause => "CondClauseError",
             Self::BadBoolean(..) | Self::TypedBadBoolean(..) => "BadBooleanError",
-            Self::InvalidTimeout | Self::ProcessNoProc => "ErlangError",
+            Self::InvalidTimeout | Self::ProcessNoProc | Self::Erlang(_) | Self::TypedErlang(_) => {
+                "ErlangError"
+            }
             Self::Io(_)
             | Self::IntegerInvariant
             | Self::AtomWordInvariant
@@ -554,6 +560,8 @@ impl std::fmt::Display for RuntimeError {
             ),
             Self::BadBoolean(operation, value) => write!(formatter, "** (BadBooleanError) expected a boolean on left-side of {operation:?}, got:\n\n    {value}\n"),
             Self::TypedBadBoolean(operation, value) => write!(formatter, "** (BadBooleanError) expected a boolean on left-side of {operation:?}, got:\n\n    {value:?}\n"),
+            Self::Erlang(reason) => write!(formatter, "** (ErlangError) Erlang error: {reason}"),
+            Self::TypedErlang(reason) => write!(formatter, "** (ErlangError) Erlang error: {reason:?}"),
             Self::IntegerInvariant => {
                 formatter.write_str("error[EXN-INTERNAL]: invalid integer constant or range proof")
             }

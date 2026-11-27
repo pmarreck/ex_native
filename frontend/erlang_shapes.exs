@@ -54,7 +54,22 @@ defmodule ExNative.Frontend.Erlang.Shapes do
 
     :compiler_generated in :cerl.get_ann(clause) and primop?(body, :match_fail) and
       failure_tag(hd(:cerl.primop_args(body))) == tag and
-      (tag != :case_clause or reports_subject?(clause, hd(:cerl.primop_args(body))))
+      (tag not in [:case_clause, :badmatch] or reports_subject?(clause, hd(:cerl.primop_args(body))))
+  end
+
+  # A match such as {ok, V} = X lowers to a case with one unguarded clause
+  # and a generated badmatch clause reporting the subject, which is what an
+  # Elixir assignment raises. Returns that clause.
+  def assignment_case(node) do
+    with [clause, failure] <- :cerl.case_clauses(node),
+         [_pattern] <- :cerl.clause_pats(clause),
+         guard = :cerl.clause_guard(clause),
+         true <- :cerl.is_c_atom(guard) and :cerl.atom_val(guard) == true,
+         true <- generated_failure?(failure, :badmatch) do
+      {:ok, clause}
+    else
+      _ -> :error
+    end
   end
 
   # Elixir reports the case subject itself, so the generated clause must
@@ -84,6 +99,57 @@ defmodule ExNative.Frontend.Erlang.Shapes do
 
       _ ->
         nil
+    end
+  end
+
+  # A clause that matches every tuple with this tag and size: the tag
+  # literal followed by distinct variables, with no guard.
+  def any_record_clause?(clause, tag, size) do
+    with [pattern] <- :cerl.clause_pats(clause),
+         :tuple <- :cerl.type(pattern),
+         [first | rest] <- :cerl.tuple_es(pattern),
+         true <- length(rest) + 1 == size,
+         true <- :cerl.type(first) == :literal and :cerl.concrete(first) == tag,
+         true <- Enum.all?(rest, &(:cerl.type(&1) == :var)),
+         true <- length(Enum.uniq_by(rest, &:cerl.var_name/1)) == length(rest),
+         guard = :cerl.clause_guard(clause),
+         true <- :cerl.is_c_atom(guard) and :cerl.atom_val(guard) == true do
+      true
+    else
+      _ -> false
+    end
+  end
+
+  # The clauses of a try handler written as a case over its class, reason,
+  # and stacktrace variables, without the compiler-generated re-raise. Each
+  # remaining clause must match the stacktrace with a variable, and no
+  # clause may refer to the handler variables directly.
+  def handler_clauses(handler, evars) do
+    with :case <- :cerl.type(handler),
+         true <- same_vars?(:cerl.case_arg(handler), evars),
+         clauses = Enum.reject(:cerl.case_clauses(handler), &reraise?/1),
+         true <- Enum.all?(clauses, &(length(:cerl.clause_pats(&1)) == 3 and :cerl.type(List.last(:cerl.clause_pats(&1))) == :var)),
+         names = MapSet.new(evars, &:cerl.var_name/1),
+         true <- Enum.all?(clauses, fn clause ->
+           used = :cerl_trees.free_variables(:cerl.c_seq(:cerl.clause_guard(clause), :cerl.clause_body(clause)))
+           MapSet.disjoint?(names, MapSet.new(used))
+         end) do
+      {:ok, clauses}
+    else
+      _ -> :error
+    end
+  end
+
+  defp reraise?(clause) do
+    body = :cerl.clause_body(clause)
+
+    with true <- :compiler_generated in :cerl.get_ann(clause),
+         true <- primop?(body, :raise),
+         [_class, reason, stack] <- :cerl.clause_pats(clause),
+         [raised_stack, raised_reason] <- :cerl.primop_args(body) do
+      same_var?(raised_stack, stack) and same_var?(raised_reason, reason)
+    else
+      _ -> false
     end
   end
 

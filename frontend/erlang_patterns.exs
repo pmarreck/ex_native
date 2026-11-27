@@ -17,7 +17,23 @@ defmodule ExNative.Frontend.Erlang.Patterns do
   def bind(env, var) do
     name = :cerl.var_name(var)
     ast = fresh(name)
+    env = Map.update(env, :records, %{}, &Map.delete(&1, name))
     {%{env | vars: Map.put(env.vars, name, ast)}, ast}
+  end
+
+  # The record tag and size a variable is known to match, from an alias
+  # pattern such as #state{} = State.
+  def known_record(env, var), do: Map.get(Map.get(env, :records, %{}), :cerl.var_name(var))
+
+  defp remember_record(env, var, pattern) do
+    with :tuple <- :cerl.type(pattern),
+         [tag | _] = fields <- :cerl.tuple_es(pattern),
+         :literal <- :cerl.type(tag),
+         tag when is_atom(tag) <- :cerl.concrete(tag) do
+      Map.update(env, :records, %{:cerl.var_name(var) => {tag, length(fields)}}, &Map.put(&1, :cerl.var_name(var), {tag, length(fields)}))
+    else
+      _ -> env
+    end
   end
 
   def fresh(name) do
@@ -57,7 +73,7 @@ defmodule ExNative.Frontend.Erlang.Patterns do
       :alias ->
         {env, pattern} = pattern(:cerl.alias_pat(node), env)
         {env, var} = bind(env, :cerl.alias_var(node))
-        {env, {:=, [], [pattern, var]}}
+        {remember_record(env, :cerl.alias_var(node), :cerl.alias_pat(node)), {:=, [], [pattern, var]}}
 
       :cons ->
         {env, [head, tail]} = patterns([:cerl.cons_hd(node), :cerl.cons_tl(node)], env)

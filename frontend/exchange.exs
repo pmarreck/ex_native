@@ -105,6 +105,7 @@ defmodule ExNative.Frontend.Exchange do
         origin = span(file, meta, nil)
         id = "#{module}.#{name}/#{arity}"
         body = implementation(prepare_struct_calls(clauses, modules), id, file, origin)
+        body = if Map.has_key?(info, :erlang_natives), do: without_clause_heads(body), else: body
         body = annotate_receive_timeout(body, Map.get(info.receive_timeout_frames, key), file)
         frames = Map.get(info.with_frames, key, [])
         {body, with_helpers} = annotate_with_frames(body, frames)
@@ -417,6 +418,13 @@ defmodule ExNative.Frontend.Exchange do
     }
   end
 
+  # Elixir blames clauses only for Elixir modules; a function clause error
+  # in Erlang code reports just the arguments.
+  defp without_clause_heads(%{kind: "clauses", clauses: clauses} = body),
+    do: %{body | clauses: Enum.map(clauses, &Map.put(&1, :head, nil))}
+
+  defp without_clause_heads(body), do: body
+
   defp guard_head({{:., _, [:erlang, operation]}, _, [left, right]}, parent)
        when operation in [:andalso, :orelse] do
     # Clause blame groups boolean branches by precedence and formats each check on its own.
@@ -472,6 +480,13 @@ defmodule ExNative.Frontend.Exchange do
       version when is_integer(version) -> %{kind: "variable", version: version}
       _ -> unsupported("unresolved variable #{name}")
     end
+  end
+
+  # Translated Erlang marks its local calls, because an Erlang function may
+  # be named like an Elixir special form, such as uri_string:unquote/1.
+  defp node({name, [{:erlang_local, true} | _], args}, id, file, origin)
+       when is_atom(name) and is_list(args) do
+    call(nil, name, args, id, file, origin)
   end
 
   defp node({:__block__, _, items}, id, file, origin) do

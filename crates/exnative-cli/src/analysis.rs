@@ -266,6 +266,7 @@ pub enum Adapter {
     BinaryCopy,
     TupleSize,
     TupleElement,
+    TupleSetElement,
     BitSize,
     ByteSize,
     BinaryPart,
@@ -599,6 +600,7 @@ impl Adapter {
             ("String", "duplicate", 2) | ("binary", "copy", 2) => Some(Self::BinaryCopy),
             ("erlang" | "Kernel", "tuple_size", 1) => Some(Self::TupleSize),
             ("Kernel", "elem", 2) => Some(Self::TupleElement),
+            ("erlang", "setelement", 3) => Some(Self::TupleSetElement),
             ("erlang" | "Kernel", "bit_size", 1) => Some(Self::BitSize),
             ("erlang" | "Kernel", "byte_size", 1) => Some(Self::ByteSize),
             ("erlang" | "Kernel", "binary_part", 3) => Some(Self::BinaryPart),
@@ -869,6 +871,7 @@ impl Adapter {
             Self::BinaryCopy => "binary.copy/2",
             Self::TupleSize => "Kernel.tuple_size/1",
             Self::TupleElement => "Kernel.elem/2",
+            Self::TupleSetElement => "erlang.setelement/3",
             Self::BitSize => "Kernel.bit_size/1",
             Self::ByteSize => "Kernel.byte_size/1",
             Self::BinaryPart => "Kernel.binary_part/3",
@@ -986,7 +989,7 @@ impl Adapter {
             Self::StreamUnfold => "stream-unfold",
             Self::StreamResource => "stream-resource",
             Self::BinaryCopy => "binary-copy",
-            Self::TupleSize | Self::TupleElement => "typed-tuple",
+            Self::TupleSize | Self::TupleElement | Self::TupleSetElement => "typed-tuple",
             Self::BitSize | Self::ByteSize => "bit-segments",
             Self::BinaryPart | Self::BinaryPartPair => "binary-part",
         }
@@ -1307,6 +1310,12 @@ impl Program {
                 {
                     terms.insert(ty);
                 }
+                if self.reachability.capabilities.contains_key("catch-error")
+                    && let Some(ty) = erlang_error_term(&expr.kind)
+                    && can_retain_exception_term(&self.shapes, self.target, ty)
+                {
+                    terms.insert(ty);
+                }
             });
         }
         terms.into_iter().collect()
@@ -1557,6 +1566,7 @@ impl TypedExpr {
             | ExprKind::BadBoolean { value, .. }
             | ExprKind::Raise(_, value, _)
             | ExprKind::EnvWrite { value, .. }
+            | ExprKind::ErlangRaise { reason: value, .. }
             | ExprKind::Transfer(_, value, _)
             | ExprKind::ForUpdate { value, .. }
             | ExprKind::Project { value, .. }
@@ -1610,6 +1620,7 @@ impl TypedExpr {
             | ExprKind::ListDuplicate(left, right) => (from_ref(left), from_ref(right), None),
             ExprKind::TrimPattern(_, value, pattern) => (from_ref(value), from_ref(pattern), None),
             ExprKind::BinaryCopy(text, count) => (from_ref(text), from_ref(count), None),
+            ExprKind::TupleSet { tuple, value, .. } => (from_ref(tuple), from_ref(value), None),
             ExprKind::BadMap { value, arguments } => (from_ref(value), from_ref(arguments), None),
             ExprKind::ListFlatten { list, tail } => (from_ref(list), &[], tail.as_deref()),
             ExprKind::MapFetch {
@@ -1924,6 +1935,7 @@ impl TypedExpr {
     pub fn diverges(&self) -> bool {
         match &self.kind {
             ExprKind::BadBoolean { .. }
+            | ExprKind::ErlangRaise { .. }
             | ExprKind::BadMap { .. }
             | ExprKind::BadArity { .. }
             | ExprKind::BadFunction(_)
@@ -2047,6 +2059,8 @@ pub enum RawErrorKind {
     Raised(RaiseKind),
     Match(MatchException, Type),
     BadBoolean(Type),
+    /// An erlang:error/1 reason, caught as the term itself.
+    Term(Type),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -2371,6 +2385,11 @@ pub enum ExprKind {
         value: Box<TypedExpr>,
         origin: Option<FunctionId>,
     },
+    /// erlang:error/1 with a reason that Elixir reports as ErlangError.
+    ErlangRaise {
+        reason: Box<TypedExpr>,
+        origin: Option<FunctionId>,
+    },
     BadMap {
         value: Box<TypedExpr>,
         arguments: Box<TypedExpr>,
@@ -2522,6 +2541,13 @@ pub enum ExprKind {
     Project {
         value: Box<TypedExpr>,
         projection: Projection,
+    },
+    /// A copy of a tuple with one field replaced, as erlang:setelement/3
+    /// returns; `index` counts from zero.
+    TupleSet {
+        tuple: Box<TypedExpr>,
+        index: usize,
+        value: Box<TypedExpr>,
     },
     DynamicTupleElement {
         tuple: Box<TypedExpr>,
@@ -5371,7 +5397,9 @@ impl Analyzer<'_> {
             let special = if let ExprKind::Raise(kind, _, _) = kind {
                 Some(RawErrorKind::Raised(*kind))
             } else {
-                bad_boolean_term(kind).map(RawErrorKind::BadBoolean)
+                bad_boolean_term(kind)
+                    .map(RawErrorKind::BadBoolean)
+                    .or_else(|| erlang_error_term(kind).map(RawErrorKind::Term))
             };
             special.into_iter().chain(
                 match_exception_terms(kind)
@@ -5415,6 +5443,16 @@ impl Analyzer<'_> {
                         Some("badbool"),
                     )
                 }
+                RawErrorKind::Term(term) => {
+                    if !can_retain_exception_term(&self.shapes, self.target, term) {
+                        return Err(self.reject(
+                            "EXN-TYPE",
+                            "the error term cannot cross this catch boundary",
+                            &body.span,
+                        ));
+                    }
+                    (term, None)
+                }
             };
             variants.insert(source, layout);
             tagged.push((layout, tag));
@@ -5423,6 +5461,54 @@ impl Analyzer<'_> {
             reason: self.shapes.union_with_tags(tagged),
             variants,
         })
+    }
+
+    // Elixir converts these erlang:error/1 reasons into other exceptions
+    // (ErlangError.normalize/2). A reason that is statically none of them
+    // is reported as ErlangError with the inspected term.
+    fn reported_as_erlang_error(&self, reason: &TypedExpr) -> bool {
+        const ATOMS: [&str; 6] = [
+            "badarg",
+            "badarith",
+            "system_limit",
+            "cond_clause",
+            "undef",
+            "function_clause",
+        ];
+        const TUPLES: [(&str, usize); 11] = [
+            ("badarity", 2),
+            ("badfun", 2),
+            ("badmatch", 2),
+            ("badmap", 2),
+            ("badbool", 3),
+            ("badkey", 2),
+            ("badkey", 3),
+            ("case_clause", 2),
+            ("else_clause", 2),
+            ("try_clause", 2),
+            ("badarg", 2),
+        ];
+        let atom_free = |ty: Type| {
+            self.shapes.alternatives(&ty).iter().all(|&member| {
+                member != Type::Atom && !matches!(self.shapes.get(member), Some(Shape::Tuple(_)))
+            })
+        };
+        match &reason.kind {
+            ExprKind::Atom(name) => !ATOMS.contains(&name.as_str()),
+            ExprKind::Tuple(items) => match items.first() {
+                Some(TypedExpr {
+                    kind: ExprKind::Atom(tag),
+                    ..
+                }) => !TUPLES.contains(&(tag.as_str(), items.len())),
+                Some(first) => self
+                    .shapes
+                    .alternatives(&first.ty)
+                    .iter()
+                    .all(|&member| member != Type::Atom),
+                None => true,
+            },
+            _ => atom_free(reason.ty),
+        }
     }
 
     fn match_error_payload(&mut self, exception: MatchException, term: Type) -> Type {
@@ -6996,6 +7082,25 @@ impl Analyzer<'_> {
                         span,
                     )
                 };
+                let bad_boolean = matches!(&reason.kind, ExprKind::Tuple(fields)
+                    if fields.len() == 3 && matches!(&fields[0].kind, ExprKind::Atom(tag) if tag == "badbool"));
+                if !bad_boolean {
+                    if !self.reported_as_erlang_error(&reason) {
+                        return Err(self.reject(
+                            "EXN-UNSUPPORTED",
+                            "this erlang.error reason may be one that Elixir converts to another exception",
+                            span,
+                        ));
+                    }
+                    self.record_capability("erlang-error", adapter.name());
+                    return Ok((
+                        Type::Atom,
+                        ExprKind::ErlangRaise {
+                            reason: Box::new(reason),
+                            origin: self.source_origin(),
+                        },
+                    ));
+                }
                 let ExprKind::Tuple(fields) = reason.kind else {
                     return Err(unsupported());
                 };
@@ -8283,6 +8388,59 @@ impl Analyzer<'_> {
                     },
                 )
             }
+            // Erlang record updates. The index must be a literal and the
+            // tuple must have one fixed layout; the replaced field takes the
+            // value's type.
+            Adapter::TupleSetElement => {
+                let index = args.next().expect("resolved setelement index");
+                let tuple = args.next().expect("resolved setelement tuple");
+                let value = args.next().expect("resolved setelement value");
+                let position = match index.kind {
+                    ExprKind::Integer(position) if position >= 1 => usize::try_from(position - 1)
+                        .map_err(|_| {
+                        self.reject(
+                            "EXN-TYPE",
+                            "tuple index exceeds the native index range",
+                            &index.span,
+                        )
+                    })?,
+                    _ => {
+                        return Err(self.reject(
+                            "EXN-UNSUPPORTED",
+                            "erlang.setelement/3 requires a literal positive index",
+                            &index.span,
+                        ));
+                    }
+                };
+                let Some(Shape::Tuple(fields)) = self.shapes.get(tuple.ty) else {
+                    return Err(self.reject(
+                        "EXN-UNSUPPORTED",
+                        "erlang.setelement/3 requires a value with one fixed tuple layout",
+                        &tuple.span,
+                    ));
+                };
+                let mut fields = fields.clone();
+                if position >= fields.len() {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        format!(
+                            "tuple index {} is out of bounds for a tuple of arity {}",
+                            position + 1,
+                            fields.len()
+                        ),
+                        span,
+                    ));
+                }
+                fields[position] = value.ty;
+                (
+                    self.shapes.tuple(fields),
+                    ExprKind::TupleSet {
+                        tuple: Box::new(tuple),
+                        index: position,
+                        value: Box::new(value),
+                    },
+                )
+            }
         };
         Ok(kind)
     }
@@ -9513,6 +9671,13 @@ pub fn cond_failure_span<'a>(kind: &'a ExprKind, shapes: &Shapes) -> Option<&'a 
 fn bad_boolean_term(kind: &ExprKind) -> Option<Type> {
     match kind {
         ExprKind::BadBoolean { value, .. } => Some(value.ty),
+        _ => None,
+    }
+}
+
+fn erlang_error_term(kind: &ExprKind) -> Option<Type> {
+    match kind {
+        ExprKind::ErlangRaise { reason, .. } => Some(reason.ty),
         _ => None,
     }
 }

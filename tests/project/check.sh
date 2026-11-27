@@ -145,6 +145,45 @@ env_reject env-dynamic-key $'  def main, do: IO.inspect(Application.get_env(:nat
 env_reject env-unknown-app '  def main, do: IO.inspect(Application.get_env(:not_in_project, :greeting))' \
     EXN-CALL 'not part of this Mix project'
 
+# Erlang dependencies are translated and compiled natively. Failures must
+# report what Elixir reports, up to the stacktrace.
+erlangdep=$work/erlangdep
+cp -r --no-preserve=mode,ownership "$fixtures/erlangdep" "$erlangdep" || exit
+erl_expected=$':positive\n:negative\n10\n{2, 3}\n:none\n{:ok, 3}\n{:error, :divide_by_zero}\n[4, 16]\n{"abc", "de"}\n{:thrown, :thrown}\n{:ok, 42}\n{:bad_input, :other}\n:positive\n:done\n{"ada", 2}\n'
+erl_build() {
+    local name=$1
+    shift
+    run 0 exnative emit-rust "$erlangdep" --native "$@" --diagnostics json --out-dir "$work/$name"
+    check_json 'all(.[]; .severity != "error")'
+    run 0 cargo build --manifest-path "$work/$name/Cargo.toml" \
+        --frozen --release --target x86_64-unknown-linux-musl
+}
+# The report up to the first stacktrace line; BEAM frames start with the
+# application and version, native frames with the source file. BEAM pads
+# the blank lines of a function clause report, which the native report,
+# like the other checks, does not reproduce.
+error_report() { sed -E -e '/^    (\([^)]*\) )?[^ ]+:[0-9]+: /,$d' -e 's/[[:space:]]+$//' "$stderr"; }
+erl_build erl-native
+run 0 env -i PATH=/unavailable "$work/erl-native/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$erl_expected"
+cp "$stdout" "$work/erlang-dependency.native.out" || exit
+pushd "$erlangdep" >/dev/null || exit
+run 0 mix run --no-start --no-compile -e 'ErlangEntrypoint.main()'
+expect_bytes "$stdout" "$erl_expected"
+popd >/dev/null || exit
+for entry in mismatch no_branch no_clause; do
+    erl_build "erl-$entry" --entry "ErlangEntrypoint.$entry/0"
+    run 1 env -i PATH=/unavailable "$work/erl-$entry/target/x86_64-unknown-linux-musl/release/exnative-application"
+    error_report > "$work/erl-$entry.native.err" || exit
+    pushd "$erlangdep" >/dev/null || exit
+    run 1 mix run --no-start --no-compile -e "ErlangEntrypoint.$entry()"
+    popd >/dev/null || exit
+    error_report > "$work/erl-$entry.beam.err" || exit
+    [[ -s "$work/erl-$entry.beam.err" ]] || die "reference $entry error report is empty"
+    cmp -s "$work/erl-$entry.native.err" "$work/erl-$entry.beam.err" ||
+        { diff "$work/erl-$entry.beam.err" "$work/erl-$entry.native.err" >&2; die "native $entry error report differs from BEAM"; }
+done
+
 # The frontend's dependency reachability walk.
 run 0 elixir -r "$frontend/reach.exs" "$fixtures/reach-test.exs"
 grep -Fqx 'Result: 4 passed' "$stdout" || { cat "$stdout" "$stderr" >&2; die 'reachability tests failed'; }

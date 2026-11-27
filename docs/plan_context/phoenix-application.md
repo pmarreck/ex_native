@@ -223,3 +223,39 @@ Details the translation handles:
 Elixir's signature inference runs out of memory on large translated
 modules such as `string`, so the oracle turns it off. That affects only the
 oracle's own compilation, not the translation.
+
+Erlang dependency modules now compile natively. Project loading translates
+every Erlang module in the project and dependency ebins and keeps the
+reached functions. Translating the fixture showed shapes that needed exact
+handling:
+
+- A record update checks the record again and raises `badrecord` if the
+  check fails. When the variable was already matched as that record by an
+  alias pattern, the translator drops the clauses after the one that
+  matches any record of that tag and size, because they cannot run.
+- A `try` handler is a case over the class, reason, and stacktrace with a
+  compiler-generated re-raise clause. It becomes Elixir catch clauses
+  without the re-raise, which Elixir performs itself, and binds the
+  stacktrace only where the Erlang code uses it.
+- `{ok, V} = X` lowers to a case with a generated `badmatch` clause and
+  becomes an Elixir assignment, which raises the same error.
+
+### Runtime configuration
+
+The generated Phoenix application's `config/runtime.exs` is now the first
+diagnostic of the native probe. In the pinned Mix, `mix run` evaluates
+`runtime.exs` with `Config.Reader.read!/2` starting from an empty
+configuration, so its `config` calls deep-merge only with each other. Mix
+then deep-merges that result into each application's current environment
+(`Mix.Tasks.Loadconfig.load_runtime/1`). The deep merge replaces a value
+unless both sides are keyword lists, and it is not associative: applying
+each `config` call directly to the build-time environment would differ
+when a call replaces a keyword list with another value and a later call
+sets a keyword list again. A native implementation therefore has to
+accumulate the runtime configuration separately and merge it at the end.
+
+The script itself calls `System.get_env/1`, `String.to_integer/1`, and the
+`Config` functions, none of which have native adapters. Compiling Elixir
+standard library and OTP definitions natively when no adapter covers a
+call, with adapters only for BEAM built-in functions, would cover these and
+much of the remaining Phoenix surface, so that is the next frontend step.

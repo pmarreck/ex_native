@@ -37,8 +37,8 @@ defmodule ExNative.Frontend.Erlang do
     options = [:to_core, :binary, :return_errors, :no_spawn_compiler_process]
 
     case :compile.noenv_forms(forms, options) do
-      {:ok, module, core} -> {:ok, from_core(module, core, file(forms))}
-      {:ok, module, core, _warnings} -> {:ok, from_core(module, core, file(forms))}
+      {:ok, module, core} -> {:ok, from_core(module, core, forms)}
+      {:ok, module, core, _warnings} -> {:ok, from_core(module, core, forms)}
       {:error, errors, _warnings} -> {:error, errors}
     end
   end
@@ -50,7 +50,7 @@ defmodule ExNative.Frontend.Erlang do
     end)
   end
 
-  defp from_core(module, core, file) do
+  defp from_core(module, core, forms) do
     exports = MapSet.new(:cerl.module_exports(core), &:cerl.var_name/1)
 
     natives =
@@ -76,7 +76,9 @@ defmodule ExNative.Frontend.Erlang do
 
     %{
       module: module,
-      file: file,
+      file: file(forms),
+      # Specifications use the same abstract format as Elixir's.
+      specs: for({:attribute, _, :spec, _} = spec <- forms, do: spec),
       natives: Enum.sort(natives),
       definitions: definitions ++ Enum.reverse(state.helpers)
     }
@@ -88,7 +90,8 @@ defmodule ExNative.Frontend.Erlang do
     params = :cerl.fun_vars(fun)
     body = :cerl.fun_body(fun)
 
-    if :cerl.type(body) == :case and same_vars?(:cerl.case_arg(body), params) do
+    # A match on a parameter such as {ok, V} = X stays an assignment.
+    if :cerl.type(body) == :case and same_vars?(:cerl.case_arg(body), params) and assignment_case(body) == :error do
       clauses = Enum.reject(:cerl.case_clauses(body), &generated_failure?(&1, :function_clause))
       {env, params} = patterns(params, env)
 
@@ -175,7 +178,25 @@ defmodule ExNative.Frontend.Erlang do
 
   defp case_expr(node, env, state) do
     {subject, state} = expr(:cerl.case_arg(node), env, state)
-    clauses = Enum.reject(:cerl.case_clauses(node), &generated_failure?(&1, :case_clause))
+
+    case assignment_case(node) do
+      {:ok, clause} ->
+        {clause_env, [pattern]} = patterns(:cerl.clause_pats(clause), env)
+        {body, state} = expr(:cerl.clause_body(clause), clause_env, state)
+        {block([{:=, line_meta(clause), [pattern, subject]}, body]), state}
+
+      :error ->
+        case_clauses(node, subject, env, state)
+    end
+  end
+
+  defp case_clauses(node, subject, env, state) do
+
+    clauses =
+      node
+      |> :cerl.case_clauses()
+      |> reachable_clauses(:cerl.case_arg(node), env)
+      |> Enum.reject(&generated_failure?(&1, :case_clause))
 
     {clauses, state} =
       Enum.map_reduce(clauses, state, fn clause, state ->
@@ -186,6 +207,20 @@ defmodule ExNative.Frontend.Erlang do
       end)
 
     {{:case, line_meta(node), [subject, [do: clauses]]}, state}
+  end
+
+  # A record update checks the record again. When the subject is already
+  # known to match that record, the first clause matching any record of
+  # that tag and size always matches, and the badrecord clause after it
+  # cannot run.
+  defp reachable_clauses(clauses, subject, env) do
+    with :var <- :cerl.type(subject),
+         {tag, size} <- known_record(env, subject),
+         index when is_integer(index) <- Enum.find_index(clauses, &any_record_clause?(&1, tag, size)) do
+      Enum.take(clauses, index + 1)
+    else
+      _ -> clauses
+    end
   end
 
   defp fun_expr(node, env, state) do
@@ -330,12 +365,41 @@ defmodule ExNative.Frontend.Erlang do
     {arg, state} = expr(:cerl.try_arg(node), env, state)
     {body_env, vars} = patterns(:cerl.try_vars(node), env)
     {body, state} = expr(:cerl.try_body(node), body_env, state)
-    {handler_env, [class, reason, stack]} = patterns(:cerl.try_evars(node), env)
-    {handler, state} = expr(:cerl.try_handler(node), Map.put(handler_env, :exception_class, class), state)
-    handler = block([{:=, [], [stack, {:__STACKTRACE__, [], nil}]}, handler])
+    {catches, state} = catch_clauses(node, env, state)
+    {{:try, line_meta(node), [[do: arg, else: [{:->, [], [[values(vars)], body]}], catch: catches]]}, state}
+  end
 
-    {{:try, line_meta(node),
-      [[do: arg, else: [{:->, [], [[values(vars)], body]}], catch: [{:->, [], [[class, reason], handler]}]]]}, state}
+  # A handler that is a case over the class, reason, and stacktrace becomes
+  # Elixir catch clauses without the compiler-generated clause that
+  # re-raises an unmatched exception, because Elixir re-raises it as well.
+  # The stacktrace is bound only where the Erlang code uses it.
+  defp catch_clauses(node, env, state) do
+    case handler_clauses(:cerl.try_handler(node), :cerl.try_evars(node)) do
+      {:ok, clauses} ->
+        Enum.map_reduce(clauses, state, fn clause, state ->
+          [class, reason, stack] = :cerl.clause_pats(clause)
+          {clause_env, [class, reason]} = patterns([class, reason], env)
+          used = :cerl_trees.free_variables(:cerl.c_seq(:cerl.clause_guard(clause), :cerl.clause_body(clause)))
+          {clause_env, bind_stack} =
+            if :cerl.var_name(stack) in used do
+              {clause_env, stack} = bind(clause_env, stack)
+              {clause_env, [{:=, [], [stack, {:__STACKTRACE__, [], nil}]}]}
+            else
+              {clause_env, []}
+            end
+
+          {guards, state} = guard(:cerl.clause_guard(clause), clause_env, state)
+          {body, state} = expr(:cerl.clause_body(clause), clause_env, state)
+          head = if guards == [], do: [class, reason], else: [{:when, [], [class, reason | guards]}]
+          {{:->, line_meta(clause), [head, block(bind_stack ++ [body])]}, state}
+        end)
+
+      :error ->
+        {handler_env, [class, reason, stack]} = patterns(:cerl.try_evars(node), env)
+        {handler, state} = expr(:cerl.try_handler(node), Map.put(handler_env, :exception_class, class), state)
+        handler = block([{:=, [], [stack, {:__STACKTRACE__, [], nil}]}, handler])
+        {[{:->, [], [[class, reason], handler]}], state}
+    end
   end
 
   # catch Expr: a throw yields its value, an exit {'EXIT', Reason}, and an

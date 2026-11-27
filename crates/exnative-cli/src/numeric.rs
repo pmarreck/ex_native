@@ -549,7 +549,9 @@ impl Proof<'_> {
             | ExprKind::Struct(_)
             | ExprKind::ListEndpoint { .. }
             | ExprKind::EnvRead { .. }
-            | ExprKind::EnvWrite { .. } => {
+            | ExprKind::EnvWrite { .. }
+            | ExprKind::TupleSet { .. }
+            | ExprKind::ErlangRaise { .. } => {
                 for child in expr.children() {
                     self.expression(child, bindings)?;
                 }

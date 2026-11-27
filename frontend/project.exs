@@ -1,8 +1,9 @@
 Code.require_file("reach.exs", __DIR__)
+Code.require_file("erlang.exs", __DIR__)
 
 defmodule ExNative.Frontend.Project do
   @moduledoc false
-  alias ExNative.Frontend.{Capture, Reach}
+  alias ExNative.Frontend.{Capture, Erlang, Reach}
 
   def compile(path, entry \\ nil) do
     {result, emitted} =
@@ -73,7 +74,7 @@ defmodule ExNative.Frontend.Project do
       for {app, paths} <- applications,
           file <- paths |> Enum.flat_map(&Path.wildcard(Path.join(&1, "*.beam"))) |> Enum.uniq(),
           binary = File.read!(file),
-          {module, info} <- elixir_debug_info(binary),
+          {module, info} <- debug_info(binary),
           do: {app, module, binary, info}
 
     case Enum.find(Enum.frequencies_by(loaded, &elem(&1, 1)), fn {_, count} -> count > 1 end) do
@@ -83,13 +84,21 @@ defmodule ExNative.Frontend.Project do
 
     {reachable, functions} = reachable(loaded, roots, applications, entry)
 
+    for {_app, module, _binary, %{translation_error: reason}} <- loaded, MapSet.member?(reachable, module) do
+      raise ArgumentError, "cannot translate reached Erlang module #{inspect(module)}: #{reason}"
+    end
+
    captured =
       loaded
       |> Enum.filter(fn {_app, module, _binary, _info} -> MapSet.member?(reachable, module) end)
-      |> Enum.group_by(&elem(&1, 0), fn {_app, module, binary, _info} -> {module, binary} end)
-      |> Enum.reduce(%{}, fn {app, bytecode}, modules ->
+      |> Enum.group_by(&elem(&1, 0), fn {_app, module, binary, info} -> {module, binary, info} end)
+      |> Enum.reduce(%{}, fn {app, entries}, modules ->
+        {erlang, elixir} = Enum.split_with(entries, fn {_module, _binary, info} -> Map.has_key?(info, :erlang_natives) end)
+        translated = Map.new(erlang, fn {module, _binary, info} -> {module, info} end)
+        compiled = Capture.compiled_modules(Enum.map(elixir, fn {module, binary, _info} -> {module, binary} end))
+
         converted =
-          for {module, info} <- Capture.compiled_modules(bytecode), into: %{} do
+          for {module, info} <- Map.merge(compiled, translated), into: %{} do
             info = Map.put(info, :project_source, info.file)
             info =
               if app in roots do
@@ -126,14 +135,44 @@ defmodule ExNative.Frontend.Project do
     if File.regular?(path), do: path
   end
 
-  defp elixir_debug_info(binary) do
+  defp debug_info(binary) do
     case :beam_lib.chunks(binary, [:debug_info]) do
       {:ok, {module, [debug_info: {:debug_info_v1, :elixir_erl, {:elixir_v1, info, _specs}}]}} ->
         [{module, info}]
 
+      {:ok, {module, [debug_info: {:debug_info_v1, :erl_abstract_code, _}]}} ->
+        [{module, erlang_info(module, binary)}]
+
       {:ok, {_module, _chunks}} -> []
       {:error, _, reason} -> raise ArgumentError, "invalid project bytecode: #{inspect(reason)}"
     end
+  end
+
+  # Erlang modules are translated into the definition format of Elixir
+  # debug information. The Elixir-specific bytecode frames do not apply.
+  defp erlang_info(module, binary) do
+    case Erlang.from_beam(binary) do
+      {:ok, translated} ->
+        %{
+          module: module,
+          file: translated.file,
+          definitions: translated.definitions,
+          erlang_natives: translated.natives,
+          typespecs: translated.specs,
+          compile_opts: [],
+          anonymous_origins: %{},
+          origin_replay: nil,
+          with_frames: %{},
+          float_frames: %{},
+          receive_timeout_frames: %{}
+        }
+
+      {:error, reason} ->
+        %{module: module, file: "nofile", definitions: [], erlang_natives: [], translation_error: inspect(reason)}
+    end
+  rescue
+    error ->
+      %{module: module, file: "nofile", definitions: [], erlang_natives: [], translation_error: Exception.message(error)}
   end
 
   # Capture and convert only the dependency functions reachable from the root

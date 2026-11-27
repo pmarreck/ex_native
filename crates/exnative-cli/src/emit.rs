@@ -4156,6 +4156,24 @@ fn expression<'a>(
             let error = sourced_error(error, origin.as_ref(), &expr.span, representation);
             write!(rust, "; return Err({error}); }}").unwrap();
         }
+        ExprKind::ErlangRaise { reason, origin } => {
+            rust.push_str("{ let _reason = ");
+            expression(reason, indices, rust, line, mappings, representation);
+            let error = match representation
+                .match_exception_terms
+                .binary_search(&reason.ty)
+            {
+                Ok(member) => format!(
+                    "RuntimeError::TypedErlang(Box::new(MatchExceptionTerm::V{member}(_reason)))"
+                ),
+                Err(_) => {
+                    let inspected = case::value_text("&_reason", reason.ty, representation);
+                    format!("RuntimeError::Erlang({inspected})")
+                }
+            };
+            let error = sourced_error(error, origin.as_ref(), &expr.span, representation);
+            write!(rust, "; return Err({error}); }}").unwrap();
+        }
         ExprKind::Cond(clauses) => {
             rust.push_str("'exn_cond: { ");
             for (condition, body) in clauses {
@@ -5005,6 +5023,38 @@ fn expression<'a>(
             expression(value, indices, rust, line, mappings, representation);
             let read = project(value.ty, projection, expr.ty, representation);
             write!(rust, "; {read} }}").unwrap();
+        }
+        ExprKind::TupleSet {
+            tuple,
+            index,
+            value,
+        } => {
+            let Some(Shape::Tuple(fields)) = representation.shapes.get(tuple.ty) else {
+                unreachable!("analysis requires one tuple layout");
+            };
+            write!(
+                rust,
+                "{{ let _product: {} = ",
+                type_name(tuple.ty, representation)
+            )
+            .unwrap();
+            expression(tuple, indices, rust, line, mappings, representation);
+            write!(
+                rust,
+                "; let _value: {} = ",
+                type_name(value.ty, representation)
+            )
+            .unwrap();
+            expression(value, indices, rust, line, mappings, representation);
+            rust.push_str("; crate::ExnShared::new((");
+            for position in 0..fields.len() {
+                if position == *index {
+                    rust.push_str("_value, ");
+                } else {
+                    write!(rust, "_product.{position}.clone(), ").unwrap();
+                }
+            }
+            rust.push_str(")) }");
         }
         ExprKind::DynamicTupleElement {
             tuple,
@@ -7186,6 +7236,7 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
     let mut matches = String::new();
     let mut arities = String::new();
     let mut booleans = String::new();
+    let mut terms = String::new();
     let mut map_keys = String::new();
     for (&variant, &source) in &layout.variants {
         match variant {
@@ -7231,6 +7282,18 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
                     .unwrap();
                 }
             }
+            RawErrorKind::Term(term) => {
+                let member = representation
+                    .match_exception_terms
+                    .binary_search(&term)
+                    .expect("caught error term retained");
+                let payload = coerce_reason("(*value).clone()", source);
+                write!(
+                    terms,
+                    "MatchExceptionTerm::V{member}(value) => Some({payload}), "
+                )
+                .unwrap();
+            }
             RawErrorKind::BadBoolean(term) => {
                 let member = representation
                     .match_exception_terms
@@ -7256,6 +7319,13 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
     }
     if !booleans.is_empty() {
         write!(reason, "RuntimeError::TypedBadBoolean(operator, term) => match term.as_ref() {{ {booleans} _ => None, }}, ").unwrap();
+    }
+    if !terms.is_empty() {
+        write!(
+            reason,
+            "RuntimeError::TypedErlang(term) => match term.as_ref() {{ {terms} _ => None, }}, "
+        )
+        .unwrap();
     }
     if !map_keys.is_empty() {
         write!(reason, "RuntimeError::MapKey {{ payload, .. }} => match payload.as_deref() {{ {map_keys} _ => None, }}, ").unwrap();
