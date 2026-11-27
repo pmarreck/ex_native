@@ -32,7 +32,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 ## Future runtime performance
 
 - [ ] Profile the remaining BEAM advantage in binary decoding, literal dispatch, and append/checksum workloads; investigate borrowed match cursors and batched field loads with varying payloads and preserved error/arithmetic behavior (context: benchmarks/README.md).
-- [ ] Raise runtime performance beyond pinned Elixir with math and binary handling first, then list operations and deeply nested map access and updates, each with matched BEAM benchmarks and differential correctness evidence (owner request 2026-11-27; binary, list and map workloads benchmarked; binary view, append, allocator and list iteration passes landed after r404, with append, unaligned decoding and lists still behind BEAM; context: docs/plan_context/runtime-optimization.md).
+- [ ] Raise runtime performance beyond pinned Elixir with math and binary handling first, then list operations and deeply nested map access and updates, each with matched BEAM benchmarks and differential correctness evidence (owner request 2026-11-27; binary, list and map workloads benchmarked and ahead of BEAM except append and checksum (within 4 percent) as of r409; context: docs/plan_context/runtime-optimization.md).
 
 ## Platform delivery
 

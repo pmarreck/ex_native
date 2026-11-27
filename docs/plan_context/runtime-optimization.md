@@ -124,3 +124,27 @@ CPU, `--fast`:
 Append profiles as one loop dominated by moves of the large error result
 and by counting checks around the owned buffer; closing the last millisecond
 would need the loop to keep its writer across iterations.
+
+Labeled run: ExNative r409-630bff, Elixir 1.20.5, OTP 28.5.0.8, `--fast`,
+`./bm --samples 5 --cores 12` pinned to CPUs 32 through 44, medians of the
+warmed interval in milliseconds (one CPU; the 12-CPU rows agree). The
+precompiled BEAM figures differ from the source launches by under 2 percent.
+
+| Workload | ExNative | Elixir | Speedup |
+| --- | ---: | ---: | ---: |
+| Prime counting | 24.6 | 25.1 | 1.02x |
+| 2D distance sums | 43.7 | 63.8 | 1.46x |
+| UTF-8 split and join | 25.5 | 70.7 | 2.77x |
+| Binary record decoding | 23.0 | 28.6 | 1.24x |
+| Binary literal dispatch | 43.2 | 53.7 | 1.24x |
+| Unaligned binary decoding | 25.1 | 28.9 | 1.15x |
+| Binary append and checksum | 58.8 | 56.4 | 0.96x |
+| List pipelines | 35.3 | 60.7 | 1.72x |
+| Nested map updates | 67.0 | 109.6 | 1.64x |
+| Actor Mandelbrot | 149.2 | 764.1 | 5.12x |
+| Mailbox round trips (12 CPUs) | 27.1 | 23.5 | 0.87x |
+
+Remaining gaps: append and checksum (within 4 percent), and multicore
+mailbox round trips, which predate this work. A run overlapped the end of
+the 12-CPU rows with other machine load, so differences of a few percent are
+within noise.
