@@ -96,7 +96,9 @@ defmodule ExNative.Frontend.Exchange do
   defp module_definitions(modules, file) do
     Enum.flat_map(Enum.sort(modules), fn {module, info} ->
       file = Map.get(info, :project_source, file)
-      contracts = specs(info.typespecs, file)
+      # Captured standard library code is typed from its definitions; its
+      # specifications are documentation, not contracts of this program.
+      contracts = if Map.get(info, :library), do: %{}, else: specs(info.typespecs, file)
       module_atom = Atom.to_string(module)
       module = module_name(module)
 
@@ -132,6 +134,8 @@ defmodule ExNative.Frontend.Exchange do
             {:ok, entry_source} -> Map.put(definition, :entry_source, entry_source)
             :error -> definition
           end
+
+        definition = if Map.get(info, :library), do: Map.put(definition, :adapter_fallback, true), else: definition
 
         if name == :inspect and arity == 2 and String.starts_with?(module, "Inspect.")
             and ignores_inspect_options?(clauses) do

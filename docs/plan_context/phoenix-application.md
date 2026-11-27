@@ -259,3 +259,16 @@ The script itself calls `System.get_env/1`, `String.to_integer/1`, and the
 standard library and OTP definitions natively when no adapter covers a
 call, with adapters only for BEAM built-in functions, would cover these and
 much of the remaining Phoenix surface, so that is the next frontend step.
+
+Library capture landed in r407 for Mix projects. A hidden `exn adapted FILE`
+query filters tab-separated calls through the compiler's own adapter
+resolver, so the frontend never keeps a second copy of the adapter table.
+Project loading walks in waves: it asks which new external calls have
+adapters, loads the standard library or OTP modules behind the rest, and
+walks again. Adapted functions stop the walk even inside a loaded module.
+Two backend changes made the first library functions compile: recursive
+return hints now see each clause's variable parameters with the instance's
+argument types, which `lists:seq_loop/3` needed because its base clauses
+come last, and a list with a known tail hints a list type. The reachability
+walk also follows `super` calls, which Elixir's default arguments use, a
+gap that dropped full-arity definitions of dependencies before.

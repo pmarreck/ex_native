@@ -5,6 +5,9 @@ defmodule ExNative.Frontend.Project do
   @moduledoc false
   alias ExNative.Frontend.{Capture, Erlang, Reach}
 
+  # The application key of library modules captured from the code path.
+  @library {:exnative, :library}
+
   def compile(path, entry \\ nil) do
     {result, emitted} =
       Code.with_diagnostics(fn ->
@@ -82,7 +85,8 @@ defmodule ExNative.Frontend.Project do
       nil -> :ok
     end
 
-    {reachable, functions} = reachable(loaded, roots, applications, entry)
+    {reachable, functions, library} = reachable(loaded, roots, applications, entry)
+    loaded = loaded ++ for({module, {binary, info}} <- library, do: {@library, module, binary, Map.put(info, :library, true)})
 
     for {_app, module, _binary, %{translation_error: reason}} <- loaded, MapSet.member?(reachable, module) do
       raise ArgumentError, "cannot translate reached Erlang module #{inspect(module)}: #{reason}"
@@ -100,6 +104,7 @@ defmodule ExNative.Frontend.Project do
         converted =
           for {module, info} <- Map.merge(compiled, translated), into: %{} do
             info = Map.put(info, :project_source, info.file)
+            info = if app == @library, do: Map.put(info, :library, true), else: info
             info =
               if app in roots do
                 Map.put(info, :entry_source, entry_source)
@@ -179,11 +184,7 @@ defmodule ExNative.Frontend.Project do
   # project, the application callbacks, and an explicit entry. Conversion
   # cost and frame size otherwise grow with every module of every dependency.
   defp reachable(loaded, roots, applications, entry) do
-    graph =
-      Map.new(loaded, fn {_app, module, _binary, info} ->
-        definitions = Map.new(info.definitions, fn {key, kind, _meta, clauses} -> {key, {kind, clauses}} end)
-        {module, %{file: info.file, definitions: definitions}}
-      end)
+    graph = Map.new(loaded, fn {_app, module, _binary, info} -> {module, graph_entry(info)} end)
     root_modules = for {app, module, _binary, _info} <- loaded, app in roots, do: module
     root_functions =
       for module <- root_modules, {name, arity} <- Map.keys(graph[module].definitions), do: {module, name, arity}
@@ -195,8 +196,83 @@ defmodule ExNative.Frontend.Project do
           Map.has_key?(graph, module),
           mfa <- Reach.public(module, graph),
           do: mfa
-    state = Reach.walk(graph, root_functions ++ callbacks ++ entry_roots(entry, graph))
-    {MapSet.union(state.modules, MapSet.new(root_modules)), state.seen}
+    roots = root_functions ++ callbacks ++ entry_roots(entry, graph)
+    {graph, library, stop} = library_waves(graph, roots)
+    state = Reach.walk(graph, roots, stop)
+    {MapSet.union(state.modules, MapSet.new(root_modules)), state.seen, library}
+  end
+
+  defp graph_entry(info) do
+    definitions = Map.new(info.definitions, fn {key, kind, _meta, clauses} -> {key, {kind, clauses}} end)
+    %{file: info.file, definitions: definitions}
+  end
+
+  # Standard library and OTP functions without a native adapter compile from
+  # their own definitions. Each wave asks the compiler which newly reached
+  # calls its adapters implement, loads the modules behind the others, and
+  # walks again, until no new module is needed. Without the compiler's
+  # query, as when the frontend runs on its own, library calls stay external.
+  defp library_waves(graph, roots) do
+    case System.get_env("EXN_ADAPTER_QUERY") do
+      nil -> {graph, %{}, MapSet.new()}
+      query -> library_waves(graph, roots, query, %{}, MapSet.new(), MapSet.new(), [])
+    end
+  end
+
+  defp library_waves(graph, roots, query, library, stop, asked, pending) do
+    state = Reach.walk(graph, roots, stop)
+    candidates = Enum.uniq(pending ++ Map.keys(state.external)) |> Enum.reject(&MapSet.member?(asked, &1))
+    adapted = adapted(query, candidates)
+    stop = MapSet.union(stop, adapted)
+    asked = MapSet.union(asked, MapSet.new(candidates))
+
+    modules =
+      for {module, _, _} = mfa <- candidates,
+          not MapSet.member?(adapted, mfa),
+          not Map.has_key?(graph, module),
+          not Map.has_key?(library, module),
+          uniq: true,
+          do: module
+
+    found = for module <- modules, entry = library_module(module), entry != nil, into: %{}, do: {module, entry}
+
+    if found == %{} do
+      {graph, library, stop}
+    else
+      graph = Enum.reduce(found, graph, fn {module, {_binary, info}}, graph -> Map.put(graph, module, graph_entry(info)) end)
+      # Local calls within a loaded module may also have adapters.
+      pending = for {module, {_binary, info}} <- found, {{name, arity}, _, _, _} <- info.definitions, do: {module, name, arity}
+      library_waves(graph, roots, query, Map.merge(library, found), stop, asked, pending)
+    end
+  end
+
+  defp adapted(_query, []), do: MapSet.new()
+
+  defp adapted(query, mfas) do
+    lines = Map.new(mfas, fn {module, name, arity} ->
+      {Enum.join([module |> Atom.to_string() |> String.replace_prefix("Elixir.", ""), name, arity], "\t"), {module, name, arity}}
+    end)
+    path = Path.join(System.tmp_dir!(), "exnative-adapted-#{System.unique_integer([:positive])}.tsv")
+    File.write!(path, Enum.map(Map.keys(lines), &[&1, ?\n]))
+    {output, 0} = System.cmd(query, ["adapted", path])
+    File.rm(path)
+    for line <- String.split(output, "\n", trim: true), into: MapSet.new(), do: Map.fetch!(lines, line)
+  end
+
+  # A standard library or OTP module with debug information. Preloaded
+  # modules, protocols, and modules that do not translate stay external.
+  defp library_module(module) do
+    with path when is_list(path) <- :code.which(module),
+         {:ok, binary} <- File.read(path),
+         [{^module, info}] <- debug_info(binary),
+         false <- Map.has_key?(info, :translation_error),
+         false <- Enum.any?(info.definitions, &match?({{:__protocol__, 1}, _, _, _}, &1)) do
+      {binary, info}
+    else
+      _ -> nil
+    end
+  rescue
+    _ -> nil
   end
 
   defp entry_roots(nil, _graph), do: []

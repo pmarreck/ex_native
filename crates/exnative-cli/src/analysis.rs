@@ -354,6 +354,12 @@ impl FloatOp {
     }
 }
 
+/// True when a native adapter implements the call, so the frontend need not
+/// capture the library definition behind it.
+pub fn has_adapter(module: &str, name: &str, arity: usize) -> bool {
+    Adapter::from_call(&FunctionId::new(module, name, arity)).is_some()
+}
+
 impl Adapter {
     fn from_call(id: &FunctionId) -> Option<Self> {
         match (id.module.as_str(), id.name.as_str(), id.arity) {
@@ -3266,6 +3272,8 @@ struct RecursiveMapReturn {
 struct CallFrame {
     source: FunctionId,
     instance: FunctionId,
+    /// The call that entered this function.
+    entry: Span,
     inspection_options: BTreeMap<u32, inspection::InspectionOptions>,
 }
 
@@ -3612,7 +3620,26 @@ impl Analyzer<'_> {
     }
 
     fn reject(&self, code: &str, message: impl Into<String>, span: &Span) -> Diagnostic {
-        self.with_path(Diagnostic::error(code, message).at(span))
+        self.with_path(Diagnostic::error(code, message).at(self.reported_span(span)))
+    }
+
+    // A failure inside captured standard library code is reported at the call
+    // where the program entered that code, because the library source is not
+    // part of the project. The path still names every function on the way.
+    fn reported_span<'s>(&'s self, span: &'s Span) -> &'s Span {
+        let library = |frame: &CallFrame| {
+            self.definitions
+                .get(&frame.source)
+                .is_some_and(|definition| definition.adapter_fallback)
+        };
+        match self.stack.last() {
+            Some(top) if library(top) => self
+                .stack
+                .iter()
+                .find(|frame| library(frame))
+                .map_or(span, |frame| &frame.entry),
+            _ => span,
+        }
     }
 
     fn with_path(&self, mut diagnostic: Diagnostic) -> Diagnostic {
@@ -3695,11 +3722,25 @@ impl Analyzer<'_> {
                             params.iter().copied().zip(args.iter().copied()).collect();
                         self.return_hint(body, &id.module, &scope)
                     }
-                    Some(Implementation::Clauses { clauses, .. }) => self.join_return_hints(
-                        clauses.iter().map(|clause| &clause.body),
-                        &id.module,
-                        &[],
-                    ),
+                    // Each clause body sees its variable parameters with the
+                    // instance's argument types, so a base clause such as
+                    // `loop(0, acc) -> acc` seeds the recursive result.
+                    Some(Implementation::Clauses { captures, clauses }) => {
+                        let (captured, params) = args.split_at(captures.len().min(args.len()));
+                        let mut hints = Vec::new();
+                        for clause in clauses {
+                            let mut scope: Vec<_> = captures
+                                .iter()
+                                .copied()
+                                .zip(captured.iter().copied())
+                                .collect();
+                            for (pattern, ty) in clause.patterns.iter().zip(params) {
+                                hint_pattern_bindings(pattern, *ty, &mut scope);
+                            }
+                            hints.extend(self.return_hint(&clause.body, &id.module, &scope));
+                        }
+                        (!hints.is_empty()).then(|| self.shapes.union(hints))
+                    }
                     None => None,
                 };
                 inferred.extend(hint);
@@ -3739,6 +3780,7 @@ impl Analyzer<'_> {
         self.stack.push(CallFrame {
             source: id.clone(),
             instance: instance.clone(),
+            entry: call.clone(),
             inspection_options: BTreeMap::new(),
         });
         self.active.insert(instance.clone(), Vec::new());
@@ -3931,6 +3973,20 @@ impl Analyzer<'_> {
                     .iter()
                     .map(|item| self.return_hint(item, module, scope))
                     .collect::<Option<Vec<_>>>()?;
+                let element = (!elements.is_empty()).then(|| self.shapes.union(elements));
+                Some(self.shapes.list(element))
+            }
+            Node::List {
+                items,
+                tail: Some(tail),
+            } => {
+                let tail = self.return_hint(tail, module, scope)?;
+                let tail_element = self.shapes.list_element(tail)?;
+                let mut elements = items
+                    .iter()
+                    .map(|item| self.return_hint(item, module, scope))
+                    .collect::<Option<Vec<_>>>()?;
+                elements.extend(tail_element);
                 let element = (!elements.is_empty()).then(|| self.shapes.union(elements));
                 Some(self.shapes.list(element))
             }
@@ -9665,6 +9721,20 @@ pub fn cond_failure_span<'a>(kind: &'a ExprKind, shapes: &Shapes) -> Option<&'a 
         None
     } else {
         clauses.last().map(|(condition, _)| &condition.span)
+    }
+}
+
+// Variables a clause parameter pattern binds to the whole argument.
+fn hint_pattern_bindings(pattern: &Pattern, ty: Type, scope: &mut Vec<(u32, Type)>) {
+    match &pattern.node {
+        PatternNode::Variable {
+            version: Some(version),
+        } => scope.push((*version, ty)),
+        PatternNode::Alias { left, right } => {
+            hint_pattern_bindings(left, ty, scope);
+            hint_pattern_bindings(right, ty, scope);
+        }
+        _ => {}
     }
 }
 

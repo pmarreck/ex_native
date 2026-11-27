@@ -77,6 +77,9 @@ type Failure = (u8, Diagnostic);
 
 fn main() -> ExitCode {
     let mut args: Vec<_> = env::args_os().skip(1).collect();
+    if args.first().is_some_and(|command| command == "adapted") {
+        return adapted(args.get(1));
+    }
     let application = args
         .iter()
         .position(|argument| argument == "--")
@@ -99,6 +102,26 @@ fn main() -> ExitCode {
             status.into()
         }
     }
+}
+
+/// The frontend's adapter query: prints the lines of a file of
+/// tab-separated module, function, and arity that native adapters
+/// implement. Library functions without an adapter are captured from their
+/// own definitions instead.
+fn adapted(path: Option<&std::ffi::OsString>) -> ExitCode {
+    let Some(text) = path.and_then(|path| fs::read_to_string(path).ok()) else {
+        eprintln!("exn adapted: expected a readable query file");
+        return ExitCode::FAILURE;
+    };
+    for line in text.lines() {
+        if let [module, name, arity] = line.split('\t').collect::<Vec<_>>()[..]
+            && let Ok(arity) = arity.parse()
+            && analysis::has_adapter(module, name, arity)
+        {
+            println!("{line}");
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -650,6 +673,7 @@ fn capture(
         )
     };
     let mut command = Command::new(elixir);
+    command.env("EXN_ADAPTER_QUERY", env::current_exe().map_err(internal)?);
     if let Some(erlang) = erlang {
         let ambient = env::var_os("PATH");
         let paths = std::iter::once(erlang).chain(ambient.iter().flat_map(env::split_paths));

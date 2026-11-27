@@ -171,6 +171,14 @@ pushd "$erlangdep" >/dev/null || exit
 run 0 mix run --no-start --no-compile -e 'ErlangEntrypoint.main()'
 expect_bytes "$stdout" "$erl_expected"
 popd >/dev/null || exit
+lib_expected=$'[9, 0, 7, 1]\n123\n[1, 2, 3, 4, 5]\n6\n'
+erl_build erl-library --entry ErlangEntrypoint.library/0
+run 0 env -i PATH=/unavailable "$work/erl-library/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$lib_expected"
+pushd "$erlangdep" >/dev/null || exit
+run 0 mix run --no-start --no-compile -e 'ErlangEntrypoint.library()'
+expect_bytes "$stdout" "$lib_expected"
+popd >/dev/null || exit
 for entry in mismatch no_branch no_clause; do
     erl_build "erl-$entry" --entry "ErlangEntrypoint.$entry/0"
     run 1 env -i PATH=/unavailable "$work/erl-$entry/target/x86_64-unknown-linux-musl/release/exnative-application"
@@ -186,7 +194,7 @@ done
 
 # The frontend's dependency reachability walk.
 run 0 elixir -r "$frontend/reach.exs" "$fixtures/reach-test.exs"
-grep -Fqx 'Result: 4 passed' "$stdout" || { cat "$stdout" "$stderr" >&2; die 'reachability tests failed'; }
+grep -Fqx 'Result: 6 passed' "$stdout" || { cat "$stdout" "$stderr" >&2; die 'reachability tests failed'; }
 
 mkdir -p "$out" || exit
 cp "$work/"*.native.out "$out/" || exit

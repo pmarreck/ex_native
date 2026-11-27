@@ -54,6 +54,11 @@ defmodule ExNative.Frontend.ReachTest do
     def not_spawned, do: :ok
   end
 
+  defmodule ReachFixture.Defaults do
+    def pad(value, width \\ 2), do: {value, width}
+    def unused_default(value \\ 1), do: value
+  end
+
   defmodule ReachFixture.Unreached do
     def never, do: ReachFixture.Captured.other()
   end
@@ -69,6 +74,7 @@ defmodule ExNative.Frontend.ReachTest do
       spawn(ReachFixture.Spawned, :loop, [])
       field = %{name: "field"}.name
       String.upcase(field)
+      ReachFixture.Defaults.pad(:x)
     end
   end
   '''
@@ -82,7 +88,23 @@ defmodule ExNative.Frontend.ReachTest do
         {module, %{file: info.file, definitions: definitions}}
       end
 
-    %{state: Reach.walk(modules, [{ReachFixture.Entry, :main, 0}])}
+    %{
+      state: Reach.walk(modules, [{ReachFixture.Entry, :main, 0}]),
+      stopped: Reach.walk(modules, [{ReachFixture.Entry, :main, 0}], MapSet.new([{ReachFixture.Direct, :run, 1}]))
+    }
+  end
+
+  test "follows default arguments to the full definition", %{state: state} do
+    assert MapSet.member?(state.seen, {ReachFixture.Defaults, :pad, 1})
+    assert MapSet.member?(state.seen, {ReachFixture.Defaults, :pad, 2})
+    refute MapSet.member?(state.seen, {ReachFixture.Defaults, :unused_default, 1})
+  end
+
+  test "treats stopped functions as external", %{stopped: state} do
+    assert Map.has_key?(state.external, {ReachFixture.Direct, :run, 1})
+    refute MapSet.member?(state.seen, {ReachFixture.Direct, :run, 1})
+    refute MapSet.member?(state.seen, {ReachFixture.Direct, :helper, 1})
+    assert MapSet.member?(state.seen, {ReachFixture.Captured, :go, 1})
   end
 
   test "follows direct calls, private calls, and captures", %{state: state} do

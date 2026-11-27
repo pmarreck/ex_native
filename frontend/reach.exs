@@ -33,11 +33,13 @@ defmodule ExNative.Frontend.Reach do
     filter_config: 1, format: 2, check_config: 1
   ])
 
-  def walk(modules, roots) do
+  # Functions in `stop` are external even when their module is captured,
+  # because the compiler implements them natively.
+  def walk(modules, roots, stop \\ MapSet.new()) do
     impls = implementations(modules)
     state = %{
       seen: MapSet.new(), modules: MapSet.new(), external: %{}, dynamic: [], generated: MapSet.new(),
-      values: MapSet.new(), names: MapSet.new(), dispatched: MapSet.new(), by_name: %{}
+      values: MapSet.new(), names: MapSet.new(), dispatched: MapSet.new(), by_name: %{}, stop: stop
     }
     visit_all(roots, modules, impls, state)
   end
@@ -127,7 +129,7 @@ defmodule ExNative.Frontend.Reach do
         # Map field access, map.field.
         {target, {next, state}}
 
-      is_atom(target) and Map.has_key?(modules, target) ->
+      is_atom(target) and Map.has_key?(modules, target) and not MapSet.member?(state.stop, {target, fun, arity}) ->
         mfa = {target, fun, arity}
         {args, {[mfa | protocol_targets(mfa, impls) ++ next], state}}
 
@@ -153,9 +155,18 @@ defmodule ExNative.Frontend.Reach do
     {:ok, {[{module, fun, arity} | next], state}}
   end
 
+  # Default arguments call the full definition through super.
+  defp node({:super, meta, args}, module, file, modules, impls, next, state) when is_list(args) do
+    case meta[:super] do
+      {_kind, name} when is_atom(name) -> node({name, meta, args}, module, file, modules, impls, next, state)
+      _ -> {args, {next, state}}
+    end
+  end
+
   defp node({fun, _meta, args} = ast, module, _file, modules, _impls, next, state)
        when is_atom(fun) and is_list(args) do
-    if Map.has_key?(modules[module].definitions, {fun, length(args)}),
+    if Map.has_key?(modules[module].definitions, {fun, length(args)}) and
+         not MapSet.member?(state.stop, {module, fun, length(args)}),
       do: {ast, {[{module, fun, length(args)} | next], state}},
       else: {ast, {next, state}}
   end

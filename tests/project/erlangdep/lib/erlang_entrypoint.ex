@@ -17,6 +17,15 @@ defmodule ErlangEntrypoint do
     IO.inspect(:erl_helper.describe(%{name: "ada", age: 36}))
   end
 
+  # Standard library and OTP functions without native adapters compile
+  # from their own definitions.
+  def library do
+    IO.inspect(Integer.digits(9071))
+    IO.inspect(Integer.undigits([1, 2, 3]))
+    IO.inspect(:lists.seq(1, 5))
+    IO.inspect(:lists.foldl(fn x, acc -> x + acc end, 0, [1, 2, 3]))
+  end
+
   def mismatch, do: :erl_helper.strict(:nope)
   def no_branch, do: :erl_helper.sign(0)
   def no_clause, do: :erl_helper.classify(:atom)
