@@ -40,6 +40,6 @@ expect_bytes "$stdout" ''
 last_diagnostic EXN-SUPERVISOR 'duplicate child ID'
 run 1 "$compiler" check "$source" --entry NativeSupervisorOracle.empty/0 --native --diagnostics json
 expect_bytes "$stdout" ''
-last_diagnostic EXN-TARGET 'Supervisor.start_link/2 requires the actor target'
+last_diagnostic EXN-TARGET 'Supervisor.start_link/2 requires the actor target; build with --actor'
 
 printf 'Supervisor startup, ordered restart strategies, and shutdown matched Elixir\n'

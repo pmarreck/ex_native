@@ -37,7 +37,8 @@ stage_git_assets "$MIX_DEPS_PATH" "$work" "$@" || fail 'Git dependencies could n
 
 status=0
 started=$EPOCHREALTIME
-exn check . --native --diagnostics json > "$out/stdout" 2> "$out/diagnostics.jsonl" || status=$?
+# PROBE_TARGET selects the target; a Phoenix server needs actor processes.
+exn check . "--${PROBE_TARGET:-native}" --diagnostics json > "$out/stdout" 2> "$out/diagnostics.jsonl" || status=$?
 printf '%s\n' "$status" > "$out/status"
 printf '%s\n' "$started" "$EPOCHREALTIME" > "$out/elapsed"
 printf 'MIX_ENV=%s exit=%s\n' "$MIX_ENV" "$status"

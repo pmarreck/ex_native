@@ -60,6 +60,11 @@ let
     bash ${../tests/phoenix/native-probe.sh} ${acceptance.source} ${acceptance.dependencies} "$out" \
       ${../tests/phoenix/git-assets.sh} ${../frontend} ${../tests/phoenix/frontend-profile.exs} ${gitAssetArguments}
   '';
+  # The same probe for the actor target, which a Phoenix server needs.
+  actorProbe = probe.overrideAttrs (_: {
+    name = "exnative-phoenix-actor-probe";
+    PROBE_TARGET = "actor";
+  });
   # Everything the native entry reaches outside the captured Elixir code.
   inventory = pkgs.runCommand "exnative-phoenix-native-inventory" {
     nativeBuildInputs = [ acceptance.elixir ];
@@ -70,5 +75,5 @@ let
   '';
 in
 {
-  inherit gitAssets probe inventory;
+  inherit gitAssets probe actorProbe inventory;
 }

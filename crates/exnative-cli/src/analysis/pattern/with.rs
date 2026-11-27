@@ -149,7 +149,8 @@ impl Analyzer<'_> {
             ),
             Step::Effect(value) => {
                 let effect = self.expression(value, context.caller, scope)?;
-                if final_step {
+                // Steps after one that always raises never run.
+                if final_step || effect.diverges() {
                     return Ok(effect);
                 }
                 let next = self.match_sequence(remaining, context, scope)?;
@@ -162,6 +163,9 @@ impl Analyzer<'_> {
             }
         };
         let value = self.expression(rhs, context.caller, scope)?;
+        if value.diverges() {
+            return Ok(value);
+        }
         let subject = Subject {
             index: 0,
             ty: value.ty,

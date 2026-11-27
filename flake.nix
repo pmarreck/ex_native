@@ -2279,6 +2279,7 @@
         phoenix-beam-check = phoenixAcceptance.beamCheck;
         phoenix-reference = phoenixAcceptance.reference;
         phoenix-native-probe = phoenixNative.probe;
+        phoenix-actor-probe = phoenixNative.actorProbe;
         phoenix-native-inventory = phoenixNative.inventory;
         release-check = releaseCheck;
         cross-application-probes = crossApplications;

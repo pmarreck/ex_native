@@ -349,6 +349,23 @@ check_json 'any(.[]; .code == "EXN-UNSUPPORTED" and (.message | contains("catch 
 run 1 exnative check "$erlangdep" --native --entry Raising.mixed_rescue/0 --diagnostics json
 check_json 'any(.[]; .code == "EXN-UNSUPPORTED" and (.message | contains("both as a struct and natively")))'
 
+# Code after an expression that always raises is not typed.
+unreachable_expected=$'[mode: :serial, type: :temporary]\n[mode: :serial, type: :permanent]\n'
+erl_build erl-unreachable --entry Unreachable.run/0
+run 0 env -i PATH=/unavailable "$work/erl-unreachable/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$unreachable_expected"
+pushd "$erlangdep" >/dev/null || exit
+run 0 mix run --no-start --no-compile -e 'Unreachable.run()'
+expect_bytes "$stdout" "$unreachable_expected"
+popd >/dev/null || exit
+
+# A native build names the outermost call into a process service and the
+# target that supports it.
+run 1 exnative check "$erlangdep" --native --entry NeedsActors.start_applications/0 --diagnostics json
+check_json 'any(.[]; .code == "EXN-TARGET" and .message == "Application.ensure_all_started/1 requires the actor target; build with --actor" and .path[-1] == "actors")'
+run 1 exnative check "$erlangdep" --native --entry NeedsActors.start_server/0 --diagnostics json
+check_json 'any(.[]; .code == "EXN-TARGET" and .message == "Agent.start_link/1 requires the actor target; build with --actor")'
+
 # The frontend's dependency reachability walk.
 run 0 elixir -r "$frontend/reach.exs" "$fixtures/reach-test.exs"
 grep -Fqx 'Result: 6 passed' "$stdout" || { cat "$stdout" "$stderr" >&2; die 'reachability tests failed'; }

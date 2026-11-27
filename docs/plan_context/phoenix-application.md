@@ -370,3 +370,17 @@ struct layout, and native inspection cannot pick struct or map form
 statically. Elixir's `Inspect` dispatches on the `__struct__` value at run
 time. Keeping a struct layout through that dynamic update, or avoiding the
 update where the fields are literal, is the next item.
+
+Application startup (r418): with exception structs raised natively, the
+probe passed `Keyword.fetch!/2` and stopped in `Keyword.validate!/2`. For an
+empty option list, the `case` that builds its error message has no clause
+an empty list can match, so it always raises, and the `raise` after it can
+never run; the analysis still typed that unreachable `raise` and rejected
+its argument. Calls after an always-raising argument, and statements after
+an always-raising statement, are no longer lowered. The native probe then
+reaches `Application.ensure_all_started/2`, which runs supervision trees,
+and now reports that it requires the actor target. A Phoenix server needs
+processes, so `phoenix-actor-probe` runs the same probe with the actor
+target. It first stopped at the KeyError struct that `Keyword.fetch!/2`
+raises, since actor builds rejected exception structs, which is the next
+item.

@@ -4542,10 +4542,17 @@ impl Analyzer<'_> {
                 self.binding_block(std::slice::from_ref(expr), caller, params)?
             }
             Node::Block { items } => {
-                let items = items
-                    .iter()
-                    .map(|item| self.expression(item, caller, params))
-                    .collect::<Result<Vec<_>, _>>()?;
+                // Items after one that always raises never run.
+                let mut lowered = Vec::with_capacity(items.len());
+                for item in items {
+                    let item = self.expression(item, caller, params)?;
+                    let diverges = item.diverges();
+                    lowered.push(item);
+                    if diverges {
+                        break;
+                    }
+                }
+                let items = lowered;
                 let ty = items.last().map_or(Type::Atom, |item| item.ty);
                 (ty, ExprKind::Block(items))
             }
@@ -6236,7 +6243,14 @@ impl Analyzer<'_> {
         span: &Span,
     ) -> Result<Option<Adapter>, Diagnostic> {
         let definition = self.definitions.get(id);
-        if definition.is_none() && self.target == Target::Native && is_actor_operation(id) {
+        // A native program reports the outermost call into a process
+        // service, such as GenServer.call/3, rather than the spawn or
+        // receive inside its captured definition. Other process operations
+        // defer to a definition, which may run natively, as
+        // Process.sleep/1 does.
+        if self.target == Target::Native
+            && (is_process_service(id) || (definition.is_none() && is_actor_operation(id)))
+        {
             return Err(self.actor_error(&id.to_string(), span));
         }
         let adapter = if definition.is_none_or(|definition| definition.adapter_fallback) {
@@ -6269,6 +6283,14 @@ impl Analyzer<'_> {
         args: Vec<TypedExpr>,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
+        // Arguments evaluate in order, so a call after an argument that
+        // always raises never happens.
+        if let Some(position) = args.iter().position(TypedExpr::diverges) {
+            let mut args = args;
+            args.truncate(position + 1);
+            let ty = args[position].ty;
+            return Ok((ty, ExprKind::Block(args)));
+        }
         Ok(match adapter {
             Some(adapter) => self.lower_adapter(adapter, args, span)?,
             None => {
@@ -9688,7 +9710,7 @@ impl Analyzer<'_> {
         let mut error = match self.target {
             Target::Native => self.reject(
                 "EXN-TARGET",
-                format!("{operation} requires the actor target"),
+                format!("{operation} requires the actor target; build with --actor"),
                 span,
             ),
             Target::Actor => self.reject(
@@ -10372,23 +10394,63 @@ fn is_actor_operation(id: &FunctionId) -> bool {
                     "spawn"
                         | "spawn_link"
                         | "spawn_monitor"
+                        | "spawn_opt"
                         | "send"
                         | "self"
                         | "make_ref"
                         | "is_process_alive"
+                        | "register"
                         | "unregister"
+                        | "whereis"
                         | "monitor"
                         | "demonitor"
                         | "link"
                         | "unlink"
                         | "process_flag"
+                        | "send_after"
+                        | "start_timer"
+                        | "cancel_timer"
+                        | "read_timer"
                 )
         }
+        _ if is_process_service(id) => true,
         // The process dictionary works in native programs, which are one
         // process.
         "Process" => dictionary::DictOp::resolve("Process", &id.name, id.arity).is_none(),
         "Supervisor" | "gen_tcp" | "gen_udp" => true,
         "inet" => TcpAdapter::resolve("inet", &id.name, id.arity).is_some(),
+        _ => false,
+    }
+}
+
+// Calls into OTP behaviours and the services built on them, which run as
+/// processes whatever their definitions say.
+fn is_process_service(id: &FunctionId) -> bool {
+    match id.module.as_str() {
+        "GenServer"
+        | "Agent"
+        | "Task"
+        | "Task.Supervisor"
+        | "DynamicSupervisor"
+        | "Registry"
+        | "gen_server"
+        | "gen"
+        | "gen_statem"
+        | "gen_event"
+        | "proc_lib"
+        | "supervisor"
+        | "application_controller"
+        | "application_master"
+        | "global"
+        | "pg"
+        | "erpc"
+        | "rpc" => true,
+        // Starting and stopping applications runs their supervision trees;
+        // reading their environment does not.
+        "Application" | "application" => matches!(
+            id.name.as_str(),
+            "start" | "ensure_started" | "ensure_all_started" | "stop" | "started_applications"
+        ),
         _ => false,
     }
 }

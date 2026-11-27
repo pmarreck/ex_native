@@ -61,7 +61,7 @@ if grep -Eq '^name = "(socket2|mio)"' pruned/Cargo.lock ||
 fi
 
 run 1 exn check "$sources/passive-tcp.ex" --native --entry NativePassiveTcp.main/0 --diagnostics json
-last_diagnostic EXN-TARGET 'gen_tcp.listen/2 requires the actor target'
+last_diagnostic EXN-TARGET 'gen_tcp.listen/2 requires the actor target; build with --actor'
 run 1 exn check "$sources/passive-udp.ex" --native --entry NativePassiveUdp.main/0 --diagnostics json
-last_diagnostic EXN-TARGET 'gen_udp.open/2 requires the actor target'
+last_diagnostic EXN-TARGET 'gen_udp.open/2 requires the actor target; build with --actor'
 printf 'Passive IPv4 TCP and UDP behavior matched pinned Elixir with one and four actor workers\n'
