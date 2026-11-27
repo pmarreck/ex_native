@@ -27,6 +27,7 @@ mod list {
     include!("runtime/list.rs");
 }
 mod numeric;
+mod runtime_alternatives;
 mod shapes;
 mod toolchain;
 mod type_predicate;
@@ -53,9 +54,9 @@ const HELP: &str = "ExNative compiles a static subset of Elixir through Rust.
 
 Usage:
   exn check SOURCE [--native|--actor] [--entry Module.function/0]
-  exn build SOURCE [--native|--actor] [--entry Module.function/0] [--release|--small|--fast] [--workers N] [--out FILE]
-  exn run SOURCE [--native|--actor] [--entry Module.function/0] [--release|--small|--fast] [--workers N] [-- ARGS...]
-  exn emit-rust SOURCE [--native|--actor] [--entry Module.function/0] --out-dir DIRECTORY
+  exn build SOURCE [--native|--actor] [--entry Module.function/0] [--release|--small|--fast] [--workers N] [--prefer-safe|--prefer-unsafe|--prefer-default] [--out FILE]
+  exn run SOURCE [--native|--actor] [--entry Module.function/0] [--release|--small|--fast] [--workers N] [--prefer-safe|--prefer-unsafe|--prefer-default] [-- ARGS...]
+  exn emit-rust SOURCE [--native|--actor] [--entry Module.function/0] [--prefer-safe|--prefer-unsafe|--prefer-default] --out-dir DIRECTORY
   exn explain-reachability SOURCE [--native|--actor] [--entry Module.function/0]
   exn config [PATH] [--native|--actor] [--save|--save-global] [--json]
   exn version [--verbose]
@@ -65,6 +66,12 @@ Options:
   --save, --persist         Save the settings on this command line to the project's exnative.json
   --save-global, --persist-global
                             Save them to the global config.json instead
+  --prefer-safe, --prefer-unsafe, --prefer-default
+                           For every runtime part that has a safe and an unsafe
+                           implementation, choose that side or its measured
+                           default (build, run, emit-rust). Without an option
+                           the EXN_PREFER variable (safe, unsafe, default) is
+                           used, then the measured default.
   --entry Module.function/0 Override @entry, top-level statements, or public main/0
   --diagnostics human|json   Diagnostic format (default human)
   --release, --debug        Application build profile (default debug)
@@ -219,6 +226,7 @@ struct Options {
     archives: Vec<PathBuf>,
     /// What --save or --save-global wrote, for the build's report.
     saved: Option<String>,
+    preference: runtime_alternatives::Preference,
 }
 
 fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<ExitCode, Failure> {
@@ -360,8 +368,14 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
             fs::create_dir(&path).map_err(|error| {
                 build_error(format!("cannot create {}: {error}", path.display()))
             })?;
-            emit::package(&program, &path, false, ApplicationProfile::Release)
-                .map_err(|error| build_error(format!("cannot emit {}: {error}", path.display())))?;
+            emit::package(
+                &program,
+                &path,
+                false,
+                ApplicationProfile::Release,
+                options.preference,
+            )
+            .map_err(|error| build_error(format!("cannot emit {}: {error}", path.display())))?;
         }
         Action::Build => {
             let path = match options.output {
@@ -389,6 +403,7 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
                 },
                 sdk.as_ref(),
                 json,
+                options.preference,
             )?;
         }
         Action::Run => {
@@ -406,6 +421,7 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
                 },
                 sdk.as_ref(),
                 json,
+                options.preference,
             )?;
             let arguments = application.map_or(&[][..], |arguments| &arguments[1..]);
             let mut command = Command::new(&executable);
@@ -473,6 +489,7 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
     let mut diagnostics = None;
     let mut archives = Vec::new();
     let mut save = None;
+    let mut preference = None;
     let mut remaining = args.iter().map(String::as_str);
     while let Some(argument) = remaining.next() {
         let mut read_value = || {
@@ -539,6 +556,16 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
                         .parse::<NonZeroUsize>()
                         .map_err(|_| invocation("--workers requires a positive integer"))?,
                 );
+            }
+            "--prefer-safe" | "--prefer-unsafe" | "--prefer-default"
+                if matches!(action, Action::Build | Action::Run | Action::Emit)
+                    && preference.is_none() =>
+            {
+                preference = Some(match argument {
+                    "--prefer-safe" => runtime_alternatives::Preference::Safe,
+                    "--prefer-unsafe" => runtime_alternatives::Preference::Unsafe,
+                    _ => runtime_alternatives::Preference::Default,
+                });
             }
             "--release" | "--debug" | "--small" | "--fast"
                 if matches!(action, Action::Build | Action::Run) && profile.is_none() =>
@@ -613,6 +640,8 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
         workers,
         archives,
         saved,
+        preference: runtime_alternatives::resolve_from_environment(preference)
+            .map_err(invocation)?,
     })
 }
 
@@ -863,6 +892,7 @@ fn build(
     options: toolchain::BuildOptions<'_>,
     sdk: Option<&toolchain::Toolchain>,
     json: bool,
+    preference: runtime_alternatives::Preference,
 ) -> Result<(), Failure> {
     let toolchain::BuildOptions {
         profile,
@@ -918,7 +948,14 @@ fn build(
                 .reachability
                 .capabilities
                 .contains_key("enum-map-join"));
-    emit::package(program, scratch.path(), small_allocator, profile).map_err(internal)?;
+    emit::package(
+        program,
+        scratch.path(),
+        small_allocator,
+        profile,
+        preference,
+    )
+    .map_err(internal)?;
     if let Some(sdk) = sdk {
         let options = toolchain::BuildOptions {
             profile,

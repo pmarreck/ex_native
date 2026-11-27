@@ -295,3 +295,39 @@ Not covered yet: accumulators of reductions and comprehensions are still
 cloned into their callbacks, and a `KeyError` from `maps:get/2` carries no
 payload, so a `rescue KeyError` does not catch it (the uncaught banner matches
 BEAM).
+
+## Safe versus unsafe list cell (pass 6)
+
+Process: write the safe version, measure, write or keep the unsafe version,
+measure, choose, and keep both compiled. `runtime/list_cell.rs` holds the
+pooled, hand-counted cell (module `pooled`, each unsafe block with a SAFETY
+comment) and the safe cell, an `ExnShared` of a cell with an iterative drop
+(module `shared`), behind the same `ListCell` and `ListRef` types. The Cargo
+feature `safe-list-cell` of the generated program selects the safe one. The
+compiler picks it with `--prefer-safe`, `--prefer-unsafe` or
+`--prefer-default`, then the `EXN_PREFER` variable, then the measured default;
+`runtime_alternatives.rs` is the registry, with unit tests that fail when a
+`feature = ...` in the runtime templates has no entry or the reverse.
+Measured on one pinned core with otherwise identical builds, commit 7d1d62e,
+nightly-2026-11-15, musl, fast profile:
+
+| Row | Safe cell | Pooled cell | Ratio |
+|---|---:|---:|---:|
+| Lists (cons, map, sum) | 71 to 79 ms | 35 ms | 2.2x |
+| ListOps | 65 ms | 52 ms | 1.25x |
+
+Trying `get_mut` in place of `try_unwrap` in the safe drop moved the Lists row
+only from 78 to 72 ms. Part of the gap is the weak count that `Rc` carries in
+every cell and the allocator call per cell. The loss is significant, so the
+pooled cell is the default. The owner decides whether to take the loss.
+
+Coverage: the whole Nix suite runs in two configurations, as configured and
+with a compiler built to default to `--prefer-safe` (the `preferSafe-*`
+checks, listed beside the others in `.push-checks` and
+`.mechatron-prime/targets`). `cliPreference` checks the layers and the
+generated manifest. While the list cell is the only pair, the configured
+default equals `--prefer-unsafe`. `./test` prints each configuration's wall
+time. Run at the commit that follows this entry (built compiler labeled by that
+commit), cold for both: default configuration 592 s, prefer-safe 584 s. Suite
+time is mostly compilation of generated Rust and compiler builds, so the
+benchmarks above remain the runtime measure of the unsafe pool's effect.

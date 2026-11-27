@@ -11,6 +11,12 @@
 
   outputs = { self, nixpkgs, rust-overlay, ... }:
     let
+      # The whole configuration, built with a given default runtime preference
+      # for the compiler: "" keeps each safe/unsafe pair's measured default and
+      # "safe" makes the compiler choose the safe side of every pair (see
+      # runtime_alternatives.rs). Outputs are exposed for both below.
+      build = preference:
+    let
       system = "x86_64-linux";
       pkgs = import nixpkgs { inherit system; overlays = [ rust-overlay.overlays.default ]; };
       rust = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
@@ -185,6 +191,9 @@
         EXN_APP_BUILDER = if portable then null else appBuilder;
         EXN_OTP_RYU = if portable then null else "${floatShort}/lib/libexnative_float_short.a";
         EXN_BUILD_TARGET = triple;
+      } // buildPkgs.lib.optionalAttrs (preference != "") {
+        EXN_DEFAULT_PREFERENCE = preference;
+      } // {
         EXN_BUILD_PLATFORM = platform;
         EXN_BUILD_VARIANT = variant;
         allowedReferences = if portable then [ ] else null;
@@ -229,6 +238,14 @@
         '';
       });
       compiler = compilerFor { triple = target; platform = "linux-amd64"; toolchain = rust; };
+      cliPreference = pkgs.runCommand "exnative-cli-preference-check" {
+        nativeBuildInputs = [ compiler elixir beam.erlang ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        bash ${./tests/cli/preference.sh} ${./tests/m0/hello.ex} ${if preference == "safe" then "safe" else "default"}
+        touch "$out"
+      '';
       projectLoading = pkgs.runCommand "exnative-project-loading-check" {
         nativeBuildInputs = tools ++ [ compiler ];
       } ''
@@ -800,6 +817,8 @@
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq pkgs.binutils ];
         ERL_FLAGS = "+S 2:2";
         LANG = "C.UTF-8";
+        # A compiler that prefers the safe side enables the alternate features.
+        EXN_EXPECTED_FEATURES = if preference == "safe" then ''["default","safe-list-cell"]'' else "[]";
       } ''
         bash ${./tests/m1/check.sh} ${./tests/cli-helpers.sh} ${fixtures} ${applicationPaths "m1" applications} ${m0} ${./frontend} "$out"
       '';
@@ -2365,12 +2384,23 @@
         sdk-link = macosSdkLinkCheck;
       };
       checks.${system} = {
-        inherit projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative;
+        inherit projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative cliPreference;
         phoenixBeam = phoenixAcceptance.beamCheck;
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;
         windowsSdk = windowsAmd64WineCheck "sdk-actors" windowsAmd64Sdk;
+      };
+    };
+      defaultConfiguration = build "";
+      safeConfiguration = build "safe";
+      prefixed = nixpkgs.lib.mapAttrs' (name: check: nixpkgs.lib.nameValuePair "preferSafe-${name}" check);
+    in defaultConfiguration // {
+      # Every check once as configured (each pair on its measured default) and
+      # once with the compiler preferring the safe side of every pair.
+      checks = defaultConfiguration.checks // {
+        x86_64-linux = defaultConfiguration.checks.x86_64-linux
+          // prefixed safeConfiguration.checks.x86_64-linux;
       };
     };
 }

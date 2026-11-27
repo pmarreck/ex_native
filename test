@@ -6,14 +6,32 @@ cmp -s .push-checks .mechatron-prime/targets || {
   printf 'Push and CI check declarations must match.\n' >&2
   exit 1
 }
+# The suite runs once as configured and once with a compiler that prefers the
+# safe side of every safe/unsafe runtime pair (the preferSafe- checks).
 checks=()
+safe_checks=()
 while IFS= read -r check; do
   [[ -z $check || $check == \#* ]] && continue
-  checks+=(".#$check")
+  if [[ $check == checks.*.preferSafe-* ]]; then
+    safe_checks+=(".#$check")
+  else
+    checks+=(".#$check")
+  fi
 done < .push-checks || exit 1
-((${#checks[@]} > 0)) || { printf 'No required checks declared.\n' >&2; exit 1; }
+((${#checks[@]} > 0 && ${#safe_checks[@]} > 0)) || { printf 'No required checks declared.\n' >&2; exit 1; }
+timed_build() {
+  local label=$1 start=$SECONDS status
+  shift
+  nix build "$@" --no-link -L
+  status=$?
+  printf 'suite configuration %s: %ds wall time\n' "$label" $((SECONDS - start)) >&2
+  return "$status"
+}
 test_all() {
-  nix build "${checks[@]}" --no-link -L &&
+  local status=0
+  timed_build "default (measured defaults)" "${checks[@]}" || status=1
+  timed_build "prefer-safe" "${safe_checks[@]}" || status=1
+  ((status == 0)) &&
     nix run .#host-check &&
     nix run .#windows-host-check &&
     nix run .#sdk-linux-amd64-host-check &&

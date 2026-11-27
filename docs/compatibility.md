@@ -814,3 +814,25 @@ linker. The `r349-8bc690` archive also built and ran a native macro program
 and an actor program on Apple hardware with system Command Line Tools.
 The verifier blocked Nix store and network access during compilation
 and execution. [macOS SDK qualification](macos-sdk.md)
+
+## Safe and unsafe runtime alternatives
+
+A few runtime parts exist in a safe and an unsafe implementation, both compiled
+into generated programs behind a Cargo feature. `exn build`, `exn run` and
+`exn emit-rust` accept `--prefer-safe`, `--prefer-unsafe` or `--prefer-default`
+(mutually exclusive), and the `EXN_PREFER` variable takes `safe`, `unsafe` or
+`default`. The command line beats the variable, which beats each part's
+measured default; `default` at a higher layer restores the defaults. An invalid
+value is an error that names its source. Each choice applies to every such part
+at once, and the compiler records the measurements beside the code. The
+registry is `runtime_alternatives.rs`; a unit test fails when a feature in the
+runtime templates has no registry entry or the reverse.
+
+The whole check suite runs twice, once as configured and once with a compiler
+that defaults to `--prefer-safe` (the `preferSafe-` checks), with output
+compared with BEAM. While the list cell is the only pair, the configured
+default equals `--prefer-unsafe`; once pairs have different defaults the
+default mix becomes a third configuration. Today the only pair is the list
+cell: the pooled cell is the default, and `--prefer-safe` selects the standard
+shared pointer. The benchmark harness accepts `--prefer-safe` and
+`--prefer-unsafe`.

@@ -6,18 +6,42 @@ defmodule ExNative.Benchmark do
     [sequential, mailbox, parallel] = Enum.map([sequential, mailbox, parallel], &Path.expand/1)
     {options, positional} =
       OptionParser.parse!(arguments,
-        strict: [samples: :integer, cores: :integer, json: :string, help: :boolean]
+        strict: [
+          samples: :integer,
+          cores: :integer,
+          json: :string,
+          help: :boolean,
+          prefer_safe: :boolean,
+          prefer_unsafe: :boolean
+        ]
       )
 
     if options[:help] do
       IO.puts("""
-      Usage: ./bm [--samples N] [--cores N] [--json FILE]
+      Usage: ./bm [--samples N] [--cores N] [--json FILE] [--prefer-safe | --prefer-unsafe]
+
+      The prefer options build every workload with the safe or the unsafe side of
+      each runtime alternative, so both sides can be measured.
 
       Measure verified math, UTF-8 binary, and concurrent workloads.
       Compare ExNative with Elixir source and precompiled BEAM launches.
       The default uses five fresh samples at one and up to twelve logical CPUs.
       """)
     else
+      if options[:prefer_safe] && options[:prefer_unsafe] do
+        raise ArgumentError, "--prefer-safe and --prefer-unsafe are mutually exclusive"
+      end
+
+      Application.put_env(
+        :exnative_bm,
+        :prefer,
+        cond do
+          options[:prefer_safe] -> ["--prefer-safe"]
+          options[:prefer_unsafe] -> ["--prefer-unsafe"]
+          true -> []
+        end
+      )
+
       samples = Keyword.get(options, :samples, 5)
       usable_cpus = available_cpus()
       multicore = Keyword.get(options, :cores, min(12, length(usable_cpus)))
@@ -178,6 +202,7 @@ defmodule ExNative.Benchmark do
           otp: otp_version(),
           architecture: to_string(:erlang.system_info(:system_architecture)),
           profile: "--fast",
+          runtime_preference: Application.get_env(:exnative_bm, :prefer, []),
           samples: samples,
           builds: %{
             cache_condition: "uncontrolled existing toolchain and artifact caches",
@@ -234,7 +259,7 @@ defmodule ExNative.Benchmark do
       "--fast",
       "--out",
       output
-    ]
+    ] ++ Application.get_env(:exnative_bm, :prefer, [])
 
     started = System.monotonic_time(:nanosecond)
     {text, status} = System.cmd(compiler(), args, stderr_to_stdout: true)

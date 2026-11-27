@@ -113,11 +113,12 @@ check_application() {
     if grep -aFq /nix/store/ "$application"; then die "embedded Nix path in $name"; fi
 
     local metadata=$evidence/cargo-metadata.json
-    check_json "$metadata" '
+    # The runtime alternatives enabled by default, as the resolver reports them.
+    check_json "$metadata" --argjson features "${EXN_EXPECTED_FEATURES:-[]}" '
         (.packages | length == 1) and (.packages[0].name == "exnative-application") and
         (.packages[0].dependencies == []) and
         (.packages[0].id as $id | .resolve.nodes | length == 1 and
-            (.[0] | .id == $id and .deps == [] and .features == []))
+            (.[0] | .id == $id and .deps == [] and .features == $features))
     '
     package=$(jq -er '.packages[0].id' "$metadata") || exit
     check_json "$evidence/cargo-build.jsonl" -s --arg package "$package" '

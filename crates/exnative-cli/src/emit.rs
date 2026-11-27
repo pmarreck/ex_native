@@ -118,6 +118,7 @@ pub fn package(
     directory: &Path,
     small_allocator: bool,
     profile: ApplicationProfile,
+    preference: crate::runtime_alternatives::Preference,
 ) -> io::Result<()> {
     let indices: BTreeMap<_, _> = program
         .functions
@@ -1111,13 +1112,16 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     fs::create_dir(directory.join("src"))?;
     fs::write(directory.join("src/main.rs"), rust)?;
     let (manifest, lock) = runtime_package(
+        &crate::runtime_alternatives::enabled_features(preference),
         bigint,
         graphemes,
         actors,
         small_allocator,
         math,
-        program.uses_tcp(),
-        program.uses_udp(),
+        NetworkFeatures {
+            tcp: program.uses_tcp(),
+            udp: program.uses_udp(),
+        },
     );
     let manifest = if profile == ApplicationProfile::Fast {
         manifest.replace("opt-level = \"s\"", "opt-level = 3")
@@ -1274,14 +1278,21 @@ fn emit_runtime_template(rust: &mut String, source: &str, fragments: &[(&str, &s
     }
 }
 
+/// The network features that a program's reached code needs.
+#[derive(Clone, Copy)]
+struct NetworkFeatures {
+    tcp: bool,
+    udp: bool,
+}
+
 fn runtime_package(
+    runtime_features: &[&str],
     bigint: bool,
     graphemes: bool,
     actors: bool,
     small_allocator: bool,
     math: bool,
-    tcp: bool,
-    udp: bool,
+    NetworkFeatures { tcp, udp }: NetworkFeatures,
 ) -> (String, String) {
     const NETWORK_LOCK: &str = include_str!("runtime/Cargo.net.lock");
     let network = tcp || udp;
@@ -1318,14 +1329,26 @@ fn runtime_package(
     let mut manifest = [MANIFEST, WORKSPACE].concat();
     if actors {
         manifest = manifest.replace("panic = \"abort\"", "panic = \"unwind\"");
-        manifest.push_str("\n[features]\ntcp = []\nudp = []\n");
-        if network {
-            let features: Vec<_> = [tcp.then_some("tcp"), udp.then_some("udp")]
+    }
+    manifest.push_str("\n[features]\n");
+    for feature in crate::runtime_alternatives::all_features() {
+        writeln!(manifest, "{feature} = []").unwrap();
+    }
+    if actors {
+        manifest.push_str("tcp = []\nudp = []\n");
+    }
+    let mut defaults: Vec<&str> = runtime_features.to_vec();
+    if actors && network {
+        defaults.extend(
+            [tcp.then_some("tcp"), udp.then_some("udp")]
                 .into_iter()
-                .flatten()
-                .collect();
-            writeln!(manifest, "default = {features:?}").unwrap();
-        }
+                .flatten(),
+        );
+    }
+    // A `default` key, even an empty one, makes Cargo report a `default`
+    // feature, so it is written only when something is enabled.
+    if !defaults.is_empty() {
+        writeln!(manifest, "default = {defaults:?}").unwrap();
     }
     if dependencies.iter().all(Option::is_none) {
         return (manifest, LOCK.into());
@@ -1414,9 +1437,9 @@ fn reachable_declarations(source: &str, representation: Representation<'_>) -> S
         // Cells are counted atomically exactly when shared values may
         // cross threads.
         result.push_str(if representation.actor_context {
-            "type ExnListCount = ListAtomicCount;\n"
+            "#[allow(dead_code)]\ntype ExnListCount = ListAtomicCount;\n"
         } else {
-            "type ExnListCount = ListLocalCount;\n"
+            "#[allow(dead_code)]\ntype ExnListCount = ListLocalCount;\n"
         });
         result.push_str(include_str!("runtime/list_cell.rs"));
         result.push('\n');
