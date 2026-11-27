@@ -189,9 +189,37 @@ into the expanded Elixir definition format the frontend already consumes.
 Core Erlang makes Erlang's implicit pattern pinning and variables exported
 from case branches explicit, and the compiler has already expanded records,
 macros, and comprehensions. Reachability, pruning, closure lifting, and the
-exchange format then apply to Erlang modules unchanged. A translator
-prototype verifies itself differentially: the translated definitions compile
-as Elixir and must agree with the original module on every call. Its first
-runs agreed on all calls for `orddict`, `proplists`, and a sample module
-covering records, comprehensions, `try`, guards, and exported case
-variables.
+exchange format then apply to Erlang modules unchanged.
+
+The translator lives in `frontend/erlang.exs`, with the recognizers for
+compiler-generated Core shapes in `frontend/erlang_shapes.exs`. Its check
+compiles each translated module as Elixir and calls it with the same
+arguments as the original: 1,658 calls across `lists`, `string`, `base64`,
+`proplists`, `orddict`, `queue`, `sets`, `gb_trees`, `calendar`,
+`uri_string`, and two fixtures covering records, comprehensions, maps,
+binaries, `try`, `catch`, `receive`, closures, and failure reasons. Most
+inputs come from a fixed random seed, and about 93 percent of the calls
+return normally. A control run changes one translated operator and must
+produce differences.
+
+Details the translation handles:
+
+- The compiler lowers `receive` to mailbox primops in a `recv$` loop, and
+  the translator rebuilds the `receive` expression from that loop.
+- Generated failure clauses are dropped only where Elixir raises the same
+  reason: `function_clause` for function heads and `case_clause` for a case
+  over its own subject. Erlang's `badmatch` and `if_clause` keep explicit
+  clauses.
+- `letrec` functions become private helpers that take their captured
+  variables as leading parameters.
+- Functions implemented as NIF stubs stay remote calls, so they reach the
+  native implementation.
+- Erlang functions may be named like Elixir special forms, for example
+  `uri_string:unquote/1`, so local calls carry `erlang_local: true` in
+  their metadata.
+- Record tests in guards become the primitive guards Elixir's `is_record/2`
+  uses.
+
+Elixir's signature inference runs out of memory on large translated
+modules such as `string`, so the oracle turns it off. That affects only the
+oracle's own compilation, not the translation.

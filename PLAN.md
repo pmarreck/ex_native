@@ -10,6 +10,9 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 - [ ] Compile and deploy a full Phoenix application, including a LiveView example, embedded templates, framework runtime dependencies, and packaged assets, with differential application tests and representative benchmarks (context: docs/plan_context/phoenix-application.md).
 - [ ] Translate Erlang abstract code from captured dependencies and OTP modules into the native exchange format, keeping native implementations only for BEAM built-in functions (owner decision 2026-11-27; context: docs/plan_context/phoenix-application.md).
+	- [x] Translate Core Erlang into expanded Elixir definitions and verify the translation differentially against OTP modules and Erlang fixtures (done 2026-11-27 04:10 EST; commit r405).
+	- [ ] Capture Erlang dependency and OTP modules in project loading so reachability, pruning, and the exchange format include them, with a native differential test against an Erlang dependency.
+	- [ ] Implement the BEAM built-in functions and NIFs that the translated OTP code reaches, natively.
 - [ ] Qualify IPv6 TCP/UDP, DNS, TLS, HTTP/WebSockets, Plug/session behavior, and real Ecto/PostgreSQL integration for the Phoenix application; inventory other database adapters and development tooling gaps (context: docs/plan_context/phoenix-application.md).
 
 ## Future build performance
@@ -19,7 +22,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 ## Future runtime performance
 
 - [ ] Profile the remaining BEAM advantage in binary decoding, literal dispatch, and append/checksum workloads; investigate borrowed match cursors and batched field loads with varying payloads and preserved error/arithmetic behavior (context: benchmarks/README.md).
-- [ ] Raise runtime performance beyond pinned Elixir with math and binary handling first, then list operations and deeply nested map access and updates, each with matched BEAM benchmarks and differential correctness evidence (owner request 2026-11-27; in progress on branch runtime-optimization).
+- [ ] Raise runtime performance beyond pinned Elixir with math and binary handling first, then list operations and deeply nested map access and updates, each with matched BEAM benchmarks and differential correctness evidence (owner request 2026-11-27; binary matching and append fast paths landed in r404; context: docs/plan_context/runtime-optimization.md).
 
 ## Platform delivery
 

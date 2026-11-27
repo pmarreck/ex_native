@@ -232,6 +232,12 @@
       } ''
         bash ${./tests/project/check.sh} ${./tests/cli-helpers.sh} ${./tests/project} "$out" ${bigintVendor} ${./frontend} ${actorVendor}
       '';
+      erlangTranslation = pkgs.runCommand "exnative-erlang-translation-check" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+      } ''
+        bash ${./tests/erlang/check.sh} ${./tests/cli-helpers.sh} ${./tests/erlang} ${./frontend}
+        touch "$out"
+      '';
       pathExport = pkgs.runCommand "exnative-path-export" {
         nativeBuildInputs = [ pkgs.gnutar ];
       } ''
@@ -2277,7 +2283,7 @@
         sdk-link = macosSdkLinkCheck;
       };
       checks.${system} = {
-        inherit projectLoading;
+        inherit projectLoading erlangTranslation;
         phoenixBeam = phoenixAcceptance.beamCheck;
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
