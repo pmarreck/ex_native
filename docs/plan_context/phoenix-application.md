@@ -76,3 +76,85 @@ and images need deployment packaging or an explicit embedding design.
 [Template embedding](https://phoenix-live-view.hexdocs.pm/Phoenix.Component.html#embed_templates/2)
 and [deployment](https://phoenix.hexdocs.pm/deployment.html) describe the upstream
 behavior to preserve.
+
+## Native probe of the generated application
+
+`nix build .#phoenix-native-probe` stages the acceptance source with its
+locked dependency bundle and records what `exn check` reports, followed by an
+inventory of the operations the native entry reaches. The probe documents
+gaps; it is not an acceptance check.
+
+Mix validates Git dependencies through their checkout metadata: the origin
+URL and a resolvable `HEAD` at the locked revision. The fetched dependency
+bundle keeps only `HEAD`, and repositories retained by `fetchgit` were not
+reproducible across fetches of the same revision. The probe therefore fetches
+each locked Git dependency's source tree without metadata, fetches the raw
+upstream commit object separately at build time, and rebuilds a shallow
+repository. Git must hash the commit object to the locked revision, and the
+commit must name the tree Git computes from the fetched source. The working
+tree is then read from those objects with Mix's sparse pattern and must match
+the bundled directory byte for byte. Normal Mix dependency checks stay
+enabled. Hex dependencies need Hex on the Mix code path, as they do for `mix`
+itself; the probe provides the pinned Hex package.
+
+The first runs found and fixed a frontend defect: a variable named `with`,
+`for`, `case`, `cond`, `receive`, `try`, or `super` was dispatched as the
+special form. The m3 `special-names` fixture covers it.
+
+### Dynamic calls and value types
+
+Calls through a runtime module value, such as LiveView callbacks, GenServer
+callbacks, adapters selected by configuration, and telemetry handlers, need a
+closed-world dispatcher over the captured project and dependency modules
+(specification section 9.2, item 6). Code created at runtime, such as
+`Code.eval_string/1`, `Module.create/3`, and hot code reloading, stays
+unsupported.
+
+Values without a finite precise type, such as maps keyed by runtime data,
+telemetry metadata, and terms decoded from outside the program, may need a
+universal term representation, which version 1 excludes. Owner direction on
+2026-11-27: prefer speed, and allow flexibility behind an explicit option
+named `--types strict|gradual`. `--types strict` is the default and keeps
+today's inference: compilation fails at, and names, any site that would need a
+universal value. `--types gradual` keeps precise types wherever inference
+succeeds and boxes values only at the remaining sites, with a report listing
+each fallback.
+Both modes must produce identical program behavior; the option changes which
+programs are accepted and how fast they run, not their semantics. Struct-like
+inference of maps with literal atom keys, including the keys assigned through
+helpers such as `assign/3`, should come first, since it keeps those values on
+the fast path. Implement universal terms only where the probe shows inference
+fails on the real application.
+
+Use the pinned Elixir type checker's work where it helps. Elixir 1.20 records
+inferred signatures in each module's `ExCk` chunk as `Module.Types.Descr`
+values. The frontend can read them for captured modules to seed or
+cross-check native inference, and a signature Elixir itself infers as
+`dynamic()` marks a likely gradual fallback site. The descriptor format is
+internal to the pinned Elixir version, so treat it as frontend input bound to
+that version, never as a stable interface.
+
+### Frontend cost on the generated application
+
+Measured on 2026-11-27 with `MIX_ENV=prod` and the project already compiled.
+Before reachability pruning, the frontend converted all 958 captured project
+and dependency modules into a 208,591,131-byte frame in 71 seconds. Pruning
+keeps 528 modules and 5,192 of 12,279 definitions; the frame is 127,774,802
+bytes and the frontend still takes 73 seconds. The frame limit is now 512 MiB.
+
+A few large generated functions on reachable paths dominate the frame:
+`Postgrex.DefaultTypes` encodes to 19.8 MB, `Jason.Decoder` to 11.2 MB (its
+`escapeu/6` alone is 7.8 MB), followed by the Jason escape tables,
+`HPAX.Huffman`, and Expo plural forms. The JSON wire format repeats the source
+file path in every span and a structural identifier on every node, so a
+compact encoding could shrink it substantially. Profiled frontend time is
+spread across the Erlang compiler passes used by the bytecode origin
+analyses, closure lowering, set and map traversal, and JSON encoding. These
+belong to the build performance item.
+
+The reachability inventory reaches 761 external functions in 118 modules and
+394 dynamic call sites. The external surface includes `:ets`, `:ssl` and
+`:public_key`, `:gen_tcp` and `:inet`, `GenServer`, `Supervisor`, `Registry`,
+`Task`, `Agent`, `DynamicSupervisor`, `:gen_statem`, `:persistent_term`,
+`:counters`, `Logger`, `:zlib`, `:crypto`, and the calendar modules. The first
+native analysis failure is `Application.load/1` in the acceptance entry.

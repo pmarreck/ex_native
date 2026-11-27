@@ -4,7 +4,10 @@ use std::collections::BTreeMap;
 use std::io::{self, Read};
 
 const VERSION: u16 = 1;
-const MAX_FRAME: usize = 16 * 1024 * 1024;
+// Bounds the allocation for a frame header read from an untrusted file. A
+// generated Phoenix application with its reachable dependency code needs
+// roughly 130 MB.
+const MAX_FRAME: usize = 512 * 1024 * 1024;
 
 #[derive(Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
@@ -658,7 +661,9 @@ pub fn decode(mut frame: impl Read) -> io::Result<Packet> {
     }
     let size = u32::from_be_bytes([size_a, size_b, size_c, size_d]) as usize;
     if size > MAX_FRAME {
-        return Err(invalid(format!("frontend frame exceeds {MAX_FRAME} bytes")));
+        return Err(invalid(format!(
+            "frontend frame of {size} bytes exceeds {MAX_FRAME} bytes"
+        )));
     }
     let mut payload = vec![0; size];
     frame.read_exact(&mut payload)?;

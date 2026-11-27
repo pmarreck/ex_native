@@ -1,7 +1,8 @@
 defmodule ExNative.Frontend.Exchange do
   alias ExNative.Frontend.{Bindings, Capture, Closures, EnumerableDelegates}
 
-  @max_frame 16 * 1024 * 1024
+  # Matches the compiler's frame limit.
+  @max_frame 512 * 1024 * 1024
   @ansi_fragments Map.new(
     Enum.flat_map(IO.ANSI.__info__(:functions), fn
       {name, 0} ->
@@ -15,10 +16,10 @@ defmodule ExNative.Frontend.Exchange do
     end)
   )
 
-  def write(source_path, output) do
+  def write(source_path, output, entry \\ nil) do
     {result, diagnostics} =
       if File.dir?(source_path) do
-        apply(ExNative.Frontend.Project, :compile, [source_path])
+        apply(ExNative.Frontend.Project, :compile, [source_path, entry])
       else
         Capture.compile(File.read!(source_path), source_path)
       end
@@ -42,7 +43,7 @@ defmodule ExNative.Frontend.Exchange do
     size = IO.iodata_length(payload)
 
     if size > @max_frame do
-      raise ArgumentError, "frontend frame exceeds #{@max_frame} bytes"
+      raise ArgumentError, "frontend frame of #{size} bytes exceeds #{@max_frame} bytes"
     end
 
     File.write!(output, [<<"EXNF", 1::16, size::32>>, payload], [:exclusive])
@@ -430,6 +431,16 @@ defmodule ExNative.Frontend.Exchange do
     %{id: id, span: origin, node: node(value, id, file, origin)}
   end
 
+  # Variables come first: with, for, case, cond, receive, try and super are
+  # also valid variable names, and a variable carries an atom context.
+  defp node({name, meta, context}, _id, _file, _origin)
+       when is_atom(name) and is_atom(context) do
+    case meta[:version] do
+      version when is_integer(version) -> %{kind: "variable", version: version}
+      _ -> unsupported("unresolved variable #{name}")
+    end
+  end
+
   defp node({:__block__, _, items}, id, file, origin) do
     %{kind: "block", items: children(items, id, file, origin)}
   end
@@ -627,14 +638,6 @@ defmodule ExNative.Frontend.Exchange do
 
       _ ->
         unsupported("unresolved super call")
-    end
-  end
-
-  defp node({name, meta, context}, _id, _file, _origin)
-       when is_atom(name) and is_atom(context) do
-    case meta[:version] do
-      version when is_integer(version) -> %{kind: "variable", version: version}
-      _ -> unsupported("unresolved variable #{name}")
     end
   end
 

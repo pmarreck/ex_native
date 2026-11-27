@@ -230,7 +230,7 @@
       projectLoading = pkgs.runCommand "exnative-project-loading-check" {
         nativeBuildInputs = tools ++ [ compiler ];
       } ''
-        bash ${./tests/project/check.sh} ${./tests/cli-helpers.sh} ${./tests/project} "$out" ${bigintVendor}
+        bash ${./tests/project/check.sh} ${./tests/cli-helpers.sh} ${./tests/project} "$out" ${bigintVendor} ${./frontend}
       '';
       pathExport = pkgs.runCommand "exnative-path-export" {
         nativeBuildInputs = [ pkgs.gnutar ];
@@ -827,6 +827,7 @@
         tuple-unions = applicationFor patternFixtures "tuple-unions" "NativeTupleUnions.main/0" null;
         recursive-maps = applicationFor patternFixtures "recursive-maps" "NativeRecursiveMaps.main/0" bigintVendor;
         bindings = applicationFor patternFixtures "bindings" "NativeBindings.main/0" null;
+        special-names = applicationFor patternFixtures "special-names" "NativeSpecialNames.main/0" null;
         with-struct-patterns = applicationFor patternFixtures "with" "NativeWith.struct_patterns/0" null;
         with-rescued-term = applicationFor patternFixtures "with" "NativeWith.rescued_term/0" null;
         binding-error = applicationFor patternFixtures "bindings" "NativeBindings.missing/0" null;
@@ -2171,6 +2172,11 @@
       };
       phoenixBenchmark = import ./benchmarks/http/phoenix/bench-package.nix { inherit pkgs; };
       phoenixAcceptance = import ./nix/phoenix-acceptance.nix { inherit pkgs; };
+      phoenixNative = import ./nix/phoenix-native.nix {
+        inherit pkgs compiler;
+        acceptance = phoenixAcceptance;
+        rebar3 = beam.rebar3;
+      };
       httpBenchmark = pkgs.writeShellApplication {
         name = "exnative-http-benchmark";
         runtimeInputs = [ pkgs.bash pkgs.bubblewrap pkgs.coreutils pkgs.util-linux ];
@@ -2230,6 +2236,8 @@
         phoenix-dependencies = phoenixAcceptance.dependencies;
         phoenix-beam-check = phoenixAcceptance.beamCheck;
         phoenix-reference = phoenixAcceptance.reference;
+        phoenix-native-probe = phoenixNative.probe;
+        phoenix-native-inventory = phoenixNative.inventory;
         release-check = releaseCheck;
         cross-application-probes = crossApplications;
         compiler-linux-arm64 = arm64Compiler;

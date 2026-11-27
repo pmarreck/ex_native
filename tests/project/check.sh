@@ -4,6 +4,7 @@ source "$1" || exit
 fixtures=$2
 out=$3
 vendor=$4
+frontend=$5
 setup project
 test_timeout=90s
 project=$work/project
@@ -61,6 +62,10 @@ run 1 exnative check "$project" --native --diagnostics json
 check_json 'any(.[]; .code == "EXN-ENTRY" and (.message | contains("no public main/0")))'
 run 0 exnative check "$project" --native --entry ProjectEntrypoint.start/0 --diagnostics json
 check_json 'all(.[]; .severity != "error")'
+# Project loading keeps only reachable dependency code, so an explicit entry
+# in a dependency must reach the frontend.
+run 0 exnative check "$project" --native --entry ProjectDependency.main/0 --diagnostics json
+check_json 'all(.[]; .severity != "error")'
 
 cp -r --no-preserve=mode,ownership "$fixtures/simple" "$work/broken" || exit
 printf 'defmodule BrokenProject do\n  def main(\n' > "$work/broken/lib/a_entry.ex" || exit
@@ -82,6 +87,10 @@ run 1 exnative check "$work/unsupported" --native
 grep -Eq '^[[:space:]]*[0-9]+ \|.*System.cmd' "$stderr" ||
     { cat "$stderr" >&2; die 'dependency error lost its source excerpt'; }
 grep -Fq '/packages/helper/lib/helper.ex:' "$stderr" || die 'dependency error lost its source file'
+
+# The frontend's dependency reachability walk.
+run 0 elixir -r "$frontend/reach.exs" "$fixtures/reach-test.exs"
+grep -Fqx 'Result: 4 passed' "$stdout" || { cat "$stdout" "$stderr" >&2; die 'reachability tests failed'; }
 
 mkdir -p "$out" || exit
 cp "$work/"*.native.out "$out/" || exit

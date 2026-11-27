@@ -60,7 +60,12 @@ dependencies, then analyzes their expanded Elixir definitions. A unique public
 are excluded from inference. Use `--entry` to select another function.
 For example, `exn build path/to/project --native --out ./program` builds the
 selected entry. Mix uses its normal build cache and `MIX_ENV`; dependencies must already be
-available. This does not provide automatic OTP application startup, runtime
+available, and Hex dependencies need Hex installed for Mix, as `mix` itself
+does. Only dependency functions reachable from the root project, application
+callback modules, or an explicit `--entry` are converted for analysis. The
+walk follows direct calls, captures, protocol implementations, and the
+functions a module can receive through dispatch where its name appears as a
+value. This does not provide automatic OTP application startup, runtime
 configuration loading, or general framework compatibility.
 The qualified project fixture uses local path dependencies on Linux AMD64.
 Umbrella projects, fetched Hex/Git dependencies, and native dependency builds

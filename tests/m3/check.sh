@@ -609,6 +609,9 @@ check_failure binding-error bindings NativeBindings.missing $'before\n' \
 check_failure nested-binding-error bindings NativeBindings.nested_failure $'first\nmismatch\n' \
     "$match_error"$'"mismatch"\n\n'
 for app in bindings binding-error nested-binding-error; do no_dependencies "$app" pattern-assignment; done
+# Special-form names are ordinary variables when they carry an atom context.
+check_clean special-names special-names NativeSpecialNames.main \
+    $'with!,for!,case!,cond!,receive!,try!,super!\nfor!/with!\nmatched\ncase!+cond!\n'
 
 prefix=$'true\nfalse\npassed\n7\nreceiver\nargument\nargument\nremote\ntrue\ninitial\n'
 capture_argv() {

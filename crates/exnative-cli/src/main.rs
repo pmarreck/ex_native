@@ -226,6 +226,7 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
         &options.source,
         options.frontend_frame.as_deref(),
         sdk.as_ref(),
+        options.entry.as_ref(),
         json,
     )
     .map_err(|(status, error)| (status, error.source_excerpt(&options.source, json)))?;
@@ -605,6 +606,7 @@ fn capture(
     source: &Path,
     supplied_frame: Option<&Path>,
     sdk: Option<&toolchain::Toolchain>,
+    entry: Option<&FunctionId>,
     json: bool,
 ) -> Result<(Vec<wire::Function>, Option<wire::ScriptEntry>), Failure> {
     fs::metadata(source)
@@ -659,6 +661,7 @@ fn capture(
         .arg(frontend.join("main.exs"))
         .arg(source)
         .arg(&frame)
+        .args(entry.map(ToString::to_string))
         .output()
         .map_err(internal)?;
     for (level, output) in [("stdout", result.stdout), ("stderr", result.stderr)] {

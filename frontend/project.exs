@@ -1,8 +1,10 @@
+Code.require_file("reach.exs", __DIR__)
+
 defmodule ExNative.Frontend.Project do
   @moduledoc false
-  alias ExNative.Frontend.Capture
+  alias ExNative.Frontend.{Capture, Reach}
 
-  def compile(path) do
+  def compile(path, entry \\ nil) do
     {result, emitted} =
       Code.with_diagnostics(fn ->
         try do
@@ -11,7 +13,7 @@ defmodule ExNative.Frontend.Project do
             Mix.Task.run("loadconfig")
             case Mix.Task.run("compile", ["--return-errors", "--no-listeners"]) do
               {status, diagnostics} when status in [:ok, :noop] ->
-                {:ok, modules(path), diagnostics}
+                {:ok, modules(path, entry), diagnostics}
 
               {:error, diagnostics} ->
                 {:error, RuntimeError.exception("Mix project compilation failed"), diagnostics}
@@ -41,7 +43,7 @@ defmodule ExNative.Frontend.Project do
     {result, diagnostics}
   end
 
-  defp modules(entry_source) do
+  defp modules(entry_source, entry) do
     config = Mix.Project.config()
     roots = if config[:app], do: [config[:app]], else: Map.keys(Mix.Project.apps_paths() || %{})
     root_paths =
@@ -57,32 +59,93 @@ defmodule ExNative.Frontend.Project do
     dependency_paths =
       for dependency <- Mix.Dep.cached(), dependency.app not in roots,
         do: {dependency.app, Mix.Dep.load_paths(dependency)}
+    applications = root_paths ++ dependency_paths
 
-    Enum.reduce(root_paths ++ dependency_paths, %{}, fn {app, paths}, modules ->
-      files = paths |> Enum.flat_map(&Path.wildcard(Path.join(&1, "*.beam"))) |> Enum.uniq()
-      bytecode =
-        Enum.flat_map(files, fn file ->
-          binary = File.read!(file)
-          case :beam_lib.chunks(binary, [:debug_info]) do
-            {:ok, {module, [debug_info: {:debug_info_v1, :elixir_erl, _}]}} ->
-              [{module, binary}]
+    loaded =
+      for {app, paths} <- applications,
+          file <- paths |> Enum.flat_map(&Path.wildcard(Path.join(&1, "*.beam"))) |> Enum.uniq(),
+          binary = File.read!(file),
+          {module, info} <- elixir_debug_info(binary),
+          do: {app, module, binary, info}
 
-            {:ok, {_module, _chunks}} -> []
-            {:error, _, reason} -> raise ArgumentError, "invalid project bytecode: #{inspect(reason)}"
-          end
-        end)
+    case Enum.find(Enum.frequencies_by(loaded, &elem(&1, 1)), fn {_, count} -> count > 1 end) do
+      {module, _} -> raise ArgumentError, "duplicate project or dependency module #{inspect(module)}"
+      nil -> :ok
+    end
 
+    {reachable, functions} = reachable(loaded, roots, applications, entry)
+
+    loaded
+    |> Enum.filter(fn {_app, module, _binary, _info} -> MapSet.member?(reachable, module) end)
+    |> Enum.group_by(&elem(&1, 0), fn {_app, module, binary, _info} -> {module, binary} end)
+    |> Enum.reduce(%{}, fn {app, bytecode}, modules ->
       captured =
         for {module, info} <- Capture.compiled_modules(bytecode), into: %{} do
           info = Map.put(info, :project_source, info.file)
-          info = if app in roots, do: Map.put(info, :entry_source, entry_source), else: info
+          info =
+            if app in roots do
+              Map.put(info, :entry_source, entry_source)
+            else
+              # Struct construction reads the generated __struct__ functions.
+              kept = Enum.filter(info.definitions, fn {{name, arity}, _, _, _} ->
+                name == :__struct__ or MapSet.member?(functions, {module, name, arity})
+              end)
+              %{info | definitions: kept}
+            end
           {module, info}
         end
-
-      Map.merge(modules, captured, fn module, _, _ ->
-        raise ArgumentError, "duplicate project or dependency module #{inspect(module)}"
-      end)
+      Map.merge(modules, captured)
     end)
+  end
+
+  defp elixir_debug_info(binary) do
+    case :beam_lib.chunks(binary, [:debug_info]) do
+      {:ok, {module, [debug_info: {:debug_info_v1, :elixir_erl, {:elixir_v1, info, _specs}}]}} ->
+        [{module, info}]
+
+      {:ok, {_module, _chunks}} -> []
+      {:error, _, reason} -> raise ArgumentError, "invalid project bytecode: #{inspect(reason)}"
+    end
+  end
+
+  # Capture and convert only the dependency functions reachable from the root
+  # project, the application callbacks, and an explicit entry. Conversion
+  # cost and frame size otherwise grow with every module of every dependency.
+  defp reachable(loaded, roots, applications, entry) do
+    graph =
+      Map.new(loaded, fn {_app, module, _binary, info} ->
+        definitions = Map.new(info.definitions, fn {key, kind, _meta, clauses} -> {key, {kind, clauses}} end)
+        {module, %{file: info.file, definitions: definitions}}
+      end)
+    root_modules = for {app, module, _binary, _info} <- loaded, app in roots, do: module
+    root_functions =
+      for module <- root_modules, {name, arity} <- Map.keys(graph[module].definitions), do: {module, name, arity}
+    callbacks =
+      for {_app, paths} <- applications,
+          file <- Enum.flat_map(paths, &Path.wildcard(Path.join(&1, "*.app"))),
+          {:ok, [{:application, _, properties}]} <- [:file.consult(String.to_charlist(file))],
+          {module, _args} <- [Keyword.get(properties, :mod)],
+          Map.has_key?(graph, module),
+          mfa <- Reach.public(module, graph),
+          do: mfa
+    state = Reach.walk(graph, root_functions ++ callbacks ++ entry_roots(entry, graph))
+    {MapSet.union(state.modules, MapSet.new(root_modules)), state.seen}
+  end
+
+  defp entry_roots(nil, _graph), do: []
+
+  defp entry_roots(entry, graph) do
+    with [function, arity] <- String.split(entry, "/"),
+         {arity, ""} <- Integer.parse(arity),
+         [_ | _] = parts <- String.split(function, "."),
+         {module_parts, [name]} = Enum.split(parts, -1),
+         module_name = Enum.join(module_parts, "."),
+         module when not is_nil(module) <-
+           Enum.find(Map.keys(graph), &(Atom.to_string(&1) in [module_name, "Elixir." <> module_name])) do
+      [{module, String.to_atom(name), arity}]
+    else
+      _ -> []
+    end
   end
 
   defp normalize_diagnostic(diagnostic) do

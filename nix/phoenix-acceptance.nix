@@ -158,4 +158,6 @@ let
 in
 {
   inherit generator source dependencies reference beamCheck;
+  inherit elixir;
+  hex = beam.hex;
 }
