@@ -1,9 +1,10 @@
 Code.require_file("reach.exs", __DIR__)
 Code.require_file("erlang.exs", __DIR__)
+Code.require_file("runtime_config.exs", __DIR__)
 
 defmodule ExNative.Frontend.Project do
   @moduledoc false
-  alias ExNative.Frontend.{Capture, Erlang, Reach}
+  alias ExNative.Frontend.{Capture, Erlang, Reach, RuntimeConfig}
 
   # The application key of library modules captured from the code path.
   @library {:exnative, :library}
@@ -17,14 +18,17 @@ defmodule ExNative.Frontend.Project do
             Mix.Task.run("loadconfig")
             case Mix.Task.run("compile", ["--return-errors", "--no-listeners"]) do
               {status, diagnostics} when status in [:ok, :noop] ->
-                {modules, applications} = modules(path, entry)
-                project = %{
-                  modules: modules,
-                  script_entry: nil,
-                  applications: applications,
-                  application_env: environment(applications),
-                  runtime_config: runtime_config()
-                }
+                {modules, applications, runtime} = modules(path, entry)
+                project =
+                  Map.merge(
+                    %{
+                      modules: modules,
+                      script_entry: nil,
+                      applications: applications,
+                      application_env: environment(applications)
+                    },
+                    runtime
+                  )
                 {:ok, project, diagnostics}
 
               {:error, diagnostics} ->
@@ -80,6 +84,9 @@ defmodule ExNative.Frontend.Project do
           {module, info} <- debug_info(binary),
           do: {app, module, binary, info}
 
+    {runtime, runtime_loaded} = runtime_loader(hd(roots), Enum.map(applications, &elem(&1, 0)))
+    loaded = loaded ++ runtime_loaded
+
     case Enum.find(Enum.frequencies_by(loaded, &elem(&1, 1)), fn {_, count} -> count > 1 end) do
       {module, _} -> raise ArgumentError, "duplicate project or dependency module #{inspect(module)}"
       nil -> :ok
@@ -120,7 +127,28 @@ defmodule ExNative.Frontend.Project do
         Map.merge(modules, converted)
       end)
 
-    {captured, Enum.map(applications, &elem(&1, 0))}
+    {captured, Enum.map(applications, &elem(&1, 0)), runtime}
+  end
+
+  # The module that evaluates config/runtime.exs, compiled as part of the
+  # root application so its load/0 is reachable. When the script cannot be
+  # evaluated natively, its path and the reason are reported instead, and
+  # application environment reads are rejected.
+  defp runtime_loader(app, applications) do
+    case runtime_config() do
+      nil ->
+        {%{}, []}
+
+      path ->
+        case RuntimeConfig.build(path, applications) do
+          {:ok, binary} ->
+            [{module, info}] = debug_info(binary)
+            {%{runtime_loader: module}, [{app, module, binary, info}]}
+
+          {:error, reason} ->
+            {%{runtime_config: path, runtime_config_error: reason}, []}
+        end
+    end
   end
 
   # The application environment a release of this project starts with: each

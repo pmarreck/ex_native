@@ -728,6 +728,8 @@ fn read_frame(frame: &Path, source: &Path, json: bool) -> Result<Captured, Failu
             applications,
             application_env,
             runtime_config,
+            runtime_config_error,
+            runtime_loader,
         } => {
             for diagnostic in diagnostics {
                 diagnostic.source_excerpt(source, json).print(json);
@@ -736,6 +738,8 @@ fn read_frame(frame: &Path, source: &Path, json: bool) -> Result<Captured, Failu
                 applications,
                 application_env,
                 runtime_config,
+                runtime_config_error,
+                runtime_loader,
             };
             Ok((functions, script_entry, project))
         }

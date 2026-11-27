@@ -296,3 +296,44 @@ has its own for Erlang callers. Singleton atom types would let the library
 definitions compile and would help every `nil`, `false`, `:error`, and
 `:ok` idiom, but they touch every place that handles `Type::Atom`, so they
 are a separate PLAN item.
+
+Process dictionary (r410): literal keys become cells of the same kind as
+application environment cells (`EnvKey::Dictionary`), refined to a fixed
+point from every stored value. `Process.get/2` evaluates its default first,
+as an argument. Actor builds reject it until each actor carries its own
+dictionary; a global cell would be shared across processes. With this and
+the `++`/`lists:reverse` accumulator hints, `Config.__merge__/2` over
+heterogeneous nested keyword lists passes native analysis, which is the
+deep merge `config/runtime.exs` evaluation needs. Next: the frontend
+wrapper that evaluates the script under `Config` and hydrates the
+application environment cells.
+
+config/runtime.exs (r411): the first version ran the script under the real
+`Config` code with one accumulated keyword list, as `Config.__eval__!/3`
+does. It typed and matched `mix run`, but the accumulated list held the
+union of every configured value, and every `Keyword` and `lists` instance
+over it was specialized for that union: the 13-line fixture generated
+6.5 MB of Rust (597 functions), and the release build timed out. Part of
+that came from per-position list facts (`ListPrefix`): an accumulator gets
+a new layout, and so a new instance, at every recursive step. Dropping the
+facts at recursive calls halved the size, but a run-length encoder in the
+snippets then diverged: its `[{a, 2} | tail]` needs the facts to keep `a`
+an integer, and without them every step nests the element union in a new
+tuple. Dropping them only past a recursion depth still diverged, so the
+facts stay; bounding such growth needs a widening that keeps convergence,
+which is future work.
+
+What brought the program to about 790 KB (194 functions) is a per-key
+accumulator: the frontend rewrites each literal `config` call into deep
+merges into one process dictionary cell per key, so each key's type stays
+its own. Both merges are per key in `Config.__merge__/2` and Mix's
+`hydrate_apps/1`, so the rewrite is exact. `config` returns the
+previous configuration, so calls are accepted only where their value is
+unused.
+
+The `||` in `Config.get_opts!/0` (`Process.get(key) || raise ...`) needed
+narrowing: the type lattice has one atom type, so the falsy clause could
+not remove it. A case subject that can only produce known atoms (a
+dictionary or environment read reporting a missing value, `os:getenv/1`'s
+`false`) now loses its atom alternative once earlier clauses have matched
+all of those atoms. Full singleton atom types remain a separate item.

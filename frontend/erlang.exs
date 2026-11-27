@@ -357,6 +357,8 @@ defmodule ExNative.Frontend.Erlang do
           {[after: [{:->, [], [[timeout], action]}]], state}
       end
 
+    # Elixir writes a receive without clauses with an empty do block.
+    clauses = if clauses == [], do: {:__block__, [], []}, else: clauses
     {{:receive, meta, [[do: clauses] ++ after_clause]}, state}
   end
 

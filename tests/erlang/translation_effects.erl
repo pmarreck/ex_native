@@ -1,5 +1,5 @@
 -module(translation_effects).
--export([strict/1, sign/1, echo/1, pick/2, map_ops/2, key_lookup/2, decode/1, caught/1, mailbox/1, counter/1, dynamic/3, nested/1, bits/1, maybe_sum/2]).
+-export([strict/1, sign/1, echo/1, pick/2, map_ops/2, key_lookup/2, decode/1, caught/1, mailbox/1, counter/1, dynamic/3, nested/1, bits/1, maybe_sum/2, nap/1]).
 
 map_ops(M, K) when is_map(M) ->
     M1 = M#{K => 1, extra => [K]},
@@ -85,4 +85,11 @@ sign(X) ->
     if
         X > 0 -> positive;
         X < 0 -> negative
+    end.
+
+%% A receive without clauses only waits; an invalid timeout raises
+%% timeout_value.
+nap(T) ->
+    receive
+    after T -> {slept, T}
     end.

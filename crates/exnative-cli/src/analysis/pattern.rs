@@ -260,6 +260,60 @@ fn guard_integer(
     }
 }
 
+/// The atoms a clause takes from its subject when it takes only atoms: a
+/// literal atom pattern without guards, or a variable pattern whose guard
+/// compares it with atoms, such as the `x when x in [false, nil]` clause
+/// that `||` expands to.
+fn clause_atoms(clause: &Clause, subject: Option<u32>) -> Option<BTreeSet<String>> {
+    let [pattern] = clause.patterns.as_slice() else {
+        return None;
+    };
+    if let Some(atom) = pattern_atom(pattern) {
+        return clause
+            .guards
+            .is_empty()
+            .then(|| BTreeSet::from([atom.to_owned()]));
+    }
+    let PatternNode::Variable { version } = &pattern.node else {
+        return None;
+    };
+    let versions: Vec<u32> = version.iter().copied().chain(subject).collect();
+    let [guard] = clause.guards.as_slice() else {
+        return None;
+    };
+    guard_atoms(guard, &versions)
+}
+
+fn guard_atoms(guard: &Expr, versions: &[u32]) -> Option<BTreeSet<String>> {
+    let Node::Call {
+        module: Some(module),
+        name,
+        args,
+    } = &guard.node
+    else {
+        return None;
+    };
+    match (module.as_str(), name.as_str(), args.as_slice()) {
+        ("erlang", "orelse", [left, right]) | ("Kernel", "or", [left, right]) => {
+            let mut atoms = guard_atoms(left, versions)?;
+            atoms.extend(guard_atoms(right, versions)?);
+            Some(atoms)
+        }
+        ("erlang", "=:=" | "==", [left, right]) | ("Kernel", "===" | "==", [left, right]) => {
+            match (&left.node, &right.node) {
+                (Node::Variable { version }, Node::Atom { value, .. })
+                | (Node::Atom { value, .. }, Node::Variable { version })
+                    if versions.contains(version) =>
+                {
+                    Some(BTreeSet::from([value.clone()]))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 fn pattern_atom(pattern: &Pattern) -> Option<&str> {
     let PatternNode::Literal { value } = &pattern.node else {
         return None;
@@ -730,6 +784,17 @@ impl Analyzer<'_> {
             }
             _ => None,
         };
+        // When the subject's atom alternative can only be certain atoms,
+        // clauses that take all of them leave later clauses no atoms.
+        let known_atoms = remaining
+            .is_some()
+            .then(|| self.known_atoms(&subjects[0]))
+            .flatten();
+        let subject_version = match subjects.first().map(|subject| &subject.kind) {
+            Some(ExprKind::Variable(version)) => Some(*version),
+            _ => None,
+        };
+        let mut covered_atoms = BTreeSet::new();
         match &failure {
             MatchFailure::Case | MatchFailure::SourceCase => {
                 self.record_capability("ordered-case", "case")
@@ -747,6 +812,14 @@ impl Analyzer<'_> {
             MatchFailure::Unreachable | MatchFailure::Receive => {}
         }
         'clauses: for clause in clauses {
+            if let (Some(known), Some(remaining)) = (&known_atoms, &mut remaining)
+                && known.is_subset(&covered_atoms)
+            {
+                remaining.retain(|&ty| ty != Type::Atom);
+            }
+            if known_atoms.is_some() {
+                covered_atoms.extend(clause_atoms(clause, subject_version).into_iter().flatten());
+            }
             if clause.patterns.len() != roots.len() {
                 return Err(self.reject(
                     "EXN-INTERNAL",

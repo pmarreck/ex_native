@@ -187,7 +187,8 @@ impl Proof<'_> {
                 }
                 Ok(None)
             }
-            ExprKind::ActorWait { timeout, after, .. } => {
+            ExprKind::ActorWait { timeout, after, .. }
+            | ExprKind::NativeWait { timeout, after } => {
                 self.expression(timeout, bindings)?;
                 self.expression(after, bindings)
             }
@@ -552,6 +553,7 @@ impl Proof<'_> {
             | ExprKind::ListEndpoint { .. }
             | ExprKind::EnvRead { .. }
             | ExprKind::EnvWrite { .. }
+            | ExprKind::Dictionary { .. }
             | ExprKind::TupleSet { .. }
             | ExprKind::ErlangRaise { .. }
             | ExprKind::BifArgumentError { .. } => {

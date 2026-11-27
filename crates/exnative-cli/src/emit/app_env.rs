@@ -5,7 +5,7 @@
 //! storage; actor programs share them behind a mutex.
 
 use super::{Mapping, Representation, coerce, expression, type_name};
-use crate::analysis::{FunctionId, Program, Type, TypedExpr};
+use crate::analysis::{DictAction, EnvKey, FunctionId, Program, Type, TypedExpr};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -24,12 +24,12 @@ pub(super) fn cells<'a>(
     };
     for (index, cell) in program.application_env.iter().enumerate() {
         let layout = type_name(cell.layout, representation);
-        writeln!(
-            rust,
-            "// Application environment :{} :{}",
-            cell.app, cell.key
-        )
-        .unwrap();
+        match &cell.name {
+            EnvKey::Application(app, key) => {
+                writeln!(rust, "// Application environment :{app} :{key}").unwrap();
+            }
+            EnvKey::Dictionary(key) => writeln!(rust, "// Process dictionary {key}").unwrap(),
+        }
         if representation.actor_context {
             writeln!(
                 rust,
@@ -57,6 +57,15 @@ pub(super) fn cells<'a>(
                 writeln!(rust, ";\n    Ok(Some({value}))\n}}").unwrap();
             }
             None => rust.push_str("    Ok(None)\n}\n"),
+        }
+        // Erasing a process dictionary key leaves the cell empty. Actor
+        // builds reject the process dictionary.
+        if matches!(cell.name, EnvKey::Dictionary(_)) && !representation.actor_context {
+            writeln!(
+                rust,
+                "fn exn_env_clear_{index}() {{\n    EXN_ENV_{index}.with(|_cell| *_cell.borrow_mut() = Some(None));\n}}"
+            )
+            .unwrap();
         }
         if representation.actor_context {
             writeln!(
@@ -125,4 +134,49 @@ pub(super) fn write<'a>(
     expression(value, indices, rust, line, mappings, representation);
     let stored = coerce("_env_store", value.ty, layout, representation.shapes);
     write!(rust, "; exn_env_write_{cell}({stored}); \"ok\" }}").unwrap();
+}
+
+/// A process dictionary operation: evaluates its arguments, reads the cell,
+/// stores a value or empties the cell, and returns the value read through
+/// `present`, or `absent` when the key had none.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn dictionary<'a>(
+    expr: &'a TypedExpr,
+    cell: usize,
+    layout: Type,
+    action: &'a DictAction,
+    present: &'a TypedExpr,
+    absent: &'a TypedExpr,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    let shapes = representation.shapes;
+    rust.push_str("{ let _env_absent = ");
+    expression(absent, indices, rust, line, mappings, representation);
+    let missing = coerce("_env_absent", absent.ty, expr.ty, shapes);
+    match action {
+        DictAction::Store(value) => {
+            rust.push_str("; let _env_store = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let stored = coerce("_env_store", value.ty, layout, shapes);
+            write!(
+                rust,
+                "; let _env_old = exn_env_read_{cell}()?; exn_env_write_{cell}({stored});"
+            )
+            .unwrap();
+        }
+        DictAction::Erase => write!(
+            rust,
+            "; let _env_old = exn_env_read_{cell}()?; exn_env_clear_{cell}();"
+        )
+        .unwrap(),
+        DictAction::Read => write!(rust, "; let _env_old = exn_env_read_{cell}()?;").unwrap(),
+    }
+    rust.push_str(" match _env_old { Some(_env_value) => { let _env_present = ");
+    expression(present, indices, rust, line, mappings, representation);
+    let found = coerce("_env_present", present.ty, expr.ty, shapes);
+    write!(rust, "; {found} }}, None => {missing} }} }}").unwrap();
 }

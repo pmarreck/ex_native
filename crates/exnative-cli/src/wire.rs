@@ -23,6 +23,10 @@ pub enum Packet {
         application_env: Vec<ApplicationEnv>,
         #[serde(default)]
         runtime_config: Option<String>,
+        #[serde(default)]
+        runtime_config_error: Option<String>,
+        #[serde(default)]
+        runtime_loader: Option<String>,
     },
     SourceError {
         diagnostics: Vec<Diagnostic>,
@@ -34,7 +38,11 @@ pub enum Packet {
 pub struct Project {
     pub applications: Vec<String>,
     pub application_env: Vec<ApplicationEnv>,
+    /// config/runtime.exs when it cannot be evaluated natively, and why.
     pub runtime_config: Option<String>,
+    pub runtime_config_error: Option<String>,
+    /// The module whose load/0 evaluates config/runtime.exs before the entry.
+    pub runtime_loader: Option<String>,
 }
 
 #[derive(Deserialize)]

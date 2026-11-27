@@ -2,8 +2,10 @@ mod app_env;
 pub mod atom_words;
 mod bit_build;
 mod bit_fold;
+pub mod dictionary;
 mod etf;
 mod inspection;
+mod known_atoms;
 mod math;
 mod pattern;
 mod supervisor;
@@ -29,8 +31,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::rc::Rc;
 
-pub use app_env::EnvCell;
+pub use app_env::{EnvCell, EnvKey};
 pub use bit_build::{BitPart, BitPartKind};
+pub use dictionary::DictAction;
 pub use inspection::InspectionDocumentLayout;
 pub use math::MathFunction;
 pub use pattern::{
@@ -187,6 +190,7 @@ pub enum Adapter {
     ExceptionMessage,
     Argv,
     ApplicationEnv(app_env::EnvOp),
+    Dictionary(dictionary::DictOp),
     Join { separator: bool },
     IodataToBinary,
     RangeNew { step: bool },
@@ -410,6 +414,13 @@ impl Adapter {
             ("gen_udp", name, arity) => UdpAdapter::resolve(name, arity).map(Self::Udp),
             ("erlang" | "Kernel", "self", 0) => Some(Self::ActorSelf),
             ("erlang" | "Kernel", "make_ref", 0) => Some(Self::ActorMakeRef),
+            (
+                module @ ("erlang" | "Process"),
+                name @ ("put" | "get" | "erase" | "delete"),
+                arity,
+            ) if dictionary::DictOp::resolve(module, name, arity).is_some() => {
+                dictionary::DictOp::resolve(module, name, arity).map(Self::Dictionary)
+            }
             ("erlang", "is_process_alive", 1) | ("Process", "alive?", 1) => Some(Self::ActorAlive),
             ("Process", "register", 2) => Some(Self::ActorRegister),
             ("Process" | "erlang", "unregister", 1) => Some(Self::ActorUnregister),
@@ -774,6 +785,7 @@ impl Adapter {
             Self::Transfer(TransferKind::Exit) => "Kernel.exit/1",
             Self::Argv => "System.argv/0",
             Self::ApplicationEnv(op) => op.name(),
+            Self::Dictionary(op) => op.name(),
             Self::EtfServe(EtfPayload::Int64) => "ExNative.ETF.serve_int64/1",
             Self::EtfServe(EtfPayload::Integer) => "ExNative.ETF.serve_integer/1",
             Self::EtfServe(EtfPayload::Binary) => "ExNative.ETF.serve_binary/1",
@@ -916,6 +928,7 @@ impl Adapter {
             | Self::InspectNest { .. } => "custom-inspect",
             Self::ExceptionMessage => "exception-message",
             Self::ApplicationEnv(_) => "application-env",
+            Self::Dictionary(_) => "process-dictionary",
             Self::StringToCharlist | Self::ListToString | Self::ListToCharlist => "utf8-chardata",
             Self::OsGetenv | Self::SystemEnv(_) => "os-environment",
             Self::Grapheme(GraphemeOp::Codepoints | GraphemeOp::NextCodepoint) => "utf8-codepoints",
@@ -1242,6 +1255,8 @@ pub enum Target {
 pub struct Program {
     pub target: Target,
     pub entry: FunctionId,
+    /// Runs before the entry: the config/runtime.exs loader.
+    pub prelude: Option<FunctionId>,
     pub functions: BTreeMap<FunctionId, LoweredFunction>,
     pub reachability: Reachability,
     pub shapes: Shapes,
@@ -1613,6 +1628,19 @@ impl TypedExpr {
             ExprKind::EnvRead {
                 present, absent, ..
             } => (from_ref(present.as_ref()), &[], absent.as_deref()),
+            ExprKind::Dictionary {
+                action,
+                present,
+                absent,
+                ..
+            } => (
+                match action {
+                    DictAction::Store(value) => from_ref(value.as_ref()),
+                    DictAction::Read | DictAction::Erase => &[],
+                },
+                from_ref(present.as_ref()),
+                Some(absent.as_ref()),
+            ),
             ExprKind::ForTake { body, .. } | ExprKind::ForTakeItem(body) => {
                 (from_ref(body.as_ref()), &[], None)
             }
@@ -1717,6 +1745,10 @@ impl TypedExpr {
                 timeout: left,
                 after: right,
                 ..
+            }
+            | ExprKind::NativeWait {
+                timeout: left,
+                after: right,
             }
             | ExprKind::ActorSpawn {
                 callback: left,
@@ -1980,7 +2012,9 @@ impl TypedExpr {
                 .iter()
                 .all(|member| matches!(member, DotFieldAccess::Missing | DotFieldAccess::BadMap)),
             ExprKind::Block(items) => items.last().is_some_and(Self::diverges),
-            ExprKind::ActorWait { after, .. } => after.diverges(),
+            ExprKind::ActorWait { after, .. } | ExprKind::NativeWait { after, .. } => {
+                after.diverges()
+            }
             ExprKind::ActorReceive { matcher, after, .. } => {
                 matcher.diverges() && after.as_ref().is_none_or(|(_, body)| body.diverges())
             }
@@ -2269,6 +2303,12 @@ pub enum ExprKind {
         timeout: Box<TypedExpr>,
         after: Box<TypedExpr>,
         timeout_failure: Option<Span>,
+    },
+    /// A receive without clauses in a native program, which is one process
+    /// with a mailbox nothing can fill: it waits, then runs `after`.
+    NativeWait {
+        timeout: Box<TypedExpr>,
+        after: Box<TypedExpr>,
     },
     FunctionRef,
     FunctionArity(Box<TypedExpr>, Vec<i64>),
@@ -2725,6 +2765,16 @@ pub enum ExprKind {
         layout: Type,
         value: Box<TypedExpr>,
     },
+    /// A process dictionary read, put, or erase. The current or previous
+    /// value is `EnvValue` in `present`; `absent`, evaluated first like any
+    /// argument, is the result when the key had none.
+    Dictionary {
+        cell: usize,
+        layout: Type,
+        action: DictAction,
+        present: Box<TypedExpr>,
+        absent: Box<TypedExpr>,
+    },
     LegacyRandomSeed(Box<TypedExpr>, Type),
     LegacyRandomUniform(Box<TypedExpr>),
     RandomUniform,
@@ -2924,9 +2974,14 @@ pub fn analyze(
             });
         }
     }
+    let prelude = project
+        .runtime_loader
+        .as_ref()
+        .map(|loader| FunctionId::new(loader, "load", 0));
     let mut program = Program {
         target,
         entry,
+        prelude,
         functions: analyzer.lowered,
         reachability: analyzer.reachability,
         actor_message: analyzer.actor_message,
@@ -3160,7 +3215,14 @@ fn lower_functions<'a>(
             },
         };
         analyzer.visit(entry, &[], span)?;
-        analyzer.retain_reached_functions(entry);
+        // config/runtime.exs runs before the entry.
+        let mut roots = vec![entry.clone()];
+        if let Some(loader) = &project.runtime_loader {
+            let loader = FunctionId::new(loader, "load", 0);
+            analyzer.visit(&loader, &[], span)?;
+            roots.push(loader);
+        }
+        analyzer.retain_reached_functions(&roots);
         // Widen written application environment cells, then analyze again
         // with every store's layout known.
         let refined_env = analyzer.refined_environment();
@@ -3632,9 +3694,9 @@ impl Analyzer<'_> {
         Ok(())
     }
 
-    fn retain_reached_functions(&mut self, entry: &FunctionId) {
+    fn retain_reached_functions(&mut self, roots: &[FunctionId]) {
         let mut reached = BTreeSet::new();
-        let mut pending = vec![entry.clone()];
+        let mut pending = roots.to_vec();
         while let Some(id) = pending.pop() {
             if !reached.insert(id.clone()) {
                 continue;
@@ -4119,6 +4181,26 @@ impl Analyzer<'_> {
                     && !self.definitions.contains_key(&id)
                 {
                     return self.return_hint(seed, module, scope);
+                }
+                // Appending and reversing proper lists keep their elements,
+                // as in `rest ++ :lists.reverse(acc)` at an accumulator's
+                // base clause.
+                let lists = match (id.module.as_str(), id.name.as_str(), args.as_slice()) {
+                    ("erlang" | "Kernel", "++", [left, right])
+                    | ("lists", "reverse", [left, right]) => Some(vec![left, right]),
+                    ("lists", "reverse", [list]) | ("Enum", "reverse", [list]) => Some(vec![list]),
+                    _ => None,
+                };
+                if let Some(lists) = lists {
+                    let mut elements = Vec::new();
+                    for list in lists {
+                        let hint = self.return_hint(list, module, scope)?;
+                        for &member in self.shapes.alternatives(&hint) {
+                            elements.extend(self.shapes.list_element(member)?);
+                        }
+                    }
+                    let element = (!elements.is_empty()).then(|| self.shapes.union(elements));
+                    return Some(self.shapes.list(element));
                 }
                 // A forwarding body can inherit a result discovered at its
                 // callee's base clause. Tail lowering checks the final cycle.
@@ -4833,6 +4915,15 @@ impl Analyzer<'_> {
         params: &[(u32, Type)],
     ) -> Result<(Type, ExprKind), Diagnostic> {
         if self.target == Target::Native {
+            // Sending, spawning, and timers need the actor target, so nothing
+            // can reach a native program's mailbox and a receive without
+            // clauses, such as Process.sleep/1's, only waits.
+            if let (true, Some((duration, body))) = (clauses.is_empty(), timeout) {
+                let timeout = Box::new(self.expression(duration, caller, params)?);
+                let after = Box::new(self.expression(body, caller, params)?);
+                self.record_capability("native-wait", "receive after");
+                return Ok((after.ty, ExprKind::NativeWait { timeout, after }));
+            }
             return Err(self.actor_error("receive", &expr.span));
         }
         let timeout_failure = timeout
@@ -7362,6 +7453,9 @@ impl Analyzer<'_> {
             Adapter::Argv => (Type::BinaryList, ExprKind::Argv),
             Adapter::ApplicationEnv(op) => {
                 return self.lower_application_env(op, args.collect(), span);
+            }
+            Adapter::Dictionary(op) => {
+                return self.lower_dictionary(op, args.collect(), span);
             }
             Adapter::Random(operation) => {
                 if self.target == Target::Actor {
@@ -10126,7 +10220,10 @@ fn is_actor_operation(id: &FunctionId) -> bool {
                         | "process_flag"
                 )
         }
-        "Process" | "Supervisor" | "gen_tcp" | "gen_udp" => true,
+        // The process dictionary works in native programs, which are one
+        // process.
+        "Process" => dictionary::DictOp::resolve("Process", &id.name, id.arity).is_none(),
+        "Supervisor" | "gen_tcp" | "gen_udp" => true,
         "inet" => TcpAdapter::resolve("inet", &id.name, id.arity).is_some(),
         _ => false,
     }

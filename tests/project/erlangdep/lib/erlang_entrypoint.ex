@@ -29,6 +29,9 @@ defmodule ErlangEntrypoint do
     IO.inspect(:lists.keyfind(:b, 1, [a: 1, b: 2]))
     IO.inspect(:lists.member(2, [1, 2]))
     IO.inspect(:lists.reverse([1, 2, 3]))
+    # Keyword.merge's accumulator returns `rest ++ :lists.reverse(acc)`.
+    IO.inspect(Keyword.merge([a: 1, b: 2], [b: 3, c: 4]))
+    IO.inspect(Keyword.merge([a: 1, b: 2], [b: 3, c: 4], fn _key, left, right -> left + right end))
   end
 
   def bad_key, do: :lists.keymember(:a, 0, :not_a_list)
@@ -44,6 +47,25 @@ defmodule ErlangEntrypoint do
   end
 
   def bad_env, do: :os.getenv(~c"EXN=TEST")
+
+  def dictionary do
+    IO.inspect(Process.get(:counter))
+    IO.inspect(Process.put(:counter, 1))
+    IO.inspect(Process.put(:counter, 2))
+    IO.inspect(Process.get(:counter))
+    IO.inspect(Process.get({__MODULE__, :name}, "unset"))
+    Process.put({__MODULE__, :name}, "ada")
+    IO.inspect(Process.get({__MODULE__, :name}, "unset"))
+    IO.inspect(Process.delete(:counter))
+    IO.inspect(Process.delete(:counter))
+    IO.inspect(Process.get(:counter, :gone))
+    IO.inspect(:erl_helper.remember(5))
+    IO.inspect(:erl_helper.remember(7))
+    # One key can hold values of different types.
+    Process.put(:mixed, 1)
+    Process.put(:mixed, "two")
+    IO.inspect(Process.get(:mixed))
+  end
 
   def mismatch, do: :erl_helper.strict(:nope)
   def no_branch, do: :erl_helper.sign(0)

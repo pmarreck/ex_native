@@ -128,11 +128,59 @@ expect_bytes "$stdout" $'before\n'
 grep -Fqx -- "$env_missing" "$stderr" || { cat "$stderr" >&2; die 'reference fetch_env! error differs'; }
 popd >/dev/null || exit
 
-# Values config/runtime.exs would set must never be silently skipped.
-cp -r --no-preserve=mode,ownership "$fixtures/appenv" "$work/env-runtime" || exit
-printf 'import Config\nconfig :native_env, greeting: "runtime"\n' > "$work/env-runtime/config/runtime.exs" || exit
-run 1 exnative check "$work/env-runtime" --native --diagnostics json
-check_json 'any(.[]; .code == "EXN-UNSUPPORTED" and (.message | contains("runtime.exs")))'
+# config/runtime.exs runs natively before the entry: environment variables,
+# config_env/0, a deep merge with config.exs, a module key, and an
+# application outside the project, which is not hydrated.
+runtime=$work/env-runtime
+cp -r --no-preserve=mode,ownership "$fixtures/appenv" "$runtime" || exit
+cat > "$runtime/config/runtime.exs" <<'EXS' || exit
+import Config
+
+config :native_env,
+  greeting: System.get_env("EXN_RUNTIME_GREETING", "runtime"),
+  limits: [max: 20]
+
+if config_env() == :dev do
+  config :native_env, mode: :runtime_dev
+end
+
+port = String.to_integer(System.get_env("EXN_RUNTIME_PORT") || "4000")
+config :native_env, NativeEnv.Endpoint, http: [port: port]
+config :logger, level: :info
+EXS
+cat > "$runtime/lib/env_entrypoint.ex" <<'EX' || exit
+defmodule EnvEntrypoint do
+  def main do
+    IO.inspect(Application.get_env(:native_env, :greeting))
+    IO.inspect(Application.get_env(:native_env, :limits))
+    IO.inspect(Application.get_env(:native_env, :mode))
+    IO.inspect(Application.get_env(:native_env, NativeEnv.Endpoint))
+    IO.inspect(EnvHelper.settings())
+  end
+end
+EX
+runtime_expected=$'"runtime"\n[min: 1, max: 20]\n:runtime_dev\n[http: [port: 4100]]\n{:fast, 3}\n'
+run 0 exnative emit-rust "$runtime" --native --diagnostics json --out-dir "$work/env-runtime-native"
+check_json 'all(.[]; .severity != "error")'
+run 0 env CARGO_HOME="$work/cargo" cargo build --manifest-path "$work/env-runtime-native/Cargo.toml" \
+    --frozen --release --target x86_64-unknown-linux-musl
+run 0 env -i PATH=/unavailable EXN_RUNTIME_PORT=4100 \
+    "$work/env-runtime-native/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$runtime_expected"
+pushd "$runtime" >/dev/null || exit
+run 0 env -u EXN_RUNTIME_GREETING EXN_RUNTIME_PORT=4100 mix run --no-start --no-compile -e 'EnvEntrypoint.main()'
+expect_bytes "$stdout" "$runtime_expected"
+popd >/dev/null || exit
+# Actor processes have no dictionary for Config yet.
+run 1 exnative check "$runtime" --actor --diagnostics json
+check_json 'any(.[]; .code == "EXN-UNSUPPORTED" and (.message | contains("per-process dictionary")))'
+
+# Values config/runtime.exs would set must never be silently skipped: a
+# config call whose application or key is not literal cannot be hydrated.
+cp -r --no-preserve=mode,ownership "$fixtures/appenv" "$work/env-runtime-dynamic" || exit
+printf 'import Config\napp = :native_env\nconfig app, greeting: "runtime"\n' > "$work/env-runtime-dynamic/config/runtime.exs" || exit
+run 1 exnative check "$work/env-runtime-dynamic" --native --diagnostics json
+check_json 'any(.[]; .code == "EXN-UNSUPPORTED" and (.message | contains("runtime.exs")) and (.message | contains("not a literal atom")))'
 env_reject() {
     local name=$1 body=$2 code=$3 text=$4
     cp -r --no-preserve=mode,ownership "$fixtures/appenv" "$work/$name" || exit
@@ -144,6 +192,41 @@ env_reject env-dynamic-key $'  def main, do: IO.inspect(Application.get_env(:nat
     EXN-TYPE 'needs a literal key'
 env_reject env-unknown-app '  def main, do: IO.inspect(Application.get_env(:not_in_project, :greeting))' \
     EXN-CALL 'not part of this Mix project'
+
+# Process.sleep/1 and :timer.sleep/1 compile from their definitions:
+# receives without clauses, one in the `receive after:` keyword form with no
+# do block. A native program's mailbox can never fill, so they only wait.
+sleeper=$work/sleeper
+cp -r --no-preserve=mode,ownership "$fixtures/appenv" "$sleeper" || exit
+cat > "$sleeper/lib/env_entrypoint.ex" <<'EX' || exit
+defmodule EnvEntrypoint do
+  def main do
+    Process.sleep(5)
+    :timer.sleep(1)
+    IO.puts("rested")
+  end
+
+  def bad_sleep, do: :timer.sleep(-1)
+end
+EX
+run 0 exnative emit-rust "$sleeper" --native --diagnostics json --out-dir "$work/sleeper-native"
+check_json 'all(.[]; .severity != "error")'
+run 0 env CARGO_HOME="$work/cargo" cargo build --manifest-path "$work/sleeper-native/Cargo.toml" \
+    --frozen --release --target x86_64-unknown-linux-musl
+run 0 env -i PATH=/unavailable "$work/sleeper-native/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" $'rested\n'
+run 0 exnative emit-rust "$sleeper" --native --entry EnvEntrypoint.bad_sleep/0 --diagnostics json --out-dir "$work/sleeper-bad"
+check_json 'all(.[]; .severity != "error")'
+run 0 env CARGO_HOME="$work/cargo" cargo build --manifest-path "$work/sleeper-bad/Cargo.toml" \
+    --frozen --release --target x86_64-unknown-linux-musl
+run 1 env -i PATH=/unavailable "$work/sleeper-bad/target/x86_64-unknown-linux-musl/release/exnative-application"
+grep -Fqx '** (ErlangError) Erlang error: :timeout_value' "$stderr" || { cat "$stderr" >&2; die 'native timeout_value report differs'; }
+pushd "$sleeper" >/dev/null || exit
+run 0 mix run --no-start --no-compile -e 'EnvEntrypoint.main()'
+expect_bytes "$stdout" $'rested\n'
+run 1 mix run --no-start --no-compile -e 'EnvEntrypoint.bad_sleep()'
+grep -Fqx '** (ErlangError) Erlang error: :timeout_value' "$stderr" || { cat "$stderr" >&2; die 'reference timeout_value report differs'; }
+popd >/dev/null || exit
 
 # Erlang dependencies are translated and compiled natively. Failures must
 # report what Elixir reports, up to the stacktrace.
@@ -174,7 +257,7 @@ pushd "$erlangdep" >/dev/null || exit
 run 0 mix run --no-start --no-compile -e 'ErlangEntrypoint.main()'
 expect_bytes "$stdout" "$erl_expected"
 popd >/dev/null || exit
-lib_expected=$'[9, 0, 7, 1]\n123\n[1, 2, 3, 4, 5]\n6\n[a: 3, b: 2]\n{:b, 2}\ntrue\n[3, 2, 1]\n'
+lib_expected=$'[9, 0, 7, 1]\n123\n[1, 2, 3, 4, 5]\n6\n[a: 3, b: 2]\n{:b, 2}\ntrue\n[3, 2, 1]\n[a: 1, b: 3, c: 4]\n[a: 1, b: 5, c: 4]\n'
 erl_build erl-library --entry ErlangEntrypoint.library/0
 run 0 env -i PATH=/unavailable "$work/erl-library/target/x86_64-unknown-linux-musl/release/exnative-application"
 expect_bytes "$stdout" "$lib_expected"
@@ -191,6 +274,14 @@ pushd "$erlangdep" >/dev/null || exit
 run 0 env -u EXN_TEST_MISSING EXN_TEST_TEXT=$'h\xc3\xa9llo' EXN_TEST_BYTES=$'a\xffb' \
     mix run --no-start --no-compile -e 'ErlangEntrypoint.env()'
 expect_bytes "$stdout" "$env_expected"
+popd >/dev/null || exit
+dict_expected=$'nil\nnil\n1\n2\n"unset"\n"ada"\n2\nnil\n:gone\n{:undefined, 5, :undefined}\n{5, 7, :undefined}\n"two"\n'
+erl_build erl-dictionary --entry ErlangEntrypoint.dictionary/0
+run 0 env -i PATH=/unavailable "$work/erl-dictionary/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$dict_expected"
+pushd "$erlangdep" >/dev/null || exit
+run 0 mix run --no-start --no-compile -e 'ErlangEntrypoint.dictionary()'
+expect_bytes "$stdout" "$dict_expected"
 popd >/dev/null || exit
 for entry in mismatch no_branch no_clause bad_key bad_env; do
     erl_build "erl-$entry" --entry "ErlangEntrypoint.$entry/0"

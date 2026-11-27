@@ -1,5 +1,5 @@
 -module(erl_helper).
--export([classify/1, sum/1, tally/2, safe_div/2, squares/1, decode/1, guarded/1, strict/1, describe/1, sign/1]).
+-export([classify/1, sum/1, tally/2, safe_div/2, squares/1, decode/1, guarded/1, strict/1, describe/1, sign/1, remember/1]).
 -record(acc, {count = 0, total = 0}).
 
 classify(X) when is_integer(X), X > 0 -> positive;
@@ -58,3 +58,9 @@ strict(X) ->
 
 describe(#{name := Name} = Map) -> {Name, maps:size(Map)};
 describe(_) -> unknown.
+
+%% The process dictionary: put/2 returns the previous value, and erasing a
+%% key nothing stored returns undefined.
+remember(X) ->
+    Previous = put(last_seen, X),
+    {Previous, get(last_seen), erase(never_stored)}.

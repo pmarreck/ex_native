@@ -191,9 +191,27 @@ defmodule ExNative.Frontend.Erlang.Shapes do
     with [{fname, fun}] <- :cerl.letrec_defs(node),
          {name, 0} when is_atom(name) <- :cerl.var_name(fname),
          "recv$" <> _ <- Atom.to_string(name),
-         true <- loop_call?(:cerl.letrec_body(node), name),
-         peek = :cerl.fun_body(fun),
-         :let <- :cerl.type(peek),
+         true <- loop_call?(:cerl.letrec_body(node), name) do
+      body = :cerl.fun_body(fun)
+
+      case peek_loop(body, name) do
+        {:ok, loop} ->
+          {:ok, loop}
+
+        # `receive after T -> Action end` has no clauses and only waits.
+        :error ->
+          case receive_timeout(body, name) do
+            {:ok, {_, _} = timeout} -> {:ok, %{name: name, message: nil, clauses: [], timeout: timeout}}
+            _ -> :error
+          end
+      end
+    else
+      _ -> :error
+    end
+  end
+
+  defp peek_loop(peek, name) do
+    with :let <- :cerl.type(peek),
          [found, message] <- :cerl.let_vars(peek),
          true <- primop?(:cerl.let_arg(peek), :recv_peek_message),
          {:ok, matched, waiting} <- boolean_branches(:cerl.let_body(peek), found),

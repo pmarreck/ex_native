@@ -66,11 +66,16 @@ defmodule ExNative.Frontend.Exchange do
     Map.merge(packet, %{
       applications: Enum.map(applications, &Atom.to_string/1),
       application_env: environment,
-      runtime_config: project.runtime_config
+      runtime_config: Map.get(project, :runtime_config),
+      runtime_config_error: Map.get(project, :runtime_config_error),
+      runtime_loader: project |> Map.get(:runtime_loader) |> loader_name()
     })
   end
 
   defp add_project(packet, _project, _source_path), do: packet
+
+  defp loader_name(nil), do: nil
+  defp loader_name(module), do: module |> Atom.to_string() |> String.replace_prefix("Elixir.", "")
 
   defp environment_value(app, key, value, file) do
     id = "application_env.#{app}.#{key}"
@@ -514,9 +519,11 @@ defmodule ExNative.Frontend.Exchange do
   end
 
   defp node({:receive, _, [options]}, id, file, origin) do
+    # `receive after: (timeout -> body)`, as in Process.sleep/1, has no :do.
     clauses =
-      case Keyword.fetch!(options, :do) do
+      case Keyword.get(options, :do, {:__block__, [], []}) do
         {:__block__, _, []} -> []
+        [] -> []
         clauses -> Enum.with_index(clauses, &case_clause(&1, "#{id}.clause.#{&2}", file, origin))
       end
 

@@ -11,7 +11,13 @@ use super::{Analyzer, ExprKind, RaiseKind, Type, TypedExpr};
 use crate::diagnostic::{Diagnostic, Span};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub type EnvKey = (String, String);
+/// A cell's identity: an application environment key, or a process
+/// dictionary key written as Elixir source (see `dictionary`).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum EnvKey {
+    Application(String, String),
+    Dictionary(String),
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EnvOp {
@@ -49,8 +55,7 @@ impl EnvOp {
 }
 
 pub struct EnvCell {
-    pub app: String,
-    pub key: String,
+    pub name: EnvKey,
     /// Storage layout: the configured value and every stored value.
     pub layout: Type,
     /// The configured starting value, typed by its own layout.
@@ -95,10 +100,15 @@ impl Analyzer<'_> {
             return Ok(self.already_loaded(app, span));
         }
         if let Some(path) = &self.project.runtime_config {
+            let reason = self
+                .project
+                .runtime_config_error
+                .as_deref()
+                .unwrap_or("it is not evaluated natively");
             return Err(self.reject(
                 "EXN-UNSUPPORTED",
                 format!(
-                    "{} would miss values from {path}, which is not evaluated natively yet",
+                    "{} would miss values from {path}, which cannot be evaluated natively: {reason}",
                     op.name()
                 ),
                 span,
@@ -117,12 +127,13 @@ impl Analyzer<'_> {
             let cell = &self.env.cells[cell];
             (cell.layout, cell.initial.is_some())
         };
+        let env_key = EnvKey::Application(app.clone(), key.clone());
         let written = self
             .env
             .writes
-            .get(&(app.clone(), key.clone()))
+            .get(&env_key)
             .is_some_and(|writes| !writes.is_empty())
-            || self.env_layouts.contains_key(&(app.clone(), key.clone()));
+            || self.env_layouts.contains_key(&env_key);
         let stored = configured || written;
         let value = TypedExpr {
             id: format!("{}.value", key_arg.id),
@@ -139,11 +150,7 @@ impl Analyzer<'_> {
         Ok(match op {
             EnvOp::Put => {
                 let value = args.next().expect("resolved application environment value");
-                self.env
-                    .writes
-                    .entry((app, key.clone()))
-                    .or_default()
-                    .insert(value.ty);
+                self.env.writes.entry(env_key).or_default().insert(value.ty);
                 (
                     Type::Atom,
                     ExprKind::EnvWrite {
@@ -250,7 +257,7 @@ impl Analyzer<'_> {
     /// The cell for an application and key, created on first use with the
     /// configured value lowered as a literal.
     fn environment_cell(&mut self, app: String, key: String) -> Result<usize, Diagnostic> {
-        let env_key = (app.clone(), key.clone());
+        let env_key = EnvKey::Application(app.clone(), key.clone());
         if let Some(&cell) = self.env.index.get(&env_key) {
             return Ok(cell);
         }
@@ -277,8 +284,7 @@ impl Analyzer<'_> {
         };
         let cell = self.env.cells.len();
         self.env.cells.push(EnvCell {
-            app,
-            key,
+            name: env_key.clone(),
             layout,
             initial,
         });

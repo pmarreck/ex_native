@@ -500,6 +500,7 @@ pub fn package(
         || pattern_runtime
         || capabilities.contains_key("dot-field-errors")
         || capabilities.contains_key("os-environment")
+        || capabilities.contains_key("native-wait")
         || chardata
         || output_types.iter().any(|(_, ty)| *ty == Type::Binary);
     if representation.owned_binary {
@@ -597,6 +598,15 @@ pub fn package(
                 rust.push('\n');
             }
         }
+    }
+    if program
+        .reachability
+        .capabilities
+        .contains_key("native-wait")
+    {
+        rust.push_str(
+            "// A receive without clauses in a native program: nothing can arrive.\nfn native_wait(milliseconds: Option<u64>) {\n    match milliseconds {\n        Some(milliseconds) => std::thread::sleep(std::time::Duration::from_millis(milliseconds)),\n        None => loop {\n            std::thread::park();\n        },\n    }\n}\n\n",
+        );
     }
     if program
         .reachability
@@ -1030,6 +1040,10 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         } else {
             format!("{run}?")
         }
+    } else if let Some(prelude) = &program.prelude {
+        // config/runtime.exs runs before the entry, as under `mix run`.
+        let prelude = indices[prelude];
+        format!("exn_{prelude}().and_then(|_| exn_{entry}())")
     } else {
         format!("exn_{entry}()")
     };
@@ -3147,6 +3161,14 @@ fn expression<'a>(
             let delay = actor_delay("_timeout", timeout.ty, representation);
             let delay = actor_sourced_delay(&format!("({delay})"), expr, representation);
             write!(rust, "; actor_runtime::wait({delay}?).await; ").unwrap();
+            expression(after, indices, rust, line, mappings, representation);
+            rust.push_str(" }");
+        }
+        ExprKind::NativeWait { timeout, after } => {
+            rust.push_str("{ let _timeout = ");
+            expression(timeout, indices, rust, line, mappings, representation);
+            let delay = actor_delay("_timeout", timeout.ty, representation);
+            write!(rust, "; native_wait(({delay})?); ").unwrap();
             expression(after, indices, rust, line, mappings, representation);
             rust.push_str(" }");
         }
@@ -5957,6 +5979,25 @@ fn expression<'a>(
             *cell,
             *layout,
             value,
+            indices,
+            rust,
+            line,
+            mappings,
+            representation,
+        ),
+        ExprKind::Dictionary {
+            cell,
+            layout,
+            action,
+            present,
+            absent,
+        } => app_env::dictionary(
+            expr,
+            *cell,
+            *layout,
+            action,
+            present,
+            absent,
             indices,
             rust,
             line,
