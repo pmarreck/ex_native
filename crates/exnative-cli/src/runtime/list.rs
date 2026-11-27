@@ -38,9 +38,11 @@ impl<T> List<T> {
         self.head.as_deref().map(|node| &node.value)
     }
 
-    fn iter(&self) -> impl Iterator<Item = &T> {
-        std::iter::successors(self.head.as_deref(), |node| node.next.as_deref())
-            .map(|node| &node.value)
+    fn iter(&self) -> ListIter<'_, T> {
+        ListIter {
+            node: self.head.as_deref(),
+            remaining: self.len,
+        }
     }
 
     fn len(&self) -> usize {
@@ -77,6 +79,30 @@ impl<T> List<T> {
     }
 }
 
+struct ListIter<'a, T> {
+    node: Option<&'a ListNode<T>>,
+    remaining: usize,
+}
+
+impl<'a, T> Iterator for ListIter<'a, T> {
+    type Item = &'a T;
+
+    #[inline]
+    fn next(&mut self) -> Option<&'a T> {
+        let node = self.node?;
+        self.node = node.next.as_deref();
+        self.remaining -= 1;
+        Some(&node.value)
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.remaining, Some(self.remaining))
+    }
+}
+
+impl<T> ExactSizeIterator for ListIter<'_, T> {}
+
 impl<T> Clone for List<T> {
     fn clone(&self) -> Self {
         Self {
@@ -106,11 +132,12 @@ impl<T: std::hash::Hash> std::hash::Hash for List<T> {
 impl<T> Drop for List<T> {
     fn drop(&mut self) {
         let mut head = self.head.take();
-        while let Some(node) = head {
+        while let Some(mut node) = head {
             // A shared suffix belongs to another list and can be left intact.
-            match crate::ExnShared::try_unwrap(node) {
-                Ok(node) => head = node.next,
-                Err(_) => break,
+            // Detaching the link first frees this cell without recursion.
+            match crate::ExnShared::get_mut(&mut node) {
+                Some(cell) => head = cell.next.take(),
+                None => break,
             }
         }
     }

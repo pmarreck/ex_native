@@ -19,15 +19,28 @@ impl Binary {
     #[inline(always)]
     fn advance_match(&mut self, offset: usize) {
         debug_assert!(offset <= self.bit_length() && offset.is_multiple_of(8));
-        if let Self::BufferView { start, len, .. } = self {
-            let bytes = (offset / 8) as u32;
-            // A view's start and length can each fit u32 while their sum
-            // exceeds it. Fall back to the usize slice descriptor there.
-            if let Some(next) = start.checked_add(bytes) {
-                *start = next;
-                *len -= bytes;
-                return;
+        match self {
+            Self::BufferView { start, len, .. } => {
+                let bytes = (offset / 8) as u32;
+                // A view's start and length can each fit u32 while their sum
+                // exceeds it. Fall back to the usize slice descriptor there.
+                if let Some(next) = start.checked_add(bytes) {
+                    *start = next;
+                    *len -= bytes;
+                    return;
+                }
             }
+            // A bit-offset view that nobody else holds just moves forward.
+            Self::Slice(slice) => {
+                if let Some(slice) = crate::ExnShared::get_mut(slice)
+                    && slice.packed.get().is_none()
+                {
+                    slice.start += offset;
+                    slice.len -= offset / 8;
+                    return;
+                }
+            }
+            _ => {}
         }
         self.advance_match_slow(offset);
     }

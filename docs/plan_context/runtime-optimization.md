@@ -39,3 +39,52 @@ ExNative already leads on UTF-8 handling, floating-point math, and the actor
 Mandelbrot workload. BEAM still leads on the four binary decoding and construction
 workloads, so those remain the next targets, followed by lists and nested
 maps.
+
+## Case-subject views, aligned appends, allocator (pass 2)
+
+The second pass profiled the generated code and found that every field read
+of a binary pattern re-resolved the backing storage of the subject. The
+decoder dispatched on the binary representation (literal, owned, buffer,
+view, bit slice) for each field, each length check, and each literal
+compare. Changes:
+
+- A case on a binary subject now binds one bit view for the whole case
+  when its clauses read bits, and field reads, length checks, and literal
+  compares use it (`emit/view.rs`).
+- Advancing a match cursor over an unshared bit-offset slice stays inline
+  and no longer resets the lazily packed copy.
+- Appending a whole-byte integer at a byte boundary extends the buffer
+  directly instead of writing it chunk by chunk.
+- The fast allocator uses mimalloc's plain entry points for alignments up
+  to 16 bytes, which covers every ordinary allocation.
+- List iteration reports its exact length, and dropping a list unlinks
+  cells in place instead of moving each one out.
+
+`tests/m5/fast-paths.ex` gained differential appends for every whole-byte
+width and byte order, negative and values too large for the field, 72-bit values, and
+aligned appends after unaligned ones. The suite also gained list pipeline
+and four-level nested map update workloads with BEAM-checked checksums.
+
+Median steady-state milliseconds, `--fast`, pinned Elixir 1.20.5, one CPU,
+measured from a working tree (revision label unavailable). The list and map
+rows use 500 and 300,000 rounds in this ad hoc run; the suite itself uses
+500 and 100,000.
+
+| Workload | Pass 1 | Pass 2 | Elixir |
+| --- | ---: | ---: | ---: |
+| Binary record decoding | 43 | 26 | 29 |
+| Binary literal dispatch | 81 | 45 | 55 |
+| Unaligned binary decoding | 75 | 40 | 29 |
+| Binary append and checksum | 103 | 66 | 57 |
+| List pipelines | 87 | 69 | 62 |
+| Nested map updates (300,000 rounds) | 273 | 200 | 341 |
+
+Remaining: append and checksum, unaligned decoding, and list pipelines
+still trail BEAM. Lists are dominated by allocator traffic (about a third of
+the time in malloc and free for one cell per element); a per-thread pool
+needs a custom reference-counted cell, because the nightly allocator API for
+`Rc` is in flux. Unaligned records could load all three fields through one
+window. Many `Enum` functions (zip, sum, sort, to_list, count, uniq) and
+`put_in`/`update_in`/`get_in` have no native lowering yet, so they could not
+be benchmarked. Maps with mixed value types lose static typing of their
+fields, so the nested map workload uses homogeneous levels.

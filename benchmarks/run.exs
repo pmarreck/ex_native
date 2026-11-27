@@ -86,6 +86,25 @@ defmodule ExNative.Benchmark do
           target: "native", args: if(entry == "append", do: ["2", "150"], else: ["1000", "45000"]), checksums: checksums}
       end
 
+      cases = cases ++ [
+        %{
+          name: "list pipelines",
+          source: sequential,
+          entry: "ExNativeBenchmarkLists.main",
+          target: "native",
+          args: ["50", "500"],
+          checksums: ["150790080", "1507924856"]
+        },
+        %{
+          name: "nested map updates",
+          source: sequential,
+          entry: "ExNativeBenchmarkMaps.main",
+          target: "native",
+          args: ["1000", "100000"],
+          checksums: ["6148", "685722"]
+        }
+      ]
+
       if length(usable_cpus) < multicore do
         raise ArgumentError, "requested #{multicore} CPUs, have #{length(usable_cpus)}"
       end

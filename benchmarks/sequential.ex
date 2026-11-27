@@ -136,3 +136,57 @@ defmodule ExNativeBenchmarkBinary do
     assemble(rounds - 1, packet, checksum + byte_size(rendered) + first + second)
   end
 end
+
+defmodule ExNativeBenchmarkLists do
+  def main do
+    [warmup, rounds] = Enum.map(System.argv(), &String.to_integer/1)
+    IO.puts("ready")
+    IO.puts(rounds_of(warmup, 0))
+    IO.puts(rounds_of(rounds, 0))
+  end
+
+  defp rounds_of(0, checksum), do: checksum
+
+  defp rounds_of(n, checksum) do
+    numbers = Enum.map(1..2000, & &1)
+    scaled = Enum.map(numbers, &(&1 * 3 + rem(n, 7)))
+    kept = Enum.filter(scaled, &(rem(&1, 2) == 0))
+    total = Enum.reduce(kept, 0, &(&1 + &2))
+    joined = kept ++ Enum.reverse(kept)
+    doubled = for value <- joined, rem(value, 3) != 0, do: value * 2
+    nested = List.flatten([doubled, [numbers], [[kept]]])
+    rounds_of(n - 1, checksum + total + length(joined) + length(nested) + weigh(kept, 0))
+  end
+
+  defp weigh([], sum), do: sum
+  defp weigh([head | tail], sum), do: weigh(tail, sum + rem(head, 11))
+end
+
+defmodule ExNativeBenchmarkMaps do
+  def main do
+    [warmup, rounds] = Enum.map(System.argv(), &String.to_integer/1)
+    IO.puts("ready")
+    IO.puts(run(warmup, tree(), 0))
+    IO.puts(run(rounds, tree(), 0))
+  end
+
+  defp leaf, do: %{count: 0, sum: 0}
+  defp level(child), do: %{left: child, right: child}
+  defp tree, do: level(level(level(leaf())))
+
+  defp run(0, tree, checksum), do: checksum + tree.left.right.left.count + tree.right.left.right.sum
+
+  defp run(n, tree, checksum) do
+    left = tree.left
+    middle = left.right
+    cell = middle.left
+    cell = %{cell | count: cell.count + 1}
+    cell = %{cell | sum: cell.sum + rem(n, 7) + tree.right.left.right.count}
+    middle = %{middle | left: cell}
+    left = %{left | right: middle}
+    other = tree.right.left
+    other = %{other | right: %{other.right | count: other.right.count + 2}}
+    tree = %{%{tree | left: left} | right: %{tree.right | left: other}}
+    run(n - 1, tree, checksum + rem(tree.left.right.left.sum, 13))
+  end
+end

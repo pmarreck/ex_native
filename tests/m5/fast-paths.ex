@@ -84,6 +84,26 @@ defmodule NativeBinaryFastPaths do
     IO.inspect({fold64(big, 0), fold64(<<big::binary, 1, 2>>, 0)})
     negative = <<-1::signed-16, 255, 128>>
     IO.inspect({negative, <<negative::binary, -2::signed-16>>, fold_signed(<<negative::binary, -2::signed-16>>, 0)})
+    IO.inspect(aligned_fields(<<9, 8>>, 300, -3, 0x1_2345_6789_ABCD, -1))
+    IO.inspect(aligned_fields(<<>>, 255, -128, 0, 0xFFFF_FFFF_FFFF_FFFF))
+    wide = 1_180_591_620_717_411_303_424 + 12345
+    IO.inspect({<<7, wide::72>>, <<7, wide::little-72>>, <<7, -wide::signed-72>>, <<7, wide::64>>})
+    # An aligned append after an unaligned one must still place its bits.
+    IO.inspect({<< <<1::3>>::bitstring, 5::5, 0xABCD::16 >>, << <<1::4>>::bitstring, 0xABCD::16, 3::4 >>})
+  end
+
+  # Appends whole-byte integers of each width and byte order, including values
+  # that do not fit the field and negative values.
+  defp aligned_fields(prefix, a, b, c, d) do
+    {
+      <<prefix::binary, a::8, b::8, c::8, d::8>>,
+      <<prefix::binary, a::16, b::16, c::16, d::16>>,
+      <<prefix::binary, a::little-16, b::little-signed-16, c::little-24, d::little-24>>,
+      <<prefix::binary, a::32, b::signed-32, c::little-32, d::little-signed-32>>,
+      <<prefix::binary, a::56, b::56, c::little-56, d::little-56>>,
+      <<prefix::binary, a::64, b::signed-64, c::little-64, d::little-signed-64>>,
+      <<prefix::binary, a::40, b::little-40, c::48, d::little-48>>
+    }
   end
 
   defp build(0, packet), do: packet

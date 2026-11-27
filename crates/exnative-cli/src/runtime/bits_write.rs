@@ -52,6 +52,22 @@ impl BitWriter {
         width: usize,
         little: bool,
     ) -> Result<(), RuntimeError> {
+        // Whole bytes at a byte boundary are the common case for packets.
+        if self.bits.is_multiple_of(8) && width.is_multiple_of(8) && width <= 64 {
+            let count = width / 8;
+            self.bytes
+                .try_reserve(count)
+                .map_err(|_| RuntimeError::SystemLimit)?;
+            if little {
+                self.bytes
+                    .extend_from_slice(&(value as u64).to_le_bytes()[..count]);
+            } else {
+                self.bytes
+                    .extend_from_slice(&(value as u64).to_be_bytes()[8 - count..]);
+            }
+            self.bits += width;
+            return Ok(());
+        }
         self.write_integer(width, little, |bit, count| {
             let shifted = if bit < 64 { value >> bit } else { value >> 63 };
             (shifted as u8) & ((1u16 << count) - 1) as u8

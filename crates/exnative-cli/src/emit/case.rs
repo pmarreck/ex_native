@@ -70,6 +70,21 @@ fn emit_case<'a>(
         borrow_expression(subject, indices, rust, line, mappings, representation);
         rust.push_str("; ");
     }
+    let views = subjects
+        .iter()
+        .map(|subject| {
+            subject.ty == Type::Binary
+                && !matches!(
+                    subject.kind,
+                    ExprKind::ForItem {
+                        bit_frame: true,
+                        ..
+                    }
+                )
+        })
+        .collect();
+    let views = super::view::Scope::enter(views);
+    let view_at = rust.len();
     rust.push_str("'exn_case: { ");
     for (index, clause) in clauses.iter().enumerate() {
         let append = if select {
@@ -341,6 +356,15 @@ fn emit_case<'a>(
         write!(rust, "return Err({runtime}); ").unwrap();
     }
     rust.push_str("} }");
+    // Bind the views that the clauses read, ahead of the first clause.
+    let declarations: String = views
+        .finish()
+        .into_iter()
+        .enumerate()
+        .filter(|(_, used)| *used)
+        .map(|(index, _)| format!("let _case_view{index} = _case_subject{index}.bit_view(); "))
+        .collect();
+    rust.insert_str(view_at, &declarations);
 }
 
 struct TailCursor {
@@ -1397,7 +1421,7 @@ fn emit_match_check<'a>(
             width,
             id,
         } => {
-            let value = match_subject(value, line, mappings, representation);
+            let value = match_bit_subject(value, line, mappings, representation);
             let start = bit_position(*start);
             write!(rust, "let Some(_bit_end{id}) = ").unwrap();
             match width {
@@ -1435,7 +1459,7 @@ fn emit_match_check<'a>(
             decoder,
             id,
         } => {
-            let value = match_subject(value, line, mappings, representation);
+            let value = match_bit_subject(value, line, mappings, representation);
             let position = bit_position(*start);
             match decoder {
                 BitDecoder::Float { end, order } => {
@@ -1710,4 +1734,26 @@ fn emit_match_check<'a>(
             rust.push_str("_ => None, } }");
         }
     }
+}
+
+// Like `match_subject`, but a binary case subject is read through the view
+// bound once for its case.
+fn match_bit_subject<'a>(
+    value: &'a TypedExpr,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) -> String {
+    if let ExprKind::CaseValue { subject, steps } = &value.kind
+        && steps.is_empty()
+        && super::view::use_view(*subject)
+    {
+        mappings.push(Mapping {
+            generated_line: line,
+            node: &value.id,
+            source: &value.span,
+        });
+        return format!("_case_view{subject}");
+    }
+    match_subject(value, line, mappings, representation)
 }

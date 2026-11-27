@@ -46,7 +46,9 @@ column divides Elixir's warmed median by ExNative's, so a value below
 CPU-heavy actors can occupy a worker until they yield.
 
 The suite also measures repeated binary appends, dispatch on literal binary
-prefixes, and record decoding from an unaligned binary view. Set
+prefixes, and record decoding from an unaligned binary view. List
+pipelines (map, filter, reduce, append, reverse, comprehension, flatten) and
+updates to a four-level nested map are measured too. Set
 `EXN_BENCH_COMPILER` to an absolute compiler path to compare compiler snapshots
 with the same harness, source, inputs, and CPU settings. The default is `exn`.
 

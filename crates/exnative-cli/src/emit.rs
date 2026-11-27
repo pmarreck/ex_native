@@ -11,6 +11,7 @@ mod supervisor;
 mod tail;
 mod tcp;
 mod udp;
+mod view;
 
 use crate::ApplicationProfile;
 use crate::analysis::atom_words::{self, Domains, WordError};
@@ -5292,7 +5293,7 @@ fn expression<'a>(
         }
         ExprKind::BitLengthCheck { value, width } => {
             rust.push_str("if (");
-            borrow_expression(value, indices, rust, line, mappings, representation);
+            borrow_bit_subject(value, false, indices, rust, line, mappings, representation);
             write!(
                 rust,
                 ").bit_length() == {} {{ \"true\" }} else {{ \"false\" }}",
@@ -5306,7 +5307,7 @@ fn expression<'a>(
             bytes,
         } => {
             rust.push_str("if (");
-            borrow_expression(value, indices, rust, line, mappings, representation);
+            borrow_bit_subject(value, true, indices, rust, line, mappings, representation);
             write!(
                 rust,
                 ").bit_view().matches({}, &{bytes:?}) {{ \"true\" }} else {{ \"false\" }}",
@@ -7946,7 +7947,16 @@ fn borrow_expression<'a>(
 }
 
 fn match_value(subject: usize, steps: &[MatchStep], representation: Representation<'_>) -> String {
-    let mut value = format!("(*_case_subject{subject})");
+    // Field reads on a binary subject use the view bound for the whole case.
+    let mut value = if matches!(
+        steps.first(),
+        Some(MatchStep::Bits { .. } | MatchStep::Slice { .. })
+    ) && view::use_view(subject)
+    {
+        format!("_case_view{subject}")
+    } else {
+        format!("(*_case_subject{subject})")
+    };
     for step in steps {
         match step {
             MatchStep::Field(index) => write!(value, ".{index}").unwrap(),
@@ -8064,4 +8074,36 @@ fn needs_clone(ty: Type, representation: Representation<'_>) -> bool {
     (representation.owned_binary && matches!(ty, Type::Binary | Type::BinaryList))
         || (representation.bigint && ty == Type::Integer)
         || matches!(ty, Type::Bitstring | Type::Shape(_))
+}
+
+/// Borrows a value that is about to be measured or read as bits. A binary
+/// case subject is read through the view bound once for its case. A length
+/// check only joins a view that the bit reads of the case already need.
+fn borrow_bit_subject<'a>(
+    expr: &'a TypedExpr,
+    reads_bits: bool,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    match &expr.kind {
+        ExprKind::CaseValue { subject, steps }
+            if steps.is_empty()
+                && if reads_bits {
+                    view::use_view(*subject)
+                } else {
+                    view::view_in_use(*subject)
+                } =>
+        {
+            mappings.push(Mapping {
+                generated_line: line,
+                node: &expr.id,
+                source: &expr.span,
+            });
+            write!(rust, "_case_view{subject}").unwrap();
+        }
+        _ => borrow_expression(expr, indices, rust, line, mappings, representation),
+    }
 }
