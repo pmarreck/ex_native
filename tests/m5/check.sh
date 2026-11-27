@@ -496,6 +496,12 @@ depth|match_limit_recursion
 limit-options|match_limit
 LIMITS
 
+for entry in main:fast-path-fields literals:fast-path-literals appends:fast-path-appends; do
+    pair 0 "${entry#*:}" fast-paths "NativeBinaryFastPaths.${entry%%:*}"
+    expect_bytes "$stderr" ''
+    expect_bytes beam.err ''
+done
+
 jq -er 'keys[]' "$paths" >keys || exit
 while IFS= read -r app; do
     name=$app
@@ -512,6 +518,7 @@ while IFS= read -r app; do
           if prefix("grapheme") then "unicode-segmentation" else empty end,
           if prefix("regex") then "pcre2" else empty end,
           if $float then "otp-ryu" else empty end]) as $deps |
+        if prefix("fast-path") then .dependencies == ["ibig"] else
         .dependencies == $deps and
         flag("float-formatting") == $float and
         flag("unicode-grapheme") == prefix("grapheme") and
@@ -548,6 +555,7 @@ while IFS= read -r app; do
         (if $name == "binary-part-buffer" then flag("binary-copy") else true end) and
         (if $name == "binary-codec" then flag("tail-loop") and flag("with") and flag("bit-writer") else true end) and
         (if $name == "grapheme-clip" then flag("tail-loop") and flag("grapheme-slices") and flag("integer-parsing") else true end)
+        end
     ' "$evidence/reachability.json" >/dev/null || die "unexpected bitstring dependency graph for $app"
 done <keys
 

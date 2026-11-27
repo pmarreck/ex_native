@@ -28,6 +28,7 @@ impl Binary {
         }
     }
 
+    #[inline(always)]
     fn byte_length(&self) -> usize {
         match self {
             Self::Literal(bytes) => bytes.len(),
@@ -75,6 +76,7 @@ impl Binary {
         }))
     }
 
+    #[inline(always)]
     fn as_bytes(&self) -> &[u8] {
         match self {
             Self::Literal(bytes) => bytes,
@@ -84,20 +86,24 @@ impl Binary {
                 let start = *start as usize;
                 &bytes[start..start + *len as usize]
             }
-            Self::Slice(slice) => {
-                let (start, shift) = (slice.start / 8, slice.start % 8);
-                let bytes = slice.source.as_bytes();
-                if shift == 0 {
-                    &bytes[start..start + slice.len]
-                } else {
-                    slice.packed.get_or_init(|| {
-                        bytes[start..=start + slice.len]
-                            .windows(2)
-                            .map(|pair| (pair[0] << shift) | (pair[1] >> (8 - shift)))
-                            .collect()
-                    })
-                }
-            }
+            Self::Slice(slice) => Self::slice_bytes(slice),
+        }
+    }
+
+    // Recursive and rarely needed, so keep it out of the inlined fast path.
+    #[inline(never)]
+    fn slice_bytes(slice: &BinarySlice) -> &[u8] {
+        let (start, shift) = (slice.start / 8, slice.start % 8);
+        let bytes = slice.source.as_bytes();
+        if shift == 0 {
+            &bytes[start..start + slice.len]
+        } else {
+            slice.packed.get_or_init(|| {
+                bytes[start..=start + slice.len]
+                    .windows(2)
+                    .map(|pair| (pair[0] << shift) | (pair[1] >> (8 - shift)))
+                    .collect()
+            })
         }
     }
 }

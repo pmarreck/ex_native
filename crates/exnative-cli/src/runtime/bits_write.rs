@@ -16,20 +16,28 @@ fn one_byte_binary(byte: u8) -> Binary {
 struct BitWriter {
     bytes: Vec<u8>,
     bits: usize,
+    // The allocation that held an exclusively owned buffer, kept so that an
+    // append loop does not free and reallocate it on every step.
+    shell: Option<crate::ExnShared<Vec<u8>>>,
 }
 
 impl BitWriter {
     fn from_binary(binary: Binary) -> Result<Self, RuntimeError> {
         let binary = match binary {
-            Binary::Buffer(bytes) => match crate::ExnShared::try_unwrap(bytes) {
-                Ok(bytes) => {
+            Binary::Buffer(mut shell) => match crate::ExnShared::get_mut(&mut shell) {
+                Some(bytes) => {
+                    let bytes = std::mem::take(bytes);
                     let bits = bytes
                         .len()
                         .checked_mul(8)
                         .ok_or(RuntimeError::SystemLimit)?;
-                    return Ok(Self { bytes, bits });
+                    return Ok(Self {
+                        bytes,
+                        bits,
+                        shell: Some(shell),
+                    });
                 }
-                Err(shared) => Binary::Buffer(shared),
+                None => Binary::Buffer(shell),
             },
             binary => binary,
         };
@@ -113,6 +121,13 @@ impl BitWriter {
 
     fn into_binary(self) -> Binary {
         debug_assert!(self.bits.is_multiple_of(8));
+        if let Some(mut shell) = self.shell
+            && !self.bytes.is_empty()
+            && let Some(slot) = crate::ExnShared::get_mut(&mut shell)
+        {
+            *slot = self.bytes;
+            return Binary::Buffer(shell);
+        }
         Binary::from_buffer(self.bytes)
     }
 

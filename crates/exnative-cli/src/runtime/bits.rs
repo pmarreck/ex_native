@@ -16,9 +16,9 @@ struct BitView<'a> {
 impl Binary {
     // Reuse the loop's private descriptor. Other references retain their old
     // immutable slice, and the byte storage itself is never modified.
+    #[inline(always)]
     fn advance_match(&mut self, offset: usize) {
-        let bits = self.bit_length();
-        debug_assert!(offset <= bits && offset.is_multiple_of(8));
+        debug_assert!(offset <= self.bit_length() && offset.is_multiple_of(8));
         if let Self::BufferView { start, len, .. } = self {
             let bytes = (offset / 8) as u32;
             // A view's start and length can each fit u32 while their sum
@@ -29,6 +29,12 @@ impl Binary {
                 return;
             }
         }
+        self.advance_match_slow(offset);
+    }
+
+    #[inline(never)]
+    fn advance_match_slow(&mut self, offset: usize) {
+        let bits = self.bit_length();
         if let Self::Slice(slice) = self
             && let Some(slice) = crate::ExnShared::get_mut(slice)
         {
@@ -40,10 +46,12 @@ impl Binary {
         *self = self.bit_view().binary_slice(offset, bits - offset);
     }
 
+    #[inline(always)]
     fn bit_length(&self) -> usize {
         self.byte_length() * 8
     }
 
+    #[inline(always)]
     fn bit_view(&self) -> BitView<'_> {
         match self {
             Self::Slice(slice) => BitView {
@@ -103,6 +111,7 @@ impl Bitstring {
         }
     }
 
+    #[inline(always)]
     fn bit_view(&self) -> BitView<'_> {
         BitView {
             backing: &self.backing,
@@ -273,6 +282,7 @@ impl BitView<'_> {
         bit_remainder_end(self.bits, offset, unit)
     }
 
+    #[inline(always)]
     fn matches(&self, offset: usize, literal: &[u8]) -> bool {
         debug_assert!(offset + literal.len() * 8 <= self.bits);
         let position = self.start + offset;
@@ -286,6 +296,7 @@ impl BitView<'_> {
             .all(|(index, byte)| self.chunk(offset + index * 8, 8) == u64::from(*byte))
     }
 
+    #[inline]
     fn integer(&self, offset: usize, width: usize, little: bool, signed: bool) -> i64 {
         // The pattern length check precedes all extraction.
         debug_assert!(width <= 64 && offset + width <= self.bits);
@@ -320,6 +331,24 @@ impl BitView<'_> {
                     u64::from_le_bytes(bytes)
                 } else {
                     u64::from_be_bytes(bytes)
+                }
+            }
+            (0, 8) => u64::from(self.bytes[start]),
+            // Any other field of at most 56 bits lies within eight bytes when
+            // the backing slice has that much room after its first byte.
+            (bit, 1..=56)
+                if (!little || width.is_multiple_of(8)) && start + 8 <= self.bytes.len() =>
+            {
+                let word = u64::from_be_bytes(
+                    self.bytes[start..start + 8]
+                        .try_into()
+                        .expect("checked eight-byte window"),
+                );
+                let raw = (word << bit) >> (64 - width);
+                if little {
+                    raw.swap_bytes() >> (64 - width)
+                } else {
+                    raw
                 }
             }
             _ => self.integer_chunks(offset, width, little),

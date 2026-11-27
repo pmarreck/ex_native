@@ -5256,7 +5256,7 @@ fn expression<'a>(
             bytes,
         } => {
             rust.push_str("if (");
-            expression(value, indices, rust, line, mappings, representation);
+            borrow_expression(value, indices, rust, line, mappings, representation);
             write!(
                 rust,
                 ").bit_view().matches({}, &{bytes:?}) {{ \"true\" }} else {{ \"false\" }}",

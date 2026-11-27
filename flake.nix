@@ -1037,6 +1037,9 @@
         wide-integers = applicationFor bitFixtures "wide-integers" "NativeWideBitIntegers.main/0" bigintVendor;
         wide-wildcard = applicationFor bitFixtures "wide-integers" "NativeWideBitIntegers.skip/0" null;
         bit-population = applicationFor bitFixtures "population" "NativePopulationFold.main/0" bigintVendor;
+        fast-path-fields = applicationFor bitFixtures "fast-paths" "NativeBinaryFastPaths.main/0" bigintVendor;
+        fast-path-literals = applicationFor bitFixtures "fast-paths" "NativeBinaryFastPaths.literals/0" bigintVendor;
+        fast-path-appends = applicationFor bitFixtures "fast-paths" "NativeBinaryFastPaths.appends/0" bigintVendor;
       };
       m5FixedSegments = pkgs.runCommand "exnative-m5-fixed-segments-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq pkgs.binutils ];
