@@ -25,6 +25,7 @@ defmodule ExNative.Frontend.Exchange do
         Capture.compile(File.read!(source_path), source_path)
       end
     diagnostics = Enum.map(diagnostics, &diagnostic(&1, source_path))
+    diagnostics = macro_note(result) ++ diagnostics
 
     packet =
       case result do
@@ -61,6 +62,23 @@ defmodule ExNative.Frontend.Exchange do
 
     File.write!(output, [<<"EXNF", 2::16>> | sections], [:exclusive])
   end
+
+  # Building ran the code of these macros at compile time.
+  defp macro_note({:ok, %{macros: macros}}) when map_size(macros) > 0 do
+    names = macros |> Map.keys() |> Enum.map(&inspect/1) |> Enum.sort()
+
+    [
+      %{
+        code: "EXN-MACROS",
+        severity: "info",
+        message: "compiling ran macro code from #{length(names)} module(s): #{Enum.join(names, ", ")}",
+        span: nil,
+        path: []
+      }
+    ]
+  end
+
+  defp macro_note(_result), do: []
 
   # Mix projects also carry their application environment and whether
   # config/runtime.exs would run before the application.
@@ -157,6 +175,7 @@ defmodule ExNative.Frontend.Exchange do
           end
 
         definition = if Map.get(info, :library), do: Map.put(definition, :adapter_fallback, true), else: definition
+        definition = with_provenance(definition, info, meta)
 
         if name == :inspect and arity == 2 and String.starts_with?(module, "Inspect.")
             and ignores_inspect_options?(clauses) do
@@ -319,7 +338,25 @@ defmodule ExNative.Frontend.Exchange do
         key <- required,
         {:ok, file, info} <- [Capture.installed_function(library, key)],
         definition <- module_definitions(%{library => info}, file) do
+      definition = Map.put(definition, :provenance, "library:" <> definition.module)
       if adapter_fallback?, do: Map.put(definition, :adapter_fallback, true), else: definition
+    end
+  end
+
+  # What decision 0010 counts as original code: a definition compiled from a
+  # captured or translated library module, or one that a macro from Elixir's
+  # own library injected into another module, which keeps that macro's
+  # module as its quote context.
+  defp with_provenance(definition, info, meta) do
+    cond do
+      Map.get(info, :library) ->
+        Map.put(definition, :provenance, "library:" <> definition.module)
+
+      is_atom(meta[:context]) and meta[:context] in Application.spec(:elixir, :modules) ->
+        Map.put(definition, :provenance, "injected:" <> module_name(meta[:context]))
+
+      true ->
+        definition
     end
   end
 

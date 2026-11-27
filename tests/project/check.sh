@@ -6,6 +6,7 @@ out=$3
 vendor=$4
 frontend=$5
 actor_vendor=$6
+measure=$7
 setup project
 test_timeout=90s
 project=$work/project
@@ -249,6 +250,12 @@ erl_build() {
 error_report() {
     sed -E -e '/^    (\([a-z_][a-z0-9_]* [0-9][^)]*\) |[^ (]+:[0-9]+: )/,$d' -e 's/[[:space:]]+$//' "$stderr"
 }
+# Compiling runs the code of the macros it expands: the first build names
+# their modules in a note, and a build with nothing to compile has none.
+run 0 exnative check "$erlangdep" --native --entry UsesMacros.run/0 --diagnostics json
+check_json 'any(.[]; .code == "EXN-MACROS" and .message == "compiling ran macro code from 1 module(s): MyMacros")'
+run 0 exnative check "$erlangdep" --native --entry UsesMacros.run/0 --diagnostics json
+check_json 'all(.[]; .code != "EXN-MACROS")'
 erl_build erl-native
 run 0 env -i PATH=/unavailable "$work/erl-native/target/x86_64-unknown-linux-musl/release/exnative-application"
 expect_bytes "$stdout" "$erl_expected"
@@ -400,6 +407,18 @@ check_json 'any(.[]; .code == "EXN-TARGET" and .message == "Agent.start_link/1 r
 run 0 elixir -r "$frontend/reach.exs" "$fixtures/reach-test.exs"
 grep -Fqx 'Result: 6 passed' "$stdout" || { cat "$stdout" "$stderr" >&2; die 'reachability tests failed'; }
 
+# What these programs take from original Elixir or Erlang code, the measure
+# for decision 0010 (docs/plan_context/original-code-measure.md).
+# It reads the reachability report of every program emitted above, so a new
+# fixture is measured without being listed here.
+reports=("$work"/*/reachability.json)
+projects=("$work"/*/Cargo.toml)
+(( ${#reports[@]} >= 20 && ${#reports[@]} == ${#projects[@]} )) ||
+    die "expected a reachability report for each of at least 20 emitted programs, found ${#reports[@]} for ${#projects[@]}"
+run 0 bash "$measure" "$work/original-code" "${reports[@]%/reachability.json}"
+cat "$stdout"
+
 mkdir -p "$out" || exit
 cp "$work/"*.native.out "$out/" || exit
+cp -r "$work/original-code" "$out/" || exit
 printf 'Mix project modules, transitive dependencies, macros, configuration, invalidation and diagnostics passed\n'

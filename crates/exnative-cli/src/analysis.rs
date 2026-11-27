@@ -1518,6 +1518,11 @@ pub struct Reachability {
     pub adapters: BTreeMap<String, Vec<String>>,
     pub capabilities: BTreeMap<String, Vec<String>>,
     pub dependencies: Vec<String>,
+    /// Reached functions that come from original Elixir or Erlang code, by
+    /// source: `library:Module` for captured or translated modules and
+    /// `injected:Module` for definitions a standard macro added (see
+    /// docs/plan_context/original-code-measure.md).
+    pub original: BTreeMap<String, BTreeSet<String>>,
 }
 
 pub struct LoweredFunction {
@@ -3311,6 +3316,7 @@ fn lower_functions<'a>(
                 adapters: BTreeMap::new(),
                 capabilities: BTreeMap::new(),
                 dependencies: Vec::new(),
+                original: BTreeMap::new(),
             },
         };
         analyzer.visit(entry, &[], span)?;
@@ -4055,6 +4061,13 @@ impl Analyzer<'_> {
             instance.to_string(),
             self.path(&self.reported_function(id).to_string()),
         );
+        if let Some(source) = &function.provenance {
+            self.reachability
+                .original
+                .entry(source.clone())
+                .or_default()
+                .insert(id.to_string());
+        }
         let receivers = match function.implementation.as_ref() {
             Some(Implementation::Direct { params, .. }) => literals
                 .iter()

@@ -43,7 +43,9 @@ is replaced:
   the supported scope, and tests may run pinned BEAM and Elixir's compiler
   as differential oracles, as they compare output with `mix run` today and
   will check our parser against `Code.string_to_quoted/2`. None of it
-  ships.
+  ships. A test from those suites is excluded only after discussing it
+  with the owner, unless it is clearly out of scope, and every exclusion
+  is logged for review in [decided-out-of-scope.md](../decided-out-of-scope.md).
 - **Reading source.** Elixir's and OTP's source may be read for
   optimization ideas. Behavior is taken from documentation and test
   suites.

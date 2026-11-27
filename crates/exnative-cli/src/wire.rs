@@ -76,6 +76,9 @@ pub struct Function {
     pub inspect_ignores_options: bool,
     #[serde(default)]
     pub adapter_fallback: bool,
+    /// Where original Elixir or Erlang code came from, if it did.
+    #[serde(default)]
+    pub provenance: Option<String>,
     pub public: bool,
     #[serde(default)]
     pub direct_float_frame: Option<DirectFloatFrame>,

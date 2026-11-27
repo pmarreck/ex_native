@@ -20,8 +20,16 @@ test_all() {
     nix run .#sdk-linux-amd64-gnu-host-check &&
     nix run .#sdk-linux-arm64-host-check
 }
+# What native programs still take from original Elixir or Erlang code
+# (docs/plan_context/original-code-measure.md).
+original_code_report() {
+  local project
+  project=$(nix build --no-link --print-out-paths .#checks.x86_64-linux.projectLoading) &&
+    cat "$project/original-code/report.txt"
+}
 if [[ $# == 0 ]]; then
-  test_all
+  test_all || exit $?
+  original_code_report
   exit $?
 fi
 if [[ $# == 1 && $1 == --release ]]; then

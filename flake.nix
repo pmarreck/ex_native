@@ -230,7 +230,7 @@
       projectLoading = pkgs.runCommand "exnative-project-loading-check" {
         nativeBuildInputs = tools ++ [ compiler ];
       } ''
-        bash ${./tests/project/check.sh} ${./tests/cli-helpers.sh} ${./tests/project} "$out" ${bigintVendor} ${./frontend} ${actorBigintVendor}
+        bash ${./tests/project/check.sh} ${./tests/cli-helpers.sh} ${./tests/project} "$out" ${bigintVendor} ${./frontend} ${actorBigintVendor} ${./tests/original-code/measure.sh}
       '';
       erlangTranslation = pkgs.runCommand "exnative-erlang-translation-check" {
         nativeBuildInputs = [ elixir beam.erlang ];

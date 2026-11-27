@@ -2,6 +2,46 @@ Code.require_file("reach.exs", __DIR__)
 Code.require_file("erlang.exs", __DIR__)
 Code.require_file("runtime_config.exs", __DIR__)
 
+defmodule ExNative.Frontend.MacroTracer do
+  @moduledoc false
+  # A compiler tracer for the in-process Mix compile. Building a project runs
+  # the code of the macros it expands, with the builder's privileges
+  # (decision 0010), so the frontend counts the expansions of each macro
+  # module outside Elixir's own library and reports them. Compiler processes
+  # run the tracer concurrently, so counts go to a public table.
+  @table :exnative_macro_trace
+
+  def start do
+    if :ets.whereis(@table) == :undefined do
+      :ets.new(@table, [:named_table, :public, :set, write_concurrency: true])
+    end
+
+    # Elixir's own library spans the applications its distribution ships.
+    own =
+      for app <- [:elixir, :logger, :eex, :ex_unit, :iex, :mix],
+          Application.load(app) in [:ok, {:error, {:already_loaded, app}}],
+          module <- Application.spec(app, :modules) || [],
+          into: MapSet.new(),
+          do: module
+
+    :persistent_term.put({__MODULE__, :elixir}, own)
+  end
+
+  def expansions do
+    @table |> :ets.tab2list() |> Map.new()
+  end
+
+  def trace({kind, _meta, module, _name, _arity}, _env) when kind in [:remote_macro, :imported_macro] do
+    unless MapSet.member?(:persistent_term.get({__MODULE__, :elixir}), module) do
+      :ets.update_counter(@table, module, 1, {module, 0})
+    end
+
+    :ok
+  end
+
+  def trace(_event, _env), do: :ok
+end
+
 defmodule ExNative.Frontend.Project do
   @moduledoc false
   alias ExNative.Frontend.{Capture, Erlang, Reach, RuntimeConfig}
@@ -14,9 +54,11 @@ defmodule ExNative.Frontend.Project do
       Code.with_diagnostics(fn ->
         try do
           Mix.start()
+          ExNative.Frontend.MacroTracer.start()
           Mix.Project.in_project(:exnative_capture, Path.expand(path), fn _project ->
             Mix.Task.run("loadconfig")
-            case Mix.Task.run("compile", ["--return-errors", "--no-listeners"]) do
+            arguments = ["--return-errors", "--no-listeners", "--tracer", inspect(ExNative.Frontend.MacroTracer)]
+            case Mix.Task.run("compile", arguments) do
               {status, diagnostics} when status in [:ok, :noop] ->
                 {modules, applications, runtime} = modules(path, entry)
                 project =
@@ -25,7 +67,8 @@ defmodule ExNative.Frontend.Project do
                       modules: modules,
                       script_entry: nil,
                       applications: applications,
-                      application_env: environment(applications)
+                      application_env: environment(applications),
+                      macros: ExNative.Frontend.MacroTracer.expansions()
                     },
                     runtime
                   )
