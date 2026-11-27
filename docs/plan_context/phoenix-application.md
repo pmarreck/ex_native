@@ -224,10 +224,14 @@ Elixir's signature inference runs out of memory on large translated
 modules such as `string`, so the oracle turns it off. That affects only the
 oracle's own compilation, not the translation.
 
-Erlang dependency modules now compile natively. Project loading translates
-every Erlang module in the project and dependency ebins and keeps the
-reached functions. Translating the fixture showed shapes that needed exact
-handling:
+Project loading translates every Erlang module in the project and
+dependency ebins and keeps the reached functions. The project check's
+Erlang dependency fixture compiles natively and matches `mix run`, but that
+fixture is small. The oracle above runs translations on BEAM, so it shows
+the translation is faithful, not that the native backend compiles the
+translated OTP modules; docs/plan_context/erlang-native-coverage.md
+measures that separately. Translating the fixture showed shapes that
+needed exact handling:
 
 - A record update checks the record again and raises `badrecord` if the
   check fails. When the variable was already matched as that record by an
@@ -351,3 +355,18 @@ null end positions are left out, which shrank the sample by 36%. That
 leaves room for the probe; the frame will need further work as capture
 reaches more of OTP, such as shorter node ids or not capturing data tables
 like `idna_data:lookup/1` until a program needs them.
+
+Literal module dispatch (r415): with frame protocol 2 the probe's frame
+decoded, and analysis stopped at `Kernel.struct!/2` calling `__struct__/1`
+on its module parameter, from `defexception`'s `exception/1`
+(`struct!(__MODULE__, args)`) on the path from `Keyword.fetch!/2` raising
+`KeyError`. Calls through module parameters now resolve when the module is
+a literal at the call site, including through forwarding parameters. The
+same path then stops at `Kernel.validate_struct!/3`, whose fallback clause
+inspects the value `KeyError.__struct__/1` returned. That function builds
+the struct with `Map.replace!/3` over its keyword argument, so the result
+is typed as a map with an atom-typed `__struct__` field rather than a
+struct layout, and native inspection cannot pick struct or map form
+statically. Elixir's `Inspect` dispatches on the `__struct__` value at run
+time. Keeping a struct layout through that dynamic update, or avoiding the
+update where the fields are literal, is the next item.

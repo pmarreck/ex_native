@@ -106,3 +106,8 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [M3] Match or improve pinned Elixir diagnostics in the supported subset, including exception messages, argument values, failed clauses and guards, and source locations (context: docs/plan_context/diagnostics.md). The scoped checks cover exception classes, operands, failed guarded clauses, and filenames fixed at compilation. The linked scope records profile choices and other diagnostic boundaries (done 2026-11-26 05:13 EST, commit 2ac91d0).
 - [x] [M9] Extend actor exit reasons to other source exceptions and resolve ambiguous anonymous function frame identities. The supported reasons carry pinned payloads, proven closure names, and compiled filenames on ordinary named frames (done 2026-11-26 05:13 EST, commit 2ac91d0).
 - [x] [Platform delivery] Qualify `exn` delivery on Windows AMD64. The relocated `r387-2ac91d` SDK built and ran native and actor applications on Windows 10 AMD64 without Nix.
+
+## Retired 2026-11-27
+
+- [x] [Future framework compatibility › Translate Erlang abstract code from captured dependencies an…] Translate Core Erlang into expanded Elixir definitions and verify the translation differentially against OTP modules and Erlang fixtures (done 2026-11-27 04:10 EST; commit r405).
+- [x] [Future framework compatibility › Translate Erlang abstract code from captured dependencies an…] Capture Erlang dependency modules in project loading so reachability, pruning, and the exchange format include them, with a native differential test against an Erlang dependency (done 2026-11-27 04:40 EST; commit r406).

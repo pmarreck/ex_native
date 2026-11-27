@@ -275,6 +275,17 @@ run 0 env -u EXN_TEST_MISSING EXN_TEST_TEXT=$'h\xc3\xa9llo' EXN_TEST_BYTES=$'a\x
     mix run --no-start --no-compile -e 'ErlangEntrypoint.env()'
 expect_bytes "$stdout" "$env_expected"
 popd >/dev/null || exit
+dispatch_expected=$'42\n20\n"HI!"\n8\n'
+erl_build erl-dispatch --entry Dispatch.demo/0
+run 0 env -i PATH=/unavailable "$work/erl-dispatch/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$dispatch_expected"
+pushd "$erlangdep" >/dev/null || exit
+run 0 mix run --no-start --no-compile -e 'Dispatch.demo()'
+expect_bytes "$stdout" "$dispatch_expected"
+popd >/dev/null || exit
+# A receiver computed at run time still needs a direct module call.
+run 1 exnative check "$erlangdep" --native --entry Dispatch.computed/0 --diagnostics json
+check_json 'any(.[]; .code == "EXN-TYPE-UNRESOLVED" and (.message | contains("statically resolved module")))'
 dict_expected=$'nil\nnil\n1\n2\n"unset"\n"ada"\n2\nnil\n:gone\n{:undefined, 5, :undefined}\n{5, 7, :undefined}\n"two"\n'
 erl_build erl-dictionary --entry ErlangEntrypoint.dictionary/0
 run 0 env -i PATH=/unavailable "$work/erl-dictionary/target/x86_64-unknown-linux-musl/release/exnative-application"

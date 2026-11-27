@@ -3393,6 +3393,9 @@ struct CallFrame {
     /// The call that entered this function.
     entry: Span,
     inspection_options: BTreeMap<u32, inspection::InspectionOptions>,
+    /// Variables known to hold a literal module, so `variable.f(...)` calls
+    /// resolve statically.
+    receivers: BTreeMap<u32, String>,
 }
 
 #[derive(Clone)]
@@ -3403,7 +3406,11 @@ struct Callable {
     captures: Vec<Type>,
 }
 
-type ReturnLayouts = BTreeMap<FunctionId, BTreeMap<Vec<Type>, Type>>;
+/// An instance's argument layouts and the literal modules it was called with
+/// at receiver positions (`Function::module_params`).
+type InstanceKey = (Vec<Type>, Vec<(usize, String)>);
+
+type ReturnLayouts = BTreeMap<FunctionId, BTreeMap<InstanceKey, Type>>;
 
 struct Analyzer<'a> {
     target: Target,
@@ -3412,7 +3419,7 @@ struct Analyzer<'a> {
     env: app_env::EnvState,
     env_layouts: BTreeMap<app_env::EnvKey, Type>,
     lowered: BTreeMap<FunctionId, LoweredFunction>,
-    instances: BTreeMap<FunctionId, BTreeMap<Vec<Type>, FunctionId>>,
+    instances: BTreeMap<FunctionId, BTreeMap<InstanceKey, FunctionId>>,
     next_instance: usize,
     next_inspection_site: usize,
     active: BTreeMap<FunctionId, Vec<Type>>,
@@ -3769,8 +3776,8 @@ impl Analyzer<'_> {
         diagnostic
     }
 
-    fn instance_id(&mut self, id: &FunctionId, args: &[Type]) -> FunctionId {
-        if let Some(instance) = self.instances.get(id).and_then(|layouts| layouts.get(args)) {
+    fn instance_id(&mut self, id: &FunctionId, key: &InstanceKey) -> FunctionId {
+        if let Some(instance) = self.instances.get(id).and_then(|layouts| layouts.get(key)) {
             return instance.clone();
         }
         let instance = if self.instances.contains_key(id) {
@@ -3789,8 +3796,17 @@ impl Analyzer<'_> {
         self.instances
             .entry(id.clone())
             .or_default()
-            .insert(args.to_vec(), instance.clone());
+            .insert(key.clone(), instance.clone());
         instance
+    }
+
+    /// The literal module an argument or receiver holds, when known.
+    fn literal_module(&self, expr: &TypedExpr) -> Option<String> {
+        match &expr.kind {
+            ExprKind::Atom(atom) => Some(atom.clone()),
+            ExprKind::Variable(version) => self.stack.last()?.receivers.get(version).cloned(),
+            _ => None,
+        }
     }
 
     fn visit(
@@ -3811,7 +3827,15 @@ impl Analyzer<'_> {
                 .map_err(with_call_path)?;
         }
         let args: Vec<_> = inputs.iter().map(|argument| argument.ty).collect();
-        let instance = self.instance_id(id, &args);
+        // A literal module passed where the function calls `param.f(...)`
+        // specializes the instance, so those calls resolve statically.
+        let literals: Vec<(usize, String)> = function
+            .module_params
+            .iter()
+            .filter_map(|&index| Some((index, self.literal_module(inputs.get(index)?)?)))
+            .collect();
+        let key = (args.clone(), literals.clone());
+        let instance = self.instance_id(id, &key);
         if let Some(lowered) = self.lowered.get(&instance) {
             return Ok((instance, lowered.body.ty));
         }
@@ -3826,7 +3850,7 @@ impl Analyzer<'_> {
             if let Some(&layout) = self
                 .return_layouts
                 .get(id)
-                .and_then(|layouts| layouts.get(&args))
+                .and_then(|layouts| layouts.get(&key))
             {
                 self.record_capability("recursive-return-refinement", "recursive return type");
                 return Ok((instance, layout));
@@ -3895,11 +3919,31 @@ impl Analyzer<'_> {
             instance.to_string(),
             self.path(&self.reported_function(id).to_string()),
         );
+        let receivers = match function.implementation.as_ref() {
+            Some(Implementation::Direct { params, .. }) => literals
+                .iter()
+                .filter_map(|(index, module)| Some((*params.get(*index)?, module.clone())))
+                .collect(),
+            // Clause parameters are numbered from the top, as in the
+            // lowering below; clause patterns then alias them.
+            Some(Implementation::Clauses { captures, .. }) => literals
+                .iter()
+                .map(|(index, module)| {
+                    let version = captures
+                        .get(*index)
+                        .copied()
+                        .unwrap_or(u32::MAX - *index as u32);
+                    (version, module.clone())
+                })
+                .collect(),
+            None => BTreeMap::new(),
+        };
         self.stack.push(CallFrame {
             source: id.clone(),
             instance: instance.clone(),
             entry: call.clone(),
             inspection_options: BTreeMap::new(),
+            receivers,
         });
         self.active.insert(instance.clone(), Vec::new());
         let implementation = function.implementation.as_ref().ok_or_else(|| {
@@ -4010,7 +4054,7 @@ impl Analyzer<'_> {
         if let Some(&ty) = self
             .return_layouts
             .get(id)
-            .and_then(|layouts| layouts.get(&args))
+            .and_then(|layouts| layouts.get(&key))
             && let Some(Shape::RecursiveList(leaf)) = self.shapes.get(ty)
             && body.ty != ty
         {
@@ -4593,7 +4637,21 @@ impl Analyzer<'_> {
                 (ty, ExprKind::Tuple(captures))
             }
             Node::Invoke { callee, args } => self.invoke(expr, callee, args, caller, params)?,
-            Node::DynamicCall { name, arity } => {
+            Node::DynamicCall {
+                receiver,
+                name,
+                arity,
+                args,
+            } => {
+                let target = self.expression(receiver, caller, params)?;
+                if let Some(module) = self.literal_module(&target) {
+                    let module = module.strip_prefix("Elixir.").unwrap_or(&module).to_owned();
+                    self.record_capability(
+                        "literal-module-call",
+                        &format!("{module}.{name}/{arity}"),
+                    );
+                    return self.call(expr, caller, params, Some(&module), name, args);
+                }
                 return Err(self.reject(
                     "EXN-TYPE-UNRESOLVED",
                     format!("call to {name}/{arity} needs a statically resolved module. Use a direct module call"),

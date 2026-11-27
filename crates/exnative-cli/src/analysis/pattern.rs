@@ -899,6 +899,26 @@ impl Analyzer<'_> {
                 failure.record_attempt(clause, ClauseChecks::Rejected { pattern: None });
                 continue;
             }
+            // A clause variable bound to a subject variable that holds a
+            // literal module holds it too.
+            if let Some(frame) = self.stack.last()
+                && !frame.receivers.is_empty()
+            {
+                let aliases: Vec<(u32, String)> = plan
+                    .bindings
+                    .iter()
+                    .filter(|(_, (subject, _))| subject.steps.is_empty())
+                    .filter_map(|(version, (subject, _))| {
+                        let ExprKind::Variable(source) = subjects.get(subject.index)?.kind else {
+                            return None;
+                        };
+                        Some((*version, frame.receivers.get(&source)?.clone()))
+                    })
+                    .collect();
+                if let Some(frame) = self.stack.last_mut() {
+                    frame.receivers.extend(aliases);
+                }
+            }
             let scope = plan.scope(outer);
             let mut guards = self.collection_items(&clause.guards, caller, &scope)?;
             if guards.iter().any(|guard| match &guard.kind {

@@ -13,10 +13,13 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 	- [ ] Give each actor its own process dictionary so actor builds can use Process.put/get and evaluate config/runtime.exs.
 	- [x] Rerun the native Phoenix probe on r411 and take its next diagnostic. Answer: it passed config/runtime.exs and a frontend crash on Elixir's keyword-form receive, then its 578 MB frame exceeded the 512 MB limit, mostly idna_data:lookup/1 (context: docs/plan_context/phoenix-application.md; done 2026-11-27 07:55 EST; commit r414).
 	- [x] Shrink frontend frames with a file table that spans name by index and without null end positions, frame protocol 2, 36% smaller on a sample (done 2026-11-27 08:00 EST; commit r414).
-	- [ ] Rerun the native Phoenix probe with frame protocol 2 and take its next diagnostic.
+	- [x] Rerun the native Phoenix probe with frame protocol 2 and take its next diagnostic. Answer: the 149 MB frame decodes, and analysis stops at Kernel.struct!/2 calling __struct__/1 on a module parameter, reached from Keyword.fetch!/2 raising KeyError (done 2026-11-27 08:10 EST; commit r415).
+	- [x] Resolve calls through module parameters when every call passes a literal module, directly or forwarded, for Elixir and translated Erlang (done 2026-11-27 08:25 EST; commit r415).
+	- [ ] Compile the KeyError path from Keyword.fetch!/2, which stops at Kernel.validate_struct!/3 inspecting the map KeyError.__struct__/1 builds with a dynamic key, then rerun the Phoenix probe (context: docs/plan_context/phoenix-application.md).
 - [ ] Translate Erlang abstract code from captured dependencies and OTP modules into the native exchange format, keeping native implementations only for BEAM built-in functions (owner decision 2026-11-27; context: docs/plan_context/phoenix-application.md).
-	- [x] Translate Core Erlang into expanded Elixir definitions and verify the translation differentially against OTP modules and Erlang fixtures (done 2026-11-27 04:10 EST; commit r405).
-	- [x] Capture Erlang dependency modules in project loading so reachability, pruning, and the exchange format include them, with a native differential test against an Erlang dependency (done 2026-11-27 04:40 EST; commit r406).
+	- [ ] Compile the Erlang translation oracle corpus natively and compare each function's results with BEAM, recording native coverage per module; the BEAM-only oracle proves the translation, not native support (owner request 2026-11-27; context: docs/plan_context/erlang-native-coverage.md).
+	- [ ] Keep a manifest of the oracle functions that compile natively and match BEAM, checked by ./test, so native Erlang coverage cannot shrink silently.
+	- [ ] Close the native gaps the oracle survey finds, by category: built-in functions, charlists, processes, and error handling.
 	- [x] Capture Elixir standard library and OTP functions the program reaches when no native adapter covers the call, with the compiler naming its adapters to the frontend (done 2026-11-27 05:40 EST; commit r407).
 	- [x] Define the pure lists key, member, and reverse built-in functions in Erlang, checked against the BIFs, with BEAM's argument error reports (done 2026-11-27 06:20 EST; commit r409).
 	- [x] Read environment variables natively through os:getenv/1 and typed System.get_env/1,2 and fetch_env/1 adapters, with BEAM's name errors and byte-wise decoding of non-UTF-8 values (done 2026-11-27 06:35 EST; commit r410).
@@ -35,6 +38,9 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 - [ ] Profile the remaining BEAM advantage in binary decoding, literal dispatch, and append/checksum workloads; investigate borrowed match cursors and batched field loads with varying payloads and preserved error/arithmetic behavior (context: benchmarks/README.md).
 - [ ] Raise runtime performance beyond pinned Elixir with math and binary handling first, then list operations and deeply nested map access and updates, each with matched BEAM benchmarks and differential correctness evidence (owner request 2026-11-27; binary, list and map workloads benchmarked and ahead of BEAM except append and checksum (within 4 percent) as of r409; context: docs/plan_context/runtime-optimization.md).
+	- [x] Should native map hashing favor speed or resistance to hash flooding? Answer: keep the randomized hash keyed by a per-process secret for flood resistance, and make it as fast as possible (owner decision 2026-11-27 09:15 EST, recorded in docs/decisions/0006-map-hashing.md; optimization pass 4's fixed unkeyed hash is not accepted).
+	- [ ] Make keyed map hashing as fast as possible: one per-process secret instead of a seed per map, no hashing for small maps, and keyed universal hashing for fixed-width keys only where its guarantee holds (optimization pass 5).
+	- [ ] Iterate native maps in BEAM's order, sorted by term order up to 32 keys as BEAM's flat maps are, so Enum, Map.keys, and Map.to_list results match BEAM and never vary with the hash secret; iteration order is documented as unspecified today.
 
 ## Platform delivery
 

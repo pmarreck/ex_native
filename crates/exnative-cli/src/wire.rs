@@ -93,6 +93,9 @@ pub struct Function {
     pub enumerable_completion: Option<EnumerableCompletion>,
     #[serde(default)]
     pub enumerable_origin: Option<String>,
+    /// Argument positions that are receivers of `receiver.name(args)` calls.
+    #[serde(default)]
+    pub module_params: Vec<usize>,
     pub span: Span,
     #[serde(default)]
     pub specs: Vec<Spec>,
@@ -351,9 +354,12 @@ pub enum Node {
         callee: Box<Expr>,
         args: Vec<Expr>,
     },
+    /// `receiver.name(args)` with a receiver computed at run time.
     DynamicCall {
+        receiver: Box<Expr>,
         name: String,
         arity: usize,
+        args: Vec<Expr>,
     },
     Tuple {
         items: Vec<Expr>,

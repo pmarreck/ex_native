@@ -100,7 +100,7 @@ defmodule ExNative.Frontend.Exchange do
   end
 
   defp definitions(modules, file) do
-    source = module_definitions(modules, file)
+    source = module_definitions(modules, file, module_params_table(modules))
     replays = for {module, %{origin_replay: replay}} <- modules, is_function(replay, 0),
       into: %{}, do: {Atom.to_string(module), replay}
 
@@ -110,8 +110,11 @@ defmodule ExNative.Frontend.Exchange do
     |> Enum.map(&%{&1 | implementation: Bindings.normalize(&1.implementation)})
   end
 
-  defp module_definitions(modules, file) do
+  defp module_definitions(modules, file, table \\ nil) do
+    table = table || module_params_table(modules)
+
     Enum.flat_map(Enum.sort(modules), fn {module, info} ->
+      module_key = module
       file = Map.get(info, :project_source, file)
       # Captured standard library code is typed from its definitions; its
       # specifications are documentation, not contracts of this program.
@@ -143,6 +146,7 @@ defmodule ExNative.Frontend.Exchange do
           span: origin,
           specs: Map.get(contracts, key, []),
           anonymous_origins: origins,
+          module_params: Map.get(table, {module_key, name, arity}, []),
           implementation: body
         }
 
@@ -163,6 +167,88 @@ defmodule ExNative.Frontend.Exchange do
       end
     end)
   end
+
+  # Argument positions whose variable a function calls as a module, as in
+  # `module.function(...)`, directly or by passing it on to such a position
+  # of another function. The compiler resolves those calls when the argument
+  # is a literal module.
+  defp module_params_table(modules) do
+    facts =
+      for {module, info} <- modules,
+          {{name, arity}, visibility, _meta, clauses} <- info.definitions,
+          visibility in [:def, :defp],
+          do: {{module, name, arity}, module_param_facts(module, clauses)}
+
+    table = Map.new(facts, fn {mfa, {direct, _calls}} -> {mfa, direct} end)
+    calls = for {mfa, {_direct, calls}} <- facts, calls != [], do: {mfa, calls}
+
+    table
+    |> forward_module_params(calls)
+    |> Map.new(fn {mfa, positions} -> {mfa, positions |> MapSet.to_list() |> Enum.sort()} end)
+  end
+
+  defp forward_module_params(table, calls) do
+    next =
+      Enum.reduce(calls, table, fn {mfa, edges}, table ->
+        found =
+          for {callee, pairs} <- edges,
+              {callee_position, position} <- pairs,
+              MapSet.member?(Map.get(table, callee, MapSet.new()), callee_position),
+              into: MapSet.new(),
+              do: position
+
+        Map.update!(table, mfa, &MapSet.union(&1, found))
+      end)
+
+    if next == table, do: table, else: forward_module_params(next, calls)
+  end
+
+  # The parameter positions a function's clauses call as modules, and the
+  # calls that pass a parameter on: {callee, [{callee position, position}]}.
+  defp module_param_facts(module, clauses) do
+    Enum.reduce(clauses, {MapSet.new(), []}, fn {_meta, args, _guards, body}, {direct, edges} ->
+      positions = for {arg, index} <- Enum.with_index(args), version <- root_versions(arg), into: %{}, do: {version, index}
+
+      {_, {receivers, calls}} =
+        Macro.prewalk(body, {[], []}, fn
+          {{:., _, [{name, meta, context}, function]}, _, call_args} = node, {receivers, calls}
+          when is_atom(name) and is_list(meta) and is_atom(context) and is_atom(function) and is_list(call_args) ->
+            {node, {List.wrap(meta[:version]) ++ receivers, calls}}
+
+          {{:., _, [target, function]}, _, call_args} = node, {receivers, calls}
+          when is_atom(target) and is_atom(function) and is_list(call_args) ->
+            {node, {receivers, passed_on(calls, {target, function, length(call_args)}, call_args, positions)}}
+
+          {function, meta, call_args} = node, {receivers, calls}
+          when is_atom(function) and is_list(meta) and is_list(call_args) ->
+            {node, {receivers, passed_on(calls, {module, function, length(call_args)}, call_args, positions)}}
+
+          node, acc ->
+            {node, acc}
+        end)
+
+      called = for version <- receivers, index = positions[version], index != nil, into: MapSet.new(), do: index
+      {MapSet.union(direct, called), calls ++ edges}
+    end)
+  end
+
+  defp passed_on(calls, callee, args, positions) do
+    pairs =
+      for {arg, callee_position} <- Enum.with_index(args),
+          {name, meta, context} <- [arg],
+          is_atom(name) and is_list(meta) and is_atom(context),
+          position = positions[meta[:version]],
+          position != nil,
+          do: {callee_position, position}
+
+    if pairs == [], do: calls, else: [{callee, pairs} | calls]
+  end
+
+  defp root_versions({name, meta, context}) when is_atom(name) and is_list(meta) and is_atom(context),
+    do: List.wrap(meta[:version])
+
+  defp root_versions({:=, _, [left, right]}), do: root_versions(left) ++ root_versions(right)
+  defp root_versions(_pattern), do: []
 
   defp ignores_inspect_options?(clauses) do
     Enum.all?(clauses, fn
@@ -698,7 +784,13 @@ defmodule ExNative.Frontend.Exchange do
     if args == [] and meta[:no_parens] do
       %{kind: "field", receiver: expression(receiver, id <> ".receiver", file, origin), name: Atom.to_string(name)}
     else
-      %{kind: "dynamic_call", name: Atom.to_string(name), arity: length(args)}
+      %{
+        kind: "dynamic_call",
+        receiver: expression(receiver, id <> ".receiver", file, origin),
+        name: Atom.to_string(name),
+        arity: length(args),
+        args: children(args, id, file, origin)
+      }
     end
   end
 

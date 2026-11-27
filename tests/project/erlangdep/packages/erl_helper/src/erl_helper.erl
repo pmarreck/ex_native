@@ -1,5 +1,5 @@
 -module(erl_helper).
--export([classify/1, sum/1, tally/2, safe_div/2, squares/1, decode/1, guarded/1, strict/1, describe/1, sign/1, remember/1]).
+-export([classify/1, sum/1, tally/2, safe_div/2, squares/1, decode/1, guarded/1, strict/1, describe/1, sign/1, remember/1, call_double/2]).
 -record(acc, {count = 0, total = 0}).
 
 classify(X) when is_integer(X), X > 0 -> positive;
@@ -64,3 +64,6 @@ describe(_) -> unknown.
 remember(X) ->
     Previous = put(last_seen, X),
     {Previous, get(last_seen), erase(never_stored)}.
+
+%% A call through a module variable, resolved for a literal module.
+call_double(M, X) -> M:double(X).

@@ -258,11 +258,19 @@ defmodule ExNative.Frontend.Erlang do
     module = :cerl.call_module(node)
     name = :cerl.call_name(node)
 
-    if :cerl.is_c_atom(module) and :cerl.is_c_atom(name) do
-      {remote(:cerl.atom_val(module), :cerl.atom_val(name), args, line_meta(node)), state}
-    else
-      {[module, name], state} = exprs([module, name], env, state)
-      {remote(:erlang, :apply, [module, name, args], line_meta(node)), state}
+    cond do
+      :cerl.is_c_atom(module) and :cerl.is_c_atom(name) ->
+        {remote(:cerl.atom_val(module), :cerl.atom_val(name), args, line_meta(node)), state}
+
+      # `M:f(Args)` with a literal function is Elixir's `m.f(args)`, which
+      # the compiler resolves when M is a literal module.
+      :cerl.is_c_atom(name) and :cerl.is_c_var(module) ->
+        {module, state} = expr(module, env, state)
+        {{{:., [], [module, :cerl.atom_val(name)]}, line_meta(node), args}, state}
+
+      true ->
+        {[module, name], state} = exprs([module, name], env, state)
+        {remote(:erlang, :apply, [module, name, args], line_meta(node)), state}
     end
   end
 
