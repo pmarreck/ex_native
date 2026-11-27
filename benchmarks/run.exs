@@ -119,6 +119,14 @@ defmodule ExNative.Benchmark do
           args: ["50", "500"],
           checksums: ["150790080", "1507924856"]
         },
+        %{name: "sort 1M random integers", source: sequential, entry: "ExNativeBenchmarkSort.ints",
+          target: "native", args: ["1", "3"], checksums: ["500817314741", "1500829460845"]},
+        %{name: "sort 1M short binaries", source: sequential, entry: "ExNativeBenchmarkSort.binaries",
+          target: "native", args: ["1", "3"], checksums: ["493085588176", "1478612822525"]},
+        %{name: "sort 1M already sorted", source: sequential, entry: "ExNativeBenchmarkSort.sorted",
+          target: "native", args: ["1", "3"], checksums: ["499897499686", "1499689499058"]},
+        %{name: "sort 1M reversed", source: sequential, entry: "ExNativeBenchmarkSort.reversed",
+          target: "native", args: ["1", "3"], checksums: ["499897499686", "1499689499058"]},
         %{
           name: "read-only maps",
           source: sequential,

@@ -332,3 +332,35 @@ defmodule ExNativeBenchmarkMapReads do
     inner(n, i - 1, acc + looked + summed + Enum.reduce(small, 0, fn {_, value}, total -> total + value end))
   end
 end
+
+defmodule ExNativeBenchmarkSort do
+  @size 1_000_000
+
+  def ints, do: run(fn seed -> random(@size, seed, []) end)
+  def binaries, do: run(fn seed -> Enum.map(random(@size, seed, []), &Integer.to_string/1) end)
+  def sorted, do: run(fn seed -> Enum.map(1..@size, &(&1 + seed)) end)
+  def reversed, do: run(fn seed -> Enum.reverse(Enum.map(1..@size, &(&1 + seed))) end)
+
+  defp run(make) do
+    [warmup, rounds] = Enum.map(System.argv(), &String.to_integer/1)
+    IO.puts("ready")
+    IO.puts(rounds_of(make, warmup, 0))
+    IO.puts(rounds_of(make, rounds, 0))
+  end
+
+  defp rounds_of(_make, 0, checksum), do: checksum
+
+  defp rounds_of(make, n, checksum) do
+    sorted = Enum.sort(make.(n))
+    rounds_of(make, n - 1, checksum + ordered(sorted, 1, 0))
+  end
+
+  defp random(0, _x, acc), do: acc
+  defp random(n, x, acc), do: random(n - 1, rem(x * 1_103_515_245 + 12_345, 2_147_483_648), [x | acc])
+
+  defp ordered([], _index, acc), do: acc
+  defp ordered([head | tail], index, acc), do: ordered(tail, index + 1, acc + rem(index * weight(head), 1_000_003))
+
+  defp weight(value) when is_integer(value), do: value
+  defp weight(<<first, _::binary>> = value), do: byte_size(value) + first
+end

@@ -350,3 +350,29 @@ key and by dot, iterate) measured on one pinned core: previous `HashMap`
 path 495 ms, typed map 348 ms, BEAM 369 ms (about 0.75x before and 1.06x
 after). The typed map was faster as well as deterministic. No order
 guarantee is documented or claimed; the fixture checks only that runs agree.
+
+## Sorting scalars (pass 6)
+
+`Enum.sort/1` on integers, atoms and binaries now uses an unstable slice sort
+(ipnsort), which is safe because equal elements of those types cannot be told
+apart and the comparison is a total order, so it cannot panic. Lists whose
+integers all fit in 64 bits are sorted as plain `i64` values. The sort is
+our own generated code over a contiguous buffer; no OTP code is involved.
+Matched benchmark rows (one pinned core, 1M elements per round, three rounds,
+checksums equal to the Elixir run on BEAM):
+
+| Row | BEAM | Native before | Native after | Native vs BEAM |
+|---|---:|---:|---:|---:|
+| 1M random integers | 887 ms | 370 ms | 160 ms | 5.5x |
+| 1M short binaries | 3676 ms | 1650 ms | 1423 ms | 2.6x |
+| 1M already sorted | 241 ms | 98 ms | 104 ms | 2.3x |
+| 1M reversed | 257 ms | 130 ms | 132 ms | 1.9x |
+
+Most of the sorted and reversed rows is building the list and checksumming
+it, not sorting. Not done on this branch: `Enum.sort/2` with a comparator
+fun, `Enum.sort_by`, tuple sorts and `:lists.sort` have no native
+implementation here at all (the compiler rejects them), so the stable
+driftsort path, the non-panicking merge for comparators that may be
+inconsistent, `1` versus `1.0` ordering and the stability tests have nothing
+to attach to yet. They need the integration branch's call and closure
+machinery and a stdlib of our own rather than captured library code.

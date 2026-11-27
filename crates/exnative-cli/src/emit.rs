@@ -6874,9 +6874,20 @@ fn list_sequence(
                 Type::Binary => "_left.as_bytes().cmp(_right.as_bytes())",
                 _ => "_left.cmp(_right)",
             };
-            format!(
-                "let mut _sorted = ({items}).collect::<Vec<_>>(); _sorted.sort_by(|_left, _right| {compare}); List::from_values(_sorted.into_iter())"
-            )
+            // Equal elements of these types cannot be told apart, so the
+            // unstable sort (ipnsort) gives the same list as a stable one and
+            // never panics, because the comparison is a total order. Machine
+            // integers sort as plain i64 values.
+            let sort = format!(
+                "_sorted.sort_unstable_by(|_left, _right| {compare}); List::from_values(_sorted.into_iter())"
+            );
+            if element == Type::Integer && representation.bigint {
+                format!(
+                    "let mut _sorted = ({items}).collect::<Vec<_>>(); let _small: Option<Vec<i64>> = _sorted.iter().map(|_value| match _value {{ Integer::Small(value) => Some(*value), _ => None }}).collect(); match _small {{ Some(mut _plain) => {{ _plain.sort_unstable(); List::from_values(_plain.into_iter().map(Integer::Small)) }} None => {{ {sort} }} }}"
+                )
+            } else {
+                format!("let mut _sorted = ({items}).collect::<Vec<_>>(); {sort}")
+            }
         }
         ListOperation::Uniq => {
             let kept = match element {
