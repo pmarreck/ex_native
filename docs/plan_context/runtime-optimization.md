@@ -167,8 +167,10 @@ each build large lists would retain that much per thread until exit.
 - `Enum.sum/1` (integers), `count/1`, `to_list/1`, `sort/1` and `uniq/1`
   (integers, atoms and binaries) are native list operations, compared with
   BEAM in `tests/m2/values/list-ops.ex`, including values beyond 64 bits.
-- Small persistent maps no longer hash a key to replace an existing entry,
-  and the trie uses a fixed multiplicative hash instead of SipHash.
+- Small persistent maps no longer hash a key to replace an existing entry.
+  Pass 4 briefly swapped the trie's keyed hash for a fixed one; that was
+  reverted, and the hashing policy is recorded in
+  `docs/decisions/0006-map-hashing.md`.
 - The suite gained rows for list sorting and summing, `put_in` and
   `update_in` paths, integer loops with bit operations, and trigonometric
   sums.
@@ -207,3 +209,57 @@ precompiled BEAM, one CPU.
 The put_in and update_in row is the one large loss: every update on a
 persistent map allocates, while BEAM copies a two-entry flat map in a bump
 allocation.
+
+## Small maps without hashing (pass 5)
+
+Maps now have three representations. Up to three entries live inline in the
+map header, up to sixteen in one vector, and larger maps are the seeded
+persistent hash trie. Small maps are searched linearly and never hash, so
+updating a record-sized map costs one header allocation and no hash, and
+the hash seed only matters for maps that outgrow the vector. Growing past a
+limit moves the entries to the next representation; no operation shrinks a
+map, because native code has no deletion. Observable behavior does not
+depend on the representation: lookups, size, equality and the sorted
+inspection used in error messages are the same. `tests/m2/values/map-sizes.ex`
+compares BEAM and native for maps from zero to 64 entries with atom,
+integer, binary and tuple keys mixed, built in opposite orders and updated
+in place, across both limits.
+
+The limits were measured on the nested update workloads. Inline sizes of 2,
+3 and 4 took the deep update workload from 102 ms (vector only) to 91, 93
+and 110 ms, so 3 keeps the small header and fits common records. Updates on
+nested maps still trail BEAM, because each level of a path copies its map
+while its parent still references it.
+
+Hashing follows that decision: SipHash-1-3 keyed with a per-process random
+secret, drawn once per process, for every key type. Maps with up to sixteen
+entries never hash, so there is nothing to flood in them. An earlier pass 5
+version hashed a single integer key with multiply-add-shift under the secret.
+That was removed: its universality bound needs a 128-bit modulus, and more
+importantly a universal hash only resists an attacker who cannot see hash
+values. A map above sixteen entries iterates in trie order, which follows the
+hash, so a server that echoes such a map (encoding it, inspecting it,
+listing keys) shows the order to its client, and observed outputs of a
+linear scheme constrain its secret. SipHash is built to hold up under
+observation. Using it for integers cost about 4 percent on the large map row
+(141.8 ms to 148 ms) and nothing on small maps. Tests check that strided
+integers, numbered atoms, tuples and long keys spread evenly over the first
+trie levels and that a map of strided keys stays shallow.
+
+Iteration order of native maps is unspecified (see `docs/compatibility.md`);
+nothing here claims it matches BEAM. Keeping small maps sorted by term order
+up to 32 keys, as BEAM's flat maps do, would make small-map iteration exact,
+but native code has no `Map.keys`, `Map.to_list` or map enumeration yet to
+observe or test it, and ordering needs a per-key-type term comparison that
+the map runtime does not have (it only knows equality and hashing). It
+belongs with the work that adds those operations.
+
+Labeled run of pass 5 (ExNative r413-bb5c28, same setup as above), warmed
+medians in milliseconds against precompiled BEAM, one CPU, with the pass 4
+figures in parentheses:
+
+| Workload | ExNative | Elixir | Speedup |
+| --- | ---: | ---: | ---: |
+| Nested map updates | 39.9 (52.2) | 119.8 | 3.00x |
+| put_in and update_in | 95.9 (121.1) | 40.1 | 0.42x |
+| Large maps (600 integer and 300 binary keys per round) | 141.8 | 116.3 | 0.82x |

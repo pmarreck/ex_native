@@ -838,6 +838,7 @@
         maps = applicationFor valueFixtures "maps" "TypedMaps.main/0" null;
         map-update = applicationFor valueFixtures "maps" "TypedMaps.missing/0" null;
         empty-map-update = applicationFor valueFixtures "maps" "TypedMaps.empty_update/0" null;
+        map-sizes = applicationFor valueFixtures "map-sizes" "NativeMapSizes.main/0" bigintVendor;
         list-ops = applicationFor valueFixtures "list-ops" "NativeListOps.main/0" bigintVendor;
         deep-maps = applicationFor valueFixtures "deep-maps" "NativeDeepMaps.main/0" bigintVendor;
         deep-maps-inner = applicationFor valueFixtures "deep-maps" "NativeDeepMaps.missing_inner/0" bigintVendor;

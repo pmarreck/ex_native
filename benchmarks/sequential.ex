@@ -280,3 +280,32 @@ defmodule ExNativeBenchmarkTrig do
     waves(index - 1, total + :math.sin(angle) * :math.cos(angle * 0.5) + :math.sqrt(angle + 1.0) - :math.exp(-angle * 0.001))
   end
 end
+
+defmodule ExNativeBenchmarkBigMaps do
+  def main do
+    [warmup, rounds] = Enum.map(System.argv(), &String.to_integer/1)
+    IO.puts("ready")
+    IO.puts(run(warmup, 0))
+    IO.puts(run(rounds, 0))
+  end
+
+  defp run(0, checksum), do: checksum
+
+  defp run(n, checksum) do
+    numbers = fill_numbers(%{}, 600, n)
+    words = fill_words(%{}, 300, n)
+    run(n - 1, checksum + read_numbers(numbers, 600, 0) + read_words(words, 300, 0))
+  end
+
+  defp fill_numbers(map, 0, _salt), do: map
+  defp fill_numbers(map, k, salt), do: fill_numbers(Map.put(map, k * 4096, k + salt), k - 1, salt)
+
+  defp fill_words(map, 0, _salt), do: map
+  defp fill_words(map, k, salt), do: fill_words(Map.put(map, "key-" <> Integer.to_string(k), k * salt), k - 1, salt)
+
+  defp read_numbers(_map, 0, sum), do: sum
+  defp read_numbers(map, k, sum), do: read_numbers(map, k - 1, sum + Map.get(map, k * 4096, 0))
+
+  defp read_words(_map, 0, sum), do: sum
+  defp read_words(map, k, sum), do: read_words(map, k - 1, sum + Map.get(map, "key-" <> Integer.to_string(k), 0))
+end

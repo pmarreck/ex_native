@@ -120,6 +120,14 @@ defmodule ExNative.Benchmark do
           checksums: ["507506", "5000750002"]
         },
         %{
+          name: "large maps",
+          source: sequential,
+          entry: "ExNativeBenchmarkBigMaps.main",
+          target: "native",
+          args: ["20", "500"],
+          checksums: ["13213500", "5820337500"]
+        },
+        %{
           name: "integer loops",
           source: sequential,
           entry: "ExNativeBenchmarkIntegers.main",
