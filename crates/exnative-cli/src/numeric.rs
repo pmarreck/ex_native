@@ -551,7 +551,8 @@ impl Proof<'_> {
             | ExprKind::EnvRead { .. }
             | ExprKind::EnvWrite { .. }
             | ExprKind::TupleSet { .. }
-            | ExprKind::ErlangRaise { .. } => {
+            | ExprKind::ErlangRaise { .. }
+            | ExprKind::BifArgumentError { .. } => {
                 for child in expr.children() {
                     self.expression(child, bindings)?;
                 }

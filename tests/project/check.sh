@@ -159,10 +159,13 @@ erl_build() {
         --frozen --release --target x86_64-unknown-linux-musl
 }
 # The report up to the first stacktrace line; BEAM frames start with the
-# application and version, native frames with the source file. BEAM pads
-# the blank lines of a function clause report, which the native report,
-# like the other checks, does not reproduce.
-error_report() { sed -E -e '/^    (\([^)]*\) )?[^ ]+:[0-9]+: /,$d' -e 's/[[:space:]]+$//' "$stderr"; }
+# application and version, and built-in function frames have no source
+# location, while native frames start with the source file. BEAM pads the
+# blank lines of a function clause report, which the native report, like
+# the other checks, does not reproduce.
+error_report() {
+    sed -E -e '/^    (\([a-z_][a-z0-9_]* [0-9][^)]*\) |[^ (]+:[0-9]+: )/,$d' -e 's/[[:space:]]+$//' "$stderr"
+}
 erl_build erl-native
 run 0 env -i PATH=/unavailable "$work/erl-native/target/x86_64-unknown-linux-musl/release/exnative-application"
 expect_bytes "$stdout" "$erl_expected"
@@ -171,7 +174,7 @@ pushd "$erlangdep" >/dev/null || exit
 run 0 mix run --no-start --no-compile -e 'ErlangEntrypoint.main()'
 expect_bytes "$stdout" "$erl_expected"
 popd >/dev/null || exit
-lib_expected=$'[9, 0, 7, 1]\n123\n[1, 2, 3, 4, 5]\n6\n'
+lib_expected=$'[9, 0, 7, 1]\n123\n[1, 2, 3, 4, 5]\n6\n[a: 3, b: 2]\n{:b, 2}\ntrue\n[3, 2, 1]\n'
 erl_build erl-library --entry ErlangEntrypoint.library/0
 run 0 env -i PATH=/unavailable "$work/erl-library/target/x86_64-unknown-linux-musl/release/exnative-application"
 expect_bytes "$stdout" "$lib_expected"
@@ -179,7 +182,7 @@ pushd "$erlangdep" >/dev/null || exit
 run 0 mix run --no-start --no-compile -e 'ErlangEntrypoint.library()'
 expect_bytes "$stdout" "$lib_expected"
 popd >/dev/null || exit
-for entry in mismatch no_branch no_clause; do
+for entry in mismatch no_branch no_clause bad_key; do
     erl_build "erl-$entry" --entry "ErlangEntrypoint.$entry/0"
     run 1 env -i PATH=/unavailable "$work/erl-$entry/target/x86_64-unknown-linux-musl/release/exnative-application"
     error_report > "$work/erl-$entry.native.err" || exit

@@ -272,3 +272,16 @@ argument types, which `lists:seq_loop/3` needed because its base clauses
 come last, and a list with a known tail hints a list type. The reachability
 walk also follows `super` calls, which Elixir's default arguments use, a
 gap that dropped full-arity definitions of dependencies before.
+
+Plan for `config/runtime.exs`, a reversible choice recorded on 2026-11-27:
+run the script natively under Elixir's own `Config` code instead of a
+special lowering. The frontend wraps the script in a generated function
+that replicates `Config.__eval__!/3` (set `{Config, :opts}` to the build's
+environment and target, set `{Config, :config}` to `[]`, run the body,
+read the accumulated configuration, and fall back to the script's value
+when it returned a keyword list) and then Mix's final step: for each
+literal application and key the script configures, deep-merge the result
+into the application environment with `Config.Reader.merge/2` semantics.
+The entry calls this function first. That needs native support for the
+process dictionary with literal keys, `os:getenv/1`, and the built-in
+functions `Config` and `Keyword` reach; library capture supplies the rest.

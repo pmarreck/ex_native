@@ -267,13 +267,39 @@ defmodule ExNative.Frontend.Project do
          [{^module, info}] <- debug_info(binary),
          false <- Map.has_key?(info, :translation_error),
          false <- Enum.any?(info.definitions, &match?({{:__protocol__, 1}, _, _, _}, &1)) do
-      {binary, info}
+      {binary, with_shims(module, info)}
     else
       _ -> nil
     end
   rescue
     _ -> nil
   end
+
+  @shims Path.join(__DIR__, "bif")
+
+  # Erlang definitions in frontend/bif replace the NIF stubs of built-in
+  # functions that have no native adapter. Shim names must not collide with
+  # the module's own functions.
+  defp with_shims(module, %{erlang_natives: natives} = info) do
+    path = Path.join(@shims, "#{module}.erl")
+
+    if File.regular?(path) do
+      {:ok, forms} = :epp.parse_file(String.to_charlist(path), [])
+      {:ok, shim} = Erlang.from_forms(forms)
+      defined = MapSet.new(info.definitions, &elem(&1, 0))
+
+      for {key, _, _, _} <- shim.definitions, MapSet.member?(defined, key) do
+        raise ArgumentError, "shim #{inspect(module)}.#{elem(key, 0)}/#{elem(key, 1)} collides with a library function"
+      end
+
+      shimmed = MapSet.new(shim.definitions, &elem(&1, 0))
+      %{info | definitions: info.definitions ++ shim.definitions, erlang_natives: Enum.reject(natives, &MapSet.member?(shimmed, &1))}
+    else
+      info
+    end
+  end
+
+  defp with_shims(_module, info), do: info
 
   defp entry_roots(nil, _graph), do: []
 

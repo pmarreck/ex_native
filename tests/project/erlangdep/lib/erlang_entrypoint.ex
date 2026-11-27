@@ -24,7 +24,14 @@ defmodule ErlangEntrypoint do
     IO.inspect(Integer.undigits([1, 2, 3]))
     IO.inspect(:lists.seq(1, 5))
     IO.inspect(:lists.foldl(fn x, acc -> x + acc end, 0, [1, 2, 3]))
+    # Built-in functions without adapters run their Erlang definitions.
+    IO.inspect(Keyword.put([a: 1, b: 2], :a, 3))
+    IO.inspect(:lists.keyfind(:b, 1, [a: 1, b: 2]))
+    IO.inspect(:lists.member(2, [1, 2]))
+    IO.inspect(:lists.reverse([1, 2, 3]))
   end
+
+  def bad_key, do: :lists.keymember(:a, 0, :not_a_list)
 
   def mismatch, do: :erl_helper.strict(:nope)
   def no_branch, do: :erl_helper.sign(0)

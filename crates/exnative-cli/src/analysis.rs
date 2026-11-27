@@ -266,7 +266,9 @@ pub enum Adapter {
     BinaryCopy,
     TupleSize,
     TupleElement,
+    ErlangElement,
     TupleSetElement,
+    BifArgumentError,
     BitSize,
     ByteSize,
     BinaryPart,
@@ -607,6 +609,10 @@ impl Adapter {
             ("erlang" | "Kernel", "tuple_size", 1) => Some(Self::TupleSize),
             ("Kernel", "elem", 2) => Some(Self::TupleElement),
             ("erlang", "setelement", 3) => Some(Self::TupleSetElement),
+            ("erlang", "element", 2) => Some(Self::ErlangElement),
+            // The intrinsic that Erlang definitions of built-in functions use
+            // to report argument errors (frontend/bif).
+            ("exnative_bif", "argument_error", 1) => Some(Self::BifArgumentError),
             ("erlang" | "Kernel", "bit_size", 1) => Some(Self::BitSize),
             ("erlang" | "Kernel", "byte_size", 1) => Some(Self::ByteSize),
             ("erlang" | "Kernel", "binary_part", 3) => Some(Self::BinaryPart),
@@ -878,6 +884,8 @@ impl Adapter {
             Self::TupleSize => "Kernel.tuple_size/1",
             Self::TupleElement => "Kernel.elem/2",
             Self::TupleSetElement => "erlang.setelement/3",
+            Self::ErlangElement => "erlang.element/2",
+            Self::BifArgumentError => "exnative_bif.argument_error/1",
             Self::BitSize => "Kernel.bit_size/1",
             Self::ByteSize => "Kernel.byte_size/1",
             Self::BinaryPart => "Kernel.binary_part/3",
@@ -995,7 +1003,10 @@ impl Adapter {
             Self::StreamUnfold => "stream-unfold",
             Self::StreamResource => "stream-resource",
             Self::BinaryCopy => "binary-copy",
-            Self::TupleSize | Self::TupleElement | Self::TupleSetElement => "typed-tuple",
+            Self::TupleSize | Self::TupleElement | Self::ErlangElement | Self::TupleSetElement => {
+                "typed-tuple"
+            }
+            Self::BifArgumentError => "raise",
             Self::BitSize | Self::ByteSize => "bit-segments",
             Self::BinaryPart | Self::BinaryPartPair => "binary-part",
         }
@@ -1856,6 +1867,7 @@ impl TypedExpr {
             | ExprKind::BitOffset(_)
             | ExprKind::Map(_)
             | ExprKind::Cond(_)
+            | ExprKind::BifArgumentError { .. }
             | ExprKind::Struct(_) => (&[], &[], None),
         };
         let entries = match &self.kind {
@@ -1942,6 +1954,7 @@ impl TypedExpr {
         match &self.kind {
             ExprKind::BadBoolean { .. }
             | ExprKind::ErlangRaise { .. }
+            | ExprKind::BifArgumentError { .. }
             | ExprKind::BadMap { .. }
             | ExprKind::BadArity { .. }
             | ExprKind::BadFunction(_)
@@ -2389,6 +2402,11 @@ pub enum ExprKind {
     BadBoolean {
         operation: BooleanOp,
         value: Box<TypedExpr>,
+        origin: Option<FunctionId>,
+    },
+    /// A built-in function's badarg, reported with these argument lines.
+    BifArgumentError {
+        details: String,
         origin: Option<FunctionId>,
     },
     /// erlang:error/1 with a reason that Elixir reports as ErlangError.
@@ -6108,6 +6126,50 @@ impl Analyzer<'_> {
         args: Vec<TypedExpr>,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
+        // erlang:element/2 is Kernel.elem/2 with the position first and
+        // counting from one; the element lowering reports errors in those
+        // terms already.
+        if adapter == Adapter::ErlangElement {
+            let mut args = args.into_iter();
+            let position = args.next().expect("resolved element position");
+            let tuple = args.next().expect("resolved element tuple");
+            if position.ty != Type::Integer {
+                return Err(self.reject(
+                    "EXN-TYPE",
+                    "erlang.element/2 requires an integer position",
+                    &position.span,
+                ));
+            }
+            let index = if let ExprKind::Integer(value) = position.kind
+                && let Some(index) = value.checked_sub(1)
+            {
+                TypedExpr {
+                    kind: ExprKind::Integer(index),
+                    ..position
+                }
+            } else {
+                let one = TypedExpr {
+                    id: format!("{}.one", position.id),
+                    span: position.span.clone(),
+                    ty: Type::Integer,
+                    kind: ExprKind::Integer(1),
+                };
+                let id = format!("{}.index", position.id);
+                let at = position.span.clone();
+                let (ty, kind) = self.lower_adapter(
+                    Adapter::IntegerBinary(BinaryOp::Subtract),
+                    vec![position, one],
+                    &at,
+                )?;
+                TypedExpr {
+                    id,
+                    span: at,
+                    ty,
+                    kind,
+                }
+            };
+            return self.lower_adapter(Adapter::TupleElement, vec![tuple, index], span);
+        }
         let adapter = match adapter {
             Adapter::Tcp(TcpAdapter {
                 operation: TcpOperation::Port,
@@ -8368,6 +8430,7 @@ impl Analyzer<'_> {
                     },
                 )
             }
+            Adapter::ErlangElement => unreachable!("erlang.element/2 lowers as Kernel.elem/2"),
             Adapter::TupleElement => {
                 let tuple = args.next().expect("resolved tuple arity");
                 let index = args.next().expect("resolved tuple index");
@@ -8441,6 +8504,31 @@ impl Analyzer<'_> {
                     ExprKind::Project {
                         value: Box::new(tuple),
                         projection,
+                    },
+                )
+            }
+            Adapter::BifArgumentError => {
+                let details = args.next().expect("resolved argument error details");
+                let ExprKind::Binary(bytes) = details.kind else {
+                    return Err(self.reject(
+                        "EXN-UNSUPPORTED",
+                        "exnative_bif.argument_error/1 requires a literal binary",
+                        &details.span,
+                    ));
+                };
+                let details = String::from_utf8(bytes).map_err(|_| {
+                    self.reject(
+                        "EXN-TYPE",
+                        "argument error details must be UTF-8",
+                        &details.span,
+                    )
+                })?;
+                self.record_capability("raise", adapter.name());
+                (
+                    Type::Atom,
+                    ExprKind::BifArgumentError {
+                        details,
+                        origin: self.source_origin(),
                     },
                 )
             }

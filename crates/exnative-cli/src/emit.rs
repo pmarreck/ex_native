@@ -4157,6 +4157,15 @@ fn expression<'a>(
             let error = sourced_error(error, origin.as_ref(), &expr.span, representation);
             write!(rust, "; return Err({error}); }}").unwrap();
         }
+        ExprKind::BifArgumentError { details, origin } => {
+            let error = sourced_error(
+                format!("RuntimeError::BifArgument({details:?})"),
+                origin.as_ref(),
+                &expr.span,
+                representation,
+            );
+            write!(rust, "return Err({error})").unwrap();
+        }
         ExprKind::ErlangRaise { reason, origin } => {
             rust.push_str("{ let _reason = ");
             expression(reason, indices, rust, line, mappings, representation);
@@ -7223,7 +7232,7 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
         (arithmetic.as_str(), "badarith"),
         ("CondClause", "cond_clause"),
         (
-            "NonAtomArgument | RuntimeError::MathArgument(..) | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..)",
+            "NonAtomArgument | RuntimeError::MathArgument(..) | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..) | RuntimeError::BifArgument(_)",
             "badarg",
         ),
         (
@@ -7544,7 +7553,7 @@ fn emit_actor_failures(
     }
     if let Some(layout) = failures.badarg {
         let reason = coerce("reason", layout, target, shapes);
-        writeln!(rust, r#"        RuntimeError::InvalidListLength | RuntimeError::TupleSizeType | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..) | RuntimeError::BitSizeType | RuntimeError::NonAtomArgument | RuntimeError::NonbinaryArgument | RuntimeError::BinaryPartTypeAndPosition | RuntimeError::InvalidBinaryPart | RuntimeError::ArgumentRange(..) => {{ let reason = crate::ExnShared::new(("badarg", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
+        writeln!(rust, r#"        RuntimeError::InvalidListLength | RuntimeError::BifArgument(_) | RuntimeError::TupleSizeType | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..) | RuntimeError::BitSizeType | RuntimeError::NonAtomArgument | RuntimeError::NonbinaryArgument | RuntimeError::BinaryPartTypeAndPosition | RuntimeError::InvalidBinaryPart | RuntimeError::ArgumentRange(..) => {{ let reason = crate::ExnShared::new(("badarg", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = &failures.function_clause {
         let reason = coerce("reason", layout.reason, target, shapes);
