@@ -3,6 +3,7 @@ defmodule ExNative.Frontend.Exchange do
 
   # Matches the compiler's frame limit.
   @max_frame 512 * 1024 * 1024
+  @frame_files {__MODULE__, :frame_files}
   @ansi_fragments Map.new(
     Enum.flat_map(IO.ANSI.__info__(:functions), fn
       {name, 0} ->
@@ -40,14 +41,25 @@ defmodule ExNative.Frontend.Exchange do
           %{status: "source_error", diagnostics: add_error(diagnostics, error, source_path)}
       end
 
-    payload = JSON.encode_to_iodata!(packet)
-    size = IO.iodata_length(payload)
+    # Spans name their file by its index in a table written ahead of the
+    # packet, instead of repeating its path in every span.
+    Process.put(@frame_files, %{})
+    payload = JSON.encode_to_iodata!(packet, &encode/2)
+    files = Process.delete(@frame_files) |> Enum.sort_by(&elem(&1, 1)) |> Enum.map(&elem(&1, 0))
+    table = JSON.encode_to_iodata!(files)
 
-    if size > @max_frame do
-      raise ArgumentError, "frontend frame of #{size} bytes exceeds #{@max_frame} bytes"
-    end
+    sections =
+      for section <- [table, payload] do
+        size = IO.iodata_length(section)
 
-    File.write!(output, [<<"EXNF", 1::16, size::32>>, payload], [:exclusive])
+        if size > @max_frame do
+          raise ArgumentError, "frontend frame of #{size} bytes exceeds #{@max_frame} bytes"
+        end
+
+        [<<size::32>>, section]
+      end
+
+    File.write!(output, [<<"EXNF", 2::16>> | sections], [:exclusive])
   end
 
   # Mix projects also carry their application environment and whether
@@ -1269,6 +1281,31 @@ defmodule ExNative.Frontend.Exchange do
   defp module_name(module) do
     module |> Atom.to_string() |> String.replace_prefix("Elixir.", "")
   end
+
+  # A span's file becomes its index in the frame's file table, and unknown
+  # end positions are left out.
+  defp encode(%{file: file, line: line, column: column, end_line: end_line, end_column: end_column} = span, encoder)
+       when map_size(span) == 5 and is_binary(file) do
+    files = Process.get(@frame_files)
+
+    index =
+      case files do
+        %{^file => index} ->
+          index
+
+        _ ->
+          index = map_size(files)
+          Process.put(@frame_files, Map.put(files, file, index))
+          index
+      end
+
+    compact = %{file: index, line: line, column: column}
+    compact = if end_line, do: Map.put(compact, :end_line, end_line), else: compact
+    compact = if end_column, do: Map.put(compact, :end_column, end_column), else: compact
+    JSON.protocol_encode(compact, encoder)
+  end
+
+  defp encode(value, encoder), do: JSON.protocol_encode(value, encoder)
 
   defp span(file, meta, fallback) do
     line = meta[:line] || (fallback && fallback.line) || 1

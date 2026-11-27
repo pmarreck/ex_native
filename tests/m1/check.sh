@@ -40,7 +40,7 @@ defmodule NativeWireFixture do
 end
 ELIXIR
     local -a scripts=()
-    local name frame size format_high format_low a b c d
+    local name frame size format_high format_low a b c d files packet
     for name in capture bindings closures enumerable_delegates exchange; do
         scripts+=(-r "$frontend/$name.exs")
     done
@@ -49,22 +49,31 @@ ELIXIR
         expect_bytes "$stdout" $'capture output\n'
         expect_bytes "$stderr" ''
         [[ $(head -c 4 "$frame") == EXNF ]] || die 'bad exchange magic'
+        # Protocol 2: a file table section, then the packet section, each
+        # with a big-endian length.
         od -An -tu1 -j4 -N6 "$frame" >frame-header || exit
         read -r format_high format_low a b c d <frame-header || die 'truncated exchange header'
+        [[ $format_high == 0 && $format_low == 2 && $d =~ ^[0-9]+$ ]] || die 'bad exchange header'
+        files=$((a << 24 | b << 16 | c << 8 | d))
+        od -An -tu1 -j$((10 + files)) -N4 "$frame" >frame-header || exit
+        read -r a b c d <frame-header || die 'truncated exchange packet header'
+        [[ $d =~ ^[0-9]+$ ]] || die 'bad exchange packet header'
+        packet=$((a << 24 | b << 16 | c << 8 | d))
         size=$(stat -c '%s' "$frame") || exit
-        if [[ $format_high != 0 || $format_low != 1 || ! $d =~ ^[0-9]+$ ]] ||
-            (( (a << 24 | b << 16 | c << 8 | d) != size - 10 )); then
-            die 'bad exchange header'
-        fi
+        (( packet == size - 14 - files )) || die 'bad exchange section lengths'
     done
     cmp -s first.frame second.frame || die 'source exchange bytes changed between invocations'
-    tail -c +11 first.frame >packet.json || exit
-    check_json packet.json --arg path "$work/wire.ex" '
+    tail -c +11 first.frame | head -c "$files" >files.json || exit
+    tail -c +$((15 + files)) first.frame >packet.json || exit
+    check_json files.json --arg path "$work/wire.ex" '.[0] == $path'
+    # Spans leave out unknown end positions instead of writing null.
+    check_json packet.json '[.. | objects | to_entries[] | select(.key == "end_line" or .key == "end_column") | .value] | all(. != null)'
+    check_json packet.json '
         .status == "ok" and .diagnostics == [] and (.functions | length == 1) and
         (.functions[0] |
             [.module, .name, .arity] == ["NativeWireFixture", "main", 0] and
             (.implementation.body |
-                .span.file == $path and .span.line == 3 and .node.kind == "tuple" and
+                .span.file == 0 and .span.line == 3 and .node.kind == "tuple" and
                 [.node.items[].node] == [
                     {kind: "atom", value: "tag"},
                     {kind: "integer", decimal: "9007199254740993"},

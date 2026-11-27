@@ -337,3 +337,17 @@ not remove it. A case subject that can only produce known atoms (a
 dictionary or environment read reporting a missing value, `os:getenv/1`'s
 `false`) now loses its atom alternative once earlier clauses have matched
 all of those atoms. Full singleton atom types remain a separate item.
+
+Frame size (r414): with `config/runtime.exs` evaluated, the native Phoenix
+probe got past it and past a frontend crash on Elixir's keyword form
+`receive after: (...)` (r411), then stopped at a frontend frame of 578 MB,
+over the 512 MB limit. Library capture reaches far more code: the profile
+shows `idna_data` (an Erlang Unicode table in the `idna` dependency) at
+109 MB, 99 MB of it in `lookup/1` alone, and `Postgrex.DefaultTypes` at
+20 MB. In a sample frame, spans were 37% of the bytes, mostly the absolute
+file path repeated in every node and null end positions. Frame protocol 2
+writes a file table ahead of the packet, spans name files by index, and
+null end positions are left out, which shrank the sample by 36%. That
+leaves room for the probe; the frame will need further work as capture
+reaches more of OTP, such as shorter node ids or not capturing data tables
+like `idna_data:lookup/1` until a program needs them.

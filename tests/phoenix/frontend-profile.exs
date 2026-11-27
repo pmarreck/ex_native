@@ -41,7 +41,7 @@ File.write!(Path.join(out, "call-time.txt"), [
   "measured own seconds: #{total / 1_000_000}\n" | Enum.map(call_lines, &[&1, "\n"])
 ])
 
-<<"EXNF", 1::16, _size::32, payload::binary>> = File.read!(frame)
+<<"EXNF", 2::16, files_size::32, _files::binary-size(files_size), _size::32, payload::binary>> = File.read!(frame)
 %{"functions" => functions} = JSON.decode!(payload)
 sized = Enum.map(functions, fn function -> {function["module"], function["name"], function["arity"], byte_size(JSON.encode!(function))} end)
 by_module =

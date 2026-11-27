@@ -3,7 +3,7 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::io::{self, Read};
 
-const VERSION: u16 = 1;
+const VERSION: u16 = 2;
 // Bounds the allocation for a frame header read from an untrusted file. A
 // generated Phoenix application with its reachable dependency code needs
 // roughly 130 MB.
@@ -665,21 +665,13 @@ pub enum BitOrder {
     Native,
 }
 
+/// A frame is the EXNF magic, a protocol version, and two sections, each a
+/// big-endian u32 length and JSON: the file table, an array of paths that
+/// spans refer to by index, then the packet.
 pub fn decode(mut frame: impl Read) -> io::Result<Packet> {
-    let mut header = [0; 10];
+    let mut header = [0; 6];
     frame.read_exact(&mut header)?;
-    let [
-        a,
-        b,
-        c,
-        d,
-        version_hi,
-        version_lo,
-        size_a,
-        size_b,
-        size_c,
-        size_d,
-    ] = header;
+    let [a, b, c, d, version_hi, version_lo] = header;
     if [a, b, c, d] != *b"EXNF" {
         return Err(invalid("invalid frontend frame header"));
     }
@@ -689,18 +681,30 @@ pub fn decode(mut frame: impl Read) -> io::Result<Packet> {
             "unsupported frontend protocol version {version}"
         )));
     }
-    let size = u32::from_be_bytes([size_a, size_b, size_c, size_d]) as usize;
+    let files = section(&mut frame)?;
+    let packet = section(&mut frame)?;
+    if frame.read(&mut [0])? != 0 {
+        return Err(invalid("unexpected bytes after the frontend frame"));
+    }
+    let files: Vec<String> =
+        serde_json::from_slice(&files).map_err(|error| invalid(error.to_string()))?;
+    crate::diagnostic::with_frame_files(files, || {
+        serde_json::from_slice(&packet).map_err(|error| invalid(error.to_string()))
+    })
+}
+
+fn section(frame: &mut impl Read) -> io::Result<Vec<u8>> {
+    let mut size = [0; 4];
+    frame.read_exact(&mut size)?;
+    let size = u32::from_be_bytes(size) as usize;
     if size > MAX_FRAME {
         return Err(invalid(format!(
-            "frontend frame of {size} bytes exceeds {MAX_FRAME} bytes"
+            "frontend frame section of {size} bytes exceeds {MAX_FRAME} bytes"
         )));
     }
     let mut payload = vec![0; size];
     frame.read_exact(&mut payload)?;
-    if frame.read(&mut [0])? != 0 {
-        return Err(invalid("unexpected bytes after the frontend frame"));
-    }
-    serde_json::from_slice(&payload).map_err(|error| invalid(error.to_string()))
+    Ok(payload)
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {
@@ -711,10 +715,14 @@ fn invalid(message: impl Into<String>) -> io::Error {
 mod tests {
     use super::*;
 
+    const FILES: &[u8] = br#"["lib/a.ex"]"#;
+
     fn frame(version: u16, size: u32, payload: &[u8]) -> Vec<u8> {
         [
             b"EXNF",
             &version.to_be_bytes()[..],
+            &(FILES.len() as u32).to_be_bytes()[..],
+            FILES,
             &size.to_be_bytes()[..],
             payload,
         ]
@@ -726,18 +734,40 @@ mod tests {
         let bytes = br#"{"status":"ok","diagnostics":[],"functions":[]}"#;
         let size = bytes.len() as u32;
         assert!(matches!(
-            decode(&frame(1, size, bytes)[..]),
+            decode(&frame(2, size, bytes)[..]),
             Ok(Packet::Ok { .. })
         ));
         for bad in [
-            frame(2, size, bytes),
-            frame(1, MAX_FRAME as u32 + 1, b""),
-            frame(1, size - 1, bytes),
-            frame(1, size + 1, bytes),
-            frame(1, size, &bytes[..size as usize - 1]),
+            frame(1, size, bytes),
+            frame(2, MAX_FRAME as u32 + 1, b""),
+            frame(2, size - 1, bytes),
+            frame(2, size + 1, bytes),
+            frame(2, size, &bytes[..size as usize - 1]),
         ] {
             assert!(decode(&bad[..]).is_err());
         }
+    }
+
+    #[test]
+    fn spans_refer_to_the_file_table() {
+        let packet = |file: &str| {
+            format!(
+                r#"{{"status":"ok","functions":[],"diagnostics":[{{"code":"EXN-T","severity":"error","message":"m","path":[],"span":{{"file":{file},"line":2,"column":3}}}}]}}"#
+            )
+        };
+        let indexed = packet("0");
+        let Ok(Packet::Ok { diagnostics, .. }) =
+            decode(&frame(2, indexed.len() as u32, indexed.as_bytes())[..])
+        else {
+            panic!("an indexed span decodes");
+        };
+        let span = diagnostics[0].span.as_ref().expect("span");
+        assert_eq!(
+            (span.file.as_str(), span.line, span.end_line),
+            ("lib/a.ex", 2, None)
+        );
+        let unknown = packet("1");
+        assert!(decode(&frame(2, unknown.len() as u32, unknown.as_bytes())[..]).is_err());
     }
 
     #[test]
@@ -746,6 +776,6 @@ mod tests {
         assert!(serde_json::from_slice::<Node>(unknown).is_err());
         let deeply_nested = format!("{}0{}", "[".repeat(512), "]".repeat(512));
         let packet = format!(r#"{{"status":"ok","diagnostics":[],"functions":{deeply_nested}}}"#);
-        assert!(decode(&frame(1, packet.len() as u32, packet.as_bytes())[..]).is_err());
+        assert!(decode(&frame(2, packet.len() as u32, packet.as_bytes())[..]).is_err());
     }
 }

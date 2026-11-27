@@ -6,6 +6,7 @@ use std::path::Path;
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Span {
+    #[serde(deserialize_with = "frame_file")]
     pub file: String,
     pub line: u32,
     pub column: u32,
@@ -223,4 +224,51 @@ mod tests {
         std::os::unix::fs::symlink(&outside, &link).unwrap();
         assert!(SourceExcerpt::read(&project, &span(&link)).is_none());
     }
+}
+
+thread_local! {
+    /// The file table of the frontend frame being decoded (see wire::decode).
+    static FRAME_FILES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Runs `decode` with the frame's file table available to span decoding.
+pub fn with_frame_files<T>(files: Vec<String>, decode: impl FnOnce() -> T) -> T {
+    FRAME_FILES.with(|table| *table.borrow_mut() = files);
+    let result = decode();
+    FRAME_FILES.with(|table| table.borrow_mut().clear());
+    result
+}
+
+/// A span's file: a path, or an index into the frame's file table, which
+/// frontend frames use to avoid repeating a path in every span.
+fn frame_file<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    struct FileVisitor;
+
+    impl serde::de::Visitor<'_> for FileVisitor {
+        type Value = String;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+            formatter.write_str("a file path or a frame file index")
+        }
+
+        fn visit_str<E: serde::de::Error>(self, path: &str) -> Result<String, E> {
+            Ok(path.to_owned())
+        }
+
+        fn visit_string<E: serde::de::Error>(self, path: String) -> Result<String, E> {
+            Ok(path)
+        }
+
+        fn visit_u64<E: serde::de::Error>(self, index: u64) -> Result<String, E> {
+            FRAME_FILES
+                .with(|table| {
+                    usize::try_from(index)
+                        .ok()
+                        .and_then(|index| table.borrow().get(index).cloned())
+                })
+                .ok_or_else(|| E::custom(format!("unknown frame file index {index}")))
+        }
+    }
+
+    deserializer.deserialize_any(FileVisitor)
 }

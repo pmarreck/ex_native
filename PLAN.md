@@ -11,7 +11,9 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 - [ ] Compile and deploy a full Phoenix application, including a LiveView example, embedded templates, framework runtime dependencies, and packaged assets, with differential application tests and representative benchmarks (context: docs/plan_context/phoenix-application.md).
 	- [x] Evaluate config/runtime.exs natively before the entry runs, the first diagnostic of the native Phoenix probe since r405, with one typed accumulator per literal key and Mix's deep merge into the application environment (context: docs/plan_context/phoenix-application.md; done 2026-11-27 07:10 EST; commit r411).
 	- [ ] Give each actor its own process dictionary so actor builds can use Process.put/get and evaluate config/runtime.exs.
-	- [ ] Rerun the native Phoenix probe on r411 and take its next diagnostic.
+	- [x] Rerun the native Phoenix probe on r411 and take its next diagnostic. Answer: it passed config/runtime.exs and a frontend crash on Elixir's keyword-form receive, then its 578 MB frame exceeded the 512 MB limit, mostly idna_data:lookup/1 (context: docs/plan_context/phoenix-application.md; done 2026-11-27 07:55 EST; commit r414).
+	- [x] Shrink frontend frames with a file table that spans name by index and without null end positions, frame protocol 2, 36% smaller on a sample (done 2026-11-27 08:00 EST; commit r414).
+	- [ ] Rerun the native Phoenix probe with frame protocol 2 and take its next diagnostic.
 - [ ] Translate Erlang abstract code from captured dependencies and OTP modules into the native exchange format, keeping native implementations only for BEAM built-in functions (owner decision 2026-11-27; context: docs/plan_context/phoenix-application.md).
 	- [x] Translate Core Erlang into expanded Elixir definitions and verify the translation differentially against OTP modules and Erlang fixtures (done 2026-11-27 04:10 EST; commit r405).
 	- [x] Capture Erlang dependency modules in project loading so reachability, pruning, and the exchange format include them, with a native differential test against an Erlang dependency (done 2026-11-27 04:40 EST; commit r406).
