@@ -583,7 +583,7 @@ impl Analyzer<'_> {
                     0,
                 )
                 .filter(|layout| matches!(layout, InspectionDocumentLayout::Group(_)))
-                .ok_or_else(&unsupported)?,
+                .ok_or_else(unsupported)?,
         };
         if matches!(layout, InspectionDocumentLayout::Group(_)) {
             if let (Some(enclosing), Some(_)) = (enclosing, width)
@@ -651,7 +651,7 @@ impl Analyzer<'_> {
             return Err(unsupported());
         };
         for item in items {
-            let (key, value) = keyword_value(item).ok_or_else(&unsupported)?;
+            let (key, value) = keyword_value(item).ok_or_else(unsupported)?;
             match (key, &value.kind) {
                 ("base", ExprKind::Atom(value)) => {
                     options.modes.radix = match value.as_str() {
@@ -678,11 +678,11 @@ impl Analyzer<'_> {
                         _ => return Err(unsupported()),
                     };
                 }
-                ("limit", value) => options.limit = bound(value).ok_or_else(&unsupported)?,
+                ("limit", value) => options.limit = bound(value).ok_or_else(unsupported)?,
                 ("printable_limit", value) => {
-                    options.printable_limit = bound(value).ok_or_else(&unsupported)?;
+                    options.printable_limit = bound(value).ok_or_else(unsupported)?;
                 }
-                ("width", value) => options.width = bound(value).ok_or_else(&unsupported)?,
+                ("width", value) => options.width = bound(value).ok_or_else(unsupported)?,
                 ("pretty", ExprKind::Atom(value)) if matches!(value.as_str(), "true" | "false") => {
                     options.pretty = value == "true";
                 }
@@ -693,17 +693,17 @@ impl Analyzer<'_> {
                         .reset_color
                         .clone_from(&InspectionOptions::default().reset_color);
                     for item in items {
-                        let (key, value) = keyword(item).ok_or_else(&unsupported)?;
+                        let (key, value) = keyword(item).ok_or_else(unsupported)?;
                         if seen.insert(key) {
                             if key == "reset" {
                                 options.reset_color =
-                                    self.ansi_fragment(value).ok_or_else(&unsupported)?;
+                                    self.ansi_fragment(value).ok_or_else(unsupported)?;
                             } else if let Some(kind) = InspectColor::from_option(key)
                                 && !matches!(value, ExprKind::Atom(word) if matches!(word.as_str(), "nil" | "false"))
                             {
                                 options.colors.insert(
                                     kind,
-                                    self.ansi_fragment(value).ok_or_else(&unsupported)?,
+                                    self.ansi_fragment(value).ok_or_else(unsupported)?,
                                 );
                             }
                         }
@@ -725,7 +725,7 @@ impl Analyzer<'_> {
                 }
                 _ => return Err(unsupported()),
             }
-            let literal = copy_option_literal(value).ok_or_else(&unsupported)?;
+            let literal = copy_option_literal(value).ok_or_else(unsupported)?;
             options
                 .protocol_fields
                 .insert(key.to_owned(), Rc::new(literal));

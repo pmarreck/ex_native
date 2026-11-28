@@ -1,6 +1,6 @@
 use super::{
     Analyzer, CaseClause, ExprKind, FunctionId, MatchCheck, MatchFailure, MatchStep, PatternPlan,
-    Subject, Type, TypedExpr,
+    PatternScope, Subject, Type, TypedExpr,
 };
 use crate::analysis::{
     Adapter, CollectionArm, CollectorValue, CustomCollector, ForCollection, ForDomain, Iteration,
@@ -1773,7 +1773,15 @@ impl Analyzer<'_> {
                 let mut clauses = Vec::new();
                 let mut element = None;
                 let mut exhaustive = false;
-                if self.pattern(pattern, &subject, &mut plan, caller, scope)? {
+                if self.pattern(
+                    pattern,
+                    &subject,
+                    &mut plan,
+                    PatternScope {
+                        caller,
+                        outer: scope,
+                    },
+                )? {
                     let scope = plan.scope(scope);
                     let (output, body) =
                         self.comprehension_steps(remaining, result, caller, &scope, None)?;
@@ -1859,8 +1867,15 @@ impl Analyzer<'_> {
                     steps: Vec::new(),
                 };
                 let mut plan = PatternPlan::default();
-                if !self.pattern(pattern, &subject, &mut plan, caller, scope)?
-                    || !self.refine_guard(guards, &mut plan)
+                if !self.pattern(
+                    pattern,
+                    &subject,
+                    &mut plan,
+                    PatternScope {
+                        caller,
+                        outer: scope,
+                    },
+                )? || !self.refine_guard(guards, &mut plan)
                 {
                     if let Some(initial) = initial {
                         self.finish_enumerable_reduction(
@@ -2472,9 +2487,17 @@ impl Analyzer<'_> {
         };
         let mut plan = PatternPlan::default();
         let mut clauses = Vec::new();
-        if let Some(end) =
-            self.bit_segments(segments, span, &subject, &mut plan, caller, scope, true)?
-        {
+        if let Some(end) = self.bit_segments(
+            segments,
+            span,
+            &subject,
+            &mut plan,
+            PatternScope {
+                caller,
+                outer: scope,
+            },
+            true,
+        )? {
             plan.bindings.clear();
             let body = TypedExpr {
                 id: format!("{}.frame-width", source.id),

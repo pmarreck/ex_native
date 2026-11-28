@@ -1,6 +1,6 @@
 use super::{
-    Analyzer, ExprKind, FunctionId, MatchFailure, PatternPlan, Subject, Type, TypedExpr,
-    WithFailureFrames,
+    Analyzer, ExprKind, FunctionId, MatchFailure, PatternPlan, PatternScope, Subject, Type,
+    TypedExpr, WithFailureFrames,
 };
 use crate::diagnostic::{Diagnostic, Span};
 use crate::wire::{Clause, Expr, Node, Pattern, WithStep};
@@ -174,8 +174,15 @@ impl Analyzer<'_> {
         let mut plan = PatternPlan::default();
         let mut clauses = Vec::new();
         let mut exhaustive = false;
-        if self.pattern(pattern, &subject, &mut plan, context.caller, scope)?
-            && self.refine_guard(guards, &mut plan)
+        if self.pattern(
+            pattern,
+            &subject,
+            &mut plan,
+            PatternScope {
+                caller: context.caller,
+                outer: scope,
+            },
+        )? && self.refine_guard(guards, &mut plan)
         {
             let scope = plan.scope(scope);
             let guards = self.collection_items(guards, context.caller, &scope)?;

@@ -2,7 +2,7 @@
 
 Decision 0010 replaces library capture with ExNative's own standard
 library, written in Elixir and compiled by the same pipeline as user code.
-This note proposes how; it is a draft for the owner's review.
+This note proposes how; it is approved by the owner with the decisions below.
 
 ## Where it lives
 
@@ -50,13 +50,19 @@ Each module is verified three ways before its capture is disabled:
 ## Order
 
 By reach: the modules the original-code measure shows the project
-fixtures and the Phoenix probe reaching most, starting with `Keyword`,
-`Enum`, `Map`, `List`, and `String`, then the Erlang modules they need.
-Each module is one or a few commits.
+fixtures and the Phoenix probe reaching most. The first measure (r421,
+31 programs) reached 89 library functions: Erlang's `lists` (54) and
+Elixir's `Keyword` (22) lead, then `Integer` (6), `Config` (3), and
+`timer` (2), plus 6 definitions that `Kernel` injected. So `lists` and
+`Keyword` come first, then `Enum`, `Map`, `List`, and `String` as the
+Phoenix probe's measure shows them. Each module is one or a few commits.
 
-## Open questions for the owner
+## Decisions (owner, 2026-11-27)
 
-1. Is `stdlib/` with the `ExNative.Std.` prefix acceptable for the interim?
-2. Should a captured module stay available behind an explicit flag during
-   the transition, or be removed as soon as ours covers the corpus, so a
-   gap is a compile error?
+1. The interim `ExNative.Std.` prefix, mapped back to the public names on
+   export, is accepted. When ExNative's own frontend replaces Elixir's
+   compiler, the modules are renamed to their public names
+   (`defmodule Enum`) and the frontend's name mapping is deleted.
+2. A captured module is removed as soon as ours covers the corpus's use of
+   it, with no flag to bring it back, so a function we have not written is
+   a compile error rather than a silent fallback to original code.

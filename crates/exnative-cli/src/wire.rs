@@ -512,7 +512,8 @@ pub enum WithStep {
 pub enum ForStep {
     Generator {
         binary: bool,
-        pattern: Pattern,
+        // Boxed so a generator step is not twice the size of a filter.
+        pattern: Box<Pattern>,
         guards: Vec<Expr>,
         value: Expr,
     },
@@ -623,7 +624,8 @@ pub enum BitSegment {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum NumericBitSize {
     Fixed { width: usize },
-    Variable { value: Expr, unit: usize },
+    // Boxed so a variable size is not many times the size of a fixed one.
+    Variable { value: Box<Expr>, unit: usize },
 }
 
 #[derive(Deserialize)]

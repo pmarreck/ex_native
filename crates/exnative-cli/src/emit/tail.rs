@@ -1,5 +1,5 @@
 use super::{Mapping, Representation, coerce, expression, type_name};
-use crate::analysis::{FunctionId, Program, TailMechanism, Type, TypedExpr};
+use crate::analysis::{ExprKind, FunctionId, Program, TailMechanism, Type, TypedExpr};
 use crate::shapes::{Shape, Shapes};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -97,15 +97,21 @@ pub(super) fn narrow_result(source: Type, destination: Type, shapes: &Shapes) ->
 }
 
 pub(super) fn transfer<'a>(
-    target: &FunctionId,
-    args: &'a [TypedExpr],
-    mechanism: &TailMechanism,
+    expr: &'a TypedExpr,
     indices: &BTreeMap<&FunctionId, usize>,
     rust: &mut String,
     line: usize,
     mappings: &mut Vec<Mapping<'a>>,
     representation: Representation<'_>,
 ) {
+    let ExprKind::TailCall {
+        target,
+        args,
+        mechanism,
+    } = &expr.kind
+    else {
+        unreachable!("tail transfers emit tail calls");
+    };
     let index = indices[target];
     match mechanism {
         TailMechanism::Become => write!(rust, "become exn_{index}(").unwrap(),

@@ -191,12 +191,22 @@ fn mark_tail(
         ExprKind::Block(items) => items
             .last_mut()
             .is_some_and(|result| mark_tail(result, members, mechanism)),
-        ExprKind::Case { clauses, .. } => clauses.iter_mut().fold(false, |found, clause| {
-            mark_tail(&mut clause.body, members, mechanism) || found
-        }),
-        ExprKind::Cond(clauses) => clauses.iter_mut().fold(false, |found, (_, body)| {
-            mark_tail(body, members, mechanism) || found
-        }),
+        // Every clause's tail call is marked, so these must not stop at the
+        // first clause that has one, as `any` would.
+        ExprKind::Case { clauses, .. } => {
+            let mut found = false;
+            for clause in clauses.iter_mut() {
+                found |= mark_tail(&mut clause.body, members, mechanism);
+            }
+            found
+        }
+        ExprKind::Cond(clauses) => {
+            let mut found = false;
+            for (_, body) in clauses.iter_mut() {
+                found |= mark_tail(body, members, mechanism);
+            }
+            found
+        }
         ExprKind::ShortBoolean(_, _, right) => mark_tail(right, members, mechanism),
         ExprKind::ActorWait { after, .. } => mark_tail(after, members, mechanism),
         ExprKind::ActorReceive { matcher, after, .. } => {

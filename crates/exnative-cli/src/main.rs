@@ -5,12 +5,22 @@ mod contracts;
 mod diagnostic;
 mod emit;
 mod ffi;
+// A runtime template compiled into the compiler for its shared types;
+// generated programs use the parts the compiler does not.
+#[expect(
+    dead_code,
+    reason = "runtime template: generated programs use what the compiler does not"
+)]
 mod inspect_modes;
 #[path = "runtime/int_checked.rs"]
 mod int_checked;
 #[path = "runtime/int_digits.rs"]
 mod int_digits;
 #[cfg(test)]
+#[expect(
+    dead_code,
+    reason = "runtime template: generated programs use what the compiler's tests do not"
+)]
 mod list {
     type ExnListCount = ListLocalCount;
     include!("runtime/list_cell.rs");
@@ -371,10 +381,12 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
             build(
                 &program,
                 &path,
-                options.profile,
-                options.link_target,
-                &options.archives,
-                options.workers,
+                toolchain::BuildOptions {
+                    profile: options.profile,
+                    link_target: options.link_target,
+                    workers: options.workers,
+                    archives: &options.archives,
+                },
                 sdk.as_ref(),
                 json,
             )?;
@@ -382,13 +394,16 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
         Action::Run => {
             let scratch = tempfile::tempdir().map_err(internal)?;
             let executable = scratch.path().join("application");
+            // A run passes its worker count to the program at start instead.
             build(
                 &program,
                 &executable,
-                options.profile,
-                options.link_target,
-                &options.archives,
-                None,
+                toolchain::BuildOptions {
+                    profile: options.profile,
+                    link_target: options.link_target,
+                    workers: None,
+                    archives: &options.archives,
+                },
                 sdk.as_ref(),
                 json,
             )?;
@@ -401,20 +416,25 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
             let status = command.status().map_err(|error| {
                 build_error(format!("cannot start generated application: {error}"))
             })?;
-            let code = status.code().unwrap_or_else(|| {
-                #[cfg(unix)]
-                {
-                    128 + status.signal().unwrap_or(0)
-                }
-                #[cfg(not(unix))]
-                {
-                    1
-                }
-            });
+            let code = status.code().unwrap_or_else(|| signaled_exit_code(&status));
             return Ok(ExitCode::from(code as u8));
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The exit code a shell reports for a process that ended without one: 128
+/// plus the signal on Unix, and 1 elsewhere.
+fn signaled_exit_code(status: &std::process::ExitStatus) -> i32 {
+    #[cfg(unix)]
+    {
+        128 + status.signal().unwrap_or(0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = status;
+        1
+    }
 }
 
 fn revision() -> &'static str {
@@ -840,13 +860,16 @@ fn read_frame(frame: &Path, source: &Path, json: bool) -> Result<Captured, Failu
 fn build(
     program: &analysis::Program,
     path: &Path,
-    profile: ApplicationProfile,
-    link_target: LinkTarget,
-    archives: &[PathBuf],
-    workers: Option<NonZeroUsize>,
+    options: toolchain::BuildOptions<'_>,
     sdk: Option<&toolchain::Toolchain>,
     json: bool,
 ) -> Result<(), Failure> {
+    let toolchain::BuildOptions {
+        profile,
+        link_target,
+        workers,
+        archives,
+    } = options;
     let dynamic = link_target == LinkTarget::Dynamic;
     if !dynamic && !program.shared_foreign.is_empty() {
         return Err((

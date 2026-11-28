@@ -86,7 +86,7 @@ impl Analyzer<'_> {
             ));
         };
         let app = app.clone();
-        if !self.project.applications.iter().any(|known| *known == app) {
+        if !self.project.applications.contains(&app) {
             return Err(self.reject(
                 "EXN-CALL",
                 format!(

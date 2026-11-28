@@ -209,6 +209,8 @@
         doCheck = true;
         checkPhase = ''
           cargo fmt --all --check
+          # Clippy warnings fail the build (docs/plan_context/rust-linting.md).
+          cargo clippy --frozen --all-targets --target ${triple} -- -D warnings
           ${pkgs.lib.optionalString (runner != null) ''
             export CARGO_TARGET_${targetEnv}_RUNNER="${runner}${pkgs.lib.optionalString (triple == "wasm32-wasip1") " --dir=$TMPDIR::/tmp --env EXN_TEST_TMPDIR=/tmp"}"
           ''}

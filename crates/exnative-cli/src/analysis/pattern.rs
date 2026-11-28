@@ -741,6 +741,14 @@ struct PatternPlan {
     next_slot: usize,
 }
 
+/// The function a pattern belongs to and the bindings in scope around it,
+/// which every pattern helper threads through.
+#[derive(Clone, Copy)]
+pub(super) struct PatternScope<'a> {
+    pub(super) caller: &'a FunctionId,
+    pub(super) outer: &'a [(u32, Type)],
+}
+
 impl Analyzer<'_> {
     pub(super) fn case(
         &mut self,
@@ -903,7 +911,12 @@ impl Analyzer<'_> {
                 } else {
                     subject.clone()
                 };
-                if !self.pattern(pattern, &narrowed, &mut plan, caller, outer)? {
+                if !self.pattern(
+                    pattern,
+                    &narrowed,
+                    &mut plan,
+                    PatternScope { caller, outer },
+                )? {
                     failure.record_attempt(
                         clause,
                         ClauseChecks::Rejected {
@@ -1047,9 +1060,9 @@ impl Analyzer<'_> {
         pattern: &Pattern,
         subject: &Subject,
         plan: &mut PatternPlan,
-        caller: &FunctionId,
-        outer: &[(u32, Type)],
+        scope: PatternScope<'_>,
     ) -> Result<bool, Diagnostic> {
+        let PatternScope { caller, outer } = scope;
         let span = &pattern.span;
         match &pattern.node {
             PatternNode::AtomOnly { pattern } => {
@@ -1057,7 +1070,7 @@ impl Analyzer<'_> {
                 else {
                     return Ok(false);
                 };
-                return self.pattern(pattern, &atom, plan, caller, outer);
+                return self.pattern(pattern, &atom, plan, scope);
             }
             PatternNode::Alias { left, right } => {
                 let Some(subject) = self.narrow_subject(subject, plan, span, |ty, shapes| {
@@ -1065,8 +1078,8 @@ impl Analyzer<'_> {
                 }) else {
                     return Ok(false);
                 };
-                return Ok(self.pattern(left, &subject, plan, caller, outer)?
-                    && self.pattern(right, &subject, plan, caller, outer)?);
+                return Ok(self.pattern(left, &subject, plan, scope)?
+                    && self.pattern(right, &subject, plan, scope)?);
             }
             PatternNode::Wildcard => {}
             PatternNode::Variable {
@@ -1104,13 +1117,13 @@ impl Analyzer<'_> {
                     return Ok(false);
                 };
                 for (item, field) in items.iter().zip(fields) {
-                    if !self.pattern(item, &field, plan, caller, outer)? {
+                    if !self.pattern(item, &field, plan, scope)? {
                         return Ok(false);
                     }
                 }
             }
             PatternNode::Segments { segments } => {
-                return self.bit_pattern(segments, span, subject, plan, caller, outer);
+                return self.bit_pattern(segments, span, subject, plan, scope);
             }
             PatternNode::List { items, tail } => {
                 if self
@@ -1125,15 +1138,7 @@ impl Analyzer<'_> {
                         span,
                     ));
                 }
-                return self.list_pattern(
-                    items,
-                    tail.as_deref(),
-                    span,
-                    subject,
-                    plan,
-                    caller,
-                    outer,
-                );
+                return self.list_pattern(items, tail.as_deref(), span, subject, plan, scope);
             }
             PatternNode::Variable { version: None } | PatternNode::Pin { version: None } => {
                 return Err(self.reject(
@@ -1143,7 +1148,7 @@ impl Analyzer<'_> {
                 ));
             }
             PatternNode::Fields { entries } => {
-                return self.field_pattern(entries, span, subject, plan, caller, outer);
+                return self.field_pattern(entries, span, subject, plan, scope);
             }
             PatternNode::Unsupported { description } => {
                 return Err(self.reject(
@@ -1320,8 +1325,7 @@ impl Analyzer<'_> {
         span: &Span,
         subject: &Subject,
         plan: &mut PatternPlan,
-        caller: &FunctionId,
-        outer: &[(u32, Type)],
+        scope: PatternScope<'_>,
     ) -> Result<bool, Diagnostic> {
         if entries.is_empty() {
             return Ok(self
@@ -1333,7 +1337,7 @@ impl Analyzer<'_> {
         match self.shapes.get(subject.ty).cloned() {
             Some(Shape::Map(Some((domain, value_type)), None)) => {
                 for (key, expected) in entries {
-                    let key = self.map_pattern_key(key, caller, outer)?;
+                    let key = self.map_pattern_key(key, scope)?;
                     if !self.shapes.overlaps(domain, key.ty) {
                         return Ok(false);
                     }
@@ -1349,7 +1353,7 @@ impl Analyzer<'_> {
                         ty: value_type,
                         steps: vec![MatchStep::MapValue(id)],
                     };
-                    if !self.pattern(expected, &field, plan, caller, outer)? {
+                    if !self.pattern(expected, &field, plan, scope)? {
                         return Ok(false);
                     }
                 }
@@ -1381,14 +1385,14 @@ impl Analyzer<'_> {
                         field.ty = fields[index].1;
                         field.steps.push(MatchStep::Field(index));
                     }
-                    if !self.pattern(expected, &field, plan, caller, outer)? {
+                    if !self.pattern(expected, &field, plan, scope)? {
                         return Ok(false);
                     }
                 }
                 Ok(true)
             }
             Some(Shape::Union(_) | Shape::Struct { .. } | Shape::Map(_, Some(_))) => {
-                self.field_variants(entries, span, subject, plan, caller, outer)
+                self.field_variants(entries, span, subject, plan, scope)
             }
             _ => Ok(false),
         }
@@ -1397,9 +1401,9 @@ impl Analyzer<'_> {
     fn map_pattern_key(
         &mut self,
         key: &Pattern,
-        caller: &FunctionId,
-        outer: &[(u32, Type)],
+        scope: PatternScope<'_>,
     ) -> Result<TypedExpr, Diagnostic> {
+        let PatternScope { caller, outer } = scope;
         let key = match &key.node {
             PatternNode::Pin {
                 version: Some(version),
@@ -1408,7 +1412,7 @@ impl Analyzer<'_> {
             PatternNode::Tuple { items } => {
                 let items = items
                     .iter()
-                    .map(|item| self.map_pattern_key(item, caller, outer))
+                    .map(|item| self.map_pattern_key(item, scope))
                     .collect::<Result<Vec<_>, _>>()?;
                 TypedExpr {
                     id: "map-pattern-tuple-key".into(),
@@ -1437,11 +1441,10 @@ impl Analyzer<'_> {
         span: &Span,
         subject: &Subject,
         plan: &mut PatternPlan,
-        caller: &FunctionId,
-        outer: &[(u32, Type)],
+        scope: PatternScope<'_>,
     ) -> Result<bool, Diagnostic> {
         for (key, expected) in entries {
-            let key = self.map_pattern_key(key, caller, outer)?;
+            let key = self.map_pattern_key(key, scope)?;
             let mut members = Vec::new();
             let mut result = Vec::new();
             for (member, &ty) in self.shapes.alternatives(&subject.ty).iter().enumerate() {
@@ -1512,7 +1515,7 @@ impl Analyzer<'_> {
                 ty: output,
                 steps: vec![MatchStep::OwnedMapValue(id)],
             };
-            if !self.pattern(expected, &field, plan, caller, outer)? {
+            if !self.pattern(expected, &field, plan, scope)? {
                 return Ok(false);
             }
         }
@@ -1527,8 +1530,7 @@ impl Analyzer<'_> {
         span: &Span,
         subject: &Subject,
         plan: &mut PatternPlan,
-        caller: &FunctionId,
-        outer: &[(u32, Type)],
+        scope: PatternScope<'_>,
     ) -> Result<bool, Diagnostic> {
         if let Some(tail) = tail
             && self.shapes.alternatives(&subject.ty).iter().any(|&member| {
@@ -1538,7 +1540,7 @@ impl Analyzer<'_> {
                 )
             })
         {
-            return self.cons_pattern(items, tail, span, subject, plan, caller, outer);
+            return self.cons_pattern(items, tail, span, subject, plan, scope);
         }
         let members: Vec<_> = self
             .shapes
@@ -1621,7 +1623,7 @@ impl Analyzer<'_> {
                         })
                         .expect("list facts agree with their storage type");
                 }
-                if !self.pattern(item, &field, plan, caller, outer)? {
+                if !self.pattern(item, &field, plan, scope)? {
                     return Ok(false);
                 }
             }
@@ -1632,7 +1634,7 @@ impl Analyzer<'_> {
                 ty: tail_type,
                 steps: vec![MatchStep::ListTail { prefix }],
             };
-            return self.pattern(tail, &rest, plan, caller, outer);
+            return self.pattern(tail, &rest, plan, scope);
         }
         Ok(true)
     }
@@ -1644,8 +1646,7 @@ impl Analyzer<'_> {
         span: &Span,
         subject: &Subject,
         plan: &mut PatternPlan,
-        caller: &FunctionId,
-        outer: &[(u32, Type)],
+        scope: PatternScope<'_>,
     ) -> Result<bool, Diagnostic> {
         let count = items.len();
         let alternatives = self.shapes.alternatives(&subject.ty).to_vec();
@@ -1714,7 +1715,7 @@ impl Analyzer<'_> {
                 ty,
                 steps: vec![MatchStep::TupleFields(id), MatchStep::Field(index)],
             };
-            if !self.pattern(pattern, &field, plan, caller, outer)? {
+            if !self.pattern(pattern, &field, plan, scope)? {
                 return Ok(false);
             }
         }
@@ -1727,10 +1728,9 @@ impl Analyzer<'_> {
         span: &Span,
         subject: &Subject,
         plan: &mut PatternPlan,
-        caller: &FunctionId,
-        outer: &[(u32, Type)],
+        scope: PatternScope<'_>,
     ) -> Result<bool, Diagnostic> {
-        self.bit_segments(segments, span, subject, plan, caller, outer, false)
+        self.bit_segments(segments, span, subject, plan, scope, false)
             .map(|end| end.is_some())
     }
 
@@ -1740,8 +1740,7 @@ impl Analyzer<'_> {
         span: &Span,
         subject: &Subject,
         plan: &mut PatternPlan,
-        caller: &FunctionId,
-        outer: &[(u32, Type)],
+        scope: PatternScope<'_>,
         measure: bool,
     ) -> Result<Option<BitPosition>, Diagnostic> {
         let Some(subject) = self.narrow_subject(subject, plan, span, |ty, _| ty.is_bit_sequence())
@@ -1773,7 +1772,7 @@ impl Analyzer<'_> {
                     signed,
                     pattern,
                 } => {
-                    let Some(width) = self.numeric_bit_width(size, plan, caller, outer)? else {
+                    let Some(width) = self.numeric_bit_width(size, plan, scope)? else {
                         return Ok(None);
                     };
                     if matches!(size, NumericBitSize::Variable { .. }) {
@@ -1802,7 +1801,7 @@ impl Analyzer<'_> {
                     order,
                     pattern,
                 } => {
-                    let Some(width) = self.numeric_bit_width(size, plan, caller, outer)? else {
+                    let Some(width) = self.numeric_bit_width(size, plan, scope)? else {
                         return Ok(None);
                     };
                     offset = self.bit_extent(&subject, plan, span, start, width, true)?;
@@ -1896,7 +1895,7 @@ impl Analyzer<'_> {
                         ));
                     }
                     let width = if let Some(size) = size {
-                        let Some(width) = self.bit_width(size, *unit, plan, caller, outer)? else {
+                        let Some(width) = self.bit_width(size, *unit, plan, scope)? else {
                             return Ok(None);
                         };
                         width
@@ -1952,7 +1951,7 @@ impl Analyzer<'_> {
                         .entry(*version)
                         .or_insert_with(|| (field_subject, field.span.clone()));
                 }
-            } else if !self.pattern(field, &field_subject, plan, caller, outer)? {
+            } else if !self.pattern(field, &field_subject, plan, scope)? {
                 return Ok(None);
             }
         }
@@ -1985,9 +1984,9 @@ impl Analyzer<'_> {
         size: &Expr,
         unit: usize,
         plan: &PatternPlan,
-        caller: &FunctionId,
-        outer: &[(u32, Type)],
+        scope: PatternScope<'_>,
     ) -> Result<Option<BitWidth>, Diagnostic> {
+        let PatternScope { caller, outer } = scope;
         let value = match &size.node {
             Node::Integer { decimal } => {
                 return Ok(decimal
@@ -2026,14 +2025,11 @@ impl Analyzer<'_> {
         &mut self,
         size: &NumericBitSize,
         plan: &PatternPlan,
-        caller: &FunctionId,
-        outer: &[(u32, Type)],
+        scope: PatternScope<'_>,
     ) -> Result<Option<BitWidth>, Diagnostic> {
         match size {
             NumericBitSize::Fixed { width } => Ok(Some(BitWidth::Constant(*width))),
-            NumericBitSize::Variable { value, unit } => {
-                self.bit_width(value, *unit, plan, caller, outer)
-            }
+            NumericBitSize::Variable { value, unit } => self.bit_width(value, *unit, plan, scope),
         }
     }
 

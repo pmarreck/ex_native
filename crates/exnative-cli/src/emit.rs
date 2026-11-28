@@ -1458,8 +1458,8 @@ impl std::ops::Deref for Shape{id} {{
     }
     match shape {
         Shape::Map(fields, _) => {
-            let (key, value) = fields.map_or_else(
-                || (Cow::Borrowed("()"), Cow::Borrowed("()")),
+            let (key, value) = fields.map_or(
+                (Cow::Borrowed("()"), Cow::Borrowed("()")),
                 |(key, value)| {
                     (
                         type_name(key, representation),
@@ -1720,17 +1720,31 @@ fn match_term_error(
     }
 }
 
+/// What every member's read of one `map.field` expression shares.
+#[derive(Clone, Copy)]
+struct FieldSite<'a> {
+    result: Type,
+    name: &'a str,
+    missing: Option<&'a DotFieldFailure>,
+    bad_map: Option<Type>,
+    origin: Option<&'a FunctionId>,
+    span: &'a Span,
+}
+
 fn dot_field_read(
     member: Type,
-    result: Type,
     access: &DotFieldAccess,
-    name: &str,
-    missing: Option<&DotFieldFailure>,
-    bad_map: Option<Type>,
-    origin: Option<&FunctionId>,
-    span: &Span,
+    site: FieldSite<'_>,
     representation: Representation<'_>,
 ) -> String {
+    let FieldSite {
+        result,
+        name,
+        missing,
+        bad_map,
+        origin,
+        span,
+    } = site;
     let missing_key = || {
         let failure = missing.expect("optional fields retain their map");
         let map = case::value_text("&_product", member, representation);
@@ -2972,19 +2986,15 @@ fn expression<'a>(
                 .actor_frames
                 .get(&actor_frames::site(expr))
                 .copied();
-            let read = |member, access| {
-                dot_field_read(
-                    member,
-                    expr.ty,
-                    access,
-                    name,
-                    missing.as_ref(),
-                    *bad_map,
-                    origin,
-                    &expr.span,
-                    representation,
-                )
+            let site = FieldSite {
+                result: expr.ty,
+                name: &name[..],
+                missing: missing.as_ref(),
+                bad_map: *bad_map,
+                origin,
+                span: &expr.span,
             };
+            let read = |member, access| dot_field_read(member, access, site, representation);
             if let (Type::Shape(id), Some(Shape::Union(alternatives))) =
                 (value.ty, representation.shapes.get(value.ty))
             {
@@ -5874,21 +5884,8 @@ fn expression<'a>(
             }
             rust.push('?');
         }
-        ExprKind::TailCall {
-            target,
-            args,
-            mechanism,
-        } => {
-            tail::transfer(
-                target,
-                args,
-                mechanism,
-                indices,
-                rust,
-                line,
-                mappings,
-                representation,
-            );
+        ExprKind::TailCall { .. } => {
+            tail::transfer(expr, indices, rust, line, mappings, representation);
         }
         ExprKind::InspectScalar(value) => {
             rust.push_str("{ let _inspected = ");

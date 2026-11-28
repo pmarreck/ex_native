@@ -14,9 +14,30 @@ pub struct Span {
     pub end_column: Option<u32>,
 }
 
+/// A diagnostic, boxed: most analysis functions return `Result<_, Diagnostic>`,
+/// and an unboxed diagnostic of over 200 bytes would be copied on every
+/// return. Fields are read and written through `Deref`.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(transparent)]
+pub struct Diagnostic(Box<DiagnosticFields>);
+
+impl std::ops::Deref for Diagnostic {
+    type Target = DiagnosticFields;
+
+    fn deref(&self) -> &DiagnosticFields {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Diagnostic {
+    fn deref_mut(&mut self) -> &mut DiagnosticFields {
+        &mut self.0
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct Diagnostic {
+pub struct DiagnosticFields {
     pub code: String,
     pub severity: String,
     pub message: String,
@@ -44,7 +65,7 @@ pub struct Related {
 
 impl Diagnostic {
     pub fn error(code: &str, message: impl Into<String>) -> Self {
-        Self {
+        Self(Box::new(DiagnosticFields {
             code: code.into(),
             severity: "error".into(),
             message: message.into(),
@@ -52,7 +73,7 @@ impl Diagnostic {
             path: Vec::new(),
             related: Vec::new(),
             excerpt: None,
-        }
+        }))
     }
 
     pub fn at(mut self, span: &Span) -> Self {

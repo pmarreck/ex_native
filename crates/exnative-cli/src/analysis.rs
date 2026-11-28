@@ -25,7 +25,7 @@ use crate::shapes::{Shape, Shapes};
 use crate::type_predicate::TypePredicate;
 use crate::wire::{
     Clause, DirectFloatFrame, Expr, Function, Implementation, Node, Pattern, PatternNode, Project,
-    RegexOption, RescueClause, StructInspection,
+    RegexOption, StructInspection,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -4709,25 +4709,7 @@ impl Analyzer<'_> {
                 (ty, ExprKind::Cond(clauses))
             }
             Node::With { .. } => self.with_expression(expr, caller, params)?,
-            Node::Try {
-                body,
-                success,
-                cleanup,
-                rescues,
-                catches,
-                exits,
-                errors,
-            } => self.try_expression(
-                body,
-                success.as_deref(),
-                cleanup.as_deref(),
-                rescues,
-                [(TransferKind::Throw, catches), (TransferKind::Exit, exits)],
-                errors,
-                &expr.span,
-                caller,
-                params,
-            )?,
+            Node::Try { .. } => self.try_expression(expr, caller, params)?,
             Node::Raise { message } => {
                 let message = self.expression(message, caller, params)?;
                 if message.ty != Type::Binary {
@@ -5335,16 +5317,28 @@ impl Analyzer<'_> {
 
     fn try_expression(
         &mut self,
-        body: &Expr,
-        success: Option<&[Clause]>,
-        cleanup: Option<&Expr>,
-        rescues: &[RescueClause],
-        catches: [(TransferKind, &[Clause]); 2],
-        errors: &[Clause],
-        span: &Span,
+        expression: &Expr,
         caller: &FunctionId,
         params: &[(u32, Type)],
     ) -> Result<(Type, ExprKind), Diagnostic> {
+        let Node::Try {
+            body,
+            success,
+            cleanup,
+            rescues,
+            catches,
+            exits,
+            errors,
+        } = &expression.node
+        else {
+            unreachable!("try lowering requires a try form");
+        };
+        let (success, cleanup) = (success.as_deref(), cleanup.as_deref());
+        let catches = [
+            (TransferKind::Throw, catches.as_slice()),
+            (TransferKind::Exit, exits.as_slice()),
+        ];
+        let span = &expression.span;
         let body = self.expression(body, caller, params)?;
         if !errors.is_empty() {
             self.reject_caught_exception_structs(&body, span)?;
