@@ -260,6 +260,9 @@ pub enum Adapter {
     BinaryContains,
     StringChars,
     AtomToBinary,
+    // erlang:atom_to_list/1, to which Elixir's compiler inlines
+    // Atom.to_charlist/1: the atom's name as a charlist.
+    AtomToCharlist,
     FloatParse,
     Round,
     FloatToString {
@@ -292,6 +295,10 @@ pub enum Adapter {
     },
     FormatInteger,
     FormatIntegerRadix,
+    // erlang:integer_to_list/1,2, to which Elixir's compiler inlines
+    // Integer.to_charlist/1,2: the formatted digits as a charlist.
+    FormatIntegerCharlist,
+    FormatIntegerCharlistRadix,
     Compare(Comparison),
     Extremum {
         max: bool,
@@ -590,6 +597,9 @@ impl Adapter {
             ("erlang" | "Kernel", "tl", 1) => Some(Self::ListAccess(ListAccess::Tail)),
             ("String.Chars", "to_string", 1) => Some(Self::StringChars),
             ("Atom", "to_string", 1) | ("erlang", "atom_to_binary", 1) => Some(Self::AtomToBinary),
+            ("Atom", "to_charlist", 1) | ("erlang", "atom_to_list", 1) => {
+                Some(Self::AtomToCharlist)
+            }
             ("Float", "parse", 1) => Some(Self::FloatParse),
             ("erlang" | "Kernel", "round", 1) => Some(Self::Round),
             ("Float", "to_string", 1) => Some(Self::FloatToString { erlang: false }),
@@ -622,6 +632,12 @@ impl Adapter {
             }
             ("Integer", "to_string", 2) | ("erlang", "integer_to_binary", 2) => {
                 Some(Self::FormatIntegerRadix)
+            }
+            ("Integer", "to_charlist", 1) | ("erlang", "integer_to_list", 1) => {
+                Some(Self::FormatIntegerCharlist)
+            }
+            ("Integer", "to_charlist", 2) | ("erlang", "integer_to_list", 2) => {
+                Some(Self::FormatIntegerCharlistRadix)
             }
             ("erlang" | "Kernel", "+", 1) => Some(Self::IntegerUnary(Unary::Plus)),
             ("erlang" | "Kernel", "-", 1) => Some(Self::IntegerUnary(Unary::Negate)),
@@ -769,6 +785,7 @@ impl Adapter {
             },
             Self::StringChars => "String.Chars.to_string/1",
             Self::AtomToBinary => "erlang.atom_to_binary/1",
+            Self::AtomToCharlist => "erlang.atom_to_list/1",
             Self::FloatParse => "Float.parse/1",
             Self::Round => "Kernel.round/1",
             Self::FloatToString { erlang: false } => "Float.to_string/1",
@@ -899,6 +916,8 @@ impl Adapter {
             Self::ParseIntegerPrefix { explicit: true } => "Integer.parse/2",
             Self::FormatInteger => "Integer.to_string/1",
             Self::FormatIntegerRadix => "Integer.to_string/2",
+            Self::FormatIntegerCharlist => "Integer.to_charlist/1",
+            Self::FormatIntegerCharlistRadix => "Integer.to_charlist/2",
             Self::IntegerUnary(Unary::Plus) => "Kernel.+/1",
             Self::IntegerUnary(Unary::Negate) => "Kernel.-/1",
             Self::IntegerUnary(Unary::Abs) => "Kernel.abs/1",
@@ -1000,7 +1019,7 @@ impl Adapter {
             Self::RegexEscape => "regex-escape",
             Self::CompileRegex { .. } => "regex-compile",
             Self::StringChars => "string-interpolation",
-            Self::AtomToBinary => "atom-to-binary",
+            Self::AtomToBinary | Self::AtomToCharlist => "atom-to-binary",
             Self::FloatParse => "float-parsing",
             Self::Round => "round",
             Self::FloatToString { .. } => "float-formatting",
@@ -1055,7 +1074,10 @@ impl Adapter {
             Self::ParseInteger | Self::ParseIntegerRadix | Self::ParseIntegerPrefix { .. } => {
                 "integer-parsing"
             }
-            Self::FormatInteger | Self::FormatIntegerRadix => "integer-formatting",
+            Self::FormatInteger
+            | Self::FormatIntegerRadix
+            | Self::FormatIntegerCharlist
+            | Self::FormatIntegerCharlistRadix => "integer-formatting",
             Self::Compare(_) => "comparison",
             Self::TypePredicate(_) => "type-predicates",
             Self::ShortBoolean(_) | Self::BooleanNot | Self::ErlangError => "boolean-short-circuit",
@@ -6803,6 +6825,34 @@ impl Analyzer<'_> {
                     (*ty, projected.kind)
                 }
             }
+            Adapter::AtomToCharlist => {
+                let value = args.next().expect("resolved atom_to_list arity");
+                // The charlist conversion is the runtime's UTF-8 decoder.
+                self.record_capability("utf8-chardata", adapter.name());
+                let can_fail = value.ty != Type::Atom;
+                if can_fail {
+                    self.record_capability("atom-to-binary-type-check", adapter.name());
+                }
+                let actor_arguments =
+                    (can_fail && self.target == Target::Actor && self.shapes.is_sendable(value.ty))
+                        .then(|| self.shapes.list(Some(value.ty)));
+                // The charlist of the name's UTF-8 is atom_to_list's, with
+                // atom_to_binary's argument error, which names the same
+                // argument.
+                let name = TypedExpr {
+                    id: format!("{}.name", value.id),
+                    span: span.clone(),
+                    ty: Type::Binary,
+                    kind: ExprKind::AtomToBinary {
+                        value: Box::new(value),
+                        actor_arguments,
+                    },
+                };
+                (
+                    self.shapes.list(Some(Type::Integer)),
+                    ExprKind::StringToCharlist(Box::new(name)),
+                )
+            }
             Adapter::AtomToBinary => {
                 let value = args.next().expect("resolved Atom.to_string arity");
                 let can_fail = value.ty != Type::Atom;
@@ -8228,6 +8278,29 @@ impl Analyzer<'_> {
                         radix,
                         parsed,
                     },
+                )
+            }
+            Adapter::FormatIntegerCharlist | Adapter::FormatIntegerCharlistRadix => {
+                let value = args.next().expect("resolved integer_to_list arity");
+                let radix = args.next().map(Box::new);
+                // The charlist conversion is the runtime's UTF-8 decoder.
+                self.record_capability("utf8-chardata", adapter.name());
+                // The digits are ASCII, so the charlist of the formatted
+                // binary is integer_to_list's, with integer_to_binary's
+                // argument errors, which name the same arguments.
+                let digits = TypedExpr {
+                    id: format!("{}.digits", value.id),
+                    span: span.clone(),
+                    ty: Type::Binary,
+                    kind: ExprKind::IntegerRadix {
+                        operation: RadixOp::Format,
+                        value: Box::new(value),
+                        radix,
+                    },
+                };
+                (
+                    self.shapes.list(Some(Type::Integer)),
+                    ExprKind::StringToCharlist(Box::new(digits)),
                 )
             }
             Adapter::ParseInteger

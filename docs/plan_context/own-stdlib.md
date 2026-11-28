@@ -186,11 +186,12 @@ loaded.
   must be caught.
 - `tests/stdlib/native/lists.ex` calls every documented function on
   ordinary input, plus the BIFs' argument errors, and the `stdlibNative`
-  check builds it natively and compares its output with BEAM's: 79 of the
-  82 functions agree. Three do not compile natively yet (PLAN): `concat/1`
-  needs `erlang:atom_to_list/1`, `subtract/2` needs `--/2`, and `keymap/3`
-  passes its function a tuple element whose type the analysis cannot narrow,
-  so arithmetic on it is rejected.
+  check builds it natively and compares its output with BEAM's: 80 of the
+  82 functions agree, `concat/1` for any argument but a float, which needs
+  `erlang:float_to_list/1`. Two do not compile natively yet (PLAN):
+  `subtract/2` needs `--/2`, and `keymap/3` passes its function a tuple
+  element whose type the analysis cannot narrow, so arithmetic on it is
+  rejected.
 - Native analysis shapes two choices. A tuple is tested in a guard
   (`key_match?/3`), which the analysis narrows on, so `Keyword.validate/2`
   can search a spec list that holds no tuples. Recursive helpers that build
@@ -302,13 +303,13 @@ Elixir's compiler expands in the program, so they need no definition.
 - `pow/2` and `popcount/1` raise their `ArithmeticError` by dividing by
   zero, since native code lowers neither `erlang:error(badarith)` nor a
   raised `ArithmeticError` struct yet.
-- `to_charlist/1,2` convert `integer_to_binary/1,2`, whose digits are
-  ASCII, with `String.to_charlist/1`, which has a native adapter. Elixir's
-  compiler inlines a program's own calls to `Integer.to_charlist/1,2` into
-  `erlang:integer_to_list/1,2`, which have no adapter yet (PLAN).
+- `to_charlist/1,2` call `erlang:integer_to_list/1,2`, into which Elixir's
+  compiler also inlines a program's own calls to `Integer.to_charlist/1,2`.
+  Both have native adapters, which format the integer as
+  `integer_to_binary/1,2` do and convert the ASCII digits to a charlist.
 - Elixir's `integer_test.exs` runs natively against our module: 13 of its
-  17 tests and 52 of its 59 doctests. The others wait on native features
-  (PLAN): `Enum` in single-file programs (`digits/2`, `undigits/2`), the
-  `integer_to_list` adapters (`to_charlist/2` and 7 doctests), and
-  `:rand` (`extended_gcd`).
+  17 tests and all 59 doctests. The others wait on native features (PLAN):
+  `Enum` in single-file programs (`digits/2`, `undigits/2`), `:rand`
+  (`extended_gcd`), and run-time atoms (`to_charlist/2` calls
+  `to_char_list/1,2` on `String.to_atom("Elixir.Integer")`).
 - The captured `Integer` is no longer loaded.

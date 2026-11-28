@@ -2,9 +2,10 @@
 # ExNative's own lists and compared with BEAM's output (flake check
 # stdlibNative), so a function that no longer compiles natively, or answers
 # differently, fails the suite. The BEAM differential (differential.exs)
-# covers malformed input. Not yet native, and left out (PLAN): concat/1
-# needs erlang:atom_to_list/1, subtract/2 needs --/2, and keymap/3 passes a
-# tuple element whose type the analysis cannot narrow to its function.
+# covers malformed input. Not yet native, and left out (PLAN): concat/1 of
+# a float needs erlang:float_to_list/1, subtract/2 needs --/2, and keymap/3
+# passes a tuple element whose type the analysis cannot narrow to its
+# function.
 defmodule NativeStdlibLists do
   def main do
     ints = [3, 1, 2, 3]
@@ -13,6 +14,7 @@ defmodule NativeStdlibLists do
     IO.inspect(:lists.any(fn x -> x > 2 end, ints))
     IO.inspect(:lists.append([[1], [2, 3]]))
     IO.inspect(:lists.append([1], [2]))
+    IO.inspect(:lists.concat([:a, 1, ~c"b", :"ü"]))
     IO.inspect(:lists.delete(3, ints))
     IO.inspect(:lists.droplast(ints))
     IO.inspect(:lists.dropwhile(fn x -> x > 2 end, ints))

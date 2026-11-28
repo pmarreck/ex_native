@@ -154,12 +154,9 @@ defmodule ExNative.Std.Integer do
   def to_string(integer), do: :erlang.integer_to_binary(integer)
   def to_string(integer, base), do: :erlang.integer_to_binary(integer, base)
 
-  # The digits are ASCII, so the charlist of the binary is integer_to_list's,
-  # and the BIFs report the same argument errors. String.to_charlist/1 is a
-  # native adapter, ExNative's own.
-  def to_charlist(integer), do: String.to_charlist(:erlang.integer_to_binary(integer))
-  def to_charlist(integer, base), do: String.to_charlist(:erlang.integer_to_binary(integer, base))
+  def to_charlist(integer), do: :erlang.integer_to_list(integer)
+  def to_charlist(integer, base), do: :erlang.integer_to_list(integer, base)
 
-  def to_char_list(integer), do: String.to_charlist(:erlang.integer_to_binary(integer))
-  def to_char_list(integer, base), do: String.to_charlist(:erlang.integer_to_binary(integer, base))
+  def to_char_list(integer), do: :erlang.integer_to_list(integer)
+  def to_char_list(integer, base), do: :erlang.integer_to_list(integer, base)
 end
