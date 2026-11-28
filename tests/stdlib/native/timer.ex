@@ -17,5 +17,6 @@ defmodule NativeStdlibTimer do
     IO.inspect({is_integer(time) and time >= 0, value})
     {time, value} = :timer.tc(fn x -> x + 1 end, [41], :millisecond)
     IO.inspect({is_integer(time) and time >= 0, value})
+    IO.inspect(:timer.start())
   end
 end

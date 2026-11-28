@@ -42,7 +42,7 @@ them.
 
 ## Verification
 
-Each module is verified three ways before its capture is disabled:
+Each module is verified four ways before its capture is disabled:
 
 1. Elixir's own test suite for the module, extracted as `tests/upstream`
    already extracts several, compiled natively against our module.
@@ -50,6 +50,23 @@ Each module is verified three ways before its capture is disabled:
    generated inputs, as the Erlang translation oracle does for translated
    modules.
 3. The original-code measure for the module reaching zero.
+4. The native coverage check (`stdlibNativeCoverage`,
+   `tests/stdlib/native/coverage.exs`): every public function builds
+   natively in a program that `stdlibNative` or `upstream` compares with
+   BEAM, or `tests/stdlib/native/pending.exs` gives the compiler's reason
+   it does not yet. The differential runs our source on BEAM, so it cannot
+   show that a function compiles natively; `lists:keymember/3` passed every
+   BEAM call and still failed a native build when the list held no tuples.
+   The check reads the reachability report of each program's own compile,
+   counts calls that Elixir's compiler inlines or rewrites into a counted
+   function (`Map.keys/1` into `maps:keys/1`, `Process.monitor/1` into
+   `erlang:monitor/2`), and fails when a function is neither counted nor
+   pending, when a pending function is counted, and when a pending name is
+   not exported. On 2026-11-28, 221 of the 270 functions counted; the 49
+   pending are most of Process and timer, four Config internals,
+   `lists:keymap/3`, and `Map.from_struct/1`. Writing it found a compiler
+   bug: native analysis accepted `Process.whereis/1` through our Process's
+   definition, and the emitted Rust named the actor runtime.
 
 ## Order
 

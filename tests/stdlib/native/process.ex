@@ -13,5 +13,8 @@ defmodule NativeStdlibProcess do
     IO.inspect(Process.get(:counter, :gone))
     IO.inspect(Process.sleep(0))
     IO.inspect(Process.sleep(1))
+    IO.inspect(Process.get_label())
+    IO.inspect(Process.set_label(:native_stdlib))
+    IO.inspect(Process.get_label())
   end
 end

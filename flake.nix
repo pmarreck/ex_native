@@ -266,44 +266,96 @@
       '';
       # The standard library built natively answers as BEAM does on ordinary
       # input to every function that compiles natively (tests/stdlib/native).
+      # The programs that check ExNative's own standard library natively
+      # against BEAM (stdlibNative), whose reachability stdlibNativeCoverage
+      # reads.
+      stdlibNativeApplications = {
+        lists = applicationFor ./tests/stdlib/native "lists" "NativeStdlibLists.main/0" bigintVendor;
+        process = applicationFor ./tests/stdlib/native "process" "NativeStdlibProcess.main/0" bigintVendor;
+        time = applicationFor ./tests/stdlib/native "time" "NativeStdlibTime.main/0" bigintVendor;
+        module_info = applicationFor ./tests/stdlib/native "module_info" "NativeModuleInfo.main/0" bigintVendor;
+        float_scientific = applicationFor ./tests/stdlib/native "float_scientific" "NativeFloatScientific.main/0" bigintVendor;
+        timer = applicationWith ./tests/stdlib/native "timer" "NativeStdlibTimer.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        list_subtract = applicationWith ./tests/stdlib/native "list_subtract" "NativeListSubtract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        term_order = applicationWith ./tests/stdlib/native "term_order" "NativeTermOrder.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        map = applicationWith ./tests/stdlib/native "map" "NativeStdlibMap.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        time_actor = applicationTargetWith "actor" ./tests/stdlib/native "time_actor" "NativeStdlibTimeActor.main/0" { actorVendor = actorBigintVendor; };
+        keyword = applicationFor ./tests/stdlib/native "keyword" "NativeStdlibKeyword.main/0" bigintVendor;
+        integer = applicationFor ./tests/stdlib/native "integer" "NativeStdlibInteger.main/0" bigintVendor;
+        process_actor = applicationTargetWith "actor" ./tests/stdlib/native "process_actor" "NativeStdlibProcessActor.main/0" { actorVendor = actorBigintVendor; };
+        config = applicationFor ./tests/stdlib/native "config" "NativeStdlibConfig.main/0" bigintVendor;
+      };
       stdlibNative = pkgs.runCommand "exnative-stdlib-native-check" {
-        nativeBuildInputs = [ elixir beam.erlang ];
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
       } ''
         set -eu
         elixir -r ${./tests/stdlib/native/lists.ex} -e "NativeStdlibLists.main()" > lists-beam.out
-        ${applicationFor ./tests/stdlib/native "lists" "NativeStdlibLists.main/0" bigintVendor} > lists-native.out
+        ${stdlibNativeApplications.lists} > lists-native.out
         diff -u lists-beam.out lists-native.out
         elixir -r ${./tests/stdlib/native/timer.ex} -e "NativeStdlibTimer.main()" > timer-beam.out
-        ${applicationWith ./tests/stdlib/native "timer" "NativeStdlibTimer.main/0" { cargoVendor = bigintVendor; ryu = floatShort; }} > timer-native.out
+        ${stdlibNativeApplications.timer} > timer-native.out
         diff -u timer-beam.out timer-native.out
         elixir -r ${./tests/stdlib/native/process.ex} -e "NativeStdlibProcess.main()" > process-beam.out
-        ${applicationFor ./tests/stdlib/native "process" "NativeStdlibProcess.main/0" bigintVendor} > process-native.out
+        ${stdlibNativeApplications.process} > process-native.out
         diff -u process-beam.out process-native.out
         elixir -r ${./tests/stdlib/native/time.ex} -e "NativeStdlibTime.main()" > time-beam.out
-        ${applicationFor ./tests/stdlib/native "time" "NativeStdlibTime.main/0" bigintVendor} > time-native.out
+        ${stdlibNativeApplications.time} > time-native.out
         diff -u time-beam.out time-native.out
         elixir -r ${./tests/stdlib/native/time_actor.ex} -e "NativeStdlibTimeActor.main()" > time-actor-beam.out 2>/dev/null
         # The guard turns a monitor that never fires into a failure, not a
         # hung check.
-        timeout 120 ${applicationTargetWith "actor" ./tests/stdlib/native "time_actor" "NativeStdlibTimeActor.main/0" { actorVendor = actorBigintVendor; }} > time-actor-native.out 2>/dev/null
+        timeout 120 ${stdlibNativeApplications.time_actor} > time-actor-native.out 2>/dev/null
         diff -u time-actor-beam.out time-actor-native.out
         elixir -r ${./tests/stdlib/native/list_subtract.ex} -e "NativeListSubtract.main()" > subtract-beam.out
-        ${applicationWith ./tests/stdlib/native "list_subtract" "NativeListSubtract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; }} > subtract-native.out
+        ${stdlibNativeApplications.list_subtract} > subtract-native.out
         diff -u subtract-beam.out subtract-native.out
         elixir -r ${./tests/stdlib/native/term_order.ex} -e "NativeTermOrder.main()" > order-beam.out
-        ${applicationWith ./tests/stdlib/native "term_order" "NativeTermOrder.main/0" { cargoVendor = bigintVendor; ryu = floatShort; }} > order-native.out
+        ${stdlibNativeApplications.term_order} > order-native.out
         diff -u order-beam.out order-native.out
         elixir -r ${./tests/stdlib/native/module_info.ex} -e "NativeModuleInfo.main()" > info-beam.out
-        ${applicationFor ./tests/stdlib/native "module_info" "NativeModuleInfo.main/0" bigintVendor} > info-native.out
+        ${stdlibNativeApplications.module_info} > info-native.out
         diff -u info-beam.out info-native.out
         elixir -r ${./tests/stdlib/native/float_scientific.ex} -e "NativeFloatScientific.main()" > scientific-beam.out
-        ${applicationFor ./tests/stdlib/native "float_scientific" "NativeFloatScientific.main/0" bigintVendor} > scientific-native.out
+        ${stdlibNativeApplications.float_scientific} > scientific-native.out
         diff -u scientific-beam.out scientific-native.out
         elixir -r ${./tests/stdlib/native/map.ex} -e "NativeStdlibMap.main()" > map-beam.out
-        ${applicationWith ./tests/stdlib/native "map" "NativeStdlibMap.main/0" { cargoVendor = bigintVendor; ryu = floatShort; }} > map-native.out
+        ${stdlibNativeApplications.map} > map-native.out
         diff -u map-beam.out map-native.out
-        echo "native lists, timer, Process, Map, time functions, list subtraction, term order, module info and float formatting agreed with BEAM on $(cat lists-beam.out timer-beam.out process-beam.out map-beam.out time-beam.out time-actor-beam.out subtract-beam.out order-beam.out info-beam.out scientific-beam.out | wc -l) output lines"
+        elixir -r ${./tests/stdlib/native/keyword.ex} -e "NativeStdlibKeyword.main()" > keyword-beam.out 2>/dev/null
+        ${stdlibNativeApplications.keyword} > keyword-native.out
+        diff -u keyword-beam.out keyword-native.out
+        elixir -r ${./tests/stdlib/native/integer.ex} -e "NativeStdlibInteger.main()" > integer-beam.out 2>/dev/null
+        ${stdlibNativeApplications.integer} > integer-native.out
+        diff -u integer-beam.out integer-native.out
+        elixir -r ${./tests/stdlib/native/process_actor.ex} -e "NativeStdlibProcessActor.main()" > process-actor-beam.out
+        timeout 120 ${stdlibNativeApplications.process_actor} > process-actor-native.out
+        diff -u process-actor-beam.out process-actor-native.out
+        elixir -r ${./tests/stdlib/native/config.ex} -e "NativeStdlibConfig.main()" > config-beam.out
+        ${stdlibNativeApplications.config} > config-native.out
+        diff -u config-beam.out config-native.out
+        # Our Process defines whereis/1, whose adapter needs the actor
+        # runtime: a native build must name the target rather than emit Rust
+        # that cannot compile.
+        cp ${./tests/stdlib/native/whereis_native.ex} whereis_native.ex
+        if exnative check whereis_native.ex --native --entry NativeWhereis.main/0 --diagnostics json > whereis.json 2>&1; then
+          echo "a native build accepted Process.whereis/1" >&2
+          exit 1
+        fi
+        jq -se 'any(.[]; .code == "EXN-TARGET" and .message == "Process.whereis/1 requires the actor target; build with --actor")' whereis.json > /dev/null
+        echo "native lists, timer, Process, Map, Keyword, Integer, Config, time functions, list subtraction, term order, module info and float formatting agreed with BEAM on $(cat lists-beam.out timer-beam.out process-beam.out process-actor-beam.out map-beam.out keyword-beam.out integer-beam.out config-beam.out time-beam.out time-actor-beam.out subtract-beam.out order-beam.out info-beam.out scientific-beam.out | wc -l) output lines"
+        touch "$out"
+      '';
+      # Every public function of ExNative's own standard library builds
+      # natively in a program that stdlibNative or upstream builds and
+      # compares with BEAM, or tests/stdlib/native/pending.exs says why not
+      # (tests/stdlib/native/coverage.exs). The BEAM differential runs our
+      # source on BEAM, so it cannot show that a function compiles natively.
+      stdlibNativeCoverage = pkgs.runCommand "exnative-stdlib-native-coverage-check" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        LANG = "C.UTF-8";
+      } ''
+        elixir ${./tests/stdlib/native/coverage.exs} ${./frontend} ${./tests/stdlib/native/pending.exs} ${pkgs.lib.concatMapStringsSep " " (app: "${app.src}/reachability.json") (builtins.attrValues stdlibNativeApplications ++ builtins.attrValues upstreamApplications)}
         touch "$out"
       '';
       # The translation oracle's cases as a Mix project, its native build,
@@ -1570,25 +1622,42 @@
       upstreamCodepoints = applicationFor ./tests/upstream "grapheme-range" "NativeUtf8Traversal.codepoints/0" null;
       upstreamAsciiCase = applicationFor ./tests/upstream "string-case" "NativeStringCase.ascii/0" null;
       nestedInspectOptions = applicationFor ./tests/upstream "inspect-nested-protocol" "NativeNestedInspection.option_sensitive/0" null;
+      # The programs built from Elixir's own tests (upstream), whose
+      # reachability stdlibNativeCoverage also reads.
+      upstreamApplications = {
+        bitwise = applicationFor upstreamFixtures "bitwise" "NativeUpstreamBitwise.main/0" null;
+        range = applicationFor upstreamFixtures "range" "NativeUpstreamRange.main/0" null;
+        map = applicationFor upstreamFixtures "map" "NativeUpstreamMap.main/0" bigintVendor;
+        kernel = applicationFor upstreamFixtures "kernel" "NativeUpstreamKernel.main/0" null;
+        list = applicationFor upstreamFixtures "list" "NativeUpstreamList.main/0" null;
+        string = applicationFor upstreamFixtures "string" "NativeUpstreamString.main/0" graphemeVendor;
+        sigils = applicationFor upstreamFixtures "sigils" "NativeUpstreamSigils.main/0" null;
+        keyword = applicationFor upstreamFixtures "keyword" "NativeUpstreamKeyword.main/0" bigintVendor;
+        "with" = applicationFor upstreamFixtures "with" "NativeUpstreamWith.main/0" bigintVendor;
+        comprehension = applicationFor upstreamFixtures "comprehension" "NativeUpstreamComprehension.main/0" bigintVendor;
+        integer = applicationWith upstreamFixtures "integer" "NativeUpstreamInteger.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        regex = applicationWith upstreamFixtures "regex" "NativeUpstreamRegex.main/0" { pcre2 = regexPcre2.out; };
+        inspect = applicationWith upstreamFixtures "inspect" "NativeUpstreamInspect.main/0" { pcre2 = regexPcre2.out; ryu = floatShort; };
+      };
       upstream = pkgs.runCommand "exnative-upstream-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
         ERL_FLAGS = "+S 2:2";
         LANG = "C.UTF-8";
       } ''
         set -eu
-        ${applicationFor upstreamFixtures "bitwise" "NativeUpstreamBitwise.main/0" null} > bitwise.out
-        ${applicationFor upstreamFixtures "range" "NativeUpstreamRange.main/0" null} > range.out
-        ${applicationFor upstreamFixtures "map" "NativeUpstreamMap.main/0" bigintVendor} > map.out
-        ${applicationFor upstreamFixtures "kernel" "NativeUpstreamKernel.main/0" null} > kernel.out
-        ${applicationWith upstreamFixtures "integer" "NativeUpstreamInteger.main/0" { cargoVendor = bigintVendor; ryu = floatShort; }} > integer.out
-        ${applicationWith upstreamFixtures "regex" "NativeUpstreamRegex.main/0" { pcre2 = regexPcre2.out; }} > regex.out
-        ${applicationFor upstreamFixtures "list" "NativeUpstreamList.main/0" null} > list.out
-        ${applicationFor upstreamFixtures "string" "NativeUpstreamString.main/0" graphemeVendor} > string.out
-        ${applicationFor upstreamFixtures "sigils" "NativeUpstreamSigils.main/0" null} > sigils.out
-        ${applicationFor upstreamFixtures "keyword" "NativeUpstreamKeyword.main/0" bigintVendor} > keyword.out
-        ${applicationFor upstreamFixtures "with" "NativeUpstreamWith.main/0" bigintVendor} > with.out
-        ${applicationFor upstreamFixtures "comprehension" "NativeUpstreamComprehension.main/0" bigintVendor} > comprehension.out
-        ${applicationWith upstreamFixtures "inspect" "NativeUpstreamInspect.main/0" { pcre2 = regexPcre2.out; ryu = floatShort; }} > inspect.out
+        ${upstreamApplications.bitwise} > bitwise.out
+        ${upstreamApplications.range} > range.out
+        ${upstreamApplications.map} > map.out
+        ${upstreamApplications.kernel} > kernel.out
+        ${upstreamApplications.integer} > integer.out
+        ${upstreamApplications.regex} > regex.out
+        ${upstreamApplications.list} > list.out
+        ${upstreamApplications.string} > string.out
+        ${upstreamApplications.sigils} > sigils.out
+        ${upstreamApplications.keyword} > keyword.out
+        ${upstreamApplications."with"} > with.out
+        ${upstreamApplications.comprehension} > comprehension.out
+        ${upstreamApplications.inspect} > inspect.out
         diff -u ${upstreamFixtures}/bitwise.cases bitwise.out
         diff -u ${upstreamFixtures}/range.cases range.out
         diff -u ${upstreamFixtures}/map.cases map.out
@@ -2411,7 +2480,7 @@
         sdk-link = macosSdkLinkCheck;
       };
       checks.${system} = {
-        inherit projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative cliPreference;
+        inherit projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference;
         phoenixBeam = phoenixAcceptance.beamCheck;
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;

@@ -34,6 +34,7 @@ checks.x86_64-linux.erlangTranslation
 checks.x86_64-linux.erlangNative
 checks.x86_64-linux.stdlibDifferential
 checks.x86_64-linux.stdlibNative
+checks.x86_64-linux.stdlibNativeCoverage
 checks.x86_64-linux.preferSafe-cliPreference
 checks.x86_64-linux.preferSafe-m0
 checks.x86_64-linux.preferSafe-m1
@@ -69,3 +70,4 @@ checks.x86_64-linux.preferSafe-erlangTranslation
 checks.x86_64-linux.preferSafe-erlangNative
 checks.x86_64-linux.preferSafe-stdlibDifferential
 checks.x86_64-linux.preferSafe-stdlibNative
+checks.x86_64-linux.preferSafe-stdlibNativeCoverage

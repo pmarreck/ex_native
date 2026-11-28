@@ -106,5 +106,7 @@ defmodule NativeStdlibLists do
         error in ArgumentError -> IO.puts(label <> ": " <> Exception.message(error))
       end
     end
+    IO.inspect({:lists.member(2, [1, 2, 3]), :lists.member(4, [1, 2, 3]), :lists.member(:a, [])})
+    IO.inspect(:lists.zf(fn value -> value > 1 end, [1, 2, 3]))
   end
 end

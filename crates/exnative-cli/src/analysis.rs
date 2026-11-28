@@ -1073,6 +1073,13 @@ impl Adapter {
         }
     }
 
+    /// Whether the adapter's emission needs the actor runtime, derived from
+    /// the exhaustive capability grouping so that a new actor adapter is
+    /// covered by being grouped there.
+    pub fn requires_actor_runtime(self) -> bool {
+        self.capability() == "actor-context"
+    }
+
     pub fn capability(self) -> &'static str {
         match self {
             Self::Puts { device: false } => "stdout",
@@ -6574,6 +6581,12 @@ impl Analyzer<'_> {
         } else {
             None
         };
+        // An adapter that needs the actor runtime can never emit native
+        // Rust, even when a definition led to it: ExNative's own Process
+        // defines whereis/1, so the check above lets it through.
+        if self.target == Target::Native && adapter.is_some_and(Adapter::requires_actor_runtime) {
+            return Err(self.actor_error(&id.to_string(), span));
+        }
         if let Some(function) = definition {
             if remote && !function.public {
                 return Err(self.reject("EXN-CALL", format!("{id} is private"), span));
