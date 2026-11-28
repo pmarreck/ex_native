@@ -71,6 +71,14 @@ application's `.app` defaults. This does not provide automatic OTP
 application startup, `config/runtime.exs` evaluation, or general framework
 compatibility.
 The qualified project fixture uses local path dependencies on Linux AMD64.
+
+Settings such as the target come from the first of the command line, the
+environment (`EXN_TARGET`), the project's `exnative.json`, and the global
+`config.json` ([decision 0009](docs/decisions/0009-configuration.md)).
+`exn build path/to/project --actor --save` records the actor target in the
+project's `exnative.json`, which a project can check in, and later builds
+need no target option; `--save-global` writes the global file instead. `exn
+config` shows each setting, the layer it came from, and where the files live.
 Umbrella projects, fetched Hex/Git dependencies, and native dependency builds
 are not yet qualified.
 

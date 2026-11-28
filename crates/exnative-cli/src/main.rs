@@ -1,5 +1,6 @@
 mod analysis;
 mod compare;
+mod config;
 mod contracts;
 mod diagnostic;
 mod emit;
@@ -41,15 +42,19 @@ use std::rc::Rc as ExnShared;
 const HELP: &str = "ExNative compiles a static subset of Elixir through Rust.
 
 Usage:
-  exn check SOURCE --target native [--entry Module.function/0]
-  exn build SOURCE --target native|actor [--entry Module.function/0] [--release|--small|--fast] [--workers N] [--out FILE]
-  exn run SOURCE --target native|actor [--entry Module.function/0] [--release|--small|--fast] [--workers N] [-- ARGS...]
-  exn emit-rust SOURCE --target native [--entry Module.function/0] --out-dir DIRECTORY
-  exn explain-reachability SOURCE --target native [--entry Module.function/0]
+  exn check SOURCE [--native|--actor] [--entry Module.function/0]
+  exn build SOURCE [--native|--actor] [--entry Module.function/0] [--release|--small|--fast] [--workers N] [--out FILE]
+  exn run SOURCE [--native|--actor] [--entry Module.function/0] [--release|--small|--fast] [--workers N] [-- ARGS...]
+  exn emit-rust SOURCE [--native|--actor] [--entry Module.function/0] --out-dir DIRECTORY
+  exn explain-reachability SOURCE [--native|--actor] [--entry Module.function/0]
+  exn config [PATH] [--native|--actor] [--save|--save-global] [--json]
   exn version [--verbose]
 
 Options:
   --native, --actor         Short forms of --target native and --target actor
+  --save, --persist         Save the settings on this command line to the project's exnative.json
+  --save-global, --persist-global
+                            Save them to the global config.json instead
   --entry Module.function/0 Override @entry, top-level statements, or public main/0
   --diagnostics human|json   Diagnostic format (default human)
   --release, --debug        Application build profile (default debug)
@@ -61,7 +66,14 @@ Options:
   --platform PLATFORM     Build or check wasm32-wasip1, mswin-amd64, or mswin-arm64
   --help, --about           Usage and build identity
 
-Actor worker settings can also be set with EXN_WORKER_THREADS.";
+Actor worker settings can also be set with EXN_WORKER_THREADS.
+
+Settings come from the first of: the command line; the environment
+(EXN_TARGET=native|actor); the project's exnative.json, beside mix.exs or
+beside a single source file; the global config.json in EXN_CONFIG_DIR,
+else $XDG_CONFIG_HOME/exnative or ~/.config/exnative (%APPDATA%\\exnative on
+Windows). There is no default target. exn config shows each setting, where
+it came from, and where the files live.";
 
 const WASI_HELP: &str = "ExNative compiler for a WASI Preview 1 host.
 
@@ -87,9 +99,14 @@ fn main() -> ExitCode {
         .iter()
         .position(|argument| argument == "--")
         .map(|separator| args.split_off(separator));
+    // `exn config --json` reports its errors as JSON too.
     let json = args
         .windows(2)
-        .any(|pair| pair[0] == "--diagnostics" && pair[1] == "json");
+        .any(|pair| pair[0] == "--diagnostics" && pair[1] == "json")
+        || (args
+            .first()
+            .is_some_and(|command| command == "config" || command == "configs")
+            && args.iter().any(|argument| argument == "--json"));
     let args = args
         .into_iter()
         .map(|arg| arg.into_string())
@@ -190,6 +207,8 @@ struct Options {
     link_target: LinkTarget,
     workers: Option<NonZeroUsize>,
     archives: Vec<PathBuf>,
+    /// What --save or --save-global wrote, for the build's report.
+    saved: Option<String>,
 }
 
 fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<ExitCode, Failure> {
@@ -228,6 +247,15 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
             );
             return Ok(ExitCode::SUCCESS);
         }
+        [command, ..] if *command == "config" || *command == "configs" => {
+            if cfg!(target_os = "wasi") {
+                return Err(invocation("the WASI compiler has no configuration files"));
+            }
+            let output = config::command::run(&args[1..], &|name| env::var_os(name))
+                .map_err(configuration)?;
+            print!("{output}");
+            return Ok(ExitCode::SUCCESS);
+        }
         ["version"] | ["version", "--verbose"] => {
             println!("exnative {} ({})", env!("CARGO_PKG_VERSION"), revision());
             if args.len() == 2 {
@@ -242,6 +270,11 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
     }
 
     let options = parse(args)?;
+    if let Some(saved) = &options.saved {
+        let mut report = Diagnostic::error("EXN-CONFIG", saved.clone());
+        report.severity = "info".into();
+        report.print(json);
+    }
     let sdk = if cfg!(target_os = "wasi") {
         None
     } else {
@@ -419,6 +452,7 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
     let mut workers = None;
     let mut diagnostics = None;
     let mut archives = Vec::new();
+    let mut save = None;
     let mut remaining = args.iter().map(String::as_str);
     while let Some(argument) = remaining.next() {
         let mut read_value = || {
@@ -435,6 +469,11 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
             "--target" if target.is_none() => target = Some(read_value()?),
             "--native" if target.is_none() => target = Some("native"),
             "--actor" if target.is_none() => target = Some("actor"),
+            "--save" | "--persist" | "--save-global" | "--persist-global"
+                if save.is_none() && !cfg!(target_os = "wasi") =>
+            {
+                save = config::command::Destination::of_option(argument);
+            }
             "--diagnostics" if diagnostics.is_none() => {
                 let format = read_value()?;
                 if !matches!(format, "human" | "json") {
@@ -501,11 +540,8 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
             }
         }
     }
-    let target = match target {
-        Some("native") => Target::Native,
-        Some("actor") => Target::Actor,
-        _ => return Err(invocation("choose --native or --actor (or use --target)")),
-    };
+    let source = source.ok_or_else(|| invocation("expected an Elixir source file"))?;
+    let (target, saved) = resolve_target(target, save, &source)?;
     if cfg!(target_os = "wasi") {
         if frontend_frame.is_none() {
             return Err(invocation(
@@ -520,7 +556,6 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
         return Err(invocation("--workers requires the actor target"));
     }
     let entry = entry.map(parse_entry).transpose()?;
-    let source = source.ok_or_else(|| invocation("expected an Elixir source file"))?;
     let profile = profile.unwrap_or_default();
     let link_target = link_target.unwrap_or_default();
     if matches!(
@@ -557,7 +592,51 @@ fn parse(args: &[String]) -> Result<Options, Failure> {
         link_target,
         workers,
         archives,
+        saved,
     })
+}
+
+/// The target from the first layer that sets it (decision 0009), after
+/// saving a target given on the command line when asked to.
+fn resolve_target(
+    argument: Option<&str>,
+    save: Option<config::command::Destination>,
+    source: &Path,
+) -> Result<(Target, Option<String>), Failure> {
+    let argument = argument
+        .map(|value| config::Key::Target.parse(value, "--target"))
+        .transpose()
+        .map_err(invocation)?;
+    let mut saved = None;
+    let value = if cfg!(target_os = "wasi") {
+        argument
+    } else {
+        let variable = |name: &str| env::var_os(name);
+        let project = config::project_directory(source);
+        if let Some(destination) = save {
+            let settings: Vec<_> = argument
+                .map(|value| (config::Key::Target, value))
+                .into_iter()
+                .collect();
+            let path = config::command::save(destination, &project, &settings, &variable)
+                .map_err(configuration)?;
+            saved = Some(config::command::describe_saved(&settings, &path));
+        }
+        let layers = config::Config::load(&project, &variable).map_err(configuration)?;
+        layers
+            .resolve(config::Key::Target, argument)
+            .map(|resolved| resolved.value)
+    };
+    let target = match value {
+        Some("native") => Target::Native,
+        Some("actor") => Target::Actor,
+        _ => {
+            return Err(invocation(
+                "choose --native or --actor, set EXN_TARGET, or save a target with --save; see exn config",
+            ));
+        }
+    };
+    Ok((target, saved))
 }
 
 fn parse_entry(value: &str) -> Result<FunctionId, Failure> {
@@ -1035,6 +1114,10 @@ fn static_archive(path: &Path, output: &Path) -> Result<String, Failure> {
 
 fn invocation(message: impl Into<String>) -> Failure {
     (2, Diagnostic::error("EXN-INVOCATION", message))
+}
+
+fn configuration(message: impl Into<String>) -> Failure {
+    (2, Diagnostic::error("EXN-CONFIG", message))
 }
 
 fn internal(error: impl std::fmt::Display) -> Failure {

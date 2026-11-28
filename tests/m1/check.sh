@@ -269,6 +269,50 @@ compiler 1 check "$work/macro-failure.ex" BrokenExpansion.main/0 --diagnostics j
 check_json "$stderr" -s 'any(.[]; .code == "EXN-SOURCE" and (.message | contains("expansion failed")))'
 run 2 exnative check
 [[ $(<"$stderr") == 'error[EXN-INVOCATION]'* ]] || die 'missing invocation diagnostic'
+
+# Settings resolve through the command line, the environment, the project's
+# exnative.json, and the global config.json (decision 0009). XDG_CONFIG_HOME
+# points into this run's directory, so the global file is isolated.
+mkdir -p cfg/app || exit
+cp "$fixtures/hello.ex" cfg/app/hello.ex && chmod u+w cfg/app/hello.ex || exit
+run 2 exnative check cfg/app/hello.ex --diagnostics json
+last_diagnostic EXN-INVOCATION 'choose --native or --actor, set EXN_TARGET, or save a target with --save; see exn config'
+run 2 exnative check cfg/app/hello.ex --save --diagnostics json
+last_diagnostic EXN-CONFIG 'saving needs a setting on the command line, such as --actor'
+[[ ! -e cfg/app/exnative.json ]] || die 'a failed save wrote the project configuration'
+run 0 exnative check cfg/app/hello.ex --native --persist --diagnostics json
+check_json "$stderr" -s 'any(.[]; .code == "EXN-CONFIG" and .severity == "info" and
+    .message == "saved target=native to cfg/app/exnative.json")'
+[[ $(jq -r .target cfg/app/exnative.json) == native ]] || die 'project configuration not saved'
+run 0 exnative check cfg/app/hello.ex --diagnostics json
+run 0 exnative config cfg/app --json
+check_json "$stdout" '.project.exists and .settings == [{"name": "target", "value": "native",
+    "source": "project configuration", "without_value": "required: choose --native or --actor",
+    "values": ["native", "actor"], "variable": "EXN_TARGET"}]'
+run 0 exnative configs cfg/app --actor --save-global --json
+[[ $(jq -r .target XDG_CONFIG_HOME/exnative/config.json) == actor ]] || die 'global configuration not saved'
+check_json "$stdout" '.settings[0].source == "command line" and .global.exists and
+    .global.directory_from == "XDG_CONFIG_HOME"'
+run 0 exnative config cfg/app --json
+check_json "$stdout" '.settings[0].value == "native" and .settings[0].source == "project configuration"'
+run 0 env EXN_TARGET=actor exnative config cfg/app --json
+check_json "$stdout" '.settings[0].value == "actor" and .settings[0].source == "environment"'
+mv cfg/app/exnative.json cfg/project.json || exit
+run 0 exnative config cfg/app --json
+check_json "$stdout" '(.project.exists | not) and .settings[0].value == "actor" and
+    .settings[0].source == "global configuration"'
+run 0 exnative config cfg/app
+grep -Eq '^target +actor +global configuration +native, actor +EXN_TARGET$' "$stdout" ||
+    { cat "$stdout" >&2; die 'exn config does not show the global target'; }
+run 2 env EXN_TARGET=beam exnative check cfg/app/hello.ex --diagnostics json
+last_diagnostic EXN-CONFIG 'invalid target "beam" from the EXN_TARGET environment variable; use native or actor'
+printf '{"target": 3, "later": true}\n' >cfg/app/exnative.json || exit
+run 2 exnative config cfg/app --json
+last_diagnostic EXN-CONFIG 'target in cfg/app/exnative.json must be a string, not 3'
+printf '{"target": "actor", "later": {"kept": [1]}}\n' >cfg/app/exnative.json || exit
+run 0 exnative config cfg/app --native --save --json
+check_json cfg/app/exnative.json '. == {"target": "native", "later": {"kept": [1]}}'
+check_json "$stdout" '.project.unknown_keys == ["later"]'
 run 0 env PF=mswin-arm64 exnative --about
 [[ $(wc -l <"$stdout") == 1 && $(<"$stdout") == *'PF=linux-amd64 VARIANT=musl'* ]] || die 'wrong platform identity'
 

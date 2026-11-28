@@ -33,3 +33,26 @@ same build reads it. Writes are atomic, through a temporary file and a
 rename. `exn config` (also `exn configs`) shows each setting's
 value and the layer it came from, and where the global and project files
 live and whether they exist.
+
+Implementation notes (2026-11-27):
+
+- An environment variable set to the empty string counts as unset, so
+  `EXN_TARGET= exn build ...` falls through to the files.
+- A relative `XDG_CONFIG_HOME` is ignored, as the XDG specification says.
+- Saving with no setting on the command line is an error, not an empty
+  write. A file that cannot be read or parsed is left as it is.
+- A configuration file that is a symbolic link stays one; its target is
+  replaced. A rewritten file keeps its permissions, and a new one is
+  readable by others, like other project files.
+- `exn config [PATH]` takes the project directory or source file (default
+  the current directory), the same setting options as a build, `--save`
+  and `--save-global` to write them first, and `--json` for a JSON report,
+  which also makes its errors JSON diagnostics. It lists the keys a file
+  holds that this compiler does not use.
+- The WASI compiler reads no configuration and needs its target on the
+  command line, since its host grants it only the paths it compiles.
+- Each setting is a variant of one enumeration whose properties are
+  exhaustive matches, so a new setting cannot be added without its
+  variable, accepted values, and description. `prefer` joins `target`
+  when the runtime alternatives registry of decision 0008 lands, and
+  `map-order` when the map representations of decision 0006 do.

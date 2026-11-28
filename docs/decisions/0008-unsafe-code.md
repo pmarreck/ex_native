@@ -55,3 +55,18 @@ rule does not apply to them.
 
 Every `unsafe` block, function, and impl carries a `SAFETY:` comment,
 including those that call C.
+
+
+## Measured pairs
+
+- `runtime/list_cell.rs` (2026-11-27): the safe cell is 2.2 times slower on
+  the Lists benchmark row (71 to 79 ms against 35) and 1.25 times slower on
+  ListOps (65 against 52), so the pooled cell, with a `SAFETY` comment on
+  each unsafe block, stays the default and the safe cell is the
+  `safe-list-cell` feature. Its unsafe side is to run under Miri
+  (docs/plan_context/rust-linting.md).
+
+Once pairs have different defaults, the built-in default is a mix of
+safe and unsafe sides, a third configuration beside all-safe and
+all-unsafe; the suite runs the default and the all-safe configurations,
+and all-unsafe must be added when a pair defaults to safe.
