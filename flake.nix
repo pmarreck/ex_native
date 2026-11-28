@@ -280,7 +280,15 @@
         elixir -r ${./tests/stdlib/native/process.ex} -e "NativeStdlibProcess.main()" > process-beam.out
         ${applicationFor ./tests/stdlib/native "process" "NativeStdlibProcess.main/0" bigintVendor} > process-native.out
         diff -u process-beam.out process-native.out
-        echo "native lists, timer and Process agreed with BEAM on $(cat lists-beam.out timer-beam.out process-beam.out | wc -l) output lines"
+        elixir -r ${./tests/stdlib/native/time.ex} -e "NativeStdlibTime.main()" > time-beam.out
+        ${applicationFor ./tests/stdlib/native "time" "NativeStdlibTime.main/0" bigintVendor} > time-native.out
+        diff -u time-beam.out time-native.out
+        elixir -r ${./tests/stdlib/native/time_actor.ex} -e "NativeStdlibTimeActor.main()" > time-actor-beam.out 2>/dev/null
+        # The guard turns a monitor that never fires into a failure, not a
+        # hung check.
+        timeout 120 ${applicationTargetWith "actor" ./tests/stdlib/native "time_actor" "NativeStdlibTimeActor.main/0" { actorVendor = actorBigintVendor; }} > time-actor-native.out 2>/dev/null
+        diff -u time-actor-beam.out time-actor-native.out
+        echo "native lists, timer, Process and time functions agreed with BEAM on $(cat lists-beam.out timer-beam.out process-beam.out time-beam.out time-actor-beam.out | wc -l) output lines"
         touch "$out"
       '';
       # The translation oracle's cases as a Mix project, its native build,

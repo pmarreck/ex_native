@@ -365,10 +365,11 @@ previous has ended.
   successful call must produce, with no timing assumptions; a guard turns
   a message that never comes into a reported difference instead of a hung
   check.
-- Natively, the conversions, `now_diff/2` and `sleep/1` build and match
-  BEAM (`tests/stdlib/native/timer.ex`). `tc/1-4` need adapters for
-  `erlang:monotonic_time/0` and `convert_time_unit/3`, and the functions
-  that schedule work need processes (PLAN).
+- Natively, the conversions, `now_diff/2`, `sleep/1` and `tc/1-3` with a
+  function build and match BEAM (`tests/stdlib/native/timer.ex`); `tc`
+  measures through the native time adapters. `tc/3,4` with a module,
+  function and arguments need `erlang:apply/3`, and the functions that
+  schedule work need processes, which only the actor target has.
 - The captured `timer` is no longer loaded.
 
 ### Process (all 42 functions)

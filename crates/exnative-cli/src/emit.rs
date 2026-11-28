@@ -17,15 +17,16 @@ mod view;
 mod window;
 
 use crate::ApplicationProfile;
+use crate::analysis::UnitSource;
 use crate::analysis::atom_words::{self, Domains, WordError};
 use crate::analysis::{
-    ActorFailures, Adapter, BitPosition, BooleanOp, CollectionArm, CollectorValue, DotFieldAccess,
-    DotFieldFailure, EtfPayload, ExprKind, ForDomain, FunctionId, FunctionTail, GraphemeOp,
-    GraphemeRange, ListAccess, ListDomain, ListEnd, ListFallback, ListOperation, ListPredicate,
-    MatchException, MatchStep, OutputChannel, Program, Projection, RadixOp, RaiseKind,
-    RandomAlgorithm, RegexCapture, RegexRun, RescueMessage, SpawnSignal, StringCaseMode,
-    StringMatch, Target, TcpCall, TcpOperation, TransferKind, TrimOp, Type, TypedExpr,
-    actor_division_name, cond_failure_span, puts_types,
+    ActorFailures, Adapter, BitPosition, BooleanOp, Clock, CollectionArm, CollectorValue,
+    DotFieldAccess, DotFieldFailure, EtfPayload, ExprKind, ForDomain, FunctionId, FunctionTail,
+    GraphemeOp, GraphemeRange, ListAccess, ListDomain, ListEnd, ListFallback, ListOperation,
+    ListPredicate, MatchException, MatchStep, NATIVE_TIME_PARTS, OutputChannel, Program,
+    Projection, RadixOp, RaiseKind, RandomAlgorithm, RegexCapture, RegexRun, RescueMessage,
+    SpawnSignal, StringCaseMode, StringMatch, Target, TcpCall, TcpOperation, TransferKind, TrimOp,
+    Type, TypedExpr, actor_division_name, cond_failure_span, puts_types,
 };
 use crate::analysis::{
     CatchErrorLayout, CatchReason, FailureLayout, RawErrorKind, SystemEnvOp, UdpCall, UdpOperation,
@@ -611,6 +612,14 @@ pub fn package(
         rust.push_str(
             "// A receive without clauses in a native program: nothing can arrive.\nfn native_wait(milliseconds: Option<u64>) {\n    match milliseconds {\n        Some(milliseconds) => std::thread::sleep(std::time::Duration::from_millis(milliseconds)),\n        None => loop {\n            std::thread::park();\n        },\n    }\n}\n\n",
         );
+    }
+    if program.reachability.capabilities.contains_key("time") {
+        rust.push_str(include_str!("runtime/time.rs"));
+        rust.push('\n');
+        if program.uses_bigint() {
+            rust.push_str(include_str!("runtime/time_big.rs"));
+            rust.push('\n');
+        }
     }
     if program
         .reachability
@@ -3640,6 +3649,124 @@ fn expression<'a>(
         }
         ExprKind::BitBuild(_) => {
             bit_build::build(expr, indices, rust, line, mappings, representation)
+        }
+        ExprKind::ClockTime {
+            clock,
+            unit,
+            operands,
+            origin,
+        } => {
+            let native = match clock {
+                Clock::Monotonic => "exn_monotonic_native()",
+                Clock::System => "exn_system_native()",
+            };
+            match unit {
+                None | Some(UnitSource::Parts(NATIVE_TIME_PARTS)) if representation.bigint => {
+                    write!(rust, "Integer::Small({native})").unwrap();
+                }
+                None | Some(UnitSource::Parts(NATIVE_TIME_PARTS)) => rust.push_str(native),
+                Some(UnitSource::Parts(parts)) => {
+                    let converted =
+                        format!("exn_convert_time({native}, {NATIVE_TIME_PARTS}, {parts})");
+                    if representation.bigint {
+                        write!(rust, "Integer::normalize(ibig::IBig::from({converted}))").unwrap();
+                    } else {
+                        // Analysis selects bigints for a unit finer than
+                        // the native one, so a coarser result fits.
+                        write!(rust, "({converted} as i64)").unwrap();
+                    }
+                }
+                Some(UnitSource::Operand(index)) => {
+                    // Analysis selects bigints for a unit known only at run
+                    // time.
+                    rust.push_str("{ let _unit = ");
+                    expression(
+                        &operands[*index],
+                        indices,
+                        rust,
+                        line,
+                        mappings,
+                        representation,
+                    );
+                    let parts = time_unit_lookup("_unit", operands[*index].ty, representation);
+                    let error = sourced_error(
+                        format!(
+                            "RuntimeError::BifArgument({:?})",
+                            "  * 1st argument: invalid time unit\n"
+                        ),
+                        origin.as_ref(),
+                        &expr.span,
+                        representation,
+                    );
+                    write!(
+                        rust,
+                        "; let Some(_parts) = ({parts}) else {{ return Err({error}) }}; Integer::normalize(ibig::IBig::from(exn_convert_time({native}, {NATIVE_TIME_PARTS}, _parts))) }}"
+                    )
+                    .unwrap();
+                }
+            }
+        }
+        ExprKind::ConvertTimeUnit {
+            operands,
+            from,
+            to,
+            origin,
+        } => {
+            rust.push_str("{ let _time = ");
+            expression(&operands[0], indices, rust, line, mappings, representation);
+            let mut parts = Vec::new();
+            for (name, unit) in [("_from", from), ("_to", to)] {
+                match unit {
+                    UnitSource::Parts(value) => parts.push(format!("Some({value}i64)")),
+                    UnitSource::Operand(index) => {
+                        write!(rust, "; let {name}_unit = ").unwrap();
+                        expression(
+                            &operands[*index],
+                            indices,
+                            rust,
+                            line,
+                            mappings,
+                            representation,
+                        );
+                        parts.push(time_unit_lookup(
+                            &format!("{name}_unit"),
+                            operands[*index].ty,
+                            representation,
+                        ));
+                    }
+                }
+            }
+            if let (UnitSource::Parts(from), UnitSource::Parts(to)) = (from, to) {
+                if representation.bigint {
+                    write!(rust, "; exn_convert_time_integer(&_time, {from}, {to}) }}").unwrap();
+                } else {
+                    // Analysis selects bigints when converting to a finer
+                    // unit.
+                    write!(rust, "; (exn_convert_time(_time, {from}, {to}) as i64) }}").unwrap();
+                }
+            } else {
+                // A unit known only at run time may be invalid; BEAM reports
+                // every invalid unit at once.
+                let error = |details: &str| {
+                    sourced_error(
+                        format!("RuntimeError::BifArgument({details:?})"),
+                        origin.as_ref(),
+                        &expr.span,
+                        representation,
+                    )
+                };
+                let second = error("  * 2nd argument: invalid time unit\n");
+                let third = error("  * 3rd argument: invalid time unit\n");
+                let both = error(
+                    "  * 2nd argument: invalid time unit\n  * 3rd argument: invalid time unit\n",
+                );
+                write!(
+                    rust,
+                    "; let (_from, _to) = match ({}, {}) {{ (Some(_from), Some(_to)) => (_from, _to), (None, Some(_)) => return Err({second}), (Some(_), None) => return Err({third}), (None, None) => return Err({both}) }}; exn_convert_time_integer(&_time, _from, _to) }}",
+                    parts[0], parts[1]
+                )
+                .unwrap();
+            }
         }
         ExprKind::OsGetenv { name, value } => {
             rust.push_str("{ let _name = ");
@@ -7423,6 +7550,21 @@ fn actor_exit_reason(error: &str, representation: Representation<'_>) -> String 
     format!(
         "ActorExitReason(match &({error}) {{ RuntimeError::Exited(TransferReason(reason)) => {value}, _ => {fallback} }})"
     )
+}
+
+/// The parts per second of a time unit held in `variable`, as an
+/// `Option<i64>`: an atom's by name, or a positive integer's.
+fn time_unit_lookup(variable: &str, ty: Type, representation: Representation<'_>) -> String {
+    match ty {
+        Type::Atom => format!("exn_time_unit_atom({variable})"),
+        Type::Integer if representation.bigint => {
+            format!(
+                "match &{variable} {{ Integer::Small(_parts) if *_parts > 0 => Some(*_parts), _ => None }}"
+            )
+        }
+        Type::Integer => format!("Some({variable}).filter(|_parts| *_parts > 0)"),
+        _ => unreachable!("analysis admits atom and integer time units only"),
+    }
 }
 
 fn sourced_error(

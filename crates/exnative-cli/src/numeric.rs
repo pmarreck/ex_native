@@ -496,6 +496,8 @@ impl Proof<'_> {
             | ExprKind::BinaryPart { .. }
             | ExprKind::StringToCharlist(_)
             | ExprKind::OsGetenv { .. }
+            | ExprKind::ClockTime { .. }
+            | ExprKind::ConvertTimeUnit { .. }
             | ExprKind::SystemEnv { .. }
             | ExprKind::SplitWords(_)
             | ExprKind::AtomWords(_)

@@ -295,6 +295,13 @@ pub enum Adapter {
     },
     FormatInteger,
     FormatIntegerRadix,
+    // erlang:monotonic_time/0,1 and erlang:system_time/0,1, with a unit
+    // when `unit`.
+    ClockTime {
+        clock: Clock,
+        unit: bool,
+    },
+    ConvertTimeUnit,
     // erlang:integer_to_list/1,2, to which Elixir's compiler inlines
     // Integer.to_charlist/1,2: the formatted digits as a charlist.
     FormatIntegerCharlist,
@@ -634,6 +641,23 @@ impl Adapter {
             ("String", "to_integer", 2) | ("erlang", "binary_to_integer", 2) => {
                 Some(Self::ParseIntegerRadix)
             }
+            ("erlang", "monotonic_time", 0) => Some(Self::ClockTime {
+                clock: Clock::Monotonic,
+                unit: false,
+            }),
+            ("erlang", "monotonic_time", 1) => Some(Self::ClockTime {
+                clock: Clock::Monotonic,
+                unit: true,
+            }),
+            ("erlang", "system_time", 0) => Some(Self::ClockTime {
+                clock: Clock::System,
+                unit: false,
+            }),
+            ("erlang", "system_time", 1) => Some(Self::ClockTime {
+                clock: Clock::System,
+                unit: true,
+            }),
+            ("erlang", "convert_time_unit", 3) => Some(Self::ConvertTimeUnit),
             ("Integer", "to_string", 1) | ("erlang", "integer_to_binary", 1) => {
                 Some(Self::FormatInteger)
             }
@@ -929,6 +953,23 @@ impl Adapter {
             Self::ParseIntegerPrefix { explicit: true } => "Integer.parse/2",
             Self::FormatInteger => "Integer.to_string/1",
             Self::FormatIntegerRadix => "Integer.to_string/2",
+            Self::ClockTime {
+                clock: Clock::Monotonic,
+                unit: false,
+            } => "erlang.monotonic_time/0",
+            Self::ClockTime {
+                clock: Clock::Monotonic,
+                unit: true,
+            } => "erlang.monotonic_time/1",
+            Self::ClockTime {
+                clock: Clock::System,
+                unit: false,
+            } => "erlang.system_time/0",
+            Self::ClockTime {
+                clock: Clock::System,
+                unit: true,
+            } => "erlang.system_time/1",
+            Self::ConvertTimeUnit => "erlang.convert_time_unit/3",
             Self::FormatIntegerCharlist => "Integer.to_charlist/1",
             Self::FormatIntegerCharlistRadix => "Integer.to_charlist/2",
             Self::IntegerUnary(Unary::Plus) => "Kernel.+/1",
@@ -1097,6 +1138,7 @@ impl Adapter {
             | Self::FormatIntegerRadix
             | Self::FormatIntegerCharlist
             | Self::FormatIntegerCharlistRadix => "integer-formatting",
+            Self::ClockTime { .. } | Self::ConvertTimeUnit => "time",
             Self::Compare(_) => "comparison",
             Self::TypePredicate(_) => "type-predicates",
             Self::ShortBoolean(_) | Self::BooleanNot | Self::ErlangError => "boolean-short-circuit",
@@ -1644,6 +1686,12 @@ impl TypedExpr {
             | ExprKind::Udp(UdpCall { args: items, .. })
             | ExprKind::Case {
                 subjects: items, ..
+            }
+            | ExprKind::ClockTime {
+                operands: items, ..
+            }
+            | ExprKind::ConvertTimeUnit {
+                operands: items, ..
             } => (items, &[], None),
             ExprKind::ForeignCall {
                 arguments,
@@ -2264,6 +2312,43 @@ pub enum RawErrorKind {
 /// The System environment variable lookups with native adapters. They are
 /// typed more precisely than the library definitions, whose
 /// `case :os.getenv(...)` cannot narrow away the `false` atom.
+/// The clock erlang:monotonic_time/0,1 or erlang:system_time/0,1 reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Clock {
+    Monotonic,
+    System,
+}
+
+/// Parts per second of the native time unit, which is the nanosecond, as on
+/// BEAM under Linux.
+pub const NATIVE_TIME_PARTS: i64 = 1_000_000_000;
+
+/// Where a time unit's parts per second come from: known when the program
+/// is built, or looked up at run time from an operand that is an atom or an
+/// integer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnitSource {
+    Parts(i64),
+    Operand(usize),
+}
+
+/// The parts per second a literal time unit names, as erlang's time
+/// functions accept them, `Some(None)` for an invalid one, and `None` for a
+/// unit that is not a literal.
+pub fn time_unit_parts(unit: &ExprKind) -> Option<Option<i64>> {
+    match unit {
+        ExprKind::Atom(name) => Some(match name.as_str() {
+            "second" | "seconds" => Some(1),
+            "millisecond" | "milli_seconds" => Some(1_000),
+            "microsecond" | "micro_seconds" => Some(1_000_000),
+            "nanosecond" | "nano_seconds" | "native" | "perf_counter" => Some(NATIVE_TIME_PARTS),
+            _ => None,
+        }),
+        ExprKind::Integer(parts) => Some((*parts > 0).then_some(*parts)),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SystemEnvOp {
     Get,
@@ -2518,6 +2603,22 @@ pub enum ExprKind {
     OsGetenv {
         name: Box<TypedExpr>,
         value: Type,
+    },
+    /// The clock's time in `unit`, or in the native unit. A unit looked up
+    /// at run time is the only operand.
+    ClockTime {
+        clock: Clock,
+        unit: Option<UnitSource>,
+        operands: Vec<TypedExpr>,
+        origin: Option<FunctionId>,
+    },
+    /// erlang:convert_time_unit/3, rounded down. The time is the first
+    /// operand, followed by any unit looked up at run time.
+    ConvertTimeUnit {
+        operands: Vec<TypedExpr>,
+        from: UnitSource,
+        to: UnitSource,
+        origin: Option<FunctionId>,
     },
     /// System.get_env/1,2 or System.fetch_env/1. `found` is the type of a
     /// present result: a binary, or {:ok, binary} for fetch_env/1.
@@ -3622,7 +3723,20 @@ impl Analyzer<'_> {
                 }
                 ExprKind::BifArgumentError {
                     origin: Some(_), ..
+                }
+                | ExprKind::ClockTime {
+                    unit: Some(UnitSource::Operand(_)),
+                    origin: Some(_),
+                    ..
                 } => {
+                    has_badarg = true;
+                }
+                ExprKind::ConvertTimeUnit {
+                    from,
+                    to,
+                    origin: Some(_),
+                    ..
+                } if matches!(from, UnitSource::Operand(_)) || matches!(to, UnitSource::Operand(_)) => {
                     has_badarg = true;
                 }
                 ExprKind::RaiseKeyError {
@@ -8302,6 +8416,95 @@ impl Analyzer<'_> {
                     },
                 )
             }
+            Adapter::ClockTime { clock, unit } => {
+                let mut operands = Vec::new();
+                let unit = if unit {
+                    let unit = args.next().expect("resolved clock unit arity");
+                    match self.time_unit(adapter, unit, &mut operands)? {
+                        Ok(source) => Some(source),
+                        Err(()) => {
+                            self.record_capability("erlang-error", adapter.name());
+                            return Ok((
+                                Type::Atom,
+                                ExprKind::BifArgumentError {
+                                    details: "  * 1st argument: invalid time unit\n".into(),
+                                    origin: self.source_origin(),
+                                },
+                            ));
+                        }
+                    }
+                } else {
+                    None
+                };
+                // A unit finer than the nanosecond, or one known only at run
+                // time, can exceed 64 bits.
+                if unit.is_some_and(
+                    |unit| !matches!(unit, UnitSource::Parts(parts) if parts <= NATIVE_TIME_PARTS),
+                ) {
+                    self.record_capability("bigint", adapter.name());
+                }
+                self.record_capability("time", adapter.name());
+                (
+                    Type::Integer,
+                    ExprKind::ClockTime {
+                        clock,
+                        unit,
+                        operands,
+                        origin: self.source_origin(),
+                    },
+                )
+            }
+            Adapter::ConvertTimeUnit => {
+                let time = args.next().expect("resolved convert_time_unit time");
+                let from = args.next().expect("resolved convert_time_unit from");
+                let to = args.next().expect("resolved convert_time_unit to");
+                let time_valid = time.ty == Type::Integer;
+                let mut operands = vec![time];
+                let from = self.time_unit(adapter, from, &mut operands)?;
+                let to = self.time_unit(adapter, to, &mut operands)?;
+                // Arguments known to be invalid raise what BEAM raises, all
+                // of them reported at once.
+                if from.is_err() || to.is_err() {
+                    let mut details = String::new();
+                    if !time_valid {
+                        details.push_str("  * 1st argument: not an integer\n");
+                    }
+                    for (unit, ordinal) in [(from, "2nd"), (to, "3rd")] {
+                        if unit.is_err() {
+                            details
+                                .push_str(&format!("  * {ordinal} argument: invalid time unit\n"));
+                        }
+                    }
+                    self.record_capability("erlang-error", adapter.name());
+                    return Ok((
+                        Type::Atom,
+                        ExprKind::BifArgumentError {
+                            details,
+                            origin: self.source_origin(),
+                        },
+                    ));
+                }
+                self.require_integer(adapter, &operands[0])?;
+                let (Ok(from), Ok(to)) = (from, to) else {
+                    unreachable!("both units are valid");
+                };
+                // Converting to a finer unit can exceed 64 bits; a coarser
+                // one cannot outgrow its input.
+                if !matches!((from, to), (UnitSource::Parts(from), UnitSource::Parts(to)) if to <= from)
+                {
+                    self.record_capability("bigint", adapter.name());
+                }
+                self.record_capability("time", adapter.name());
+                (
+                    Type::Integer,
+                    ExprKind::ConvertTimeUnit {
+                        operands,
+                        from,
+                        to,
+                        origin: self.source_origin(),
+                    },
+                )
+            }
             Adapter::FormatIntegerCharlist | Adapter::FormatIntegerCharlistRadix => {
                 let value = args.next().expect("resolved integer_to_list arity");
                 let radix = args.next().map(Box::new);
@@ -10005,6 +10208,33 @@ impl Analyzer<'_> {
         }
         let fields = (self.shapes.union(keys), self.shapes.union(values));
         self.shapes.map(Some(fields))
+    }
+
+    /// A time unit argument: its parts per second when it is a literal,
+    /// `Err(())` when it is a literal that names no unit, or an operand
+    /// looked up at run time when it is an atom or an integer.
+    fn time_unit(
+        &self,
+        adapter: Adapter,
+        unit: TypedExpr,
+        operands: &mut Vec<TypedExpr>,
+    ) -> Result<Result<UnitSource, ()>, Diagnostic> {
+        match time_unit_parts(&unit.kind) {
+            Some(Some(parts)) => Ok(Ok(UnitSource::Parts(parts))),
+            Some(None) => Ok(Err(())),
+            None if unit.ty == Type::Atom || unit.ty == Type::Integer => {
+                operands.push(unit);
+                Ok(Ok(UnitSource::Operand(operands.len() - 1)))
+            }
+            None => Err(self.reject(
+                "EXN-TYPE",
+                format!(
+                    "{} requires a time unit that is an atom or an integer",
+                    adapter.name()
+                ),
+                &unit.span,
+            )),
+        }
     }
 
     fn require_integer(&self, adapter: Adapter, argument: &TypedExpr) -> Result<(), Diagnostic> {
