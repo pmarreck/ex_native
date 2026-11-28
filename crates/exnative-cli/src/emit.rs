@@ -377,6 +377,10 @@ pub fn package(
             || join
             || formatting
             || float_text
+            || program
+                .reachability
+                .capabilities
+                .contains_key("float-scientific")
             || float_parsing
             || integer_prefix
             || bit_runtime
@@ -614,6 +618,14 @@ pub fn package(
         rust.push_str(
             "// A receive without clauses in a native program: nothing can arrive.\nfn native_wait(milliseconds: Option<u64>) {\n    match milliseconds {\n        Some(milliseconds) => std::thread::sleep(std::time::Duration::from_millis(milliseconds)),\n        None => loop {\n            std::thread::park();\n        },\n    }\n}\n\n",
         );
+    }
+    if program
+        .reachability
+        .capabilities
+        .contains_key("float-scientific")
+    {
+        rust.push_str(include_str!("runtime/float_scientific.rs"));
+        rust.push('\n');
     }
     if program.reachability.capabilities.contains_key("time") {
         rust.push_str(include_str!("runtime/time.rs"));
@@ -3655,6 +3667,11 @@ fn expression<'a>(
         }
         ExprKind::BitBuild(_) => {
             bit_build::build(expr, indices, rust, line, mappings, representation)
+        }
+        ExprKind::FloatScientific(value) => {
+            rust.push_str("{ let _float = ");
+            expression(value, indices, rust, line, mappings, representation);
+            rust.push_str("; format_float_scientific(f64::from_bits(_float.0)) }");
         }
         ExprKind::ClockTime {
             clock,

@@ -195,8 +195,8 @@ loaded.
 - `tests/stdlib/native/lists.ex` calls every documented function on
   ordinary input, plus the BIFs' argument errors, and the `stdlibNative`
   check builds it natively and compares its output with BEAM's: 81 of the
-  82 functions agree, `concat/1` for any argument but a float, which needs
-  `erlang:float_to_list/1`. `keymap/3` does not compile natively yet
+  82 functions agree, `concat/1` of floats included since
+  `erlang:float_to_list/1` became native. `keymap/3` does not compile natively yet
   (PLAN): it passes its function a tuple element whose type the analysis
   cannot narrow, so arithmetic on it is rejected.
 - Native analysis shapes two choices. A tuple is tested in a guard

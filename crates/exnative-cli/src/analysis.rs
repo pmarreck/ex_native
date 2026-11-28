@@ -265,6 +265,10 @@ pub enum Adapter {
     AtomToCharlist,
     FloatParse,
     Round,
+    // erlang:float_to_binary/1, or float_to_list/1 when `list`.
+    FloatScientific {
+        list: bool,
+    },
     FloatToString {
         erlang: bool,
     },
@@ -619,6 +623,8 @@ impl Adapter {
             ("erlang" | "Kernel", "round", 1) => Some(Self::Round),
             ("Float", "to_string", 1) => Some(Self::FloatToString { erlang: false }),
             ("erlang", "float_to_binary", 2) => Some(Self::FloatToString { erlang: true }),
+            ("erlang", "float_to_binary", 1) => Some(Self::FloatScientific { list: false }),
+            ("erlang", "float_to_list", 1) => Some(Self::FloatScientific { list: true }),
             ("Kernel", "=~", 2) => Some(Self::Regex(RegexCall::Operator)),
             ("List", "to_string", 1) => Some(Self::ListToString),
             ("List", "to_charlist", 1) => Some(Self::ListToCharlist),
@@ -829,6 +835,8 @@ impl Adapter {
             Self::Round => "Kernel.round/1",
             Self::FloatToString { erlang: false } => "Float.to_string/1",
             Self::FloatToString { erlang: true } => "erlang.float_to_binary/2",
+            Self::FloatScientific { list: false } => "erlang.float_to_binary/1",
+            Self::FloatScientific { list: true } => "erlang.float_to_list/1",
             Self::SplitWords => "String.split/1",
             Self::StringMatch(StringMatch::StartsWith) => "String.starts_with?/2",
             Self::StringMatch(StringMatch::EndsWith) => "String.ends_with?/2",
@@ -1086,6 +1094,7 @@ impl Adapter {
             Self::FloatParse => "float-parsing",
             Self::Round => "round",
             Self::FloatToString { .. } => "float-formatting",
+            Self::FloatScientific { .. } => "float-scientific",
             Self::SplitWords => "split-words",
             Self::StringMatch(StringMatch::StartsWith) => "binary-starts-with",
             Self::StringMatch(StringMatch::EndsWith) => "binary-ends-with",
@@ -1755,6 +1764,7 @@ impl TypedExpr {
             | ExprKind::BitPopulation(value)
             | ExprKind::ForYield { value, .. }
             | ExprKind::StringToCharlist(value)
+            | ExprKind::FloatScientific(value)
             | ExprKind::OsGetenv { name: value, .. }
             | ExprKind::RegexNames(value)
             | ExprKind::RegexEscape(value)
@@ -2609,6 +2619,9 @@ pub enum ExprKind {
         name: Box<TypedExpr>,
         value: Type,
     },
+    /// erlang:float_to_binary/1's text of a float: 20 digits after the
+    /// point in scientific notation.
+    FloatScientific(Box<TypedExpr>),
     /// The clock's time in `unit`, or in the native unit. A unit looked up
     /// at run time is the only operand.
     ClockTime {
@@ -7411,6 +7424,35 @@ impl Analyzer<'_> {
                 }
                 self.record_capability("float-round", adapter.name());
                 (Type::Integer, ExprKind::RoundFloat(Box::new(value)))
+            }
+            Adapter::FloatScientific { list } => {
+                let value = args.next().expect("resolved float formatting arity");
+                if value.ty != Type::Float {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        format!("{} requires a float", adapter.name()),
+                        &value.span,
+                    ));
+                }
+                self.record_capability("float-scientific", adapter.name());
+                let id = format!("{}.text", value.id);
+                let text = ExprKind::FloatScientific(Box::new(value));
+                if list {
+                    // The text is ASCII, so its charlist is float_to_list's.
+                    self.record_capability("utf8-chardata", adapter.name());
+                    let text = TypedExpr {
+                        id,
+                        span: span.clone(),
+                        ty: Type::Binary,
+                        kind: text,
+                    };
+                    (
+                        self.shapes.list(Some(Type::Integer)),
+                        ExprKind::StringToCharlist(Box::new(text)),
+                    )
+                } else {
+                    (Type::Binary, text)
+                }
             }
             Adapter::FloatToString { erlang } => {
                 let value = args.next().expect("resolved float formatting arity");

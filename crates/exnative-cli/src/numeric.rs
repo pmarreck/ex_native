@@ -497,6 +497,7 @@ impl Proof<'_> {
             | ExprKind::StringToCharlist(_)
             | ExprKind::OsGetenv { .. }
             | ExprKind::ClockTime { .. }
+            | ExprKind::FloatScientific(_)
             | ExprKind::ConvertTimeUnit { .. }
             | ExprKind::SystemEnv { .. }
             | ExprKind::SplitWords(_)
