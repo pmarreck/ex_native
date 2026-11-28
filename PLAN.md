@@ -6,7 +6,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 - [x] Build the checks and the programs they generate with the compiler built without the build revision, which forced a full rebuild for every commit and kept CI from reusing local builds, so CI stopped at its 30-minute limit on a66d114 (context: docs/plan_context/suite-time.md; done 2026-11-28 10:57 EST; commit r451).
 - [ ] Confirm CI passes within its limit on the next push, which it should now satisfy from the local suite's builds.
-- [ ] Set ./test's job parallelism from the r450 run at 64 jobs and 2 cores, and overlap its two configurations and host checks (context: docs/plan_context/suite-time.md).
+- [ ] Split the project-loading check, each configuration's critical path (about 38 sequential builds, 684 s), into parallel checks by section, and overlap ./test's two configurations and host checks; 64 jobs of 2 cores made the suite slower, not faster (context: docs/plan_context/suite-time.md).
 - [ ] Owner decision: enable Nix's ca-derivations here and on CI for early cutoff, so a program whose generated Rust is unchanged reuses its build after a compiler change (context: docs/plan_context/suite-time.md).
 - [ ] Explain the 90 s timeout of exnative check env-unknown-app in the prefer-safe project check on 2026-11-28, not reproduced in 60 direct runs or a rerun, which happened under heavy IO pressure; the harness now records process states at any deadline (context: docs/plan_context/check-timeouts.md).
 

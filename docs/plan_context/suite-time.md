@@ -54,10 +54,22 @@ value.
    changes confined to the standard library. It needs the experimental
    `ca-derivations` feature in the Nix daemon's configuration here and on
    CI, a machine configuration change for the owner to decide.
-2. Parallelism: more concurrent jobs with fewer cores each. The owner is a
-   trusted Nix user, so `./test` can pass `--max-jobs` and `--cores`
-   without changing the machine's configuration; the r450 suite run at 64
-   jobs and 2 cores measures the effect.
-3. Overlap: `./test` builds the two configurations one after the other
+2. Parallelism: more concurrent jobs with fewer cores each does not help.
+   The owner is a trusted Nix user, so `./test` can pass `--max-jobs` and
+   `--cores`; the r450 suite at 64 jobs and 2 cores took 1,014 and
+   1,043 s for the two configurations, against 444 and 420 s at 16 jobs
+   and 8 cores earlier the same day for the same workload of about 1,050
+   derivations. Program builds were not the limit: their median rose only
+   from 3.6 to 4.0 s. The critical path is the project-loading check,
+   which waits 317 s for its inputs and then runs about 38 builds of Mix
+   projects one after another inside its sandbox (684 s at 2 cores); each
+   gets only the job's cores, so fewer cores per job lengthened it while
+   the extra slots idled.
+3. Split the project-loading check (`tests/project/check.sh`) into
+   independent checks by section, such as invalidation, the application
+   environment, runtime configuration, Erlang dependencies and exceptions,
+   so that its builds run in parallel and the configuration's critical
+   path shortens.
+4. Overlap: `./test` builds the two configurations one after the other
    and runs the host checks one after another; one invocation could
    overlap them.
