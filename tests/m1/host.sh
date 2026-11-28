@@ -85,8 +85,15 @@ application_threads() {
     fi
     child=$pid
     if [[ $wrapper == yes ]]; then
-        read -r child <"/proc/$pid/task/$pid/children"
-        [[ $child =~ ^[0-9]+$ ]] || fail "expected one application child of $pid"
+        # The compiler forks the application from the thread that runs the
+        # command, and /proc lists each thread's children separately.
+        local task found children=()
+        for task in "/proc/$pid/task/"*/children; do
+            read -r -a found <"$task" || true
+            children+=("${found[@]}")
+        done
+        [[ ${#children[@]} == 1 && ${children[0]} =~ ^[0-9]+$ ]] || fail "expected one application child of $pid"
+        child=${children[0]}
     fi
     threads=$(awk '$1 == "Threads:" { print $2 }' "/proc/$child/status") || fail 'could not count application threads'
     [[ $threads == "$wanted" ]] || fail "expected $wanted application threads, saw $threads"
