@@ -23,6 +23,16 @@ defmodule ExNative.Frontend.Stdlib do
     end
   end
 
+  @doc "ExNative's own module behind a public module, compiled and loaded, or nil."
+  def own(module) do
+    if binary(module) do
+      case Atom.to_string(module) do
+        "Elixir." <> name -> String.to_atom(@prefix <> name)
+        name -> String.to_atom(@prefix <> "Erlang." <> Macro.camelize(name))
+      end
+    end
+  end
+
   @doc "Every public module ExNative's standard library provides."
   def provided, do: Map.keys(sources())
 

@@ -294,7 +294,10 @@
         elixir -r ${./tests/stdlib/native/term_order.ex} -e "NativeTermOrder.main()" > order-beam.out
         ${applicationWith ./tests/stdlib/native "term_order" "NativeTermOrder.main/0" { cargoVendor = bigintVendor; ryu = floatShort; }} > order-native.out
         diff -u order-beam.out order-native.out
-        echo "native lists, timer, Process, time functions, list subtraction and term order agreed with BEAM on $(cat lists-beam.out timer-beam.out process-beam.out time-beam.out time-actor-beam.out subtract-beam.out order-beam.out | wc -l) output lines"
+        elixir -r ${./tests/stdlib/native/module_info.ex} -e "NativeModuleInfo.main()" > info-beam.out
+        ${applicationFor ./tests/stdlib/native "module_info" "NativeModuleInfo.main/0" bigintVendor} > info-native.out
+        diff -u info-beam.out info-native.out
+        echo "native lists, timer, Process, time functions, list subtraction, term order and module info agreed with BEAM on $(cat lists-beam.out timer-beam.out process-beam.out time-beam.out time-actor-beam.out subtract-beam.out order-beam.out info-beam.out | wc -l) output lines"
         touch "$out"
       '';
       # The translation oracle's cases as a Mix project, its native build,

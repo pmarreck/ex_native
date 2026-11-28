@@ -196,8 +196,7 @@
      # (docs/decided-out-of-scope.md).
      "has a literal syntax",
      "is a :: operator on ambiguity",
-     # "implements (almost) all functions in Map" waits on Module.__info__/1
-     # (PLAN, own standard library).
+     "implements (almost) all functions in Map",
      # "get_and_update/3 removes duplicates from the input keyword list" waits
      # on arithmetic over a closure argument that may be nil (PLAN).
      "get_and_update/3 raises on bad return value from the argument function",

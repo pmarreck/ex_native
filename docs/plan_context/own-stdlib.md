@@ -111,14 +111,14 @@ the shorter arities, and the measure counts them as injected code.
   the same message, apart from the `FunctionClauseError` messages below.
   A control mutation must be detected.
 - Elixir's `keyword_test.exs`, extracted by `tests/upstream/extract.exs`
-  with `doctest Keyword`, runs natively against our module: 13 of its 16
+  with `doctest Keyword`, runs natively against our module: 14 of its 16
   tests and 78 of its 86 doctests. The others wait on native features
   (PLAN): `Enum` in single-file programs (7 doctests that call
-  `Enum.sort/1` or `Keyword.new/2` with a range), arithmetic on a closure
-  argument that may be `nil` (one test, one doctest), and
-  `Module.__info__/1` (one test, which also subtracts lists, now native).
-  The two `equal?/2` doctests run since ordered comparison of tuples
-  became native. "supports optional comma" calls
+  `Enum.sort/1` or `Keyword.new/2` with a range) and arithmetic on a
+  closure argument that may be `nil` (one test, one doctest). The two
+  `equal?/2` doctests run since ordered comparison of tuples became
+  native, and "implements (almost) all functions in Map" since list
+  subtraction became native and `Module.__info__/1` folds at compile time. "supports optional comma" calls
   `Code.eval_string/1` and is out of scope (docs/decided-out-of-scope.md).
 - The captured `Keyword` is no longer loaded.
 
