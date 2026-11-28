@@ -4,6 +4,10 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 
 ## Reliability
 
+- [x] Build the checks and the programs they generate with the compiler built without the build revision, which forced a full rebuild for every commit and kept CI from reusing local builds, so CI stopped at its 30-minute limit on a66d114 (context: docs/plan_context/suite-time.md; done 2026-11-28 10:57 EST; commit r451).
+- [ ] Confirm CI passes within its limit on the next push, which it should now satisfy from the local suite's builds.
+- [ ] Set ./test's job parallelism from the r450 run at 64 jobs and 2 cores, and overlap its two configurations and host checks (context: docs/plan_context/suite-time.md).
+- [ ] Owner decision: enable Nix's ca-derivations here and on CI for early cutoff, so a program whose generated Rust is unchanged reuses its build after a compiler change (context: docs/plan_context/suite-time.md).
 - [ ] Explain the 90 s timeout of exnative check env-unknown-app in the prefer-safe project check on 2026-11-28, not reproduced in 60 direct runs or a rerun, which happened under heavy IO pressure; the harness now records process states at any deadline (context: docs/plan_context/check-timeouts.md).
 
 ## M11
@@ -30,7 +34,6 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 		- [ ] Run Enum in single-file programs, through our own Enum, for the 7 held-back Keyword doctests that call Enum.sort/1 or Keyword.new/2 with a range and the Integer tests digits/2 and undigits/2, which call Enum.to_list/1.
 		- [x] Compare tuples and other compound terms with ordered operators in term order, for the 2 held-back Keyword.equal?/2 doctests: tuples, proper lists and their unions with scalars, in expressions and guards, so lists:sort/1 sorts lists of tuples and both doctests run (context: docs/compatibility.md; done 2026-11-28 05:44 EST; commit r444).
 		- [ ] Compare two maps, functions or processes with ordered operators in term order, maps by size, then keys in term order, then values.
-		- [x] Support list subtraction (--/2) natively, so lists:subtract/2 builds natively too: first exactly equal element removed per right element, as on BEAM (context: docs/compatibility.md; done 2026-11-28 05:33 EST; commit r442).
 		- [x] Fold Module.__info__/1 for a literal module at compile time from the module the program uses, for the held-back test that Keyword implements (almost) all functions in Map: :functions and :macros fold to the list of the program's module, Elixir's, or our own, and the test runs natively (context: docs/compatibility.md; done 2026-11-28 05:50 EST; commit r445).
 		- [ ] Subtract long lists natively in better than quadratic time, as BEAM does with a tree once the right list is long, keeping first-occurrence removal and exact equality.
 		- [ ] Widen an improper-list argument that a recursive call extends, as returns already are, so :lists.reverse/2 onto an improper tail stabilizes instead of exceeding the nested layout limit (EXN-LIMIT); Keyword.merge/2,3 copy their checked arguments to avoid it.

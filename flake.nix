@@ -171,9 +171,13 @@
       } ''
         elixir ${./nix/unicode-case.exs} "$out"
       '';
+      # labeled = false builds the same compiler without the rN-abcdef
+      # revision, which changes with every commit, so that what depends on
+      # it is rebuilt only when the compiler's sources change.
       compilerFor = {
         triple, platform, toolchain, portable ? false, runner ? null,
         buildPkgs ? pkgs, rustflags ? muslRustFlags, variant ? "musl",
+        labeled ? true,
       }:
       let
         targetEnv = buildPkgs.lib.toUpper (builtins.replaceStrings [ "-" ] [ "_" ] triple);
@@ -198,7 +202,7 @@
         EXN_BUILD_VARIANT = variant;
         allowedReferences = if portable then [ ] else null;
         EXN_BUILD_REVISION =
-          if self ? revCount && self ? shortRev
+          if labeled && self ? revCount && self ? shortRev
           then "r${toString self.revCount}-${builtins.substring 0 6 self.shortRev}"
           else "revision unavailable";
         configurePhase = ''
@@ -237,7 +241,14 @@
           /usr/bin/codesign --verify --strict "$out/bin/exn"
         '';
       });
-      compiler = compilerFor { triple = target; platform = "linux-amd64"; toolchain = rust; };
+      # The public package carries the build revision. Checks, and the
+      # programs they generate, use the same compiler built without it: the
+      # revision differs between a commit, a working tree and CI's checkout,
+      # and in every generated program's inputs it forced a full rebuild for
+      # each commit and kept CI from reusing a local run's builds. No check
+      # asserts the revision's value.
+      compiler = compilerFor { triple = target; platform = "linux-amd64"; toolchain = rust; labeled = false; };
+      labeledCompiler = compilerFor { triple = target; platform = "linux-amd64"; toolchain = rust; };
       cliPreference = pkgs.runCommand "exnative-cli-preference-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
@@ -392,8 +403,8 @@
       } ''
         mkdir "$out"
         tar --format=ustar --mtime=@0 --owner=0 --group=0 --numeric-owner \
-          -C ${compiler}/bin -cf "$out/exn.tar" exn
-        ln -s ${compiler} "$out/compiler"
+          -C ${labeledCompiler}/bin -cf "$out/exn.tar" exn
+        ln -s ${labeledCompiler} "$out/compiler"
       '';
       portableCompiler = compilerFor {
         triple = target;
@@ -2427,7 +2438,7 @@
       packages.aarch64-darwin = macosPackages // { default = macosArm64Compiler; };
       packages.${system} = macosPackages // {
         math-libc-example = mathLibcExample;
-        default = compiler;
+        default = labeledCompiler;
         path-export = pathExport;
         inherit m0;
         hello = applications.hello;
