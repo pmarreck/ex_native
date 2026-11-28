@@ -342,30 +342,14 @@ defmodule ExNative.Frontend.Exchange do
           Enum.any?(source, &module_reference?(&1.implementation, module_name(module))),
           do: module
 
-    shimmed =
-      for module <- Stdlib.shimmed(), not Map.has_key?(modules, module), module not in added,
-          Enum.any?(source, &module_reference?(&1.implementation, module_name(module))),
-          do: module
-
-    if called == [] and shimmed == [] do
+    if called == [] do
       []
     else
       compiled = Capture.compiled_modules(for(module <- called, do: {module, Stdlib.binary(module)}))
-      shims = Map.new(shimmed, &{&1, shim_info(&1)})
-      infos = Map.new(Map.merge(compiled, shims), fn {module, info} -> {module, Map.merge(info, %{project_source: info.file, stdlib: true})} end)
+      infos = Map.new(compiled, fn {module, info} -> {module, Map.merge(info, %{project_source: info.file, stdlib: true})} end)
       definitions = module_definitions(infos, nil)
-      definitions ++ stdlib_definitions(definitions, modules, added ++ called ++ shimmed)
+      definitions ++ stdlib_definitions(definitions, modules, added ++ called)
     end
-  end
-
-  # Shims alone stand for their Erlang module when no other code of it is
-  # captured, which only a single file does.
-  defp shim_info(module) do
-    shim = Stdlib.shim(module)
-
-    %{module: module, file: shim.file, definitions: shim.definitions, erlang_natives: [], typespecs: shim.specs,
-      compile_opts: [], anonymous_origins: %{}, origin_replay: nil, with_frames: %{}, float_frames: %{},
-      receive_timeout_frames: %{}}
   end
 
   defp module_reference?(%{kind: kind, module: owner}, module) when kind in ["call", "function_ref"] and owner == module,
@@ -401,12 +385,7 @@ defmodule ExNative.Frontend.Exchange do
   # own library injected into another module, which keeps that macro's
   # module as its quote context.
   defp with_provenance(definition, info, meta) do
-    shims = Map.get(info, :shim_functions, MapSet.new())
-
     cond do
-      MapSet.member?(shims, {String.to_atom(definition.name), definition.arity}) ->
-        definition
-
       Map.get(info, :library) ->
         Map.put(definition, :provenance, "library:" <> definition.module)
 

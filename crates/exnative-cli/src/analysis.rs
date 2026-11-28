@@ -687,7 +687,7 @@ impl Adapter {
             ("erlang", "setelement", 3) => Some(Self::TupleSetElement),
             ("erlang", "element", 2) => Some(Self::ErlangElement),
             // The intrinsic that Erlang definitions of built-in functions use
-            // to report argument errors (frontend/bif).
+            // to report argument errors (frontend/stdlib).
             ("exnative_bif", "argument_error", 1) => Some(Self::BifArgumentError),
             ("erlang" | "Kernel", "bit_size", 1) => Some(Self::BitSize),
             ("erlang" | "Kernel", "byte_size", 1) => Some(Self::ByteSize),

@@ -246,6 +246,19 @@
         bash ${./tests/stdlib/check.sh} ${./tests/cli-helpers.sh} ${./tests/stdlib} ${./frontend}
         touch "$out"
       '';
+      # The standard library built natively answers as BEAM does on ordinary
+      # input to every function that compiles natively (tests/stdlib/native).
+      stdlibNative = pkgs.runCommand "exnative-stdlib-native-check" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        LANG = "C.UTF-8";
+      } ''
+        set -eu
+        elixir -r ${./tests/stdlib/native/lists.ex} -e "NativeStdlibLists.main()" > lists-beam.out
+        ${applicationFor ./tests/stdlib/native "lists" "NativeStdlibLists.main/0" bigintVendor} > lists-native.out
+        diff -u lists-beam.out lists-native.out
+        echo "native lists agreed with BEAM on $(wc -l < lists-beam.out) output lines"
+        touch "$out"
+      '';
       # The translation oracle's cases as a Mix project, its native build,
       # and a byte comparison with BEAM (tests/erlang/native.sh).
       erlangNativeProject = pkgs.runCommand "exnative-erlang-native-project" {
@@ -2339,7 +2352,7 @@
         sdk-link = macosSdkLinkCheck;
       };
       checks.${system} = {
-        inherit projectLoading erlangTranslation erlangNative stdlibDifferential;
+        inherit projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative;
         phoenixBeam = phoenixAcceptance.beamCheck;
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;

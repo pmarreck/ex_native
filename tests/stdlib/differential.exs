@@ -1,35 +1,50 @@
 # Checks ExNative's own standard library (decision 0010,
 # docs/plan_context/own-stdlib.md) against the modules it replaces, on BEAM:
 #
-# - API: each module of ours exports exactly the public functions of the
-#   module it replaces (decision 4);
-# - behavior: deterministic calls over valid and malformed input return equal
+# - API (decision 4): an Elixir module of ours exports exactly the functions
+#   the replaced module exports. An Erlang module of ours exports every
+#   function Erlang documents, and nothing the replaced module does not
+#   export; hidden internal exports, such as the reverse merges that
+#   lists:sort/1 uses, may be left out, so calling one is a compile error.
+# - Behavior: deterministic calls over valid and malformed input return equal
 #   values, or raise the same exception module with the same message. Only a
 #   FunctionClauseError's message may differ, since it names the function
 #   that had no matching clause, which may be one of our helpers
-#   (decision 3).
+#   (decision 3). Calls outside a function's documented contract, such as a
+#   sort comparator that is not an ordering, are reported but not required to
+#   agree.
 #
-# Every module the standard library provides needs a call generator below,
+# Each provided module needs a generator in calls/, named for the module,
 # so a new module cannot go unchecked.
 #
 # Usage: elixir differential.exs FRONTEND_DIR [--control]
 #
-# With --control, a deliberately changed copy of our code is checked, and the
+# With --control, deliberately changed copies of our code are checked, and the
 # run must report differences.
 [frontend | flags] = System.argv()
 control? = flags == ["--control"]
 
+# Stands in for ExNative's native intrinsic, which raises badarg reported with
+# the given argument lines, as Elixir reports a built-in function's.
+defmodule :exnative_bif do
+  def argument_error(""), do: raise(ArgumentError, "argument error")
+  def argument_error(details), do: raise(ArgumentError, "errors were found at the given arguments:\n\n" <> details)
+end
+
 defmodule StdlibDifferential do
   # Mutations for the control run: each source change must be detected.
   @controls %{
-    "keyword.ex" => {"defp truthy?(value), do: value != nil and value != false", "defp truthy?(value), do: value != nil"}
+    "keyword.ex" =>
+      {"defp truthy?(value), do: value != nil and value != false", "defp truthy?(value), do: value != nil"},
+    "integer.ex" => {"do: remainder + divisor,", "do: remainder - divisor,"},
+    "lists.ex" =>
+      {"do: :erlang.element(n, entry) == key", "do: :erlang.element(n, entry) === key"}
   }
 
   def load(frontend, control?) do
-    for path <- Path.wildcard(Path.join([frontend, "stdlib", "*.ex"])) |> Enum.sort(),
-        {module, _binary} <- compile(path, control?) do
-      module
-    end
+    elixir = Path.wildcard(Path.join([frontend, "stdlib", "*.ex"]))
+    erlang = Path.wildcard(Path.join([frontend, "stdlib", "erlang", "*.ex"]))
+    for path <- Enum.sort(elixir ++ erlang), {module, _binary} <- compile(path, control?), do: module
   end
 
   defp compile(path, false), do: Code.compile_file(path)
@@ -47,13 +62,18 @@ defmodule StdlibDifferential do
     end
   end
 
-  def public("Elixir.ExNative.Std." <> name), do: String.to_atom("Elixir." <> name)
+  def public(module) do
+    case Atom.to_string(module) do
+      "Elixir.ExNative.Std.Erlang." <> name -> String.to_atom(Macro.underscore(name))
+      "Elixir.ExNative.Std." <> name -> String.to_atom("Elixir." <> name)
+    end
+  end
 
-  def outcome(fun) do
+  def outcome(fun, ours, theirs) do
     try do
       {:ok, fun.()}
     rescue
-      error -> {:raised, error.__struct__, String.replace(Exception.message(error), "ExNative.Std.", "")}
+      error -> {:raised, error.__struct__, String.replace(Exception.message(error), inspect(ours), inspect(theirs))}
     end
   end
 
@@ -61,104 +81,70 @@ defmodule StdlibDifferential do
   def difference?({:raised, FunctionClauseError, _}, {:raised, FunctionClauseError, _}), do: false
   def difference?(_ours, _theirs), do: true
 
-  def check(ours) do
-    theirs = public(Atom.to_string(ours))
-    our_api = ours.__info__(:functions) |> Enum.sort()
-    their_api = theirs.__info__(:functions) |> Enum.sort()
-    missing = their_api -- our_api
-    extra = our_api -- their_api
-    IO.puts("api #{inspect(theirs)}: #{length(their_api)} functions, #{length(missing)} missing, #{length(extra)} extra")
-    for {name, arity} <- missing, do: IO.puts("  missing #{name}/#{arity}")
-    for {name, arity} <- extra, do: IO.puts("  extra #{name}/#{arity}")
+  # The functions ours must export, and those it may.
+  defp api(theirs) do
+    case Atom.to_string(theirs) do
+      "Elixir." <> _ ->
+        functions = theirs.__info__(:functions)
+        {functions, functions}
 
-    {calls, differences} =
-      for {name, args} <- calls(theirs), reduce: {0, 0} do
-        {calls, differences} ->
-          mine = outcome(fn -> apply(ours, name, args) end)
-          original = outcome(fn -> apply(theirs, name, args) end)
-
-          if difference?(mine, original) do
-            if differences < 20 do
-              IO.puts("  #{name}#{inspect(args, limit: 6)}\n    ours:     #{inspect(mine)}\n    original: #{inspect(original)}")
-            end
-
-            {calls + 1, differences + 1}
-          else
-            {calls + 1, differences}
-          end
-      end
-
-    IO.puts("behavior #{inspect(theirs)}: #{calls} calls, #{differences} differences")
-    {length(missing) + length(extra), differences}
-  end
-
-  # Keyword: generated keyword lists with repeated keys, malformed lists, and
-  # a non-atom key, through every public function.
-  def calls(Keyword) do
-    samples = for seed <- 1..120, do: keyword(seed)
-    odd = [[], [:a], [{"a", 1}], [{:a, 1}, {:b, 2}, :x], [{:a, 1} | :tail], [{:a, 1, 2}], [a: 1, a: 1.0], [a: 1.0, a: 1]]
-    keys = [:a, :b, :c, :d, :z, "a"]
-
-    general =
-      for kw <- samples ++ odd, other <- Enum.take(samples, 8) ++ odd, key <- keys, call <- keyword_calls(kw, other, key),
-          do: call
-
-    # Specs with repeated keys, defaults and the odd malformed entry decide
-    # which entry each key uses and the order of the defaults.
-    validation =
-      for kw <- samples ++ odd, spec <- Enum.map(1..80, &spec/1), name <- [:validate, :validate!],
-          do: {name, [kw, spec]}
-
-    general ++ validation
-  end
-
-  defp spec(seed) do
-    :rand.seed(:exsss, {seed, seed * 3 + 5, seed * 11 + 7})
-
-    for _ <- List.duplicate(nil, :rand.uniform(7) - 1) do
-      key = Enum.random([:a, :b, :c, :d])
-
-      case :rand.uniform(20) do
-        n when n <= 9 -> key
-        n when n <= 18 -> {key, n}
-        19 -> {key, 1, 2}
-        20 -> "bad"
-      end
+      _erlang ->
+        {:docs_v1, _, _, _, _, _, docs} = Code.fetch_docs(theirs)
+        documented = for {{:function, name, arity}, _, _, doc, _} <- docs, doc != :hidden, do: {name, arity}
+        {documented, theirs.module_info(:exports) -- [module_info: 0, module_info: 1]}
     end
   end
 
-  defp keyword(seed) do
-    :rand.seed(:exsss, {seed, seed * 7 + 1, seed * 13 + 2})
-    for _ <- List.duplicate(nil, :rand.uniform(7) - 1), do: {Enum.random([:a, :b, :c, :d]), :rand.uniform(9)}
+  defp generator(theirs) do
+    name = theirs |> inspect() |> String.trim_leading(":") |> Macro.underscore()
+    path = Path.join([__DIR__, "calls", name <> ".exs"])
+    if not File.regular?(path), do: raise("no call generator #{path} for #{inspect(theirs)}")
+    [{generator, _binary}] = Code.require_file(path)
+    generator
   end
 
-  defp keyword_calls(kw, other, key) do
-    even = fn {_key, value} -> rem(value, 2) == 0 end
-    triple = fn key, value1, value2 -> {key, value1, value2} end
-    pair = fn value -> {value, :updated} end
+  def check(ours) do
+    theirs = public(ours)
+    {required, allowed} = api(theirs)
+    exported = ours.__info__(:functions)
+    missing = Enum.sort(required -- exported)
+    extra = Enum.sort(exported -- allowed)
+    IO.puts("api #{inspect(theirs)}: #{length(required)} functions, #{length(missing)} missing, #{length(extra)} extra")
+    for {name, arity} <- missing, do: IO.puts("  missing #{name}/#{arity}")
+    for {name, arity} <- extra, do: IO.puts("  extra #{name}/#{arity}")
 
-    [
-      {:delete, [kw, key]}, {:delete, [kw, key, 1]}, {:delete_first, [kw, key]}, {:drop, [kw, [key, :b]]},
-      {:equal?, [kw, other]}, {:fetch, [kw, key]}, {:fetch!, [kw, key]}, {:filter, [kw, even]},
-      {:from_keys, [[key, :b], 0]}, {:get, [kw, key]}, {:get, [kw, key, :d]},
-      {:get_and_update, [kw, key, fn value -> {value, :new} end]}, {:get_and_update, [kw, key, fn _ -> :pop end]},
-      {:get_and_update, [kw, key, fn _ -> :bad end]}, {:get_and_update!, [kw, key, fn value -> {value, :new} end]},
-      {:get_and_update!, [kw, key, fn _ -> :pop end]}, {:get_lazy, [kw, key, fn -> :lazy end]},
-      {:get_values, [kw, key]}, {:has_key?, [kw, key]}, {:intersect, [kw, other]}, {:intersect, [kw, other, triple]},
-      {:keys, [kw]}, {:keyword?, [kw]}, {:map, [kw, fn {key, value} -> {key, value} end]}, {:merge, [kw, other]},
-      {:merge, [kw, other, triple]}, {:new, []}, {:new, [kw]}, {:new, [kw, fn item -> item end]}, {:pop, [kw, key]},
-      {:pop, [kw, key, :d]}, {:pop!, [kw, key]}, {:pop_first, [kw, key]}, {:pop_first, [kw, key, :d]},
-      {:pop_lazy, [kw, key, fn -> :lazy end]}, {:pop_values, [kw, key]}, {:put, [kw, key, 0]},
-      {:put_new, [kw, key, 0]}, {:put_new_lazy, [kw, key, fn -> 0 end]}, {:reject, [kw, even]},
-      {:replace, [kw, key, 0]}, {:replace!, [kw, key, 0]}, {:replace_lazy, [kw, key, pair]},
-      {:size, [kw]}, {:split, [kw, [key, :c]]}, {:split_with, [kw, even]}, {:take, [kw, [key, :c]]},
-      {:to_list, [kw]}, {:update, [kw, key, :d, pair]}, {:update!, [kw, key, pair]},
-      {:validate, [kw, [:a, :b, {:c, 3}]]}, {:validate!, [kw, [:a, :b, {:c, 3}]]},
-      {:validate, [kw, [:a, "bad", {:d, 4}]]}, {:validate!, [kw, [:a, {:d, 4}, 3]]}, {:validate!, [kw, [:a, {}, {:b, 1, 2}]]},
-      {:validate!, [kw, [{:b, 1, 2}, :a]]}, {:validate, [kw, [:b, :b, {:a, 1}, {:a, 2}, {:c}]]},
-      {:validate, [kw, [{:b, 4}, :b, {"c", 1}, :d, :a]]}, {:validate!, [kw, [:a, :b, :c, :d, {:a, 9}, {:d, 9}]]},
-      {:values, [kw]}
-    ]
+    counts =
+      Enum.reduce(generator(theirs).calls(), %{calls: 0, differences: 0, outside: 0, outside_differences: 0}, fn call, counts ->
+        {name, args, contract} =
+          case call do
+            {name, args} -> {name, args, :documented}
+            {name, args, :outside_contract} -> {name, args, :outside}
+          end
+
+        mine = outcome(fn -> apply(ours, name, args) end, ours, theirs)
+        original = outcome(fn -> apply(theirs, name, args) end, ours, theirs)
+        differs? = difference?(mine, original)
+
+        case contract do
+          :documented ->
+            if differs? and counts.differences < 20 do
+              IO.puts("  #{name}#{inspect(args, limit: 6)}\n    ours:     #{inspect(mine)}\n    original: #{inspect(original)}")
+            end
+
+            %{counts | calls: counts.calls + 1, differences: counts.differences + if(differs?, do: 1, else: 0)}
+
+          :outside ->
+            %{counts | outside: counts.outside + 1, outside_differences: counts.outside_differences + if(differs?, do: 1, else: 0)}
+        end
+      end)
+
+    IO.puts("behavior #{inspect(theirs)}: #{counts.calls} calls, #{counts.differences} differences")
+
+    if counts.outside > 0 do
+      IO.puts("outside the contract #{inspect(theirs)}: #{counts.outside} calls, #{counts.outside_differences} differ")
+    end
+
+    {length(missing) + length(extra), counts.differences}
   end
 end
 

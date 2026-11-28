@@ -1,41 +1,19 @@
-Code.require_file("erlang.exs", __DIR__)
-
 defmodule ExNative.Frontend.Stdlib do
   @moduledoc false
   # ExNative's own standard library (decision 0010,
   # docs/plan_context/own-stdlib.md). Its modules live in frontend/stdlib as
-  # ExNative.Std.<Name>, or ExNative.Std.Erlang.<Name> for an Erlang module,
-  # so compiling them never replaces a module the frontend's own VM runs.
-  # Each file is named for its module, keyword.ex for ExNative.Std.Keyword,
-  # and compiles at most once per frontend run, when a program reaches its
-  # module. Its BEAM is then rewritten so that every atom naming one of these
-  # modules names the public module instead, and the frontend uses the
-  # result as that module's library code, ahead of the installed module. The
-  # rewritten binary is never loaded.
+  # ExNative.Std.<Name>, or in frontend/stdlib/erlang as
+  # ExNative.Std.Erlang.<Name> for an Erlang module, so compiling them never
+  # replaces a module the frontend's own VM runs. Each file is named for its
+  # module, keyword.ex for ExNative.Std.Keyword and erlang/lists.ex for
+  # ExNative.Std.Erlang.Lists, and compiles at most once per frontend run,
+  # when a program reaches its module. Its BEAM is then rewritten so that
+  # every atom naming one of these modules names the public module instead,
+  # and the frontend uses the result as that module's library code, ahead of
+  # the installed module. The rewritten binary is never loaded.
 
   @prefix "Elixir.ExNative.Std."
   @directory Path.join(__DIR__, "stdlib")
-  @shims Path.join(__DIR__, "bif")
-
-  alias ExNative.Frontend.Erlang
-
-  @doc """
-  ExNative's own Erlang definitions of an Erlang module's built-in functions
-  that have no native adapter, from frontend/bif, translated like any Erlang
-  module, or nil. tests/erlang/shims.exs checks them against the BIFs.
-  """
-  def shim(module) when is_atom(module) do
-    path = Path.join(@shims, "#{module}.erl")
-
-    if File.regular?(path) do
-      {:ok, forms} = :epp.parse_file(String.to_charlist(path), [])
-      {:ok, shim} = Erlang.from_forms(forms)
-      shim
-    end
-  end
-
-  @doc "Every Erlang module with shims."
-  def shimmed, do: for(path <- Path.wildcard(Path.join(@shims, "*.erl")), do: String.to_atom(Path.basename(path, ".erl")))
 
   @doc "The rewritten BEAM of ExNative's own module, or nil."
   def binary(module) do
@@ -48,10 +26,17 @@ defmodule ExNative.Frontend.Stdlib do
   @doc "Every public module ExNative's standard library provides."
   def provided, do: Map.keys(sources())
 
+  # stdlib/keyword.ex holds Keyword and stdlib/erlang/lists.ex holds :lists.
   defp sources do
-    for path <- Path.wildcard(Path.join(@directory, "*.ex")), into: %{} do
-      {String.to_atom("Elixir." <> Macro.camelize(Path.basename(path, ".ex"))), path}
-    end
+    elixir =
+      for path <- Path.wildcard(Path.join(@directory, "*.ex")),
+          do: {String.to_atom("Elixir." <> Macro.camelize(Path.basename(path, ".ex"))), path}
+
+    erlang =
+      for path <- Path.wildcard(Path.join([@directory, "erlang", "*.ex"])),
+          do: {String.to_atom(Path.basename(path, ".ex")), path}
+
+    Map.new(elixir ++ erlang)
   end
 
   # A file must define exactly the module its name implies.

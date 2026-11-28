@@ -39,7 +39,20 @@
      "ceil_div/2 raises ArithmeticError when divisor is 0",
      "ceil_div/2 raises ArithmeticError when non-integers used as arguments",
      "parse/2",
-     "to_string/2"
+     "to_string/2",
+     "gcd/2",
+     # Held back until erlang:integer_to_list/1,2 have native adapters
+     # (PLAN): Elixir's compiler inlines Integer.to_charlist/1,2 into them.
+     {:doctests,
+      except: [
+        "Integer.to_charlist/2 (44)",
+        "Integer.to_charlist/2 (45)",
+        "Integer.to_charlist/2 (46)",
+        "Integer.to_charlist/2 (47)",
+        "Integer.to_charlist/2 (48)",
+        "Integer.to_charlist/2 (49)",
+        "Integer.to_charlist/2 (50)"
+      ]}
    ]},
   {"regex", NativeUpstreamRegex,
    [

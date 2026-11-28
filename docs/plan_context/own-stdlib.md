@@ -10,9 +10,10 @@ This note proposes how; it is approved by the owner with the decisions below.
 ...), shipped with the frontend that compiles it. Our own Erlang-module
 replacements (`lists`, `maps`, ...) are also written in Elixir there, as
 `ExNative.Std.Erlang.Lists` for `lists`, since the rule forbids only
-original code, not the Erlang module names. The Erlang definitions of
-built-in functions in `frontend/bif/` are ours too and are loaded by the
-same module, `frontend/stdlib.exs`.
+original code, not the Erlang module names. They live in
+`frontend/stdlib/erlang/`, `erlang/lists.ex` for `lists`, and define the
+module's built-in functions too, so no captured module needs Erlang
+stand-ins for its BIFs. `frontend/stdlib.exs` loads both directories.
 
 ## Naming while today's frontend remains
 
@@ -92,11 +93,10 @@ the debug information, documentation, type-check, attribute and compile
 information chunks. The rewritten binary is only read, never loaded. A
 Mix project's loader takes our module ahead of the installed one and never
 captures a module we provide; a single file gets every module of ours that
-it calls, and those modules get the `frontend/bif` shims they call.
+it calls, directly or through another of ours.
 Reachability keeps only the functions a program uses. Native adapters,
 which are ExNative's own Rust, still serve the calls they cover, such as
-`Keyword.get/2,3`. Shim definitions inside a captured Erlang module carry
-no `library:` provenance, since they are ours. Our modules write default
+`Keyword.get/2,3`. Our modules write default
 arguments out as separate definitions: otherwise Elixir's compiler generates
 the shorter arities, and the measure counts them as injected code.
 
@@ -164,3 +164,151 @@ Elixir's. All other messages are identical.
 | `validate!` | `Keyword.validate_keys/5` | `Keyword.validate/5` |
 | `values` | `Keyword.all_values/1` | `anonymous fn/1 in Keyword.values/1` |
 
+
+### lists (82 documented functions)
+
+`frontend/stdlib/erlang/lists.ex` defines Erlang's `lists` as
+`ExNative.Std.Erlang.Lists`, including its five built-in functions
+(`keyfind/3`, `keymember/3`, `keysearch/3`, `member/2`, `reverse/2`), which
+raise the `ArgumentError` lines the BIFs report through ExNative's
+`exnative_bif:argument_error/1`. It replaces the Erlang definitions of
+those BIFs that were in `frontend/bif/lists.erl`, which only filled the
+BIFs inside the captured module, and the captured `lists` is no longer
+loaded.
+
+- `tests/stdlib/differential.exs` checks every documented function and the
+  hidden `zf/2` on 7,579,824 calls over generated integer, float, atom,
+  tuple, nested, sorted, improper and non-list inputs, predicates that
+  return non-booleans, edge positions, and, for the BIFs, keys that compare
+  equal but not exactly and positions beyond the largest small integer:
+  equal values, or the same exception with the same message apart from the
+  function a `FunctionClauseError` names (table below). A control mutation
+  must be caught.
+- `tests/stdlib/native/lists.ex` calls every documented function on
+  ordinary input, plus the BIFs' argument errors, and the `stdlibNative`
+  check builds it natively and compares its output with BEAM's: 79 of the
+  82 functions agree. Three do not compile natively yet (PLAN): `concat/1`
+  needs `erlang:atom_to_list/1`, `subtract/2` needs `--/2`, and `keymap/3`
+  passes its function a tuple element whose type the analysis cannot narrow,
+  so arithmetic on it is rejected.
+- Native analysis shapes two choices. A tuple is tested in a guard
+  (`key_match?/3`), which the analysis narrows on, so `Keyword.validate/2`
+  can search a spec list that holds no tuples. Recursive helpers that build
+  a result end their base clauses in `reverse/2`, from which the analysis
+  seeds the recursive result type.
+- Erlang's errors follow from how each function walks its input, so ours
+  walks the same way: entry checks that raise `CaseClauseError`
+  (`all/2`, `any/2`, `foldl/3`, `map/2`, `keysort/2`), list comprehensions
+  that raise `{bad_filter, Value}` and `{bad_generator, Term}` (`filter/2`,
+  padding in the zips), lazy traversal (`split/2`, `sublist/2,3`,
+  `nthtail/2`), and merges that build in reverse and finish with
+  `reverse/2`, so an improper leftover list raises the BIF's
+  `ArgumentError`. `umerge/2,3` drop an element of the second list only when
+  it loses to the element just taken from the first and compares equal to
+  it, which decides their results on unsorted input too.
+
+Decision 4 for Erlang modules (owner decision 2026-11-28 01:20 EST): the
+public API is the exported functions that Erlang's documentation does not
+hide. Hidden exports are internal, nothing is supposed to depend on them,
+and reproducing them would be open-ended. `lists` hides `zf/2` (kept, a
+one-line alias of `filtermap/2`) and the reverse merges that
+`lists:sort/1` uses internally (`rmerge/2,3`, `rmerge3/3`, `rkeymerge/3`,
+`rumerge/2,3`, `rumerge3/3`, `rukeymerge/3`), which are omitted, so calling
+one is a compile error. Elixir modules keep every export, hidden or not,
+because Elixir's macros expand into calls to hidden functions in programs:
+`config_env()` becomes `Config.__env__!()`.
+
+Outside the documented contract: `sort/2` and `usort/2` are defined for
+comparators that are orderings. With one that is not, such as
+`fn a, b -> a == b end`, the result depends on the order of comparisons,
+and ours, a merge sort, can differ from Erlang's natural merge sort. The
+differential reports these calls separately (6,174 of 67,032 differ).
+
+Message differences (decision 3): on malformed input, these functions raise
+`FunctionClauseError` naming our private helper rather than OTP's. All
+other messages are identical.
+
+| Function | Ours names | OTP names |
+| --- | --- | --- |
+| `any/2` | `:lists.any_walk/2` | `:lists.any_1/2` |
+| `concat/1` | `:lists.flatmap_walk/2` | `:lists.flatmap_1/2` |
+| `dropwhile/2` | `:lists.dropwhile_walk/2` | `:lists.dropwhile_1/2` |
+| `enumerate/1` | `:lists.enumerate/3`, `:lists.enumerate_walk/3` | `:lists.enumerate_1/3` |
+| `enumerate/2` | `:lists.enumerate/3`, `:lists.enumerate_walk/3` | `:lists.enumerate_1/3` |
+| `enumerate/3` | `:lists.enumerate/3`, `:lists.enumerate_walk/3` | `:lists.enumerate_1/3` |
+| `filtermap/2` | `:lists.filtermap_walk/2` | `:lists.filtermap_1/2` |
+| `flatlength/1` | `:lists.flatlength/1`, `:lists.flatlength_walk/2` | `:lists.flatlength/2` |
+| `flatmap/2` | `:lists.flatmap_walk/2` | `:lists.flatmap_1/2` |
+| `flatten/1` | `:lists.flatten_walk/2` | `:lists.do_flatten/2` |
+| `flatten/2` | `:lists.flatten_walk/2` | `:lists.do_flatten/2` |
+| `foldl/3` | `:lists.foldl_walk/3` | `:lists.foldl_1/3` |
+| `foldr/3` | `:lists.foldr_walk/3` | `:lists.foldr_1/3` |
+| `foreach/2` | `:lists.foreach_walk/2` | `:lists.foreach_1/2` |
+| `join/2` | `:lists.join_rest/2` | `:lists.join_prepend/2` |
+| `keydelete/3` | `:lists.keydelete_walk/3` | `:lists.keydelete3/3` |
+| `keymerge/3` | `:lists.keymerge/3` | `:lists.keymerge_1/3` |
+| `keyreplace/4` | `:lists.keyreplace_walk/4` | `:lists.keyreplace3/4` |
+| `keystore/4` | `:lists.keystore_walk/4` | `:lists.keystore2/4` |
+| `keytake/3` | `:lists.keytake_walk/4` | `:lists.keytake/4` |
+| `last/1` | `:lists.last/1` | `:lists.last/2` |
+| `map/2` | `:lists.map_walk/2` | `:lists.map_1/2` |
+| `mapfoldl/3` | `:lists.mapfoldl_walk/3` | `:lists.mapfoldl_1/3` |
+| `mapfoldr/3` | `:lists.mapfoldr_walk/3` | `:lists.mapfoldr_1/3` |
+| `max/1` | `:lists.max_walk/2` | `:lists.max/2` |
+| `merge/1` | `:lists.merge2_left/5`, `:lists.merge2_right/5`, `:lists.merge_lists/1` | `:lists.merge2_1/4`, `:lists.merge2_2/5`, `:lists.mergel/2` |
+| `merge/2` | `:lists.merge2_left/5`, `:lists.merge2_right/5` | `:lists.merge2_1/4`, `:lists.merge2_2/5` |
+| `merge/3` | `:lists.merge/3`, `:lists.merge2_left/5`, `:lists.merge2_right/5` | `:lists.fmerge2_1/5`, `:lists.fmerge2_2/5`, `:lists.merge_1/3` |
+| `merge3/3` | `:lists.merge/2`, `:lists.merge2_left/5`, `:lists.merge2_right/5` | `:lists.merge2_1/4`, `:lists.merge3/3`, `:lists.merge3_1/6`, `:lists.merge3_2/6` |
+| `min/1` | `:lists.min_walk/2` | `:lists.min/2` |
+| `nth/2` | `:lists.nth/2` | `:lists.nth_1/2` |
+| `nthtail/2` | `:lists.nthtail/2` | `:lists.nthtail_1/2` |
+| `partition/2` | `:lists.partition_walk/4` | `:lists.partition_1/4` |
+| `search/2` | `:lists.search_walk/2` | `:lists.search_1/2` |
+| `split/2` | `:lists.split_walk/3` | `:lists.split/3` |
+| `splitwith/2` | `:lists.splitwith_walk/3` | `:lists.splitwith_1/3` |
+| `sublist/2` | `:lists.sublist_take/2` | `:lists.sublist_2/2` |
+| `sublist/3` | `:lists.sublist_take/2` | `:lists.sublist_2/2` |
+| `sum/1` | `:lists.sum_walk/2` | `:lists.sum/2` |
+| `takewhile/2` | `:lists.takewhile_walk/2` | `:lists.takewhile_1/2` |
+| `ukeymerge/3` | `:lists.ukeymerge/3` | `:lists.ukeymerge_1/3` |
+| `umerge/1` | `:lists.umerge2_left/7`, `:lists.umerge2_right/6`, `:lists.umerge_lists/1` | `:lists.umerge2_1/5`, `:lists.umerge2_2/4`, `:lists.umergel/3` |
+| `umerge/2` | `:lists.umerge2_left/7`, `:lists.umerge2_right/6` | `:lists.umerge2_1/5`, `:lists.umerge2_2/4` |
+| `umerge/3` | `:lists.umerge/3`, `:lists.umerge2_left/7`, `:lists.umerge2_right/6` | `:lists.ufmerge2_1/6`, `:lists.ufmerge2_2/5`, `:lists.umerge_1/3` |
+| `umerge3/3` | `:lists.umerge/2`, `:lists.umerge2_left/7`, `:lists.umerge2_right/6` | `:lists.umerge2_1/5`, `:lists.umerge3/3`, `:lists.umerge3_1/7`, `:lists.umerge3_2/7` |
+| `uniq/1` | `:lists.uniq/1`, `:lists.uniq_walk/2` | `:lists.uniq_1/2` |
+| `uniq/2` | `:lists.uniq/2`, `:lists.uniq_by/3` | `:lists.uniq_2/3` |
+| `unzip/1` | `:lists.unzip_walk/3` | `:lists.unzip/3` |
+| `unzip3/1` | `:lists.unzip3_walk/4` | `:lists.unzip3/4` |
+| `usort/2` | `:lists.usort/2` | `:lists.usort_1/3` |
+| `zf/2` | `:lists.filtermap_walk/2` | `:lists.filtermap_1/2` |
+
+### Integer (all 19 functions)
+
+`frontend/stdlib/integer.ex`. `is_odd/1` and `is_even/1` are macros that
+Elixir's compiler expands in the program, so they need no definition.
+
+- The differential agrees exactly, messages included, on all 3,467 calls.
+  Elixir's `mod/2`, `floor_div/2` and `ceil_div/2` have no type guards, so
+  non-integers raise `ArithmeticError` from the arithmetic, and
+  `extended_gcd/2` returns `{b, 0, 1}` or `{a, 1, 0}` when the other
+  argument is zero, whatever its type; ours does the same. `undigits/2`
+  rejects a digit whose magnitude reaches the base.
+- On BEAM, ours runs within a few percent of Elixir's on most calls.
+  `popcount/1` counts 32 bits per step and is 4 to 30 times faster;
+  `parse/1,2` finds the digits first and converts them with
+  `binary_to_integer/2`, 18% faster on a 955-digit number and 19% slower
+  on a short one. Natively, `Integer.parse/1,2` and `to_string/1,2` are
+  served by Rust adapters.
+- `pow/2` and `popcount/1` raise their `ArithmeticError` by dividing by
+  zero, since native code lowers neither `erlang:error(badarith)` nor a
+  raised `ArithmeticError` struct yet.
+- `to_charlist/1,2` convert `integer_to_binary/1,2`, whose digits are
+  ASCII, with `String.to_charlist/1`, which has a native adapter. Elixir's
+  compiler inlines a program's own calls to `Integer.to_charlist/1,2` into
+  `erlang:integer_to_list/1,2`, which have no adapter yet (PLAN).
+- Elixir's `integer_test.exs` runs natively against our module: 13 of its
+  17 tests and 52 of its 59 doctests. The others wait on native features
+  (PLAN): `Enum` in single-file programs (`digits/2`, `undigits/2`), the
+  `integer_to_list` adapters (`to_charlist/2` and 7 doctests), and
+  `:rand` (`extended_gcd`).
+- The captured `Integer` is no longer loaded.
