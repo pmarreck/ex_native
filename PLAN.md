@@ -2,6 +2,10 @@
 
 See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compatibility.md).
 
+## Reliability
+
+- [ ] Explain the 90 s timeout of exnative check env-unknown-app in the prefer-safe project check on 2026-11-28, not reproduced in 60 direct runs or a rerun, which happened under heavy IO pressure; the harness now records process states at any deadline (context: docs/plan_context/check-timeouts.md).
+
 ## M11
 
 - [ ] Verify the full acceptance matrix on each claimed platform and prepare the release evidence, runnable examples, and license report (on hold at owner request, 2026-11-26).
