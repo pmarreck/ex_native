@@ -394,3 +394,50 @@ directly, rather than through `proc_lib`, which is not ours.
   need the actor target.
 - The captured `Process` is no longer loaded, and the original-code measure
   no longer counts any library function in the project fixtures.
+
+### Map (all 40 documented functions)
+
+`frontend/stdlib/map.ex`. Chosen next because it was the only original
+module that the upstream fixtures still reached (`Map.update/4` in the
+comprehension tests and `Map.new/1` in the Kernel tests, 2026-11-28); the
+other fixtures reach only native adapters. It calls only BEAM built-in
+functions (`maps:find/2`, `take/2`, `put/3`, `remove/2`, `keys/1`,
+`values/1`, `to_list/1`, `from_list/1`, `from_keys/2`, `merge/2`, and
+`erlang:is_map_key/2`), never the `maps` functions written in Erlang, and
+converts other enumerables with `Enum.to_list/1` until ExNative has its
+own Enum. Lookups use a `%{^key => value}` pattern, because native
+analysis types a pattern over a value that may not be a map or over a
+union of map layouts, such as a reduce accumulator that starts as `%{}`,
+and the `maps:find/2` adapter does not accept those yet. The struct test
+in `new/1` is a `%{__struct__: module}` pattern rather than `is_struct/1`,
+whose expansion calls `erlang:map_get/2`, which has no native adapter. `map/2` and `size/1`,
+deprecated and hidden, are left out; the deprecation warnings Elixir
+prints for `from_struct/1` with a module and for `drop/2`, `split/2`, and
+`take/2` with keys that are not a list are not reproduced.
+
+- The differential agrees on 432,577 calls over maps of up to 40 entries,
+  so both of BEAM's map layouts occur, with atom, integer, float, binary,
+  and tuple keys, structs, values that are not maps, and improper or
+  non-list key collections. `drop/2` reports a value that is not a map
+  before its keys, unlike `take/2` and `split/2`, which the differential
+  found.
+- The frontend no longer captures Elixir's `Map.update/4`, `update!/3`,
+  `fetch!/2`, `new/1`, and `get/3` for single files: a module that our
+  library provides is never captured. The upstream comprehension, Kernel,
+  and Map fixtures still pass natively through ours.
+- Natively, 39 of the 40 build and match BEAM (`tests/stdlib/native/map.ex`),
+  through adapters for `maps:to_list/1`, `keys/1`, `values/1`, `remove/2`,
+  `take/2`, `merge/2`, `from_keys/2`, and `intersect/2`, to which Elixir's
+  compiler inlines `Map.intersect/2` (`analysis/maps.rs`,
+  `emit/maps.rs`). `from_struct/1` needs a struct converted to a map
+  (PLAN), and `get_and_update/3` with arithmetic on the value waits on the
+  nil-arithmetic question.
+- Native stack frames in our modules name their source relative to
+  ExNative's tree, `frontend/stdlib/map.ex`, where Elixir's name
+  `lib/map.ex`; lines differ, as the sources do. Elixir would record the
+  frontend's absolute path, which differs between builds and machines.
+- Elixir's `map_test.exs`, extracted with `doctest Map`, runs natively
+  through our module: the 8 selected tests and 57 of Map's 59 doctests.
+  The other two use a list as a map key and the update syntax
+  `%{map | key => value}` with binary keys whose values change type, which
+  native code does not support yet (PLAN).

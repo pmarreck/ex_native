@@ -7,6 +7,7 @@ mod equality;
 mod etf;
 mod exception;
 mod inspect;
+mod maps;
 mod moves;
 mod order;
 mod resource;
@@ -4771,6 +4772,7 @@ fn expression<'a>(
             let search = list_member("&_list", list.ty, needle.ty, representation.shapes);
             write!(rust, "; if {search} {{ \"true\" }} else {{ \"false\" }} }}").unwrap();
         }
+        ExprKind::Maps { .. } => maps::maps(expr, indices, rust, line, mappings, representation),
         ExprKind::ListSubtract {
             left,
             right,

@@ -88,6 +88,10 @@ impl<K: Clone + TermOrder, V: Clone> Map<K, V> {
     pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
         self.entries.get_mut(&Ordered(key.clone()))
     }
+
+    pub fn remove(&mut self, key: &K) -> Option<V> {
+        self.entries.remove(&Ordered(key.clone()))
+    }
 }
 
 impl<K: Clone + TermOrder, V: Clone, const N: usize> From<[(K, V); N]> for Map<K, V> {

@@ -36,6 +36,18 @@ defmodule ExNative.Frontend.Stdlib do
   @doc "Every public module ExNative's standard library provides."
   def provided, do: Map.keys(sources())
 
+  @doc """
+  The source file of ExNative's own module behind a public module, relative
+  to the root of ExNative's source tree, as native stack frames name it:
+  frontend/stdlib/map.ex. Elixir records a module's file relative to the
+  compiling VM's working directory, which is not an ancestor of the
+  frontend, so it would name the frontend's absolute path, which differs
+  between builds and machines.
+  """
+  def relative_file(module) do
+    Path.join(["frontend", "stdlib", Path.relative_to(Map.fetch!(sources(), module), @directory)])
+  end
+
   # stdlib/keyword.ex holds Keyword and stdlib/erlang/lists.ex holds :lists.
   defp sources do
     elixir =

@@ -285,9 +285,17 @@ for word in valid café; do
     expect_bytes beam.err ''
     mapfile -t lines <"$stdout"
     [[ ${#lines[@]} == 3 && ${lines[0]} == '&NativeMapUpdateFrame.print/1' &&
-        ${lines[1]} == lib/map.ex && ${lines[2]} =~ ^[1-9][0-9]*$ ]] || die 'wrong Map.update failure frame'
+        ${lines[1]} == true && ${lines[2]} == true ]] || die 'wrong Map.update failure frame'
     printf -v error '** (BadMapError) expected a map, got:\n\n    {:invalid, "%s"}\n\n' "$word"
     expect_bytes "$stderr" "$error"
+    # The frame names the file of the Map each runs, as a stable relative
+    # path: never the frontend's absolute build path.
+    run 0 elixir -r "$sources/map-update-frames.ex" -e "$expression" -- invalid "$word" file
+    mapfile -t lines <"$stdout"
+    [[ ${lines[1]} == lib/map.ex ]] || die "BEAM Map.update frame names ${lines[1]}"
+    run 0 "$(artifact monitor-map-update executable)" invalid "$word" file
+    mapfile -t lines <"$stdout"
+    [[ ${lines[1]} == frontend/stdlib/map.ex ]] || die "native Map.update frame names ${lines[1]}"
 done
 
 caller=$(source_line map-key-argument 'result = erlang_key(') || die 'missing map key caller'

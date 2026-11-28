@@ -7,6 +7,7 @@ mod etf;
 mod exception;
 mod inspection;
 mod known_atoms;
+mod maps;
 mod math;
 mod pattern;
 mod supervisor;
@@ -36,6 +37,7 @@ pub use app_env::{EnvCell, EnvKey};
 pub use bit_build::{BitPart, BitPartKind};
 pub use dictionary::DictAction;
 pub use inspection::InspectionDocumentLayout;
+pub use maps::{MapPart, MapsOperation};
 pub use math::MathFunction;
 pub use pattern::{
     BitDecoder, BitPosition, BitWidth, CaseClause, ClauseChecks, ClausePatternChecks,
@@ -334,6 +336,7 @@ pub enum Adapter {
     },
     MapHasKey(MapKeyCall),
     MapsFromList,
+    Maps(MapsOperation),
     MapSize,
     ListLength,
     ListEndpoint(ListEnd, ListFallback),
@@ -716,6 +719,9 @@ impl Adapter {
             ("Kernel", "is_map_key", 2) => Some(Self::MapHasKey(MapKeyCall::Kernel)),
             ("erlang", "is_map_key", 2) => Some(Self::MapHasKey(MapKeyCall::Erlang)),
             ("maps", "from_list", 1) => Some(Self::MapsFromList),
+            ("maps", name, arity) if MapsOperation::resolve(name, arity).is_some() => {
+                MapsOperation::resolve(name, arity).map(Self::Maps)
+            }
             ("erlang" | "Kernel", "map_size", 1) => Some(Self::MapSize),
             ("erlang" | "Kernel", "length", 1) => Some(Self::ListLength),
             ("List", "first", 1) => Some(Self::ListEndpoint(ListEnd::First, ListFallback::Nil)),
@@ -1024,6 +1030,7 @@ impl Adapter {
             Self::MapHasKey(MapKeyCall::Kernel) => "Kernel.is_map_key/2",
             Self::MapHasKey(MapKeyCall::Erlang) => "erlang.is_map_key/2",
             Self::MapsFromList => "maps.from_list/1",
+            Self::Maps(operation) => operation.name(),
             Self::MapSize => "Kernel.map_size/1",
             Self::ListLength => "Kernel.length/1",
             Self::ListEndpoint(end, fallback) => match (end, fallback) {
@@ -1175,6 +1182,7 @@ impl Adapter {
             | Self::MapPut { .. }
             | Self::MapHasKey(_)
             | Self::MapsFromList
+            | Self::Maps(_)
             | Self::MapSize => "typed-map",
             Self::ListLength
             | Self::ListEndpoint(..)
@@ -1701,6 +1709,9 @@ impl TypedExpr {
                 subjects: items, ..
             }
             | ExprKind::ClockTime {
+                operands: items, ..
+            }
+            | ExprKind::Maps {
                 operands: items, ..
             }
             | ExprKind::ConvertTimeUnit {
@@ -2930,6 +2941,16 @@ pub enum ExprKind {
         default: Option<Box<TypedExpr>>,
     },
     ListAppend(Box<TypedExpr>, Box<TypedExpr>),
+    /// maps:to_list/1, keys/1, values/1, remove/2, take/2, merge/2 and
+    /// from_keys/2 (analysis/maps.rs), with the built-in function's
+    /// arguments in order. `tuples` holds each map layout's entry tuple for
+    /// maps:to_list/1, and `domain` the key list's domain for from_keys/2.
+    Maps {
+        operation: MapsOperation,
+        operands: Vec<TypedExpr>,
+        tuples: Vec<Option<Type>>,
+        domain: Option<ListDomain>,
+    },
     /// `left -- right`: each element of `right` removes the first exactly
     /// equal element of `left`, as erlang:'--'/2 does.
     ListSubtract {
@@ -9268,6 +9289,7 @@ impl Analyzer<'_> {
                     ExprKind::ListAppend(Box::new(left), Box::new(right)),
                 )
             }
+            Adapter::Maps(operation) => self.lower_maps(operation, args.collect())?,
             Adapter::ListSubtract => {
                 let left = args.next().expect("resolved list subtract arity");
                 let right = args.next().expect("resolved list subtract arity");

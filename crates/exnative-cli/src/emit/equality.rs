@@ -436,9 +436,23 @@ pub(super) fn map_lookup(
     domain: Type,
     representation: Representation<'_>,
 ) -> String {
+    map_key_call(map, "get", key, source, domain, representation)
+}
+
+/// `map.method(key)` for a key of type `source` in a map whose keys are
+/// `domain`, converting the key, or dispatching on a union of key types;
+/// `None` when no key of `source` can be in the map.
+pub(super) fn map_key_call(
+    map: &str,
+    method: &str,
+    key: &str,
+    source: Type,
+    domain: Type,
+    representation: Representation<'_>,
+) -> String {
     let shapes = representation.shapes;
     if source == domain {
-        return format!("{map}.get({key})");
+        return format!("{map}.{method}({key})");
     }
     if !shapes.overlaps(source, domain) {
         return "None".into();
@@ -446,7 +460,7 @@ pub(super) fn map_lookup(
     if let (Type::Shape(id), Some(Shape::Union(members))) = (source, shapes.get(source)) {
         let mut lookup = format!("match {key} {{ ");
         for (index, member) in members.iter().enumerate() {
-            let found = map_lookup(map, "_key_member", *member, domain, representation);
+            let found = map_key_call(map, method, "_key_member", *member, domain, representation);
             write!(lookup, "Shape{id}::V{index}(_key_member) => {found}, ").unwrap();
         }
         lookup.push('}');
@@ -458,5 +472,5 @@ pub(super) fn map_lookup(
         format!("*({key})")
     };
     let key = coerce(&key, source, domain, shapes);
-    format!("{map}.get(&({key}))")
+    format!("{map}.{method}(&({key}))")
 }

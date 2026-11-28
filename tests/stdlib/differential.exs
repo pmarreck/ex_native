@@ -44,6 +44,8 @@ defmodule StdlibDifferential do
       {"defp truthy?(value), do: value != nil and value != false", "defp truthy?(value), do: value != nil"},
     "config.ex" => {"      else: value2", "      else: value1"},
     "integer.ex" => {"do: remainder + divisor,", "do: remainder - divisor,"},
+    "map.ex" => {"{:ok, value1} -> merge_with(rest, :maps.put(key, fun.(key, value1, value2), merged), fun)",
+                 "{:ok, value1} -> merge_with(rest, :maps.put(key, fun.(key, value2, value1), merged), fun)"},
     "process.ex" => {"defp nillify(:undefined), do: nil", "defp nillify(:undefined), do: :undefined"},
     "timer.ex" => {"def minutes(minutes), do: 60_000 * minutes", "def minutes(minutes), do: 60_001 * minutes"},
     "lists.ex" =>

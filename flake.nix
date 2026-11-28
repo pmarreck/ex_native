@@ -300,7 +300,10 @@
         elixir -r ${./tests/stdlib/native/float_scientific.ex} -e "NativeFloatScientific.main()" > scientific-beam.out
         ${applicationFor ./tests/stdlib/native "float_scientific" "NativeFloatScientific.main/0" bigintVendor} > scientific-native.out
         diff -u scientific-beam.out scientific-native.out
-        echo "native lists, timer, Process, time functions, list subtraction, term order, module info and float formatting agreed with BEAM on $(cat lists-beam.out timer-beam.out process-beam.out time-beam.out time-actor-beam.out subtract-beam.out order-beam.out info-beam.out scientific-beam.out | wc -l) output lines"
+        elixir -r ${./tests/stdlib/native/map.ex} -e "NativeStdlibMap.main()" > map-beam.out
+        ${applicationWith ./tests/stdlib/native "map" "NativeStdlibMap.main/0" { cargoVendor = bigintVendor; ryu = floatShort; }} > map-native.out
+        diff -u map-beam.out map-native.out
+        echo "native lists, timer, Process, Map, time functions, list subtraction, term order, module info and float formatting agreed with BEAM on $(cat lists-beam.out timer-beam.out process-beam.out map-beam.out time-beam.out time-actor-beam.out subtract-beam.out order-beam.out info-beam.out scientific-beam.out | wc -l) output lines"
         touch "$out"
       '';
       # The translation oracle's cases as a Mix project, its native build,
@@ -1468,7 +1471,7 @@
             inherit actorVendor;
           };
           monitor-map-update = applicationTargetWith "actor" ./tests/m9 "map-update-frames" "NativeMapUpdateFrame.main/0" {
-            inherit actorVendor;
+            actorVendor = actorBigintVendor;
           };
           monitor-map-key-argument = applicationTargetWith "actor" ./tests/m9 "map-key-argument" "NativeMapKeyArgument.main/0" {
             inherit actorVendor;
@@ -1575,7 +1578,7 @@
         set -eu
         ${applicationFor upstreamFixtures "bitwise" "NativeUpstreamBitwise.main/0" null} > bitwise.out
         ${applicationFor upstreamFixtures "range" "NativeUpstreamRange.main/0" null} > range.out
-        ${applicationFor upstreamFixtures "map" "NativeUpstreamMap.main/0" null} > map.out
+        ${applicationFor upstreamFixtures "map" "NativeUpstreamMap.main/0" bigintVendor} > map.out
         ${applicationFor upstreamFixtures "kernel" "NativeUpstreamKernel.main/0" null} > kernel.out
         ${applicationWith upstreamFixtures "integer" "NativeUpstreamInteger.main/0" { cargoVendor = bigintVendor; ryu = floatShort; }} > integer.out
         ${applicationWith upstreamFixtures "regex" "NativeUpstreamRegex.main/0" { pcre2 = regexPcre2.out; }} > regex.out

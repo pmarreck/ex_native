@@ -11,9 +11,11 @@
 // choose keys that collide. Every key type goes through the same keyed PRF: the
 // index never shows its order, but it must still resist flooding.
 //
-// There is no removal yet. When there is, deleting should leave a tombstone in
-// the array and compact it when tombstones outnumber live entries, which keeps
-// removal amortized constant time instead of shifting the array.
+// Removal shifts the later entries down, which keeps insertion order, and
+// rebuilds the index, so it costs time linear in the map's size, as copying a
+// shared map before updating it already does. Leaving a tombstone in the array
+// and compacting it when tombstones outnumber live entries would make removal
+// from a uniquely owned map amortized constant time (PLAN).
 //
 // Copying: a shared map that is updated is copied whole (Rc::make_mut), which
 // costs time linear in its size. Updating a uniquely owned map does not copy.
@@ -218,6 +220,18 @@ impl<K: Clone + Eq + Hash, V: Clone> Map<K, V> {
         let position = self.position(key)?;
         Some(&mut self.entries[position].1)
     }
+
+    pub fn remove<Q: Eq + Hash + ?Sized>(&mut self, key: &Q) -> Option<V>
+    where
+        K: Borrow<Q>,
+    {
+        let position = self.position(key)?;
+        let (_, value) = self.entries.remove(position);
+        self.index = (self.entries.len() > SCAN_LIMIT).then(|| {
+            Index::with_entries(self.entries.iter().map(|(key, _)| key_hash(key)).collect())
+        });
+        Some(value)
+    }
 }
 
 impl<K: Clone + Eq + Hash, V: Clone, const N: usize> From<[(K, V); N]> for Map<K, V> {
@@ -293,6 +307,27 @@ mod tests {
             assert_eq!(map.get(&2), Some(&99));
             assert_eq!(map.get(&3), Some(&77));
             assert_eq!(map.len(), size);
+        }
+    }
+
+    #[test]
+    fn removal_keeps_the_order_of_the_rest_and_their_lookups() {
+        for size in [5usize, 17, 40] {
+            let mut map: Map<usize, usize> = (0..size).map(|n| (n, n * 10)).collect();
+            assert_eq!(map.remove(&1), Some(10));
+            assert_eq!(map.remove(&1), None);
+            assert_eq!(map.remove(&size), None);
+            let rest: Vec<_> = (0..size).filter(|&n| n != 1).collect();
+            assert_eq!(keys(&map), rest);
+            // Every later key moved down a position and is still found.
+            for &key in &rest {
+                assert_eq!(map.get(&key), Some(&(key * 10)));
+            }
+            assert_eq!(map.len(), size - 1);
+            // A removed key inserted again goes to the end.
+            assert_eq!(map.insert(1, 11), None);
+            assert_eq!(keys(&map).last(), Some(&1));
+            assert_eq!(map.get(&1), Some(&11));
         }
     }
 

@@ -346,7 +346,10 @@ defmodule ExNative.Frontend.Exchange do
       []
     else
       compiled = Capture.compiled_modules(for(module <- called, do: {module, Stdlib.binary(module)}))
-      infos = Map.new(compiled, fn {module, info} -> {module, Map.merge(info, %{project_source: info.file, stdlib: true})} end)
+      infos =
+        Map.new(compiled, fn {module, info} ->
+          {module, Map.merge(info, %{project_source: info.file, stdlib: true, relative_file: Stdlib.relative_file(Stdlib.public(module))})}
+        end)
       definitions = module_definitions(infos, nil)
       definitions ++ stdlib_definitions(definitions, modules, added ++ called)
     end
@@ -369,8 +372,13 @@ defmodule ExNative.Frontend.Exchange do
       {BadArityError, [{"Exception", "message", 1}], [{:message, 1}, {:count, 2}], false}
     ]
 
+    # A module that ExNative's own standard library provides is never
+    # captured: ours serves the program instead.
+    provided = Stdlib.provided()
+
     for {library, references, required, adapter_fallback?} <- libraries,
         not Map.has_key?(modules, library),
+        library not in provided,
         Enum.any?(references, fn {module, name, arity} ->
           Enum.any?(source, &function_reference?(&1.implementation, module, name, arity))
         end),

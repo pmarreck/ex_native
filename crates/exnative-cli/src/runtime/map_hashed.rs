@@ -107,6 +107,16 @@ impl<K, V> Map<K, V> {
         let slot = self.slot(key).ok()?;
         self.entries.get_mut(&slot).map(|(_, value)| value)
     }
+
+    // A lookup scans every entry with the key's hash, so removing one from the
+    // middle of a collision chain leaves the others findable.
+    pub fn remove<Q: Eq + Hash + ?Sized>(&mut self, key: &Q) -> Option<V>
+    where
+        K: Borrow<Q>,
+    {
+        let slot = self.slot(key).ok()?;
+        self.entries.remove(&slot).map(|(_, value)| value)
+    }
 }
 
 impl<K: Clone + Eq + Hash, V: Clone> Map<K, V> {
