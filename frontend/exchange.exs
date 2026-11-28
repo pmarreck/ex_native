@@ -1,5 +1,7 @@
+Code.require_file("stdlib.exs", __DIR__)
+
 defmodule ExNative.Frontend.Exchange do
-  alias ExNative.Frontend.{Bindings, Capture, Closures, EnumerableDelegates}
+  alias ExNative.Frontend.{Bindings, Capture, Closures, EnumerableDelegates, Stdlib}
 
   # Matches the compiler's frame limit.
   @max_frame 512 * 1024 * 1024
@@ -18,8 +20,10 @@ defmodule ExNative.Frontend.Exchange do
   )
 
   def write(source_path, output, entry \\ nil) do
+    single_file? = not File.dir?(source_path)
+
     {result, diagnostics} =
-      if File.dir?(source_path) do
+      if not single_file? do
         apply(ExNative.Frontend.Project, :compile, [source_path, entry])
       else
         Capture.compile(File.read!(source_path), source_path)
@@ -30,7 +34,7 @@ defmodule ExNative.Frontend.Exchange do
     packet =
       case result do
         {:ok, %{modules: modules, script_entry: entry} = project} ->
-          packet = %{status: "ok", functions: definitions(modules, source_path), diagnostics: diagnostics}
+          packet = %{status: "ok", functions: definitions(modules, source_path, single_file?), diagnostics: diagnostics}
           packet = add_project(packet, project, source_path)
 
           case entry do
@@ -117,12 +121,14 @@ defmodule ExNative.Frontend.Exchange do
     end
   end
 
-  defp definitions(modules, file) do
+  defp definitions(modules, file, single_file?) do
     source = module_definitions(modules, file, module_params_table(modules))
+    # A Mix project's loader already takes the modules of ours it reaches.
+    stdlib = if single_file?, do: stdlib_definitions(source, modules, []), else: []
     replays = for {module, %{origin_replay: replay}} <- modules, is_function(replay, 0),
       into: %{}, do: {Atom.to_string(module), replay}
 
-    (source ++ library_definitions(source, modules))
+    (source ++ stdlib ++ library_definitions(source, modules))
     |> EnumerableDelegates.add()
     |> Closures.lift(replays)
     |> Enum.map(&%{&1 | implementation: Bindings.normalize(&1.implementation)})
@@ -174,7 +180,12 @@ defmodule ExNative.Frontend.Exchange do
             :error -> definition
           end
 
-        definition = if Map.get(info, :library), do: Map.put(definition, :adapter_fallback, true), else: definition
+        # A native adapter, which is ExNative's own code, still serves a call
+        # it covers ahead of a library definition, ours or captured.
+        definition =
+          if Map.get(info, :library) || Map.get(info, :stdlib),
+            do: Map.put(definition, :adapter_fallback, true),
+            else: definition
         definition = with_provenance(definition, info, meta)
 
         if name == :inspect and arity == 2 and String.starts_with?(module, "Inspect.")
@@ -322,6 +333,48 @@ defmodule ExNative.Frontend.Exchange do
     found
   end
 
+  # The modules of ExNative's own standard library that a single file calls,
+  # directly or through another of them, whole; reachability keeps only the
+  # functions the program uses.
+  defp stdlib_definitions(source, modules, added) do
+    called =
+      for module <- Stdlib.provided(), not Map.has_key?(modules, module), module not in added,
+          Enum.any?(source, &module_reference?(&1.implementation, module_name(module))),
+          do: module
+
+    shimmed =
+      for module <- Stdlib.shimmed(), not Map.has_key?(modules, module), module not in added,
+          Enum.any?(source, &module_reference?(&1.implementation, module_name(module))),
+          do: module
+
+    if called == [] and shimmed == [] do
+      []
+    else
+      compiled = Capture.compiled_modules(for(module <- called, do: {module, Stdlib.binary(module)}))
+      shims = Map.new(shimmed, &{&1, shim_info(&1)})
+      infos = Map.new(Map.merge(compiled, shims), fn {module, info} -> {module, Map.merge(info, %{project_source: info.file, stdlib: true})} end)
+      definitions = module_definitions(infos, nil)
+      definitions ++ stdlib_definitions(definitions, modules, added ++ called ++ shimmed)
+    end
+  end
+
+  # Shims alone stand for their Erlang module when no other code of it is
+  # captured, which only a single file does.
+  defp shim_info(module) do
+    shim = Stdlib.shim(module)
+
+    %{module: module, file: shim.file, definitions: shim.definitions, erlang_natives: [], typespecs: shim.specs,
+      compile_opts: [], anonymous_origins: %{}, origin_replay: nil, with_frames: %{}, float_frames: %{},
+      receive_timeout_frames: %{}}
+  end
+
+  defp module_reference?(%{kind: kind, module: owner}, module) when kind in ["call", "function_ref"] and owner == module,
+    do: true
+
+  defp module_reference?(value, module) when is_map(value), do: module_reference?(Map.values(value), module)
+  defp module_reference?(value, module) when is_list(value), do: Enum.any?(value, &module_reference?(&1, module))
+  defp module_reference?(_value, _module), do: false
+
   defp library_definitions(source, modules) do
     libraries = [
       {Map, [{"Map", "update", 4}], [{:update, 4}], false},
@@ -348,7 +401,12 @@ defmodule ExNative.Frontend.Exchange do
   # own library injected into another module, which keeps that macro's
   # module as its quote context.
   defp with_provenance(definition, info, meta) do
+    shims = Map.get(info, :shim_functions, MapSet.new())
+
     cond do
+      MapSet.member?(shims, {String.to_atom(definition.name), definition.arity}) ->
+        definition
+
       Map.get(info, :library) ->
         Map.put(definition, :provenance, "library:" <> definition.module)
 
@@ -839,6 +897,11 @@ defmodule ExNative.Frontend.Exchange do
            ]}, id, file, origin) do
     %{kind: "atom_words", value: expression(value, id <> ".words", file, origin)}
   end
+
+  # quote expands to a call of elixir_quote:validate_quote/1, which returns
+  # its argument unchanged and exists only for Elixir's type checker.
+  defp node({{:., _, [:elixir_quote, :validate_quote]}, _, [quoted]}, id, file, origin),
+    do: node(quoted, id, file, origin)
 
   defp node({{:., _, [:erlang, :error]}, _, [{{:., _, [module, name]}, _, [message]} | rest]},
          id, file, origin)

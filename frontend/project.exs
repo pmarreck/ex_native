@@ -1,6 +1,7 @@
 Code.require_file("reach.exs", __DIR__)
 Code.require_file("erlang.exs", __DIR__)
 Code.require_file("runtime_config.exs", __DIR__)
+Code.require_file("stdlib.exs", __DIR__)
 
 defmodule ExNative.Frontend.MacroTracer do
   @moduledoc false
@@ -44,10 +45,12 @@ end
 
 defmodule ExNative.Frontend.Project do
   @moduledoc false
-  alias ExNative.Frontend.{Capture, Erlang, Reach, RuntimeConfig}
+  alias ExNative.Frontend.{Capture, Erlang, Reach, RuntimeConfig, Stdlib}
 
   # The application key of library modules captured from the code path.
   @library {:exnative, :library}
+  # The application key of modules from ExNative's own standard library.
+  @stdlib {:exnative, :stdlib}
 
   def compile(path, entry \\ nil) do
     {result, emitted} =
@@ -136,7 +139,13 @@ defmodule ExNative.Frontend.Project do
     end
 
     {reachable, functions, library} = reachable(loaded, roots, applications, entry)
-    loaded = loaded ++ for({module, {binary, info}} <- library, do: {@library, module, binary, Map.put(info, :library, true)})
+    loaded =
+      loaded ++
+        for {module, {binary, info}} <- library do
+          if Stdlib.binary(module),
+            do: {@stdlib, module, binary, info},
+            else: {@library, module, binary, Map.put(info, :library, true)}
+        end
 
     for {_app, module, _binary, %{translation_error: reason}} <- loaded, MapSet.member?(reachable, module) do
       raise ArgumentError, "cannot translate reached Erlang module #{inspect(module)}: #{reason}"
@@ -155,6 +164,7 @@ defmodule ExNative.Frontend.Project do
           for {module, info} <- Map.merge(compiled, translated), into: %{} do
             info = Map.put(info, :project_source, info.file)
             info = if app == @library, do: Map.put(info, :library, true), else: info
+            info = if app == @stdlib, do: Map.put(info, :stdlib, true), else: info
             info =
               if app in roots do
                 Map.put(info, :entry_source, entry_source)
@@ -267,7 +277,14 @@ defmodule ExNative.Frontend.Project do
           Map.has_key?(graph, module),
           mfa <- Reach.public(module, graph),
           do: mfa
-    roots = root_functions ++ callbacks ++ entry_roots(entry, graph)
+    # A build with an entry converts what the entry and the application
+    # callbacks reach, which is all the compiler analyzes; one without, what
+    # every function of the root project reaches.
+    roots =
+      case entry_roots(entry, graph) do
+        [] -> root_functions ++ callbacks
+        entry_functions -> entry_functions ++ callbacks
+      end
     {graph, library, stop} = library_waves(graph, roots)
     state = Reach.walk(graph, roots, stop)
     {MapSet.union(state.modules, MapSet.new(root_modules)), state.seen, library}
@@ -332,7 +349,21 @@ defmodule ExNative.Frontend.Project do
 
   # A standard library or OTP module with debug information. Preloaded
   # modules, protocols, and modules that do not translate stay external.
+  # ExNative's own module comes first, and an installed module is never
+  # captured once ours exists, so a function ours lacks is a compile error
+  # (decision 0010).
   defp library_module(module) do
+    case Stdlib.binary(module) do
+      nil ->
+        installed_module(module)
+
+      binary ->
+        [{^module, info}] = debug_info(binary)
+        {binary, info}
+    end
+  end
+
+  defp installed_module(module) do
     with path when is_list(path) <- :code.which(module),
          {:ok, binary} <- File.read(path),
          [{^module, info}] <- debug_info(binary),
@@ -346,17 +377,11 @@ defmodule ExNative.Frontend.Project do
     _ -> nil
   end
 
-  @shims Path.join(__DIR__, "bif")
-
   # Erlang definitions in frontend/bif replace the NIF stubs of built-in
   # functions that have no native adapter. Shim names must not collide with
   # the module's own functions.
   defp with_shims(module, %{erlang_natives: natives} = info) do
-    path = Path.join(@shims, "#{module}.erl")
-
-    if File.regular?(path) do
-      {:ok, forms} = :epp.parse_file(String.to_charlist(path), [])
-      {:ok, shim} = Erlang.from_forms(forms)
+    if shim = Stdlib.shim(module) do
       defined = MapSet.new(info.definitions, &elem(&1, 0))
 
       for {key, _, _, _} <- shim.definitions, MapSet.member?(defined, key) do
@@ -364,7 +389,9 @@ defmodule ExNative.Frontend.Project do
       end
 
       shimmed = MapSet.new(shim.definitions, &elem(&1, 0))
+      # Shims are ExNative's own code, not the module's.
       %{info | definitions: info.definitions ++ shim.definitions, erlang_natives: Enum.reject(natives, &MapSet.member?(shimmed, &1))}
+      |> Map.put(:shim_functions, shimmed)
     else
       info
     end

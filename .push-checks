@@ -31,3 +31,4 @@ checks.x86_64-linux.phoenixBeam
 checks.x86_64-linux.projectLoading
 checks.x86_64-linux.erlangTranslation
 checks.x86_64-linux.erlangNative
+checks.x86_64-linux.stdlibDifferential

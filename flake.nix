@@ -240,6 +240,12 @@
         bash ${./tests/erlang/check.sh} ${./tests/cli-helpers.sh} ${./tests/erlang} ${./frontend}
         touch "$out"
       '';
+      stdlibDifferential = pkgs.runCommand "exnative-stdlib-differential-check" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+      } ''
+        bash ${./tests/stdlib/check.sh} ${./tests/cli-helpers.sh} ${./tests/stdlib} ${./frontend}
+        touch "$out"
+      '';
       # The translation oracle's cases as a Mix project, its native build,
       # and a byte comparison with BEAM (tests/erlang/native.sh).
       erlangNativeProject = pkgs.runCommand "exnative-erlang-native-project" {
@@ -1476,12 +1482,18 @@
       etfIntegerWorker = applicationFor ./examples "etf-integer-worker" "ExNativeEtfIntegerWorker.main/0" bigintVendor;
       etfAtomWorker = applicationFor ./examples "etf-atom-worker" "ExNativeEtfAtomWorker.main/0" null;
       etfTermWorker = applicationFor ./examples "etf-term-worker" "ExNativeEtfTermWorker.main/0" bigintVendor;
+      # The extractor and its selection only, so unrelated fixture edits do not
+      # regenerate the upstream fixtures.
+      upstreamExtractor = pkgs.lib.fileset.toSource {
+        root = ./tests/upstream;
+        fileset = pkgs.lib.fileset.unions [ ./tests/upstream/extract.exs ./tests/upstream/selection.exs ];
+      };
       upstreamFixtures = pkgs.runCommand "exnative-upstream-fixtures" {
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
         LANG = "C.UTF-8";
       } ''
-        elixir ${./tests/upstream/extract.exs} ${elixir.src}/lib/elixir/test/elixir "$out"
+        elixir ${upstreamExtractor}/extract.exs ${elixir.src}/lib/elixir/test/elixir "$out"
       '';
       upstreamCodepoints = applicationFor ./tests/upstream "grapheme-range" "NativeUtf8Traversal.codepoints/0" null;
       upstreamAsciiCase = applicationFor ./tests/upstream "string-case" "NativeStringCase.ascii/0" null;
@@ -1501,6 +1513,7 @@
         ${applicationFor upstreamFixtures "list" "NativeUpstreamList.main/0" null} > list.out
         ${applicationFor upstreamFixtures "string" "NativeUpstreamString.main/0" graphemeVendor} > string.out
         ${applicationFor upstreamFixtures "sigils" "NativeUpstreamSigils.main/0" null} > sigils.out
+        ${applicationFor upstreamFixtures "keyword" "NativeUpstreamKeyword.main/0" bigintVendor} > keyword.out
         ${applicationFor upstreamFixtures "with" "NativeUpstreamWith.main/0" bigintVendor} > with.out
         ${applicationFor upstreamFixtures "comprehension" "NativeUpstreamComprehension.main/0" bigintVendor} > comprehension.out
         ${applicationWith upstreamFixtures "inspect" "NativeUpstreamInspect.main/0" { pcre2 = regexPcre2.out; ryu = floatShort; }} > inspect.out
@@ -1532,6 +1545,7 @@
         ${applicationWith ./tests/upstream "regex-effects" "NativeRegexEffects.names_only/0" { pcre2 = regexPcre2.out; }} > names-native.out
         diff -u names-beam.out names-native.out
         diff -u ${upstreamFixtures}/list.cases list.out
+        diff -u ${upstreamFixtures}/keyword.cases keyword.out
         diff -u ${upstreamFixtures}/string.cases string.out
         args=("" "olá Straße" "İIİıi" "Σ ΣΣ AΣ́ Σ’Α' AΣ'" "ⅠΣ ⅠΣⅠ" "ὈΔΥΣΣΕΎΣ" "ﬄ ﬃ ᲊ Ᲊ")
         elixir -r ${./tests/upstream/string-case.ex} -e "NativeStringCase.main()" -- "''${args[@]}" > string-case-beam.out
@@ -2325,7 +2339,7 @@
         sdk-link = macosSdkLinkCheck;
       };
       checks.${system} = {
-        inherit projectLoading erlangTranslation erlangNative;
+        inherit projectLoading erlangTranslation erlangNative stdlibDifferential;
         phoenixBeam = phoenixAcceptance.beamCheck;
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;

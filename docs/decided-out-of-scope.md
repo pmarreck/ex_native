@@ -16,3 +16,4 @@ not fix, since Elixir guarantees no map order (owner, 2026-11-27).
 
 | Date | Suite | Test | Reason | Owner review |
 |---|---|---|---|---|
+| 2026-11-27 | Elixir 1.20.5 `keyword_test.exs` | "supports optional comma" | Calls `Code.eval_string/1`, which evaluates Elixir source at run time and so needs Elixir's compiler inside the program; a native program has none. The comma syntax itself is parsed by the frontend at compile time. | Pending |

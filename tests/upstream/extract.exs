@@ -3,254 +3,7 @@ defmodule NativeUpstreamExtract do
     File.mkdir_p!(output)
     ExUnit.start(autorun: false, seed: 0)
 
-    for {file, module, cases} <- [
-          {"bitwise", NativeUpstreamBitwise, :all},
-          {"range", NativeUpstreamRange, ["fields", "inspect"]},
-          {"map", NativeUpstreamMap,
-           ["maps in attributes", "maps keywords and atoms", "maps with variables",
-            "map_size/1", "update maps", "map dot access", "variable keys", "structs"]},
-          {"kernel", NativeUpstreamKernel,
-           [
-             "op ambiguity",
-             "^",
-             "match?/2",
-             "binding/0 and binding/1",
-             "then/2",
-             "and/2",
-             "or/2",
-             "tl/1",
-             "hd/1",
-             "is_map_key/2",
-             "=/2 can be reassigned",
-             "=/2 can be reassigned inside a list",
-             "=/2 can be reassigned inside a keyword list",
-             "=/2 can be reassigned inside a call",
-             "=/2 can be reassigned inside a multi-argument call",
-             "=/2 ++/2 works in matches"
-           ]},
-          {"integer", NativeUpstreamInteger,
-           [
-             "is_odd/1",
-             "is_even/1",
-             "mod/2",
-             "mod/2 raises ArithmeticError when divisor is 0",
-             "floor_div/2",
-             "floor_div/2 raises ArithmeticError when divisor is 0",
-             "floor_div/2 raises ArithmeticError when non-integers used as arguments",
-             "ceil_div/2",
-             "ceil_div/2 raises ArithmeticError when divisor is 0",
-             "ceil_div/2 raises ArithmeticError when non-integers used as arguments",
-             "parse/2",
-             "to_string/2"
-           ]},
-          {"regex", NativeUpstreamRegex,
-           [
-             "multiline",
-             "precedence",
-             "backreference",
-             "export",
-             "source",
-             "literal source",
-             "Unicode",
-             "compile/1",
-             "compile/1 with Erlang options",
-             "compile!/1",
-             "opts/1",
-             "names/1",
-             "match?/2",
-             "named_captures/2",
-             "run/2",
-             "run/3 with :all_names as the value of the :capture option",
-             "run/3 with :index as the value of the :return option",
-             "run/3 with :offset",
-             "scan/2",
-             "scan/2 with :all_names as the value of the :capture option",
-             "scan/2 with :offset",
-             "split/2,3",
-             "split/3 with the :on option",
-             "split/3 with the :include_captures option",
-             "replace/3,4",
-             "escape"
-           ]},
-          {"list", NativeUpstreamList,
-           [
-             "cons cell precedence",
-             "wrap/1",
-             "improper?/1",
-             "flatten/1",
-             "flatten/2",
-             "duplicate/2",
-             "first/1",
-             "first/2",
-             "first!/1",
-             "last/1",
-             "last/2",
-             "last!/1"
-           ]},
-          {"string", NativeUpstreamString,
-           [
-             "split_at/2",
-             "split_at/2 with malformed",
-             "graphemes/1",
-             "next_grapheme/1",
-             "first/1",
-             "last/1",
-             "length/1",
-             "at/2",
-             "slice/3",
-             "reverse/1",
-             "codepoints/1",
-             "next_codepoint/1",
-             "duplicate/2",
-             "trim/1,2",
-             "trim_leading/1,2",
-             "trim_trailing/1,2",
-             "myers_difference/2",
-             "starts_with?/2",
-             "ends_with?/2",
-             "contains?/2",
-             "upcase/1",
-             "upcase/1 with UTF-8",
-             "upcase/1 with UTF-8 multibyte",
-             "upcase/1 with ascii",
-             "upcase/1 with turkic",
-             "downcase/1",
-             "downcase/1 with UTF-8",
-             "downcase/1 with greek final sigma",
-             "downcase/1 with ascii",
-             "downcase/1 with turkic"
-           ]},
-          {"kernel/sigils", NativeUpstreamSigils,
-           [
-             "sigil s",
-             "sigil s with heredoc",
-             "sigil S",
-             "sigil S newline",
-             "sigil S with heredoc",
-             "sigil c",
-             "sigil C",
-             "sigils matching"
-           ]},
-          {"kernel/with", NativeUpstreamWith,
-           [
-             "basic with",
-             "matching with",
-             "with guards",
-             "pin matching with",
-             "pin matching with multiple else",
-             "two levels with",
-             "binding inside with",
-             "does not leak variables to else",
-             "with shadowing",
-             "with extra guards",
-             "else conditions",
-             "else conditions with match error"
-           ]},
-          {"kernel/comprehension", NativeUpstreamComprehension,
-           [
-             "for comprehensions",
-             "for comprehensions with matching",
-             "for comprehensions with pin matching",
-             "for comprehensions with guards",
-             "for comprehensions with guards and filters",
-             "for comprehensions with map key matching",
-             "for comprehensions with filters",
-             "nested for comprehensions with unique values",
-             "for comprehensions with nilly filters",
-             "for comprehensions with errors on filters",
-             "for comprehensions with variables in filters",
-             "for comprehensions with two enum generators",
-             "for comprehensions with two enum generators and filters",
-             "for comprehensions generators precedence",
-             "for comprehensions with shadowing",
-             "for comprehensions with binary, enum generators and filters",
-             "for comprehensions into list",
-             "for comprehensions into binary",
-             "for comprehensions into dynamic binary",
-             "for comprehensions of map into map",
-             "for comprehensions with reduce, generators and filters",
-             "for comprehensions with matched reduce",
-             "list for comprehensions",
-             "list for comprehensions with matching",
-             "list for comprehensions with filters",
-             "list for comprehensions with nilly filters",
-             "list for comprehensions with variables in filters",
-             "list for comprehensions into list",
-             "list for comprehensions into binary",
-             "list for comprehensions into dynamic binary",
-             "list for comprehensions with reduce, generators and filters",
-             "binary for comprehensions",
-             "binary for comprehensions with inner binary",
-             "binary for comprehensions with two generators",
-             "binary for comprehensions into list",
-             "binary for comprehensions into binary",
-             "binary for comprehensions into dynamic binary",
-             "binary for comprehensions with literal matches",
-             "binary for comprehensions with variable size",
-             "binary for comprehensions with chunk matching",
-             "binary for comprehensions with reduce, generators and filters"
-           ]},
-          {"inspect", NativeUpstreamInspect,
-           [
-             "basic",
-             "empty",
-             "true, false, nil",
-             "with uppercase letters",
-             "aliases",
-             "with integers",
-             "with trailing ? or !",
-             "operators",
-             "::",
-             "with @",
-             "others",
-             "escaping",
-             "integer",
-             "float",
-             {:NumberTest, "decimal"},
-             {:NumberTest, "hex"},
-             {:NumberTest, "octal"},
-             {:NumberTest, "binary"},
-             {:BitStringTest, "binary"},
-             {:BitStringTest, "infer"},
-             {:BitStringTest, "as strings"},
-             {:BitStringTest, "as binaries"},
-             {:BitStringTest, "escaping"},
-             {:BitStringTest, "UTF-8"},
-             {:BitStringTest, "unprintable with limit"},
-             {:BitStringTest, "printable limit"},
-             {:TupleTest, "empty"},
-             {:TupleTest, "basic"},
-             {:TupleTest, "with limit"},
-             {:ListTest, "printable"},
-             {:ListTest, "opt infer"},
-             {:ListTest, "opt as charlists"},
-             {:ListTest, "opt as lists"},
-             {:ListTest, "basic"},
-             {:ListTest, "keyword"},
-             {:ListTest, "improper"},
-             {:ListTest, "printable limit"},
-             {:ListTest, "with limit"},
-             {:ListTest, "keyword operators"},
-             {:ListTest, "non printable"},
-             {:ListTest, "codepoints"},
-             {:ListTest, "empty"},
-             {:MapTest, "keyword"},
-             {:MapTest, "with limit"},
-             {:MapTest, "basic"},
-             {:MapTest, "public struct"},
-             {:MapTest, "colors"},
-             {:AtomTest, "colors"},
-             {:NumberTest, "integer colors"},
-             {:NumberTest, "float colors"},
-             {:TupleTest, "colors"},
-             {:ListTest, "colors"},
-             {:ListTest, "keyword with colors"},
-             {:ListTest, "limit with colors"},
-             {:OthersTest, "regex"},
-             {:OthersTest, "exported regex"},
-             {:OthersTest, "external Erlang funs"}
-           ]}
-        ] do
+    for {file, module, cases} <- selection() do
       path = Path.join(test_root, file <> "_test.exs")
       output_name = Path.basename(file)
       source = File.read!(path)
@@ -272,13 +25,22 @@ defmodule NativeUpstreamExtract do
           {suite, name, body}
         end
 
+      # Every doctest the selected suites declare.
+      doctests =
+        for {suite, forms} <- suites, {:doctest, _, [{:__aliases__, _, parts}]} <- forms,
+            {name, body} <- doctests(Module.concat(parts)) do
+          {suite, name, body}
+        end
+
       selected =
         if cases == :all do
           all_tests
         else
-          Enum.map(cases, fn
-            {suite, name} -> Enum.find(all_tests, &(elem(&1, 0) == suite and elem(&1, 1) == name))
-            name -> List.keyfind(all_tests, name, 1)
+          Enum.flat_map(cases, fn
+            :doctests -> doctests
+            {:doctests, except: held} -> held_back(doctests, held)
+            {suite, name} -> [Enum.find(all_tests, &(elem(&1, 0) == suite and elem(&1, 1) == name))]
+            name -> [List.keyfind(all_tests, name, 1)]
           end)
         end
 
@@ -319,6 +81,10 @@ defmodule NativeUpstreamExtract do
           unquote_splicing(support_modules)
 
           defmodule NativeUpstreamAssertions do
+            # A match passes when it matches and binds its variables, whatever
+            # the value, as ExUnit's assert/1 treats one.
+            defmacro assert({:=, _, [_pattern, _value]} = match), do: match
+
             defmacro assert(value) do
               quote do
                 if unquote(value), do: :ok, else: raise("pinned assertion failed")
@@ -337,14 +103,46 @@ defmodule NativeUpstreamExtract do
               end
             end
 
+            # Returns the exception, as ExUnit's assert_raise/2 does.
             defmacro assert_raise(type, assertion) do
+              quote do
+                result =
+                  try do
+                    unquote(assertion).()
+                    nil
+                  rescue
+                    error in [unquote(type)] -> error
+                  end
+
+                assert(result != nil)
+                result
+              end
+            end
+
+            # A doctest's expected message that ends in ... matches any
+            # message with that prefix, as ExUnit.DocTest compares them.
+            defmacro assert_doctest_raise(type, message, assertion) do
+              match_message =
+                if String.ends_with?(message, "...") do
+                  prefix = binary_part(message, 0, byte_size(message) - 3)
+
+                  quote do
+                    actual = Exception.message(error)
+
+                    byte_size(actual) >= unquote(byte_size(prefix)) and
+                      binary_part(actual, 0, unquote(byte_size(prefix))) == unquote(prefix)
+                  end
+                else
+                  quote(do: Exception.message(error) == unquote(message))
+                end
+
               quote do
                 result =
                   try do
                     unquote(assertion).()
                     false
                   rescue
-                    _error in [unquote(type)] -> true
+                    error in [unquote(type)] -> unquote(match_message)
                   end
 
                 assert(result)
@@ -397,6 +195,49 @@ defmodule NativeUpstreamExtract do
     end
 
     %{failures: 0} = ExUnit.run()
+  end
+
+  # Every held-back name must still name a doctest, so the list cannot go stale.
+  defp held_back(doctests, held) do
+    names = Enum.map(doctests, &elem(&1, 1))
+    [] = held -- names
+    Enum.reject(doctests, &(elem(&1, 1) in held))
+  end
+
+  # A doctest's generated body calls ExUnit.DocTest to compare results. The
+  # fixture makes the same comparisons with its own assertions, so no ExUnit
+  # code is compiled natively.
+  defp doctests(module) do
+    for {name, body, _meta} <- ExUnit.DocTest.__doctests__(module, []) do
+      {name, Macro.prewalk(body, &doctest_check/1)}
+    end
+  end
+
+  defp doctest_check({{:., _, [module, check]}, _, args} = node) do
+    if module in [ExUnit.DocTest, {:__aliases__, [alias: false], [:ExUnit, :DocTest]}] or
+         match?({:__aliases__, _, [:ExUnit, :DocTest]}, module),
+       do: doctest_assertion(check, args),
+       else: node
+  end
+
+  defp doctest_check(node), do: node
+
+  # __test__/8 compares with a pinned match, which is strict equality, and
+  # __assert__/1 checks an iex> line that is a match, as assert/1 does.
+  defp doctest_assertion(:__test__, [value, expected | _]),
+    do: quote(do: assert(unquote(value) === unquote(expected)))
+
+  defp doctest_assertion(:__assert__, [match]), do: quote(do: assert(unquote(match)))
+
+  defp doctest_assertion(:__error__, [fun, message, type | _]),
+    do: quote(do: assert_doctest_raise(unquote(type), unquote(message), unquote(fun)))
+
+  defp doctest_assertion(check, _args),
+    do: raise(ArgumentError, "unsupported doctest check ExUnit.DocTest.#{check}")
+
+  defp selection do
+    {selection, _binding} = Code.eval_file(Path.join(__DIR__, "selection.exs"))
+    selection
   end
 
   # The selected WithTest and MapTest helpers read their process dictionary defaults.
