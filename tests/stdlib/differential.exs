@@ -1,18 +1,24 @@
 # Checks ExNative's own standard library (decision 0010,
 # docs/plan_context/own-stdlib.md) against the modules it replaces, on BEAM:
 #
-# - API (decision 4): an Elixir module of ours exports exactly the functions
-#   the replaced module exports. An Erlang module of ours exports every
-#   function Erlang documents, and nothing the replaced module does not
-#   export; hidden internal exports, such as the reverse merges that
-#   lists:sort/1 uses, may be left out, so calling one is a compile error.
+# - API (decision 4): a module of ours exports every function the replaced
+#   module documents, and nothing the replaced module does not export.
+#   Hidden exports are internal and may be left out, so calling one is a
+#   compile error, except, in an Elixir module, those that the module's own
+#   macros expand into, such as Config.__env__!/0 from config_env/0, which
+#   programs call without naming them.
 # - Behavior: deterministic calls over valid and malformed input return equal
 #   values, or raise the same exception module with the same message. Only a
 #   FunctionClauseError's message may differ, since it names the function
 #   that had no matching clause, which may be one of our helpers
 #   (decision 3). Calls outside a function's documented contract, such as a
 #   sort comparator that is not an ordering, are reported but not required to
-#   agree.
+#   agree. A call with a setup function runs each side in a fresh process
+#   after it, and its observer's view of the process afterwards, such as
+#   Config's process dictionary or the messages a timer sends, must agree
+#   too. Its arguments may be a function of the module under test, built
+#   in that process, and a normalizer may replace values that differ on
+#   every run, such as references. A process that dies reports its reason.
 #
 # Each provided module needs a generator in calls/, named for the module,
 # so a new module cannot go unchecked.
@@ -36,7 +42,10 @@ defmodule StdlibDifferential do
   @controls %{
     "keyword.ex" =>
       {"defp truthy?(value), do: value != nil and value != false", "defp truthy?(value), do: value != nil"},
+    "config.ex" => {"      else: value2", "      else: value1"},
     "integer.ex" => {"do: remainder + divisor,", "do: remainder - divisor,"},
+    "process.ex" => {"defp nillify(:undefined), do: nil", "defp nillify(:undefined), do: :undefined"},
+    "timer.ex" => {"def minutes(minutes), do: 60_000 * minutes", "def minutes(minutes), do: 60_001 * minutes"},
     "lists.ex" =>
       {"do: :erlang.element(n, entry) == key", "do: :erlang.element(n, entry) === key"}
   }
@@ -77,21 +86,85 @@ defmodule StdlibDifferential do
     end
   end
 
+  defp run(module, name, args, nil, ours, theirs), do: outcome(fn -> apply(module, name, args) end, ours, theirs)
+
+  # A stateful call runs in a fresh process, after its setup, and reports
+  # what its observer sees afterwards. The process has exited before the
+  # next call starts, so a name it registered is free again.
+  defp run(module, name, args, spec, ours, theirs) do
+    parent = self()
+
+    {pid, monitor} =
+      spawn_monitor(fn ->
+        spec.setup.()
+        args = if is_function(args, 1), do: args.(module), else: args
+        result = outcome(fn -> apply(module, name, args) end, ours, theirs)
+        observed = if is_function(spec.observe, 1), do: spec.observe.(result), else: spec.observe.()
+        normalize = Map.get(spec, :normalize, &Function.identity/1)
+        send(parent, {self(), normalize.({result, observed})})
+      end)
+
+    receive do
+      {^pid, value} ->
+        receive do
+          {:DOWN, ^monitor, :process, ^pid, _reason} -> value
+        end
+
+      {:DOWN, ^monitor, :process, ^pid, reason} ->
+        {:died, reason}
+    end
+  end
+
   def difference?(same, same), do: false
+  def difference?({{:raised, FunctionClauseError, _}, state}, {{:raised, FunctionClauseError, _}, state}), do: false
   def difference?({:raised, FunctionClauseError, _}, {:raised, FunctionClauseError, _}), do: false
   def difference?(_ours, _theirs), do: true
 
   # The functions ours must export, and those it may.
   defp api(theirs) do
-    case Atom.to_string(theirs) do
-      "Elixir." <> _ ->
-        functions = theirs.__info__(:functions)
-        {functions, functions}
+    {:docs_v1, _, _, _, _, _, docs} = Code.fetch_docs(theirs)
 
-      _erlang ->
-        {:docs_v1, _, _, _, _, _, docs} = Code.fetch_docs(theirs)
-        documented = for {{:function, name, arity}, _, _, doc, _} <- docs, doc != :hidden, do: {name, arity}
-        {documented, theirs.module_info(:exports) -- [module_info: 0, module_info: 1]}
+    # A documentation entry covers the arities its default arguments add.
+    hidden =
+      for {{:function, name, arity}, _, _, :hidden, meta} <- docs,
+          shorter <- (arity - Map.get(meta, :defaults, 0))..arity,
+          do: {name, shorter}
+
+    exported =
+      case Atom.to_string(theirs) do
+        "Elixir." <> _ -> theirs.__info__(:functions)
+        _erlang -> theirs.module_info(:exports) -- [module_info: 0, module_info: 1]
+      end
+
+    required = (exported -- hidden) ++ Enum.filter(hidden, &(&1 in macro_calls(theirs)))
+    {Enum.uniq(required), exported}
+  end
+
+  defp expand_alias({:__aliases__, _, parts}) when is_list(parts), do: Module.concat(parts)
+  defp expand_alias(module), do: module
+
+  # The module's own functions that expanding its macros calls.
+  defp macro_calls(theirs) do
+    macros = if function_exported?(theirs, :__info__, 1), do: theirs.__info__(:macros), else: []
+    env = %{__ENV__ | requires: [theirs | __ENV__.requires]}
+
+    for {name, arity} <- macros, reduce: [] do
+      calls ->
+        args = for index <- 1..arity//1, do: Macro.var(:"argument#{index}", nil)
+        expanded = Macro.expand_once({{:., [], [theirs, name]}, [], args}, env)
+
+        {_, found} =
+          Macro.prewalk(expanded, calls, fn
+            {{:., _, [module, function]}, _, call_args} = node, found when is_list(call_args) ->
+              if expand_alias(module) == theirs,
+                do: {node, [{function, length(call_args)} | found]},
+                else: {node, found}
+
+            node, found ->
+              {node, found}
+          end)
+
+        found
     end
   end
 
@@ -115,14 +188,15 @@ defmodule StdlibDifferential do
 
     counts =
       Enum.reduce(generator(theirs).calls(), %{calls: 0, differences: 0, outside: 0, outside_differences: 0}, fn call, counts ->
-        {name, args, contract} =
+        {name, args, contract, state} =
           case call do
-            {name, args} -> {name, args, :documented}
-            {name, args, :outside_contract} -> {name, args, :outside}
+            {name, args} -> {name, args, :documented, nil}
+            {name, args, :outside_contract} -> {name, args, :outside, nil}
+            {name, args, %{setup: _, observe: _} = spec} -> {name, args, :documented, spec}
           end
 
-        mine = outcome(fn -> apply(ours, name, args) end, ours, theirs)
-        original = outcome(fn -> apply(theirs, name, args) end, ours, theirs)
+        mine = run(ours, name, args, state, ours, theirs)
+        original = run(theirs, name, args, state, ours, theirs)
         differs? = difference?(mine, original)
 
         case contract do

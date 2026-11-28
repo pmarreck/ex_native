@@ -256,7 +256,13 @@
         elixir -r ${./tests/stdlib/native/lists.ex} -e "NativeStdlibLists.main()" > lists-beam.out
         ${applicationFor ./tests/stdlib/native "lists" "NativeStdlibLists.main/0" bigintVendor} > lists-native.out
         diff -u lists-beam.out lists-native.out
-        echo "native lists agreed with BEAM on $(wc -l < lists-beam.out) output lines"
+        elixir -r ${./tests/stdlib/native/timer.ex} -e "NativeStdlibTimer.main()" > timer-beam.out
+        ${applicationWith ./tests/stdlib/native "timer" "NativeStdlibTimer.main/0" { cargoVendor = bigintVendor; ryu = floatShort; }} > timer-native.out
+        diff -u timer-beam.out timer-native.out
+        elixir -r ${./tests/stdlib/native/process.ex} -e "NativeStdlibProcess.main()" > process-beam.out
+        ${applicationFor ./tests/stdlib/native "process" "NativeStdlibProcess.main/0" bigintVendor} > process-native.out
+        diff -u process-beam.out process-native.out
+        echo "native lists, timer and Process agreed with BEAM on $(cat lists-beam.out timer-beam.out process-beam.out | wc -l) output lines"
         touch "$out"
       '';
       # The translation oracle's cases as a Mix project, its native build,

@@ -215,9 +215,13 @@ and reproducing them would be open-ended. `lists` hides `zf/2` (kept, a
 one-line alias of `filtermap/2`) and the reverse merges that
 `lists:sort/1` uses internally (`rmerge/2,3`, `rmerge3/3`, `rkeymerge/3`,
 `rumerge/2,3`, `rumerge3/3`, `rukeymerge/3`), which are omitted, so calling
-one is a compile error. Elixir modules keep every export, hidden or not,
-because Elixir's macros expand into calls to hidden functions in programs:
-`config_env()` becomes `Config.__env__!()`.
+one is a compile error. The same holds for Elixir modules (assumption,
+2026-11-28 02:30 EST, for the owner's review, from the same reasoning),
+except for hidden functions that the module's own macros expand into,
+which programs call without naming them: `config_env()` becomes
+`Config.__env__!()`. `tests/stdlib/differential.exs` finds those by
+expanding each macro of the replaced module. `Config.__eval__!/2,3`, which
+only Elixir's `Config.Reader` calls, is left out.
 
 Outside the documented contract: `sort/2` and `usort/2` are defined for
 comparators that are orderings. With one that is not, such as
@@ -313,3 +317,72 @@ Elixir's compiler expands in the program, so they need no definition.
   (`extended_gcd`), and run-time atoms (`to_charlist/2` calls
   `to_char_list/1,2` on `String.to_atom("Elixir.Integer")`).
 - The captured `Integer` is no longer loaded.
+
+### Config (6 required functions)
+
+`frontend/stdlib/config.ex`: `config/2,3`, `read_config/1`, and the hidden
+`__env__!/0`, `__target__!/0` and `__import__!/1` behind the macros
+`config_env/0`, `config_target/0` and `import_config/1`, plus `__merge__/2`,
+which `config/2` merges with, so a malformed configuration fails in the
+same function as Elixir's. The state lives in the process dictionary under
+Elixir's keys, which ExNative's runtime loader sets.
+
+- The differential agrees on 20,842 calls, each run in a fresh process
+  after a setup that writes one combination of options, configuration and
+  imports, and compares the configuration and imports left behind as well
+  as the result. `__import__!/1` reads real files: nested and recursive
+  imports, a relative import from a subdirectory, a file that raises, and
+  a missing one. Its result is the evaluated file's value and binding,
+  and it checks the configuration only through the file's own config calls.
+- Natively, a `config/runtime.exs` that calls `config_env/0` and
+  `config_target/0` builds through our module, matches BEAM, and reaches no
+  original code.
+- The captured `Config` is no longer loaded.
+
+### timer (29 documented functions)
+
+`frontend/stdlib/erlang/timer.ex` defines Erlang's `timer` as
+`ExNative.Std.Erlang.Timer`, with no timer server. A zero delay acts at
+once and returns `{instant, Ref}`; a delayed message to a local process is
+`erlang:send_after/3` (`{send_local, Ref}`); any other delayed action runs
+in a process of its own whose reference is a process alias (`{once, Ref}`,
+`{interval, Ref}`), so `cancel/1` sends to it, and a message to a finished
+or unknown timer is dropped, which answers `{ok, cancel}` as OTP does.
+Interval timers end when the process that started them exits, applications
+run in new processes, and `apply_repeatedly/2-4` starts each one after the
+previous has ended.
+
+- The differential agrees on 339 calls, each in a fresh process, comparing
+  results and the messages and exits they cause, with references and pids
+  normalized and measured times as `:time`. Observers wait only for what a
+  successful call must produce, with no timing assumptions; a guard turns
+  a message that never comes into a reported difference instead of a hung
+  check.
+- Natively, the conversions, `now_diff/2` and `sleep/1` build and match
+  BEAM (`tests/stdlib/native/timer.ex`). `tc/1-4` need adapters for
+  `erlang:monotonic_time/0` and `convert_time_unit/3`, and the functions
+  that schedule work need processes (PLAN).
+- The captured `timer` is no longer loaded.
+
+### Process (all 42 functions)
+
+`frontend/stdlib/process.ex`. Most functions are the Erlang built-in
+functions under Elixir's names and argument order (`group_leader/2` passes
+the leader first), reporting `:undefined` as `nil`, so the built-in
+functions report invalid arguments themselves. `register/2` checks its name
+and explains a failure, separately for a pid of another node. Labels are
+read from and written to the process dictionary under `:"$process_label"`
+directly, rather than through `proc_lib`, which is not ours.
+
+- The differential agrees on 278 calls, each in a fresh process registered
+  under a probe name, comparing results, the dictionary afterwards, and the
+  messages, exits and spawned work they cause. Helper processes are ended
+  before the next call, so a name one registered cannot leak into it. Pids
+  and references are normalized, including inside messages; process lists
+  and `process_info/1` values are reduced to what is stable. Repeated runs
+  agree.
+- Natively, the dictionary functions and `sleep/1` build and match BEAM
+  (`tests/stdlib/native/process.ex`); functions that need other processes
+  need the actor target.
+- The captured `Process` is no longer loaded, and the original-code measure
+  no longer counts any library function in the project fixtures.

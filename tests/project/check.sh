@@ -145,6 +145,10 @@ if config_env() == :dev do
   config :native_env, mode: :runtime_dev
 end
 
+if config_target() == :host do
+  config :native_env, target: :host
+end
+
 port = String.to_integer(System.get_env("EXN_RUNTIME_PORT") || "4000")
 config :native_env, NativeEnv.Endpoint, http: [port: port]
 config :logger, level: :info
@@ -155,12 +159,13 @@ defmodule EnvEntrypoint do
     IO.inspect(Application.get_env(:native_env, :greeting))
     IO.inspect(Application.get_env(:native_env, :limits))
     IO.inspect(Application.get_env(:native_env, :mode))
+    IO.inspect(Application.get_env(:native_env, :target))
     IO.inspect(Application.get_env(:native_env, NativeEnv.Endpoint))
     IO.inspect(EnvHelper.settings())
   end
 end
 EX
-runtime_expected=$'"runtime"\n[min: 1, max: 20]\n:runtime_dev\n[http: [port: 4100]]\n{:fast, 3}\n'
+runtime_expected=$'"runtime"\n[min: 1, max: 20]\n:runtime_dev\n:host\n[http: [port: 4100]]\n{:fast, 3}\n'
 run 0 exnative emit-rust "$runtime" --native --diagnostics json --out-dir "$work/env-runtime-native"
 check_json 'all(.[]; .severity != "error")'
 run 0 env CARGO_HOME="$work/cargo" cargo build --manifest-path "$work/env-runtime-native/Cargo.toml" \
