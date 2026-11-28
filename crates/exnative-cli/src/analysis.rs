@@ -8713,12 +8713,15 @@ impl Analyzer<'_> {
                 let left = args.next().expect("resolved comparison arity");
                 let right = args.next().expect("resolved comparison arity");
                 if !operation.equality() {
-                    self.require_scalar_domain(left.ty, "ordered comparison operands", &left.span)?;
-                    self.require_scalar_domain(
-                        right.ty,
-                        "ordered comparison operands",
-                        &right.span,
-                    )?;
+                    for operand in [&left, &right] {
+                        if !self.shapes.is_orderable(operand.ty) {
+                            return Err(self.reject(
+                                "EXN-TYPE",
+                                "ordered comparison operands currently require numbers, atoms, bitstrings, tuples, proper lists, or unions of them",
+                                &operand.span,
+                            ));
+                        }
+                    }
                 }
                 (
                     Type::Atom,

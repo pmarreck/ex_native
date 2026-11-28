@@ -8,6 +8,7 @@ mod etf;
 mod exception;
 mod inspect;
 mod moves;
+mod order;
 mod resource;
 mod supervisor;
 mod tail;
@@ -437,6 +438,7 @@ pub fn package(
         optional_guard_bindings: None,
     };
     let equality = Equality::collect(program, representation);
+    let order = order::Order::collect(program, representation);
     let math = program.uses_math();
     let float_runtime = math
         || ["float-arithmetic", "bit-float-construction"]
@@ -892,7 +894,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     if parsing || formatting {
         emit_radix(&mut rust, representation, parsing, formatting);
     }
-    if equality.mixed_numeric || has_mixed_numeric_comparison(program) {
+    if equality.mixed_numeric || order.mixed_numeric || has_mixed_numeric_comparison(program) {
         rust.push_str(include_str!("runtime/compare_float.rs"));
         rust.push('\n');
         if bigint {
@@ -920,6 +922,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     let declarations_at = rust.len();
     let declarations_line = rust.lines().count();
     rust.push_str(&equality.source);
+    rust.push_str(&order.source);
     if !output_types.is_empty() {
         let result = if runtime_errors {
             "Result<&'static str, RuntimeError>"
@@ -2487,7 +2490,10 @@ fn comparison_expression<'a>(
     )
     .unwrap();
     borrow_expression(right, indices, rust, line, mappings, representation);
-    let test = if needs_structural(left.ty, right.ty, representation) {
+    let test = if needs_structural(left.ty, right.ty, representation) && !operation.equality() {
+        let order = order::function_name(left.ty, right.ty);
+        format!("{order}(_left, _right).{}()", operation.ordering_test())
+    } else if needs_structural(left.ty, right.ty, representation) {
         let compare = equality::function_name(operation.exact(), left.ty, right.ty);
         let prefix = if operation.negated() { "!" } else { "" };
         format!("{prefix}{compare}(_left, _right)")

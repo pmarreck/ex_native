@@ -417,7 +417,7 @@ pub(super) fn function_name(exact: bool, left: Type, right: Type) -> String {
     format!("equal_{mode}_{}_{}", type_id(left), type_id(right))
 }
 
-fn type_id(ty: Type) -> String {
+pub(super) fn type_id(ty: Type) -> String {
     match ty {
         Type::Atom => "atom".into(),
         Type::Binary => "binary".into(),

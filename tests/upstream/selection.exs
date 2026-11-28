@@ -196,8 +196,8 @@
      # (docs/decided-out-of-scope.md).
      "has a literal syntax",
      "is a :: operator on ambiguity",
-     # "implements (almost) all functions in Map" waits on native list
-     # subtraction and Module.__info__/1 (PLAN, own standard library).
+     # "implements (almost) all functions in Map" waits on Module.__info__/1
+     # (PLAN, own standard library).
      # "get_and_update/3 removes duplicates from the input keyword list" waits
      # on arithmetic over a closure argument that may be nil (PLAN).
      "get_and_update/3 raises on bad return value from the argument function",
@@ -212,8 +212,8 @@
      "validate/2 raises on invalid arguments",
      "split_with/2",
      # Held back until the native features named in PLAN exist: Enum in
-     # single-file programs, arithmetic over a closure argument that may be
-     # nil, and ordered comparison of tuples.
+     # single-file programs and arithmetic over a closure argument that may
+     # be nil.
      {:doctests,
       except: [
         "Keyword.new/2 (12)",
@@ -223,9 +223,7 @@
         "Keyword.validate/2 (16)",
         "Keyword.validate!/2 (19)",
         "Keyword.validate!/2 (20)",
-        "Keyword.get_and_update/3 (28)",
-        "Keyword.equal?/2 (55)",
-        "Keyword.equal?/2 (56)"
+        "Keyword.get_and_update/3 (28)"
       ]}
    ]},
   {"inspect", NativeUpstreamInspect,

@@ -266,6 +266,34 @@ impl Shapes {
             .all(|ty| ty.comparison_rank().is_some())
     }
 
+    /// Whether values of `ty` have a term order that native comparison can
+    /// compute: numbers, atoms and bitstrings, and tuples, proper lists and
+    /// unions of such values. Maps, functions and processes have a place in
+    /// Erlang's term order too, but comparing two of them is not native yet.
+    pub fn is_orderable(&self, ty: Type) -> bool {
+        self.orderable(ty, &mut BTreeSet::new())
+    }
+
+    fn orderable(&self, ty: Type, seen: &mut BTreeSet<Type>) -> bool {
+        if self.is_scalar(ty) {
+            return true;
+        }
+        // A recursive type is orderable if the rest of it is.
+        if !seen.insert(ty) {
+            return true;
+        }
+        match self.get(ty) {
+            Some(Shape::Union(members)) => {
+                members.iter().all(|&member| self.orderable(member, seen))
+            }
+            Some(Shape::Tuple(fields)) => fields.iter().all(|&field| self.orderable(field, seen)),
+            Some(Shape::List(element)) => {
+                element.is_none_or(|element| self.orderable(element, seen))
+            }
+            _ => false,
+        }
+    }
+
     pub fn register_struct_inspection(&mut self, module: &str, inspection: StructInspection) {
         self.struct_inspections
             .entry(module.to_owned())
