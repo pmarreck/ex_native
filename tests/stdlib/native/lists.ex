@@ -3,9 +3,8 @@
 # stdlibNative), so a function that no longer compiles natively, or answers
 # differently, fails the suite. The BEAM differential (differential.exs)
 # covers malformed input. Not yet native, and left out (PLAN): concat/1 of
-# a float needs erlang:float_to_list/1, subtract/2 needs --/2, and keymap/3
-# passes a tuple element whose type the analysis cannot narrow to its
-# function.
+# a float needs erlang:float_to_list/1, and keymap/3 passes a tuple element
+# whose type the analysis cannot narrow to its function.
 defmodule NativeStdlibLists do
   def main do
     ints = [3, 1, 2, 3]
@@ -69,6 +68,8 @@ defmodule NativeStdlibLists do
     IO.inspect(:lists.sublist(ints, 2, 2))
     IO.inspect(:lists.suffix([2, 3], ints))
     IO.inspect(:lists.sum(ints))
+    IO.inspect(:lists.subtract([1, 2, 3, 2, 1], [2, 1]))
+    IO.inspect(:lists.subtract(~c"abcab", ~c"ba"))
     IO.inspect(:lists.takewhile(fn x -> x > 2 end, ints))
     IO.inspect(:lists.ukeymerge(1, [{:a, 1}], [{:a, 2}, {:b, 2}]))
     IO.inspect(:lists.ukeysort(1, [{:b, 2}, {:a, 1}, {:b, 3}]))

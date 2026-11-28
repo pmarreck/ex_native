@@ -288,7 +288,10 @@
         # hung check.
         timeout 120 ${applicationTargetWith "actor" ./tests/stdlib/native "time_actor" "NativeStdlibTimeActor.main/0" { actorVendor = actorBigintVendor; }} > time-actor-native.out 2>/dev/null
         diff -u time-actor-beam.out time-actor-native.out
-        echo "native lists, timer, Process and time functions agreed with BEAM on $(cat lists-beam.out timer-beam.out process-beam.out time-beam.out time-actor-beam.out | wc -l) output lines"
+        elixir -r ${./tests/stdlib/native/list_subtract.ex} -e "NativeListSubtract.main()" > subtract-beam.out
+        ${applicationWith ./tests/stdlib/native "list_subtract" "NativeListSubtract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; }} > subtract-native.out
+        diff -u subtract-beam.out subtract-native.out
+        echo "native lists, timer, Process, time functions and list subtraction agreed with BEAM on $(cat lists-beam.out timer-beam.out process-beam.out time-beam.out time-actor-beam.out subtract-beam.out | wc -l) output lines"
         touch "$out"
       '';
       # The translation oracle's cases as a Mix project, its native build,

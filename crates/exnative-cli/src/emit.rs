@@ -4748,6 +4748,39 @@ fn expression<'a>(
             let search = list_member("&_list", list.ty, needle.ty, representation.shapes);
             write!(rust, "; if {search} {{ \"true\" }} else {{ \"false\" }} }}").unwrap();
         }
+        ExprKind::ListSubtract {
+            left,
+            right,
+            left_domain,
+            left_element,
+            right_domain,
+            right_element,
+        } => {
+            rust.push_str("{ let _source = ");
+            expression(left, indices, rust, line, mappings, representation);
+            rust.push_str("; let _right = ");
+            expression(right, indices, rust, line, mappings, representation);
+            let shapes = representation.shapes;
+            match (left_element, right_element) {
+                (Some(item), Some(removed)) => {
+                    // Each removal takes the first exactly equal element
+                    // still present, so duplicates are removed in order.
+                    let compare = equality::function_name(true, *item, *removed);
+                    rust.push_str("; let mut _items: Vec<_> = ");
+                    list_iteration(rust, left.ty, left_domain, shapes);
+                    rust.push_str(".collect(); { let _source = _right; for _removed in ");
+                    list_iteration(rust, right.ty, right_domain, shapes);
+                    write!(rust, " {{ if let Some(_position) = _items.iter().position(|item| {compare}(item, &_removed)) {{ _items.remove(_position); }} }} }} List::from_values(_items.into_iter()) }}").unwrap();
+                }
+                (Some(_), None) => {
+                    // Nothing to remove: the right list is always empty.
+                    rust.push_str("; let _ = _right; let _items: Vec<_> = ");
+                    list_iteration(rust, left.ty, left_domain, shapes);
+                    rust.push_str(".collect(); List::from_values(_items.into_iter()) }");
+                }
+                (None, _) => rust.push_str("; let _ = (_source, _right); List::from_array([]) }"),
+            }
+        }
         ExprKind::ListDedup {
             value,
             domain,

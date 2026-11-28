@@ -36,6 +36,14 @@ impl Equality {
                 {
                     equality.require(true, *item, *item, representation);
                 }
+                if let ExprKind::ListSubtract {
+                    left_element: Some(item),
+                    right_element: Some(removed),
+                    ..
+                } = &expr.kind
+                {
+                    equality.require(true, *item, *removed, representation);
+                }
             });
         }
         equality

@@ -116,8 +116,8 @@ the shorter arities, and the measure counts them as injected code.
   (PLAN): `Enum` in single-file programs (7 doctests that call
   `Enum.sort/1` or `Keyword.new/2` with a range), arithmetic on a closure
   argument that may be `nil` (one test, one doctest), ordered comparison
-  of tuples (two `equal?/2` doctests), and list subtraction with
-  `Module.__info__/1` (one test). "supports optional comma" calls
+  of tuples (two `equal?/2` doctests), and `Module.__info__/1` (one test,
+  which also subtracts lists, now native). "supports optional comma" calls
   `Code.eval_string/1` and is out of scope (docs/decided-out-of-scope.md).
 - The captured `Keyword` is no longer loaded.
 
@@ -193,12 +193,11 @@ loaded.
   reason, and other cases' calls to the reverse merges stay with OTP's.
 - `tests/stdlib/native/lists.ex` calls every documented function on
   ordinary input, plus the BIFs' argument errors, and the `stdlibNative`
-  check builds it natively and compares its output with BEAM's: 80 of the
+  check builds it natively and compares its output with BEAM's: 81 of the
   82 functions agree, `concat/1` for any argument but a float, which needs
-  `erlang:float_to_list/1`. Two do not compile natively yet (PLAN):
-  `subtract/2` needs `--/2`, and `keymap/3` passes its function a tuple
-  element whose type the analysis cannot narrow, so arithmetic on it is
-  rejected.
+  `erlang:float_to_list/1`. `keymap/3` does not compile natively yet
+  (PLAN): it passes its function a tuple element whose type the analysis
+  cannot narrow, so arithmetic on it is rejected.
 - Native analysis shapes two choices. A tuple is tested in a guard
   (`key_match?/3`), which the analysis narrows on, so `Keyword.validate/2`
   can search a spec list that holds no tuples. Recursive helpers that build

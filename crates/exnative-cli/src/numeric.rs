@@ -542,6 +542,7 @@ impl Proof<'_> {
             | ExprKind::Tuple(_)
             | ExprKind::List { .. }
             | ExprKind::ListAppend(..)
+            | ExprKind::ListSubtract { .. }
             | ExprKind::ListAppendTail { .. }
             | ExprKind::ListFlatten { .. }
             | ExprKind::RecursiveList(_)

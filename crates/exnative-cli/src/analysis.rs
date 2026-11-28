@@ -334,6 +334,7 @@ pub enum Adapter {
     ListLength,
     ListEndpoint(ListEnd, ListFallback),
     ListAppend,
+    ListSubtract,
     ListFlatten {
         tail: bool,
     },
@@ -718,6 +719,7 @@ impl Adapter {
             ("List", "last", 2) => Some(Self::ListEndpoint(ListEnd::Last, ListFallback::Default)),
             ("List", "last!", 1) => Some(Self::ListEndpoint(ListEnd::Last, ListFallback::Raise)),
             ("erlang" | "Kernel", "++", 2) => Some(Self::ListAppend),
+            ("erlang" | "Kernel", "--", 2) => Some(Self::ListSubtract),
             ("List", "flatten", 1) => Some(Self::ListFlatten { tail: false }),
             ("List", "flatten", 2) => Some(Self::ListFlatten { tail: true }),
             ("List", "duplicate", 2) => Some(Self::ListDuplicate),
@@ -1025,6 +1027,7 @@ impl Adapter {
                 (ListEnd::Last, ListFallback::Raise) => "List.last!/1",
             },
             Self::ListAppend => "Kernel.++/2",
+            Self::ListSubtract => "Kernel.--/2",
             Self::ListFlatten { tail: false } => "List.flatten/1",
             Self::ListFlatten { tail: true } => "List.flatten/2",
             Self::ListDuplicate => "List.duplicate/2",
@@ -1167,6 +1170,7 @@ impl Adapter {
             Self::ListLength
             | Self::ListEndpoint(..)
             | Self::ListAppend
+            | Self::ListSubtract
             | Self::ListFlatten { .. } => "typed-list",
             Self::ListSequence(_) | Self::ListDuplicate => "list-enumeration",
             Self::StreamIterate => "stream-iterate",
@@ -1850,6 +1854,7 @@ impl TypedExpr {
                 (from_ref(list.as_ref()), &[], index.as_deref())
             }
             ExprKind::ListAppend(left, right)
+            | ExprKind::ListSubtract { left, right, .. }
             | ExprKind::ListAppendTail { left, right, .. }
             | ExprKind::ListDuplicate(left, right) => (from_ref(left), from_ref(right), None),
             ExprKind::TrimPattern(_, value, pattern) => (from_ref(value), from_ref(pattern), None),
@@ -2912,6 +2917,16 @@ pub enum ExprKind {
         default: Option<Box<TypedExpr>>,
     },
     ListAppend(Box<TypedExpr>, Box<TypedExpr>),
+    /// `left -- right`: each element of `right` removes the first exactly
+    /// equal element of `left`, as erlang:'--'/2 does.
+    ListSubtract {
+        left: Box<TypedExpr>,
+        right: Box<TypedExpr>,
+        left_domain: ListDomain,
+        left_element: Option<Type>,
+        right_domain: ListDomain,
+        right_element: Option<Type>,
+    },
     ListAppendTail {
         left: Box<TypedExpr>,
         right: Box<TypedExpr>,
@@ -9206,6 +9221,35 @@ impl Analyzer<'_> {
                 (
                     self.shapes.list(element),
                     ExprKind::ListAppend(Box::new(left), Box::new(right)),
+                )
+            }
+            Adapter::ListSubtract => {
+                let left = args.next().expect("resolved list subtract arity");
+                let right = args.next().expect("resolved list subtract arity");
+                let Some((left_domain, left_element)) = self.list_domain(left.ty) else {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "-- requires a typed proper left list",
+                        &left.span,
+                    ));
+                };
+                let Some((right_domain, right_element)) = self.list_domain(right.ty) else {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "-- requires a typed proper right list",
+                        &right.span,
+                    ));
+                };
+                (
+                    self.shapes.list(left_element),
+                    ExprKind::ListSubtract {
+                        left: Box::new(left),
+                        right: Box::new(right),
+                        left_domain,
+                        left_element,
+                        right_domain,
+                        right_element,
+                    },
                 )
             }
             Adapter::ListFlatten { .. } => {
