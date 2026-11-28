@@ -184,6 +184,13 @@ loaded.
   equal values, or the same exception with the same message apart from the
   function a `FunctionClauseError` names (table below). A control mutation
   must be caught.
+- OTP's own `lists_SUITE` runs against our module on BEAM
+  (`tests/stdlib/otp_lists.exs`): its 72 test cases, which are plain
+  functions, run directly with their calls to `lists` pointed at ours, and
+  all pass, as they do against OTP's `lists`; a changed copy of ours fails
+  some. The cases for the hidden reverse merges and those that check
+  Erlang's documentation and error descriptions are left out, each with its
+  reason, and other cases' calls to the reverse merges stay with OTP's.
 - `tests/stdlib/native/lists.ex` calls every documented function on
   ordinary input, plus the BIFs' argument errors, and the `stdlibNative`
   check builds it natively and compares its output with BEAM's: 80 of the

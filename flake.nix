@@ -260,7 +260,8 @@
       stdlibDifferential = pkgs.runCommand "exnative-stdlib-differential-check" {
         nativeBuildInputs = [ elixir beam.erlang ];
       } ''
-        bash ${./tests/stdlib/check.sh} ${./tests/cli-helpers.sh} ${./tests/stdlib} ${./frontend}
+        bash ${./tests/stdlib/check.sh} ${./tests/cli-helpers.sh} ${./tests/stdlib} ${./frontend} \
+          ${beam.erlang.src}/lib/stdlib/test/lists_SUITE.erl
         touch "$out"
       '';
       # The standard library built natively answers as BEAM does on ordinary

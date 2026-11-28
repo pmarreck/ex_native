@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # ExNative's own standard library agrees with the modules it replaces: the
 # same public functions, and the same results and exceptions on BEAM. A
-# deliberately changed copy of each module must be caught.
+# deliberately changed copy of each module must be caught. OTP's own
+# lists_SUITE passes against OTP's lists and against ours, and fails against
+# a changed copy of ours.
 set -uo pipefail
 # shellcheck source=tests/cli-helpers.sh
 source "$1" || exit
 fixtures=$2
 frontend=$3
+otp_suite=$4
 setup stdlib-differential
 test_timeout=600s
 modules=(Config Keyword Integer Process :lists :timer)
@@ -29,4 +32,12 @@ for module in "${modules[@]}"; do
     grep -Eq "^behavior $module: [0-9]+ calls, [1-9][0-9]* differences$" control.out ||
         { cat control.out >&2; die "the control mutation of $module went undetected"; }
 done
-echo "the standard library agreed with ${modules[*]} on BEAM, and each control mutation was detected"
+for mode in --original ""; do
+    run 0 elixir "$fixtures/otp_lists.exs" "$frontend" "$otp_suite" ${mode:+"$mode"}
+    grep -Eq '^otp lists_SUITE: ([0-9]{2,}) cases, \1 passed, 0 failed$' "$stdout" ||
+        { cat "$stdout" >&2; die "OTP's lists_SUITE did not pass against ${mode:-our lists}"; }
+done
+run 0 elixir "$fixtures/otp_lists.exs" "$frontend" "$otp_suite" --control
+grep -Eq '^otp lists_SUITE: [0-9]+ cases, [0-9]+ passed, [1-9][0-9]* failed$' "$stdout" ||
+    { cat "$stdout" >&2; die "OTP's lists_SUITE missed the control mutation of our lists"; }
+echo "the standard library agreed with ${modules[*]} on BEAM, OTP's lists_SUITE passed against our lists, and each control mutation was detected"
