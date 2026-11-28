@@ -277,13 +277,17 @@ defmodule ExNative.Frontend.Project do
           Map.has_key?(graph, module),
           mfa <- Reach.public(module, graph),
           do: mfa
-    # A build with an entry converts what the entry and the application
-    # callbacks reach, which is all the compiler analyzes; one without, what
+    # A build with an entry converts what the entry, the application
+    # callbacks and the runtime configuration loader, which runs before the
+    # entry, reach, which is all the compiler analyzes; one without, what
     # every function of the root project reaches.
+    loader = RuntimeConfig.module()
+    loader_functions = if Map.has_key?(graph, loader), do: Reach.public(loader, graph), else: []
+
     roots =
       case entry_roots(entry, graph) do
         [] -> root_functions ++ callbacks
-        entry_functions -> entry_functions ++ callbacks
+        entry_functions -> entry_functions ++ callbacks ++ loader_functions
       end
     {graph, library, stop} = library_waves(graph, roots)
     state = Reach.walk(graph, roots, stop)

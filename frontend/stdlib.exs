@@ -43,7 +43,16 @@ defmodule ExNative.Frontend.Stdlib do
   defp compiled(module, path) do
     case :persistent_term.get({__MODULE__, module}, nil) do
       nil ->
-        [{defined, binary}] = Code.compile_file(path)
+        # Our modules compile cleanly. A diagnostic would otherwise reach the
+        # user as if it were about their program.
+        {compiled, diagnostics} = Code.with_diagnostics(fn -> Code.compile_file(path) end)
+
+        if diagnostics != [] do
+          details = Enum.map_join(diagnostics, "\n", &"#{&1.severity} at #{inspect(&1.position)}: #{&1.message}")
+          raise ArgumentError, "#{path} must compile without diagnostics:\n" <> details
+        end
+
+        [{defined, binary}] = compiled
 
         if public(defined) != module do
           raise ArgumentError, "#{path} must define #{inspect(module)} as ExNative.Std, not #{inspect(defined)}"

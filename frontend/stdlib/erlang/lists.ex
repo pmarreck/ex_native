@@ -11,6 +11,10 @@ defmodule ExNative.Std.Erlang.Lists do
   # exnative_bif:argument_error/1, which reports the given argument lines
   # and takes them as a literal binary.
 
+  # The intrinsic is native only: on BEAM, the frontend's compiler never
+  # sees a definition of it.
+  @compile {:no_warn_undefined, :exnative_bif}
+
   @max_small 0x7FFFFFFFFFFFFFF
 
   def keyfind(key, n, list) do

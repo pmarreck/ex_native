@@ -172,6 +172,17 @@ pushd "$runtime" >/dev/null || exit
 run 0 env -u EXN_RUNTIME_GREETING EXN_RUNTIME_PORT=4100 mix run --no-start --no-compile -e 'EnvEntrypoint.main()'
 expect_bytes "$stdout" "$runtime_expected"
 popd >/dev/null || exit
+# A build with an entry runs config/runtime.exs too, so the functions its
+# loader calls, such as Config's behind config_env/0, are converted beside
+# what the entry reaches. A diagnostic from compiling ExNative's own standard
+# library is an error rather than a warning shown as the user's.
+run 0 exnative emit-rust "$runtime" --native --entry EnvEntrypoint.main/0 --diagnostics json --out-dir "$work/env-runtime-entry"
+check_json 'all(.[]; .severity != "error")'
+run 0 env CARGO_HOME="$work/cargo" cargo build --manifest-path "$work/env-runtime-entry/Cargo.toml" \
+    --frozen --release --target x86_64-unknown-linux-musl
+run 0 env -i PATH=/unavailable EXN_RUNTIME_PORT=4100 \
+    "$work/env-runtime-entry/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$runtime_expected"
 # Actor processes have no dictionary for Config yet.
 run 1 exnative check "$runtime" --actor --diagnostics json
 check_json 'any(.[]; .code == "EXN-UNSUPPORTED" and (.message | contains("per-process dictionary")))'
