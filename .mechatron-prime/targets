@@ -1,5 +1,6 @@
 # Required Nix checks. ./test also runs the host deployment checks.
 checks.x86_64-linux.cliPreference
+checks.x86_64-linux.suiteOrchestration
 checks.x86_64-linux.m0
 checks.x86_64-linux.m1
 checks.x86_64-linux.m2Numeric
@@ -36,6 +37,7 @@ checks.x86_64-linux.stdlibDifferential
 checks.x86_64-linux.stdlibNative
 checks.x86_64-linux.stdlibNativeCoverage
 checks.x86_64-linux.preferSafe-cliPreference
+checks.x86_64-linux.preferSafe-suiteOrchestration
 checks.x86_64-linux.preferSafe-m0
 checks.x86_64-linux.preferSafe-m1
 checks.x86_64-linux.preferSafe-m2Numeric

@@ -14,9 +14,9 @@ shortens it without skipping a required check.
   generated Rust comes out byte for byte the same. Of 475 stored versions
   of one program's generated source, 210 were distinct; four other
   programs showed the same ratio, 40 to 45 percent.
-- After both configurations, the host checks run one after another,
-  including SDK builds under emulation; a full run on a quiet machine has
-  not measured them separately yet.
+- In the baseline, after both configurations, the host checks ran one
+  after another, including SDK builds under emulation; a full run on a
+  quiet machine had not measured them separately.
 - Nix ran at most 16 jobs at once (`max-jobs = 16`, `cores = 8`). With
   small, mostly serial program builds, that keeps 16 of the 128 cores
   busy: 994 builds at about 5 s each in 16 slots is about 310 s, against
@@ -65,11 +65,75 @@ value.
    projects one after another inside its sandbox (684 s at 2 cores); each
    gets only the job's cores, so fewer cores per job lengthened it while
    the extra slots idled.
-3. Split the project-loading check (`tests/project/check.sh`) into
-   independent checks by section, such as invalidation, the application
-   environment, runtime configuration, Erlang dependencies and exceptions,
-   so that its builds run in parallel and the configuration's critical
-   path shortens.
-4. Overlap: `./test` builds the two configurations one after the other
-   and runs the host checks one after another; one invocation could
-   overlap them.
+## Parallel checks
+
+The project-loading check now discovers section scripts in `tests/project/`
+and builds each as a separate derivation: simple projects and invalidation,
+application environment and runtime configuration, Erlang dependencies,
+and exceptions. `common.sh` retains the shared setup and helpers. Each
+section must emit programs and retain a reachability report for every one;
+`aggregate.sh` measures all their reports, keeping the original minimum of
+20 programs and the BEAM comparisons in each section.
+
+`./test` submits both configurations in one Nix build graph, retaining
+Nix's configured job and core limits, with `--keep-going` so independent
+checks continue after a failure. A second lane runs the host checks
+alongside that graph. Host checks remain sequential within their lane to
+bound the SDK compilation and emulator load. Every host check runs even
+when an earlier one fails, and the runner waits for both lanes and fails
+if either fails. Each host check and the combined build graph report their
+wall time; these spans overlap and must not be added as elapsed time.
+
+`suiteOrchestration`, declared in both the push and CI manifests, exercises
+the actual runner with a disposable Nix boundary fixture. A FIFO rendezvous
+requires the two lanes to overlap without a timing assertion. It verifies
+the entire check inventory and host sequence on success and with injected
+build and host failures. The old sequential runner fails at the rendezvous.
+These controls check scheduling; the real Nix and host checks still verify
+compiler behavior and deployment.
+
+### Focused measurement, 2026-11-30
+
+The default project-loading check passed in 327.6 s wall time, excluding its
+shared build-queue wait. With `max-jobs = 16` and `cores = 8`, the four new
+section derivations ran concurrently:
+
+| Section | Wall time |
+| --- | ---: |
+| Simple projects and invalidation | 90 s |
+| Erlang dependencies | 167 s |
+| Exceptions | 227 s |
+| Application environment | 319 s |
+
+The aggregate measured 32 programs, zero original library functions and six
+injected definitions, retaining the existing coverage caveats. Another
+verification job was building the old revision alongside this run. The
+historical 684 s monolithic check used two cores per derivation, so these
+observations do not establish a controlled speedup ratio. The full-suite
+measurement also includes the remaining prerequisites and host checks.
+
+### Full suite, 2026-11-30
+
+The complete `./test` passed in 1,302.3 s (21m42s), excluding its shared
+build-queue wait. All 74 declared Nix checks resolved successfully in one
+846 s graph. The default project-loading outputs were reused from the
+focused run; the prefer-safe sections ran in 80, 151, 204 and 282 s for
+simple projects, Erlang dependencies, exceptions and environment,
+respectively. Cached Nix outputs certify earlier checks, not fresh execution
+of their tests in this invocation.
+
+Every host check ran during this invocation:
+
+| Host check | Mixed build and execution wall time |
+| --- | ---: |
+| Compiler deployment | 411 s |
+| Windows | 82 s |
+| Linux AMD64 SDK | 192 s |
+| Linux AMD64 GNU SDK | 40 s |
+| Linux ARM64 SDK | 572 s |
+
+The host lane totaled 1,297 s and became the critical path. It overlapped
+the Nix graph, so their times must not be summed. Host compilation,
+emulation and test execution are not separately attributed by these
+measurements. Bounded parallel host execution is the next measured
+opportunity; this run does not establish its memory requirements or gain.

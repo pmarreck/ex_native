@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# The project-loading check, part exceptions: structs, exceptions and their
+# reports, rescues, unreachable code, actor exceptions, and target
+# diagnostics.
+# Usage: exceptions.sh HELPERS FIXTURES OUT VENDOR FRONTEND ACTOR_VENDOR
+source "$2/common.sh" "$@" || exit
+test_env+=(MIX_ENV=dev)
+cp -r --no-preserve=mode,ownership "$fixtures/erlangdep" "$erlangdep" || exit
+
+# Structs built from literal fields, and exceptions raised with erlang:error/1
+# reported as Elixir's top-level report shows them, KeyError hints included.
+built_expected=$'%Point{x: 1, y: 0}\n%Point{x: 3, y: 2}\n%Overdrawn{amount: 5, message: "overdrawn"}\n'
+erl_build erl-built --entry Raising.built/0
+run 0 env -i PATH=/unavailable "$work/erl-built/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$built_expected"
+pushd "$erlangdep" >/dev/null || exit
+run 0 mix run --no-start --no-compile -e 'Raising.built()'
+expect_bytes "$stdout" "$built_expected"
+popd >/dev/null || exit
+for entry in missing_key near_keyword near_map overdrawn overdrawn_message keyword_match; do
+    erl_build "raise-$entry" --entry "Raising.$entry/0"
+    run 1 env -i PATH=/unavailable "$work/raise-$entry/target/x86_64-unknown-linux-musl/release/exnative-application"
+    error_report > "$work/raise-$entry.native.err" || exit
+    pushd "$erlangdep" >/dev/null || exit
+    run 1 mix run --no-start --no-compile -e "Raising.$entry()"
+    popd >/dev/null || exit
+    error_report > "$work/raise-$entry.beam.err" || exit
+    [[ -s "$work/raise-$entry.beam.err" ]] || die "reference $entry error report is empty"
+    cmp -s "$work/raise-$entry.native.err" "$work/raise-$entry.beam.err" ||
+        { diff "$work/raise-$entry.beam.err" "$work/raise-$entry.native.err" >&2; die "native $entry error report differs from BEAM"; }
+done
+grep -Fqx 'Did you mean:' "$work/raise-near_keyword.native.err" || die 'the keyword KeyError report lacks its hint'
+grep -Fqx '    * :maple' "$work/raise-near_map.native.err" || die 'the map KeyError report lacks its hint'
+rescues_expected=$'{:b, [a: 1]}\n7\n%Overdrawn{amount: nil, message: "custom"}\n:caught\noverdrawn\n'
+erl_build erl-rescues --entry Raising.rescues/0
+run 0 env -i PATH=/unavailable "$work/erl-rescues/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$rescues_expected"
+pushd "$erlangdep" >/dev/null || exit
+run 0 mix run --no-start --no-compile -e 'Raising.rescues()'
+expect_bytes "$stdout" "$rescues_expected"
+popd >/dev/null || exit
+# A map that may be an exception, a catch :error clause that may catch an
+# exception struct, and a rescue binding of a class the body also raises
+# natively are rejected rather than handled differently from BEAM.
+run 1 exnative check "$erlangdep" --native --entry Raising.map_reason/0 --diagnostics json
+check_json 'any(.[]; .code == "EXN-UNSUPPORTED" and (.message | contains("may be an exception struct")))'
+run 1 exnative check "$erlangdep" --native --entry Raising.caught_error/0 --diagnostics json
+check_json 'any(.[]; .code == "EXN-UNSUPPORTED" and (.message | contains("catch :error clauses that may catch KeyError")))'
+run 1 exnative check "$erlangdep" --native --entry Raising.mixed_rescue/0 --diagnostics json
+check_json 'any(.[]; .code == "EXN-UNSUPPORTED" and (.message | contains("both as a struct and natively")))'
+
+# Code after an expression that always raises is not typed.
+unreachable_expected=$'[mode: :serial, type: :temporary]\n[mode: :serial, type: :permanent]\n'
+erl_build erl-unreachable --entry Unreachable.run/0
+run 0 env -i PATH=/unavailable "$work/erl-unreachable/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$unreachable_expected"
+pushd "$erlangdep" >/dev/null || exit
+run 0 mix run --no-start --no-compile -e 'Unreachable.run()'
+expect_bytes "$stdout" "$unreachable_expected"
+popd >/dev/null || exit
+
+# Actor builds raise exception structs, deliver them to monitors as typed
+# exit reasons, and rescue them. BEAM's Logger crash reports are silenced;
+# native builds print the crash banners to stderr.
+actor_exceptions_expected=$'{:key_error, :b, [a: 1]}\n{:overdrawn, 7}\n{3, "overdrawn"}\n'
+run 0 exnative emit-rust "$erlangdep" --actor --entry ActorExceptions.run/0 --diagnostics json --out-dir "$work/erl-actor-exceptions"
+check_json 'all(.[]; .severity != "error")'
+run 0 env CARGO_HOME="$work/cargo-actor" cargo build --manifest-path "$work/erl-actor-exceptions/Cargo.toml" \
+    --frozen --release --target x86_64-unknown-linux-musl
+run 0 env -i PATH=/unavailable "$work/erl-actor-exceptions/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$actor_exceptions_expected"
+grep -Fqx '** (ActorOverdrawn) overdrawn' "$stderr" || { cat "$stderr" >&2; die 'actor exception report missing'; }
+pushd "$erlangdep" >/dev/null || exit
+run 0 mix run --no-start --no-compile -e 'Logger.configure(level: :none); ActorExceptions.run()'
+expect_bytes "$stdout" "$actor_exceptions_expected"
+popd >/dev/null || exit
+
+# Erlang dependency code: erlang:error/2 with badarg, node/0, and a clause
+# that the argument types make unreachable, which must not compile; when
+# the guard is not proven, the unsupported clause is compiled and rejected.
+erlang_errors_expected=$'42\n{:items, 2}\n:nonode@nohost\nargument error\n'
+erl_build erl-errors --entry ErlangErrors.run/0
+run 0 env -i PATH=/unavailable "$work/erl-errors/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$erlang_errors_expected"
+pushd "$erlangdep" >/dev/null || exit
+run 0 mix run --no-start --no-compile -e 'ErlangErrors.run()'
+expect_bytes "$stdout" "$erlang_errors_expected"
+popd >/dev/null || exit
+run 1 exnative check "$erlangdep" --native --entry ErlangErrors.unproven/0 --diagnostics json
+check_json 'any(.[]; .code == "EXN-TARGET" and .message == "erlang.self/0 requires the actor target; build with --actor")'
+
+# A native build names the outermost call into a process service and the
+# target that supports it.
+run 1 exnative check "$erlangdep" --native --entry NeedsActors.start_applications/0 --diagnostics json
+check_json 'any(.[]; .code == "EXN-TARGET" and .message == "Application.ensure_all_started/1 requires the actor target; build with --actor" and .path[-1] == "actors")'
+run 1 exnative check "$erlangdep" --native --entry NeedsActors.start_server/0 --diagnostics json
+check_json 'any(.[]; .code == "EXN-TARGET" and .message == "Agent.start_link/1 requires the actor target; build with --actor")'
+
+finish_part 'Structs, exceptions, rescues and target diagnostics passed'

@@ -22,21 +22,35 @@ done < .push-checks || exit 1
 timed_build() {
   local label=$1 start=$SECONDS status
   shift
-  nix build "$@" --no-link -L
+  nix build "$@" --no-link --keep-going -L
   status=$?
   printf 'suite configuration %s: %ds wall time\n' "$label" $((SECONDS - start)) >&2
   return "$status"
 }
-test_all() {
+host_checks() {
   local status=0
-  timed_build "default (measured defaults)" "${checks[@]}" || status=1
-  timed_build "prefer-safe" "${safe_checks[@]}" || status=1
-  ((status == 0)) &&
-    nix run .#host-check &&
-    nix run .#windows-host-check &&
-    nix run .#sdk-linux-amd64-host-check &&
-    nix run .#sdk-linux-amd64-gnu-host-check &&
-    nix run .#sdk-linux-arm64-host-check
+  local host start
+  for host in host-check windows-host-check sdk-linux-amd64-host-check \
+    sdk-linux-amd64-gnu-host-check sdk-linux-arm64-host-check; do
+    start=$SECONDS
+    nix run ".#$host" || status=1
+    printf 'suite host %s: %ds wall time\n' "$host" $((SECONDS - start)) >&2
+  done
+  return "$status"
+}
+test_all() {
+  local status=0 build_pid host_pid
+  # Give Nix both configurations in one graph, using its configured job and
+  # core limits. The host lane overlaps their builds; host checks stay serial
+  # to avoid multiplying the SDK's compiler and emulator processes.
+  timed_build "default and prefer-safe" "${checks[@]}" "${safe_checks[@]}" &
+  build_pid=$!
+  host_checks &
+  host_pid=$!
+  # Reap both lanes even after a failure, so no required check is abandoned.
+  wait "$build_pid" || status=1
+  wait "$host_pid" || status=1
+  return "$status"
 }
 # What native programs still take from original Elixir or Erlang code
 # (docs/plan_context/original-code-measure.md).

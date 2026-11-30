@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# The project-loading check, part environment: application environment,
+# config/runtime.exs, and sleeping.
+# Usage: environment.sh HELPERS FIXTURES OUT VENDOR FRONTEND ACTOR_VENDOR
+source "$2/common.sh" "$@" || exit
+# The parts after the first ran with MIX_ENV=dev set.
+test_env+=(MIX_ENV=dev)
+
+# Application environment: configuration over .app defaults, stores that
+# widen a key's layout, absent keys, and preloaded applications.
+appenv=$work/appenv
+cp -r --no-preserve=mode,ownership "$fixtures/appenv" "$appenv" || exit
+env_expected=$'"hello"\nnil\n7\n{:ok, [max: 10, min: 1]}\n:error\n{:fast, 3}\n"changed"\nnil\n1\n:auto\n5\n{:error, {:already_loaded, :native_env}}\n{:error, {:already_loaded, :env_helper}}\n'
+env_missing='** (ArgumentError) could not fetch application environment :never_set for application :native_env because configuration at :never_set was not set'
+env_build() {
+    local name=$1 cargo_home=$2
+    shift 2
+    run 0 exnative emit-rust "$appenv" "$@" --diagnostics json --out-dir "$work/$name"
+    check_json 'all(.[]; .severity != "error")'
+    run 0 env CARGO_HOME="$cargo_home" cargo build --manifest-path "$work/$name/Cargo.toml" \
+        --frozen --release --target x86_64-unknown-linux-musl
+}
+env_build env-native "$work/cargo" --native
+run 0 env -i PATH=/unavailable "$work/env-native/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$env_expected"
+env_build env-actor "$work/cargo-actor" --actor
+run 0 env -i PATH=/unavailable "$work/env-actor/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$env_expected"
+env_build env-missing "$work/cargo" --native --entry EnvEntrypoint.missing/0
+run 1 env -i PATH=/unavailable "$work/env-missing/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" $'before\n'
+grep -Fqx -- "$env_missing" "$stderr" || { cat "$stderr" >&2; die 'native fetch_env! error differs'; }
+pushd "$appenv" >/dev/null || exit
+run 0 mix run --no-start --no-compile -e 'EnvEntrypoint.main()'
+expect_bytes "$stdout" "$env_expected"
+run 1 mix run --no-start --no-compile -e 'EnvEntrypoint.missing()'
+expect_bytes "$stdout" $'before\n'
+grep -Fqx -- "$env_missing" "$stderr" || { cat "$stderr" >&2; die 'reference fetch_env! error differs'; }
+popd >/dev/null || exit
+
+# config/runtime.exs runs natively before the entry: environment variables,
+# config_env/0, a deep merge with config.exs, a module key, and an
+# application outside the project, which is not hydrated.
+runtime=$work/env-runtime
+cp -r --no-preserve=mode,ownership "$fixtures/appenv" "$runtime" || exit
+cat > "$runtime/config/runtime.exs" <<'EXS' || exit
+import Config
+
+config :native_env,
+  greeting: System.get_env("EXN_RUNTIME_GREETING", "runtime"),
+  limits: [max: 20]
+
+if config_env() == :dev do
+  config :native_env, mode: :runtime_dev
+end
+
+if config_target() == :host do
+  config :native_env, target: :host
+end
+
+port = String.to_integer(System.get_env("EXN_RUNTIME_PORT") || "4000")
+config :native_env, NativeEnv.Endpoint, http: [port: port]
+config :logger, level: :info
+EXS
+cat > "$runtime/lib/env_entrypoint.ex" <<'EX' || exit
+defmodule EnvEntrypoint do
+  def main do
+    IO.inspect(Application.get_env(:native_env, :greeting))
+    IO.inspect(Application.get_env(:native_env, :limits))
+    IO.inspect(Application.get_env(:native_env, :mode))
+    IO.inspect(Application.get_env(:native_env, :target))
+    IO.inspect(Application.get_env(:native_env, NativeEnv.Endpoint))
+    IO.inspect(EnvHelper.settings())
+  end
+end
+EX
+runtime_expected=$'"runtime"\n[min: 1, max: 20]\n:runtime_dev\n:host\n[http: [port: 4100]]\n{:fast, 3}\n'
+run 0 exnative emit-rust "$runtime" --native --diagnostics json --out-dir "$work/env-runtime-native"
+check_json 'all(.[]; .severity != "error")'
+run 0 env CARGO_HOME="$work/cargo" cargo build --manifest-path "$work/env-runtime-native/Cargo.toml" \
+    --frozen --release --target x86_64-unknown-linux-musl
+run 0 env -i PATH=/unavailable EXN_RUNTIME_PORT=4100 \
+    "$work/env-runtime-native/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$runtime_expected"
+pushd "$runtime" >/dev/null || exit
+run 0 env -u EXN_RUNTIME_GREETING EXN_RUNTIME_PORT=4100 mix run --no-start --no-compile -e 'EnvEntrypoint.main()'
+expect_bytes "$stdout" "$runtime_expected"
+popd >/dev/null || exit
+# A build with an entry runs config/runtime.exs too, so the functions its
+# loader calls, such as Config's behind config_env/0, are converted beside
+# what the entry reaches. A diagnostic from compiling ExNative's own standard
+# library is an error rather than a warning shown as the user's.
+run 0 exnative emit-rust "$runtime" --native --entry EnvEntrypoint.main/0 --diagnostics json --out-dir "$work/env-runtime-entry"
+check_json 'all(.[]; .severity != "error")'
+run 0 env CARGO_HOME="$work/cargo" cargo build --manifest-path "$work/env-runtime-entry/Cargo.toml" \
+    --frozen --release --target x86_64-unknown-linux-musl
+run 0 env -i PATH=/unavailable EXN_RUNTIME_PORT=4100 \
+    "$work/env-runtime-entry/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$runtime_expected"
+# Actor processes have no dictionary for Config yet.
+run 1 exnative check "$runtime" --actor --diagnostics json
+check_json 'any(.[]; .code == "EXN-UNSUPPORTED" and (.message | contains("per-process dictionary")))'
+
+# Values config/runtime.exs would set must never be silently skipped: a
+# config call whose application or key is not literal cannot be hydrated.
+cp -r --no-preserve=mode,ownership "$fixtures/appenv" "$work/env-runtime-dynamic" || exit
+printf 'import Config\napp = :native_env\nconfig app, greeting: "runtime"\n' > "$work/env-runtime-dynamic/config/runtime.exs" || exit
+run 1 exnative check "$work/env-runtime-dynamic" --native --diagnostics json
+check_json 'any(.[]; .code == "EXN-UNSUPPORTED" and (.message | contains("runtime.exs")) and (.message | contains("not a literal atom")))'
+env_reject() {
+    local name=$1 body=$2 code=$3 text=$4
+    cp -r --no-preserve=mode,ownership "$fixtures/appenv" "$work/$name" || exit
+    printf 'defmodule EnvEntrypoint do\n%s\nend\n' "$body" > "$work/$name/lib/env_entrypoint.ex" || exit
+    run 1 exnative check "$work/$name" --native --diagnostics json
+    check_json "any(.[]; .code == \"$code\" and (.message | contains(\"$text\")))"
+}
+env_reject env-dynamic-key $'  def main, do: IO.inspect(Application.get_env(:native_env, key()))\n  defp key, do: :greeting' \
+    EXN-TYPE 'needs a literal key'
+env_reject env-unknown-app '  def main, do: IO.inspect(Application.get_env(:not_in_project, :greeting))' \
+    EXN-CALL 'not part of this Mix project'
+
+# Process.sleep/1 and :timer.sleep/1 compile from their definitions:
+# receives without clauses, one in the `receive after:` keyword form with no
+# do block. A native program's mailbox can never fill, so they only wait.
+sleeper=$work/sleeper
+cp -r --no-preserve=mode,ownership "$fixtures/appenv" "$sleeper" || exit
+cat > "$sleeper/lib/env_entrypoint.ex" <<'EX' || exit
+defmodule EnvEntrypoint do
+  def main do
+    Process.sleep(5)
+    :timer.sleep(1)
+    IO.puts("rested")
+  end
+
+  def bad_sleep, do: :timer.sleep(-1)
+end
+EX
+run 0 exnative emit-rust "$sleeper" --native --diagnostics json --out-dir "$work/sleeper-native"
+check_json 'all(.[]; .severity != "error")'
+run 0 env CARGO_HOME="$work/cargo" cargo build --manifest-path "$work/sleeper-native/Cargo.toml" \
+    --frozen --release --target x86_64-unknown-linux-musl
+run 0 env -i PATH=/unavailable "$work/sleeper-native/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" $'rested\n'
+run 0 exnative emit-rust "$sleeper" --native --entry EnvEntrypoint.bad_sleep/0 --diagnostics json --out-dir "$work/sleeper-bad"
+check_json 'all(.[]; .severity != "error")'
+run 0 env CARGO_HOME="$work/cargo" cargo build --manifest-path "$work/sleeper-bad/Cargo.toml" \
+    --frozen --release --target x86_64-unknown-linux-musl
+run 1 env -i PATH=/unavailable "$work/sleeper-bad/target/x86_64-unknown-linux-musl/release/exnative-application"
+grep -Fqx '** (ErlangError) Erlang error: :timeout_value' "$stderr" || { cat "$stderr" >&2; die 'native timeout_value report differs'; }
+pushd "$sleeper" >/dev/null || exit
+run 0 mix run --no-start --no-compile -e 'EnvEntrypoint.main()'
+expect_bytes "$stdout" $'rested\n'
+run 1 mix run --no-start --no-compile -e 'EnvEntrypoint.bad_sleep()'
+grep -Fqx '** (ErlangError) Erlang error: :timeout_value' "$stderr" || { cat "$stderr" >&2; die 'reference timeout_value report differs'; }
+popd >/dev/null || exit
+
+finish_part 'Application environment, runtime configuration and sleeping passed'

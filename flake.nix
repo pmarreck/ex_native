@@ -257,10 +257,32 @@
         bash ${./tests/cli/preference.sh} ${./tests/m0/hello.ex} ${if preference == "safe" then "safe" else "default"}
         touch "$out"
       '';
-      projectLoading = pkgs.runCommand "exnative-project-loading-check" {
+      # The project-loading check runs in parts, each its own derivation, so
+      # that their builds run in parallel: as one script it was each
+      # configuration's critical path (docs/plan_context/suite-time.md).
+      # projectLoading measures the programs they emit together.
+      suiteOrchestration = pkgs.runCommand "exnative-suite-orchestration-check" {
+        nativeBuildInputs = [ pkgs.coreutils pkgs.diffutils pkgs.gnused ];
+      } ''
+        bash ${./tests/suite/check.sh} ${./test} ${./.push-checks} ${./tests/suite/fake-nix.sh}
+        touch "$out"
+      '';
+      projectLoadingPart = part: pkgs.runCommand "exnative-project-loading-${part}" {
         nativeBuildInputs = tools ++ [ compiler ];
       } ''
-        bash ${./tests/project/check.sh} ${./tests/cli-helpers.sh} ${./tests/project} "$out" ${bigintVendor} ${./frontend} ${actorBigintVendor} ${./tests/original-code/measure.sh}
+        start=$SECONDS
+        bash ${./tests/project + "/${part}.sh"} ${./tests/cli-helpers.sh} ${./tests/project} "$out" ${bigintVendor} ${./frontend} ${actorBigintVendor}
+        printf 'project-loading ${part}: %ds wall time\n' "$((SECONDS - start))"
+      '';
+      # Discover every part, so adding a section cannot omit it from the gate.
+      projectLoadingParts = map projectLoadingPart (map (pkgs.lib.removeSuffix ".sh")
+        (builtins.filter (name: pkgs.lib.hasSuffix ".sh" name
+          && !(builtins.elem name [ "common.sh" "aggregate.sh" ]))
+          (builtins.attrNames (builtins.readDir ./tests/project))));
+      projectLoading = pkgs.runCommand "exnative-project-loading-check" {
+        nativeBuildInputs = [ pkgs.jq ];
+      } ''
+        bash ${./tests/project/aggregate.sh} "$out" ${./tests/original-code/measure.sh} ${pkgs.lib.concatStringsSep " " projectLoadingParts}
       '';
       erlangTranslation = pkgs.runCommand "exnative-erlang-translation-check" {
         nativeBuildInputs = [ elixir beam.erlang ];
@@ -2491,7 +2513,7 @@
         sdk-link = macosSdkLinkCheck;
       };
       checks.${system} = {
-        inherit projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference;
+        inherit suiteOrchestration projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference;
         phoenixBeam = phoenixAcceptance.beamCheck;
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
