@@ -4,3 +4,10 @@
 /.nix-out/
 /bin/.exn-build.*/
 /bin/exn
+
+# Session handoff documents are private and ephemeral.
+HANDOFF*
+
+# Local worktrees and private execution evidence, indexed from PLAN.md.
+/.worktrees/
+/docs/local

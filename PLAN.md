@@ -1,13 +1,22 @@
 # PLAN
 
 See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compatibility.md).
+Worktree inventory paths are relative to the primary checkout, the parent of Git's common directory.
+
+## Worktree continuity
+
+- [ ] Retain `.worktrees/suite` as the active implementation and verification checkout; source, job state and next actions are indexed in `docs/local/execution-20261130/CONTINUATION.md`.
+- [ ] Reconcile and retire `/var/tmp/exnative-r392-exact-test.DlFgsuXC/source`: preserved earlier draft at e4883cd, whose project split and help/adapter fixes landed through r454; retain its staged edits until compared with the delivered commits.
+- [ ] Review `../../.cache/exnative-optimize.laJHFWYk/tree`: older verification worktree at 4b0d5b2 retaining untracked binary-fast-path benchmark results; preserve those results before retiring it.
+- [ ] Preserve `/var/tmp/exnative-arm64-sdk-branch.M2Qqjcrw/source`: staged Windows ARM64 OTP work at d24828b, associated with retained branch `windows-arm64` (on hold at owner request, 2026-11-26).
 
 ## Reliability
 
 - [x] Build the checks and the programs they generate with the compiler built without the build revision, which forced a full rebuild for every commit and kept CI from reusing local builds, so CI stopped at its 30-minute limit on a66d114 (context: docs/plan_context/suite-time.md; done 2026-11-28 10:57 EST; commit r451).
 - [x] Confirm CI passes within its limit after removing the native check compiler's revision label: all 74 targets passed on 886bc18 in 312 s, within the 30-minute limit (context: docs/plan_context/suite-time.md; done 2026-11-30 17:30 EST; commit r453).
 - [x] Split the project-loading check into discovered parallel sections and overlap both configurations with the host checks, retaining every BEAM comparison and adding FIFO-based scheduling and failure controls; full ./test passed in 21m42s with 74 declared checks and five host checks (context: docs/plan_context/suite-time.md; done 2026-11-30 17:11 EST; commit r453).
-- [ ] Reduce the host-check lane's 1,297 s critical path by measuring bounded concurrency across isolated host checks within the existing resource budget (context: docs/plan_context/suite-time.md).
+- [x] Reduce the host-check critical path with two fixed lanes: all 74 Nix targets and five host checks passed in 10m37s, with 1.31 GiB scope peak under its 16 GiB cap; FIFO controls verify both host lanes and their failures (context: docs/plan_context/suite-time.md; done 2026-11-30 18:11 EST; commit r455).
+- [x] Eliminate intermittent scheduling-fixture log corruption: a preserved reproduction shows a host record inserted within the long build record; per-invocation files remove concurrent append writes, with 320 controls, focused Nix verification and full ./test passing (context: docs/plan_context/suite-time.md; done 2026-11-30 18:11 EST; commit r455).
 - [ ] Owner decision: enable Nix's ca-derivations here and on CI for early cutoff, so a program whose generated Rust is unchanged reuses its build after a compiler change (context: docs/plan_context/suite-time.md).
 - [ ] Explain the 90 s timeout of exnative check env-unknown-app in the prefer-safe project check on 2026-11-28, not reproduced in 60 direct runs or a rerun, which happened under heavy IO pressure; the harness now records process states at any deadline (context: docs/plan_context/check-timeouts.md).
 
@@ -34,9 +43,7 @@ See [completed work](docs/PLAN_LOG.md) and [the compatibility matrix](docs/compa
 		- [ ] Run OTP's lists_SUITE natively too, translating the suite as an Erlang module of the program.
 		- [ ] Question for the owner: arithmetic whose argument the analysis proves may be nil, such as fn v -> v + 10 end passed to Keyword.get_and_update/3, which calls it with nil only for a missing key, is rejected at compile time (EXN-TYPE); should such operations instead compile to the ArithmeticError BEAM raises at run time, possibly with a warning? One upstream test and one doctest wait on this, and lists:keymap/3 with arithmetic in its function, whose argument is a tuple element of unnarrowed type. Recommendation given 2026-11-28 01:20 EST: compile it to BEAM's run-time ArithmeticError with a warning, and offer an option that makes the warning an error.
 		- [ ] Run Enum in single-file programs, through our own Enum, for the 7 held-back Keyword doctests that call Enum.sort/1 or Keyword.new/2 with a range and the Integer tests digits/2 and undigits/2, which call Enum.to_list/1.
-		- [x] Compare tuples and other compound terms with ordered operators in term order, for the 2 held-back Keyword.equal?/2 doctests: tuples, proper lists and their unions with scalars, in expressions and guards, so lists:sort/1 sorts lists of tuples and both doctests run (context: docs/compatibility.md; done 2026-11-28 05:44 EST; commit r444).
 		- [ ] Compare two maps, functions or processes with ordered operators in term order, maps by size, then keys in term order, then values.
-		- [x] Fold Module.__info__/1 for a literal module at compile time from the module the program uses, for the held-back test that Keyword implements (almost) all functions in Map: :functions and :macros fold to the list of the program's module, Elixir's, or our own, and the test runs natively (context: docs/compatibility.md; done 2026-11-28 05:50 EST; commit r445).
 		- [ ] Subtract long lists natively in better than quadratic time, as BEAM does with a tree once the right list is long, keeping first-occurrence removal and exact equality.
 		- [ ] Widen an improper-list argument that a recursive call extends, as returns already are, so :lists.reverse/2 onto an improper tail stabilizes instead of exceeding the nested layout limit (EXN-LIMIT); Keyword.merge/2,3 copy their checked arguments to avoid it.
 		- [x] Format floats natively as erlang:float_to_list/1 and float_to_binary/1 do, in 20-digit scientific notation, for lists:concat/1 of a float: rounded from the exact binary value with a signed two-digit exponent, matching BEAM on 321 values (context: docs/compatibility.md; done 2026-11-28 05:58 EST; commit r446).

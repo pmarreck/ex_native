@@ -77,20 +77,31 @@ section must emit programs and retain a reachability report for every one;
 
 `./test` submits both configurations in one Nix build graph, retaining
 Nix's configured job and core limits, with `--keep-going` so independent
-checks continue after a failure. A second lane runs the host checks
-alongside that graph. Host checks remain sequential within their lane to
-bound the SDK compilation and emulator load. Every host check runs even
-when an earlier one fails, and the runner waits for both lanes and fails
-if either fails. Each host check and the combined build graph report their
+checks continue after a failure. Two host lanes run alongside that graph,
+bounding simultaneous host checks at two. One starts the long ARM64 SDK
+check, then runs Windows and the GNU SDK; the other runs compiler deployment
+and the native AMD64 SDK. Checks remain sequential inside each lane. This
+assignment uses the measured host durations below. Every host check runs even
+when an earlier one fails, and the runner waits for every lane and fails
+if any fails. Each host check and the combined build graph report their
 wall time; these spans overlap and must not be added as elapsed time.
 
 `suiteOrchestration`, declared in both the push and CI manifests, exercises
-the actual runner with a disposable Nix boundary fixture. A FIFO rendezvous
-requires the two lanes to overlap without a timing assertion. It verifies
-the entire check inventory and host sequence on success and with injected
-build and host failures. The old sequential runner fails at the rendezvous.
+the actual runner with a disposable Nix boundary fixture. FIFO rendezvous
+requires the Nix graph and both host lanes to overlap without a timing
+assertion. It verifies the entire check inventory and host set on success
+and with injected build failures and failures in either host lane. The
+earlier serial runners fail at the rendezvous.
 These controls check scheduling; the real Nix and host checks still verify
 compiler behavior and deployment.
+
+The concurrent fixture logs each Nix invocation in a unique file and collects
+the records after all lanes exit. A shared append log was unsafe: Bash split
+the long build-argument record across writes, allowing a host-call record
+inside it and causing an intermittent missing-build assertion. The failing
+records were preserved; separate files remove that shared writer boundary.
+The corrected fixture passed 80 complete control runs (320 scheduling and
+failure cases) and its focused Nix check before full-suite verification.
 
 ### Focused measurement, 2026-11-30
 
@@ -112,7 +123,7 @@ historical 684 s monolithic check used two cores per derivation, so these
 observations do not establish a controlled speedup ratio. The full-suite
 measurement also includes the remaining prerequisites and host checks.
 
-### Full suite, 2026-11-30
+### Full suite before host parallelism, 2026-11-30
 
 The complete `./test` passed in 1,302.3 s (21m42s), excluding its shared
 build-queue wait. All 74 declared Nix checks resolved successfully in one
@@ -135,8 +146,9 @@ Every host check ran during this invocation:
 The host lane totaled 1,297 s and became the critical path. It overlapped
 the Nix graph, so their times must not be summed. Host compilation,
 emulation and test execution are not separately attributed by these
-measurements. Bounded parallel host execution is the next measured
-opportunity; this run does not establish its memory requirements or gain.
+measurements. The parallel host change needs its own complete verification
+and resource measurement; this baseline does not establish its memory
+requirements or gain.
 
 ### Exact-commit CI confirmation
 
@@ -148,3 +160,19 @@ preflight needed 17 derivations instead of rebuilding the roughly 1,000
 generated-program derivations; revision-labeled delivery artifacts still
 change per commit. These are cache-reuse observations, not fresh execution
 timings for every cached check.
+
+### Two host lanes, 2026-11-30
+
+The full `./test` passed in 637.4 s (10m37s). The Nix graph reused its 74
+verified outputs in 14 s; every host check ran in this invocation. The
+ARM64/Windows/GNU lane took 532 + 65 + 36 = 633 s, overlapping the other
+lane's 169 s deployment and 181 s AMD64 SDK checks. Both lanes were joined
+before reporting success. The kernel recorded a 1,410,752,512-byte peak
+(1.31 GiB) in the test's resource scope, whose cap stayed 17,179,869,184 bytes
+(16 GiB). This is scope memory telemetry, not allocator/leak evidence;
+Nix daemon builds have their own resource controls and are excluded.
+
+Cache state and concurrent host load differ from the earlier 21m42s run,
+so their wall-time ratio is not a controlled speedup claim. The measured
+overlap, complete host inventory and fixed two-lane structure demonstrate
+the change without increasing the resource budget or weakening a check.

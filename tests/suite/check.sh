@@ -28,12 +28,13 @@ while IFS= read -r check; do
 done < "$declarations"
 printf 'build %s --no-link --keep-going -L\n' "${default[*]} ${safe[*]}" > "$work/expected-build" || exit
 printf '%s\n' host-check windows-host-check sdk-linux-amd64-host-check \
-  sdk-linux-amd64-gnu-host-check sdk-linux-arm64-host-check > "$work/expected-hosts" || exit
+  sdk-linux-amd64-gnu-host-check sdk-linux-arm64-host-check | sort > "$work/expected-hosts" || exit
 
-for mode in success build-fails host-fails; do
+for mode in success build-fails host-fails native-host-fails; do
   export SUITE_MODE=$mode SUITE_STATE=$work/$mode
-  mkdir -p "$SUITE_STATE/project/original-code" || exit
+  mkdir -p "$SUITE_STATE/project/original-code" "$SUITE_STATE/calls" || exit
   mkfifo "$SUITE_STATE/build-to-host" "$SUITE_STATE/host-to-build" || exit
+  mkfifo "$SUITE_STATE/arm-to-host" "$SUITE_STATE/host-to-arm" || exit
   printf 'fixture original-code report\n' > "$SUITE_STATE/project/original-code/report.txt" || exit
   status=0
   (cd "$work/tree" && timeout 20s bash ./test) > "$SUITE_STATE/stdout" 2> "$SUITE_STATE/stderr" || status=$?
@@ -44,9 +45,10 @@ for mode in success build-fails host-fails; do
     [[ $status == 1 ]] || { cat "$SUITE_STATE/stderr" >&2; fail "$mode returned $status instead of 1"; }
     [[ ! -s $SUITE_STATE/stdout ]] || fail 'printed success report after failure'
   fi
-  sed -n '/^build .*checks\..* --no-link --keep-going -L$/p' "$SUITE_STATE/calls" > "$SUITE_STATE/builds" || exit
+  cat "$SUITE_STATE"/calls/call.* > "$SUITE_STATE/calls.txt" || exit
+  sed -n '/^build .*checks\..* --no-link --keep-going -L$/p' "$SUITE_STATE/calls.txt" > "$SUITE_STATE/builds" || exit
   cmp "$work/expected-build" "$SUITE_STATE/builds" || fail 'required check omitted, duplicated or split into separate builds'
-  sed -n 's/^run \.#//p' "$SUITE_STATE/calls" > "$SUITE_STATE/hosts" || exit
+  sed -n 's/^run \.#//p' "$SUITE_STATE/calls.txt" | sort > "$SUITE_STATE/hosts" || exit
   cmp "$work/expected-hosts" "$SUITE_STATE/hosts" || fail 'host check omitted, duplicated or abandoned on failure'
 done
-printf 'Suite lanes overlap, cover every declaration and propagate build and host failures\n'
+printf 'Nix and both host lanes overlap, cover every declaration and propagate failures in either host lane\n'
