@@ -39,14 +39,12 @@ defmodule NativeCoverage do
 
   def label(module, name, arity), do: "#{inspect(module) |> String.trim_leading(":")}.#{name}/#{arity}"
 
-  # Some adapters name an Erlang module with its colon (:lists.member/2).
   def native_names(reports) do
     for path <- reports, reduce: MapSet.new() do
       names ->
         report = JSON.decode!(File.read!(path))
         functions = for name <- Map.keys(report["functions"]), do: String.replace(name, ~r/\$native\d+\//, "/")
-        adapters = for name <- Map.keys(report["adapters"]), do: String.trim_leading(name, ":")
-        MapSet.union(names, MapSet.new(functions ++ adapters))
+        MapSet.union(names, MapSet.new(functions ++ Map.keys(report["adapters"])))
     end
   end
 

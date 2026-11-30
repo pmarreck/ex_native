@@ -905,7 +905,7 @@ impl Adapter {
             Self::HasFunctionArity => "Kernel.is_function/2",
             Self::FunctionApply => "Kernel.apply/2",
             Self::ListPredicate(ListPredicate::FindIndex) => "Enum.find_index/2",
-            Self::ListMember => ":lists.member/2",
+            Self::ListMember => "lists.member/2",
             Self::ListWrap => "List.wrap/1",
             Self::ListImproper => "List.improper?/1",
             Self::ListDedup => "Enum.dedup/1",
@@ -7737,7 +7737,7 @@ impl Analyzer<'_> {
                 if !self.shapes.is_list_domain(list.ty) {
                     return Err(self.reject(
                         "EXN-TYPE",
-                        "native :lists.member/2 requires a typed proper list",
+                        "native lists.member/2 requires a typed proper list",
                         &list.span,
                     ));
                 }

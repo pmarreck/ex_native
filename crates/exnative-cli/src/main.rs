@@ -124,6 +124,31 @@ module access to the source, frame, and output directory. The host links and
 runs applications. Use --entry to choose an entry point explicitly and
 --diagnostics json for JSON diagnostics.";
 
+/// The usage lines of one command, taken from the help text so that they
+/// cannot fall out of step with it, or None for a name the help text does
+/// not list.
+fn command_usage(command: &str) -> Option<String> {
+    let help = if cfg!(target_os = "wasi") {
+        WASI_HELP
+    } else {
+        HELP
+    };
+    let prefix = format!("  exn {command}");
+    let lines: Vec<&str> = help
+        .lines()
+        .filter(|line| {
+            line.strip_prefix(&prefix)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+        })
+        .collect();
+    (!lines.is_empty()).then(|| {
+        format!(
+            "Usage:\n{}\n\nexn --help describes every option.",
+            lines.join("\n")
+        )
+    })
+}
+
 type Failure = (u8, Diagnostic);
 
 fn main() -> ExitCode {
@@ -293,6 +318,10 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
                     HELP
                 }
             );
+            return Ok(ExitCode::SUCCESS);
+        }
+        [command, "--help" | "-h"] if command_usage(command).is_some() => {
+            println!("{}", command_usage(command).unwrap_or_default());
             return Ok(ExitCode::SUCCESS);
         }
         ["--about"] => {

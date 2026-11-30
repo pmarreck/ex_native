@@ -137,3 +137,14 @@ the Nix graph, so their times must not be summed. Host compilation,
 emulation and test execution are not separately attributed by these
 measurements. Bounded parallel host execution is the next measured
 opportunity; this run does not establish its memory requirements or gain.
+
+### Exact-commit CI confirmation
+
+CI verified commit `886bc18` (r453) on 2026-11-30: all 74 targets passed
+between 22:23:57 and 22:29:09 UTC, 312 s within its 30-minute execution
+limit. This includes the previously saved native coverage and revision-label
+fixes and the parallel project checks. The local exact-commit default
+preflight needed 17 derivations instead of rebuilding the roughly 1,000
+generated-program derivations; revision-labeled delivery artifacts still
+change per commit. These are cache-reuse observations, not fresh execution
+timings for every cached check.

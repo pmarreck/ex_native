@@ -316,6 +316,17 @@ check_json cfg/app/exnative.json '. == {"target": "native", "later": {"kept": [1
 check_json "$stdout" '.project.unknown_keys == ["later"]'
 run 0 env PF=mswin-arm64 exnative --about
 [[ $(wc -l <"$stdout") == 1 && $(<"$stdout") == *'PF=linux-amd64 VARIANT=musl'* ]] || die 'wrong platform identity'
+# Each command answers --help and -h with its own usage lines.
+for command in check build run emit-rust explain-reachability config version; do
+    for flag in --help -h; do
+        run 0 exnative "$command" "$flag"
+        grep -q "^  exn $command\( \|\$\)" "$stdout" && grep -Fqx 'exn --help describes every option.' "$stdout" ||
+            { cat "$stdout" "$stderr" >&2; die "exn $command $flag does not show its usage"; }
+        awk -v command="$command" '/^  exn / && $2 != command {exit 1}' "$stdout" ||
+            die "exn $command $flag includes another command's usage"
+    done
+done
+run 2 exnative frobnicate --help
 
 cat >chatter.ex <<'ELIXIR'
 defmodule Chat do
