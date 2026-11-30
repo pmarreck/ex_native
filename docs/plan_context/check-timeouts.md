@@ -39,5 +39,8 @@ load and pressure. A recurrence will show whether the processes were stalled
 on IO (state D, rising major faults), deadlocked (state S on a futex with no
 CPU), or computing (state R with CPU ticks).
 
-The PLAN item stays open until a recurrence is explained or enough suite runs
-pass to bound the rate.
+The PLAN item stays open until the cause is understood and addressed, with
+verification that distinguishes the faulty behavior from the correction.
+Passing reruns can describe an observed rate; they cannot explain or close an
+intermittent failure. Do not normalize this incident with retries, longer
+deadlines, skips or weaker assertions.
