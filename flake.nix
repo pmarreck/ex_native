@@ -387,10 +387,26 @@
       stdlibNativeCoverage = pkgs.runCommand "exnative-stdlib-native-coverage-check" {
         nativeBuildInputs = [ elixir beam.erlang ];
         LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
       } ''
-        elixir ${./tests/stdlib/native/coverage.exs} ${./frontend} ${./tests/stdlib/native/pending.exs} ${pkgs.lib.concatMapStringsSep " " (app: "${app.src}/reachability.json") (builtins.attrValues stdlibNativeApplications ++ builtins.attrValues upstreamApplications)}
+        bash ${./tests/stdlib/native/coverage-controls.sh} \
+          ${./tests/stdlib/native/coverage.exs} ${./frontend} ${./tests/stdlib/native/pending.exs} \
+          ${stdlibNativeApplications.keyword.src}/reachability.json \
+          ${pkgs.lib.concatMapStringsSep " " (app: "${app.src}/reachability.json") (builtins.attrValues stdlibNativeApplications ++ builtins.attrValues upstreamApplications)}
         touch "$out"
       '';
+      stdlibPendingProbe = pkgs.writeShellApplication {
+        name = "exnative-stdlib-pending-probe";
+        runtimeInputs = [ elixir beam.erlang pkgs.coreutils ];
+        text = ''
+          scratch=$(mktemp -d -t exnative-stdlib-probe-XXXXXXXX)
+          trap 'rm -rf -- "$scratch"' EXIT
+          cd "$scratch"
+          env -i PATH="$PATH" HOME="$scratch" TMPDIR="$scratch" LANG=C.UTF-8 ERL_FLAGS="+S 2:2" \
+            elixir ${./tests/stdlib/native/probe.exs} ${compiler}/bin/exnative \
+            ${./tests/stdlib/native/pending.exs} ${./tests/stdlib/native/probe_calls.exs}
+        '';
+      };
       # The translation oracle's cases as a Mix project, its native build,
       # and a byte comparison with BEAM (tests/erlang/native.sh).
       erlangNativeProject = pkgs.runCommand "exnative-erlang-native-project" {
@@ -2466,6 +2482,7 @@
         inherit m0;
         hello = applications.hello;
         host-check = hostCheck;
+        stdlib-pending-probe = stdlibPendingProbe;
         windows-host-check = windowsHostCheck;
         windows-arm64-wine-check = windowsArm64WineCheck;
         bench = benchmark;

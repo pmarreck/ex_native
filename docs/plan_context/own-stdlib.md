@@ -68,6 +68,19 @@ Each module is verified four ways before its capture is disabled:
    bug: native analysis accepted `Process.whereis/1` through our Process's
    definition, and the emitted Rust named the actor runtime.
 
+   The gate also exercises three controls against the same compiler-produced
+   reports. Dropping the native Keyword report must identify its now-missing
+   `Keyword.size/1`. Adding that function to the pending list must produce a
+   stale-entry error. Adding a nonexistent Map export must produce an
+   unknown-entry error. Each control requires exit status 1 and its diagnostic.
+
+   Run `nix run .#stdlib-pending-probe` to obtain a JSON report for both
+   targets on a representative call for every pending label. It includes the
+   current reason and a candidate reason when both targets reject the call.
+   Review the candidate before updating `pending.exs`. A probe can fail in a
+   dependency or succeed at emitting Rust without a native BEAM comparison.
+   Coverage changes require the differential check for that function.
+
 ## Order
 
 By reach: the modules the original-code measure shows the project
