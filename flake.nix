@@ -929,6 +929,7 @@
         # A compiler that prefers the safe side enables the alternate features.
         EXN_EXPECTED_FEATURES = if preference == "safe" then ''["default","safe-list-cell"]'' else "[]";
       } ''
+        timeout --kill-after=5s 60s bash ${./tests/m1/deadline.sh} ${./tests/cli-helpers.sh} ${./tests/m0/hello.ex}
         bash ${./tests/m1/check.sh} ${./tests/cli-helpers.sh} ${fixtures} ${applicationPaths "m1" applications} ${m0} ${./frontend} "$out"
       '';
       numericFixtures = ./tests/m2/fixtures;

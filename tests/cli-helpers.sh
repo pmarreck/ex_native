@@ -21,8 +21,8 @@ setup() {
 # COMMAND...). When the deadline passes, timeout signals only this wrapper
 # (--foreground), which records the state of every process the command
 # started before ending them, so a timed-out check shows where it stalled:
-# each process's scheduling state, kernel wait channel, CPU ticks, major page
-# faults (reads from disk or swap) and its threads' states, with the
+# each thread's scheduling state, kernel wait channel, CPU ticks and major
+# page faults (reads from disk or swap), with the
 # machine's load and pressure. The command keeps the wrapper's stdin and
 # stderr and its exit status; the wrapper's own stderr is silenced so that
 # bash's reports of commands killed by signals do not reach the check.
@@ -49,28 +49,37 @@ descendants() {
         done
     done
 }
+read_task() {
+    local stat
+    read -r stat < "$1/stat" || return 1
+    comm=${stat#*\(}
+    comm=${comm%\)*}
+    read -r state ppid _ _ _ _ _ _ _ majflt _ utime stime _ _ _ _ _ _ birth _ <<< "${stat##*) }"
+    # Linux exposes wchan without a trailing newline. read can obtain
+    # its value and still return nonzero at EOF.
+    wchan=""
+    read -r wchan < "$1/wchan"
+    wchan=${wchan:-unavailable}
+}
 snapshot() {
-    local pid stat comm state ppid majflt utime stime task thread threads letter wchan command pressure
+    local pid stat comm state ppid majflt utime stime task wchan birth command arg pressure
     printf "deadline of %s passed; processes the command started:\n" "$limit"
     for pid in "${started[@]}"; do
-        read -r stat < "/proc/$pid/stat" || continue
-        comm=${stat#*\(}
-        comm=${comm%\)*}
-        read -r state ppid _ _ _ _ _ _ _ majflt _ utime stime _ <<< "${stat##*) }"
-        local -A counts=()
+        read_task "/proc/$pid" || continue
+        command=""
+        while IFS= read -r -d "" arg; do
+            command+="$arg "
+            ((${#command} < 300)) || break
+        done < "/proc/$pid/cmdline"
+        printf "  pid %s (parent %s, start %s) %s: state %s, wchan %s, cpu ticks %s, major faults %s\n    %.300s\n" \
+            "$pid" "$ppid" "$birth" "$comm" "$state" "$wchan" "$((utime + stime))" "$majflt" "$command"
         for task in /proc/"$pid"/task/*/stat; do
-            read -r thread < "$task" || continue
-            thread=${thread##*) }
-            counts[${thread%% *}]=$(( ${counts[${thread%% *}]:-0} + 1 ))
+            task=${task%/stat}
+            [[ ${task##*/} != "$pid" ]] || continue
+            read_task "$task" || continue
+            printf "    tid %s %s: state %s, wchan %s, cpu ticks %s, major faults %s\n" \
+                "${task##*/}" "$comm" "$state" "$wchan" "$((utime + stime))" "$majflt"
         done
-        threads=""
-        for letter in "${!counts[@]}"; do threads+="$letter${counts[$letter]} "; done
-        unset counts
-        wchan=?
-        read -r wchan < "/proc/$pid/wchan"
-        command=$(tr "\0" " " < "/proc/$pid/cmdline") || command=?
-        printf "  pid %s (parent %s) %s: state %s, wchan %s, cpu ticks %s, major faults %s, threads %s\n    %.300s\n" \
-            "$pid" "$ppid" "$comm" "$state" "${wchan:-0}" "$((utime + stime))" "$majflt" "${threads% }" "$command"
     done
     read -r stat < /proc/loadavg && printf "load %s\n" "$stat"
     for pressure in io memory cpu; do

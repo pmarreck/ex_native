@@ -6,8 +6,8 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 ## Worktree continuity
 
 - [ ] Retain `.worktrees/suite` as the active implementation and verification checkout; source, job state and next actions are indexed in `docs/local/execution-20261130/CONTINUATION.md`.
-- [ ] Reconcile and retire `/var/tmp/exnative-r392-exact-test.DlFgsuXC/source`: preserved earlier draft at e4883cd, whose project split and help/adapter fixes landed through r454; retain its staged edits until compared with the delivered commits.
-- [ ] Review `../../.cache/exnative-optimize.laJHFWYk/tree`: older verification worktree at 4b0d5b2 retaining untracked binary-fast-path benchmark results; preserve those results before retiring it.
+- [ ] Retain `.worktrees/archived-stdlib-draft` at e4883cd for recovery of the reconciled project split and help/adapter draft, delivered through r454; staged and unstaged changes were verified after relocation (context: docs/local/timeout-investigation/worktree-archives/moves.log).
+- [ ] Retain `.worktrees/archived-runtime-benchmarks` at 4b0d5b2 as the archival benchmark checkout; its two untracked binary-fast-path JSON files were verified and backed up (context: docs/local/timeout-investigation/worktree-archives/moves.log).
 - [ ] Preserve `/var/tmp/exnative-arm64-sdk-branch.M2Qqjcrw/source`: staged Windows ARM64 OTP work at d24828b, associated with retained branch `windows-arm64` (on hold at owner request, 2026-11-26).
 
 ## Reliability
@@ -17,8 +17,9 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 - [x] Split the project-loading check into discovered parallel sections and overlap both configurations with the host checks, retaining every BEAM comparison and adding FIFO-based scheduling and failure controls; full ./test passed in 21m42s with 74 declared checks and five host checks (context: docs/plan_context/suite-time.md; done 2026-11-30 17:11 EST; commit r453).
 - [x] Reduce the host-check critical path with two fixed lanes: all 74 Nix targets and five host checks passed in 10m37s, with 1.31 GiB scope peak under its 16 GiB cap; FIFO controls verify both host lanes and their failures (context: docs/plan_context/suite-time.md; done 2026-11-30 18:11 EST; commit r455).
 - [x] Eliminate intermittent scheduling-fixture log corruption: a preserved reproduction shows a host record inserted within the long build record; per-invocation files remove concurrent append writes, with 320 controls, focused Nix verification and full ./test passing (context: docs/plan_context/suite-time.md; done 2026-11-30 18:11 EST; commit r455).
+- [x] Verify deadline snapshots distinguish a compiler worker waiting on the frontend from its main thread waiting on a futex; the FIFO control fails before per-thread logging and passes with it, and full ./test passed in 16m48s (context: docs/plan_context/check-timeouts.md; done 2026-11-30 20:02 EST; commit r457).
 - [ ] Owner decision: enable Nix's ca-derivations here and on CI for early cutoff, so a program whose generated Rust is unchanged reuses its build after a compiler change (context: docs/plan_context/suite-time.md).
-- [ ] Explain the 90 s timeout of exnative check env-unknown-app in the prefer-safe project check on 2026-11-28, not reproduced in 60 direct runs or a rerun, which happened under heavy IO pressure; the harness now records process states at any deadline (context: docs/plan_context/check-timeouts.md).
+- [ ] Explain the 90 s timeout of exnative check env-unknown-app in the prefer-safe project check on 2026-11-28 under heavy IO pressure; the reconstructed historical compiler passes and a controlled stall verifies per-thread deadline diagnostics for a recurrence (context: docs/plan_context/check-timeouts.md).
 
 ## M11
 
@@ -46,7 +47,6 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 		- [ ] Compare two maps, functions or processes with ordered operators in term order, maps by size, then keys in term order, then values.
 		- [ ] Subtract long lists natively in better than quadratic time, as BEAM does with a tree once the right list is long, keeping first-occurrence removal and exact equality.
 		- [ ] Widen an improper-list argument that a recursive call extends, as returns already are, so :lists.reverse/2 onto an improper tail stabilizes instead of exceeding the nested layout limit (EXN-LIMIT); Keyword.merge/2,3 copy their checked arguments to avoid it.
-		- [x] Format floats natively as erlang:float_to_list/1 and float_to_binary/1 do, in 20-digit scientific notation, for lists:concat/1 of a float: rounded from the exact binary value with a signed two-digit exponent, matching BEAM on 321 values (context: docs/compatibility.md; done 2026-11-28 05:58 EST; commit r446).
 		- [ ] Move the pinned Elixir to 1.21 once a final release is in the pinned nixpkgs, rerunning the upstream suites, which also fixes the #16234 crash for programs with an if whose condition holds a quote do-block.
 	- [ ] Write ExNative's own frontend in Rust: a tokenizer and parser checked against Code.string_to_quoted/2 on a corpus, then a macro expander with our own Kernel and a compile-time evaluator for user and dependency macros.
 		- [ ] When our frontend replaces Elixir's compiler, rename the ExNative.Std modules to their public names and delete the frontend's name mapping (owner decision 2026-11-27 19:45 EST; context: docs/plan_context/own-stdlib.md).

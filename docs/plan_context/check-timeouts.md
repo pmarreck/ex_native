@@ -24,20 +24,38 @@ Evidence gathered:
   ZFS's cache at 48 GB, and IO pressure "full" at 14 to 22 percent, meaning
   all non-idle tasks were stalled on IO that share of the time. Concurrently,
   r428's exact-commit checks and debug compiler builds were running.
-- The frontend runs through `Command::output()`, which drains stdout and
-  stderr concurrently with stdin closed, so a pipe deadlock between the
-  compiler and the Elixir frontend is ruled out.
+- The frontend runs through `Command::output()`, which closes stdin and
+  drains stdout and stderr concurrently. The compiler reports their contents
+  only after the frontend exits, so empty logs cannot locate the stall.
 
 Not established: where the 90 s went. GNU timeout signaled the whole process
 group, so nothing recorded the processes' states.
 
 Response: `tests/cli-helpers.sh` now runs each command under a wrapper that
 timeout signals alone (`--foreground`). Before ending the command's
-processes, the wrapper prints each one's scheduling state, kernel wait
-channel, CPU ticks, major page faults and thread states, with the machine's
-load and pressure. A recurrence will show whether the processes were stalled
-on IO (state D, rising major faults), deadlocked (state S on a futex with no
-CPU), or computing (state R with CPU ticks).
+processes, the wrapper prints the process tree with start identities, and
+each thread's scheduling state, kernel wait channel, CPU ticks and major page
+faults. It also records machine load and pressure. The threads' wait channels
+can locate the wait within a process. A single snapshot supplies accumulated
+counters and a point-in-time state, so it cannot establish how long a thread
+held that state or prove deadlock.
+
+On 2026-11-30, syscall tracing showed the compiler worker polling the
+frontend pipes while the main thread waited on a futex. Both the current
+and reconstructed historical compilers reported the expected `EXN-CALL`
+for an isolated copy of the fixture. The historical reconstruction used the
+recorded runtime optimization source with its pinned Elixir and OTP. The
+original failed derivation was unavailable and the reconstructed build had a
+different derivation path.
+
+A controlled stall held ExNative's frontend at a private FIFO. The old
+watchdog reported only the main thread's wait channel and a thread count.
+The revised watchdog showed the main thread's futex, the compiler worker's
+pipe poll and the frontend's FIFO wait. The M1 regression signals the
+watchdog after the frontend announces readiness and verifies that the
+snapshot identifies both processes and the compiler worker. The synthetic
+stall establishes the diagnostic distinction without reproducing the
+historical incident.
 
 The PLAN item stays open until the cause is understood and addressed, with
 verification that distinguishes the faulty behavior from the correction.
