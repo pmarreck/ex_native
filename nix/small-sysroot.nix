@@ -1,8 +1,13 @@
 { pkgs, rust, rustWithSources, target }:
 let
   host = pkgs.stdenv.hostPlatform.rust.rustcTarget;
+  # Cargo.lock from the pinned Rust source, library/Cargo.lock at
+  # rust-lang/rust commit 5f4effd579500175af844241eb179e756190f1e7.
+  # Check it against the installed source during the build so evaluation
+  # can compute the vendor graph without first realizing the toolchain.
+  lockFile = ./rust-std.Cargo.lock;
   vendor = pkgs.rustPlatform.importCargoLock {
-    lockFile = "${rustWithSources}/lib/rustlib/src/rust/library/Cargo.lock";
+    inherit lockFile;
   };
 in
 pkgs.stdenvNoCC.mkDerivation {
@@ -13,6 +18,10 @@ pkgs.stdenvNoCC.mkDerivation {
   dontFixup = true;
   buildPhase = ''
     runHook preBuild
+    cmp -- ${lockFile} ${rustWithSources}/lib/rustlib/src/rust/library/Cargo.lock || {
+      printf '%s\n' 'Refresh nix/rust-std.Cargo.lock from the Rust source pinned by rust-toolchain.toml.' >&2
+      exit 1
+    }
     export CARGO_HOME="$TMPDIR/cargo"
     mkdir -p src "$CARGO_HOME"
     cat > Cargo.toml <<'EOF'

@@ -176,3 +176,17 @@ Cache state and concurrent host load differ from the earlier 21m42s run,
 so their wall-time ratio is not a controlled speedup claim. The measured
 overlap, complete host inventory and fixed two-lane structure demonstrate
 the change without increasing the resource budget or weakening a check.
+
+### Evaluating the small sysroot without building Rust
+
+`git-push-evidence --prepare` evaluates the check graph with import from
+derivation disabled. The small sysroot previously read the Cargo lockfile
+from the realized Rust toolchain to compute its vendor graph. Evaluation now
+reads `nix/rust-std.Cargo.lock`, a byte-for-byte copy from the pinned Rust
+commit. Each small sysroot build compares the tracked file with the pinned
+toolchain's `library/Cargo.lock` before compiling. When updating the pinned
+toolchain, refresh the tracked lockfile from its Rust source revision.
+
+All 74 check derivations evaluate with import from derivation disabled.
+Focused builds passed on both Linux SDK architectures under the same
+restriction, and the full local suite passed in 19m28s on 2026-11-30.
