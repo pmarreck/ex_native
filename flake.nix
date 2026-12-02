@@ -305,12 +305,15 @@
       stdlibNativeApplications = {
         enum = applicationFor ./tests/stdlib/native "enum" "NativeStdlibEnum.main/0" bigintVendor;
         enum_consumers = applicationWith ./tests/stdlib/native "enum_consumers" "EnumConsumerContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        enum_finite = applicationWith ./tests/stdlib/native "enum_finite" "EnumFiniteContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         enum_sum_bounded = applicationFor ./tests/stdlib/native "enum_sum" "EnumSumContract.bounded/0" bigintVendor;
         enum_sum_wide = applicationFor ./tests/stdlib/native "enum_sum" "EnumSumContract.wide/0" bigintVendor;
         enumerable = applicationFor ./tests/stdlib/native "enumerable" "NativeStdlibEnumerable.main/0" bigintVendor;
         stream = applicationFor ./tests/stdlib/native "stream" "NativeStdlibStream.main/0" bigintVendor;
         stream_actor = applicationTargetWith "actor" ./tests/stdlib/native "stream" "StreamResourceTransfers.main/0" { actorVendor = actorBigintVendor; };
         stream_transforms = applicationFor ./tests/stdlib/native "stream_transforms" "StreamTransformsContract.main/0" bigintVendor;
+        stream_sources = applicationFor ./tests/stdlib/native "stream_sources" "StreamSourcesContract.main/0" bigintVendor;
+        stream_stateful = applicationWith ./tests/stdlib/native "stream_stateful" "StreamStatefulContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         list = applicationWith ./tests/stdlib/native "list" "NativeStdlibList.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         list_atoms = applicationFor ./tests/stdlib/native "list_atoms" "ListAtomContract.main/0" bigintVendor;
         list_atom_actors = applicationTargetWith "actor" ./tests/stdlib/native "list_atoms" "ListAtomActors.main/0" { actorVendor = actorBigintVendor; };
@@ -343,6 +346,10 @@
         ${stdlibNativeApplications.enum_consumers} > enum-consumers-native.out
         diff -u enum-consumers-beam.out enum-consumers-native.out
         jq -e '.original == {}' ${stdlibNativeApplications.enum_consumers.src}/reachability.json > /dev/null
+        elixir -r ${./tests/stdlib/native/enum_finite.ex} -e 'EnumFiniteContract.main()' > enum-finite-beam.out
+        ${stdlibNativeApplications.enum_finite} > enum-finite-native.out
+        diff -u enum-finite-beam.out enum-finite-native.out
+        jq -e '.original == {}' ${stdlibNativeApplications.enum_finite.src}/reachability.json > /dev/null
         elixir -r ${./tests/stdlib/native/enum_sum.ex} -e 'EnumSumContract.bounded()' > enum-sum-bounded-beam.out
         ${stdlibNativeApplications.enum_sum_bounded} > enum-sum-bounded-native.out
         diff -u enum-sum-bounded-beam.out enum-sum-bounded-native.out
@@ -369,6 +376,14 @@
           diff -u "stream-transforms-$count-beam.out" "stream-transforms-$count-native.out"
         done
         jq -e '.original == {}' ${stdlibNativeApplications.stream_transforms.src}/reachability.json > /dev/null
+        elixir -r ${./tests/stdlib/native/stream_sources.ex} -e 'StreamSourcesContract.main()' > stream-sources-beam.out
+        ${stdlibNativeApplications.stream_sources} > stream-sources-native.out
+        diff -u stream-sources-beam.out stream-sources-native.out
+        jq -e '.original == {}' ${stdlibNativeApplications.stream_sources.src}/reachability.json > /dev/null
+        elixir -r ${./tests/stdlib/native/stream_stateful.ex} -e 'StreamStatefulContract.main()' > stream-stateful-beam.out
+        ${stdlibNativeApplications.stream_stateful} > stream-stateful-native.out
+        diff -u stream-stateful-beam.out stream-stateful-native.out
+        jq -e '.original == {}' ${stdlibNativeApplications.stream_stateful.src}/reachability.json > /dev/null
         if exnative check ${./tests/stdlib/native/enumerable.ex} --native --entry NativeStdlibEnumerable.tagged_map/0 --diagnostics json > enumerable-tagged.json 2>&1; then
           echo "a map with an unresolved struct tag was accepted as a plain enumerable map" >&2
           exit 1
@@ -444,6 +459,7 @@
         jq -se 'any(.[]; .code == "EXN-TARGET" and .message == "Process.whereis/1 requires the actor target; build with --actor")' whereis.json > /dev/null
         output_lines=$(cat stream-beam.out stream-actor-beam.out enum-beam.out enumerable-beam.out \
           stream-transforms--2-beam.out stream-transforms-2-beam.out enum-consumers-beam.out \
+          stream-sources-beam.out stream-stateful-beam.out enum-finite-beam.out \
           enum-sum-bounded-beam.out enum-sum-wide-beam.out list-beam.out list-atom-beam.out list-actor-atoms-beam.out \
           lists-beam.out timer-beam.out process-beam.out process-actor-beam.out map-beam.out keyword-beam.out \
           integer-beam.out config-beam.out time-beam.out time-actor-beam.out subtract-beam.out order-beam.out \

@@ -251,6 +251,7 @@ pub enum Adapter {
     Iterate(Iteration),
     EnumReduce,
     EnumFromSource(&'static str),
+    EnumFinite(&'static str),
     ListAccess(ListAccess),
     StringToCharlist,
     OsGetenv,
@@ -373,6 +374,7 @@ pub enum Adapter {
     StreamResource,
     StreamTake,
     StreamTransform(stream::Stage),
+    StreamFromSource(&'static str),
     BinaryCopy,
     TupleSize,
     TupleElement,
@@ -664,6 +666,24 @@ impl Adapter {
             ("Enum", "reject", 2) => Some(Self::EnumFromSource("Enum.reject/2")),
             ("Enum", "sum_by", 2) => Some(Self::EnumFromSource("Enum.sum_by/2")),
             ("Enum", "take_while", 2) => Some(Self::EnumFromSource("Enum.take_while/2")),
+            ("Enum", "concat", 1) => Some(Self::EnumFinite("Enum.concat/1")),
+            ("Enum", "concat", 2) => Some(Self::EnumFinite("Enum.concat/2")),
+            ("Enum", "dedup_by", 2) => Some(Self::EnumFinite("Enum.dedup_by/2")),
+            ("Enum", "drop", 2) => Some(Self::EnumFinite("Enum.drop/2")),
+            ("Enum", "drop_every", 2) => Some(Self::EnumFinite("Enum.drop_every/2")),
+            ("Enum", "intersperse", 2) => Some(Self::EnumFinite("Enum.intersperse/2")),
+            ("Enum", "map_every", 3) => Some(Self::EnumFinite("Enum.map_every/3")),
+            ("Enum", "map_intersperse", 3) => Some(Self::EnumFinite("Enum.map_intersperse/3")),
+            ("Enum", "map_join", 2) => Some(Self::EnumFinite("Enum.map_join/2")),
+            ("Enum", "map_reduce", 3) => Some(Self::EnumFinite("Enum.map_reduce/3")),
+            ("Enum", "reverse", 2) => Some(Self::EnumFinite("Enum.reverse/2")),
+            ("Enum", "scan", 2) => Some(Self::EnumFinite("Enum.scan/2")),
+            ("Enum", "scan", 3) => Some(Self::EnumFinite("Enum.scan/3")),
+            ("Enum", "split_while", 2) => Some(Self::EnumFinite("Enum.split_while/2")),
+            ("Enum", "take_every", 2) => Some(Self::EnumFinite("Enum.take_every/2")),
+            ("Enum", "unzip", 1) => Some(Self::EnumFinite("Enum.unzip/1")),
+            ("Enum", "with_index", 1) => Some(Self::EnumFinite("Enum.with_index/1")),
+            ("Enum", "with_index", 2) => Some(Self::EnumFinite("Enum.with_index/2")),
             ("erlang" | "Kernel", "hd", 1) => Some(Self::ListAccess(ListAccess::Head)),
             ("erlang" | "Kernel", "tl", 1) => Some(Self::ListAccess(ListAccess::Tail)),
             ("String.Chars", "to_string", 1) => Some(Self::StringChars),
@@ -809,12 +829,26 @@ impl Adapter {
             ("Stream", "unfold", 2) => Some(Self::StreamUnfold),
             ("Stream", "resource", 3) => Some(Self::StreamResource),
             ("Stream", "map", 2) => Some(Self::StreamTransform(stream::Stage::Map)),
+            ("Stream", "each", 2) => Some(Self::StreamTransform(stream::Stage::Each)),
+            ("Stream", "dedup", 1) => Some(Self::StreamTransform(stream::Stage::Dedup)),
+            ("Stream", "dedup_by", 2) => Some(Self::StreamTransform(stream::Stage::DedupBy)),
             ("Stream", "filter", 2) => Some(Self::StreamTransform(stream::Stage::Filter)),
             ("Stream", "reject", 2) => Some(Self::StreamTransform(stream::Stage::Reject)),
             ("Stream", "drop", 2) => Some(Self::StreamTransform(stream::Stage::Drop)),
+            ("Stream", "drop_every", 2) => Some(Self::StreamTransform(stream::Stage::DropEvery)),
             ("Stream", "drop_while", 2) => Some(Self::StreamTransform(stream::Stage::DropWhile)),
             ("Stream", "take", 2) => Some(Self::StreamTake),
+            ("Stream", "duplicate", 2) => Some(Self::StreamFromSource("Stream.duplicate/2")),
+            ("Stream", "from_index", 0) => Some(Self::StreamFromSource("Stream.from_index/0")),
+            ("Stream", "from_index", 1) => Some(Self::StreamFromSource("Stream.from_index/1")),
+            ("Stream", "repeatedly", 1) => Some(Self::StreamFromSource("Stream.repeatedly/1")),
+            ("Stream", "run", 1) => Some(Self::StreamFromSource("Stream.run/1")),
             ("Stream", "take_while", 2) => Some(Self::StreamTransform(stream::Stage::TakeWhile)),
+            ("Stream", "take_every", 2) => Some(Self::StreamTransform(stream::Stage::TakeEvery)),
+            ("Stream", "map_every", 3) => Some(Self::StreamTransform(stream::Stage::MapEvery)),
+            ("Stream", "scan", 2 | 3) => Some(Self::StreamTransform(stream::Stage::Scan {
+                initial: id.arity == 3,
+            })),
             ("Stream", "with_index", arity @ (1 | 2)) => {
                 Some(Self::StreamTransform(stream::Stage::WithIndex {
                     default: arity == 1,
@@ -984,7 +1018,7 @@ impl Adapter {
             Self::Iterate(Iteration::EnumFilter) => "Enum.filter/2",
             Self::Iterate(Iteration::MapNew) => "Map.new/2",
             Self::EnumReduce => "Enum.reduce/3",
-            Self::EnumFromSource(label) => label,
+            Self::EnumFromSource(label) | Self::EnumFinite(label) => label,
             Self::ListAccess(ListAccess::Head) => "Kernel.hd/1",
             Self::ListAccess(ListAccess::Tail) => "Kernel.tl/1",
             Self::Regex(RegexCall::StringFirst) => "String.match?/2",
@@ -1163,6 +1197,7 @@ impl Adapter {
             Self::StreamResource => "Stream.resource/3",
             Self::StreamTake => "Stream.take/2",
             Self::StreamTransform(stage) => stage.label(),
+            Self::StreamFromSource(label) => label,
             Self::BinaryCopy => "binary.copy/2",
             Self::TupleSize => "Kernel.tuple_size/1",
             Self::TupleElement => "Kernel.elem/2",
@@ -1234,7 +1269,7 @@ impl Adapter {
             Self::Iterate(Iteration::EnumFilter) => "enum-filter",
             Self::Iterate(Iteration::MapNew) => "map-new",
             Self::EnumReduce => "enum-reduce",
-            Self::EnumFromSource(_) => "enum-source-consumer",
+            Self::EnumFromSource(_) | Self::EnumFinite(_) => "enum-source-consumer",
             Self::ListAccess(_) => "list-access",
             Self::BinaryContains => "binary-search",
             Self::Argv => "argv",
@@ -1315,6 +1350,7 @@ impl Adapter {
             Self::StreamUnfold => "stream-unfold",
             Self::StreamResource => "stream-resource",
             Self::StreamTake | Self::StreamTransform(_) => "stream-transform",
+            Self::StreamFromSource(_) => "stream-source-helper",
             Self::BinaryCopy => "binary-copy",
             Self::TupleSize | Self::TupleElement | Self::ErlangElement | Self::TupleSetElement => {
                 "typed-tuple"
@@ -7999,12 +8035,16 @@ impl Analyzer<'_> {
                 let predicate = args.next().expect("resolved list predicate arity");
                 self.list_predicate(operation, source, predicate, span)?
             }
-            Adapter::EnumFromSource(label) => {
+            Adapter::EnumFromSource(label) | Adapter::EnumFinite(label) => {
                 let method = label
                     .strip_prefix("Enum.")
                     .and_then(|label| label.split_once('/').map(|(name, _arity)| name))
                     .expect("registered Enum adapter label");
-                let consumer = FunctionId::new("ExNative.Native.EnumConsumers", method, args.len());
+                let module = match adapter {
+                    Adapter::EnumFinite(_) => "ExNative.Native.EnumFinite",
+                    _ => "ExNative.Native.EnumConsumers",
+                };
+                let consumer = FunctionId::new(module, method, args.len());
                 return self.lower_call(consumer, None, args.collect(), span);
             }
             Adapter::EnumReduce => {
@@ -9442,7 +9482,15 @@ impl Analyzer<'_> {
             }
             Adapter::StreamTransform(stage) => {
                 let source = args.next().expect("resolved stream source");
-                return self.stream_transform(source, args.next(), stage);
+                return self.stream_transform(source, args.collect(), stage);
+            }
+            Adapter::StreamFromSource(label) => {
+                let method = label
+                    .strip_prefix("Stream.")
+                    .and_then(|label| label.split_once('/').map(|(name, _arity)| name))
+                    .expect("registered Stream helper label");
+                let source = FunctionId::new("ExNative.Native.StreamSources", method, args.len());
+                return self.lower_call(source, None, args.collect(), span);
             }
             Adapter::ListSequence(operation) => {
                 let list = args.next().expect("resolved list enumeration arity");

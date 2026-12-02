@@ -243,6 +243,16 @@ standard-library BEAM output lines. The Mix entry point comparison
 also passes. The full `./test` passed all 74 Nix checks and five host
 checks in 24m36s.
 
+The r473 comparisons add 18 Enum arities for finite operations and 13
+Stream arities for sources, effects, neighboring duplicates, scan, and
+periodic drop, take, and map. The Stream checks cover strict duplicate
+comparison, deferred generator effects, index promotion beyond signed
+64-bit integers, and resumption and cleanup through stateful stages.
+The three native fixtures match 342 BEAM lines, with empty
+whole-definition provenance reports. Both native configurations reach
+172 of 244 required arities and match 2,251 output lines. The full
+`./test` passed all 74 Nix checks and five host checks in 27m20s.
+
 Use these workloads for the collection milestone. Retain the existing
 inputs for existing benchmark cases. Record fixed inputs and expected
 outputs for new cases before tuning.
@@ -339,6 +349,19 @@ A second map prototype moved small-map child values out of their slots
 before applying the callback. It matched the reference behavior and took
 74.34 ms warmed against 40.27 ms on precompiled BEAM. The single-slot
 prototype remains the faster candidate for deep updates.
+
+The borrow-chain prototype clones only the read leaf or the term on
+the exception path. Nine checksum-verified interleaved samples per
+runtime on CPU 32 measured the following medians in milliseconds.
+
+| Workload | Warmed r468 | Warmed borrow prototype | Warmed precompiled BEAM | First output r468 | First output precompiled BEAM |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Deep `put_in` and `update_in` | 53.70 | 55.59 | 40.11 | 6.62 | 248.17 |
+| Large maps | 57.58 | 57.26 | 117.77 | 20.82 | 249.92 |
+
+The borrowed path was 1.89 ms slower than r468 on deep updates. The
+single-slot production path remains in place. Raw samples are in
+`map-borrow-v1-r468-interleaved.json` in the raw evidence directory.
 
 The v6 Stream prototype ran the public iterate, map, filter and take
 pipeline and the original π recurrence with state logging disabled.

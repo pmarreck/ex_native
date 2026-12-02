@@ -4,11 +4,18 @@ use crate::diagnostic::Diagnostic;
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Stage {
     Map,
+    Each,
+    Dedup,
+    DedupBy,
     Filter,
     Reject,
     Drop,
+    DropEvery,
     DropWhile,
+    MapEvery,
+    Scan { initial: bool },
     Take,
+    TakeEvery,
     TakeWhile,
     WithIndex { default: bool },
 }
@@ -17,11 +24,19 @@ impl Stage {
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::Map => "Stream.map/2",
+            Self::Each => "Stream.each/2",
+            Self::Dedup => "Stream.dedup/1",
+            Self::DedupBy => "Stream.dedup_by/2",
             Self::Filter => "Stream.filter/2",
             Self::Reject => "Stream.reject/2",
             Self::Drop => "Stream.drop/2",
+            Self::DropEvery => "Stream.drop_every/2",
             Self::DropWhile => "Stream.drop_while/2",
+            Self::MapEvery => "Stream.map_every/3",
+            Self::Scan { initial: false } => "Stream.scan/2",
+            Self::Scan { initial: true } => "Stream.scan/3",
             Self::Take => "exnative_bif.stream_take_forward/2",
+            Self::TakeEvery => "Stream.take_every/2",
             Self::TakeWhile => "Stream.take_while/2",
             Self::WithIndex { default: true } => "Stream.with_index/1",
             Self::WithIndex { default: false } => "Stream.with_index/2",
@@ -31,11 +46,17 @@ impl Stage {
     fn tag(self) -> Option<&'static str> {
         match self {
             Self::Map => None,
+            Self::Each => Some("each"),
+            Self::Dedup | Self::DedupBy => Some("dedup"),
             Self::Filter => Some("filter"),
             Self::Reject => Some("reject"),
             Self::Drop => Some("drop"),
+            Self::DropEvery => Some("drop_every"),
             Self::DropWhile => Some("drop_while"),
+            Self::MapEvery => Some("map_every"),
+            Self::Scan { .. } => Some("scan"),
             Self::Take => Some("take"),
+            Self::TakeEvery => Some("take_every"),
             Self::TakeWhile => Some("take_while"),
             Self::WithIndex { .. } => Some("index"),
         }
@@ -46,35 +67,36 @@ impl Analyzer<'_> {
     pub(super) fn stream_transform(
         &mut self,
         source: TypedExpr,
-        transform: Option<TypedExpr>,
+        mut parameters: Vec<TypedExpr>,
         stage: Stage,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        let transform = transform.unwrap_or_else(|| {
-            assert!(matches!(stage, Stage::WithIndex { default: true }));
-            TypedExpr {
+        if matches!(stage, Stage::WithIndex { default: true }) {
+            parameters.push(TypedExpr {
                 id: format!("{}.stream.index", source.id),
                 span: source.span.clone(),
                 ty: Type::Integer,
                 kind: ExprKind::Integer(0),
-            }
-        });
-        let valid = self
-            .shapes
-            .alternatives(&transform.ty)
-            .iter()
-            .all(|&ty| match stage {
-                Stage::Drop | Stage::Take => ty == Type::Integer,
-                Stage::WithIndex { .. } => {
-                    ty == Type::Integer || self.shapes.function_arity(ty) == Some(2)
-                }
-                _ => self.shapes.function_arity(ty) == Some(1),
             });
-        if !valid {
-            return Err(self.reject(
-                "EXN-TYPE",
-                format!("{} received an unsupported argument layout", stage.label()),
-                &transform.span,
-            ));
+        }
+        for (index, parameter) in parameters.iter().enumerate() {
+            let valid = self.shapes.alternatives(&parameter.ty).iter().all(|&ty| {
+                let function = self.shapes.function_arity(ty);
+                match (stage, index) {
+                    (Stage::Drop | Stage::DropEvery | Stage::Take | Stage::TakeEvery, _)
+                    | (Stage::MapEvery, 0) => ty == Type::Integer,
+                    (Stage::WithIndex { .. }, _) => ty == Type::Integer || function == Some(2),
+                    (Stage::Scan { initial: true }, 0) => true,
+                    (Stage::Scan { .. }, _) => function == Some(2),
+                    _ => function == Some(1),
+                }
+            });
+            if !valid {
+                return Err(self.reject(
+                    "EXN-TYPE",
+                    format!("{} received an unsupported argument layout", stage.label()),
+                    &parameter.span,
+                ));
+            }
         }
         let atom = |label: &str| TypedExpr {
             id: format!("{}.stream.{label}", source.id),
@@ -87,7 +109,7 @@ impl Analyzer<'_> {
             .tag()
             .map(atom)
             .into_iter()
-            .chain([transform])
+            .chain(parameters)
             .collect::<Vec<_>>();
         let stage = TypedExpr {
             id: format!("{}.stream.stage", source.id),

@@ -171,12 +171,30 @@ defmodule ExNative.Frontend.Exchange do
     helpers = [
       {"enum_take.ex", &function_reference?(&1, "Enum", "take", 2)},
       {"enum_consumers.ex", &module_reference?(&1, "Enum")},
-      {"stream_take.ex", &function_reference?(&1, "Stream", "take", 2)}
+      {"enum_finite.ex", &needs_enum_finite?/1},
+      {"stream_take.ex", &function_reference?(&1, "Stream", "take", 2)},
+      {"stream_sources.ex", &needs_stream_source?/1}
     ]
 
     Enum.flat_map(helpers, fn {file, needed?} ->
       if Enum.any?(source, &needed?.(&1.implementation)), do: native_helper_module(file), else: []
     end)
+  end
+
+  @enum_finite [
+    {"concat", 1}, {"concat", 2}, {"dedup_by", 2}, {"drop", 2},
+    {"drop_every", 2}, {"intersperse", 2}, {"map_every", 3}, {"map_intersperse", 3},
+    {"map_join", 2}, {"map_reduce", 3}, {"reverse", 2}, {"scan", 2}, {"scan", 3},
+    {"split_while", 2}, {"take_every", 2}, {"unzip", 1}, {"with_index", 1}, {"with_index", 2}
+  ]
+  @stream_sources [{"duplicate", 2}, {"from_index", 0}, {"from_index", 1}, {"repeatedly", 1}, {"run", 1}]
+
+  defp needs_enum_finite?(body) do
+    Enum.any?(@enum_finite, fn {name, arity} -> function_reference?(body, "Enum", name, arity) end)
+  end
+
+  defp needs_stream_source?(body) do
+    Enum.any?(@stream_sources, fn {name, arity} -> function_reference?(body, "Stream", name, arity) end)
   end
 
   defp native_helper_module(file) do

@@ -71,9 +71,25 @@ defmodule ExNative.Std.Enumerable do
   defp reduce_range(%Range{first: first, last: last, step: step}, command, reducer),
     do: reduce_from(first, last, step, command, reducer)
 
-  defp reduce_stream(%Stream{enum: source, funs: [{mapper}]}, command, reducer) do
+  defp reduce_stream(%Stream{enum: source, funs: [{mapper}]}, command, reducer)
+       when is_function(mapper, 1) do
     reduce(source, command, fn item, acc -> reducer.(mapper.(item), acc) end)
   end
+
+  defp reduce_stream(%Stream{enum: source, funs: [{:each, action}]}, command, reducer)
+       when is_function(action, 1) do
+    reduce(source, command, fn item, acc ->
+      action.(item)
+      reducer.(item, acc)
+    end)
+  end
+
+  defp reduce_stream(%Stream{enum: source, funs: [{:dedup}]}, command, reducer),
+    do: reduce_distinct_neighbors(source, command, reducer, fn item -> item end)
+
+  defp reduce_stream(%Stream{enum: source, funs: [{:dedup, mapper}]}, command, reducer)
+       when is_function(mapper, 1),
+       do: reduce_distinct_neighbors(source, command, reducer, mapper)
 
   defp reduce_stream(%Stream{enum: source, funs: [{:filter, predicate}]}, command, reducer)
        when is_function(predicate, 1) do
@@ -151,6 +167,66 @@ defmodule ExNative.Std.Enumerable do
        when is_function(mapper, 2) do
     reduce_with_state(source, command, reducer, 0, fn item, index ->
       {:emit, mapper.(item, index), index + 1}
+    end)
+  end
+
+  defp reduce_stream(%Stream{funs: [{:take_every, 0}]}, command, reducer),
+    do: reduce_items([], command, reducer)
+
+  defp reduce_stream(%Stream{enum: source, funs: [{:drop_every, 0}]}, command, reducer),
+    do: reduce(source, command, reducer)
+
+  defp reduce_stream(%Stream{enum: source, funs: [{:map_every, 0, _mapper}]}, command, reducer),
+    do: reduce(source, command, reducer)
+
+  defp reduce_stream(%Stream{enum: source, funs: [{:drop_every, amount}]}, command, reducer)
+       when is_integer(amount) and amount > 0 do
+    reduce_with_state(source, command, reducer, 0, fn
+      _item, 0 -> {:skip, amount - 1}
+      item, remaining -> {:emit, item, remaining - 1}
+    end)
+  end
+
+  defp reduce_stream(%Stream{enum: source, funs: [{:take_every, amount}]}, command, reducer)
+       when is_integer(amount) and amount > 0 do
+    reduce_with_state(source, command, reducer, 0, fn
+      item, 0 -> {:emit, item, amount - 1}
+      _item, remaining -> {:skip, remaining - 1}
+    end)
+  end
+
+  defp reduce_stream(%Stream{enum: source, funs: [{:map_every, amount, mapper}]}, command, reducer)
+       when is_integer(amount) and amount > 0 and is_function(mapper, 1) do
+    reduce_with_state(source, command, reducer, 0, fn
+      item, 0 -> {:emit, mapper.(item), amount - 1}
+      item, remaining -> {:emit, item, remaining - 1}
+    end)
+  end
+
+  defp reduce_stream(%Stream{enum: source, funs: [{:scan, step}]}, command, reducer)
+       when is_function(step, 2),
+       do: scan_stream(source, command, reducer, [], step)
+
+  defp reduce_stream(%Stream{enum: source, funs: [{:scan, initial, step}]}, command, reducer)
+       when is_function(step, 2),
+       do: scan_stream(source, command, reducer, [initial], step)
+
+  defp reduce_distinct_neighbors(source, command, reducer, mapper) do
+    reduce_with_state(source, command, reducer, [], fn item, previous ->
+      key = mapper.(item)
+      case previous do
+        [last] when last === key -> {:skip, previous}
+        _ -> {:emit, item, [key]}
+      end
+    end)
+  end
+
+  defp scan_stream(source, command, reducer, initial, step) do
+    reduce_with_state(source, command, reducer, initial, fn
+      item, [] -> {:emit, item, [item]}
+      item, [previous] ->
+        value = step.(item, previous)
+        {:emit, value, [value]}
     end)
   end
 
