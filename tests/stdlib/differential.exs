@@ -66,6 +66,8 @@ end
 defmodule StdlibDifferential do
   # Mutations for the control run: each source change must be detected.
   @controls %{
+    "orddict.ex" => {"def size(dictionary), do: length(dictionary)", "def size(dictionary), do: length(dictionary) + 1"},
+    "ordsets.ex" => {"def size(set), do: length(set)", "def size(set), do: length(set) + 1"},
     "enumerable.ex" => {"def count(list) when is_list(list), do: {:ok, length(list)}",
                         "def count(list) when is_list(list), do: {:ok, length(list) + 1}"},
     "keyword.ex" =>

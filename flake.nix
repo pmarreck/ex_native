@@ -290,9 +290,18 @@
         bash ${./tests/erlang/check.sh} ${./tests/cli-helpers.sh} ${./tests/erlang} ${./frontend}
         touch "$out"
       '';
+      stdlibInventory = pkgs.runCommand "exnative-erlang-stdlib-inventory" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        export HOME="$TMPDIR"
+        elixir ${./tests/erlang/stdlib_inventory.exs} ${beam.erlang.src} "$out"
+      '';
       stdlibDifferential = pkgs.runCommand "exnative-stdlib-differential-check" {
         nativeBuildInputs = [ elixir beam.erlang ];
       } ''
+        test -s ${stdlibInventory}/public-functions.tsv
         bash ${./tests/stdlib/check.sh} ${./tests/cli-helpers.sh} ${./tests/stdlib} ${./frontend} \
           ${beam.erlang.src}/lib/stdlib/test/lists_SUITE.erl
         touch "$out"
@@ -315,6 +324,14 @@
         ' ${./tests/stdlib/native/map_path.ex} > "$out/map_path.ex"
       '';
       stdlibNativeApplications = {
+        orddict = applicationWith ./tests/stdlib/native "orddict" "ErlangOrddictContract.main/0" {
+          cargoVendor = bigintVendor;
+          ryu = floatShort;
+        };
+        ordsets = applicationWith ./tests/stdlib/native "ordsets" "ErlangOrdsetsContract.main/0" {
+          cargoVendor = bigintVendor;
+          ryu = floatShort;
+        };
         enum = applicationFor ./tests/stdlib/native "enum" "NativeStdlibEnum.main/0" bigintVendor;
         enum_consumers = applicationWith ./tests/stdlib/native "enum_consumers" "EnumConsumerContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         enum_finite = applicationWith ./tests/stdlib/native "enum_finite" "EnumFiniteContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
@@ -511,6 +528,18 @@
         elixir -r ${./tests/stdlib/native/lists.ex} -e "NativeStdlibLists.main()" > lists-beam.out
         ${stdlibNativeApplications.lists} > lists-native.out
         diff -u lists-beam.out lists-native.out
+        elixir -r ${./tests/stdlib/native/ordsets.ex} -e 'ErlangOrdsetsContract.main()' > ordsets-beam.out
+        ${stdlibNativeApplications.ordsets} > ordsets-native.out
+        diff -u ordsets-beam.out ordsets-native.out
+        jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' \
+          ${stdlibNativeApplications.ordsets.src}/reachability.json >/dev/null
+        elixir ${./tests/erlang/stdlib_module_coverage.exs} ${stdlibInventory}/public-functions.tsv \
+          ordsets ErlangOrdsetsContract ${stdlibNativeApplications.ordsets.src}/reachability.json
+        elixir -r ${./tests/stdlib/native/orddict.ex} -e 'ErlangOrddictContract.main()' > orddict-beam.out
+        ${stdlibNativeApplications.orddict} > orddict-native.out
+        diff -u orddict-beam.out orddict-native.out
+        elixir ${./tests/erlang/stdlib_module_coverage.exs} ${stdlibInventory}/public-functions.tsv \
+          orddict ErlangOrddictContract ${stdlibNativeApplications.orddict.src}/reachability.json
         elixir -r ${./tests/stdlib/native/timer.ex} -e "NativeStdlibTimer.main()" > timer-beam.out
         ${stdlibNativeApplications.timer} > timer-native.out
         diff -u timer-beam.out timer-native.out
@@ -2814,6 +2843,7 @@
         sdk-link = macosSdkLinkCheck;
       };
       checks.${system} = {
+        inherit stdlibInventory;
         inherit suiteOrchestration projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference;
         phoenixBeam = phoenixAcceptance.beamCheck;
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;

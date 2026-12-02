@@ -70,3 +70,61 @@ The first error of each remaining function, by kind:
   proven to be integers: about 15.
 - Other recursive returns that need declared types, `erlang:self/0`
   outside the actor target, and `__STACKTRACE__`: the rest.
+
+## Pinned public stdlib inventory
+
+`nix build .#checks.x86_64-linux.stdlibInventory` derives the public callable
+inventory from the OTP 28.5.0.8 `stdlib` 7.3.0.3 application manifest and EEP-48
+documentation and checks it against the installed BEAM export tables. The
+required `stdlibDifferential` check depends on this inventory. It has 1,589
+public function arities from 71 of the application's 96 modules, including
+public exported forwarding functions and documented equivalents. The output
+records every packaged export and its documentation status. The denominator
+excludes 419 explicitly hidden exports, 224 exports from documented-hidden
+modules, and 200 metadata exports generated for modules and behaviors.
+Non-exported functions are private to their modules. The 43 documented
+callback arities and 241 documented types have separate rows. Header macros
+and I/O protocols have their own contracts.
+
+`tests/erlang/stdlib_coverage.exs` reports one TSV row per arity from the
+inventory, the per-arity compiler survey, the historical manifest and
+its mixed translation oracle reachability report, and reachability reports
+from successful native/BEAM differential checks. The columns distinguish
+compiler acceptance, compared translated definitions, independent definitions
+and native adapters. Clean independent evidence excludes entire original
+definitions, counted original macro expansions, and unmeasured macros.
+A separate status flags reports with counted macro expansions. Reachability
+describes the path exercised by the comparison and does not establish all
+inputs, exception behavior or platform support.
+
+Re-running the survey at `cff85c9` covered 160 entries and 1,574 returning
+calls. The compiler accepted 87 entries, including all original 62 from the
+historical manifest. The historical native oracle compared 55 documented
+public arities and reached 28 as translated definitions. Separate realized
+native comparisons reached 108 public arities without original definitions
+and unmeasured macros. Forty of those also had no counted original macros.
+
+Full callable stdlib coverage still requires an independent Erlang frontend
+and term/runtime semantics, ERTS primitives, other OTP applications, and
+explicit decisions for stdlib functionality attached to runtime loading,
+shell and source evaluation, ports, NIFs, distribution and platform-specific
+operations. Consult the pinned module docs and upstream suites for the
+contract of each feature.
+
+The native `ordsets` fixture compares outputs first and then checks every
+public arity against direct fixture-origin call paths in the reachability
+report. A library function reached only through another library function
+cannot replace a direct comparison. The gate also checks independent
+provenance, including measured and unmeasured macro origins. These checks
+cover the explicit fixture cases. Broader behavioral coverage comes from
+the pinned upstream suite, documentation examples and exact BEAM
+differentials.
+
+The `orddict` fixture uses the same all-arity direct coverage gate and
+also exercises the documented append error for a non-list stored value.
+The runtime and Elixir exception message match pinned BEAM. The original
+OTP 28.5.0.8 `shell_docs:test(orddict, [])` separately reports that the
+`append/3` documentation example's formatted exception omits an Erlang
+stack frame. The pinned `dict_SUITE` is exercised independently, and the
+native call evidence compares the runtime result and exception class
+without relying on that doctest's stack rendering.

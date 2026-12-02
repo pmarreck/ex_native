@@ -73,6 +73,7 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 	- [ ] Apply blame/2 for raised exception modules other than KeyError, which are rejected today, passing a stacktrace only where blame/2 uses it.
 	- [ ] Support raise/1 with an exception struct value, such as `raise %Overdrawn{}`, which native raise rejects as a non-binary message.
 - [ ] Complete the documented public Erlang `stdlib` contract against pinned OTP documentation and test suites, with independent implementations and native BEAM differentials (separate delegated goal, owner approval 2026-12-02; progress: docs/local/erlang-stdlib/progress.md; context: docs/plan_context/erlang-native-coverage.md).
+	- [ ] Implement and qualify all 38 documented `queue` arities against pinned BEAM and `queue_SUITE` (in progress; context: docs/local/erlang-stdlib/progress.md).
 - [ ] Use the existing Erlang abstract-code translator as a development probe while the independent Erlang frontend and OTP modules land (context: docs/plan_context/erlang-native-coverage.md).
 	- [ ] Close the native gaps the oracle survey finds, adding each newly native function to the manifest (context: docs/plan_context/erlang-native-coverage.md).
 		- [ ] Compile grapheme segmentation through unicode_util and unicode:characters_to_list/1,2 natively, which every `string` function needs.

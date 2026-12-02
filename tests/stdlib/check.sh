@@ -12,7 +12,7 @@ frontend=$3
 otp_suite=$4
 setup stdlib-differential
 test_timeout=600s
-modules=(Config Enumerable Keyword Integer List Map Process :lists :timer)
+modules=(Config Enumerable Keyword Integer List Map Process :lists :orddict :ordsets :timer)
 
 run 0 elixir "$fixtures/struct_rename.exs" "$frontend"
 grep -Fxq 'standard-library bytecode preserved the URI struct literal' "$stdout" ||
@@ -48,4 +48,8 @@ done
 run 0 elixir "$fixtures/otp_lists.exs" "$frontend" "$otp_suite" --control
 grep -Eq '^otp lists_SUITE: [0-9]+ cases, [0-9]+ passed, [1-9][0-9]* failed$' "$stdout" ||
     { cat "$stdout" >&2; die "OTP's lists_SUITE missed the control mutation of our lists"; }
+for mode in original candidate control; do
+    run 0 elixir "$fixtures/otp_ordsets.exs" "$frontend/stdlib/erlang/ordsets.ex" "${otp_suite%/*}" "$mode"
+    run 0 elixir "$fixtures/otp_orddict.exs" "$frontend/stdlib/erlang/orddict.ex" "${otp_suite%/*}" "$mode"
+done
 echo "the standard library agreed with ${modules[*]} on BEAM, OTP's lists_SUITE passed against our lists, and each control mutation was detected"
