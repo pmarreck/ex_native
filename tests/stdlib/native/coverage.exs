@@ -125,7 +125,8 @@ for {module, exports} <- modules do
 end
 
 for {module, arities} <- NativeCoverage.collection_inventory() do
-  IO.puts("pinned collection API #{inspect(module)}: #{length(arities)} required arities")
+  built = Enum.count(arities, fn {name, arity} -> NativeCoverage.native?(names, module, name, arity) end)
+  IO.puts("pinned collection API #{inspect(module)}: #{built} of #{length(arities)} required arities build natively")
 end
 
 IO.puts("native coverage: #{native} of #{length(functions)} functions build natively, #{map_size(pending)} pending with reasons")

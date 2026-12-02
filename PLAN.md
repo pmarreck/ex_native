@@ -15,7 +15,6 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 - [ ] Owner decision: enable Nix's ca-derivations here and on CI for early cutoff, so a program whose generated Rust is unchanged reuses its build after a compiler change (context: docs/plan_context/suite-time.md).
 - [ ] Explain the 90 s timeout of exnative check env-unknown-app in the prefer-safe project check on 2026-11-28 under heavy IO pressure; the cause remains unknown and per-thread deadline diagnostics are verified (on hold at owner request, 2026-11-30; context: docs/plan_context/check-timeouts.md).
 - [x] Give project-loading Cargo builds five minutes and keep the ordinary command deadline at 90 seconds (owner direction 2026-12-01, context: docs/plan_context/check-timeouts.md, done 2026-12-01 19:16 EST, commit r460).
-- [x] Remove the small sysroot's import from derivation during Nix evaluation; all 74 check derivations evaluate with it disabled, both SDKs build with a lockfile drift check, and full ./test passed in 19m28s (context: docs/plan_context/suite-time.md; done 2026-11-30 20:55 EST; commit r459).
 
 ## Independent implementation
 
@@ -28,6 +27,7 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 			- [x] Register independent List source, verify 36 documented arities natively, and fix stack overflow in the 64,000-entry stable sort and large OTP unique sorts; full ./test passed in 18m18s (context: docs/plan_context/own-stdlib.md, done 2026-12-01 21:21 EST, commit r463).
 			- [x] Register all four independent Enumerable callbacks for native lists, ranges, plain maps, functions, and custom implementations, with resumed reduction and mixed dispatch checked against BEAM; full ./test passed (context: docs/plan_context/own-stdlib.md, done 2026-12-01 22:17 EST, commit r465).
 			- [x] Run stable slice sorting for typed integer first keys in List.keysort/2, with BEAM comparisons for wide keys, equal-key order and fallback inputs; full ./test passed in 20m18s (context: docs/plan_context/own-stdlib.md, done 2026-12-01 22:46 EST, commit r466).
+			- [x] Verify 22 Enum adapter arities against pinned BEAM with zero original whole definitions in the fixture, and report covered counts for each pinned collection API; full ./test passed in 10m22s (context: docs/plan_context/own-stdlib.md, done 2026-12-01 23:01 EST, commit r467).
 			- [ ] Finish List's eight remaining documented native arities, the tuple module sorters, and exact Myers scripts and callback effects for partial nested matches (context: docs/plan_context/own-stdlib.md).
 			- [ ] Extend Enumerable to native Stream sources and the remaining supported built-in implementations, and preserve dispatch for atom-tagged maps and protocol errors (context: docs/plan_context/own-stdlib.md).
 			- [ ] Make the milestone gate fail if a required module, arity, or callback lacks native differential coverage, or reached code comes from the original Elixir or Erlang implementation.

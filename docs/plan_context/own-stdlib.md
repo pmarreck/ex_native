@@ -132,6 +132,15 @@ These counts use the existing native coverage check and its compiler
 rewrite rules. Build the milestone gate around direct native
 comparisons and their provenance reports.
 
+At r467 both native configurations report 40 of 40 Map arities, 36 of
+44 List arities, 22 of 108 Enum arities, four of four Enumerable
+callbacks, and zero of 48 Stream arities in these standard-library and
+upstream reports. The 28-line Enum fixture uses 22 native adapters and
+asserts zero original whole definitions in its reachable code. In both
+configurations, the native standard-library differential matches 1,174
+output lines. The full suite passed all 74 Nix checks and five host
+checks in 10m22s.
+
 The independent List source exports all 44 documented arities and the
 pin's undocumented `zip/1`. The source differential compares 2,807 calls
 with pinned BEAM. The native fixture matches 359 output lines and covers
@@ -224,8 +233,7 @@ The stable sort runs once for warmup and four times for measurement.
 The ExNative samples range from 178.90 to 186.21 ms. Precompiled BEAM
 ranges from 23.64 to 24.36 ms. Raw samples and the runner that extends
 the existing benchmark driver are in
-`docs/local/20261201-collection-milestone/`. Stream and Enumerable
-measurements remain open.
+`docs/local/20261201-collection-milestone/`.
 
 ### r465 baseline and optimization experiments
 
@@ -253,12 +261,32 @@ matched 1,146 output lines with the pinned reference. The full `./test`
 passed all 74 Nix checks and five host checks in 20m18s. Other key
 positions and layouts use the existing source sort.
 
+The labeled r466 compiler repeated the pinned comparison with nine
+interleaved launches on CPU 32. The committed fast path took 8.47 ms
+warmed against 21.10 ms on precompiled BEAM, a 2.49× speedup. First
+output took 2.13 ms against 245.15 ms.
+
 The isolated `Map.update!/3` prototype looked up the value and wrote it
 back through one copy-on-write map slot. Warmed deep updates took
 53.21 ms against 39.64 ms on BEAM. First output was 8.75 ms against
 247.05 ms. Its native fixture matches the reference for captured aliases,
 missing keys, callback order, and raised errors. This path is still a
-prototype. Stream workloads still need timed comparisons.
+prototype.
+
+A second map prototype moved small-map child values out of their slots
+before applying the callback. It matched the reference behavior and took
+74.34 ms warmed against 40.27 ms on precompiled BEAM. The single-slot
+prototype remains the faster candidate for deep updates.
+
+The v6 Stream prototype ran the public iterate, map, filter and take
+pipeline and the original π recurrence with state logging disabled.
+Each comparison matched the fixed checksums in all nine launches per
+runtime on CPU 32. Times are medians in milliseconds.
+
+| Workload | Warmed ExNative prototype | Warmed precompiled BEAM | First output ExNative | First output precompiled BEAM |
+| --- | ---: | ---: | ---: | ---: |
+| Lazy early halt | 9.54 | 18.13 | 2.04 | 242.52 |
+| StreamingPi | 311.70 | 512.03 | 2.03 | 245.96 |
 
 Raw samples, checksums, exact compiler paths, and the runner are recorded
 under `docs/local/20261201-collection-milestone/`.
