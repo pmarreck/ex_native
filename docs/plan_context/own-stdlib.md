@@ -103,6 +103,29 @@ The 40 verified Map functions establish coverage for a supported call to
 each function. `List` is Elixir's module, distinct from OTP's `:lists`.
 `Enumerable` is the protocol exercised by `Enum`'s public consumers.
 
+ExNative's own Enumerable implements all four protocol callbacks on typed
+lists, ranges, plain maps, functions, and user-defined implementations.
+Dispatch between a known custom struct and a plain map can occur at
+runtime. The native checks exercise continuation resumption and exhaustion,
+empty slicing, large stepped ranges, strict membership, and the order of
+reducer calls. The reachability report for this fixture must contain zero
+original whole definitions.
+
+The r465 `./test` passed all 74 Nix checks and five host checks. The Nix
+lane took 19m29s. Both native configurations match 1,123 BEAM output
+lines, including 56 from the Enumerable fixture. Both report 262 of
+319 own standard-library exports covered natively, including all four
+Enumerable callbacks. The source differential also compares 4,700
+Enumerable calls against pinned BEAM. The mixed list/range comprehension
+continues to use the native projection and delegate fallback.
+
+The compiler requires proof that a typed dictionary lacks an atom
+`:__struct__` tag before it dispatches to ordinary map enumeration. A map
+with an unresolved tag is diagnosed instead of traversed as an ordinary
+map. Full tagged-map and protocol-error behavior, native Stream sources,
+and the remaining built-in implementations still need work. The
+whole-definition check cannot count macro-injected expressions.
+
 The r461 standard-library and upstream reports match 40 Map arities,
 12 List arities, one Enum arity, and zero Enumerable or Stream arities.
 These counts use the existing native coverage check and its compiler
@@ -177,7 +200,8 @@ The order-sensitive checksum folds values with
 and sums its per-sort checksums modulo the same constant. The reference
 sort also checks the entire ordering by grouping the unsorted input by
 key and concatenating the groups in key order. The benchmark harness
-still needs entries for the new cases.
+includes stable tuple-key sort and the range/custom Enumerable workload.
+It still needs the Stream workloads.
 
 Compare verified native and pinned BEAM runs with the same inputs and CPU
 affinity, interleave the launches, and retain raw samples. The goal calls

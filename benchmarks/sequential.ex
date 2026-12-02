@@ -207,6 +207,64 @@ defmodule ExNativeBenchmarkListOps do
     unique = Enum.uniq(values)
     rounds_of(n - 1, checksum + Enum.sum(sorted) + Enum.count(unique) + hd(sorted) + Enum.count(Enum.to_list(values)))
   end
+
+  def keysort do
+    [warmup, rounds] = Enum.map(System.argv(), &String.to_integer/1)
+    IO.puts("ready")
+    input = for i <- 1..64_000, do: {rem(73 * i + 11, 257), i}
+    IO.puts(keysort_rounds(warmup, input, 0))
+    IO.puts(keysort_rounds(rounds, input, 0))
+  end
+
+  defp keysort_rounds(0, _input, total), do: total
+  defp keysort_rounds(left, input, total) do
+    checksum =
+      input
+      |> List.keysort(0)
+      |> Enum.reduce(0, fn {key, index}, acc -> rem(acc * 33 + 257 * key + index, 1_000_000_007) end)
+
+    keysort_rounds(left - 1, input, rem(total + checksum, 1_000_000_007))
+  end
+end
+
+defmodule ExNativeBenchmarkEnumerable.Range do
+  defstruct [:range]
+end
+
+defimpl Enumerable, for: ExNativeBenchmarkEnumerable.Range do
+  def count(%{range: range}), do: Enumerable.count(range)
+  def member?(%{range: range}, value), do: Enumerable.member?(range, value)
+  def slice(%{range: range}), do: Enumerable.slice(range)
+  def reduce(%{range: range}, command, reducer), do: Enumerable.reduce(range, command, reducer)
+end
+
+defmodule ExNativeBenchmarkEnumerable do
+  def main do
+    [warmup, rounds] = Enum.map(System.argv(), &String.to_integer/1)
+    IO.puts("ready")
+    IO.puts(checksum(warmup))
+    IO.puts(checksum(rounds))
+  end
+
+  defp checksum(rounds) do
+    Enum.reduce(1..rounds, 0, fn first, total ->
+      range = first..(first + 63)//3
+      custom = %ExNativeBenchmarkEnumerable.Range{range: range}
+      digest(digest(total, callbacks(range, first)), callbacks(custom, first))
+    end)
+  end
+
+  defp callbacks(source, first) do
+    {:ok, 22} = Enumerable.count(source)
+    {:ok, true} = Enumerable.member?(source, first + 6)
+    {:ok, false} = Enumerable.member?(source, first + 7)
+    {:ok, 22, slicer} = Enumerable.slice(source)
+    [a, b, c] = slicer.(1, 3, 2)
+    {:done, sum} = Enumerable.reduce(source, {:cont, 0}, fn x, acc -> {:cont, x + acc} end)
+    a + b + c + sum + 22
+  end
+
+  defp digest(acc, value), do: rem(acc * 33 + value, 1_000_000_007)
 end
 
 defmodule ExNativeBenchmarkDeepMaps do

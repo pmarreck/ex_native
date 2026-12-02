@@ -3,6 +3,7 @@ pub mod atom_words;
 mod bit_build;
 mod bit_fold;
 pub mod dictionary;
+mod enumerable;
 mod etf;
 mod exception;
 mod inspection;
@@ -168,6 +169,7 @@ pub enum RandomAlgorithm {
 pub enum Adapter {
     Tcp(TcpAdapter),
     Udp(UdpAdapter),
+    Enumerable(enumerable::Callback),
     Random(RandomOp),
     ForeignCall,
     ForeignSharedCall,
@@ -760,6 +762,18 @@ impl Adapter {
             // The intrinsic that Erlang definitions of built-in functions use
             // to report argument errors (frontend/stdlib).
             ("exnative_bif", "argument_error", 1) => Some(Self::BifArgumentError),
+            ("exnative_bif", "enumerable_count", 3) => {
+                Some(Self::Enumerable(enumerable::Callback::Count))
+            }
+            ("exnative_bif", "enumerable_member", 4) => {
+                Some(Self::Enumerable(enumerable::Callback::Member))
+            }
+            ("exnative_bif", "enumerable_reduce", 5) => {
+                Some(Self::Enumerable(enumerable::Callback::Reduce))
+            }
+            ("exnative_bif", "enumerable_slice", 3) => {
+                Some(Self::Enumerable(enumerable::Callback::Slice))
+            }
             ("erlang" | "Kernel", "bit_size", 1) => Some(Self::BitSize),
             ("erlang" | "Kernel", "byte_size", 1) => Some(Self::ByteSize),
             ("erlang" | "Kernel", "binary_part", 3) => Some(Self::BinaryPart),
@@ -1070,6 +1084,7 @@ impl Adapter {
             Self::TupleSetElement => "erlang.setelement/3",
             Self::ErlangElement => "erlang.element/2",
             Self::BifArgumentError => "exnative_bif.argument_error/1",
+            Self::Enumerable(callback) => callback.intrinsic(),
             Self::BitSize => "Kernel.bit_size/1",
             Self::ByteSize => "Kernel.byte_size/1",
             Self::BinaryPart => "Kernel.binary_part/3",
@@ -1209,6 +1224,7 @@ impl Adapter {
                 "typed-tuple"
             }
             Self::BifArgumentError => "raise",
+            Self::Enumerable(_) => "enumerable-dispatch",
             Self::BitSize | Self::ByteSize => "bit-segments",
             Self::BinaryPart | Self::BinaryPartPair => "binary-part",
         }
@@ -6817,6 +6833,9 @@ impl Analyzer<'_> {
         let kind = match adapter {
             Adapter::Tcp(adapter) => return self.lower_tcp(adapter, args.collect(), span),
             Adapter::Udp(adapter) => return self.lower_udp(adapter, args.collect(), span),
+            Adapter::Enumerable(callback) => {
+                return self.lower_enumerable(callback, args.collect(), span);
+            }
             Adapter::Math(MathFunction::Constant { bits, .. }) => {
                 (Type::Float, ExprKind::Float(bits))
             }

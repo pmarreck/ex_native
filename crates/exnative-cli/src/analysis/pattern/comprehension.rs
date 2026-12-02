@@ -2416,12 +2416,18 @@ impl Analyzer<'_> {
         Some((arms, self.shapes.union(elements)))
     }
 
-    fn source_is_plain_map(&self, source: &TypedExpr) -> bool {
-        let Some(Shape::Map(entries, _)) = self.shapes.get(source.ty) else {
+    pub(in crate::analysis) fn source_is_plain_map(&self, source: &TypedExpr) -> bool {
+        let Some(Shape::Map(entries, fields)) = self.shapes.get(source.ty) else {
             return false;
         };
         let has_atom = |ty| self.shapes.alternatives(&ty).contains(&Type::Atom);
         if entries.is_none_or(|(key, value)| !has_atom(key) || !has_atom(value)) {
+            return true;
+        }
+        if fields
+            .as_ref()
+            .is_some_and(|fields| fields.get("__struct__").is_none_or(|&ty| !has_atom(ty)))
+        {
             return true;
         }
         match &source.kind {

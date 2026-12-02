@@ -35,11 +35,25 @@ control? = flags == ["--control"]
 defmodule :exnative_bif do
   def argument_error(""), do: raise(ArgumentError, "argument error")
   def argument_error(details), do: raise(ArgumentError, "errors were found at the given arguments:\n\n" <> details)
+
+  def enumerable_count(source, map, range), do: enumerable_call(source, :count, [], map, range)
+  def enumerable_member(source, value, map, range), do: enumerable_call(source, :member?, [value], map, range)
+  def enumerable_reduce(source, command, reducer, map, range), do: enumerable_call(source, :reduce, [command, reducer], map, range)
+  def enumerable_slice(source, map, range), do: enumerable_call(source, :slice, [], map, range)
+
+  defp enumerable_call(%Range{} = source, _name, args, _map, range), do: apply(range, [source | args])
+
+  defp enumerable_call(%{__struct__: tag} = source, name, args, _map, _range) when is_atom(tag),
+    do: apply(Enumerable, name, [source | args])
+
+  defp enumerable_call(source, _name, args, map, _range), do: apply(map, [source | args])
 end
 
 defmodule StdlibDifferential do
   # Mutations for the control run: each source change must be detected.
   @controls %{
+    "enumerable.ex" => {"def count(list) when is_list(list), do: {:ok, length(list)}",
+                        "def count(list) when is_list(list), do: {:ok, length(list) + 1}"},
     "keyword.ex" =>
       {"defp truthy?(value), do: value != nil and value != false", "defp truthy?(value), do: value != nil"},
     "config.ex" => {"      else: value2", "      else: value1"},

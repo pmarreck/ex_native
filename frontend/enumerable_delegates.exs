@@ -20,10 +20,13 @@ defmodule ExNative.Frontend.EnumerableDelegates do
           do: {key, {:builtin, domain}}
 
     protocol = {"Enumerable", "reduce", 3}
+    # The projection applies to the built-in protocol and to our standard library.
+    # A user definition can assign a different meaning to the same call.
+    builtin_protocol? = Map.get(Map.get(definitions, protocol, %{adapter_fallback: true}), :adapter_fallback, false)
 
     builtins =
       if Map.has_key?(builtins, {"Enumerable.List", "reduce", 3}) and
-           Map.has_key?(builtins, {"Enumerable.Range", "reduce", 3}) and not MapSet.member?(used, protocol) do
+           Map.has_key?(builtins, {"Enumerable.Range", "reduce", 3}) and builtin_protocol? do
         Map.put(builtins, protocol, {:builtin, "list_or_range"})
       else
         builtins

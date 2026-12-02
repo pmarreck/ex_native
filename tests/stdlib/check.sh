@@ -12,7 +12,7 @@ frontend=$3
 otp_suite=$4
 setup stdlib-differential
 test_timeout=600s
-modules=(Config Keyword Integer List Map Process :lists :timer)
+modules=(Config Enumerable Keyword Integer List Map Process :lists :timer)
 
 run 0 elixir "$fixtures/differential.exs" "$frontend"
 cp "$stdout" differential.out || exit

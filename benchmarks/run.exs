@@ -119,6 +119,10 @@ defmodule ExNative.Benchmark do
           args: ["50", "500"],
           checksums: ["150790080", "1507924856"]
         },
+        %{name: "stable tuple-key sort", source: sequential, entry: "ExNativeBenchmarkListOps.keysort",
+          target: "native", args: ["1", "4"], checksums: ["869932887", "479731527"]},
+        %{name: "Enumerable callbacks", source: sequential, entry: "ExNativeBenchmarkEnumerable.main",
+          target: "native", args: ["500", "20000"], checksums: ["474806726", "940856984"]},
         %{name: "sort 1M random integers", source: sequential, entry: "ExNativeBenchmarkSort.ints",
           target: "native", args: ["1", "3"], checksums: ["500817314741", "1500829460845"]},
         %{name: "sort 1M short binaries", source: sequential, entry: "ExNativeBenchmarkSort.binaries",
