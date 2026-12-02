@@ -36,7 +36,7 @@ defmodule ExNative.Frontend.Exchange do
     packet =
       case result do
         {:ok, %{modules: modules, script_entry: entry} = project} ->
-          packet = %{status: "ok", functions: definitions(modules, source_path, single_file?), diagnostics: diagnostics}
+          packet = %{status: "ok", functions: definitions(modules, source_path), diagnostics: diagnostics}
           packet = add_project(packet, project, source_path)
           packet = add_atom_seeds(packet)
 
@@ -167,10 +167,15 @@ defmodule ExNative.Frontend.Exchange do
     end
   end
 
-  defp definitions(modules, file, single_file?) do
+  defp definitions(modules, file) do
     source = module_definitions(modules, file, module_params_table(modules))
-    # A Mix project's loader already captures our reachable library modules.
-    stdlib = if single_file?, do: stdlib_definitions(source, modules, []), else: []
+    # Native protocol dispatch and exception formatting can reach owned definitions
+    # beyond the calls captured by the Mix loader.
+    captured = MapSet.new(source, &function_key/1)
+    stdlib =
+      source
+      |> stdlib_definitions(modules, [], true)
+      |> Enum.reject(&MapSet.member?(captured, function_key(&1)))
     helpers = native_helper_definitions(source ++ stdlib)
     loaded = Enum.uniq_by(stdlib, & &1.module_atom) |> Enum.map(&String.to_existing_atom(&1.module_atom))
     helper_stdlib = stdlib_definitions(helpers, modules, loaded)
@@ -183,6 +188,8 @@ defmodule ExNative.Frontend.Exchange do
     |> Closures.lift(replays)
     |> Enum.map(&%{&1 | implementation: Bindings.normalize(&1.implementation)})
   end
+
+  defp function_key(definition), do: {definition.module_atom, definition.name, definition.arity}
 
   defp native_helper_definitions(source) do
     source |> NativeHelperSelection.select() |> Enum.flat_map(&native_helper_module/1)
@@ -404,13 +411,13 @@ defmodule ExNative.Frontend.Exchange do
     found
   end
 
-  # The modules of ExNative's own standard library that a single file calls,
-  # directly or through another of them, whole; reachability keeps only the
-  # functions the program uses.
-  defp stdlib_definitions(source, modules, added) do
+  # Reachability keeps the used definitions. A Mix project can already hold
+  # some definitions from an owned module discovered through a direct call.
+  defp stdlib_definitions(source, modules, added, supplement \\ false) do
     called =
-      for module <- Stdlib.provided(), not Map.has_key?(modules, module), module not in added,
-          Enum.any?(source, &module_reference?(&1.implementation, module_name(module))),
+      for module <- Stdlib.provided(), module not in added,
+          supplied_by_stdlib?(Map.get(modules, module), supplement),
+          needed?(module_name(module), source),
           do: module
 
     if called == [] do
@@ -423,12 +430,29 @@ defmodule ExNative.Frontend.Exchange do
             original_macro_origins: Stdlib.macro_origins(module)})}
         end)
       definitions = module_definitions(infos, nil)
-      definitions ++ stdlib_definitions(definitions, modules, added ++ called)
+      definitions ++ stdlib_definitions(definitions, modules, added ++ called, supplement)
     end
   end
 
+  defp supplied_by_stdlib?(nil, _), do: true
+  defp supplied_by_stdlib?(%{stdlib: true}, supplement), do: supplement
+  defp supplied_by_stdlib?(_, _), do: false
+
+  defp needed?(module, definitions) do
+    case module do
+      "String.Chars." <> target -> referenced?(definitions, module) or referenced?(definitions, target)
+      _ -> referenced?(definitions, module)
+    end
+  end
+
+  defp referenced?(definitions, module),
+    do: Enum.any?(definitions, &module_reference?(&1.implementation, module))
+
   defp module_reference?(%{kind: kind, module: owner}, module) when kind in ["call", "function_ref"] and owner == module,
     do: true
+
+  defp module_reference?(%{kind: "struct", module: "Elixir." <> owner}, module), do: owner == module
+  defp module_reference?(%{kind: "atom", value: "Elixir." <> owner}, module), do: owner == module
 
   defp module_reference?(value, module) when is_map(value), do: module_reference?(Map.values(value), module)
   defp module_reference?(value, module) when is_list(value), do: Enum.any?(value, &module_reference?(&1, module))

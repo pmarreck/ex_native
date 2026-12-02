@@ -5,6 +5,12 @@ defmodule ExNative.Frontend.NativeHelperSelection do
   @helpers [
     {"enum_take.ex", "Enum", [{"take", 2}]},
     {"enum_consumers.ex", "Enum", :any},
+    {"enum_consumers.ex", "OptionParser", [{"to_argv", 1}, {"to_argv", 2}]},
+    {"option_parser_argv.ex", "OptionParser", :any},
+    {"option_parser_errors.ex", "OptionParser", :any},
+    {"option_parser_similarity.ex", "OptionParser", :any},
+    {"option_parser_protocol_error.ex", "OptionParser", [{"to_argv", 1}, {"to_argv", 2}]},
+    {"option_parser_protocol_error.ex", "String.Chars", [{"to_string", 1}]},
     {"enum_finite.ex", "Enum", [
       {"concat", 1}, {"concat", 2}, {"dedup_by", 2}, {"drop", 2}, {"flat_map_reduce", 3}, {"reduce", 2},
       {"drop_every", 2}, {"intersperse", 2}, {"map_every", 3}, {"map_intersperse", 3},

@@ -12,7 +12,9 @@ frontend=$3
 otp_suite=$4
 setup stdlib-differential
 test_timeout=600s
-modules=(Config Enumerable Keyword Integer List Map Process :lists :orddict :ordsets :timer)
+modules=(Base Config Enumerable Keyword Integer List Map MapSet OptionParser OptionParser.ParseError Process Range Version
+    Version.InvalidVersionError Version.InvalidRequirementError String.Chars.Version String.Chars.Version.Requirement
+    :lists :orddict :ordsets :timer)
 
 run 0 elixir "$fixtures/struct_rename.exs" "$frontend"
 grep -Fxq 'standard-library bytecode preserved the URI struct literal' "$stdout" ||

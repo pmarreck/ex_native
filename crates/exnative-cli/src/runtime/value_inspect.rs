@@ -191,6 +191,16 @@ impl ValueInspection {
         self.paint(color, |out| out.text.push_str(text));
     }
 
+    fn version_requirement(&mut self, source: &[u8]) {
+        self.text.push_str("Version.parse_requirement!(");
+        self.paint(InspectColor::String, |out| {
+            out.text.push(b'"');
+            out.text.extend_from_slice(source);
+            out.text.push(b'"');
+        });
+        self.text.push(b')');
+    }
+
     fn begin(&mut self, open: &str, style: SectionStyle) {
         let start = self.text.len();
         self.colored_text(open, style.color());

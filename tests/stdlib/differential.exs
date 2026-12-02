@@ -29,6 +29,7 @@
 # run must report differences.
 [frontend | flags] = System.argv()
 control? = flags == ["--control"]
+Code.require_file("option_parser_support.exs", __DIR__)
 
 # Stands in for ExNative's native intrinsic, which raises badarg reported with
 # the given argument lines, as Elixir reports a built-in function's.
@@ -66,6 +67,16 @@ end
 defmodule StdlibDifferential do
   # Mutations for the control run: each source change must be detected.
   @controls %{
+    "base.ex" => {"def encode16(data), do: encode16(data, [])", "def encode16(data), do: encode16(data, case: :lower)"},
+    "range.ex" => {"false -> div(last - first, step) + 1", "false -> div(last - first, step) + 2"},
+    "map_set.ex" => {"def size(%MapSet{map: map}), do: map_size(map)", "def size(%MapSet{map: map}), do: map_size(map) + 1"},
+    "option_parser.ex" => {"do: OptionParserArgv.split(text)", "do: OptionParserArgv.split(<<text::binary, \" extra\">>)"},
+    "option_parser.parse_error.ex" => {"do: message", "do: <<\"invalid: \", message::binary>>"},
+    "version.ex" => {"defp order(_, _), do: :eq", "defp order(_, _), do: :lt"},
+    "version.invalid_version_error.ex" => {"invalid version:", "unknown version:"},
+    "version.invalid_requirement_error.ex" => {"invalid requirement:", "unknown requirement:"},
+    "string.chars.version.ex" => {"do: Version.to_string(version)", "do: <<\"v\", Version.to_string(version)::binary>>"},
+    "string.chars.version.requirement.ex" => {"do: source", "do: <<\"> \", source::binary>>"},
     "orddict.ex" => {"def size(dictionary), do: length(dictionary)", "def size(dictionary), do: length(dictionary) + 1"},
     "ordsets.ex" => {"def size(set), do: length(set)", "def size(set), do: length(set) + 1"},
     "enumerable.ex" => {"def count(list) when is_list(list), do: {:ok, length(list)}",
@@ -84,6 +95,7 @@ defmodule StdlibDifferential do
   }
 
   def load(frontend, control?) do
+    StdlibOptionParserSupport.load(frontend)
     elixir = Path.wildcard(Path.join([frontend, "stdlib", "*.ex"]))
     erlang = Path.wildcard(Path.join([frontend, "stdlib", "erlang", "*.ex"]))
     for path <- Enum.sort(elixir ++ erlang), {module, _binary} <- compile(path, control?), do: module
@@ -157,6 +169,7 @@ defmodule StdlibDifferential do
 
   # The functions ours must export, and those it may.
   defp api(theirs) do
+    Code.ensure_loaded!(theirs)
     {:docs_v1, _, _, _, _, _, docs} = Code.fetch_docs(theirs)
 
     # A documentation entry covers the arities its default arguments add.

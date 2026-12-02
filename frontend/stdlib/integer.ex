@@ -61,10 +61,14 @@ defmodule ExNative.Std.Integer do
   def extended_gcd(0, gcd), do: {gcd, 0, 1}
   def extended_gcd(gcd, 0) when gcd < 0, do: {-gcd, -1, 0}
   def extended_gcd(gcd, 0), do: {gcd, 1, 0}
-  def extended_gcd(a, b) when is_integer(a) and is_integer(b), do: extended(a, b, 1, 0, 0, 1)
+  def extended_gcd(a, b) when {is_integer(a), is_integer(b)} == {true, true},
+    do: extended(a, b, 1, 0, 0, 1)
 
   defp extended(old_r, 0, old_s, _s, old_t, _t) do
-    if old_r < 0, do: {-old_r, -old_s, -old_t}, else: {old_r, old_s, old_t}
+    case old_r < 0 do
+      true -> {-old_r, -old_s, -old_t}
+      false -> {old_r, old_s, old_t}
+    end
   end
 
   defp extended(old_r, r, old_s, s, old_t, t) do

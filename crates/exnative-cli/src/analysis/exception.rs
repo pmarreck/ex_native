@@ -19,6 +19,56 @@ use super::{Analyzer, ExprKind, FunctionId, Shape, Target, Type, TypedExpr};
 use crate::diagnostic::{Diagnostic, Span};
 
 impl Analyzer<'_> {
+    pub(super) fn regex_string_chars_error(
+        &mut self,
+        value: TypedExpr,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let ty = self.exception_fields_shape(
+            "Protocol.UndefinedError",
+            [
+                ("description", Type::Binary),
+                ("protocol", Type::Atom),
+                ("value", value.ty),
+            ],
+        );
+        let span = value.span.clone();
+        let field = |name: &str, ty, kind| TypedExpr {
+            id: format!("{}.protocol_error.{name}", value.id),
+            span: span.clone(),
+            ty,
+            kind,
+        };
+        let fields = vec![
+            (
+                0,
+                field("exception", Type::Atom, ExprKind::Atom("true".into())),
+            ),
+            (
+                1,
+                field("description", Type::Binary, ExprKind::Binary(Vec::new())),
+            ),
+            (
+                2,
+                field(
+                    "protocol",
+                    Type::Atom,
+                    ExprKind::Atom("Elixir.String.Chars".into()),
+                ),
+            ),
+            (3, value),
+        ];
+        let reason = TypedExpr {
+            id: "string_chars.protocol_error".into(),
+            span: span.clone(),
+            ty,
+            kind: ExprKind::Struct(fields),
+        };
+        let (_, raised) = self
+            .exception_struct_raise(reason, &span)?
+            .unwrap_or_else(|_| unreachable!("protocol failure is an exception struct"));
+        Ok((Type::Binary, raised))
+    }
+
     pub(super) fn cleanup_on_error(
         &mut self,
         args: Vec<TypedExpr>,

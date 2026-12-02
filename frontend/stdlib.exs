@@ -57,8 +57,10 @@ defmodule ExNative.Frontend.Stdlib do
   # stdlib/keyword.ex holds Keyword and stdlib/erlang/lists.ex holds :lists.
   defp sources do
     elixir =
-      for path <- Path.wildcard(Path.join(@directory, "*.ex")),
-          do: {String.to_atom("Elixir." <> Macro.camelize(Path.basename(path, ".ex"))), path}
+      for path <- Path.wildcard(Path.join(@directory, "*.ex")) do
+        module = path |> Path.basename(".ex") |> String.split(".") |> Enum.map_join(".", &Macro.camelize/1)
+        {String.to_atom("Elixir." <> module), path}
+      end
 
     erlang =
       for path <- Path.wildcard(Path.join([@directory, "erlang", "*.ex"])),

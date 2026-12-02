@@ -324,6 +324,15 @@
         ' ${./tests/stdlib/native/map_path.ex} > "$out/map_path.ex"
       '';
       stdlibNativeApplications = {
+        base = applicationFor ./tests/stdlib/native "base" "NativeBaseContract.main/0" bigintVendor;
+        map_set = applicationFor ./tests/stdlib/native "map_set" "NativeMapSetContract.main/0" bigintVendor;
+        option_parser = applicationWith ./tests/stdlib/native "option_parser" "NativeOptionParserContract.main/0" {
+          cargoVendor = bigintGraphemeVendor;
+          pcre2 = regexPcre2.out;
+          ryu = floatShort;
+        };
+        range = applicationFor ./tests/stdlib/native "range" "NativeRangeContract.main/0" bigintVendor;
+        version = applicationFor ./tests/stdlib/native "version" "NativeVersionContract.main/0" bigintVendor;
         orddict = applicationWith ./tests/stdlib/native "orddict" "ErlangOrddictContract.main/0" {
           cargoVendor = bigintVendor;
           ryu = floatShort;
@@ -382,11 +391,74 @@
         process_actor = applicationTargetWith "actor" ./tests/stdlib/native "process_actor" "NativeStdlibProcessActor.main/0" { actorVendor = actorBigintVendor; };
         config = applicationFor ./tests/stdlib/native "config" "NativeStdlibConfig.main/0" bigintVendor;
       };
+      independentElixirCheck = name: module: fixture: native: pkgs.runCommand "exnative-independent-${name}-check" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir -p "$out"
+        elixir -r ${./tests/stdlib/native + "/${name}.ex"} -e '${fixture}.main()' > "$out/beam.out" 2> beam.err
+        env -i PATH=/unavailable ${native} > "$out/native.out" 2> native.err
+        diff -u "$out/beam.out" "$out/native.out"
+        coverage=${./tests/stdlib/native}/coverage.exs
+        report=${native.src}/reachability.json
+        elixir "$coverage" --require-independent ${module} ${fixture} "$report"
+        ${pkgs.lib.optionalString (name != "base") ''
+          elixir ${./tests/stdlib}/independent_upstream.exs ${./frontend}/stdlib \
+            ${elixir.src}/lib/elixir/test/elixir/${name}_test.exs ${module}
+        ''}
+        ${pkgs.lib.optionalString (name == "version" || name == "option_parser" || name == "range") ''
+          grep '^warning: ' beam.err > beam-warnings.out
+          grep '^warning: ' native.err > native-warnings.out
+          diff -u beam-warnings.out native-warnings.out
+        ''}
+        ${pkgs.lib.optionalString (name == "base") ''
+          elixir ${./tests/stdlib/base_upstream.exs} ${./frontend/stdlib/base.ex} \
+            ${elixir.src}/lib/elixir/test/elixir/base_test.exs
+          jq '.functions["Base.encode16/1"] = [.entry, "Base.decode16/1", "Base.encode16/1"]' "$report" > transitive.json
+          if elixir "$coverage" --require-independent Base ${fixture} transitive.json > transitive.out; then exit 1; fi
+          grep -Fx 'missing direct native comparison Base.encode16/1' transitive.out
+          jq '.original_macro_expansions["Base.encode16/1"]["Kernel.if/2"] = 1' "$report" > original.json
+          if elixir "$coverage" --require-independent Base ${fixture} original.json > original.out; then exit 1; fi
+          grep -F 'reaches original macro Kernel.if/2' original.out
+          jq '.functions["lists.seq/3"] = [.entry, "lists.seq/3"]' "$report" > erlang.json
+          if elixir "$coverage" --require-independent Base ${fixture} erlang.json > erlang.out; then exit 1; fi
+          grep -F 'executes Erlang library definition lists.seq/3' erlang.out
+        ''}
+      '';
+      stdlibBase = independentElixirCheck "base" "Base" "NativeBaseContract" stdlibNativeApplications.base;
+      stdlibMapSet = independentElixirCheck "map_set" "MapSet" "NativeMapSetContract" stdlibNativeApplications.map_set;
+      stdlibOptionParser = independentElixirCheck "option_parser" "OptionParser" "NativeOptionParserContract" stdlibNativeApplications.option_parser;
+      stdlibRange = independentElixirCheck "range" "Range" "NativeRangeContract" stdlibNativeApplications.range;
+      stdlibVersion = independentElixirCheck "version" "Version" "NativeVersionContract" stdlibNativeApplications.version;
+      stdlibVersionMixApp = builder {
+        cargoVendor = bigintVendor;
+        src = pkgs.runCommand "exnative-generated-version-project" {
+          nativeBuildInputs = [ compiler ];
+          ERL_FLAGS = "+S 2:2";
+          LANG = "C.UTF-8";
+        } ''
+          cp -R ${./tests/stdlib/mix-version} project
+          chmod -R u+w project
+          exnative emit-rust project --native --entry NativeVersionMix.main/0 --out-dir "$out"
+        '';
+      };
       stdlibNative = pkgs.runCommand "exnative-stdlib-native-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
       } ''
+        test -s ${stdlibBase}/native.out
+        test -s ${stdlibMapSet}/native.out
+        test -s ${stdlibOptionParser}/native.out
+        test -s ${stdlibRange}/native.out
+        test -s ${stdlibVersion}/native.out
         set -eu
+        elixir -r ${./tests/stdlib/mix-version/lib/native_version_mix.ex} -e 'NativeVersionMix.main()' > version-project-beam.out
+        env -i PATH=/unavailable ${stdlibVersionMixApp} > version-project-native.out
+        diff -u version-project-beam.out version-project-native.out
+        jq -e '.original == {} and .original_macro_expansions == {} and
+          .unmeasured_macro_functions == [] and (.functions | keys | all(test("^[A-Z]")))' \
+          ${stdlibVersionMixApp.src}/reachability.json > /dev/null
         elixir -r ${./tests/stdlib/native/enum.ex} -e "NativeStdlibEnum.main()" > enum-beam.out
         ${stdlibNativeApplications.enum} > enum-native.out
         diff -u enum-beam.out enum-native.out
@@ -2844,6 +2916,7 @@
       };
       checks.${system} = {
         inherit stdlibInventory;
+        inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference;
         phoenixBeam = phoenixAcceptance.beamCheck;
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;

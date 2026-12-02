@@ -24,7 +24,9 @@ defmodule NativeCoverage do
 
   defp collection_arities(Enumerable), do: Enumerable.__protocol__(:functions)
 
-  defp collection_arities(module) do
+  defp collection_arities(module), do: documented_arities(module)
+
+  defp documented_arities(module) do
     {:docs_v1, _, _, _, _, _, docs} = Code.fetch_docs(module)
 
     arities =
@@ -34,6 +36,43 @@ defmodule NativeCoverage do
           do: {name, declared}
 
     arities |> Enum.uniq() |> Enum.sort()
+  end
+
+  def require_independent_module(module_name, fixture, report_path) do
+    module = Module.concat([module_name])
+    arities = documented_arities(module)
+    true = arities != []
+    report = report_path |> File.read!() |> JSON.decode!()
+    entry = Map.fetch!(report, "entry")
+    prefix = fixture <> "."
+    true = String.starts_with?(entry, prefix)
+    functions = Map.fetch!(report, "functions")
+    paths = Map.to_list(functions) ++ Map.to_list(Map.fetch!(report, "adapters"))
+
+    direct =
+      for {name, [^entry | rest]} <- paths,
+          rest != [],
+          Enum.all?(Enum.drop(rest, -1), &String.starts_with?(&1, prefix)),
+          label = normalize(name),
+          label == normalize(List.last(rest)),
+          into: MapSet.new(), do: label
+
+    missing =
+      for {name, arity} <- arities, not native?(direct, module, name, arity),
+          do: "missing direct native comparison #{label(module, name, arity)}"
+
+    erlang = for name <- Map.keys(functions), String.match?(name, ~r/^[a-z]/),
+                 do: "#{entry} executes Erlang library definition #{name}"
+
+    failures = missing ++ erlang ++ original_failures(report_path)
+    Enum.each(failures, &IO.puts/1)
+
+    if failures == [] do
+      IO.puts("#{module_name}: #{length(arities)} public arities reached directly with clean native provenance")
+      0
+    else
+      1
+    end
   end
 
   # The name the compiler's reports use: Map for ExNative.Std.Map, lists
@@ -51,10 +90,12 @@ defmodule NativeCoverage do
     for path <- reports, reduce: MapSet.new() do
       names ->
         report = JSON.decode!(File.read!(path))
-        functions = for name <- Map.keys(report["functions"]), do: String.replace(name, ~r/\$native\d+\//, "/")
+        functions = for name <- Map.keys(report["functions"]), do: normalize(name)
         MapSet.union(names, MapSet.new(functions ++ Map.keys(report["adapters"])))
     end
   end
+
+  defp normalize(label), do: String.replace(label, ~r/\$native\d+\//, "/")
 
   def native?(names, module, name, arity) do
     MapSet.member?(names, label(module, name, arity)) or

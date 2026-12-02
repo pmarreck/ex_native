@@ -20,6 +20,8 @@ Code.require_file("coverage_helpers.exs", __DIR__)
 [frontend, pending_path | reports] =
   case System.argv() do
     ["--require-collections" | reports] -> System.halt(NativeCoverage.require_collections(reports))
+    ["--require-independent", module, fixture, report] ->
+      System.halt(NativeCoverage.require_independent_module(module, fixture, report))
     arguments -> arguments
   end
 

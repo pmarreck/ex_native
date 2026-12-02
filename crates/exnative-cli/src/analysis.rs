@@ -8554,9 +8554,22 @@ impl Analyzer<'_> {
                 return self.lower_call(source, None, args.collect(), span);
             }
             Adapter::EnumReduce => {
-                let source = args.next().expect("resolved Enum.reduce arity");
+                let mut source = args.next().expect("resolved Enum.reduce arity");
                 let initial = args.next().expect("resolved Enum.reduce arity");
                 let callee = args.next().expect("resolved Enum.reduce arity");
+                if matches!(self.shapes.get(source.ty), Some(Shape::Struct { module, .. }) if module == "Elixir.MapSet")
+                {
+                    let id = source.id.clone();
+                    let list = FunctionId::new("MapSet", "to_list", 1);
+                    let adapter = self.resolve_call(&list, true, span)?;
+                    let (ty, kind) = self.lower_call(list, adapter, vec![source], span)?;
+                    source = TypedExpr {
+                        id,
+                        span: span.clone(),
+                        ty,
+                        kind,
+                    };
+                }
                 return self.reduce_elements([source, initial, callee], span);
             }
             Adapter::ListAccess(operation) => {
@@ -10693,6 +10706,9 @@ impl Analyzer<'_> {
                     FunctionId::new(&format!("String.Chars.{module}"), "to_string", 1);
                 let span = value.span.clone();
                 if !self.definitions.contains_key(&implementation) {
+                    if module == "Regex" {
+                        return self.regex_string_chars_error(value);
+                    }
                     return Err(self.reject(
                         "EXN-PROTOCOL",
                         format!("no native String.Chars implementation for {module}"),

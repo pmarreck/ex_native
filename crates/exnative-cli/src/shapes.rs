@@ -451,25 +451,47 @@ impl Shapes {
         let [build, major, minor, patch, pre] = fields.as_slice() else {
             return None;
         };
-        let element = self.list_element(pre.1)?;
+        let version_number = |ty| {
+            self.alternatives(&ty)
+                .iter()
+                .all(|ty| matches!(ty, Type::Integer | Type::Atom))
+        };
         (build.0 == "build"
             && self
                 .alternatives(&build.1)
                 .iter()
                 .all(|ty| matches!(ty, Type::Atom | Type::Binary))
             && major.0 == "major"
-            && major.1 == Type::Integer
+            && version_number(major.1)
             && minor.0 == "minor"
-            && minor.1 == Type::Integer
+            && version_number(minor.1)
             && patch.0 == "patch"
-            && patch.1 == Type::Integer
+            && version_number(patch.1)
             && pre.0 == "pre"
-            && element.is_none_or(|ty| {
-                self.alternatives(&ty)
-                    .iter()
-                    .all(|ty| matches!(ty, Type::Integer | Type::Binary))
+            && self.alternatives(&pre.1).iter().all(|&ty| {
+                self.list_element(ty).is_some_and(|element| {
+                    element.is_none_or(|ty| {
+                        self.alternatives(&ty)
+                            .iter()
+                            .all(|ty| matches!(ty, Type::Integer | Type::Binary))
+                    })
+                })
             }))
         .then_some([1, 2, 3, 4, 0])
+    }
+
+    pub fn version_requirement_source(&self, ty: Type) -> Option<usize> {
+        let Shape::Struct { module, fields, .. } = self.get(ty)? else {
+            return None;
+        };
+        let [lexed, source] = fields.as_slice() else {
+            return None;
+        };
+        (module == "Elixir.Version.Requirement"
+            && lexed.0 == "lexed"
+            && source.0 == "source"
+            && source.1 == Type::Binary)
+            .then_some(1)
     }
 
     pub fn inspect_layouts(
@@ -524,7 +546,8 @@ impl Shapes {
                 if self.iso_date_inspection_fields(ty).is_some()
                     || self.iso_time_inspection_fields(ty).is_some()
                     || self.iso_naive_datetime_inspection_fields(ty).is_some()
-                    || self.iso_datetime_inspection_fields(ty).is_some() =>
+                    || self.iso_datetime_inspection_fields(ty).is_some()
+                    || self.version_requirement_source(ty).is_some() =>
             {
                 true
             }

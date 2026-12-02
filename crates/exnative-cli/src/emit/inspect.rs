@@ -246,6 +246,9 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
             Shape::Struct { fields, .. } if let Some(order) = representation.shapes.version_inspection_fields(ty) => {
                 version(fields, order, representation)
             }
+            Shape::Struct { .. } if let Some(source) = representation.shapes.version_requirement_source(ty) => {
+                format!("out.version_requirement(value.{source}.as_bytes());")
+            }
             Shape::Struct { module, fields, declaration_order } => {
                 let inspection = representation.shapes.struct_inspection(module).expect("analyzed default inspection");
                 let fields = declaration_order.iter().filter_map(|&index| {
