@@ -33,6 +33,7 @@ defmodule ExNative.Native.EnumOrdering do
     :lists.reverse(reversed)
   end
 
+  def sort(enumerable), do: sort(enumerable, :asc)
   def sort(enumerable, :asc), do: :lists.sort(to_list(enumerable))
   def sort(enumerable, :desc), do: :lists.sort(fn a, b -> a >= b end, to_list(enumerable))
   def sort(enumerable, comparator) when is_function(comparator, 2),
@@ -48,6 +49,9 @@ defmodule ExNative.Native.EnumOrdering do
 
   def sort_by(enumerable, key, comparator) when is_function(key, 1) and is_function(comparator, 2),
     do: keyed_sort(enumerable, key, comparator)
+
+  def ascending_order(compare), do: fn a, b -> compare.(a, b) != :gt end
+  def descending_order(compare), do: fn a, b -> compare.(a, b) != :lt end
 
   defp keyed_sort(enumerable, key, comparator) do
     reversed = EnumConsumers.reduce_while(enumerable, [], fn item, output ->

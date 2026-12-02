@@ -4,7 +4,8 @@ coverage=$1
 frontend=$2
 pending=$3
 keyword_report=$4
-shift 4
+timer_report=$5
+shift 5
 reports=("$@")
 
 check() {
@@ -23,12 +24,20 @@ must_reject() {
 }
 
 check "$pending" "${reports[@]}" || exit
-remaining=()
-for report in "${reports[@]}"; do
-    [[ $report == "$keyword_report" ]] || remaining+=("$report")
-done
-(( ${#remaining[@]} + 1 == ${#reports[@]} )) || exit 1
+
+without_report() {
+    local excluded=$1 report
+    remaining=()
+    for report in "${reports[@]}"; do
+        [[ $report == "$excluded" ]] || remaining+=("$report")
+    done
+    (( ${#remaining[@]} + 1 == ${#reports[@]} )) || exit 1
+}
+
+without_report "$keyword_report"
 must_reject 'not native and not pending: Keyword.size/1' "$pending" "${remaining[@]}"
+without_report "$timer_report"
+must_reject 'missing native comparison Stream.timer/1' "$pending" "${remaining[@]}"
 
 add_pending() {
     printf 'Map.put((\n' && cat "$pending" && printf '\n), "%s", "coverage control")\n' "$1"
@@ -39,4 +48,4 @@ must_reject 'pending but native, remove it from pending.exs: Keyword.size/1' sta
 
 add_pending 'Map.nonexistent/9' > unknown.exs || exit
 must_reject 'pending names no exported function: Map.nonexistent/9' unknown.exs "${reports[@]}"
-printf 'Native coverage controls rejected missing, stale and unknown entries\n'
+printf 'Native coverage controls rejected missing collection coverage, missing definitions, and stale or unknown entries\n'

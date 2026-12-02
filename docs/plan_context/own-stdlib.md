@@ -501,6 +501,21 @@ report 240 of 244 documented arities and match 3,146 BEAM output
 lines. Full `./test` passed all 74 Nix checks and five host checks
 in 24m33s.
 
+r478 completes the documented arity inventory. The `Enum.into`
+and `Stream.into` fixtures check lists, seeded maps, binary and
+bitstrings, MapSet and a custom Collectable. They compare transformed
+values, lazy collector setup, suspension, early halt and cleanup
+after failure. The module sorter fixture compares ascending and
+descending module order, stable equal-key items and one key callback
+per item.
+
+Both native configurations match 3,226 BEAM output lines and cover
+Map 40, List 44, Enum 108, Enumerable 4 and Stream 48. The coverage
+check depends on the successful differential runs. Dropping the
+timer report fails with the missing `Stream.timer/1` diagnostic.
+Full `./test` passed all 74 Nix checks and five host checks in
+24m39s.
+
 The earlier order was based on reach. The original-code measure shows the project
 fixtures and the Phoenix probe reaching most. The first measure (r421,
 31 programs) reached 89 library functions: Erlang's `lists` (54) and

@@ -310,6 +310,7 @@
         enum_ordering = applicationWith ./tests/stdlib/native "enum_ordering" "EnumOrderingContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         enum_reductions = applicationFor ./tests/stdlib/native "enum_reductions" "EnumReductionsContract.main/0" bigintVendor;
         enum_extrema = applicationFor ./tests/stdlib/native "enum_extrema" "EnumExtremaContract.main/0" bigintVendor;
+        enum_module_order = applicationWith ./tests/stdlib/native "enum_module_order" "NativeModuleOrderContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         enum_random = applicationWith ./tests/stdlib/native "enum_random" "NativeEnumRandomContract.main/0" { cargoVendor = bigintVendor; inherit mathVendor; ryu = floatShort; };
         enum_slide = applicationFor ./tests/stdlib/native "enum_slide" "NativeEnumSlideContract.main/0" bigintVendor;
         enum_sum_bounded = applicationFor ./tests/stdlib/native "enum_sum" "EnumSumContract.bounded/0" bigintVendor;
@@ -328,6 +329,7 @@
         stream_transform = applicationFor ./tests/stdlib/native "stream_transform" "StreamTransformOracle.main/0" bigintVendor;
         zip_pair = applicationFor ./tests/stdlib/native "zip_pair" "ZipPairContract.main/0" bigintVendor;
         zip_group = applicationFor ./tests/stdlib/native "zip_group" "NativeZipGroupContract.main/0" bigintVendor;
+        collection_into = applicationFor ./tests/stdlib/native "collection_into" "NativeIntoContract.main/0" bigintVendor;
         list = applicationWith ./tests/stdlib/native "list" "NativeStdlibList.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         list_atoms = applicationFor ./tests/stdlib/native "list_atoms" "ListAtomContract.main/0" bigintVendor;
         list_atom_actors = applicationTargetWith "actor" ./tests/stdlib/native "list_atoms" "ListAtomActors.main/0" { actorVendor = actorBigintVendor; };
@@ -383,6 +385,10 @@
         ${stdlibNativeApplications.enum_extrema} > enum-extrema-native.out
         diff -u enum-extrema-beam.out enum-extrema-native.out
         jq -e '.original == {}' ${stdlibNativeApplications.enum_extrema.src}/reachability.json > /dev/null
+        elixir -r ${./tests/stdlib/native/enum_module_order.ex} -e 'NativeModuleOrderContract.main()' > enum-module-order-beam.out
+        ${stdlibNativeApplications.enum_module_order} > enum-module-order-native.out
+        diff -u enum-module-order-beam.out enum-module-order-native.out
+        jq -e '.original == {}' ${stdlibNativeApplications.enum_module_order.src}/reachability.json > /dev/null
         elixir -r ${./tests/stdlib/native/enum_random.ex} -e 'NativeEnumRandomContract.main()' > enum-random-beam.out
         ${stdlibNativeApplications.enum_random} > enum-random-native.out
         diff -u enum-random-beam.out enum-random-native.out
@@ -457,6 +463,10 @@
         ${stdlibNativeApplications.zip_group} > zip-group-native.out
         diff -u zip-group-beam.out zip-group-native.out
         jq -e '.original == {}' ${stdlibNativeApplications.zip_group.src}/reachability.json > /dev/null
+        elixir -r ${./tests/stdlib/native/collection_into.ex} -e 'NativeIntoContract.main()' > collection-into-beam.out
+        ${stdlibNativeApplications.collection_into} > collection-into-native.out
+        diff -u collection-into-beam.out collection-into-native.out
+        jq -e '.original == {}' ${stdlibNativeApplications.collection_into.src}/reachability.json > /dev/null
         if exnative check ${./tests/stdlib/native/enumerable.ex} --native --entry NativeStdlibEnumerable.tagged_map/0 --diagnostics json > enumerable-tagged.json 2>&1; then
           echo "a map with an unresolved struct tag was accepted as a plain enumerable map" >&2
           exit 1
@@ -549,6 +559,7 @@
           stream-composition-beam.out stream-transform-beam.out enum-ordering-beam.out \
           stream-chunks-beam.out stream-distinct-beam.out enum-indexing-beam.out enum-reductions-beam.out \
           enum-extrema-beam.out enum-random-beam.out enum-slide-beam.out stream-cycle-timers-beam.out zip-group-beam.out \
+          enum-module-order-beam.out collection-into-beam.out \
           zip-pair-beam.out list-nested-myers-beam.out map-path-beam.out \
           mapset-enumerable-beam.out list-tuple-sorter-beam.out \
           enum-sum-bounded-beam.out enum-sum-wide-beam.out list-beam.out list-atom-beam.out list-actor-atoms-beam.out \
@@ -568,9 +579,12 @@
         LANG = "C.UTF-8";
         ERL_FLAGS = "+S 2:2";
       } ''
+        test -e ${stdlibNative}
+        test -e ${upstream}
         bash ${./tests/stdlib/native/coverage-controls.sh} \
           ${./tests/stdlib/native/coverage.exs} ${./frontend} ${./tests/stdlib/native/pending.exs} \
           ${stdlibNativeApplications.keyword.src}/reachability.json \
+          ${stdlibNativeApplications.stream_cycle_timers.src}/reachability.json \
           ${pkgs.lib.concatMapStringsSep " " (app: "${app.src}/reachability.json") (builtins.attrValues stdlibNativeApplications ++ builtins.attrValues upstreamApplications)}
         touch "$out"
       '';

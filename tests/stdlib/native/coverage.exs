@@ -124,10 +124,15 @@ for {module, exports} <- modules do
   IO.puts("native #{inspect(module) |> String.trim_leading(":")}: #{built} of #{length(exports)} functions")
 end
 
-for {module, arities} <- NativeCoverage.collection_inventory() do
-  built = Enum.count(arities, fn {name, arity} -> NativeCoverage.native?(names, module, name, arity) end)
-  IO.puts("pinned collection API #{inspect(module)}: #{built} of #{length(arities)} required arities build natively")
-end
+missing_collection =
+  Enum.flat_map(NativeCoverage.collection_inventory(), fn {module, arities} ->
+    missing = Enum.reject(arities, fn {name, arity} -> NativeCoverage.native?(names, module, name, arity) end)
+    built = length(arities) - length(missing)
+    IO.puts("pinned collection API #{inspect(module)}: #{built} of #{length(arities)} required arities build natively")
+    for {name, arity} <- missing, do: NativeCoverage.label(module, name, arity)
+  end)
+
+for label <- missing_collection, do: IO.puts("  missing native comparison #{label}")
 
 IO.puts("native coverage: #{native} of #{length(functions)} functions build natively, #{map_size(pending)} pending with reasons")
-if missing != [] or stale != [] or unknown != [], do: System.halt(1)
+if missing != [] or stale != [] or unknown != [] or missing_collection != [], do: System.halt(1)

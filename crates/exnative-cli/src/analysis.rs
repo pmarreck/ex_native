@@ -2,6 +2,7 @@ mod app_env;
 pub mod atom_words;
 mod bit_build;
 mod bit_fold;
+mod collectable;
 mod collection_extrema;
 mod collection_zip;
 pub mod dictionary;
@@ -260,6 +261,7 @@ pub enum Adapter {
     EnumIndexing(&'static str),
     EnumExtrema(&'static str),
     CollectionChunk(&'static str),
+    CollectionInto(&'static str),
     CollectionZip(&'static str),
     StreamCycleTimers(&'static str),
     MapSetFromSource(&'static str),
@@ -403,6 +405,8 @@ pub enum Adapter {
     BifMapUpdate,
     BifMapPathUpdate,
     BifOnError,
+    BifCollectableOpen,
+    BifCollectablePrepend,
     BitSize,
     ByteSize,
     BinaryPart,
@@ -732,6 +736,10 @@ impl Adapter {
             ("Enum", "slide", 3) => Some(Self::EnumIndexing("Enum.slide/3")),
             ("Enum", "random", 1) => Some(Self::EnumFinite("Enum.random/1")),
             ("Enum", "take_random", 2) => Some(Self::EnumFinite("Enum.take_random/2")),
+            ("Enum", "into", 2) => Some(Self::CollectionInto("Enum.into/2")),
+            ("Enum", "into", 3) => Some(Self::CollectionInto("Enum.into/3")),
+            ("Stream", "into", 2) => Some(Self::CollectionInto("Stream.into/2")),
+            ("Stream", "into", 3) => Some(Self::CollectionInto("Stream.into/3")),
             ("Enum", "zip_with", 2) => Some(Self::CollectionZip("Enum.zip_with/2")),
             ("Enum", "zip_reduce", 3) => Some(Self::CollectionZip("Enum.zip_reduce/3")),
             ("Enum", "zip", 1) => Some(Self::CollectionZip("Enum.zip/1")),
@@ -973,6 +981,8 @@ impl Adapter {
             ("exnative_bif", "map_update", 4) => Some(Self::BifMapUpdate),
             ("exnative_bif", "map_update_path", 4) => Some(Self::BifMapPathUpdate),
             ("exnative_bif", "on_error", 2) => Some(Self::BifOnError),
+            ("exnative_bif", "collectable_open", 1) => Some(Self::BifCollectableOpen),
+            ("exnative_bif", "collectable_prepend", 2) => Some(Self::BifCollectablePrepend),
             ("exnative_bif", "enumerable_function_reduce", 6) => {
                 Some(Self::EnumerableFunctionReduce)
             }
@@ -1130,7 +1140,9 @@ impl Adapter {
             | Self::EnumExtrema(label)
             | Self::StreamCycleTimers(label) => label,
             Self::MapSetFromSource(label) => label,
-            Self::CollectionChunk(label) | Self::CollectionZip(label) => label,
+            Self::CollectionChunk(label)
+            | Self::CollectionInto(label)
+            | Self::CollectionZip(label) => label,
             Self::ListAccess(ListAccess::Head) => "Kernel.hd/1",
             Self::ListAccess(ListAccess::Tail) => "Kernel.tl/1",
             Self::Regex(RegexCall::StringFirst) => "String.match?/2",
@@ -1326,6 +1338,8 @@ impl Adapter {
             Self::BifMapUpdate => "exnative_bif.map_update/4",
             Self::BifMapPathUpdate => "exnative_bif.map_update_path/4",
             Self::BifOnError => "exnative_bif.on_error/2",
+            Self::BifCollectableOpen => "exnative_bif.collectable_open/1",
+            Self::BifCollectablePrepend => "exnative_bif.collectable_prepend/2",
             Self::Enumerable(callback) => callback.intrinsic(),
             Self::EnumerableFunctionReduce => "exnative_bif.enumerable_function_reduce/6",
             Self::BitSize => "Kernel.bit_size/1",
@@ -1396,6 +1410,7 @@ impl Adapter {
             Self::StreamCycleTimers(_) => "stream-cycle-timers",
             Self::MapSetFromSource(_) => "map-set-source",
             Self::CollectionChunk(_) => "collection-chunk",
+            Self::CollectionInto(_) => "collection-into",
             Self::CollectionZip(_) => "collection-zip",
             Self::ListAccess(_) => "list-access",
             Self::BinaryContains => "binary-search",
@@ -1491,6 +1506,8 @@ impl Adapter {
             Self::BifMapUpdate => "fused-map-update",
             Self::BifMapPathUpdate => "fused-map-path-update",
             Self::BifOnError => "cleanup-on-error",
+            Self::BifCollectableOpen => "collectable-open",
+            Self::BifCollectablePrepend => "collectable-prepend",
             Self::Enumerable(_) => "enumerable-dispatch",
             Self::EnumerableFunctionReduce => "enumerable-function-reduction",
             Self::BitSize | Self::ByteSize => "bit-segments",
@@ -7192,6 +7209,15 @@ impl Analyzer<'_> {
                 return self.lower_enumerable_function(args.collect(), span);
             }
             Adapter::BifOnError => return self.cleanup_on_error(args.collect(), span),
+            Adapter::BifCollectableOpen => {
+                let seed = args.next().expect("resolved Collectable destination");
+                return self.collectable_open(seed, span);
+            }
+            Adapter::BifCollectablePrepend => {
+                let item = args.next().expect("resolved Collectable item");
+                let tail = args.next().expect("resolved Collectable accumulator");
+                return self.collectable_prepend(item, tail);
+            }
             Adapter::Math(MathFunction::Constant { bits, .. }) => {
                 (Type::Float, ExprKind::Float(bits))
             }
@@ -8242,6 +8268,22 @@ impl Analyzer<'_> {
                 let source = FunctionId::new("ExNative.Native.MapSet", method, args.len());
                 return self.lower_call(source, None, args.collect(), span);
             }
+            Adapter::CollectionInto(label) => {
+                let name = if label.starts_with("Enum.") {
+                    let source = args.as_slice()[0].ty;
+                    if self.shapes.function_arity(source) == Some(2)
+                        || matches!(self.shapes.get(source), Some(Shape::Struct { module, .. }) if module != "Elixir.Range")
+                    {
+                        "enum_into_protocol"
+                    } else {
+                        "enum_into"
+                    }
+                } else {
+                    "into"
+                };
+                let source = FunctionId::new("ExNative.Native.CollectionInto", name, args.len());
+                return self.lower_call(source, None, args.collect(), span);
+            }
             Adapter::EnumFromSource(label)
             | Adapter::EnumFinite(label)
             | Adapter::EnumOrdering(label)
@@ -8264,6 +8306,11 @@ impl Analyzer<'_> {
                 };
                 if matches!(adapter, Adapter::EnumExtrema(_)) {
                     return self.enum_extrema(method, args.collect(), span);
+                }
+                if matches!(adapter, Adapter::EnumOrdering(_))
+                    && matches!(method, "sort" | "sort_by")
+                {
+                    return self.enum_ordering(method, args.collect(), span);
                 }
                 let consumer = FunctionId::new(module, method, args.len());
                 return self.lower_call(consumer, None, args.collect(), span);
@@ -9782,6 +9829,18 @@ impl Analyzer<'_> {
                 if operation == ListOperation::ToList && !self.shapes.is_list_domain(list.ty) {
                     let to_list = FunctionId::new("ExNative.Native.EnumFinite", "to_list", 1);
                     return self.lower_call(to_list, None, vec![list], span);
+                }
+                if operation == ListOperation::Sort
+                    && self.shapes.alternatives(&list.ty).iter().any(|ty| {
+                        self.shapes.list_element(*ty).is_none_or(|element| {
+                            element.is_some_and(|ty| {
+                                !matches!(ty, Type::Integer | Type::Atom | Type::Binary)
+                            })
+                        })
+                    })
+                {
+                    let sort = FunctionId::new("ExNative.Native.EnumOrdering", "sort", 1);
+                    return self.lower_call(sort, None, vec![list], span);
                 }
                 if matches!(operation, ListOperation::Min | ListOperation::Max)
                     && self.shapes.alternatives(&list.ty).iter().any(|ty| {

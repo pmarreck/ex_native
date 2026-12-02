@@ -14,7 +14,7 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     ]},
     {"enum_ordering.ex", "Enum", [
       {"frequencies", 1}, {"frequencies_by", 2}, {"group_by", 2}, {"group_by", 3},
-      {"sort", 2}, {"sort_by", 2}, {"sort_by", 3}, {"uniq_by", 2}
+      {"sort", 1}, {"sort", 2}, {"sort_by", 2}, {"sort_by", 3}, {"uniq_by", 2}
     ]},
     {"enum_indexing.ex", "Enum", [
       {"at", 2}, {"at", 3}, {"fetch!", 2}, {"slice", 2}, {"slice", 3}, {"split", 2}, {"reverse_slice", 3},
@@ -28,6 +28,10 @@ defmodule ExNative.Frontend.NativeHelperSelection do
       {"min_max", 1}, {"min_max", 2}, {"min_max", 3}, {"min_max_by", 2}, {"min_max_by", 3}, {"min_max_by", 4}
     ]},
     {"map_set.ex", "MapSet", :any},
+    {"map_set.ex", "Enum", [{"into", 2}, {"into", 3}]},
+    {"map_set.ex", "Stream", [{"into", 2}, {"into", 3}]},
+    {"collection_into.ex", "Enum", [{"into", 2}, {"into", 3}]},
+    {"collection_into.ex", "Stream", [{"into", 2}, {"into", 3}]},
     {"stream_take.ex", "Stream", [{"take", 2}]},
     {"stream_sources.ex", "Stream", [
       {"duplicate", 2}, {"from_index", 0}, {"from_index", 1}, {"repeatedly", 1}, {"run", 1}
