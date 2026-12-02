@@ -540,6 +540,38 @@ modules into its isolated directory. The final run used Nix's
 evaluation cache disabled for that invocation to prevent its SQLite
 write lock from serializing the ARM64 host check behind the Nix graph.
 
+### Completed collection milestone
+
+`r479-35a8d3` covers all 244 documented arities and callbacks for the
+supported input layouts. The independent frontend and OTP work continues
+in PLAN. Collection extensions still open include runtime-selected List
+tuple sorters, runtime-width tuples, and further Enumerable dispatch
+cases.
+
+The labeled build beat precompiled Elixir 1.20.5 on OTP 28.5.0.8 on all
+seven registered warmed workloads. The run used the `--fast` profile and
+CPU 32, with nine interleaved launches per runtime. Each launch checked
+both the warmup and measured checksums. An independent acceptance check
+verified the saved inputs, checksums, affinity, interleaving and medians
+against the registered run. Times below are medians in milliseconds.
+
+| Workload | Warmed ExNative | Warmed precompiled BEAM | Speedup | First output ExNative | First output precompiled BEAM |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| List pipelines | 33.619 | 62.445 | 1.86× | 8.861 | 252.137 |
+| Stable tuple-key sort | 8.684 | 21.570 | 2.48× | 9.431 | 251.295 |
+| Enumerable callbacks | 30.738 | 134.828 | 4.39× | 10.428 | 250.173 |
+| Deep `put_in` and `update_in` | 34.010 | 40.117 | 1.18× | 7.760 | 250.060 |
+| Large maps | 57.663 | 117.089 | 2.03× | 12.738 | 250.879 |
+| Lazy early halt | 15.898 | 18.512 | 1.16× | 12.493 | 252.064 |
+| StreamingPi | 321.268 | 565.559 | 1.76× | 51.934 | 256.295 |
+
+In `docs/local/20261201-collection-milestone/`, the raw run and its
+checksum are `r479-registered-collection-performance.json` and
+`r479-registered-collection-performance.sha256`. The acceptance output is
+`r479-registered-collection-medians-verified.tsv`. The suite transcript,
+source checksum, and exit receipts share the prefix
+`collection-provenance-and-isolated-struct-suite`.
+
 The earlier order was based on reach. The original-code measure shows the project
 fixtures and the Phoenix probe reaching most. The first measure (r421,
 31 programs) reached 89 library functions: Erlang's `lists` (54) and
