@@ -14,6 +14,14 @@ setup stdlib-differential
 test_timeout=600s
 modules=(Config Enumerable Keyword Integer List Map Process :lists :timer)
 
+run 0 elixir "$fixtures/struct_rename.exs" "$frontend"
+grep -Fxq 'standard-library bytecode preserved the URI struct literal' "$stdout" ||
+    { cat "$stdout" >&2; die 'the bytecode rename did not preserve the struct literal'; }
+
+run 0 elixir "$fixtures/timer_oracle.exs"
+grep -Fxq 'timer oracle accepted distinct valid intervals and rejected out-of-window values' "$stdout" ||
+    { cat "$stdout" >&2; die 'the timer check did not validate its deadline observations'; }
+
 run 0 elixir "$fixtures/differential.exs" "$frontend"
 cp "$stdout" differential.out || exit
 grep -Eq "^stdlib: ${#modules[@]} modules, 0 API differences, 0 behavior differences$" differential.out ||

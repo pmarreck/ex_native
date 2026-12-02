@@ -1,5 +1,5 @@
 use super::pattern::{CaseClause, MatchFailure};
-use super::{Analyzer, ExprKind, Type, TypedExpr};
+use super::{Analyzer, ExprKind, FunctionId, Type, TypedExpr};
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
 
@@ -45,5 +45,40 @@ impl Analyzer<'_> {
             },
         };
         Ok(self.case_expression(args, vec![clause], true, MatchFailure::Unreachable))
+    }
+
+    pub(super) fn list_keysort(
+        &mut self,
+        mut args: Vec<TypedExpr>,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let sorter = &args[2];
+        if let ExprKind::Tuple(fields) = &sorter.kind
+            && let [direction, module] = fields.as_slice()
+            && let ExprKind::Atom(direction) = &direction.kind
+            && matches!(module.kind, ExprKind::Atom(_))
+            && let Some(after) = match direction.as_str() {
+                "asc" => Some("gt"),
+                "desc" => Some("lt"),
+                _ => None,
+            }
+        {
+            let sorter = args.pop().expect("resolved List.keysort sorter");
+            let ExprKind::Tuple(mut fields) = sorter.kind else {
+                unreachable!("validated literal module sorter");
+            };
+            let module = fields.pop().expect("module sorter has two fields");
+            let tag = TypedExpr {
+                id: format!("{}.keysort.direction", sorter.id),
+                span: sorter.span.clone(),
+                ty: Type::Atom,
+                kind: ExprKind::Atom(after.to_owned()),
+            };
+            args.extend([module, tag]);
+            let direct = FunctionId::new("List", "keysort_by_module", 4);
+            return self.lower_call(direct, None, args, span);
+        }
+        let fallback = FunctionId::new("List", "keysort", 3);
+        self.lower_call(fallback, None, args, span)
     }
 }

@@ -253,6 +253,17 @@ whole-definition provenance reports. Both native configurations reach
 172 of 244 required arities and match 2,251 output lines. The full
 `./test` passed all 74 Nix checks and five host checks in 27m20s.
 
+The r474 native comparisons add eight Enum arities for frequencies,
+grouping, distinct keys, and sorting, and seven Stream arities for
+stateful transforms and concatenation. MapSet supplies all four native
+Enumerable callbacks. The List fixture verifies both directions of a
+literal module sorter, and the ordinary Map fixture verifies that
+`Map.from_struct/1` on a literal module uses the native default.
+Both configurations reach 187 of 244 documented arities and match
+2,486 output lines. The final full `./test` passed all 74 Nix checks
+and five host checks in 10m19s after the capture and timer fixes.
+`Enum.sort/2` and `Enum.sort_by/3` still need module comparators.
+
 Use these workloads for the collection milestone. Retain the existing
 inputs for existing benchmark cases. Record fixed inputs and expected
 outputs for new cases before tuning.
@@ -394,6 +405,31 @@ precompiled BEAM. See `r470-stream-production-performance.json` and
 
 Raw samples, checksums, exact compiler paths, and the runner are recorded
 under `docs/local/20261201-collection-milestone/`.
+
+The labeled r473 run covers all seven registered workloads in one
+comparison. It interleaves nine checksum-verified launches per runtime
+on CPU 32 using Elixir 1.20.5 and OTP 28.5.0.8. Times are medians in
+milliseconds. The raw report is `r473-registered-collection-performance.json`
+in the same evidence directory.
+
+| Workload | Warmed ExNative | Warmed precompiled BEAM | First output ExNative | First output precompiled BEAM |
+| --- | ---: | ---: | ---: | ---: |
+| List pipelines | 34.35 | 63.09 | 28.56 | 260.08 |
+| Stable tuple-key sort | 8.53 | 21.98 | 2.29 | 254.17 |
+| Enumerable callbacks | 29.17 | 137.74 | 2.16 | 250.91 |
+| Deep `put_in` and `update_in` | 54.01 | 40.18 | 9.35 | 249.33 |
+| Large maps | 57.79 | 117.58 | 12.76 | 250.10 |
+| Lazy early halt | 14.81 | 18.22 | 11.42 | 247.64 |
+| StreamingPi | 318.14 | 515.72 | 11.42 | 248.06 |
+
+An isolated edit to the generated Rust combines the four levels of
+each deep update into one copy-on-write descent. On CPU 32, nine
+interleaved checksum-verified launches took 21.82 ms warmed for that
+experiment, 56.64 ms for r473, and 40.09 ms for precompiled BEAM.
+First output took 4.74, 8.00, and 254.89 ms respectively. The raw
+samples and generated sources are in `map-fused-path-overlay` in the
+evidence directory. The compiler's own lowering of this path remains
+under development.
 
 The earlier order was based on reach. The original-code measure shows the project
 fixtures and the Phoenix probe reaching most. The first measure (r421,

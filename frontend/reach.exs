@@ -145,9 +145,10 @@ defmodule ExNative.Frontend.Reach do
 
   defp node({:&, _, [{:/, _, [{{:., meta, [target, fun]}, _, []}, arity]}]}, _module, file, modules, _impls, next, state)
        when is_atom(target) and is_atom(fun) and is_integer(arity) do
-    if Map.has_key?(modules, target),
-      do: {:ok, {[{target, fun, arity} | next], state}},
-      else: {:ok, {next, external(state, {target, fun, arity}, file, meta)}}
+    mfa = {target, fun, arity}
+    if Map.has_key?(modules, target) and not MapSet.member?(state.stop, mfa),
+      do: {:ok, {[mfa | next], state}},
+      else: {:ok, {next, external(state, mfa, file, meta)}}
   end
 
   defp node({:&, _, [{:/, _, [{fun, _, context}, arity]}]}, module, _file, _modules, _impls, next, state)

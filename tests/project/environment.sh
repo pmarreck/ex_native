@@ -82,6 +82,11 @@ build_runtime_config() {
 }
 run 0 exnative emit-rust "$runtime" --native --diagnostics json --out-dir "$work/env-runtime-native"
 check_json 'all(.[]; .severity != "error")'
+# The native environment adapters cut off OTP's application controller and
+# distributed process implementations while retaining the runtime config entry.
+run 0 env "EXN_ADAPTER_QUERY=$(command -v exnative)" EXN_ADAPTER_TARGET=native \
+    elixir "$fixtures/capture_boundary.exs" "$frontend" "$runtime" '' \
+    Elixir.EnvEntrypoint,Elixir.ExNative.RuntimeConfig application_controller,global,net_kernel
 build_runtime_config env-runtime-native
 run 0 env -i PATH=/unavailable EXN_RUNTIME_PORT=4100 \
     "$work/env-runtime-native/target/x86_64-unknown-linux-musl/release/exnative-application"

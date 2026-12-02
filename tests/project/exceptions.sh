@@ -94,5 +94,9 @@ run 1 exnative check "$erlangdep" --native --entry NeedsActors.start_application
 check_json 'any(.[]; .code == "EXN-TARGET" and .message == "Application.ensure_all_started/1 requires the actor target; build with --actor" and .path[-1] == "actors")'
 run 1 exnative check "$erlangdep" --native --entry NeedsActors.start_server/0 --diagnostics json
 check_json 'any(.[]; .code == "EXN-TARGET" and .message == "Agent.start_link/1 requires the actor target; build with --actor")'
+# Diagnosing Agent.start_link does not need to capture its implementation.
+run 0 env "EXN_ADAPTER_QUERY=$(command -v exnative)" EXN_ADAPTER_TARGET=native \
+    elixir "$fixtures/capture_boundary.exs" "$frontend" "$erlangdep" NeedsActors.start_server/0 \
+    Elixir.NeedsActors Elixir.Agent,Elixir.GenServer,gen,gen_server,proc_lib
 
 finish_part 'Structs, exceptions, rescues and target diagnostics passed'

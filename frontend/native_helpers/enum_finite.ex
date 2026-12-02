@@ -2,6 +2,8 @@ defmodule ExNative.Native.EnumFinite do
   @moduledoc false
   alias ExNative.Native.EnumConsumers
 
+  def to_list(enumerable), do: :lists.reverse(prepend(enumerable, []))
+
   def concat(enumerables) do
     enumerables
     |> EnumConsumers.reduce_while([], fn enumerable, reversed ->

@@ -64,15 +64,11 @@ defmodule StdlibCalls.Process do
 
     cancels =
       for options <- [nil, [], [async: true], [info: false], :bad], ref <- [:fresh, :unknown, :not_a_ref] do
-        call(:cancel_timer, fn _module -> [timer_ref(ref)] ++ if(options, do: [options], else: []) end)
+        args = fn _module -> [timer_ref(ref)] ++ if(options, do: [options], else: []) end
+        timer_call(:cancel_timer, args)
       end
 
-    left = fn
-      {{:ok, left}, observed} when is_integer(left) -> {{:ok, :time_left}, observed}
-      other -> other
-    end
-
-    reads = for ref <- [:fresh, :unknown, :not_a_ref], do: call(:read_timer, fn _module -> [timer_ref(ref)] end, normalize: left)
+    reads = for ref <- [:fresh, :unknown, :not_a_ref], do: timer_call(:read_timer, fn _module -> [timer_ref(ref)] end)
     sends ++ cancels ++ reads
   end
 
@@ -231,9 +227,41 @@ defmodule StdlibCalls.Process do
   defp monitor_ref(:unknown), do: make_ref()
   defp monitor_ref(:not_a_ref), do: :x
 
-  defp timer_ref(:fresh), do: :erlang.send_after(60_000, self(), :late)
+  defp timer_ref(:fresh) do
+    deadline = :erlang.monotonic_time(:millisecond) + 3_600_000
+    reference = :erlang.send_after(deadline, self(), :late, abs: true)
+    :erlang.put(:timer_observation, {deadline, :erlang.monotonic_time(:millisecond)})
+    reference
+  end
+
   defp timer_ref(:unknown), do: make_ref()
   defp timer_ref(:not_a_ref), do: :x
+
+  defp timer_call(name, args) do
+    {name, args, spec} = call(name, args, normalize: &timer_remaining/1)
+
+    observe = fn result ->
+      after_call = :erlang.monotonic_time(:millisecond)
+      {spec.observe.(result), :erlang.get(:timer_observation), after_call}
+    end
+
+    {name, args, %{spec | observe: observe}}
+  end
+
+  defp timer_remaining({{:ok, left}, {observed, window, after_call}}) when is_integer(left) do
+    # The samples round elapsed time down. The timer rounds remaining time
+    # down too, so a fractional millisecond can reduce the lower bound by one.
+    case window do
+      {deadline, before_call}
+      when left >= max(0, deadline - after_call - 1) and left <= max(0, deadline - before_call) ->
+        {{:ok, :time_left}, observed}
+
+      observation ->
+        {:invalid_observation, {:remaining_time, left, observation, after_call, observed}}
+    end
+  end
+
+  defp timer_remaining({result, {observed, _, _}}), do: {result, observed}
 
   defp alias_ref(:alias), do: :erlang.alias()
   defp alias_ref(:unknown), do: make_ref()
@@ -310,7 +338,11 @@ defmodule StdlibCalls.Process do
   defp observe(_result, _expect), do: dictionary(:erlang.get())
 
   # The harness's own entries are left out.
-  defp dictionary(entries), do: entries |> Enum.reject(&match?({key, _} when key in [:watched, :helpers], &1)) |> Enum.sort()
+  defp dictionary(entries) do
+    entries
+    |> Enum.reject(&match?({key, _} when key in [:watched, :helpers, :timer_observation], &1))
+    |> Enum.sort()
+  end
 
   # The guard turns a message that never comes into a reported difference
   # instead of a hung check; one that is due arrives within milliseconds.

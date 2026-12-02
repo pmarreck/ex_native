@@ -211,19 +211,23 @@ fn with_compiler_stack<T: Send>(work: impl FnOnce() -> T + Send) -> T {
     }
 }
 
-/// The frontend's adapter query: prints the lines of a file of
-/// tab-separated module, function, and arity that native adapters
-/// implement. Library functions without an adapter are captured from their
-/// own definitions instead.
+/// The frontend's capture boundary query. Adapters and process services
+/// rejected by the native target require no original library definitions.
 fn adapted(path: Option<&std::ffi::OsString>) -> ExitCode {
     let Some(text) = path.and_then(|path| fs::read_to_string(path).ok()) else {
         eprintln!("exn adapted: expected a readable query file");
         return ExitCode::FAILURE;
     };
+    let target =
+        if env::var_os("EXN_ADAPTER_TARGET").as_deref() == Some(std::ffi::OsStr::new("native")) {
+            Target::Native
+        } else {
+            Target::Actor
+        };
     for line in text.lines() {
         if let [module, name, arity] = line.split('\t').collect::<Vec<_>>()[..]
             && let Ok(arity) = arity.parse()
-            && analysis::has_adapter(module, name, arity)
+            && analysis::capture_boundary(module, name, arity, target)
         {
             println!("{line}");
         }
@@ -378,6 +382,7 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
         options.frontend_frame.as_deref(),
         sdk.as_ref(),
         options.entry.as_ref(),
+        options.target,
         json,
     )
     .map_err(|(status, error)| (status, error.source_excerpt(&options.source, json)))?;
@@ -844,6 +849,7 @@ fn capture(
     supplied_frame: Option<&Path>,
     sdk: Option<&toolchain::Toolchain>,
     entry: Option<&FunctionId>,
+    target: Target,
     json: bool,
 ) -> Result<Captured, Failure> {
     fs::metadata(source)
@@ -880,6 +886,14 @@ fn capture(
     };
     let mut command = Command::new(elixir);
     command.env("EXN_ADAPTER_QUERY", env::current_exe().map_err(internal)?);
+    command.env(
+        "EXN_ADAPTER_TARGET",
+        if target == Target::Native {
+            "native"
+        } else {
+            "actor"
+        },
+    );
     if let Some(erlang) = erlang {
         let ambient = env::var_os("PATH");
         let paths = std::iter::once(erlang).chain(ambient.iter().flat_map(env::split_paths));

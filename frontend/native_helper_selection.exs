@@ -1,0 +1,61 @@
+defmodule ExNative.Frontend.NativeHelperSelection do
+  @moduledoc false
+
+  @helpers [
+    {"enum_take.ex", "Enum", [{"take", 2}]},
+    {"enum_consumers.ex", "Enum", :any},
+    {"enum_finite.ex", "Enum", [
+      {"concat", 1}, {"concat", 2}, {"dedup_by", 2}, {"drop", 2},
+      {"drop_every", 2}, {"intersperse", 2}, {"map_every", 3}, {"map_intersperse", 3},
+      {"map_join", 2}, {"map_reduce", 3}, {"reverse", 2}, {"scan", 2}, {"scan", 3},
+      {"split_while", 2}, {"take_every", 2}, {"to_list", 1}, {"unzip", 1}, {"with_index", 1}, {"with_index", 2}
+    ]},
+    {"enum_ordering.ex", "Enum", [
+      {"frequencies", 1}, {"frequencies_by", 2}, {"group_by", 2}, {"group_by", 3},
+      {"sort", 2}, {"sort_by", 2}, {"sort_by", 3}, {"uniq_by", 2}
+    ]},
+    {"map_set.ex", "MapSet", :any},
+    {"stream_take.ex", "Stream", [{"take", 2}]},
+    {"stream_sources.ex", "Stream", [
+      {"duplicate", 2}, {"from_index", 0}, {"from_index", 1}, {"repeatedly", 1}, {"run", 1}
+    ]},
+    {"stream_transform.ex", "Stream", [
+      {"transform", 3}, {"transform", 4}, {"transform", 5}, {"flat_map", 2},
+      {"concat", 1}, {"concat", 2}, {"intersperse", 2}
+    ]}
+  ]
+  @modules @helpers |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
+
+  def select(definitions) do
+    references = Enum.reduce(definitions, %{}, fn definition, references ->
+      collect(definition.implementation, references)
+    end)
+
+    for {file, module, methods} <- @helpers,
+        {:ok, present} <- [Map.fetch(references, module)],
+        methods == :any or Enum.any?(methods, &MapSet.member?(present, &1)),
+        do: file
+  end
+
+  defp collect(%{kind: "call", module: module, name: name, args: args} = node, references)
+       when module in @modules do
+    collect_children(node, note(references, module, name, length(args)))
+  end
+
+  defp collect(%{kind: "function_ref", module: module, name: name, arity: arity} = node, references)
+       when module in @modules do
+    collect_children(node, note(references, module, name, arity))
+  end
+
+  defp collect(node, references) when is_map(node), do: collect_children(node, references)
+  defp collect(nodes, references) when is_list(nodes), do: Enum.reduce(nodes, references, &collect/2)
+  defp collect(_leaf, references), do: references
+
+  defp collect_children(node, references),
+    do: :maps.fold(fn _key, value, references -> collect(value, references) end, references, node)
+
+  defp note(references, module, name, arity) do
+    entry = {name, arity}
+    Map.update(references, module, MapSet.new([entry]), &MapSet.put(&1, entry))
+  end
+end

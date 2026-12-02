@@ -124,3 +124,51 @@ The corrected r469 stage passed both project-loading configurations
 and the full `./test`. The Erlang sections finished in 110 and 109
 seconds, including the native programs, BEAM comparisons, and
 generated Cargo builds.
+
+## 2026-12-02 native capture through OTP process services
+
+The next collection suite hit the 90-second deadline while emitting
+Rust for `EnvEntrypoint.main/0` and while checking the expected actor-only
+diagnostic for `NeedsActors.start_server/0`. The Rust compiler worker
+used fewer than three CPU seconds before the watchdog fired. The slow
+work was in the frontend before any Cargo build.
+
+The environment loader captured 4,177 reachable library definitions in
+16 waves, including the application controller and distribution. The
+small actor-rejection fixture reached about 4,000 library definitions.
+It also spent 23 seconds repeatedly scanning the lowered definitions to
+select native helpers. Native analysis already recognized the process
+services and either adapted them or diagnosed that they required the
+actor target.
+
+The frontend now uses the selected target when asking the compiler
+where to stop following library calls and named function captures. It
+indexes helper references in one walk. In isolated integrated runs the
+environment fixture went from 46.0 to 7.3 seconds and the actor rejection
+from 64.4 to 3.8 seconds. The generated environment Rust matched after
+normalizing absolute paths, and the actor diagnostic matched exactly.
+
+Both project fixtures now assert which entry modules capture keeps and
+which OTP modules it skips. The assertions fail with the previous
+compiler and pass with the corrected capture, independently of elapsed
+time. The deadline stays at 90 seconds. Local evidence is under
+`docs/local/20261201-collection-milestone/project-loader-r474-timeouts`.
+
+## 2026-12-02 live timer differential
+
+The same suite compared successful cancellations of two live timers
+and observed 60,000 and 59,999 milliseconds. Both outcomes were valid
+because the calls ran at different times. The timer probes now schedule
+each fresh timer at a known monotonic deadline. A successful read or
+cancellation is comparable only after its integer falls within the
+interval implied by time samples around that operation. OTP rounds the
+remaining time down, so a fractional millisecond before the rounded
+end sample adjusts the lower bound by one. An invalid observation
+fails even if both sides return it. Fixed-clock tests exercise both
+valid endpoints, including that rounding, and reject values outside the
+interval. Other results and outputs retain their existing comparisons.
+
+The standalone standard-library differential passed its positive suite
+and mutation controls. The final full `./test` passed both Nix
+configurations and all five host checks in 10m19s, including both
+project capture regressions and the fixed-clock timer control.

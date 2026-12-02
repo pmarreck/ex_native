@@ -2,6 +2,7 @@ defmodule ExNative.Std.Enumerable do
   @moduledoc false
   @compile {:no_warn_undefined, :exnative_bif}
 
+  def count(%MapSet{map: items}), do: {:ok, map_size(items)}
   def count(list) when is_list(list), do: {:ok, length(list)}
 
   def count(map) when is_map(map),
@@ -14,6 +15,7 @@ defmodule ExNative.Std.Enumerable do
   defp count_range(%Range{first: first, last: last, step: step}),
     do: {:ok, size(first, last, step)}
 
+  def member?(%MapSet{map: items}, value), do: {:ok, :erlang.is_map_key(value, items)}
   def member?(list, value) when is_list(list), do: {:ok, :lists.member(value, list)}
 
   def member?(map, value) when is_map(map),
@@ -37,6 +39,7 @@ defmodule ExNative.Std.Enumerable do
 
   defp member_in_map?(_map, _value), do: {:ok, false}
 
+  def slice(%MapSet{map: items}), do: {:ok, map_size(items), &MapSet.to_list/1}
   def slice([]), do: {:ok, 0, fn _offset, _amount, _stride -> [] end}
   def slice(list) when is_list(list), do: {:error, Enumerable.List}
 
@@ -53,6 +56,9 @@ defmodule ExNative.Std.Enumerable do
        slice_from(first + offset * step, amount, step * stride, [])
      end}
   end
+
+  def reduce(%MapSet{} = set, command, reducer),
+    do: reduce_items(MapSet.to_list(set), command, reducer)
 
   def reduce(list, command, reducer) when is_list(list),
     do: reduce_items(list, command, reducer)

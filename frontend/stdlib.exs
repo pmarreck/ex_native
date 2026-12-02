@@ -159,7 +159,8 @@ defmodule ExNative.Frontend.Stdlib do
   defp rename_term(atom) when is_atom(atom), do: public(atom)
   defp rename_term(tuple) when is_tuple(tuple), do: tuple |> Tuple.to_list() |> rename_list() |> List.to_tuple()
   defp rename_term(list) when is_list(list), do: rename_list(list)
-  defp rename_term(map) when is_map(map), do: Map.new(map, fn {key, value} -> {rename_term(key), rename_term(value)} end)
+  defp rename_term(map) when is_map(map),
+    do: Map.new(:maps.to_list(map), fn {key, value} -> {rename_term(key), rename_term(value)} end)
   defp rename_term(other), do: other
 
   defp rename_list([]), do: []

@@ -146,6 +146,8 @@ defmodule StdlibDifferential do
     end
   end
 
+  def difference?({:invalid_observation, _}, _), do: true
+  def difference?(_, {:invalid_observation, _}), do: true
   def difference?(same, same), do: false
   def difference?({{:raised, FunctionClauseError, _}, state}, {{:raised, FunctionClauseError, _}, state}), do: false
   def difference?({:raised, FunctionClauseError, _}, {:raised, FunctionClauseError, _}), do: false

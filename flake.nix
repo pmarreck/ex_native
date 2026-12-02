@@ -306,18 +306,23 @@
         enum = applicationFor ./tests/stdlib/native "enum" "NativeStdlibEnum.main/0" bigintVendor;
         enum_consumers = applicationWith ./tests/stdlib/native "enum_consumers" "EnumConsumerContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         enum_finite = applicationWith ./tests/stdlib/native "enum_finite" "EnumFiniteContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        enum_ordering = applicationWith ./tests/stdlib/native "enum_ordering" "EnumOrderingContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         enum_sum_bounded = applicationFor ./tests/stdlib/native "enum_sum" "EnumSumContract.bounded/0" bigintVendor;
         enum_sum_wide = applicationFor ./tests/stdlib/native "enum_sum" "EnumSumContract.wide/0" bigintVendor;
         enumerable = applicationFor ./tests/stdlib/native "enumerable" "NativeStdlibEnumerable.main/0" bigintVendor;
+        mapset_enumerable = applicationFor ./tests/stdlib/native "mapset_enumerable" "MapSetEnumerableContract.main/0" bigintVendor;
         stream = applicationFor ./tests/stdlib/native "stream" "NativeStdlibStream.main/0" bigintVendor;
         stream_actor = applicationTargetWith "actor" ./tests/stdlib/native "stream" "StreamResourceTransfers.main/0" { actorVendor = actorBigintVendor; };
         stream_transforms = applicationFor ./tests/stdlib/native "stream_transforms" "StreamTransformsContract.main/0" bigintVendor;
         stream_sources = applicationFor ./tests/stdlib/native "stream_sources" "StreamSourcesContract.main/0" bigintVendor;
         stream_stateful = applicationWith ./tests/stdlib/native "stream_stateful" "StreamStatefulContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        stream_composition = applicationFor ./tests/stdlib/native "stream_composition" "StreamCompositionContract.main/0" bigintVendor;
+        stream_transform = applicationFor ./tests/stdlib/native "stream_transform" "StreamTransformOracle.main/0" bigintVendor;
         list = applicationWith ./tests/stdlib/native "list" "NativeStdlibList.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         list_atoms = applicationFor ./tests/stdlib/native "list_atoms" "ListAtomContract.main/0" bigintVendor;
         list_atom_actors = applicationTargetWith "actor" ./tests/stdlib/native "list_atoms" "ListAtomActors.main/0" { actorVendor = actorBigintVendor; };
         list_myers = applicationWith ./tests/stdlib/native "list_myers" "ListMyersContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        list_tuple_sorter = applicationFor ./tests/stdlib/native "list_tuple_sorter" "ListTupleSorterContract.main/0" bigintVendor;
         lists = applicationFor ./tests/stdlib/native "lists" "NativeStdlibLists.main/0" bigintVendor;
         process = applicationFor ./tests/stdlib/native "process" "NativeStdlibProcess.main/0" bigintVendor;
         time = applicationFor ./tests/stdlib/native "time" "NativeStdlibTime.main/0" bigintVendor;
@@ -350,6 +355,10 @@
         ${stdlibNativeApplications.enum_finite} > enum-finite-native.out
         diff -u enum-finite-beam.out enum-finite-native.out
         jq -e '.original == {}' ${stdlibNativeApplications.enum_finite.src}/reachability.json > /dev/null
+        elixir -r ${./tests/stdlib/native/enum_ordering.ex} -e 'EnumOrderingContract.main()' > enum-ordering-beam.out
+        ${stdlibNativeApplications.enum_ordering} > enum-ordering-native.out
+        diff -u enum-ordering-beam.out enum-ordering-native.out
+        jq -e '.original == {}' ${stdlibNativeApplications.enum_ordering.src}/reachability.json > /dev/null
         elixir -r ${./tests/stdlib/native/enum_sum.ex} -e 'EnumSumContract.bounded()' > enum-sum-bounded-beam.out
         ${stdlibNativeApplications.enum_sum_bounded} > enum-sum-bounded-native.out
         diff -u enum-sum-bounded-beam.out enum-sum-bounded-native.out
@@ -362,6 +371,10 @@
         ${stdlibNativeApplications.enumerable} > enumerable-native.out
         diff -u enumerable-beam.out enumerable-native.out
         jq -e '.original == {}' ${stdlibNativeApplications.enumerable.src}/reachability.json > /dev/null
+        elixir -r ${./tests/stdlib/native/mapset_enumerable.ex} -e 'MapSetEnumerableContract.main()' > mapset-enumerable-beam.out
+        ${stdlibNativeApplications.mapset_enumerable} > mapset-enumerable-native.out
+        diff -u mapset-enumerable-beam.out mapset-enumerable-native.out
+        jq -e '.original == {}' ${stdlibNativeApplications.mapset_enumerable.src}/reachability.json > /dev/null
         elixir -r ${./tests/stdlib/native/stream.ex} -e "NativeStdlibStream.main()" > stream-beam.out
         ${stdlibNativeApplications.stream} > stream-native.out
         diff -u stream-beam.out stream-native.out
@@ -384,6 +397,14 @@
         ${stdlibNativeApplications.stream_stateful} > stream-stateful-native.out
         diff -u stream-stateful-beam.out stream-stateful-native.out
         jq -e '.original == {}' ${stdlibNativeApplications.stream_stateful.src}/reachability.json > /dev/null
+        elixir -r ${./tests/stdlib/native/stream_composition.ex} -e 'StreamCompositionContract.main()' > stream-composition-beam.out
+        ${stdlibNativeApplications.stream_composition} > stream-composition-native.out
+        diff -u stream-composition-beam.out stream-composition-native.out
+        jq -e '.original == {}' ${stdlibNativeApplications.stream_composition.src}/reachability.json > /dev/null
+        elixir -r ${./tests/stdlib/native/stream_transform.ex} -e 'StreamTransformOracle.main()' > stream-transform-beam.out
+        ${stdlibNativeApplications.stream_transform} > stream-transform-native.out
+        diff -u stream-transform-beam.out stream-transform-native.out
+        jq -e '.original == {}' ${stdlibNativeApplications.stream_transform.src}/reachability.json > /dev/null
         if exnative check ${./tests/stdlib/native/enumerable.ex} --native --entry NativeStdlibEnumerable.tagged_map/0 --diagnostics json > enumerable-tagged.json 2>&1; then
           echo "a map with an unresolved struct tag was accepted as a plain enumerable map" >&2
           exit 1
@@ -404,6 +425,10 @@
         jq -e '.original == {}' ${stdlibNativeApplications.list_atom_actors.src}/reachability.json > /dev/null
         bash ${./tests/stdlib/native/list-myers-check.sh} ${./tests/stdlib/native/list_myers.ex} ${stdlibNativeApplications.list_myers}
         jq -e '.original == {}' ${stdlibNativeApplications.list_myers.src}/reachability.json > /dev/null
+        elixir -r ${./tests/stdlib/native/list_tuple_sorter.ex} -e 'ListTupleSorterContract.main()' > list-tuple-sorter-beam.out
+        ${stdlibNativeApplications.list_tuple_sorter} > list-tuple-sorter-native.out
+        diff -u list-tuple-sorter-beam.out list-tuple-sorter-native.out
+        jq -e '.original == {}' ${stdlibNativeApplications.list_tuple_sorter.src}/reachability.json > /dev/null
         elixir -r ${./tests/stdlib/native/lists.ex} -e "NativeStdlibLists.main()" > lists-beam.out
         ${stdlibNativeApplications.lists} > lists-native.out
         diff -u lists-beam.out lists-native.out
@@ -436,6 +461,7 @@
         elixir -r ${./tests/stdlib/native/map.ex} -e "NativeStdlibMap.main()" > map-beam.out
         ${stdlibNativeApplications.map} > map-native.out
         diff -u map-beam.out map-native.out
+        jq -e '.original == {}' ${stdlibNativeApplications.map.src}/reachability.json > /dev/null
         elixir -r ${./tests/stdlib/native/keyword.ex} -e "NativeStdlibKeyword.main()" > keyword-beam.out 2>/dev/null
         ${stdlibNativeApplications.keyword} > keyword-native.out
         diff -u keyword-beam.out keyword-native.out
@@ -460,6 +486,8 @@
         output_lines=$(cat stream-beam.out stream-actor-beam.out enum-beam.out enumerable-beam.out \
           stream-transforms--2-beam.out stream-transforms-2-beam.out enum-consumers-beam.out \
           stream-sources-beam.out stream-stateful-beam.out enum-finite-beam.out \
+          stream-composition-beam.out stream-transform-beam.out enum-ordering-beam.out \
+          mapset-enumerable-beam.out list-tuple-sorter-beam.out \
           enum-sum-bounded-beam.out enum-sum-wide-beam.out list-beam.out list-atom-beam.out list-actor-atoms-beam.out \
           lists-beam.out timer-beam.out process-beam.out process-actor-beam.out map-beam.out keyword-beam.out \
           integer-beam.out config-beam.out time-beam.out time-actor-beam.out subtract-beam.out order-beam.out \

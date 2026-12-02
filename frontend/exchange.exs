@@ -1,7 +1,8 @@
 Code.require_file("stdlib.exs", __DIR__)
+Code.require_file("native_helper_selection.exs", __DIR__)
 
 defmodule ExNative.Frontend.Exchange do
-  alias ExNative.Frontend.{Bindings, Capture, Closures, EnumerableDelegates, Stdlib}
+  alias ExNative.Frontend.{Bindings, Capture, Closures, EnumerableDelegates, NativeHelperSelection, Stdlib}
 
   # Matches the compiler's frame limit.
   @max_frame 512 * 1024 * 1024
@@ -168,33 +169,7 @@ defmodule ExNative.Frontend.Exchange do
   end
 
   defp native_helper_definitions(source) do
-    helpers = [
-      {"enum_take.ex", &function_reference?(&1, "Enum", "take", 2)},
-      {"enum_consumers.ex", &module_reference?(&1, "Enum")},
-      {"enum_finite.ex", &needs_enum_finite?/1},
-      {"stream_take.ex", &function_reference?(&1, "Stream", "take", 2)},
-      {"stream_sources.ex", &needs_stream_source?/1}
-    ]
-
-    Enum.flat_map(helpers, fn {file, needed?} ->
-      if Enum.any?(source, &needed?.(&1.implementation)), do: native_helper_module(file), else: []
-    end)
-  end
-
-  @enum_finite [
-    {"concat", 1}, {"concat", 2}, {"dedup_by", 2}, {"drop", 2},
-    {"drop_every", 2}, {"intersperse", 2}, {"map_every", 3}, {"map_intersperse", 3},
-    {"map_join", 2}, {"map_reduce", 3}, {"reverse", 2}, {"scan", 2}, {"scan", 3},
-    {"split_while", 2}, {"take_every", 2}, {"unzip", 1}, {"with_index", 1}, {"with_index", 2}
-  ]
-  @stream_sources [{"duplicate", 2}, {"from_index", 0}, {"from_index", 1}, {"repeatedly", 1}, {"run", 1}]
-
-  defp needs_enum_finite?(body) do
-    Enum.any?(@enum_finite, fn {name, arity} -> function_reference?(body, "Enum", name, arity) end)
-  end
-
-  defp needs_stream_source?(body) do
-    Enum.any?(@stream_sources, fn {name, arity} -> function_reference?(body, "Stream", name, arity) end)
+    source |> NativeHelperSelection.select() |> Enum.flat_map(&native_helper_module/1)
   end
 
   defp native_helper_module(file) do
@@ -606,11 +581,17 @@ defmodule ExNative.Frontend.Exchange do
   defp prepare_struct_call(node, current, modules) do
     case node do
       {{:., _, [Kernel, :struct]}, meta, [module]} = call when is_atom(module) ->
-        case Capture.static_struct(module, modules) do
-          {:ok, fields, declared} ->
-            {:%, Keyword.put(meta, :exnative_struct_fields, declared), [module, {:%{}, [], fields}]}
+        default_struct(call, module, meta, modules)
 
-          :unavailable ->
+      {{:., dot, [Map, :from_struct]}, meta, [module]} = call when is_atom(module) ->
+        case Map.get(modules, Map) do
+          info when is_nil(info) or is_map_key(info, :stdlib) ->
+            case default_struct(nil, module, meta, modules) do
+              nil -> call
+              struct -> {{:., dot, [Map, :from_struct]}, meta, [struct]}
+            end
+
+          _local_override ->
             call
         end
 
@@ -628,6 +609,16 @@ defmodule ExNative.Frontend.Exchange do
 
       node ->
         node
+    end
+  end
+
+  defp default_struct(fallback, module, meta, modules) do
+    case Capture.static_struct(module, modules) do
+      {:ok, fields, declared} ->
+        {:%, Keyword.put(meta, :exnative_struct_fields, declared), [module, {:%{}, [], fields}]}
+
+      :unavailable ->
+        fallback
     end
   end
 
