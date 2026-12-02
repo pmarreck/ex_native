@@ -117,8 +117,13 @@ when OTP changes. In order:
    supervisor.
 5. Starting applications: application specifications read from the
    `.app` files at compile time, callback modules started in dependency
-   order, as `Application.ensure_all_started/1,2` does, written the same
-   way.
+   order through `Application.ensure_all_started/1,2`. The supervised
+   application scope uses the default and explicit `:temporary` modes.
+   The standalone startup fixture passed both configurations of the full
+   2026-12-02 suite. It checks reverse-order rollback and retention of an
+   already running dependency, with the callback and argument preserved in
+   the failure result. The `:permanent` and `:transient` modes remain in
+   PLAN.
 
 Known gaps to record as they are reached rather than discover later:
 `:sys` messages and `:sys.get_state/1`, `format_status/1`, `$ancestors`

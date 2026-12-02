@@ -31,6 +31,7 @@ pub struct Options {
     pub max_seconds: u64,
 }
 
+#[derive(Clone)]
 pub struct Signals<M, R> {
     pub exit: fn(ActorId, R) -> M,
     pub down: fn(ActorReference, ActorId, R) -> M,
@@ -277,7 +278,7 @@ async fn stop_range<M, R, D>(
     }
 }
 
-async fn stop_child<M, R, D>(
+pub(super) async fn stop_child<M, R, D>(
     actor: &Actor<M, R, D>,
     pid: ActorId,
     shutdown: Shutdown,

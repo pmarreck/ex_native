@@ -1,5 +1,6 @@
 mod actor_frames;
 mod app_env;
+mod application;
 mod bit_build;
 mod case;
 mod comprehension;
@@ -1098,12 +1099,24 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         }
         rust.push_str("\nmod actor_runtime {\n");
         rust.push_str(include_str!("runtime/actor.rs"));
-        if program.reachability.capabilities.contains_key("supervisor") {
+        let application_start = program
+            .reachability
+            .capabilities
+            .contains_key("application-start");
+        if application_start || program.reachability.capabilities.contains_key("supervisor") {
             rust.push_str("\npub mod supervisor {\n");
             rust.push_str(include_str!("runtime/supervisor.rs"));
             rust.push_str("\n}\n");
         }
+        if application_start {
+            rust.push_str("\npub mod application {\n");
+            rust.push_str(include_str!("runtime/application.rs"));
+            rust.push_str("\n}\n");
+        }
         rust.push_str("\n}\n");
+        if application_start {
+            rust.push_str("static NATIVE_APPLICATIONS: actor_runtime::application::Applications = actor_runtime::application::Applications::new();\n");
+        }
         let await_result = if program.suspending.contains(&program.entry) {
             ".await"
         } else {
@@ -3131,6 +3144,9 @@ fn expression<'a>(
             if needs_clone(expr.ty, representation) {
                 rust.push_str(".clone()");
             }
+        }
+        ExprKind::ApplicationStart(plan) => {
+            application::start(plan, expr.ty, indices, rust, line, mappings, representation)
         }
         ExprKind::SupervisorStart(plan) => {
             supervisor::start(plan, expr.ty, indices, rust, line, mappings, representation)

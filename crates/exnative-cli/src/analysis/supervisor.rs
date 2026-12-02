@@ -1,5 +1,5 @@
 use super::{Analyzer, ExprKind, FunctionId, Type, TypedExpr};
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -113,34 +113,7 @@ impl Analyzer<'_> {
             if !ids.insert(specification.id.clone()) {
                 return Err(self.reject("EXN-SUPERVISOR", "duplicate child ID", &start_span));
             }
-            let ty = specification.start.ty;
-            for &member in self.shapes.alternatives(&ty) {
-                match self.shapes.get(member) {
-                    None if member == Type::Atom => {}
-                    Some(Shape::Tuple(fields))
-                        if fields.len() >= 2 && fields.len() <= 3 && fields[0] == Type::Atom =>
-                    {
-                        if !matches!(self.shapes.get(fields[1]), Some(Shape::ActorPid)) {
-                            if fields.len() != 2 || !self.shapes.is_sendable(fields[1]) {
-                                return Err(self.reject(
-                                    "EXN-SUPERVISOR",
-                                    "invalid native child startup result",
-                                    &start_span,
-                                ));
-                            }
-                            start_errors
-                                .extend(self.shapes.alternatives(&fields[1]).iter().copied());
-                        }
-                    }
-                    _ => {
-                        return Err(self.reject(
-                            "EXN-SUPERVISOR",
-                            "child startup requires {:ok, pid}, {:error, reason}, or :ignore",
-                            &start_span,
-                        ));
-                    }
-                }
-            }
+            self.supervisor_start_errors(&specification, &mut start_errors, &start_span)?;
             specifications.push(specification);
         }
         self.observed_exits.extend(start_errors.iter().copied());
@@ -157,7 +130,8 @@ impl Analyzer<'_> {
         let success = self.shapes.tuple(vec![Type::Atom, pid]);
         self.record_capability("supervisor", "Supervisor.start_link/2");
         Ok((
-            self.shapes.union([success, failure]),
+            self.shapes
+                .union_with_tags([(success, Some("ok")), (failure, Some("error"))]),
             ExprKind::SupervisorStart(Box::new(SupervisorPlan {
                 children: specifications,
                 strategy,
@@ -170,6 +144,42 @@ impl Analyzer<'_> {
                 failure,
             })),
         ))
+    }
+
+    pub(super) fn supervisor_start_errors(
+        &self,
+        child: &SupervisorChild,
+        start_errors: &mut BTreeSet<Type>,
+        span: &Span,
+    ) -> Result<(), Diagnostic> {
+        let ty = child.start.ty;
+        for &member in self.shapes.alternatives(&ty) {
+            match self.shapes.get(member) {
+                None if member == Type::Atom => {}
+                Some(Shape::Tuple(fields))
+                    if fields.len() >= 2 && fields.len() <= 3 && fields[0] == Type::Atom =>
+                {
+                    if !matches!(self.shapes.get(fields[1]), Some(Shape::ActorPid)) {
+                        if fields.len() != 2 || !self.shapes.is_sendable(fields[1]) {
+                            return Err(self.reject(
+                                "EXN-SUPERVISOR",
+                                "invalid native child startup result",
+                                span,
+                            ));
+                        }
+                        start_errors.extend(self.shapes.alternatives(&fields[1]).iter().copied());
+                    }
+                }
+                _ => {
+                    return Err(self.reject(
+                        "EXN-SUPERVISOR",
+                        "child startup requires {:ok, pid}, {:error, reason}, or :ignore",
+                        span,
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     fn supervisor_child(&mut self, child: TypedExpr) -> Result<SupervisorChild, Diagnostic> {
@@ -238,36 +248,57 @@ impl Analyzer<'_> {
         };
         let module = module.strip_prefix("Elixir.").unwrap_or(&module);
         let target = FunctionId::new(module, &function, arguments.len());
+        self.plan_child(
+            id,
+            (restart, shutdown),
+            target,
+            arguments,
+            &child.id,
+            &child.span,
+        )
+    }
+
+    pub(super) fn plan_child(
+        &mut self,
+        id: String,
+        policy: (ChildRestart, ChildShutdown),
+        target: FunctionId,
+        arguments: Vec<TypedExpr>,
+        site: &str,
+        span: &Span,
+    ) -> Result<SupervisorChild, Diagnostic> {
         if !self
             .definitions
             .get(&target)
             .is_some_and(|target| target.public)
         {
-            return Err(self.with_path(invalid(
+            return Err(self.reject(
+                "EXN-SUPERVISOR",
                 "child startup requires a reachable public function",
-            )));
+                span,
+            ));
         }
         let mut bindings = Vec::new();
         for (index, argument) in arguments.iter().enumerate() {
             self.require_sendable(argument)?;
             bindings.push(TypedExpr {
-                id: format!("{}.argument.{index}", child.id),
+                id: format!("{site}.argument.{index}"),
                 span: argument.span.clone(),
                 ty: argument.ty,
                 kind: ExprKind::SupervisorArgument(index),
             });
         }
-        let (target, ty) = self.visit(&target, &bindings, &child.span)?;
+        let (target, ty) = self.visit(&target, &bindings, span)?;
         let start = TypedExpr {
-            id: format!("{}.start", child.id),
-            span: child.span,
+            id: format!("{site}.start"),
+            span: span.clone(),
             ty,
             kind: ExprKind::Call(target, bindings),
         };
         Ok(SupervisorChild {
             id,
-            restart,
-            shutdown,
+            restart: policy.0,
+            shutdown: policy.1,
             arguments,
             start,
         })

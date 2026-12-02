@@ -20,6 +20,8 @@ pub enum Packet {
         #[serde(default)]
         applications: Vec<String>,
         #[serde(default)]
+        application_specs: Vec<ApplicationSpec>,
+        #[serde(default)]
         application_env: Vec<ApplicationEnv>,
         #[serde(default)]
         runtime_config: Option<String>,
@@ -39,6 +41,7 @@ pub enum Packet {
 #[derive(Default)]
 pub struct Project {
     pub applications: Vec<String>,
+    pub application_specs: Vec<ApplicationSpec>,
     pub application_env: Vec<ApplicationEnv>,
     /// config/runtime.exs when it cannot be evaluated natively, and why.
     pub runtime_config: Option<String>,
@@ -46,6 +49,21 @@ pub struct Project {
     /// The module whose load/0 evaluates config/runtime.exs before the entry.
     pub runtime_loader: Option<String>,
     pub static_atoms: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApplicationSpec {
+    pub app: String,
+    pub dependencies: Vec<String>,
+    pub start: Option<ApplicationStart>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApplicationStart {
+    pub module: String,
+    pub argument: Expr,
 }
 
 #[derive(Deserialize)]

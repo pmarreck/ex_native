@@ -212,7 +212,7 @@ impl Proof<'_> {
                 self.expression(body, bindings)?;
                 Ok(None)
             }
-            ExprKind::SupervisorStart(_) => {
+            ExprKind::SupervisorStart(_) | ExprKind::ApplicationStart(_) => {
                 for child in expr.children() {
                     self.expression(child, bindings)?;
                 }

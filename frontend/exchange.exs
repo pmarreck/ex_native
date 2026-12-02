@@ -129,8 +129,15 @@ defmodule ExNative.Frontend.Exchange do
         %{app: Atom.to_string(app), key: Atom.to_string(key), value: environment_value(app, key, value, file)}
       end
 
+    application_specs =
+      for {app, path, dependencies, callback} <- project.application_specs do
+        %{app: Atom.to_string(app), dependencies: Enum.map(dependencies, &Atom.to_string/1),
+          start: application_start(app, callback, path)}
+      end
+
     Map.merge(packet, %{
       applications: Enum.map(applications, &Atom.to_string/1),
+      application_specs: application_specs,
       application_env: environment,
       runtime_config: Map.get(project, :runtime_config),
       runtime_config_error: Map.get(project, :runtime_config_error),
@@ -139,6 +146,13 @@ defmodule ExNative.Frontend.Exchange do
   end
 
   defp add_project(packet, _project, _source_path), do: packet
+
+  defp application_start(app, {module, argument}, file) do
+    id = "application_specs.#{app}.argument"
+    %{module: module_name(module), argument: expression(Macro.escape(argument), id, file, nil)}
+  end
+
+  defp application_start(_app, nil, _file), do: nil
 
   defp loader_name(nil), do: nil
   defp loader_name(module), do: module |> Atom.to_string() |> String.replace_prefix("Elixir.", "")

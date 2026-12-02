@@ -946,6 +946,7 @@ fn read_frame(frame: &Path, source: &Path, json: bool) -> Result<Captured, Failu
             diagnostics,
             script_entry,
             applications,
+            application_specs,
             application_env,
             runtime_config,
             runtime_config_error,
@@ -957,6 +958,7 @@ fn read_frame(frame: &Path, source: &Path, json: bool) -> Result<Captured, Failu
             }
             let project = wire::Project {
                 applications,
+                application_specs,
                 application_env,
                 runtime_config,
                 runtime_config_error,

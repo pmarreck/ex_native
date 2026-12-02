@@ -1,4 +1,5 @@
 mod app_env;
+mod application;
 pub mod atom_words;
 mod bit_build;
 mod bit_fold;
@@ -43,6 +44,7 @@ use std::fmt;
 use std::rc::Rc;
 
 pub use app_env::{EnvCell, EnvKey};
+pub use application::ApplicationPlan;
 pub use bit_build::{BitPart, BitPartKind};
 pub use dictionary::DictAction;
 pub use inspection::InspectionDocumentLayout;
@@ -53,7 +55,9 @@ pub use pattern::{
     FunctionClauseAttempts, FunctionClauseMfa, MapFieldAccess, MatchCheck, MatchException,
     MatchFailure, MatchStep, StructFieldAccess,
 };
-pub use supervisor::{ChildRestart, ChildShutdown, SupervisorPlan, SupervisorStrategy};
+pub use supervisor::{
+    ChildRestart, ChildShutdown, SupervisorChild, SupervisorPlan, SupervisorStrategy,
+};
 pub use tcp::{TcpAdapter, TcpCall, TcpOperation};
 pub use udp::{UdpAdapter, UdpCall, UdpOperation};
 
@@ -231,6 +235,9 @@ pub enum Adapter {
     },
     ExceptionMessage,
     Argv,
+    ApplicationStart {
+        mode: bool,
+    },
     ApplicationEnv(app_env::EnvOp),
     Dictionary(dictionary::DictOp),
     Join {
@@ -544,6 +551,9 @@ impl Adapter {
             }),
             ("Exception", "message", 1) => Some(Self::ExceptionMessage),
             ("System", "argv", 0) => Some(Self::Argv),
+            ("Application", "ensure_all_started", arity @ (1 | 2)) => {
+                Some(Self::ApplicationStart { mode: arity == 2 })
+            }
             ("Application", name, arity) => {
                 app_env::EnvOp::resolve(name, arity).map(Self::ApplicationEnv)
             }
@@ -1170,6 +1180,8 @@ impl Adapter {
             Self::Transfer(TransferKind::Throw) => "Kernel.throw/1",
             Self::Transfer(TransferKind::Exit) => "Kernel.exit/1",
             Self::Argv => "System.argv/0",
+            Self::ApplicationStart { mode: false } => "Application.ensure_all_started/1",
+            Self::ApplicationStart { mode: true } => "Application.ensure_all_started/2",
             Self::ApplicationEnv(op) => op.name(),
             Self::Dictionary(op) => op.name(),
             Self::EtfServe(EtfPayload::Int64) => "ExNative.ETF.serve_int64/1",
@@ -1433,7 +1445,8 @@ impl Adapter {
             | Self::ActorWhereis
             | Self::ActorMonitor { .. }
             | Self::ActorDemonitor { .. }
-            | Self::SupervisorStart => "actor-context",
+            | Self::SupervisorStart
+            | Self::ApplicationStart { .. } => "actor-context",
             Self::Tcp(_) => "tcp",
             Self::Udp(_) => "udp",
             Self::Join { .. } | Self::IodataToBinary => "binary-assembly",
@@ -1999,7 +2012,8 @@ impl TypedExpr {
             ExprKind::ActorWait { .. }
             | ExprKind::ActorReceive { .. }
             | ExprKind::ActorExitSignal { .. }
-            | ExprKind::SupervisorStart(_) => true,
+            | ExprKind::SupervisorStart(_)
+            | ExprKind::ApplicationStart(_) => true,
             ExprKind::Tcp(call) if call.operation.suspends() => true,
             ExprKind::Udp(call) if call.operation.suspends() => true,
             ExprKind::ActorSpawn { callback, .. } => callback.suspends(functions),
@@ -2427,6 +2441,7 @@ impl TypedExpr {
             | ExprKind::ActorCallback
             | ExprKind::SupervisorArgument(_)
             | ExprKind::SupervisorStart(_)
+            | ExprKind::ApplicationStart(_)
             | ExprKind::ActorMessage
             | ExprKind::ForeignCallback
             | ExprKind::ForeignCallbackArg(_)
@@ -2492,6 +2507,10 @@ impl TypedExpr {
             ExprKind::SupervisorStart(plan) => plan.children.as_slice(),
             _ => &[],
         };
+        let applications = match &self.kind {
+            ExprKind::ApplicationStart(plan) => plan.applications.as_slice(),
+            _ => &[],
+        };
         let nested_diff = match &self.kind {
             ExprKind::ListMyers {
                 nested: Some(diff), ..
@@ -2506,6 +2525,11 @@ impl TypedExpr {
             .chain(
                 supervised
                     .iter()
+                    .chain(
+                        applications
+                            .iter()
+                            .filter_map(|app| app.callback.as_ref().map(|callback| &callback.tree)),
+                    )
                     .flat_map(|child| child.arguments.iter().chain([&child.start])),
             )
             .chain(entries.iter().flat_map(|(key, value)| [key, value]))
@@ -2878,6 +2902,7 @@ pub enum ExprKind {
     ActorCallback,
     SupervisorArgument(usize),
     SupervisorStart(Box<SupervisorPlan>),
+    ApplicationStart(Box<ApplicationPlan>),
     ActorMessage,
     ActorReceive {
         matcher: Box<TypedExpr>,
@@ -3948,6 +3973,10 @@ fn lower_functions<'a>(
                         messages.insert((*message, None));
                     }
                     ExprKind::SupervisorStart(plan) => {
+                        messages.extend([(plan.exit_message, None), (plan.down_message, None)]);
+                        reasons.extend(plan.start_errors.iter().copied());
+                    }
+                    ExprKind::ApplicationStart(plan) => {
                         messages.extend([(plan.exit_message, None), (plan.down_message, None)]);
                         reasons.extend(plan.start_errors.iter().copied());
                     }
@@ -8607,6 +8636,9 @@ impl Analyzer<'_> {
                 )
             }
             Adapter::Argv => (Type::BinaryList, ExprKind::Argv),
+            Adapter::ApplicationStart { .. } => {
+                return self.ensure_all_started(args.collect(), span);
+            }
             Adapter::ApplicationEnv(op) => {
                 return self.lower_application_env(op, args.collect(), span);
             }

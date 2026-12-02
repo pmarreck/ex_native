@@ -62,7 +62,8 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 		- [ ] Implement GenServer.call/2,3, cast/2, and reply/2 with the callback return shapes, handle_continue/2, and timeouts.
 		- [ ] Implement GenServer.stop/1,2,3, {:stop, ...} returns, terminate/2, and Logger crash report text.
 		- [ ] Integrate GenServer child specifications with the native supervisor and verify crash replacement and sibling progress.
-		- [ ] Start applications natively from their .app specifications in dependency order, as Application.ensure_all_started/1,2 does.
+		- [x] Start applications natively from their .app specifications in dependency order through Application.ensure_all_started/1,2 in the default and explicit :temporary modes (verified 2026-12-02 in both Nix configurations; context: docs/plan_context/otp-behaviours.md).
+	- [ ] Extend Application.ensure_all_started/2 to the :permanent and :transient modes, with deterministic tests of what happens when an application exits (context: docs/compatibility.md#application-startup).
 	- [ ] Bind exception structs in catch :error clauses, and rescue bindings of a class the protected code raises both as a struct and natively.
 	- [ ] Give Exception.message/1 a message/1 that may raise or return a non-binary, describing the failure as Exception.message/1 does.
 	- [x] Should the next GenServer milestone use Elixir source or the previously chosen Rust runtime implementation? Answer: keep the Rust runtime implementation and verify the public APIs against pinned BEAM (context: docs/plan_context/otp-behaviours.md, decided 2026-12-02 11:08 EST).

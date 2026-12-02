@@ -64,13 +64,14 @@ defmodule ExNative.Frontend.Project do
             {compilation, trace} = OriginalMacroEvidence.capture(fn -> Mix.Task.run("compile", arguments) end)
             case compilation do
               {status, diagnostics} when status in [:ok, :noop] ->
-                {modules, applications, runtime} = modules(path, entry, trace)
+                {modules, applications, application_specs, runtime} = modules(path, entry, trace)
                 project =
                   Map.merge(
                     %{
                       modules: modules,
                       script_entry: nil,
                       applications: applications,
+                      application_specs: application_specs,
                       application_env: environment(applications),
                       macros: ExNative.Frontend.MacroTracer.expansions()
                     },
@@ -123,6 +124,7 @@ defmodule ExNative.Frontend.Project do
       for dependency <- Mix.Dep.cached(), dependency.app not in roots,
         do: {dependency.app, Mix.Dep.load_paths(dependency)}
     applications = root_paths ++ dependency_paths
+    application_specs = application_specs(applications)
 
     loaded =
       for {app, paths} <- applications,
@@ -139,7 +141,7 @@ defmodule ExNative.Frontend.Project do
       nil -> :ok
     end
 
-    {reachable, functions, library} = reachable(loaded, roots, applications, entry)
+    {reachable, functions, library} = reachable(loaded, roots, application_specs, entry)
     loaded =
       loaded ++
         for {module, {binary, info}} <- library do
@@ -184,7 +186,20 @@ defmodule ExNative.Frontend.Project do
         Map.merge(modules, converted)
       end)
 
-    {captured, Enum.map(applications, &elem(&1, 0)), runtime}
+    {captured, Enum.map(applications, &elem(&1, 0)), application_specs, runtime}
+  end
+
+  defp application_specs(applications) do
+    files =
+      applications
+      |> Enum.flat_map(fn {_app, paths} -> paths end)
+      |> Enum.flat_map(&Path.wildcard(Path.join(&1, "*.app")))
+      |> Enum.uniq()
+
+    for file <- files,
+        {:ok, [{:application, app, properties}]} <- [:file.consult(String.to_charlist(file))] do
+      {app, file, Keyword.get(properties, :applications, []), Keyword.get(properties, :mod)}
+    end
   end
 
   # The module that evaluates config/runtime.exs, compiled as part of the
@@ -267,16 +282,13 @@ defmodule ExNative.Frontend.Project do
 
   # Capture and convert only the dependency functions reachable from the
   # project entry, the application callbacks, and the runtime loader.
-  defp reachable(loaded, roots, applications, entry) do
+  defp reachable(loaded, roots, application_specs, entry) do
     graph = Map.new(loaded, fn {_app, module, _binary, info} -> {module, graph_entry(info)} end)
     root_modules = for {app, module, _binary, _info} <- loaded, app in roots, do: module
     root_functions =
       for module <- root_modules, {name, arity} <- Map.keys(graph[module].definitions), do: {module, name, arity}
     callbacks =
-      for {_app, paths} <- applications,
-          file <- Enum.flat_map(paths, &Path.wildcard(Path.join(&1, "*.app"))),
-          {:ok, [{:application, _, properties}]} <- [:file.consult(String.to_charlist(file))],
-          {module, _args} <- [Keyword.get(properties, :mod)],
+      for {_app, _file, _dependencies, {module, _args}} <- application_specs,
           Map.has_key?(graph, module),
           mfa <- Reach.public(module, graph),
           do: mfa

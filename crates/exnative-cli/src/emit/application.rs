@@ -1,0 +1,91 @@
+use super::{Mapping, Representation, coerce, expression, supervisor};
+use crate::analysis::{ApplicationPlan, FunctionId, Type};
+use crate::shapes::Shape;
+use std::collections::BTreeMap;
+use std::fmt::Write;
+
+pub(super) fn start<'a>(
+    plan: &'a ApplicationPlan,
+    result: Type,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    let shapes = representation.shapes;
+    rust.push_str("{ use actor_runtime::{application, supervisor}; let _specs = vec![");
+    for app in &plan.applications {
+        write!(rust, "application::Spec {{ app: {:?}, tree: ", app.app).unwrap();
+        if let Some(callback) = &app.callback {
+            rust.push_str("Some(");
+            supervisor::emit_child(
+                &callback.tree,
+                indices,
+                rust,
+                line,
+                mappings,
+                representation,
+            );
+            rust.push(')');
+        } else {
+            rust.push_str("None");
+        }
+        rust.push_str(" }, ");
+    }
+    let signals = supervisor::signals(plan.exit_message, plan.down_message, representation);
+    let success = coerce(
+        "crate::ExnShared::new((\"ok\", List::from_values(started.into_iter())))",
+        plan.success,
+        result,
+        shapes,
+    );
+    write!(rust, "]; match NATIVE_APPLICATIONS.ensure_started(_actor, _specs, {signals}).await? {{ Ok(started) => {success}, Err(failure) => match failure.app {{ ").unwrap();
+    let Some(Shape::Tuple(failure)) = shapes.get(plan.failure) else {
+        unreachable!()
+    };
+    let Some(Shape::Tuple(application)) = shapes.get(failure[1]) else {
+        unreachable!()
+    };
+    let Some(Shape::Tuple(failed)) = shapes.get(application[1]) else {
+        unreachable!()
+    };
+    let Some(Shape::Tuple(mfa)) = shapes.get(failed[1]) else {
+        unreachable!()
+    };
+    let element = shapes
+        .list_element(mfa[2])
+        .flatten()
+        .expect("nonempty callback argument list");
+    let reason = supervisor::startup_error_reason("failure.reason.0", failed[0], representation);
+    let error = coerce(
+        &format!(
+            "crate::ExnShared::new((\"error\", crate::ExnShared::new((failure.app, crate::ExnShared::new(({reason}, _mfa))))))"
+        ),
+        plan.failure,
+        result,
+        shapes,
+    );
+    let normal = coerce("\"normal\"", Type::Atom, element, shapes);
+    for app in &plan.applications {
+        let Some(callback) = &app.callback else {
+            continue;
+        };
+        let argument = &callback.tree.arguments[1];
+        write!(rust, "{:?} => {{ let _value = ", app.app).unwrap();
+        expression(argument, indices, rust, line, mappings, representation);
+        let value = coerce("_value", argument.ty, element, shapes);
+        let module = if callback
+            .module
+            .starts_with(|ch: char| ch.is_ascii_uppercase())
+        {
+            format!("Elixir.{}", callback.module)
+        } else {
+            callback.module.clone()
+        };
+        write!(rust, "; let _mfa = crate::ExnShared::new(({module:?}, \"start\", List::from_array([{normal}, {value}]))); {error} }}, ").unwrap();
+    }
+    rust.push_str(
+        "_ => unreachable!(\"only callback applications can report startup failure\"), } } }",
+    );
+}
