@@ -62,6 +62,16 @@ calls with a literal callback module to a generated loop over the
 callbacks, with a runtime helper like the native supervisor's; OTP's
 `gen_server` module is not compiled.
 
+The owner affirmed the Rust runtime choice on 2026-12-02. The milestone
+runs an application that reads `config/runtime.exs`, starts its declared
+dependencies and a supervisor, and exchanges requests with a GenServer.
+The same application on pinned BEAM checks observable lifecycle behavior.
+The supervisor must replace a crashed server and preserve service from an
+unaffected sibling. Synchronize the failure and restart checks through
+messages. Require complete zero-original-code evidence for the selected
+native fixture and document the cooperative scheduler and native fault
+boundaries.
+
 Option 1 is also ruled out by [decision 0010](../decisions/0010-independent-implementation.md),
 which forbids compiling original Elixir or Erlang code. "Copied by hand"
 means each behaviour is written again from Elixir's and OTP's
@@ -96,6 +106,22 @@ and `$callers`, `multi_call`, and `abcast`.
 The receive translation done first is kept for third-party Erlang
 dependencies that receive messages, until ExNative's own Erlang frontend
 replaces the translator.
+
+## Supervised native job runners
+
+The owner identified CPU-intensive jobs delegated by an OTP application as
+a use case on 2026-12-02. A BEAM supervisor already runs an ExNative worker
+as a port with framed ETF request and reply messages and restarts the worker
+after a failure. That process boundary gives the BEAM application a way to
+observe and recover from a native executable exit. A follow-on fixture can
+apply the same boundary to a supervised job runner and measure throughput,
+latency and restart behavior. See [the existing ETF coverage](../compatibility.md#beam-interoperability).
+
+For Rust libraries, first qualify a small C ABI wrapper around a Rust crate
+compiled to a static library and called through ExNative's existing FFI.
+Record the build inputs and what the wrapper owns at the call boundary.
+Existing BEAM NIFs have a separate compatibility question around their VM
+API and term representation. See [the existing FFI coverage](../compatibility.md#c-interoperability).
 
 ## Original recommendation
 

@@ -55,18 +55,17 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 ## Independent OTP behavior
 
 - [ ] Verify independently implemented OTP behavior in the supported scope with BEAM differential tests, documenting the cooperative scheduler and fault boundaries (owner direction 2026-11-30; context: docs/plan_context/otp-behaviours.md).
-	- [ ] Evaluate config/runtime.exs in actor builds, which needs the per-actor process dictionary.
+	- [ ] Run a supervised OTP application through runtime configuration, GenServer messaging, dependency-ordered startup and crash recovery, comparing the same application with pinned BEAM and enforcing complete zero-original-code evidence (owner approval 2026-12-02; context: docs/plan_context/otp-behaviours.md).
+		- [ ] Give each actor its own process dictionary and evaluate config/runtime.exs before the actor entry runs.
+		- [ ] End an actor whose failure has no registered typed reason with a reason its monitors and links receive, or stop the executable with a report, covering the unregistered run-time time unit badarg regression.
+		- [ ] Implement GenServer.start_link/2,3 and start/2,3 with a literal callback module, including init/1 results and the :name option.
+		- [ ] Implement GenServer.call/2,3, cast/2, and reply/2 with the callback return shapes, handle_continue/2, and timeouts.
+		- [ ] Implement GenServer.stop/1,2,3, {:stop, ...} returns, terminate/2, and Logger crash report text.
+		- [ ] Integrate GenServer child specifications with the native supervisor and verify crash replacement and sibling progress.
+		- [ ] Start applications natively from their .app specifications in dependency order, as Application.ensure_all_started/1,2 does.
 	- [ ] Bind exception structs in catch :error clauses, and rescue bindings of a class the protected code raises both as a struct and natively.
 	- [ ] Give Exception.message/1 a message/1 that may raise or return a non-binary, describing the failure as Exception.message/1 does.
-	- [ ] Give each actor its own process dictionary so actor builds can use Process.put/get and evaluate config/runtime.exs.
-	- [ ] End an actor whose failure the analysis did not register with a reason its monitors and links receive, or stop the program with a report, instead of printing a top-level error and leaving monitors waiting forever, as an unregistered run-time time unit badarg did before r440.
-	- [ ] Run GenServer in actor builds as a runtime implementation of OTP's behaviour, chosen by the owner over compiling OTP's gen_server for a working Phoenix sooner, written from documentation and test suites and each behaviour tested against BEAM (owner decision 2026-11-27 12:30 EST; context: docs/plan_context/otp-behaviours.md).
-		- [ ] Question for the owner: now that ExNative's own standard library compiles Elixir modules written from documentation and verifies them against BEAM (Process, timer, Config), should GenServer be ExNative.Std.GenServer in Elixir over actor primitives (option 3 in the context) instead of the Rust runtime helper chosen on 2026-11-27 (option 2)? Option 3 reuses the differential harness and needs no Rust protocol kept in step with OTP; it needs selective receive on references and monitors in actor builds (context: docs/plan_context/otp-behaviours.md).
-		- [ ] GenServer.start_link/2,3 and start/2,3 with a literal callback module: init/1 results and the :name option.
-		- [ ] GenServer.call/2,3, cast/2, and reply/2 with the callback return shapes, handle_continue/2, and timeouts.
-		- [ ] GenServer.stop/1,2,3, {:stop, ...} returns, terminate/2, and Logger crash report text.
-		- [ ] GenServer child specifications under the native supervisor.
-		- [ ] Start applications natively from their .app specifications in dependency order, as Application.ensure_all_started/1,2 does.
+	- [x] Should the next GenServer milestone use Elixir source or the previously chosen Rust runtime implementation? Answer: keep the Rust runtime implementation and verify the public APIs against pinned BEAM (context: docs/plan_context/otp-behaviours.md, decided 2026-12-02 11:08 EST).
 	- [ ] Apply blame/2 for raised exception modules other than KeyError, which are rejected today, passing a stacktrace only where blame/2 uses it.
 	- [ ] Support raise/1 with an exception struct value, such as `raise %Overdrawn{}`, which native raise rejects as a non-binary message.
 - [ ] Use the existing Erlang abstract-code translator as a development probe while the independent Erlang frontend and OTP modules land (context: docs/plan_context/erlang-native-coverage.md).
@@ -78,6 +77,8 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 	- [ ] Add singleton atom types so a case clause on a literal atom narrows the remaining alternatives, which library idioms such as `case :os.getenv(name) do false -> default; value -> List.to_string(value) end` need (context: docs/plan_context/phoenix-application.md).
 	- [ ] Support Erlang `catch` expressions, which need a native stacktrace value for errors.
 	- [ ] Lower `erlang:error/1` reasons that Elixir converts into other exceptions, such as `badarg` and `{badkey, Key}`, to those exceptions.
+	- [ ] Qualify a BEAM-supervised native job runner using the existing ETF port boundary, with request correlation, failure and restart tests, and measured speed on a representative compute job (owner use case 2026-12-02; context: docs/plan_context/otp-behaviours.md).
+	- [ ] Prove simple Rust-crate interop through the existing C ABI and static linking, and evaluate existing BEAM NIF compatibility separately (owner use case 2026-12-02; context: docs/plan_context/otp-behaviours.md).
 
 ## Future framework compatibility
 
