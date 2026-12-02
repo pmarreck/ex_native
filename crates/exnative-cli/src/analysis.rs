@@ -3450,6 +3450,7 @@ pub enum ExprKind {
         action: DictAction,
         present: Box<TypedExpr>,
         absent: Box<TypedExpr>,
+        undefined_is_absent: bool,
     },
     LegacyRandomSeed(Box<TypedExpr>, Type),
     LegacyRandomUniform(Box<TypedExpr>),
@@ -11789,8 +11790,7 @@ fn is_actor_operation(id: &FunctionId) -> bool {
                 )
         }
         _ if is_process_service(id) => true,
-        // The process dictionary works in native programs, which are one
-        // process.
+        // Both targets support process-local dictionary operations.
         "Process" => dictionary::DictOp::resolve("Process", &id.name, id.arity).is_none(),
         "Supervisor" | "gen_tcp" | "gen_udp" => true,
         "inet" => TcpAdapter::resolve("inet", &id.name, id.arity).is_some(),

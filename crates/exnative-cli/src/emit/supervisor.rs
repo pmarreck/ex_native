@@ -19,7 +19,7 @@ pub(super) fn start<'a>(
     representation: Representation<'_>,
 ) {
     let shapes = representation.shapes;
-    rust.push_str("{ use actor_runtime::supervisor; let _children: Vec<supervisor::ChildSpec<ActorMessage, ActorExitReason>> = vec![");
+    rust.push_str("{ use actor_runtime::supervisor; let _children: Vec<supervisor::ChildSpec<ActorMessage, ActorExitReason, ActorDictionary>> = vec![");
     for child in &plan.children {
         let restart = match child.restart {
             ChildRestart::Permanent => "Permanent",

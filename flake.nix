@@ -1750,6 +1750,9 @@
           monitors = applicationTargetWith "actor" ./tests/m9 "monitors" "NativeActorMonitors.main/0" {
             inherit actorVendor;
           };
+          process-dictionary = applicationTargetWith "actor" ./tests/m9 "process-dictionary" "NativeActorDictionary.main/0" {
+            inherit actorVendor;
+          };
           signals = applicationTargetWith "actor" ./tests/m9 "signals" "NativeActorSignals.main/0" {
             inherit actorVendor;
           };

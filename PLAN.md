@@ -56,8 +56,8 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 
 - [ ] Verify independently implemented OTP behavior in the supported scope with BEAM differential tests, documenting the cooperative scheduler and fault boundaries (owner direction 2026-11-30; context: docs/plan_context/otp-behaviours.md).
 	- [ ] Run a supervised OTP application through runtime configuration, GenServer messaging, dependency-ordered startup and crash recovery, comparing the same application with pinned BEAM and enforcing complete zero-original-code evidence (owner approval 2026-12-02; context: docs/plan_context/otp-behaviours.md).
-		- [ ] Give each actor its own process dictionary and evaluate config/runtime.exs before the actor entry runs.
-		- [ ] End an actor whose failure has no registered typed reason with a reason its monitors and links receive, or stop the executable with a report, covering the unregistered run-time time unit badarg regression.
+		- [x] Give each actor its own process dictionary and evaluate config/runtime.exs before the actor entry runs (verified 2026-12-02 in both Nix configurations; context: docs/plan_context/otp-behaviours.md).
+		- [x] End an actor whose failure has no registered typed reason with a reason its monitors and links receive, or stop the executable with a report (verified the unregistered runtime time unit and invalid process flag with pinned BEAM, 2026-12-02; context: docs/plan_context/otp-behaviours.md).
 		- [ ] Implement GenServer.start_link/2,3 and start/2,3 with a literal callback module, including init/1 results and the :name option.
 		- [ ] Implement GenServer.call/2,3, cast/2, and reply/2 with the callback return shapes, handle_continue/2, and timeouts.
 		- [ ] Implement GenServer.stop/1,2,3, {:stop, ...} returns, terminate/2, and Logger crash report text.

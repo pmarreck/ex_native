@@ -2,10 +2,12 @@
 //!
 //! Each cell holds `None` until first use, then the configured starting value
 //! or the last stored value. Native programs keep cells in thread-local
-//! storage; actor programs share them behind a mutex.
+//! storage. Actor programs share the application environment, and each
+//! actor owns its process dictionary.
 
 use super::{Mapping, Representation, coerce, expression, type_name};
 use crate::analysis::{DictAction, EnvKey, FunctionId, Program, Type, TypedExpr};
+use crate::shapes::Shape;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -17,6 +19,9 @@ pub(super) fn cells<'a>(
     representation: Representation<'_>,
     runtime_errors: bool,
 ) {
+    if representation.actor_context {
+        actor_dictionary(program, rust, representation);
+    }
     let error = if runtime_errors {
         "RuntimeError"
     } else {
@@ -28,6 +33,7 @@ pub(super) fn cells<'a>(
             EnvKey::Application(app, key) => {
                 writeln!(rust, "// Application environment :{app} :{key}").unwrap();
             }
+            EnvKey::Dictionary(_) if representation.actor_context => continue,
             EnvKey::Dictionary(key) => writeln!(rust, "// Process dictionary {key}").unwrap(),
         }
         if representation.actor_context {
@@ -58,9 +64,7 @@ pub(super) fn cells<'a>(
             }
             None => rust.push_str("    Ok(None)\n}\n"),
         }
-        // Erasing a process dictionary key leaves the cell empty. Actor
-        // builds reject the process dictionary.
-        if matches!(cell.name, EnvKey::Dictionary(_)) && !representation.actor_context {
+        if matches!(cell.name, EnvKey::Dictionary(_)) {
             writeln!(
                 rust,
                 "fn exn_env_clear_{index}() {{\n    EXN_ENV_{index}.with(|_cell| *_cell.borrow_mut() = Some(None));\n}}"
@@ -81,6 +85,29 @@ pub(super) fn cells<'a>(
             .unwrap();
         }
     }
+}
+
+fn actor_dictionary(program: &Program, rust: &mut String, representation: Representation<'_>) {
+    let mut cells = program
+        .application_env
+        .iter()
+        .enumerate()
+        .filter(|(_, cell)| matches!(cell.name, EnvKey::Dictionary(_)))
+        .peekable();
+    if cells.peek().is_none() {
+        rust.push_str("type ActorDictionary = ();\n");
+        return;
+    }
+    rust.push_str("#[derive(Default)]\nstruct ActorDictionary {\n");
+    for (index, cell) in cells {
+        let layout = type_name(cell.layout, representation);
+        writeln!(
+            rust,
+            "    cell_{index}: std::sync::Mutex<Option<{layout}>>,"
+        )
+        .unwrap();
+    }
+    rust.push_str("}\n");
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -147,6 +174,7 @@ pub(super) fn dictionary<'a>(
     action: &'a DictAction,
     present: &'a TypedExpr,
     absent: &'a TypedExpr,
+    undefined_is_absent: bool,
     indices: &BTreeMap<&FunctionId, usize>,
     rust: &mut String,
     line: usize,
@@ -157,25 +185,46 @@ pub(super) fn dictionary<'a>(
     rust.push_str("{ let _env_absent = ");
     expression(absent, indices, rust, line, mappings, representation);
     let missing = coerce("_env_absent", absent.ty, expr.ty, shapes);
-    match action {
-        DictAction::Store(value) => {
-            rust.push_str("; let _env_store = ");
-            expression(value, indices, rust, line, mappings, representation);
-            let stored = coerce("_env_store", value.ty, layout, shapes);
-            write!(
-                rust,
-                "; let _env_old = exn_env_read_{cell}()?; exn_env_write_{cell}({stored});"
-            )
-            .unwrap();
+    let stored = if let DictAction::Store(value) = action {
+        rust.push_str("; let _env_store = ");
+        expression(value, indices, rust, line, mappings, representation);
+        Some(coerce("_env_store", value.ty, layout, shapes))
+    } else {
+        None
+    };
+    if representation.actor_context {
+        let operation = match (action, stored) {
+            (DictAction::Store(_), Some(stored)) => format!("replace({stored})"),
+            (DictAction::Erase, _) => "take()".into(),
+            (DictAction::Read, _) => "clone()".into(),
+            (DictAction::Store(_), None) => unreachable!("a dictionary write has a value"),
+        };
+        write!(rust, "; let _env_old = _actor.dictionary().cell_{cell}.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).{operation};").unwrap();
+    } else {
+        write!(rust, "; let _env_old = exn_env_read_{cell}()?;").unwrap();
+        if let Some(stored) = stored {
+            write!(rust, " exn_env_write_{cell}({stored});").unwrap();
+        } else if matches!(action, DictAction::Erase) {
+            write!(rust, " exn_env_clear_{cell}();").unwrap();
         }
-        DictAction::Erase => write!(
-            rust,
-            "; let _env_old = exn_env_read_{cell}()?; exn_env_clear_{cell}();"
-        )
-        .unwrap(),
-        DictAction::Read => write!(rust, "; let _env_old = exn_env_read_{cell}()?;").unwrap(),
     }
-    rust.push_str(" match _env_old { Some(_env_value) => { let _env_present = ");
+    rust.push_str(" match _env_old { ");
+    if undefined_is_absent {
+        match (layout, shapes.get(layout)) {
+            (Type::Atom, _) => write!(rust, "Some(\"undefined\") => {missing}, ").unwrap(),
+            (Type::Shape(id), Some(Shape::Union(members))) => {
+                if let Some(index) = members.iter().position(|&ty| ty == Type::Atom) {
+                    write!(
+                        rust,
+                        "Some(Shape{id}::V{index}(\"undefined\")) => {missing}, "
+                    )
+                    .unwrap();
+                }
+            }
+            _ => {}
+        }
+    }
+    rust.push_str("Some(_env_value) => { let _env_present = ");
     expression(present, indices, rust, line, mappings, representation);
     let found = coerce("_env_present", present.ty, expr.ty, shapes);
     write!(rust, "; {found} }}, None => {missing} }} }}").unwrap();

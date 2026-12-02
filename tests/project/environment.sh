@@ -71,6 +71,20 @@ defmodule EnvEntrypoint do
     IO.inspect(Application.get_env(:native_env, NativeEnv.Endpoint))
     IO.inspect(EnvHelper.settings())
   end
+
+  def actor_entry do
+    main()
+    parent = self()
+    spawn(fn ->
+      greeting = Application.fetch_env!(:native_env, :greeting)
+      opts = Process.get({Config, :opts}, :empty)
+      send(parent, {:child_configuration, greeting, opts})
+    end)
+
+    receive do
+      {:child_configuration, greeting, opts} -> IO.inspect({greeting, opts})
+    end
+  end
 end
 EX
 runtime_expected=$'"runtime"\n[min: 1, max: 20]\n:runtime_dev\n:host\n[http: [port: 4100]]\n{:fast, 3}\n'
@@ -78,7 +92,9 @@ runtime_expected=$'"runtime"\n[min: 1, max: 20]\n:runtime_dev\n:host\n[http: [po
 # Config and Keyword specializations without LLVM optimization or LTO.
 # Other suite checks exercise the shipping optimization profiles.
 build_runtime_config() {
-    build_generated "$1" CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0
+    local name=$1
+    shift
+    build_generated "$name" CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0 "$@"
 }
 run 0 exnative emit-rust "$runtime" --native --diagnostics json --out-dir "$work/env-runtime-native"
 check_json 'all(.[]; .severity != "error")'
@@ -105,9 +121,19 @@ build_runtime_config env-runtime-entry
 run 0 env -i PATH=/unavailable EXN_RUNTIME_PORT=4100 \
     "$work/env-runtime-entry/target/x86_64-unknown-linux-musl/release/exnative-application"
 expect_bytes "$stdout" "$runtime_expected"
-# Actor processes have no dictionary for Config yet.
-run 1 exnative check "$runtime" --actor --diagnostics json
-check_json 'any(.[]; .code == "EXN-UNSUPPORTED" and (.message | contains("per-process dictionary")))'
+# Actor boot runs the same configuration before entry. The environment is
+# shared with the child and the runtime config's process state stays local.
+run 0 exnative emit-rust "$runtime" --actor --entry EnvEntrypoint.actor_entry/0 --diagnostics json --out-dir "$work/env-runtime-actor"
+check_json 'all(.[]; .severity != "error")'
+build_runtime_config env-runtime-actor CARGO_HOME="$work/cargo-actor"
+run 0 env -i PATH=/unavailable EXN_RUNTIME_PORT=4100 EXN_WORKER_THREADS=2 \
+    "$work/env-runtime-actor/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$runtime_expected"$'{"runtime", :empty}\n'
+cp "$stdout" "$work/env-runtime-actor.native.out" || exit
+pushd "$runtime" >/dev/null || exit
+run 0 env -u EXN_RUNTIME_GREETING EXN_RUNTIME_PORT=4100 mix run --no-start --no-compile -e 'EnvEntrypoint.actor_entry()'
+cmp -s "$stdout" "$work/env-runtime-actor.native.out" || die 'actor boot differs from Mix'
+popd >/dev/null || exit
 
 # Values config/runtime.exs would set must never be silently skipped: a
 # config call whose application or key is not literal cannot be hydrated.

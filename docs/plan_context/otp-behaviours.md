@@ -72,6 +72,27 @@ messages. Require complete zero-original-code evidence for the selected
 native fixture and document the cooperative scheduler and native fault
 boundaries.
 
+The acceptance cases come from the pinned Elixir and OTP suites. The
+GenServer fixtures distinguish duplicate names, rejected or ignored init,
+lost and late replies, and ordered shutdown. The supervision fixtures
+observe startup rollback and a one-for-one replacement. Application
+startup checks dependency order and rollback of applications started by
+the current attempt. Synchronization comes from messages sent before the
+test advances to its next step. [Elixir GenServer tests](https://github.com/elixir-lang/elixir/blob/v1.20.5/lib/elixir/test/elixir/gen_server_test.exs)
+· [OTP GenServer tests](https://github.com/erlang/otp/blob/OTP-28.5.0.8/lib/stdlib/test/gen_server_SUITE.erl)
+· [OTP Supervisor tests](https://github.com/erlang/otp/blob/OTP-28.5.0.8/lib/stdlib/test/supervisor_SUITE.erl)
+· [OTP application tests](https://github.com/erlang/otp/blob/OTP-28.5.0.8/lib/kernel/test/application_SUITE.erl)
+
+Actor process dictionaries and runtime configuration passed the 2026-12-02
+full test suite. The same dictionary key is used independently by the root
+and two children across receive boundaries. Runtime configuration runs
+before the actor entry, and the children see the resulting application
+environment. The runtime time-unit and invalid process flag regressions
+cover terminal failures. The invalid process flag fixture checks that the
+monitor and trapped link receive the same terminal reason and that the
+child has exited. The native actor fixtures run with one and two workers
+against pinned BEAM.
+
 Option 1 is also ruled out by [decision 0010](../decisions/0010-independent-implementation.md),
 which forbids compiling original Elixir or Erlang code. "Copied by hand"
 means each behaviour is written again from Elixir's and OTP's

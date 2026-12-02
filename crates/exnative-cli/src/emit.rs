@@ -1109,6 +1109,21 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         } else {
             ""
         };
+        let context = if representation.actor_context {
+            "&actor"
+        } else {
+            ""
+        };
+        let mut body = format!("exn_{entry}({context}){await_result}");
+        if let Some(prelude) = &program.prelude {
+            let await_prelude = if program.suspending.contains(prelude) {
+                ".await"
+            } else {
+                ""
+            };
+            let prelude = indices[prelude];
+            body = format!("async {{ exn_{prelude}({context}){await_prelude}?; {body} }}.await");
+        }
         let run = if representation.actor_context {
             let layout = representation
                 .actor_message
@@ -1117,10 +1132,10 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             emit_actor_exit_reason(&mut rust, representation);
             let reason = actor_exit_reason("error", representation);
             format!(
-                "actor_runtime::run_actor_application(|actor| async move {{ let result = exn_{entry}(&actor){await_result}; if let Err(ref error) = result {{ actor.mark_exit({reason}); }} result }}).map(|outcome| match outcome {{ actor_runtime::RootOutcome::Completed(result) => result.map(|_| ()), actor_runtime::RootOutcome::Terminated(reason) if actor_runtime::ExitReason::atom_name(&reason) == Some(\"normal\") => Ok(()), actor_runtime::RootOutcome::Terminated(reason) => Err(RuntimeError::ActorTerminated(reason.inspect())), actor_runtime::RootOutcome::Panicked => Err(RuntimeError::ActorPanicked) }})"
+                "actor_runtime::run_actor_application(|actor| async move {{ let result = {body}; if let Err(ref error) = result {{ actor.mark_exit({reason}); }} result }}).map(|outcome| match outcome {{ actor_runtime::RootOutcome::Completed(result) => result.map(|_| ()), actor_runtime::RootOutcome::Terminated(reason) if actor_runtime::ExitReason::atom_name(&reason) == Some(\"normal\") => Ok(()), actor_runtime::RootOutcome::Terminated(reason) => Err(RuntimeError::ActorTerminated(reason.inspect())), actor_runtime::RootOutcome::Panicked => Err(RuntimeError::ActorPanicked) }})"
             )
         } else {
-            format!("actor_runtime::run_root(async {{ exn_{entry}(){await_result} }})")
+            format!("actor_runtime::run_root(async {{ {body} }})")
         };
         if runtime_errors {
             format!("{run}.map_err(RuntimeError::from).and_then(std::convert::identity)")
@@ -6534,6 +6549,7 @@ fn expression<'a>(
             action,
             present,
             absent,
+            undefined_is_absent,
         } => app_env::dictionary(
             expr,
             *cell,
@@ -6541,6 +6557,7 @@ fn expression<'a>(
             action,
             present,
             absent,
+            *undefined_is_absent,
             indices,
             rust,
             line,
@@ -7853,7 +7870,7 @@ fn emit_actor_exit_reason(rust: &mut String, representation: Representation<'_>)
         "Some(self.0)".to_owned()
     };
     let text = case::value_text("&self.0", ty, representation);
-    writeln!(rust, "#[derive(Clone)]\nstruct ActorExitReason({type_text});\nimpl actor_runtime::ExitReason for ActorExitReason {{\n    fn atom(name: &'static str) -> Self {{ Self({atom}) }}\n    fn atom_name(&self) -> Option<&'static str> {{ {atom_name} }}\n}}\nimpl ActorExitReason {{\n    fn inspect(&self) -> String {{ {text} }}\n}}\ntype ActorContext = actor_runtime::Actor<ActorMessage, ActorExitReason>;").unwrap();
+    writeln!(rust, "#[derive(Clone)]\nstruct ActorExitReason({type_text});\nimpl actor_runtime::ExitReason for ActorExitReason {{\n    fn atom(name: &'static str) -> Self {{ Self({atom}) }}\n    fn atom_name(&self) -> Option<&'static str> {{ {atom_name} }}\n}}\nimpl ActorExitReason {{\n    fn inspect(&self) -> String {{ {text} }}\n}}\ntype ActorContext = actor_runtime::Actor<ActorMessage, ActorExitReason, ActorDictionary>;").unwrap();
     if let Some(failures) = representation.actor_failures {
         emit_actor_failures(rust, failures, representation);
     }

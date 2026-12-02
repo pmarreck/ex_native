@@ -40,13 +40,13 @@ pub struct Signals<M, R> {
 }
 
 type Starting<'a, R> = Pin<Box<dyn Future<Output = Result<Option<ActorId>, R>> + Send + 'a>>;
-type Factory<M, R> = Box<dyn for<'a> Fn(&'a Actor<M, R>) -> Starting<'a, R> + Send + Sync>;
+type Factory<M, R, D> = Box<dyn for<'a> Fn(&'a Actor<M, R, D>) -> Starting<'a, R> + Send + Sync>;
 
-pub struct ChildSpec<M, R: ExitReason> {
+pub struct ChildSpec<M, R: ExitReason, D> {
     pub id: &'static str,
     pub restart: Restart,
     pub shutdown: Shutdown,
-    pub start: Factory<M, R>,
+    pub start: Factory<M, R, D>,
 }
 
 pub struct StartFailure<R> {
@@ -54,8 +54,8 @@ pub struct StartFailure<R> {
     pub reason: R,
 }
 
-struct Child<M, R: ExitReason> {
-    spec: ChildSpec<M, R>,
+struct Child<M, R: ExitReason, D> {
+    spec: ChildSpec<M, R, D>,
     pid: Option<ActorId>,
 }
 
@@ -79,15 +79,16 @@ impl RestartWindow {
     }
 }
 
-pub async fn start_link<M, R>(
-    parent: &Actor<M, R>,
-    specifications: Vec<ChildSpec<M, R>>,
+pub async fn start_link<M, R, D>(
+    parent: &Actor<M, R, D>,
+    specifications: Vec<ChildSpec<M, R, D>>,
     options: Options,
     signals: Signals<M, R>,
 ) -> io::Result<Result<ActorId, StartFailure<R>>>
 where
     M: Clone + Send + 'static,
     R: ExitReason,
+    D: Default + Send + Sync + 'static,
 {
     let parent_id = parent.pid();
     let (report, started) = oneshot::channel();
@@ -113,16 +114,17 @@ where
     }
 }
 
-async fn run<M, R>(
-    actor: Actor<M, R>,
+async fn run<M, R, D>(
+    actor: Actor<M, R, D>,
     parent: ActorId,
-    specifications: Vec<ChildSpec<M, R>>,
+    specifications: Vec<ChildSpec<M, R, D>>,
     options: Options,
     signals: Signals<M, R>,
     report: oneshot::Sender<Result<(), StartFailure<R>>>,
 ) where
     M: Clone + Send + 'static,
     R: ExitReason,
+    D: Default + Send + Sync + 'static,
 {
     actor.trap_exit(true);
     let mut children: Vec<_> = specifications
@@ -228,9 +230,9 @@ mod tests {
     }
 }
 
-async fn start_range<M, R>(
-    actor: &Actor<M, R>,
-    children: &mut [Option<Child<M, R>>],
+async fn start_range<M, R, D>(
+    actor: &Actor<M, R, D>,
+    children: &mut [Option<Child<M, R, D>>],
     range: Range<usize>,
 ) -> Result<(), (usize, R)>
 where
@@ -252,14 +254,15 @@ where
     Ok(())
 }
 
-async fn stop_range<M, R>(
-    actor: &Actor<M, R>,
-    children: &mut [Option<Child<M, R>>],
+async fn stop_range<M, R, D>(
+    actor: &Actor<M, R, D>,
+    children: &mut [Option<Child<M, R, D>>],
     range: Range<usize>,
     signals: &Signals<M, R>,
 ) where
     M: Clone + Send + 'static,
     R: ExitReason,
+    D: Default + Send + Sync + 'static,
 {
     for index in range.rev() {
         let Some(child) = &mut children[index] else {
@@ -274,14 +277,15 @@ async fn stop_range<M, R>(
     }
 }
 
-async fn stop_child<M, R>(
-    actor: &Actor<M, R>,
+async fn stop_child<M, R, D>(
+    actor: &Actor<M, R, D>,
     pid: ActorId,
     shutdown: Shutdown,
     signals: &Signals<M, R>,
 ) where
     M: Clone + Send + 'static,
     R: ExitReason,
+    D: Default + Send + Sync + 'static,
 {
     let Ok(reference) = actor.monitor(pid, signals.down) else {
         return;

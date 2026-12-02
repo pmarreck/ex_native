@@ -40,12 +40,22 @@ defmodule NativeWireFixture do
 end
 ELIXIR
     local -a scripts=()
-    local name frame size format_high format_low a b c d files packet
-    for name in capture bindings closures enumerable_delegates exchange; do
-        scripts+=(-r "$frontend/$name.exs")
-    done
+    local name frame size format_high format_low a b c d files packet frontend_path
+    # Single-file compilation needs the standard library and its tracer.
+    # Loading the Mix and Erlang project frontend here delays every check.
+    cp -R --no-preserve=mode,ownership -- "$frontend" "$work/single-file-frontend" || exit
+    printf '%s\n' 'raise "single-file compilation loaded the project frontend"' \
+        > "$work/single-file-frontend/project.exs" || exit
     for frame in first.frame second.frame; do
-        run 0 elixir "${scripts[@]}" "$frontend/main.exs" "$work/wire.ex" "$work/$frame"
+        frontend_path=$frontend
+        if [[ $frame == second.frame ]]; then
+            frontend_path=$work/single-file-frontend
+        fi
+        scripts=()
+        for name in capture bindings closures enumerable_delegates exchange; do
+            scripts+=(-r "$frontend_path/$name.exs")
+        done
+        run 0 elixir "${scripts[@]}" "$frontend_path/main.exs" "$work/wire.ex" "$work/$frame"
         expect_bytes "$stdout" $'capture output\n'
         expect_bytes "$stderr" ''
         [[ $(head -c 4 "$frame") == EXNF ]] || die 'bad exchange magic'

@@ -1,5 +1,33 @@
 # Check timeouts
 
+## 2026-12-02 actor networking rejection under CPU pressure
+
+The default networking check's full `passive-tcp.ex` native-target
+rejection exceeded its 30-second watchdog during `./test`. The report
+showed the compiler waiting on the frontend pipes, two runnable BEAM
+scheduler threads, load 142.46, and 51.65 percent CPU pressure over the
+previous ten seconds. The exact failed compiler and fixture still issued
+the expected `EXN-TARGET` diagnostic in 3.21 seconds in isolation.
+
+The single-file entrypoint eagerly loaded the Mix project and Erlang
+translation frontend before the exchange selected single-file mode. It
+now loads only the standard library frontend in that mode. Interleaved
+checks on two fixed CPUs took 2.83 to 2.85 seconds before the change and
+2.23 to 2.24 seconds after it, with byte-identical diagnostics. In a
+separate controlled test, putting the compiler and its frontend under 11
+percent of one CPU reproduced exit 124 on the old path. The new path
+returned exit 1 and the same diagnostic in 28.09 seconds with the same
+watchdog. The watchdog ran outside the resource cap.
+
+The M1 exchange test poisons the project loader in an isolated copy and
+requires two byte-identical single-file frames. All Elixir helpers come
+from the directory selected for that invocation, so the isolated check
+loads each module once. The old entrypoint hits the poison. Both
+networking comparisons and all 74 Nix and five host checks passed in the
+corrected `./test` run in 575 seconds. The networking comparison and
+negative cases use the original fixtures and deadlines. Raw evidence is under
+`docs/local/20261202-supervised-otp/networking-deadline/`.
+
 ## 2026-11-28: preferSafe-projectLoading, env-unknown-app
 
 During a local `./test` of the runtime optimization branch, rebased onto r428,

@@ -4,8 +4,7 @@
 //! as an application environment cell: it starts empty, and its storage
 //! layout is the union of every value a reached put stores, which the
 //! analysis driver refines to a fixed point. Native programs keep the cells
-//! on their one thread. Actor builds, where every process needs its own
-//! dictionary, are rejected until actors carry one.
+//! on their one thread. Actor programs give each process its own cells.
 
 use super::app_env::{EnvCell, EnvKey};
 use super::{Analyzer, ExprKind, Target, Type, TypedExpr};
@@ -72,16 +71,6 @@ impl Analyzer<'_> {
         args: Vec<TypedExpr>,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        if self.target == Target::Actor {
-            return Err(self.reject(
-                "EXN-UNSUPPORTED",
-                format!(
-                    "{} needs a per-process dictionary, which actor builds do not have yet",
-                    op.name()
-                ),
-                span,
-            ));
-        }
         let mut args = args.into_iter();
         let key = args.next().expect("resolved process dictionary key");
         let Some(name) = literal_key(&key) else {
@@ -115,6 +104,13 @@ impl Analyzer<'_> {
         let value = match op {
             DictOp::Put | DictOp::ErlangPut => {
                 let value = args.next().expect("resolved process dictionary value");
+                if self.target == Target::Actor && !self.shapes.is_sendable(value.ty) {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        format!("{} needs a sendable value in an actor build", op.name()),
+                        &value.span,
+                    ));
+                }
                 self.env
                     .writes
                     .entry(env_key.clone())
@@ -150,6 +146,9 @@ impl Analyzer<'_> {
             (DictOp::Delete | DictOp::ErlangErase, None) => DictAction::Erase,
             (_, None) => DictAction::Read,
         };
+        if self.target == Target::Actor {
+            self.record_capability("actor-context", op.name());
+        }
         let ty = if stored {
             self.shapes.union([layout, absent.ty])
         } else {
@@ -163,6 +162,7 @@ impl Analyzer<'_> {
                 action,
                 present: Box::new(present),
                 absent: Box::new(absent),
+                undefined_is_absent: op.missing() == "nil",
             },
         ))
     }

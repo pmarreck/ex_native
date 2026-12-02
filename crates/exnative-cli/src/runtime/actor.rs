@@ -140,11 +140,12 @@ fn erl_worker_count(flags: &str) -> Option<NonZeroUsize> {
     }
 }
 
-pub fn run_actor_application<M, R: ExitReason, F, T>(
-    entry: impl FnOnce(Actor<M, R>) -> F + Send + 'static,
+pub fn run_actor_application<M, R: ExitReason, D, F, T>(
+    entry: impl FnOnce(Actor<M, R, D>) -> F + Send + 'static,
 ) -> io::Result<RootOutcome<T, R>>
 where
     M: Send + 'static,
+    D: Default + Send + Sync + 'static,
     F: Future<Output = T> + Send + 'static,
     T: Send + 'static,
 {
@@ -168,12 +169,12 @@ where
     })
 }
 
-fn run_root_on_caller<M, R: ExitReason, F: Future<Output = T>, T>(
+fn run_root_on_caller<M, R: ExitReason, D, F: Future<Output = T>, T>(
     runtime: &tokio::runtime::Runtime,
     system: &ActorSystem<M, R>,
-    root: Actor<M, R>,
+    root: Actor<M, R, D>,
     mut process: ProcessCompletion<M, R>,
-    entry: impl FnOnce(Actor<M, R>) -> F,
+    entry: impl FnOnce(Actor<M, R, D>) -> F,
 ) -> (RootOutcome<T, R>, bool) {
     runtime.block_on(async {
         let result = process.run(|| entry(root)).await;
@@ -193,11 +194,11 @@ fn complete_root<M, R: ExitReason, T>(
     }
 }
 
-fn run_actor_runtime<M, R: ExitReason, T>(
+fn run_actor_runtime<M, R: ExitReason, D: Default, T>(
     run: impl FnOnce(
         &tokio::runtime::Runtime,
         &ActorSystem<M, R>,
-        Actor<M, R>,
+        Actor<M, R, D>,
         ProcessCompletion<M, R>,
         bool,
     ) -> io::Result<(RootOutcome<T, R>, bool)>,
@@ -501,14 +502,15 @@ impl<M, R: ExitReason> Drop for ProcessCompletion<M, R> {
     }
 }
 
-pub struct Actor<M, R: ExitReason = &'static str> {
+pub struct Actor<M, R: ExitReason = &'static str, D = ()> {
     system: Arc<ActorSystem<M, R>>,
     endpoint: Pid<M>,
     inbox: AsyncMutex<Inbox<M>>,
     signals: Arc<ProcessSignals<R>>,
+    dictionary: D,
 }
 
-impl<M, R: ExitReason> Actor<M, R> {
+impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
     fn new(system: Arc<ActorSystem<M, R>>) -> io::Result<Self> {
         let id = ActorId {
             runtime: system.identity,
@@ -524,7 +526,12 @@ impl<M, R: ExitReason> Actor<M, R> {
                 source_exit: OnceLock::new(),
                 ready: Notify::new(),
             }),
+            dictionary: D::default(),
         })
+    }
+
+    pub fn dictionary(&self) -> &D {
+        &self.dictionary
     }
 
     pub fn pid(&self) -> ActorId {
@@ -807,10 +814,10 @@ impl<M, R: ExitReason> ProcessCompletion<M, R> {
     }
 }
 
-impl<M: Send + 'static, R: ExitReason> Actor<M, R> {
+impl<M: Send + 'static, R: ExitReason, D: Default + Send + Sync + 'static> Actor<M, R, D> {
     pub fn spawn<F, T>(
         &self,
-        entry: impl FnOnce(Actor<M, R>) -> F + Send + 'static,
+        entry: impl FnOnce(Actor<M, R, D>) -> F + Send + 'static,
     ) -> io::Result<ActorId>
     where
         F: Future<Output = T> + Send,
@@ -820,7 +827,7 @@ impl<M: Send + 'static, R: ExitReason> Actor<M, R> {
 
     pub fn spawn_monitor<F, T>(
         &self,
-        entry: impl FnOnce(Actor<M, R>) -> F + Send + 'static,
+        entry: impl FnOnce(Actor<M, R, D>) -> F + Send + 'static,
         message: DownMessage<M, R>,
     ) -> io::Result<(ActorId, ActorReference)>
     where
@@ -833,7 +840,7 @@ impl<M: Send + 'static, R: ExitReason> Actor<M, R> {
 
     pub fn spawn_link<F, T>(
         &self,
-        entry: impl FnOnce(Actor<M, R>) -> F + Send + 'static,
+        entry: impl FnOnce(Actor<M, R, D>) -> F + Send + 'static,
         message: ExitMessage<M, R>,
     ) -> io::Result<ActorId>
     where
@@ -844,7 +851,7 @@ impl<M: Send + 'static, R: ExitReason> Actor<M, R> {
 
     fn spawn_task<F, T>(
         &self,
-        entry: impl FnOnce(Actor<M, R>) -> F + Send + 'static,
+        entry: impl FnOnce(Actor<M, R, D>) -> F + Send + 'static,
         mode: SpawnMode<M, R>,
     ) -> io::Result<ActorId>
     where

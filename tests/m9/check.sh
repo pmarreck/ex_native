@@ -88,6 +88,14 @@ exact monitors monitors 'NativeActorMonitors.main()' \
     $'normal\nfalse\nnoproc\nfinished\ntrue\nfalse\ntrue\nnormal\nfalse\nretained second tuple\nretained unrelated message\nnormal\nrequested\n' ''
 adapters monitors '["erlang.monitor/2", "Process.demonitor/1", "erlang.demonitor/2", "erlang.spawn_monitor/1", "erlang.spawn_monitor/3"]'
 
+for workers in 1 2; do
+    test_env+=(EXN_WORKER_THREADS="$workers")
+    exact process-dictionary process-dictionary 'NativeActorDictionary.main()' \
+        $'nil\n"root"\nnil\nnil\nevaluated default\n"root"\n{"first", nil}\n{"second", nil}\n"root"\n:undefined\n:undefined\n:fallback\nnil\n:ready\n:undefined\nnil\n' ''
+    unset 'test_env[-1]'
+done
+adapters process-dictionary '["Process.put/2", "Process.get/1", "Process.get/2", "Process.delete/1", "erlang.put/2", "erlang.get/1", "erlang.erase/1"]'
+
 exact signals signals 'NativeActorSignals.main()' \
     $'false\ntrue\ntrue\nno exit signal\ntrue\ntrue\nabnormal\nfalse\nnormal\nfalse\ntrue\ntrue\nkill\nno exit signal\ntrue\nnoproc\ntrue\nkilled\ntrue\nshutdown\nno exit signal\ntrue\nnormal\nfailed\nfalse\nfalse\n' ''
 for mode in invalid_flag missing_link; do
@@ -101,6 +109,10 @@ for mode in invalid_flag missing_link; do
     expect_banner "$stderr" "$message"
 done
 adapters signals '["erlang.spawn_link/1", "erlang.spawn_link/3", "erlang.link/1", "erlang.unlink/1", "erlang.process_flag/2", "erlang.exit/2"]'
+pair signals signals "${logger}NativeActorSignals.main()" 0 unregistered_error
+expect_bytes "$stdout" $'true\ntrue\nfalse\n'
+expect_bytes beam.err ''
+expect_banner "$stderr" $'** (ArgumentError) errors were found at the given arguments:\n\n  * 2nd argument: invalid value for this process flag'
 
 exact reasons reasons 'NativeActorReasons.main()' $'caught throw\nreason payload\ntrue\n17\nlinked reason\n' ''
 

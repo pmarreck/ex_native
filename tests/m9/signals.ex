@@ -2,6 +2,7 @@ defmodule NativeActorSignals do
   def main do
     case System.argv() do
       ["invalid_flag"] -> IO.puts(Process.flag(:trap_exit, :invalid))
+      ["unregistered_error"] -> unregistered_error()
       ["missing_link"] -> missing_link()
       [] -> compare_signals()
     end
@@ -103,5 +104,25 @@ defmodule NativeActorSignals do
     {pid, ref} = spawn_monitor(fn -> :ok end)
     receive do {:DOWN, ^ref, :process, ^pid, :normal} -> :ok end
     Process.link(pid)
+  end
+
+  defp unregistered_error do
+    Process.flag(:trap_exit, true)
+    child = spawn_link(fn ->
+      receive do
+        :crash -> Process.flag(:trap_exit, :invalid)
+      end
+    end)
+
+    reference = Process.monitor(child)
+    send(child, :crash)
+
+    reason = receive do
+      {:DOWN, ^reference, :process, ^child, reason} -> reason
+    end
+
+    IO.puts(reason != :normal)
+    IO.puts(exit_reason(child) == reason)
+    IO.puts(Process.alive?(child))
   end
 end
