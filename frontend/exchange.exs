@@ -153,34 +153,43 @@ defmodule ExNative.Frontend.Exchange do
 
   defp definitions(modules, file, single_file?) do
     source = module_definitions(modules, file, module_params_table(modules))
-    helpers = native_helper_definitions(source)
-    # A Mix project's loader already takes the modules of ours it reaches.
-    library_roots = if single_file?, do: source ++ helpers, else: helpers
-    stdlib = stdlib_definitions(library_roots, modules, [])
+    # A Mix project's loader already captures our reachable library modules.
+    stdlib = if single_file?, do: stdlib_definitions(source, modules, []), else: []
+    helpers = native_helper_definitions(source ++ stdlib)
+    loaded = Enum.uniq_by(stdlib, & &1.module_atom) |> Enum.map(&String.to_existing_atom(&1.module_atom))
+    helper_stdlib = stdlib_definitions(helpers, modules, loaded)
     replays = for {module, %{origin_replay: replay}} <- modules, is_function(replay, 0),
       into: %{}, do: {Atom.to_string(module), replay}
 
-    (source ++ helpers ++ stdlib ++ library_definitions(source, modules))
+    (source ++ helpers ++ stdlib ++ helper_stdlib ++ library_definitions(source, modules))
     |> EnumerableDelegates.add()
     |> Closures.lift(replays)
     |> Enum.map(&%{&1 | implementation: Bindings.normalize(&1.implementation)})
   end
 
   defp native_helper_definitions(source) do
-    if Enum.any?(source, &function_reference?(&1.implementation, "Enum", "take", 2)) do
-      path = Path.join(__DIR__, "native_helpers/enum_take.ex")
-      {compiled, diagnostics} = Code.with_diagnostics(fn -> Code.compile_file(path) end)
-      if diagnostics != [], do: raise(ArgumentError, "native Enum.take helper failed to compile cleanly")
+    helpers = [
+      {"enum_take.ex", &function_reference?(&1, "Enum", "take", 2)},
+      {"enum_consumers.ex", &module_reference?(&1, "Enum")},
+      {"stream_take.ex", &function_reference?(&1, "Stream", "take", 2)}
+    ]
 
-      infos =
-        Map.new(Capture.compiled_modules(compiled), fn {module, info} ->
-          {module, Map.put(info, :project_source, "frontend/native_helpers/enum_take.ex")}
-        end)
+    Enum.flat_map(helpers, fn {file, needed?} ->
+      if Enum.any?(source, &needed?.(&1.implementation)), do: native_helper_module(file), else: []
+    end)
+  end
 
-      module_definitions(infos, nil)
-    else
-      []
-    end
+  defp native_helper_module(file) do
+    source = Path.join("native_helpers", file)
+    {compiled, diagnostics} = Code.with_diagnostics(fn -> Code.compile_file(Path.join(__DIR__, source)) end)
+    if diagnostics != [], do: raise(ArgumentError, "#{source} failed to compile cleanly")
+
+    infos =
+      Map.new(Capture.compiled_modules(compiled), fn {module, info} ->
+        {module, Map.put(info, :project_source, Path.join("frontend", source))}
+      end)
+
+    module_definitions(infos, nil)
   end
 
   defp module_definitions(modules, file, table \\ nil) do

@@ -250,6 +250,7 @@ pub enum Adapter {
     TrimPattern(TrimOp),
     Iterate(Iteration),
     EnumReduce,
+    EnumFromSource(&'static str),
     ListAccess(ListAccess),
     StringToCharlist,
     OsGetenv,
@@ -370,9 +371,8 @@ pub enum Adapter {
     StreamIterate,
     StreamUnfold,
     StreamResource,
-    StreamTransform {
-        filter: bool,
-    },
+    StreamTake,
+    StreamTransform(stream::Stage),
     BinaryCopy,
     TupleSize,
     TupleElement,
@@ -644,6 +644,26 @@ impl Adapter {
             ("Enum", "find_index", 2) => Some(Self::ListPredicate(ListPredicate::FindIndex)),
             ("Enum", "split_with", 2) => Some(Self::ListPredicate(ListPredicate::SplitWith)),
             ("Enum", "reduce", 3) => Some(Self::EnumReduce),
+            ("Enum", "all?", 1) => Some(Self::EnumFromSource("Enum.all?/1")),
+            ("Enum", "all?", 2) => Some(Self::EnumFromSource("Enum.all?/2")),
+            ("Enum", "any?", 1) => Some(Self::EnumFromSource("Enum.any?/1")),
+            ("Enum", "any?", 2) => Some(Self::EnumFromSource("Enum.any?/2")),
+            ("Enum", "count", 2) => Some(Self::EnumFromSource("Enum.count/2")),
+            ("Enum", "count_until", 2) => Some(Self::EnumFromSource("Enum.count_until/2")),
+            ("Enum", "count_until", 3) => Some(Self::EnumFromSource("Enum.count_until/3")),
+            ("Enum", "drop_while", 2) => Some(Self::EnumFromSource("Enum.drop_while/2")),
+            ("Enum", "empty?", 1) => Some(Self::EnumFromSource("Enum.empty?/1")),
+            ("Enum", "find", 2) => Some(Self::EnumFromSource("Enum.find/2")),
+            ("Enum", "find", 3) => Some(Self::EnumFromSource("Enum.find/3")),
+            ("Enum", "find_value", 2) => Some(Self::EnumFromSource("Enum.find_value/2")),
+            ("Enum", "find_value", 3) => Some(Self::EnumFromSource("Enum.find_value/3")),
+            ("Enum", "member?", 2) => Some(Self::EnumFromSource("Enum.member?/2")),
+            ("Enum", "product", 1) => Some(Self::EnumFromSource("Enum.product/1")),
+            ("Enum", "product_by", 2) => Some(Self::EnumFromSource("Enum.product_by/2")),
+            ("Enum", "reduce_while", 3) => Some(Self::EnumFromSource("Enum.reduce_while/3")),
+            ("Enum", "reject", 2) => Some(Self::EnumFromSource("Enum.reject/2")),
+            ("Enum", "sum_by", 2) => Some(Self::EnumFromSource("Enum.sum_by/2")),
+            ("Enum", "take_while", 2) => Some(Self::EnumFromSource("Enum.take_while/2")),
             ("erlang" | "Kernel", "hd", 1) => Some(Self::ListAccess(ListAccess::Head)),
             ("erlang" | "Kernel", "tl", 1) => Some(Self::ListAccess(ListAccess::Tail)),
             ("String.Chars", "to_string", 1) => Some(Self::StringChars),
@@ -788,8 +808,21 @@ impl Adapter {
             ("Stream", "iterate", 2) => Some(Self::StreamIterate),
             ("Stream", "unfold", 2) => Some(Self::StreamUnfold),
             ("Stream", "resource", 3) => Some(Self::StreamResource),
-            ("Stream", "map", 2) => Some(Self::StreamTransform { filter: false }),
-            ("Stream", "filter", 2) => Some(Self::StreamTransform { filter: true }),
+            ("Stream", "map", 2) => Some(Self::StreamTransform(stream::Stage::Map)),
+            ("Stream", "filter", 2) => Some(Self::StreamTransform(stream::Stage::Filter)),
+            ("Stream", "reject", 2) => Some(Self::StreamTransform(stream::Stage::Reject)),
+            ("Stream", "drop", 2) => Some(Self::StreamTransform(stream::Stage::Drop)),
+            ("Stream", "drop_while", 2) => Some(Self::StreamTransform(stream::Stage::DropWhile)),
+            ("Stream", "take", 2) => Some(Self::StreamTake),
+            ("Stream", "take_while", 2) => Some(Self::StreamTransform(stream::Stage::TakeWhile)),
+            ("Stream", "with_index", arity @ (1 | 2)) => {
+                Some(Self::StreamTransform(stream::Stage::WithIndex {
+                    default: arity == 1,
+                }))
+            }
+            ("exnative_bif", "stream_take_forward", 2) => {
+                Some(Self::StreamTransform(stream::Stage::Take))
+            }
             ("String", "duplicate", 2) | ("binary", "copy", 2) => Some(Self::BinaryCopy),
             ("erlang" | "Kernel", "tuple_size", 1) => Some(Self::TupleSize),
             ("Kernel", "elem", 2) => Some(Self::TupleElement),
@@ -951,6 +984,7 @@ impl Adapter {
             Self::Iterate(Iteration::EnumFilter) => "Enum.filter/2",
             Self::Iterate(Iteration::MapNew) => "Map.new/2",
             Self::EnumReduce => "Enum.reduce/3",
+            Self::EnumFromSource(label) => label,
             Self::ListAccess(ListAccess::Head) => "Kernel.hd/1",
             Self::ListAccess(ListAccess::Tail) => "Kernel.tl/1",
             Self::Regex(RegexCall::StringFirst) => "String.match?/2",
@@ -1127,8 +1161,8 @@ impl Adapter {
             Self::StreamIterate => "Stream.iterate/2",
             Self::StreamUnfold => "Stream.unfold/2",
             Self::StreamResource => "Stream.resource/3",
-            Self::StreamTransform { filter: false } => "Stream.map/2",
-            Self::StreamTransform { filter: true } => "Stream.filter/2",
+            Self::StreamTake => "Stream.take/2",
+            Self::StreamTransform(stage) => stage.label(),
             Self::BinaryCopy => "binary.copy/2",
             Self::TupleSize => "Kernel.tuple_size/1",
             Self::TupleElement => "Kernel.elem/2",
@@ -1200,6 +1234,7 @@ impl Adapter {
             Self::Iterate(Iteration::EnumFilter) => "enum-filter",
             Self::Iterate(Iteration::MapNew) => "map-new",
             Self::EnumReduce => "enum-reduce",
+            Self::EnumFromSource(_) => "enum-source-consumer",
             Self::ListAccess(_) => "list-access",
             Self::BinaryContains => "binary-search",
             Self::Argv => "argv",
@@ -1279,7 +1314,7 @@ impl Adapter {
             Self::StreamIterate => "stream-iterate",
             Self::StreamUnfold => "stream-unfold",
             Self::StreamResource => "stream-resource",
-            Self::StreamTransform { .. } => "stream-transform",
+            Self::StreamTake | Self::StreamTransform(_) => "stream-transform",
             Self::BinaryCopy => "binary-copy",
             Self::TupleSize | Self::TupleElement | Self::ErlangElement | Self::TupleSetElement => {
                 "typed-tuple"
@@ -7964,6 +7999,14 @@ impl Analyzer<'_> {
                 let predicate = args.next().expect("resolved list predicate arity");
                 self.list_predicate(operation, source, predicate, span)?
             }
+            Adapter::EnumFromSource(label) => {
+                let method = label
+                    .strip_prefix("Enum.")
+                    .and_then(|label| label.split_once('/').map(|(name, _arity)| name))
+                    .expect("registered Enum adapter label");
+                let consumer = FunctionId::new("ExNative.Native.EnumConsumers", method, args.len());
+                return self.lower_call(consumer, None, args.collect(), span);
+            }
             Adapter::EnumReduce => {
                 let source = args.next().expect("resolved Enum.reduce arity");
                 let initial = args.next().expect("resolved Enum.reduce arity");
@@ -9393,10 +9436,13 @@ impl Analyzer<'_> {
                     .expect("resolved Stream.resource cleanup callback");
                 return self.stream_resource(start, next, after);
             }
-            Adapter::StreamTransform { filter } => {
+            Adapter::StreamTake => {
+                let take = FunctionId::new("ExNative.Native.StreamTake", "build", 2);
+                return self.lower_call(take, None, args.collect(), span);
+            }
+            Adapter::StreamTransform(stage) => {
                 let source = args.next().expect("resolved stream source");
-                let transform = args.next().expect("resolved stream transform");
-                return self.stream_transform(source, transform, filter);
+                return self.stream_transform(source, args.next(), stage);
             }
             Adapter::ListSequence(operation) => {
                 let list = args.next().expect("resolved list enumeration arity");
@@ -9428,6 +9474,10 @@ impl Analyzer<'_> {
                         return self.lower_call(take, None, vec![list, amount], span);
                     }
                     return self.take_enumerable(list, amount, span);
+                }
+                if operation == ListOperation::Count && !self.shapes.is_list_domain(list.ty) {
+                    let count = FunctionId::new("ExNative.Native.EnumConsumers", "count", 1);
+                    return self.lower_call(count, None, vec![list], span);
                 }
                 if !self.shapes.is_list_domain(list.ty) {
                     return Err(self.reject(

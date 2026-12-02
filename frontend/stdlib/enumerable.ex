@@ -75,11 +75,106 @@ defmodule ExNative.Std.Enumerable do
     reduce(source, command, fn item, acc -> reducer.(mapper.(item), acc) end)
   end
 
-  defp reduce_stream(%Stream{enum: source, funs: [{:filter, predicate}]}, command, reducer) do
+  defp reduce_stream(%Stream{enum: source, funs: [{:filter, predicate}]}, command, reducer)
+       when is_function(predicate, 1) do
     reduce(source, command, fn item, acc ->
       if predicate.(item), do: reducer.(item, acc), else: {:cont, acc}
     end)
   end
+
+  defp reduce_stream(%Stream{enum: source, funs: [{:reject, predicate}]}, command, reducer)
+       when is_function(predicate, 1) do
+    reduce(source, command, fn item, acc ->
+      if predicate.(item), do: {:cont, acc}, else: reducer.(item, acc)
+    end)
+  end
+
+  defp reduce_stream(%Stream{enum: source, funs: [{:take_while, predicate}]}, command, reducer)
+       when is_function(predicate, 1) do
+    reduce(source, command, fn item, acc ->
+      if predicate.(item), do: reducer.(item, acc), else: {:halt, acc}
+    end)
+  end
+
+  defp reduce_stream(%Stream{enum: source, funs: [{:drop_while, predicate}]}, command, reducer)
+       when is_function(predicate, 1) do
+    reduce_with_state(source, command, reducer, true, fn
+      item, false -> {:emit, item, false}
+      item, true ->
+        if predicate.(item), do: {:skip, true}, else: {:emit, item, false}
+    end)
+  end
+
+  defp reduce_stream(%Stream{enum: source, funs: [{:drop, amount}]}, command, reducer)
+       when is_integer(amount) and amount >= 0 do
+    reduce_with_state(source, command, reducer, amount, fn
+      item, 0 -> {:emit, item, 0}
+      _item, remaining -> {:skip, remaining - 1}
+    end)
+  end
+
+  defp reduce_stream(%Stream{enum: source, funs: [{:drop, amount}]}, command, reducer)
+       when is_integer(amount) do
+    limit = -amount
+    reduce_with_state(source, command, reducer, {0, [], []}, fn
+      item, {size, front, back} when size < limit ->
+        {:skip, {size + 1, front, [item | back]}}
+      item, {size, [oldest | front], back} ->
+        {:emit, oldest, {size, front, [item | back]}}
+      item, {size, [], back} ->
+        [oldest | front] = :lists.reverse(back)
+        {:emit, oldest, {size, front, [item]}}
+    end)
+  end
+
+  defp reduce_stream(%Stream{funs: [{:take, 0}]}, command, reducer),
+    do: reduce_items([], command, reducer)
+
+  defp reduce_stream(%Stream{enum: source, funs: [{:take, amount}]}, {command, acc}, reducer)
+       when is_integer(amount) and amount > 0 do
+    result = reduce(source, {command, {amount, acc}}, fn item, {remaining, acc} ->
+      {next, acc} = reducer.(item, acc)
+      if remaining == 1, do: {:halt, {0, acc}}, else: {next, {remaining - 1, acc}}
+    end)
+
+    forward_stream_result(result)
+  end
+
+  defp reduce_stream(%Stream{enum: source, funs: [{:index, offset}]}, command, reducer)
+       when is_integer(offset) do
+    reduce_with_state(source, command, reducer, offset, fn item, index ->
+      {:emit, {item, index}, index + 1}
+    end)
+  end
+
+  defp reduce_stream(%Stream{enum: source, funs: [{:index, mapper}]}, command, reducer)
+       when is_function(mapper, 2) do
+    reduce_with_state(source, command, reducer, 0, fn item, index ->
+      {:emit, mapper.(item, index), index + 1}
+    end)
+  end
+
+  defp reduce_with_state(source, {command, acc}, reducer, initial, step) do
+    result = reduce(source, {command, {initial, acc}}, fn item, {state, acc} ->
+      case step.(item, state) do
+        {:skip, state} ->
+          {:cont, {state, acc}}
+        {:emit, output, state} ->
+          {command, acc} = reducer.(output, acc)
+          {command, {state, acc}}
+      end
+    end)
+
+    forward_stream_result(result)
+  end
+
+  defp forward_stream_result({:suspended, {state, acc}, continue}) do
+    {:suspended, acc, fn {command, acc} ->
+      forward_stream_result(continue.({command, {state, acc}}))
+    end}
+  end
+
+  defp forward_stream_result({command, {_state, acc}}), do: {command, acc}
 
   defp reduce_resource(start, next, finish, command, reducer) do
     consume_resource(start.(), [], command, reducer, next, finish)

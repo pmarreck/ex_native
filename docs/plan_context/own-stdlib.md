@@ -223,6 +223,26 @@ At r470 both native configurations report 111 of 244 required collection
 arities and match 1,403 standard-library BEAM output lines. The full
 `./test` passed all 74 Nix checks and five host checks in 21m51s.
 
+The next Enum batch implements truth tests, counting and bounded
+counting, membership, search, product and mapped arithmetic, filtering,
+and `reduce_while/3` through the independent Enumerable callbacks. List
+counting retains its typed fast path. The native differential checks 141
+BEAM output lines, including mapper and resource cleanup effects.
+
+Stream adds `drop/2`, `drop_while/2`, `reject/2`, `take/2`, `take_while/2`,
+and both `with_index` arities. Negative `take/2` returns an enumerable
+function, and nonnegative `take/2` returns a stream struct. The comparison
+covers both signs of a runtime count, delayed start, early halt, negative
+tail lookahead, suspension, resumption, and the three inspection callbacks
+of Enumerable. Each sign matches 154 BEAM output lines. Both the Enum and
+Stream reports have empty whole-definition provenance.
+
+At r472 both native configurations report 141 of 244 arities, including
+42 of 108 Enum and 12 of 48 Stream arities. They each match 1,909
+standard-library BEAM output lines. The Mix entry point comparison
+also passes. The full `./test` passed all 74 Nix checks and five host
+checks in 24m36s.
+
 Use these workloads for the collection milestone. Retain the existing
 inputs for existing benchmark cases. Record fixed inputs and expected
 outputs for new cases before tuning.
@@ -340,9 +360,14 @@ checksums in nine interleaved launches per runtime on CPU 32.
 
 The native early-halt samples ranged from 10.91 to 214.06 ms. Aligning
 the function order in the prototype and r470 generated Rust leaves
-changes to helper names and source-frame metadata. The difference
-between the timed runs still needs a same-run comparison. The raw
-r470 samples are in `docs/local/20261201-collection-milestone/r470-stream-production-performance.json`.
+changes to helper names and source-frame metadata. A same-run comparison
+with nine samples per runtime on CPU 32 measured 15.88 ms warmed for
+r470, 15.46 ms for the prototype, and 19.52 ms for precompiled BEAM.
+The earlier gap between the native binaries did not recur. A 142.02 ms
+prototype sample shows that individual runs still vary. First output
+medians in this comparison were 13.95 ms for r470 and 283.66 ms for
+precompiled BEAM. See `r470-stream-production-performance.json` and
+`stream-early-r470-v6-interleaved.json` in the raw evidence directory.
 
 Raw samples, checksums, exact compiler paths, and the runner are recorded
 under `docs/local/20261201-collection-milestone/`.
