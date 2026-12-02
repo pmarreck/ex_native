@@ -4650,6 +4650,12 @@ fn expression<'a>(
             let error = sourced_error(error, origin.as_ref(), &expr.span, representation);
             write!(rust, "; return Err({error}); }}").unwrap();
         }
+        ExprKind::EmptyEnumeration => write!(
+            rust,
+            "Err::<{}, _>(RuntimeError::EmptyEnumeration)?",
+            type_name(expr.ty, representation)
+        )
+        .unwrap(),
         ExprKind::BifArgumentError { details, origin } => {
             let error = sourced_error(
                 format!("RuntimeError::BifArgument({details:?})"),
@@ -6174,6 +6180,14 @@ fn expression<'a>(
                                 "Binary::Literal(ARITHMETIC_ERROR_MESSAGE.as_bytes())"
                             } else {
                                 "ARITHMETIC_ERROR_MESSAGE.as_bytes()"
+                            }
+                        }
+                        RescueMessage::EmptyEnumeration => {
+                            rust.push_str("{ ");
+                            if representation.owned_binary {
+                                "Binary::Literal(EMPTY_ENUMERATION_MESSAGE.as_bytes())"
+                            } else {
+                                "EMPTY_ENUMERATION_MESSAGE.as_bytes()"
                             }
                         }
                         RescueMessage::Argument => {

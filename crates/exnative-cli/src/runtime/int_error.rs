@@ -150,6 +150,7 @@ struct SourceFrame {
 }
 
 const ARITHMETIC_ERROR_MESSAGE: &str = "bad argument in arithmetic expression";
+const EMPTY_ENUMERATION_MESSAGE: &str = "empty error";
 const DEFAULT_BACKTRACE_DEPTH: usize = 8;
 
 impl From<std::io::Error> for RuntimeError {
@@ -470,7 +471,7 @@ impl std::fmt::Display for RuntimeError {
             Self::EmptyTrimPattern => formatter.write_str("** (ArgumentError) cannot use an empty string as the match to replace"),
             Self::NonemptyList => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n"),
             Self::InvalidListLength => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 1st argument: not a list\n"),
-            Self::EmptyEnumeration => formatter.write_str("** (Enum.EmptyError) empty error"),
+            Self::EmptyEnumeration => write!(formatter, "** (Enum.EmptyError) {EMPTY_ENUMERATION_MESSAGE}"),
             Self::EnumerableAtom(value) => write!(formatter,
                 "** (Protocol.UndefinedError) protocol Enumerable not implemented for Atom\n\nGot value:\n\n    {}\n",
                 inspect_atom(value)

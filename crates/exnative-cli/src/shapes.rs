@@ -86,6 +86,7 @@ pub struct Shapes {
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct ShapeLayout {
     shape: Shape,
+    first_tuple_atom: Option<String>,
     // A union alternative may have a known set of first tuple elements.
     // These facts constrain the alternative without changing its storage.
     tuple_tags: BTreeMap<Type, BTreeSet<String>>,
@@ -127,6 +128,7 @@ impl Shapes {
     ) -> Type {
         self.intern_layout(ShapeLayout {
             shape: Shape::Map(None, None),
+            first_tuple_atom: None,
             tuple_tags: BTreeMap::new(),
             recursive_map: Some(Box::new(RecursiveMapKey {
                 source,
@@ -840,6 +842,7 @@ impl Shapes {
             [] => unreachable!("union needs at least one member"),
             _ => self.intern_layout(ShapeLayout {
                 shape: Shape::Union(types),
+                first_tuple_atom: None,
                 tuple_tags: members
                     .into_iter()
                     .filter_map(|(ty, tags)| tags.map(|tags| (ty, tags)))
@@ -852,8 +855,14 @@ impl Shapes {
     }
 
     pub fn may_have_tuple_tag(&self, union: Type, member: Type, tag: &str) -> bool {
-        self.tuple_tags(union, member)
-            .is_none_or(|tags| tags.contains(tag))
+        let literal = match member {
+            Type::Shape(id) => self.shapes[id].first_tuple_atom.as_deref(),
+            _ => None,
+        };
+        literal.is_none_or(|known| known == tag)
+            && self
+                .tuple_tags(union, member)
+                .is_none_or(|tags| tags.contains(tag))
     }
 
     fn tuple_tags(&self, union: Type, member: Type) -> Option<&BTreeSet<String>> {
@@ -884,6 +893,7 @@ impl Shapes {
         });
         self.intern_layout(ShapeLayout {
             shape: Shape::Map(fields, facts),
+            first_tuple_atom: None,
             tuple_tags: BTreeMap::new(),
             recursive_map: None,
             iso_inspection: false,
@@ -893,6 +903,18 @@ impl Shapes {
 
     pub fn tuple(&mut self, fields: Vec<Type>) -> Type {
         self.intern(Shape::Tuple(fields))
+    }
+
+    pub fn tagged_tuple(&mut self, fields: Vec<Type>, tag: &str) -> Type {
+        debug_assert_eq!(fields.first(), Some(&Type::Atom));
+        self.intern_layout(ShapeLayout {
+            shape: Shape::Tuple(fields),
+            first_tuple_atom: Some(tag.to_owned()),
+            tuple_tags: BTreeMap::new(),
+            recursive_map: None,
+            iso_inspection: false,
+            distinct_float_keys: false,
+        })
     }
 
     pub fn list(&mut self, element: Option<Type>) -> Type {
@@ -1012,6 +1034,7 @@ impl Shapes {
                 fields,
                 declaration_order,
             },
+            first_tuple_atom: None,
             tuple_tags: BTreeMap::new(),
             recursive_map: None,
             iso_inspection,
@@ -1062,6 +1085,7 @@ impl Shapes {
     fn intern(&mut self, shape: Shape) -> Type {
         self.intern_layout(ShapeLayout {
             shape,
+            first_tuple_atom: None,
             tuple_tags: BTreeMap::new(),
             recursive_map: None,
             iso_inspection: false,

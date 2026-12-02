@@ -884,6 +884,17 @@ impl Analyzer<'_> {
                 active.remove(id);
                 proven
             }
+            ExprKind::IntegerRadix {
+                operation: super::RadixOp::Format,
+                value,
+                radix: None,
+            } => value.ty == Type::Integer,
+            ExprKind::BitBuild(parts) => parts.iter().all(|part| {
+                matches!(
+                    part.kind,
+                    super::bit_build::BitPartKind::Slice(super::BitWidth::Remaining(1 | 8))
+                ) && part.value.ty == Type::Binary
+            }),
             ExprKind::Case {
                 exhaustive: true, ..
             }
@@ -894,6 +905,9 @@ impl Analyzer<'_> {
             | ExprKind::Block(_)
             | ExprKind::Tuple(_)
             | ExprKind::Compare(..)
+            | ExprKind::TypePredicate(..)
+            | ExprKind::InspectScalar(_)
+            | ExprKind::InspectValue { custom: None, .. }
             | ExprKind::Atom(_)
             | ExprKind::Integer(_)
             | ExprKind::Binary(_)

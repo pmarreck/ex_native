@@ -179,7 +179,7 @@ defmodule ExNative.Frontend.Exchange do
 
     infos =
       Map.new(Capture.compiled_modules(compiled), fn {module, info} ->
-        {module, Map.put(info, :project_source, Path.join("frontend", source))}
+        {Stdlib.public(module), Map.put(info, :project_source, Path.join("frontend", source))}
       end)
 
     module_definitions(infos, nil)

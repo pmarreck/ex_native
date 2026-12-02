@@ -264,6 +264,21 @@ Both configurations reach 187 of 244 documented arities and match
 and five host checks in 10m19s after the capture and timer fixes.
 `Enum.sort/2` and `Enum.sort_by/3` still need module comparators.
 
+The r475 native checks add seven Enum indexing and slice arities,
+five Enum chunking arities, `Enum.reduce/2`, and `Enum.flat_map_reduce/3`.
+The Stream checks add five chunking and two distinct-value arities.
+The indexing fixtures verify clamping for large negative slice starts,
+strict negative fetch bounds, lazy positive reads, and resource cleanup.
+The chunking fixtures cover overlap, gaps, finalization, early halt, and
+suspension. Both configurations reach 208 of 244 documented arities and
+match 2,726 output lines. Full `./test` passed all 74 Nix checks and all
+five host checks in 22m18s.
+
+For `Enum.fetch!/2` on an enumerable function, the native diagnostic
+describes an opaque function by its arity. The comparison checks the
+exception's index, enumerable field, and shared message prefix. For a
+list subject it compares the complete message with pinned BEAM.
+
 Use these workloads for the collection milestone. Retain the existing
 inputs for existing benchmark cases. Record fixed inputs and expected
 outputs for new cases before tuning.

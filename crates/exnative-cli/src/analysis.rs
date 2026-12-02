@@ -253,6 +253,8 @@ pub enum Adapter {
     EnumFromSource(&'static str),
     EnumFinite(&'static str),
     EnumOrdering(&'static str),
+    EnumIndexing(&'static str),
+    CollectionChunk(&'static str),
     MapSetFromSource(&'static str),
     ListAccess(ListAccess),
     StringToCharlist,
@@ -385,6 +387,8 @@ pub enum Adapter {
     ErlangElement,
     TupleSetElement,
     BifArgumentError,
+    BifEmptyEnumeration,
+    BifInspectEnumerable,
     BifKeysortFirst,
     BifMapUpdate,
     BifOnError,
@@ -676,6 +680,8 @@ impl Adapter {
             ("Enum", "concat", 2) => Some(Self::EnumFinite("Enum.concat/2")),
             ("Enum", "dedup_by", 2) => Some(Self::EnumFinite("Enum.dedup_by/2")),
             ("Enum", "drop", 2) => Some(Self::EnumFinite("Enum.drop/2")),
+            ("Enum", "flat_map_reduce", 3) => Some(Self::EnumFinite("Enum.flat_map_reduce/3")),
+            ("Enum", "reduce", 2) => Some(Self::EnumFinite("Enum.reduce/2")),
             ("Enum", "drop_every", 2) => Some(Self::EnumFinite("Enum.drop_every/2")),
             ("Enum", "intersperse", 2) => Some(Self::EnumFinite("Enum.intersperse/2")),
             ("Enum", "map_every", 3) => Some(Self::EnumFinite("Enum.map_every/3")),
@@ -698,6 +704,23 @@ impl Adapter {
             ("Enum", "sort_by", 2) => Some(Self::EnumOrdering("Enum.sort_by/2")),
             ("Enum", "sort_by", 3) => Some(Self::EnumOrdering("Enum.sort_by/3")),
             ("Enum", "uniq_by", 2) => Some(Self::EnumOrdering("Enum.uniq_by/2")),
+            ("Enum", "at", 2) => Some(Self::EnumIndexing("Enum.at/2")),
+            ("Enum", "at", 3) => Some(Self::EnumIndexing("Enum.at/3")),
+            ("Enum", "fetch!", 2) => Some(Self::EnumIndexing("Enum.fetch!/2")),
+            ("Enum", "slice", 2) => Some(Self::EnumIndexing("Enum.slice/2")),
+            ("Enum", "slice", 3) => Some(Self::EnumIndexing("Enum.slice/3")),
+            ("Enum", "split", 2) => Some(Self::EnumIndexing("Enum.split/2")),
+            ("Enum", "reverse_slice", 3) => Some(Self::EnumIndexing("Enum.reverse_slice/3")),
+            ("Enum", "chunk_while", 4) => Some(Self::CollectionChunk("Enum.chunk_while/4")),
+            ("Enum", "chunk_by", 2) => Some(Self::CollectionChunk("Enum.chunk_by/2")),
+            ("Enum", "chunk_every", 2) => Some(Self::CollectionChunk("Enum.chunk_every/2")),
+            ("Enum", "chunk_every", 3) => Some(Self::CollectionChunk("Enum.chunk_every/3")),
+            ("Enum", "chunk_every", 4) => Some(Self::CollectionChunk("Enum.chunk_every/4")),
+            ("Stream", "chunk_while", 4) => Some(Self::CollectionChunk("Stream.chunk_while/4")),
+            ("Stream", "chunk_by", 2) => Some(Self::CollectionChunk("Stream.chunk_by/2")),
+            ("Stream", "chunk_every", 2) => Some(Self::CollectionChunk("Stream.chunk_every/2")),
+            ("Stream", "chunk_every", 3) => Some(Self::CollectionChunk("Stream.chunk_every/3")),
+            ("Stream", "chunk_every", 4) => Some(Self::CollectionChunk("Stream.chunk_every/4")),
             ("MapSet", "new", 0) => Some(Self::MapSetFromSource("MapSet.new/0")),
             ("MapSet", "new", 1) => Some(Self::MapSetFromSource("MapSet.new/1")),
             ("MapSet", "to_list", 1) => Some(Self::MapSetFromSource("MapSet.to_list/1")),
@@ -849,6 +872,8 @@ impl Adapter {
             ("Stream", "each", 2) => Some(Self::StreamTransform(stream::Stage::Each)),
             ("Stream", "dedup", 1) => Some(Self::StreamTransform(stream::Stage::Dedup)),
             ("Stream", "dedup_by", 2) => Some(Self::StreamTransform(stream::Stage::DedupBy)),
+            ("Stream", "uniq", 1) => Some(Self::StreamTransform(stream::Stage::Uniq)),
+            ("Stream", "uniq_by", 2) => Some(Self::StreamTransform(stream::Stage::UniqBy)),
             ("Stream", "filter", 2) => Some(Self::StreamTransform(stream::Stage::Filter)),
             ("Stream", "reject", 2) => Some(Self::StreamTransform(stream::Stage::Reject)),
             ("Stream", "drop", 2) => Some(Self::StreamTransform(stream::Stage::Drop)),
@@ -881,6 +906,9 @@ impl Adapter {
             ("exnative_bif", "stream_take_forward", 2) => {
                 Some(Self::StreamTransform(stream::Stage::Take))
             }
+            ("exnative_bif", "stream_delegated", 1) => {
+                Some(Self::StreamTransform(stream::Stage::Delegated))
+            }
             ("String", "duplicate", 2) | ("binary", "copy", 2) => Some(Self::BinaryCopy),
             ("erlang" | "Kernel", "tuple_size", 1) => Some(Self::TupleSize),
             ("Kernel", "elem", 2) => Some(Self::TupleElement),
@@ -889,6 +917,8 @@ impl Adapter {
             // The intrinsic that Erlang definitions of built-in functions use
             // to report argument errors (frontend/stdlib).
             ("exnative_bif", "argument_error", 1) => Some(Self::BifArgumentError),
+            ("exnative_bif", "empty_enumeration", 0) => Some(Self::BifEmptyEnumeration),
+            ("exnative_bif", "inspect_enumerable", 1) => Some(Self::BifInspectEnumerable),
             ("exnative_bif", "keysort_first", 2) => Some(Self::BifKeysortFirst),
             ("exnative_bif", "map_update", 4) => Some(Self::BifMapUpdate),
             ("exnative_bif", "on_error", 2) => Some(Self::BifOnError),
@@ -1042,10 +1072,12 @@ impl Adapter {
             Self::Iterate(Iteration::EnumFilter) => "Enum.filter/2",
             Self::Iterate(Iteration::MapNew) => "Map.new/2",
             Self::EnumReduce => "Enum.reduce/3",
-            Self::EnumFromSource(label) | Self::EnumFinite(label) | Self::EnumOrdering(label) => {
-                label
-            }
+            Self::EnumFromSource(label)
+            | Self::EnumFinite(label)
+            | Self::EnumOrdering(label)
+            | Self::EnumIndexing(label) => label,
             Self::MapSetFromSource(label) => label,
+            Self::CollectionChunk(label) => label,
             Self::ListAccess(ListAccess::Head) => "Kernel.hd/1",
             Self::ListAccess(ListAccess::Tail) => "Kernel.tl/1",
             Self::Regex(RegexCall::StringFirst) => "String.match?/2",
@@ -1232,6 +1264,8 @@ impl Adapter {
             Self::TupleSetElement => "erlang.setelement/3",
             Self::ErlangElement => "erlang.element/2",
             Self::BifArgumentError => "exnative_bif.argument_error/1",
+            Self::BifEmptyEnumeration => "exnative_bif.empty_enumeration/0",
+            Self::BifInspectEnumerable => "exnative_bif.inspect_enumerable/1",
             Self::BifKeysortFirst => "exnative_bif.keysort_first/2",
             Self::BifMapUpdate => "exnative_bif.map_update/4",
             Self::BifOnError => "exnative_bif.on_error/2",
@@ -1297,10 +1331,12 @@ impl Adapter {
             Self::Iterate(Iteration::EnumFilter) => "enum-filter",
             Self::Iterate(Iteration::MapNew) => "map-new",
             Self::EnumReduce => "enum-reduce",
-            Self::EnumFromSource(_) | Self::EnumFinite(_) | Self::EnumOrdering(_) => {
-                "enum-source-consumer"
-            }
+            Self::EnumFromSource(_)
+            | Self::EnumFinite(_)
+            | Self::EnumOrdering(_)
+            | Self::EnumIndexing(_) => "enum-source-consumer",
             Self::MapSetFromSource(_) => "map-set-source",
+            Self::CollectionChunk(_) => "collection-chunk",
             Self::ListAccess(_) => "list-access",
             Self::BinaryContains => "binary-search",
             Self::Argv => "argv",
@@ -1388,7 +1424,8 @@ impl Adapter {
             Self::TupleSize | Self::TupleElement | Self::ErlangElement | Self::TupleSetElement => {
                 "typed-tuple"
             }
-            Self::BifArgumentError => "raise",
+            Self::BifArgumentError | Self::BifEmptyEnumeration => "raise",
+            Self::BifInspectEnumerable => "inspect",
             Self::BifKeysortFirst => "stable-integer-keysort",
             Self::BifMapUpdate => "fused-map-update",
             Self::BifOnError => "cleanup-on-error",
@@ -2323,6 +2360,7 @@ impl TypedExpr {
             | ExprKind::Map(_)
             | ExprKind::Cond(_)
             | ExprKind::BifArgumentError { .. }
+            | ExprKind::EmptyEnumeration
             | ExprKind::Struct(_) => (&[], &[], None),
         };
         let entries = match &self.kind {
@@ -2412,6 +2450,7 @@ impl TypedExpr {
             | ExprKind::RaiseKeyError { .. }
             | ExprKind::RaiseException { .. }
             | ExprKind::BifArgumentError { .. }
+            | ExprKind::EmptyEnumeration
             | ExprKind::BadMap { .. }
             | ExprKind::BadArity { .. }
             | ExprKind::BadFunction(_)
@@ -2484,6 +2523,7 @@ pub struct RescueBinding {
 }
 
 pub enum RescueMessage {
+    EmptyEnumeration,
     /// A struct raised with erlang:error/1, bound as it was raised.
     ExceptionStruct,
     Raised,
@@ -2973,6 +3013,7 @@ pub enum ExprKind {
         details: String,
         origin: Option<FunctionId>,
     },
+    EmptyEnumeration,
     /// erlang:error/1 with a reason that Elixir reports as ErlangError.
     ErlangRaise {
         reason: Box<TypedExpr>,
@@ -5934,6 +5975,12 @@ impl Analyzer<'_> {
                                 "rescue-arithmetic-error",
                                 class,
                             ),
+                            Some([class]) if class == "Enum.EmptyError" => (
+                                self.exception_shape(class),
+                                RescueMessage::EmptyEnumeration,
+                                "rescue-empty-enumeration",
+                                class,
+                            ),
                             Some([class]) if class == "ArgumentError" => (
                                 self.exception_shape(class),
                                 RescueMessage::Argument,
@@ -6156,6 +6203,7 @@ impl Analyzer<'_> {
             ExprKind::RaiseException { module, .. } => Some(Ok(module.clone())),
             ExprKind::Raise(RaiseKind::Runtime, ..) => Some(Ok("RuntimeError".to_owned())),
             ExprKind::Raise(RaiseKind::Argument, ..) => Some(Ok("ArgumentError".to_owned())),
+            ExprKind::EmptyEnumeration => Some(Ok("Enum.EmptyError".to_owned())),
             ExprKind::IntegerBinary(BinaryOp::Divide | BinaryOp::Remainder, left, right)
                 if left.ty == Type::Integer && right.ty == Type::Integer =>
             {
@@ -7225,6 +7273,7 @@ impl Analyzer<'_> {
                     "Elixir.RuntimeError"
                     | "Elixir.ArithmeticError"
                     | "Elixir.ArgumentError"
+                    | "Elixir.Enum.EmptyError"
                     | "Elixir.SystemLimitError"
                     | "Elixir.Regex.CompileError" => Some("message"),
                     _ => None,
@@ -8069,6 +8118,17 @@ impl Analyzer<'_> {
                 let predicate = args.next().expect("resolved list predicate arity");
                 self.list_predicate(operation, source, predicate, span)?
             }
+            Adapter::CollectionChunk(label) => {
+                let (module, method) = label.split_once('.').expect("registered chunk module");
+                let (name, _) = method.split_once('/').expect("registered chunk arity");
+                let name = if module == "Enum" {
+                    format!("enum_{name}")
+                } else {
+                    name.to_owned()
+                };
+                let helper = FunctionId::new("ExNative.Native.StreamChunks", &name, args.len());
+                return self.lower_call(helper, None, args.collect(), span);
+            }
             Adapter::MapSetFromSource(label) => {
                 let method = label
                     .strip_prefix("MapSet.")
@@ -8079,7 +8139,8 @@ impl Analyzer<'_> {
             }
             Adapter::EnumFromSource(label)
             | Adapter::EnumFinite(label)
-            | Adapter::EnumOrdering(label) => {
+            | Adapter::EnumOrdering(label)
+            | Adapter::EnumIndexing(label) => {
                 let method = label
                     .strip_prefix("Enum.")
                     .and_then(|label| label.split_once('/').map(|(name, _arity)| name))
@@ -8087,6 +8148,7 @@ impl Analyzer<'_> {
                 let module = match adapter {
                     Adapter::EnumFinite(_) => "ExNative.Native.EnumFinite",
                     Adapter::EnumOrdering(_) => "ExNative.Native.EnumOrdering",
+                    Adapter::EnumIndexing(_) => "ExNative.Native.EnumIndexing",
                     _ => "ExNative.Native.EnumConsumers",
                 };
                 let consumer = FunctionId::new(module, method, args.len());
@@ -9944,6 +10006,30 @@ impl Analyzer<'_> {
                         projection,
                     },
                 )
+            }
+            Adapter::BifEmptyEnumeration => {
+                self.record_capability("raise", adapter.name());
+                (Type::Atom, ExprKind::EmptyEnumeration)
+            }
+            Adapter::BifInspectEnumerable => {
+                let value = args.next().expect("resolved enumerable inspection arity");
+                if let Some(arity) = self.shapes.function_arity(value.ty)
+                    && self.shapes.function_inspection(value.ty).is_none()
+                {
+                    let literal = TypedExpr {
+                        id: format!("{}.description", value.id),
+                        span: value.span.clone(),
+                        ty: Type::Binary,
+                        kind: ExprKind::Binary(format!("#Function<{arity}>").into_bytes()),
+                    };
+                    (Type::Binary, ExprKind::Block(vec![value, literal]))
+                } else {
+                    return self.lower_adapter(
+                        Adapter::Inspect { options: false },
+                        vec![value],
+                        span,
+                    );
+                }
             }
             Adapter::BifArgumentError => {
                 let details = args.next().expect("resolved argument error details");

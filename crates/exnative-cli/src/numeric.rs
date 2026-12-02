@@ -601,7 +601,8 @@ impl Proof<'_> {
             | ExprKind::ErlangRaise { .. }
             | ExprKind::RaiseKeyError { .. }
             | ExprKind::RaiseException { .. }
-            | ExprKind::BifArgumentError { .. } => {
+            | ExprKind::BifArgumentError { .. }
+            | ExprKind::EmptyEnumeration => {
                 for child in expr.children() {
                     self.expression(child, bindings)?;
                 }

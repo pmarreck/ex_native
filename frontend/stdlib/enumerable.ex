@@ -97,6 +97,13 @@ defmodule ExNative.Std.Enumerable do
        when is_function(mapper, 1),
        do: reduce_distinct_neighbors(source, command, reducer, mapper)
 
+  defp reduce_stream(%Stream{enum: source, funs: [{:uniq}]}, command, reducer),
+    do: reduce_first_keys(source, command, reducer, fn item -> item end)
+
+  defp reduce_stream(%Stream{enum: source, funs: [{:uniq, mapper}]}, command, reducer)
+       when is_function(mapper, 1),
+       do: reduce_first_keys(source, command, reducer, mapper)
+
   defp reduce_stream(%Stream{enum: source, funs: [{:filter, predicate}]}, command, reducer)
        when is_function(predicate, 1) do
     reduce(source, command, fn item, acc ->
@@ -176,6 +183,10 @@ defmodule ExNative.Std.Enumerable do
     end)
   end
 
+  defp reduce_stream(%Stream{enum: source, funs: [{:delegated}]}, command, reducer)
+       when is_function(source, 2),
+       do: reduce(source, command, reducer)
+
   defp reduce_stream(%Stream{funs: [{:take_every, 0}]}, command, reducer),
     do: reduce_items([], command, reducer)
 
@@ -223,6 +234,16 @@ defmodule ExNative.Std.Enumerable do
       case previous do
         [last] when last === key -> {:skip, previous}
         _ -> {:emit, item, [key]}
+      end
+    end)
+  end
+
+  defp reduce_first_keys(source, command, reducer, mapper) do
+    reduce_with_state(source, command, reducer, %{}, fn item, seen ->
+      key = mapper.(item)
+      case :erlang.is_map_key(key, seen) do
+        true -> {:skip, seen}
+        false -> {:emit, item, :maps.put(key, true, seen)}
       end
     end)
   end

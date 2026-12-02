@@ -7,6 +7,9 @@ pub enum Stage {
     Each,
     Dedup,
     DedupBy,
+    Delegated,
+    Uniq,
+    UniqBy,
     Filter,
     Reject,
     Drop,
@@ -27,6 +30,9 @@ impl Stage {
             Self::Each => "Stream.each/2",
             Self::Dedup => "Stream.dedup/1",
             Self::DedupBy => "Stream.dedup_by/2",
+            Self::Delegated => "exnative_bif.stream_delegated/1",
+            Self::Uniq => "Stream.uniq/1",
+            Self::UniqBy => "Stream.uniq_by/2",
             Self::Filter => "Stream.filter/2",
             Self::Reject => "Stream.reject/2",
             Self::Drop => "Stream.drop/2",
@@ -48,6 +54,8 @@ impl Stage {
             Self::Map => None,
             Self::Each => Some("each"),
             Self::Dedup | Self::DedupBy => Some("dedup"),
+            Self::Delegated => Some("delegated"),
+            Self::Uniq | Self::UniqBy => Some("uniq"),
             Self::Filter => Some("filter"),
             Self::Reject => Some("reject"),
             Self::Drop => Some("drop"),
@@ -105,18 +113,21 @@ impl Analyzer<'_> {
             kind: ExprKind::Atom(label.into()),
         };
         let done = atom("nil");
-        let items = stage
-            .tag()
+        let tag = stage.tag();
+        let items = tag
             .map(atom)
             .into_iter()
             .chain(parameters)
             .collect::<Vec<_>>();
+        let fields = items.iter().map(|item| item.ty).collect();
+        let layout = match tag {
+            Some(tag) => self.shapes.tagged_tuple(fields, tag),
+            None => self.shapes.tuple(fields),
+        };
         let stage = TypedExpr {
             id: format!("{}.stream.stage", source.id),
             span: source.span.clone(),
-            ty: self
-                .shapes
-                .tuple(items.iter().map(|item| item.ty).collect()),
+            ty: layout,
             kind: ExprKind::Tuple(items),
         };
         let funs = TypedExpr {

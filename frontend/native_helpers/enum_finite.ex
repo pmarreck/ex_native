@@ -1,8 +1,32 @@
 defmodule ExNative.Native.EnumFinite do
   @moduledoc false
+  @compile {:no_warn_undefined, :exnative_bif}
   alias ExNative.Native.EnumConsumers
 
   def to_list(enumerable), do: :lists.reverse(prepend(enumerable, []))
+
+  def reduce(enumerable, function) do
+    result = EnumConsumers.reduce_while(enumerable, :empty, fn
+      item, :empty -> {:cont, {:value, item}}
+      item, {:value, acc} -> {:cont, {:value, function.(item, acc)}}
+    end)
+
+    case result do
+      {:value, value} -> value
+      :empty -> :exnative_bif.empty_enumeration()
+    end
+  end
+
+  def flat_map_reduce(enumerable, initial, function) do
+    {acc, reversed} = EnumConsumers.reduce_while(enumerable, {initial, []}, fn item, {acc, reversed} ->
+      case function.(item, acc) do
+        {:halt, next} -> {:halt, {next, reversed}}
+        {items, next} -> {:cont, {next, :lists.reverse(to_list(items), reversed)}}
+      end
+    end)
+
+    {:lists.reverse(reversed), acc}
+  end
 
   def concat(enumerables) do
     enumerables

@@ -1,11 +1,12 @@
 defmodule ExNative.Frontend.NativeHelperSelection do
   @moduledoc false
 
+  @chunk_methods [{"chunk_while", 4}, {"chunk_by", 2}, {"chunk_every", 2}, {"chunk_every", 3}, {"chunk_every", 4}]
   @helpers [
     {"enum_take.ex", "Enum", [{"take", 2}]},
     {"enum_consumers.ex", "Enum", :any},
     {"enum_finite.ex", "Enum", [
-      {"concat", 1}, {"concat", 2}, {"dedup_by", 2}, {"drop", 2},
+      {"concat", 1}, {"concat", 2}, {"dedup_by", 2}, {"drop", 2}, {"flat_map_reduce", 3}, {"reduce", 2},
       {"drop_every", 2}, {"intersperse", 2}, {"map_every", 3}, {"map_intersperse", 3},
       {"map_join", 2}, {"map_reduce", 3}, {"reverse", 2}, {"scan", 2}, {"scan", 3},
       {"split_while", 2}, {"take_every", 2}, {"to_list", 1}, {"unzip", 1}, {"with_index", 1}, {"with_index", 2}
@@ -13,6 +14,9 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"enum_ordering.ex", "Enum", [
       {"frequencies", 1}, {"frequencies_by", 2}, {"group_by", 2}, {"group_by", 3},
       {"sort", 2}, {"sort_by", 2}, {"sort_by", 3}, {"uniq_by", 2}
+    ]},
+    {"enum_indexing.ex", "Enum", [
+      {"at", 2}, {"at", 3}, {"fetch!", 2}, {"slice", 2}, {"slice", 3}, {"split", 2}, {"reverse_slice", 3}
     ]},
     {"map_set.ex", "MapSet", :any},
     {"stream_take.ex", "Stream", [{"take", 2}]},
@@ -22,7 +26,9 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"stream_transform.ex", "Stream", [
       {"transform", 3}, {"transform", 4}, {"transform", 5}, {"flat_map", 2},
       {"concat", 1}, {"concat", 2}, {"intersperse", 2}
-    ]}
+    ]},
+    {"stream_chunks.ex", "Enum", @chunk_methods},
+    {"stream_chunks.ex", "Stream", @chunk_methods}
   ]
   @modules @helpers |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
 
@@ -34,6 +40,7 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     for {file, module, methods} <- @helpers,
         {:ok, present} <- [Map.fetch(references, module)],
         methods == :any or Enum.any?(methods, &MapSet.member?(present, &1)),
+        uniq: true,
         do: file
   end
 
