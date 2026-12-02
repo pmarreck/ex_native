@@ -1,5 +1,6 @@
 defmodule ExNative.Std.List do
   @moduledoc false
+  @compile {:no_warn_undefined, :exnative_bif}
 
   # Default arities are explicit so the frontend can compile their definitions.
   def first(list), do: first(list, nil)
@@ -67,7 +68,13 @@ defmodule ExNative.Std.List do
     end
   end
 
-  def keysort(list, index), do: :lists.keysort(index + 1, list)
+  def keysort(list, index) do
+    if index === 0,
+      do: :exnative_bif.keysort_first(list, &keysort_first/1),
+      else: :lists.keysort(index + 1, list)
+  end
+
+  defp keysort_first(list), do: :lists.keysort(1, list)
   def keysort(list, index, sorter) do
     case sorter do
       :asc -> keysort(list, index)

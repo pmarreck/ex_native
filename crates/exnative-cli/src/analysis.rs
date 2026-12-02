@@ -8,6 +8,7 @@ mod etf;
 mod exception;
 mod inspection;
 mod known_atoms;
+mod list_sort;
 mod maps;
 mod math;
 mod pattern;
@@ -362,6 +363,7 @@ pub enum Adapter {
     ErlangElement,
     TupleSetElement,
     BifArgumentError,
+    BifKeysortFirst,
     BitSize,
     ByteSize,
     BinaryPart,
@@ -762,6 +764,7 @@ impl Adapter {
             // The intrinsic that Erlang definitions of built-in functions use
             // to report argument errors (frontend/stdlib).
             ("exnative_bif", "argument_error", 1) => Some(Self::BifArgumentError),
+            ("exnative_bif", "keysort_first", 2) => Some(Self::BifKeysortFirst),
             ("exnative_bif", "enumerable_count", 3) => {
                 Some(Self::Enumerable(enumerable::Callback::Count))
             }
@@ -1084,6 +1087,7 @@ impl Adapter {
             Self::TupleSetElement => "erlang.setelement/3",
             Self::ErlangElement => "erlang.element/2",
             Self::BifArgumentError => "exnative_bif.argument_error/1",
+            Self::BifKeysortFirst => "exnative_bif.keysort_first/2",
             Self::Enumerable(callback) => callback.intrinsic(),
             Self::BitSize => "Kernel.bit_size/1",
             Self::ByteSize => "Kernel.byte_size/1",
@@ -1224,6 +1228,7 @@ impl Adapter {
                 "typed-tuple"
             }
             Self::BifArgumentError => "raise",
+            Self::BifKeysortFirst => "stable-integer-keysort",
             Self::Enumerable(_) => "enumerable-dispatch",
             Self::BitSize | Self::ByteSize => "bit-segments",
             Self::BinaryPart | Self::BinaryPartPair => "binary-part",
@@ -1808,6 +1813,7 @@ impl TypedExpr {
             | ExprKind::RegexEscape(value)
             | ExprKind::SplitWords(value)
             | ExprKind::ListWrap { value, .. }
+            | ExprKind::ListIntegerKeySort(value)
             | ExprKind::ListImproper(value)
             | ExprKind::ListDedup { value, .. }
             | ExprKind::AtomWords(value)
@@ -2590,6 +2596,7 @@ pub enum ExprKind {
     BadFunction(Box<TypedExpr>),
     ListMember(Box<TypedExpr>, Box<TypedExpr>),
     ListImproper(Box<TypedExpr>),
+    ListIntegerKeySort(Box<TypedExpr>),
     ListDedup {
         value: Box<TypedExpr>,
         domain: ListDomain,
@@ -6836,6 +6843,7 @@ impl Analyzer<'_> {
             Adapter::Enumerable(callback) => {
                 return self.lower_enumerable(callback, args.collect(), span);
             }
+            Adapter::BifKeysortFirst => return self.sort_first_integer_key(args.collect(), span),
             Adapter::Math(MathFunction::Constant { bits, .. }) => {
                 (Type::Float, ExprKind::Float(bits))
             }

@@ -36,6 +36,8 @@ defmodule :exnative_bif do
   def argument_error(""), do: raise(ArgumentError, "argument error")
   def argument_error(details), do: raise(ArgumentError, "errors were found at the given arguments:\n\n" <> details)
 
+  def keysort_first(list, fallback), do: fallback.(list)
+
   def enumerable_count(source, map, range), do: enumerable_call(source, :count, [], map, range)
   def enumerable_member(source, value, map, range), do: enumerable_call(source, :member?, [value], map, range)
   def enumerable_reduce(source, command, reducer, map, range), do: enumerable_call(source, :reduce, [command, reducer], map, range)

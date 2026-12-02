@@ -62,6 +62,18 @@ defmodule NativeStdlibList do
     IO.inspect(List.keysort(pairs, 0, :desc))
     IO.inspect(List.keysort(pairs, 0, fn left, right -> left >= right end))
     IO.inspect(List.keysort(pairs, 0, NativeStdlibList.Compare))
+    integer_keys = [
+      {10_000_000_000_000_000_000, :first},
+      {1, :one},
+      {-10_000_000_000_000_000_001, :negative},
+      {10_000_000_000_000_000_000, :second},
+      {1, :second_one}
+    ]
+    IO.inspect(List.keysort(integer_keys, 0))
+    IO.inspect(List.keysort(integer_keys, 0, :desc))
+    IO.inspect(List.keysort(integer_keys, 1))
+    IO.inspect(List.keysort([{1.0, :f}, {1, :i}, {-1, :negative}], 0))
+    IO.inspect(List.keysort([], 0))
   end
 
   defp positions do

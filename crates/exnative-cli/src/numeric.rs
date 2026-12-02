@@ -552,6 +552,7 @@ impl Proof<'_> {
             | ExprKind::Udp(_)
             | ExprKind::ListDuplicate(..)
             | ExprKind::ListSequence { .. }
+            | ExprKind::ListIntegerKeySort(_)
             | ExprKind::BinaryCopy(..)
             | ExprKind::Project { .. }
             | ExprKind::Struct(_)

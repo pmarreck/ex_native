@@ -5702,6 +5702,21 @@ fn expression<'a>(
             );
             write!(rust, "{read} }}").unwrap();
         }
+        ExprKind::ListIntegerKeySort(list) => {
+            rust.push_str("{ let _source = ");
+            expression(list, indices, rust, line, mappings, representation);
+            rust.push_str("; let mut _sorted: Vec<_> = _source.iter().cloned().collect(); ");
+            if representation.bigint {
+                rust.push_str(concat!(
+                    "_sorted.sort_by(|left, right| match (&left.0, &right.0) { ",
+                    "(Integer::Small(left), Integer::Small(right)) => left.cmp(right), ",
+                    "(left, right) => left.as_big().cmp(&right.as_big()), }); "
+                ));
+            } else {
+                rust.push_str("_sorted.sort_by_key(|entry| entry.0); ");
+            }
+            rust.push_str("List::from_values(_sorted.into_iter()) }");
+        }
         ExprKind::Variable(binding) => {
             let place = optional_guard_place(*binding, representation);
             let moved = place.is_none() && moves::is_moved(*binding);

@@ -227,6 +227,42 @@ the existing benchmark driver are in
 `docs/local/20261201-collection-milestone/`. Stream and Enumerable
 measurements remain open.
 
+### r465 baseline and optimization experiments
+
+The `--fast` comparison used CPU 32 with pinned Elixir 1.20.5 and OTP
+28.5.0.8. Nine interleaved launches per runtime matched the expected
+warmup and measured checksums. Times are medians in milliseconds.
+
+| Workload | Warmed ExNative | Warmed precompiled BEAM | First output ExNative | First output precompiled BEAM |
+| --- | ---: | ---: | ---: | ---: |
+| List pipeline | 33.12 | 61.58 | 10.15 | 246.67 |
+| Stable tuple-key sort | 178.11 | 21.42 | 8.87 | 244.52 |
+| Enumerable callbacks | 28.16 | 135.99 | 6.93 | 244.58 |
+| `put_in` and `update_in` | 79.70 | 39.63 | 6.50 | 244.54 |
+| Large maps | 56.75 | 115.53 | 8.90 | 245.61 |
+
+The isolated stable sort prototype used Rust's stable slice sort on
+typed tuples whose first keys are integers. The prototype reached
+8.20 ms warmed against 21.19 ms for BEAM in its own comparison. Its
+first output was 2.08 ms against 243.51 ms. Big integers, equal-key
+order, other key types, other key positions, and empty input have
+separate native comparisons.
+
+The same optimized sort path landed in r466. Both native configurations
+matched 1,146 output lines with the pinned reference. The full `./test`
+passed all 74 Nix checks and five host checks in 20m18s. Other key
+positions and layouts use the existing source sort.
+
+The isolated `Map.update!/3` prototype looked up the value and wrote it
+back through one copy-on-write map slot. Warmed deep updates took
+53.21 ms against 39.64 ms on BEAM. First output was 8.75 ms against
+247.05 ms. Its native fixture matches the reference for captured aliases,
+missing keys, callback order, and raised errors. This path is still a
+prototype. Stream workloads still need timed comparisons.
+
+Raw samples, checksums, exact compiler paths, and the runner are recorded
+under `docs/local/20261201-collection-milestone/`.
+
 The earlier order was based on reach. The original-code measure shows the project
 fixtures and the Phoenix probe reaching most. The first measure (r421,
 31 programs) reached 89 library functions: Erlang's `lists` (54) and
