@@ -1,0 +1,113 @@
+defmodule NativeStdlibList.Compare do
+  def compare(left, right) when left < right, do: :lt
+  def compare(left, right) when left > right, do: :gt
+  def compare(_left, _right), do: :eq
+end
+
+defmodule NativeStdlibList do
+  def main do
+    endpoints()
+    keys()
+    positions()
+    printable()
+    large_stable_sort()
+  end
+
+  defp endpoints do
+    IO.inspect({List.first([]), List.first([1 | :tail]), List.first([], :missing)})
+    IO.inspect({List.last([]), List.last([1, 2]), List.last([], :missing)})
+    IO.inspect({List.first!([1, 2]), List.last!([1, 2])})
+    try do
+      List.first!([])
+    rescue
+      error in ArgumentError -> IO.puts(Exception.message(error))
+    end
+
+    try do
+      List.last!([])
+    rescue
+      error in ArgumentError -> IO.puts(Exception.message(error))
+    end
+
+    IO.inspect({List.improper?([1 | :tail]), List.improper?([1, 2])})
+    IO.inspect({List.wrap(nil), List.wrap(:atom), List.wrap([1])})
+    IO.inspect({List.duplicate(:value, 3), List.flatten([1, [2, [3]]]), List.flatten([[1]], [[], 2])})
+    IO.inspect({List.to_string([0x61, "bc"]), List.to_charlist([0x61, "bc"])})
+
+    IO.inspect(List.delete([1, 1.0, 2, 1.0], 1.0))
+    IO.inspect(List.foldl([1, 2, 3], 0, fn item, acc -> 10 * acc + item end))
+    IO.inspect(List.foldr([1, 2, 3], 0, fn item, acc -> 10 * acc + item end))
+    IO.inspect({List.starts_with?([1, 2, 3], [1, 2]), List.ends_with?([1, 2, 3], [2, 3])})
+    IO.inspect({List.starts_with?([1, 2, 3], [1, 3]), List.ends_with?([1, 2, 3], [1, 3])})
+  end
+
+  defp keys do
+    pairs = [{:b, 1}, {:a, 2}, {:a, 3}, {:b, 4}]
+    IO.inspect(List.keydelete(pairs, :a, 0))
+    IO.inspect({List.keyfind(pairs, :a, 0), List.keyfind(pairs, :c, 0)})
+    IO.inspect({List.keyfind(pairs, :b, 0, :missing), List.keyfind(pairs, :c, 0, :missing)})
+    IO.inspect(List.keyfind!(pairs, :a, 0))
+    try do
+      IO.inspect(List.keyfind!(pairs, :c, 0))
+    rescue
+      error in KeyError -> IO.inspect({error.key, error.term, Exception.message(error)})
+    end
+
+    IO.inspect({List.keymember?(pairs, :a, 0), List.keymember?(pairs, :c, 0)})
+    IO.inspect(List.keyreplace(pairs, :a, 0, {:x, 9}))
+    IO.inspect(List.keystore(pairs, :c, 0, {:c, 9}))
+    IO.inspect({List.keytake(pairs, :a, 0), List.keytake(pairs, :c, 0)})
+    IO.inspect(List.keysort(pairs, 0))
+    IO.inspect(List.keysort(pairs, 0, :asc))
+    IO.inspect(List.keysort(pairs, 0, :desc))
+    IO.inspect(List.keysort(pairs, 0, fn left, right -> left >= right end))
+    IO.inspect(List.keysort(pairs, 0, NativeStdlibList.Compare))
+  end
+
+  defp positions do
+    for count <- 0..6 do
+      list = for item <- 1..count//1, do: item
+      for index <- -8..8 do
+        IO.inspect({
+          List.delete_at(list, index),
+          List.insert_at(list, index, :new),
+          List.pop_at(list, index),
+          List.pop_at(list, index, :missing),
+          List.replace_at(list, index, :new),
+          List.update_at(list, index, fn item -> {:updated, item} end)
+        })
+      end
+    end
+
+    for index <- [-5, -2, 0, 3] do
+      IO.inspect(List.update_at([1, 2, 3], index, fn item ->
+        IO.puts("updated")
+        item + 10
+      end))
+    end
+  end
+
+  defp printable do
+    for codepoint <- -1..128 do
+      IO.inspect({codepoint, List.ascii_printable?([codepoint]),
+        List.ascii_printable?([65, codepoint], 1), List.ascii_printable?([65, codepoint], 2)})
+    end
+    IO.inspect({List.ascii_printable?([65, :invalid]), List.ascii_printable?([65, :invalid], 1)})
+    IO.inspect({List.ascii_printable?([65 | :tail]), List.ascii_printable?([65 | :tail], 1)})
+    IO.inspect({List.ascii_printable?([65 | :tail], 0), List.ascii_printable?([65 | :tail], 2)})
+    IO.inspect({List.ascii_printable?([], 0), List.ascii_printable?([], 2), List.ascii_printable?(~c"hello")})
+  end
+
+  defp large_stable_sort do
+    input = for index <- 1..64_000, do: {rem(73 * index + 11, 257), index}
+    IO.inspect(sort_checksum(List.keysort(input, 0)))
+    IO.inspect(sort_checksum(List.keysort(input, 0, NativeStdlibList.Compare)))
+    IO.inspect(sort_checksum(List.keysort(input, 0, fn left, right -> left <= right end)))
+  end
+
+  defp sort_checksum(sorted) do
+    Enum.reduce(sorted, 0, fn {key, index}, accumulator ->
+      rem(33 * accumulator + 257 * key + index, 1_000_000_007)
+    end)
+  end
+end

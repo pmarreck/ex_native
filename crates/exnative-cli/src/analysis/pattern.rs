@@ -155,6 +155,22 @@ fn case_guard_result(guard: &Expr, versions: &[u32], ty: Type, shapes: &Shapes) 
                 GuardFact::Unknown
             }
         }
+        [function, arity] if name == "is_function" => {
+            let Node::Integer { decimal } = &arity.node else {
+                return GuardFact::Unknown;
+            };
+            let Ok(arity) = decimal.parse::<i64>() else {
+                return GuardFact::Unknown;
+            };
+            let Ok(arity) = usize::try_from(arity) else {
+                return GuardFact::Invalid;
+            };
+            if matches!(function.node, Node::Variable { version } if versions.contains(&version)) {
+                GuardFact::Boolean(shapes.function_arity(ty) == Some(arity))
+            } else {
+                GuardFact::Unknown
+            }
+        }
         [left, right] => {
             use crate::compare::Comparison::*;
             let Some(comparison) = crate::compare::Comparison::from_call(name) else {
@@ -846,8 +862,13 @@ impl Analyzer<'_> {
             {
                 remaining.retain(|&ty| ty != Type::Atom);
             }
-            if known_atoms.is_some() {
-                covered_atoms.extend(clause_atoms(clause, subject_version).into_iter().flatten());
+            if let Some(known) = &known_atoms
+                && let Some(atoms) = clause_atoms(clause, subject_version)
+            {
+                if known.is_disjoint(&atoms) {
+                    continue;
+                }
+                covered_atoms.extend(atoms);
             }
             if clause.patterns.len() != roots.len() {
                 return Err(self.reject(

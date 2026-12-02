@@ -673,42 +673,35 @@ defmodule ExNative.Std.Erlang.Lists do
 
   defp merge_sort(list, fun) do
     {left, right} = halve(list, div(length(list), 2), [])
-    merge_by(merge_sort(left, fun), merge_sort(right, fun), fun)
+    merge2(merge_sort(left, fun), merge_sort(right, fun), fun)
   end
 
   defp halve(rest, 0, taken), do: {reverse_walk(taken, []), rest}
   defp halve([head | rest], n, taken), do: halve(rest, n - 1, [head | taken])
 
-  defp merge_by([], right, _fun), do: right
-  defp merge_by(left, [], _fun), do: left
+  defp dedup_equal(list), do: dedup_equal(list, [])
+  defp dedup_equal([], reversed), do: reverse_walk(reversed, [])
+  defp dedup_equal([a, b | rest], reversed) when a == b, do: dedup_equal([a | rest], reversed)
+  defp dedup_equal([a | rest], reversed), do: dedup_equal(rest, [a | reversed])
 
-  defp merge_by([l | ls] = left, [r | rs] = right, fun) do
-    case fun.(l, r) do
-      true -> [l | merge_by(ls, right, fun)]
-      false -> [r | merge_by(left, rs, fun)]
-    end
-  end
-
-  defp dedup_equal([a, b | rest]) when a == b, do: dedup_equal([a | rest])
-  defp dedup_equal([a | rest]), do: [a | dedup_equal(rest)]
-  defp dedup_equal([]), do: []
-
-  defp dedup_by([a, b | rest], fun) do
+  defp dedup_by(list, fun), do: dedup_by(list, fun, [])
+  defp dedup_by([], _fun, reversed), do: reverse_walk(reversed, [])
+  defp dedup_by([last], _fun, reversed), do: reverse_walk(reversed, [last])
+  defp dedup_by([a, b | rest], fun, reversed) do
     case fun.(a, b) and fun.(b, a) do
-      true -> dedup_by([a | rest], fun)
-      false -> [a | dedup_by([b | rest], fun)]
+      true -> dedup_by([a | rest], fun, reversed)
+      false -> dedup_by([b | rest], fun, [a | reversed])
     end
   end
 
-  defp dedup_by(list, _fun), do: list
-
-  defp dedup_key([a, b | rest], n) do
+  defp dedup_key(list, n), do: dedup_key(list, n, [])
+  defp dedup_key([], _n, reversed), do: reverse_walk(reversed, [])
+  defp dedup_key([last], _n, reversed), do: reverse_walk(reversed, [last])
+  defp dedup_key([a, b | rest], n, reversed) do
     if :erlang.element(n, a) == :erlang.element(n, b),
-      do: dedup_key([a | rest], n),
-      else: [a | dedup_key([b | rest], n)]
+      do: dedup_key([a | rest], n, reversed),
+      else: dedup_key([b | rest], n, [a | reversed])
   end
-
-  defp dedup_key(list, _n), do: list
 
   # Two-list merges, as Erlang's: take_left.(h1, h2) is true when list1's
   # head goes first. The merged prefix accumulates in reverse, and the list

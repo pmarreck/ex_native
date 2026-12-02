@@ -81,7 +81,7 @@ fn atom_of(value: &str, ty: Type, representation: Representation<'_>) -> String 
 }
 
 /// `Option<Vec<u8>>`: the value's bytes when it is a binary.
-fn binary_of(value: &str, ty: Type, representation: Representation<'_>) -> String {
+pub(super) fn binary_of(value: &str, ty: Type, representation: Representation<'_>) -> String {
     match (ty, representation.shapes.get(ty)) {
         (Type::Binary, _) if representation.owned_binary => {
             format!("Some(({value}).as_bytes().to_vec())")

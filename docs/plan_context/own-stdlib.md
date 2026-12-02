@@ -109,6 +109,33 @@ These counts use the existing native coverage check and its compiler
 rewrite rules. Build the milestone gate around direct native
 comparisons and their provenance reports.
 
+The independent List source exports all 44 documented arities and the
+pin's undocumented `zip/1`. The source differential compares 2,807 calls
+with pinned BEAM. The native fixture matches 359 output lines and covers
+36 documented arities, including stable sorting with an arity-two
+function or a literal module. The `{:asc, module}` and `{:desc, module}`
+sorter forms still need native comparisons. Both native configurations
+pass the 1,067-line standard-library differential.
+
+The 64,000-entry keyed sort initially overflowed a normal 8 MiB
+process stack. The OTP merge sort now uses the tail-recursive merge
+already used by `:lists.merge/3`. The List module sorter and OTP unique
+sorts also build their output prefixes with tail calls. The native
+fixtures check stable default, function, and module sorting at that
+size and exercise large unique sorts against pinned BEAM.
+
+The native coverage report lists eight documented List arities as
+pending. Six conversions are inlined by the frontend to Erlang BIFs
+that need native definitions. Both Myers arities reach a recursive
+return layout the compiler cannot infer. A separate exhaustive
+comparison of pairs of binary-symbol lists through length six agrees
+with BEAM for the plain diff and an always-matching nested callback
+(16,129 comparisons each). It finds 460 script differences when the
+callback matches only the pair `{0, 1}`. Callback invocation order also
+differs in that mode. Keep the broader oracle when resolving the
+remaining Myers behavior. The undocumented `zip/1` waits for
+`Enum.zip/1`.
+
 For `Stream`, compare lazy callback order, short-circuiting, suspension and
 resumption, finite prefixes of infinite sources, and exactly-once resource
 cleanup on completion, early halt, and failure. Use observable effects

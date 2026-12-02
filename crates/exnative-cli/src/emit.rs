@@ -6210,14 +6210,20 @@ fn expression<'a>(
             exception,
             key: (key, key_type),
             term: (term, term_type),
+            message: (message, message_type),
         } => {
             rust.push_str("{ let _exception = ");
             expression(exception, indices, rust, line, mappings, representation);
             let key = case::value_text(&format!("&_exception.{key}"), *key_type, representation);
             let term = case::value_text(&format!("&_exception.{term}"), *term_type, representation);
+            let message = exception::binary_of(
+                &format!("&_exception.{message}"),
+                *message_type,
+                representation,
+            );
             write!(
                 rust,
-                "; Binary::from_buffer(key_error_message_in(&({key}), &({term})).into_bytes()) }}"
+                "; Binary::from_buffer(({message}).unwrap_or_else(|| key_error_message_in(&({key}), &({term})).into_bytes())) }}"
             )
             .unwrap();
         }

@@ -2794,6 +2794,7 @@ pub enum ExprKind {
         exception: Box<TypedExpr>,
         key: (usize, Type),
         term: (usize, Type),
+        message: (usize, Type),
     },
     Cond(Vec<(TypedExpr, TypedExpr)>),
     ForCollect {
@@ -6967,12 +6968,14 @@ impl Analyzer<'_> {
                     };
                     let key = field("key").ok_or_else(unsupported)?;
                     let term = field("term").ok_or_else(unsupported)?;
+                    let message = field("message").ok_or_else(unsupported)?;
                     return Ok((
                         Type::Binary,
                         ExprKind::KeyExceptionMessage {
                             exception: Box::new(value),
                             key,
                             term,
+                            message,
                         },
                     ));
                 }

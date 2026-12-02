@@ -108,5 +108,18 @@ defmodule NativeStdlibLists do
     end
     IO.inspect({:lists.member(2, [1, 2, 3]), :lists.member(4, [1, 2, 3]), :lists.member(:a, [])})
     IO.inspect(:lists.zf(fn value -> value > 1 end, [1, 2, 3]))
+    large_unique_sorts()
+  end
+
+  defp large_unique_sorts do
+    values = for value <- 1..64_000, do: value
+    ascending = :lists.usort(values)
+    descending = :lists.usort(fn left, right -> left >= right end, values)
+    IO.inspect({length(ascending), List.first(ascending), List.last(ascending)})
+    IO.inspect({length(descending), List.first(descending), List.last(descending)})
+
+    pairs = for index <- 1..128_000, do: {rem(index, 64_000), index}
+    sorted = :lists.ukeysort(1, pairs)
+    IO.inspect({length(sorted), List.first(sorted), List.last(sorted)})
   end
 end

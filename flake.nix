@@ -303,6 +303,7 @@
       # against BEAM (stdlibNative), whose reachability stdlibNativeCoverage
       # reads.
       stdlibNativeApplications = {
+        list = applicationWith ./tests/stdlib/native "list" "NativeStdlibList.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         lists = applicationFor ./tests/stdlib/native "lists" "NativeStdlibLists.main/0" bigintVendor;
         process = applicationFor ./tests/stdlib/native "process" "NativeStdlibProcess.main/0" bigintVendor;
         time = applicationFor ./tests/stdlib/native "time" "NativeStdlibTime.main/0" bigintVendor;
@@ -323,6 +324,9 @@
         LANG = "C.UTF-8";
       } ''
         set -eu
+        elixir -r ${./tests/stdlib/native/list.ex} -e "NativeStdlibList.main()" > list-beam.out
+        ${stdlibNativeApplications.list} > list-native.out
+        diff -u list-beam.out list-native.out
         elixir -r ${./tests/stdlib/native/lists.ex} -e "NativeStdlibLists.main()" > lists-beam.out
         ${stdlibNativeApplications.lists} > lists-native.out
         diff -u lists-beam.out lists-native.out
@@ -376,7 +380,7 @@
           exit 1
         fi
         jq -se 'any(.[]; .code == "EXN-TARGET" and .message == "Process.whereis/1 requires the actor target; build with --actor")' whereis.json > /dev/null
-        echo "native lists, timer, Process, Map, Keyword, Integer, Config, time functions, list subtraction, term order, module info and float formatting agreed with BEAM on $(cat lists-beam.out timer-beam.out process-beam.out process-actor-beam.out map-beam.out keyword-beam.out integer-beam.out config-beam.out time-beam.out time-actor-beam.out subtract-beam.out order-beam.out info-beam.out scientific-beam.out | wc -l) output lines"
+        echo "native List, lists, timer, Process, Map, Keyword, Integer, Config, time functions, list subtraction, term order, module info and float formatting agreed with BEAM on $(cat list-beam.out lists-beam.out timer-beam.out process-beam.out process-actor-beam.out map-beam.out keyword-beam.out integer-beam.out config-beam.out time-beam.out time-actor-beam.out subtract-beam.out order-beam.out info-beam.out scientific-beam.out | wc -l) output lines"
         touch "$out"
       '';
       # Every public function of ExNative's own standard library builds
