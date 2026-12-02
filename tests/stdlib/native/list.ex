@@ -78,9 +78,9 @@ defmodule NativeStdlibList do
   end
 
   defp positions do
-    for count <- 0..6 do
-      list = for item <- 1..count//1, do: item
-      for index <- -8..8 do
+    for count <- Range.new(0, 6) do
+      list = for item <- Range.new(1, count, 1), do: item
+      for index <- Range.new(-8, 8) do
         IO.inspect({
           List.delete_at(list, index),
           List.insert_at(list, index, :new),
@@ -101,18 +101,18 @@ defmodule NativeStdlibList do
   end
 
   defp printable do
-    for codepoint <- -1..128 do
+    for codepoint <- Range.new(-1, 128) do
       IO.inspect({codepoint, List.ascii_printable?([codepoint]),
         List.ascii_printable?([65, codepoint], 1), List.ascii_printable?([65, codepoint], 2)})
     end
     IO.inspect({List.ascii_printable?([65, :invalid]), List.ascii_printable?([65, :invalid], 1)})
     IO.inspect({List.ascii_printable?([65 | :tail]), List.ascii_printable?([65 | :tail], 1)})
     IO.inspect({List.ascii_printable?([65 | :tail], 0), List.ascii_printable?([65 | :tail], 2)})
-    IO.inspect({List.ascii_printable?([], 0), List.ascii_printable?([], 2), List.ascii_printable?(~c"hello")})
+    IO.inspect({List.ascii_printable?([], 0), List.ascii_printable?([], 2), List.ascii_printable?(String.to_charlist("hello"))})
   end
 
   defp large_stable_sort do
-    input = for index <- 1..64_000, do: {rem(73 * index + 11, 257), index}
+    input = for index <- Range.new(1, 64_000), do: {rem(73 * index + 11, 257), index}
     IO.inspect(sort_checksum(List.keysort(input, 0)))
     IO.inspect(sort_checksum(List.keysort(input, 0, NativeStdlibList.Compare)))
     IO.inspect(sort_checksum(List.keysort(input, 0, fn left, right -> left <= right end)))
@@ -125,18 +125,18 @@ defmodule NativeStdlibList do
   end
 
   defp conversions do
-    IO.inspect({List.to_integer(~c"+123"), List.to_integer(~c"-0"), List.to_integer(~c"Ff", 16)})
-    IO.inspect({List.to_integer(~c"9223372036854775808"), List.to_integer(~c"-9223372036854775809")})
-    IO.inspect(List.to_integer(Enum.map(~c"12345", &(&1 + 1))))
+    IO.inspect({List.to_integer(String.to_charlist("+123")), List.to_integer(String.to_charlist("-0")), List.to_integer(String.to_charlist("Ff"), 16)})
+    IO.inspect({List.to_integer(String.to_charlist("9223372036854775808")), List.to_integer(String.to_charlist("-9223372036854775809"))})
+    IO.inspect(List.to_integer(Enum.map(String.to_charlist("12345"), &(&1 + 1))))
 
-    for chars <- [[], ~c"+", [49, 0], [49, 257], [49, :bad], ~c"1_000"] do
+    for chars <- [[], String.to_charlist("+"), [49, 0], [49, 257], [49, :bad], String.to_charlist("1_000")] do
       conversion_result(fn -> List.to_integer(chars) end)
     end
-    conversion_result(fn -> List.to_integer(~c"invalid", 37) end)
+    conversion_result(fn -> List.to_integer(String.to_charlist("invalid"), 37) end)
 
     for chars <- [
-          ~c"1,0", ~c"-0.0", ~c"1.0e-400", ~c"1.7976931348623157e308",
-          ~c"1.7976931348623159e308", ~c".5", ~c"1.0e+", [49, 46, 48, 0, 50],
+          String.to_charlist("1,0"), String.to_charlist("-0.0"), String.to_charlist("1.0e-400"), String.to_charlist("1.7976931348623157e308"),
+          String.to_charlist("1.7976931348623159e308"), String.to_charlist(".5"), String.to_charlist("1.0e+"), [49, 46, 48, 0, 50],
           [49, 46, 48, 0, :bad]
         ] do
       conversion_result(fn ->

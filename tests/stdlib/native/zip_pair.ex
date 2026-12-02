@@ -37,12 +37,13 @@ defmodule ZipPairContract do
     Stream.resource(
       fn -> IO.inspect({:start, label}); 0 end,
       fn index ->
-        if index == total do
-          IO.inspect({:end, label})
-          {:halt, index}
-        else
-          IO.inspect({:read, label, index})
-          {[index], index + 1}
+        case index == total do
+          true ->
+            IO.inspect({:end, label})
+            {:halt, index}
+          false ->
+            IO.inspect({:read, label, index})
+            {[index], index + 1}
         end
       end,
       fn index -> IO.inspect({:close, label, index}) end
@@ -62,8 +63,10 @@ defmodule ZipPairContract do
 
 
   defp fail do
-    Stream.zip_with(source(:left, 2), source(:right, 2), fn _left, _right -> raise ArgumentError, "zip callback" end)
-    |> Enum.to_list()
+    stream = Stream.zip_with(source(:left, 2), source(:right, 2), fn _left, _right ->
+      :erlang.error(ArgumentError.exception("zip callback"))
+    end)
+    Enum.to_list(stream)
   rescue
     error in ArgumentError -> IO.puts(Exception.message(error))
   end

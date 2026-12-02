@@ -8,7 +8,7 @@ defmodule ExNative.Native.EnumSlide do
     do: move(source, first, last, insertion)
 
   def slide(_source, %Range{} = indices, _insertion) do
-    invalid("Enum.slide/3 does not accept ranges with custom steps, got: #{inspect(indices)}")
+    invalid(:erlang.iolist_to_binary(["Enum.slide/3 does not accept ranges with custom steps, got: ", inspect(indices)]))
   end
 
   defp move(source, first, last, target) do
@@ -36,8 +36,10 @@ defmodule ExNative.Native.EnumSlide do
   defp move_normalized(source, first, _last, first), do: Enum.to_list(source)
 
   defp move_normalized(_source, first, last, target) when :erlang.andalso(target > first, target <= last) do
-    invalid("insertion index for slide must be outside the range being moved " <>
-      "(tried to insert #{first}..#{last} at #{target})")
+    invalid(:erlang.iolist_to_binary([
+      "insertion index for slide must be outside the range being moved (tried to insert ",
+      Integer.to_string(first), "..", Integer.to_string(last), " at ", Integer.to_string(target), ")"
+    ]))
   end
 
   defp move_normalized(source, first, last, _target) when first > last, do: Enum.to_list(source)

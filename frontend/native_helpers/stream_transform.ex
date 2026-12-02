@@ -1,4 +1,9 @@
+Code.require_file("../kernel_conditionals.exs", __DIR__)
+
 defmodule ExNative.Native.StreamTransform do
+  import Kernel, except: [and: 2]
+  import ExNative.Frontend.KernelConditionals, only: [and: 2]
+
   @moduledoc false
   @compile {:no_warn_undefined, :exnative_bif}
 

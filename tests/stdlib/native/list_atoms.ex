@@ -1,10 +1,10 @@
 defmodule ListAtomContract do
   def main do
     IO.inspect(List.to_existing_atom([]) === :"")
-    IO.inspect(List.to_existing_atom(~c"Elixir") === Elixir)
-    IO.inspect(List.to_existing_atom(~c"fixed_native_atom") === :fixed_native_atom)
+    IO.inspect(List.to_existing_atom(String.to_charlist("Elixir")) === Elixir)
+    IO.inspect(List.to_existing_atom(String.to_charlist("fixed_native_atom")) === :fixed_native_atom)
 
-    for chars <- [~c"fresh_exnative_atom_20261201", ~c"αβ", [0x1F680], [97, 0, 98], List.duplicate(?q, 255)] do
+    for chars <- [String.to_charlist("fresh_exnative_atom_20261201"), String.to_charlist("αβ"), [0x1F680], [97, 0, 98], List.duplicate(?q, 255)] do
       observe(fn -> List.to_existing_atom(chars) end)
       created = List.to_atom(chars)
       IO.inspect(Atom.to_string(created))
@@ -31,11 +31,11 @@ end
 
 defmodule ListAtomStaticSeeds do
   def main do
-    IO.inspect(Atom.to_string(List.to_existing_atom(~c"Elixir.ListAtomStaticSeeds")))
-    IO.inspect(Atom.to_string(List.to_existing_atom(~c"seed_from_an_unreached_export")))
-    IO.inspect(Atom.to_string(List.to_existing_atom(~c"seed_from_an_unreached_body")))
-    IO.inspect(Atom.to_string(List.to_existing_atom(~c"seed_from_a_pattern")))
-    IO.inspect(Atom.to_string(List.to_existing_atom(~c"seed_inside_a_literal_pair")))
+    IO.inspect(Atom.to_string(List.to_existing_atom(String.to_charlist("Elixir.ListAtomStaticSeeds"))))
+    IO.inspect(Atom.to_string(List.to_existing_atom(String.to_charlist("seed_from_an_unreached_export"))))
+    IO.inspect(Atom.to_string(List.to_existing_atom(String.to_charlist("seed_from_an_unreached_body"))))
+    IO.inspect(Atom.to_string(List.to_existing_atom(String.to_charlist("seed_from_a_pattern"))))
+    IO.inspect(Atom.to_string(List.to_existing_atom(String.to_charlist("seed_inside_a_literal_pair"))))
   end
 
   def seed_from_an_unreached_export, do: :seed_from_an_unreached_body
@@ -86,5 +86,5 @@ defmodule ListAtomActors do
     end
   end
 
-  defp name, do: ~c"native_concurrent_atom_20261202"
+  defp name, do: String.to_charlist("native_concurrent_atom_20261202")
 end

@@ -32,7 +32,7 @@ defmodule StreamChunkContract do
   end
 
   defp run(stream) do
-    IO.inspect({is_struct(stream, Stream), Enumerable.count(stream), Enumerable.slice(stream)})
+    IO.inspect({(case stream do %Stream{} -> true; _ -> false end), Enumerable.count(stream), Enumerable.slice(stream)})
     observe(Enumerable.reduce(stream, {:cont, []}, &collect/2))
   end
 

@@ -23,7 +23,7 @@ end
 
 defmodule NativeIntoContract do
   def main do
-    IO.inspect(Enum.into(1..3, []))
+    IO.inspect(Enum.into(Range.new(1, 3), []))
     IO.inspect(Enum.into([1, 2, 3], [], &scale/1))
     map_snapshot(Enum.into([{:a, 3}, {:a, 4}, {:b, 5}], %{b: 1, c: 2}))
     map_snapshot(Enum.into([3, 4, 5], %{b: 1, c: 2}, &map_item/1))
@@ -59,8 +59,8 @@ defmodule NativeIntoContract do
   end
 
   defp stream_error do
-    Stream.into(source(), %NativeIntoProbeCollector{name: :stream_error}, &fail/1)
-    |> Enum.to_list()
+    stream = Stream.into(source(), %NativeIntoProbeCollector{name: :stream_error}, &fail/1)
+    Enum.to_list(stream)
   rescue
     error in RuntimeError -> IO.puts(Exception.message(error))
   end
@@ -78,7 +78,7 @@ defmodule NativeIntoContract do
 
   defp scale(item), do: item * 10
   defp map_item(item), do: {:a, item}
-  defp fail(2), do: raise("collectable failure")
+  defp fail(2), do: :erlang.error(RuntimeError.exception("collectable failure"))
   defp fail(item), do: item
   defp collect_one(item, acc), do: {:suspend, [item | acc]}
 end

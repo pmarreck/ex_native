@@ -1,5 +1,9 @@
+Code.require_file("default_macro_origins.exs", __DIR__)
+Code.require_file("original_macro_evidence.exs", __DIR__)
+
 defmodule ExNative.Frontend.Stdlib do
   @moduledoc false
+  alias ExNative.Frontend.OriginalMacroEvidence
   # ExNative's own standard library (decision 0010,
   # docs/plan_context/own-stdlib.md). Its modules live in frontend/stdlib as
   # ExNative.Std.<Name>, or in frontend/stdlib/erlang as
@@ -36,6 +40,8 @@ defmodule ExNative.Frontend.Stdlib do
   @doc "Every public module ExNative's standard library provides."
   def provided, do: Map.keys(sources())
 
+  def macro_origins(module), do: :persistent_term.get({__MODULE__, module, :macro_origins}, nil)
+
   @doc """
   The source file of ExNative's own module behind a public module, relative
   to the root of ExNative's source tree, as native stack frames name it:
@@ -67,7 +73,10 @@ defmodule ExNative.Frontend.Stdlib do
       nil ->
         # Our modules compile cleanly. A diagnostic would otherwise reach the
         # user as if it were about their program.
-        {compiled, diagnostics} = Code.with_diagnostics(fn -> Code.compile_file(path) end)
+        {{compiled, trace}, diagnostics} =
+          Code.with_diagnostics(fn ->
+            OriginalMacroEvidence.capture(fn -> Code.compile_file(path) end)
+          end)
 
         if diagnostics != [] do
           details = Enum.map_join(diagnostics, "\n", &"#{&1.severity} at #{inspect(&1.position)}: #{&1.message}")
@@ -81,6 +90,12 @@ defmodule ExNative.Frontend.Stdlib do
         end
 
         renamed = rename(binary)
+        origins =
+          trace
+          |> OriginalMacroEvidence.from_project(defined, binary, path)
+          |> OriginalMacroEvidence.by_function(defined)
+
+        :persistent_term.put({__MODULE__, module, :macro_origins}, origins)
         :persistent_term.put({__MODULE__, module}, renamed)
         renamed
 

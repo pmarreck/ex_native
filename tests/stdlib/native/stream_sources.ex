@@ -31,7 +31,11 @@ defmodule StreamSourcesContract do
   end
 
   defp command(stream) do
-    IO.inspect({is_struct(stream, Stream), is_function(stream, 2)})
+    structured = case stream do
+      %Stream{} -> true
+      _ -> false
+    end
+    IO.inspect({structured, is_function(stream, 2)})
     IO.inspect({Enumerable.count(stream), Enumerable.member?(stream, 1), Enumerable.slice(stream)})
     {:suspended, [], resume} = Enumerable.reduce(stream, {:suspend, []}, fn item, acc -> {:suspend, [item | acc]} end)
     IO.puts("initially suspended")

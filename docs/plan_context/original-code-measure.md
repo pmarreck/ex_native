@@ -29,17 +29,28 @@ Phoenix probe, from the reachable program only:
    marker, and the original-code report gives adapted adapters their
    own count.
 
-`./test` reports the three totals and the most-reached sources. When ours
-replaces a library module, (1) falls; when our frontend expands macros
-with our own `Kernel`, (2) and (3) fall. The check fails once a total
-that reached zero rises again.
+`emit-rust` writes these measures into `reachability.json`, and
+`exn explain-reachability` returns the same evidence. The `original`
+field records library, injected and adapted definitions. The frontend
+attributes observed stock macro expansions to their enclosing definitions
+in `original_macro_expansions`. `unmeasured_macro_functions` lists the
+reached definitions for which the frontend cannot establish a trace,
+including definitions loaded from cached BEAMs. This distinction keeps
+missing trace evidence from counting as an observed zero.
 
-## Status (2026-11-27)
+`tests/original-code/measure.sh` summarizes all four measures and the
+unmeasured definitions for every program the project check emits. New
+project fixtures enter the summary automatically. The script fails if
+a report lacks any required evidence field. The Phoenix probe remains
+outside the project summary.
 
-Kinds 1, 2 and 4 are counted for every program the project check emits,
-from the `original` field of the `reachability.json` that `emit-rust`
-writes beside each one (`tests/original-code/measure.sh`), so new
-fixtures are counted without being listed and a missing report fails
-the check. Kind 3 and the Phoenix probe, whose analysis does not finish
-yet, are open PLAN items; until they land, the report printed by `./test`
-says what it does not cover.
+The r479 project report covers 32 programs. It records zero library
+functions or adapted adapters, six injected definitions, 77 observed
+stock macro expansions, and 57 reached functions without a trace.
+
+The collection gate checks 39 programs in each native build configuration
+after their BEAM differential checks succeed. It requires a zero count
+for each kind of original code and for unmeasured definitions. Its
+controls reject reports with an observed stock macro, an adapted
+definition, an injected definition, an unmeasured function or missing
+evidence. See [the collection milestone](own-stdlib.md).

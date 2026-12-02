@@ -80,11 +80,17 @@ defmodule NativeStreamConstructorReduction do
   defp unfold do
     source = Stream.unfold(1, fn current ->
       IO.inspect({:next, current})
-      if current < 4, do: {current, current + 1}, else: nil
+      case current < 4 do
+        true -> {current, current + 1}
+        false -> nil
+      end
     end)
     reducer = fn item, acc ->
       IO.inspect({:item, item})
-      command = if item == 1, do: :suspend, else: :cont
+      command = case item do
+        1 -> :suspend
+        _ -> :cont
+      end
       {command, item + acc}
     end
 
@@ -100,24 +106,27 @@ defmodule StreamLazyPipelineFixture do
   alias Enumerable, as: Reduce
 
   def main do
-    stream = StreamSource.iterate(1, fn i ->
+    source = StreamSource.iterate(1, fn i ->
       IO.inspect({:next, i})
       i + 1
     end)
-    |> StreamSource.map(fn i ->
+    mapped = StreamSource.map(source, fn i ->
       IO.inspect({:map, i})
       i * 3 + 1
     end)
-    |> StreamSource.filter(fn result ->
+    stream = StreamSource.filter(mapped, fn result ->
       IO.inspect({:filter, result})
       rem(result, 5) == 0
     end)
 
     IO.puts("constructed")
-    IO.inspect({is_struct(stream, Stream), Reduce.count(stream), Reduce.member?(stream, 5), Reduce.slice(stream)})
+    IO.inspect({(case stream do %Stream{} -> true; _ -> false end), Reduce.count(stream), Reduce.member?(stream, 5), Reduce.slice(stream)})
     {:halted, {0, checksum}} = Reduce.reduce(stream, {:cont, {2, 0}}, fn value, {remaining, checksum} ->
       IO.inspect({:yield, value})
-      command = if remaining == 1, do: :halt, else: :cont
+      command = case remaining do
+        1 -> :halt
+        _ -> :cont
+      end
       {command, {remaining - 1, checksum * 33 + value}}
     end)
     IO.inspect(checksum)
@@ -136,17 +145,20 @@ defmodule StreamEnumTakeBoundaries do
   defp take(amount) do
     IO.inspect({:take, amount})
 
-    Stream.resource(
+    source = Stream.resource(
       fn -> IO.puts("start"); 1 end,
       fn state ->
         IO.inspect({:next, state})
-        if state > 4, do: {:halt, state}, else: {[state, state + 1], state + 2}
+        case state > 4 do
+          true -> {:halt, state}
+          false -> {[state, state + 1], state + 2}
+        end
       end,
       &IO.inspect({:cleanup, &1})
     )
-    |> Stream.map(fn item -> IO.inspect({:map, item}); item * 3 end)
-    |> Stream.filter(fn item -> IO.inspect({:filter, item}); rem(item, 2) == 0 end)
-    |> Enum.take(amount)
+    mapped = Stream.map(source, fn item -> IO.inspect({:map, item}); item * 3 end)
+    filtered = Stream.filter(mapped, fn item -> IO.inspect({:filter, item}); rem(item, 2) == 0 end)
+    Enum.take(filtered, amount)
   end
 end
 
@@ -157,26 +169,38 @@ defmodule StreamCleanupErrorOracle do
       stream = Stream.resource(
         fn ->
           IO.puts("start")
-          if failure == :start, do: raise(ArgumentError, "start failed"), else: 0
+          case failure do
+            :start -> :erlang.error(ArgumentError.exception("start failed"))
+            _ -> 0
+          end
         end,
         fn
           0 ->
             IO.puts("producer 0")
-            if failure == :producer, do: raise(ArgumentError, "producer failed"), else: {[10, 11], 1}
+            case failure do
+              :producer -> :erlang.error(ArgumentError.exception("producer failed"))
+              _ -> {[10, 11], 1}
+            end
           1 ->
             IO.puts("producer 1")
             {:halt, 1}
         end,
         fn state ->
           IO.inspect({:cleanup, state})
-          if failure == :cleanup, do: raise(ArgumentError, "cleanup failed"), else: :ok
+          case failure do
+            :cleanup -> :erlang.error(ArgumentError.exception("cleanup failed"))
+            _ -> :ok
+          end
         end
       )
 
       try do
         Enumerable.reduce(stream, {:cont, 0}, fn item, acc ->
           IO.inspect({:consumer, item})
-          if failure == :consumer, do: raise(ArgumentError, "consumer failed"), else: {:cont, item + acc}
+          case failure do
+            :consumer -> :erlang.error(ArgumentError.exception("consumer failed"))
+            _ -> {:cont, item + acc}
+          end
         end)
       rescue
         error in ArgumentError -> IO.puts(Exception.message(error))
@@ -191,21 +215,27 @@ defmodule StreamResourceTransfers do
       stream = Stream.resource(
         fn -> :initial end,
         fn _ ->
-          if reason == :throw, do: throw(:producer), else: {[1, 2], :advanced}
+          case reason do
+            :throw -> throw(:producer)
+            _ -> {[1, 2], :advanced}
+          end
         end,
         fn state ->
           IO.inspect({:cleanup, state})
-          if reason == :override, do: raise(ArgumentError, "cleanup overrides original")
+          case reason do
+            :override -> :erlang.error(ArgumentError.exception("cleanup overrides original"))
+            _ -> nil
+          end
         end
       )
 
       try do
         Enumerable.reduce(stream, {:cont, 0}, fn value, acc ->
           IO.inspect({:reducer, value})
-          if reason == :exit do
-            exit(:consumer)
-          else
-            if reason == :override, do: throw(:consumer), else: {:cont, value + acc}
+          case reason do
+            :exit -> exit(:consumer)
+            :override -> throw(:consumer)
+            _ -> {:cont, value + acc}
           end
         end)
       rescue

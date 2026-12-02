@@ -1,7 +1,7 @@
 defmodule ExNative.Native.StreamSources do
   @moduledoc false
 
-  def duplicate(value, count) when is_integer(count) and count >= 0 do
+  def duplicate(value, count) when :erlang.andalso(is_integer(count), count >= 0) do
     Stream.unfold(count, fn
       0 -> nil
       remaining -> {value, remaining - 1}

@@ -9,7 +9,7 @@ defmodule NativeStdlibEnum do
 
   def transformations do
     IO.inspect(Enum.map([2, 3, 4], &(&1 * 2)))
-    IO.inspect(Enum.map(9..3//-3, &(&1 + 1)))
+    IO.inspect(Enum.map(Range.new(9, 3, -3), &(&1 + 1)))
     IO.inspect(Enum.filter([7, 10, 11], &(rem(&1, 2) == 0)))
     IO.inspect(Enum.flat_map([2, 3, 4], &[&1, -&1]))
     IO.inspect(Enum.each([2, 4], fn item -> IO.inspect({:each, item}) end))

@@ -31,7 +31,7 @@ defmodule NativeStdlibMap do
     %{map | key => 1, "a" => 2}
   end
 
-  defp update_with_literal_binary_key(map), do: %{map | "" <> "z" => 1, "a" => 2}
+  defp update_with_literal_binary_key(map), do: %{map | <<"", "z">> => 1, "a" => 2}
 
   defp batch_updates do
     original = %{"a" => 1, "b" => 2}
@@ -93,7 +93,7 @@ defmodule NativeStdlibMap do
     IO.inspect({map_size(inserted), taken, map_size(smaller), Map.fetch(smaller, shorter)})
     IO.inspect(Map.new(Map.to_list(map)) === map)
 
-    hashed = Map.new(for index <- 1..64, do: {[index], 3 * index})
+    hashed = Map.new(for index <- Range.new(1, 64), do: {[index], 3 * index})
     last = list_key(64, :empty)
     IO.inspect({map_size(hashed), Map.fetch(hashed, last), Map.fetch(hashed, list_key(65, :empty))})
     replaced = Map.put(hashed, last, -1)
@@ -184,7 +184,9 @@ defmodule NativeStdlibMap do
     IO.inspect({original.a, original.b, updated.a, updated.b})
 
     original_tree = %{left: %{n: 1}, right: %{n: 1}}
-    tree = update_in(original_tree.left.n, &(&1 + original_tree.right.n))
+    tree = Map.update!(original_tree, :left, fn left ->
+      Map.update!(left, :n, &(&1 + original_tree.right.n))
+    end)
     IO.inspect({original_tree.left.n, original_tree.right.n, tree.left.n, tree.right.n})
 
     changed = Map.update!(original, :a, &Integer.to_string/1)
@@ -199,15 +201,15 @@ defmodule NativeStdlibMap do
       error in KeyError ->
         # Either order is valid for the two keys in the rendered map.
         prefix = "key :missing not found in:\n\n    "
-        forward = prefix <> "%{update_snapshot_first: 1, update_snapshot_second: 2}\n"
-        reverse = prefix <> "%{update_snapshot_second: 2, update_snapshot_first: 1}\n"
+        forward = :erlang.iolist_to_binary([prefix, "%{update_snapshot_first: 1, update_snapshot_second: 2}\n"])
+        reverse = :erlang.iolist_to_binary([prefix, "%{update_snapshot_second: 2, update_snapshot_first: 1}\n"])
         message = Exception.message(error)
-        true = (message == forward or message == reverse)
+        true = :erlang.orelse(message == forward, message == reverse)
         IO.inspect({error.key, entries(error.term)})
     end
 
     try do
-      Map.update!(original, :a, fn _ -> raise ArgumentError, "callback failed" end)
+      Map.update!(original, :a, fn _ -> :erlang.error(ArgumentError.exception("callback failed")) end)
     rescue
       error in ArgumentError -> IO.puts(Exception.message(error))
     end

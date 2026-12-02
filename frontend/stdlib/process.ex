@@ -104,7 +104,7 @@ defmodule ExNative.Std.Process do
   def send_after(dest, message, time), do: :erlang.send_after(time, dest, message, [])
   def send_after(dest, message, time, options), do: :erlang.send_after(time, dest, message, options)
 
-  def sleep(timeout) when is_integer(timeout) and timeout >= 0 when timeout == :infinity do
+  def sleep(timeout) when :erlang.andalso(is_integer(timeout), timeout >= 0) when timeout == :infinity do
     receive do
     after
       timeout -> :ok

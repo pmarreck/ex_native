@@ -3,14 +3,14 @@ defmodule ExNative.Native.EnumTake do
 
   def take(_enumerable, 0), do: []
 
-  def take(enumerable, amount) when is_integer(amount) and amount > 0 do
+  def take(enumerable, amount) when :erlang.andalso(is_integer(amount), amount > 0) do
     {_status, {_remaining, items}} =
       Enumerable.reduce(enumerable, {:cont, {amount, []}}, &take_item/2)
 
     :lists.reverse(items)
   end
 
-  def take(enumerable, amount) when is_integer(amount) and amount < 0 do
+  def take(enumerable, amount) when :erlang.andalso(is_integer(amount), amount < 0) do
     {_status, items} =
       Enumerable.reduce(enumerable, {:cont, []}, fn item, items -> {:cont, [item | items]} end)
 

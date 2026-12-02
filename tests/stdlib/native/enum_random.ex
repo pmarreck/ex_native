@@ -8,24 +8,24 @@ defmodule NativeEnumRandomContract do
     IO.inspect(:rand.uniform(340_282_366_920_938_463_463_374_607_431_768_211_457))
     IO.inspect(:rand.uniform())
     IO.inspect(Enum.random([:a, :b, :c, :d]))
-    IO.inspect(Enum.random(17..80//3))
-    IO.inspect(Enum.random(15..-200//-8))
+    IO.inspect(Enum.random(Range.new(17, 80, 3)))
+    IO.inspect(Enum.random(Range.new(15, -200, -8)))
     IO.inspect(Enum.random(%{a: 1}))
     IO.inspect(Enum.random(source()))
     IO.inspect(Enum.take_random(source(), 0))
     IO.inspect(Enum.take_random([], 23))
     IO.inspect(Enum.take_random(source(), 1))
     IO.inspect(Enum.take_random(source(), 3))
-    IO.inspect(Enum.take_random(1..5, 30))
-    IO.inspect(sample_checksum(Enum.take_random(1..200, 128)))
-    IO.inspect(sample_checksum(Enum.take_random(1..200, 129)))
-    IO.inspect(Enum.take_random(10..30//2, 4))
+    IO.inspect(Enum.take_random(Range.new(1, 5), 30))
+    IO.inspect(sample_checksum(Enum.take_random(Range.new(1, 200), 128)))
+    IO.inspect(sample_checksum(Enum.take_random(Range.new(1, 200), 129)))
+    IO.inspect(Enum.take_random(Range.new(10, 30, 2), 4))
     empty()
     :rand.seed(:exs64, {3, 41, 59})
     IO.inspect({:legacy, :rand.uniform(1), :rand.uniform(9), :rand.uniform(1_234_567_891)})
     IO.inspect(:rand.uniform(18_446_744_073_709_551_615))
     IO.inspect(:rand.uniform(340_282_366_920_938_463_463_374_607_431_768_211_456))
-    IO.inspect(Enum.take_random(1..80, 5))
+    IO.inspect(Enum.take_random(Range.new(1, 80), 5))
     IO.inspect(:rand.uniform())
     :ok
   end
@@ -33,7 +33,9 @@ defmodule NativeEnumRandomContract do
   defp sample_checksum(items) do
     checksum = Enum.reduce(items, 0, fn
       item, acc when is_integer(item) -> rem(acc * 131 + item, 1_000_000_007)
-      item, _ -> raise "unexpected sample entry: #{inspect(item)}"
+      item, _ ->
+        message = :erlang.iolist_to_binary(["unexpected sample entry: ", inspect(item)])
+        :erlang.error(RuntimeError.exception(message))
     end)
     {length(items), checksum}
   end

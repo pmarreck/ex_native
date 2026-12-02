@@ -45,7 +45,7 @@ defmodule NativeZipGroupContract do
 
   defp fail_mapper do
     stream = Stream.zip_with([source(:one, 4), source(:two, 4), source(:three, 4)], fn
-      [1, 1, 1] -> raise "row mapper error"
+      [1, 1, 1] -> :erlang.error(RuntimeError.exception("row mapper error"))
       values -> Enum.sum(values)
     end)
     Enum.to_list(stream)

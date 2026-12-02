@@ -1,4 +1,9 @@
+Code.require_file("../kernel_conditionals.exs", __DIR__)
+
 defmodule ExNative.Std.Map do
+  import Kernel, except: [if: 2, and: 2]
+  import ExNative.Frontend.KernelConditionals, only: [if: 2, and: 2]
+
   @compile {:no_warn_undefined, :exnative_bif}
   @moduledoc false
   # ExNative's own Map (decision 0010), written from Elixir's documented
@@ -75,7 +80,7 @@ defmodule ExNative.Std.Map do
   def fetch!(map, key) do
     case map do
       %{^key => value} -> value
-      %{} -> raise KeyError, key: key, term: map
+      %{} -> :erlang.error(%KeyError{key: key, term: map})
       other -> :erlang.error({:badmap, other}, [map, key])
     end
   end
@@ -107,7 +112,7 @@ defmodule ExNative.Std.Map do
   end
 
   def replace!(map, key, value) do
-    if :erlang.is_map_key(key, map), do: :maps.put(key, value, map), else: raise(KeyError, key: key, term: map)
+    if :erlang.is_map_key(key, map), do: :maps.put(key, value, map), else: :erlang.error(%KeyError{key: key, term: map})
   end
 
   def replace_lazy(map, key, fun) when is_map(map) and is_function(fun, 1) do
@@ -132,7 +137,7 @@ defmodule ExNative.Std.Map do
   defp update_lookup!(map, key, fun) do
     case map do
       %{^key => value} -> :maps.put(key, fun.(value), map)
-      %{} -> raise KeyError, key: key, term: map
+      %{} -> :erlang.error(%KeyError{key: key, term: map})
       other -> :erlang.error({:badmap, other}, [map, key, fun])
     end
   end
@@ -148,7 +153,7 @@ defmodule ExNative.Std.Map do
   def get_and_update!(map, key, fun) when is_function(fun, 1) do
     case map do
       %{^key => value} -> apply_update(map, key, value, fun)
-      %{} -> raise KeyError, key: key, term: map
+      %{} -> :erlang.error(%KeyError{key: key, term: map})
       other -> :erlang.error({:badmap, other}, [map, key, fun])
     end
   end
@@ -157,7 +162,9 @@ defmodule ExNative.Std.Map do
     case fun.(current) do
       {get, update} -> {get, :maps.put(key, update, map)}
       :pop -> {current, :maps.remove(key, map)}
-      other -> raise RuntimeError, "the given function must return a two-element tuple or :pop, got: " <> inspect(other)
+      other ->
+        message = :erlang.iolist_to_binary(["the given function must return a two-element tuple or :pop, got: ", inspect(other)])
+        :erlang.error(RuntimeError.exception(message))
     end
   end
 
@@ -177,7 +184,7 @@ defmodule ExNative.Std.Map do
   def pop!(map, key) do
     case :maps.take(key, map) do
       {value, rest} -> {value, rest}
-      :error -> raise KeyError, key: key, term: map
+      :error -> :erlang.error(%KeyError{key: key, term: map})
     end
   end
 

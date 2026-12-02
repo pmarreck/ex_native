@@ -3,7 +3,7 @@ Code.require_file("native_helper_selection.exs", __DIR__)
 Code.require_file("map_paths.exs", __DIR__)
 
 defmodule ExNative.Frontend.Exchange do
-  alias ExNative.Frontend.{Bindings, Capture, Closures, EnumerableDelegates, MapPaths, NativeHelperSelection, Stdlib}
+  alias ExNative.Frontend.{Bindings, Capture, Closures, EnumerableDelegates, MapPaths, NativeHelperSelection, OriginalMacroEvidence, Stdlib}
 
   # Matches the compiler's frame limit.
   @max_frame 512 * 1024 * 1024
@@ -176,11 +176,14 @@ defmodule ExNative.Frontend.Exchange do
 
   defp native_helper_module(file) do
     source = Path.join("native_helpers", file)
-    {compiled, diagnostics} = Code.with_diagnostics(fn -> Code.compile_file(Path.join(__DIR__, source)) end)
+    {{compiled, trace}, diagnostics} =
+      Code.with_diagnostics(fn ->
+        OriginalMacroEvidence.capture(fn -> Code.compile_file(Path.join(__DIR__, source)) end)
+      end)
     if diagnostics != [], do: raise(ArgumentError, "#{source} failed to compile cleanly")
 
     infos =
-      Map.new(Capture.compiled_modules(compiled), fn {module, info} ->
+      Map.new(Capture.compiled_modules(compiled, {:project, trace}), fn {module, info} ->
         {Stdlib.public(module), Map.put(info, :project_source, Path.join("frontend", source))}
       end)
 
@@ -240,6 +243,7 @@ defmodule ExNative.Frontend.Exchange do
             do: Map.put(definition, :adapter_fallback, true),
             else: definition
         definition = with_provenance(definition, info, meta)
+        definition = with_macro_origins(definition, info, key)
 
         if name == :inspect and arity == 2 and String.starts_with?(module, "Inspect.")
             and ignores_inspect_options?(clauses) do
@@ -401,7 +405,8 @@ defmodule ExNative.Frontend.Exchange do
       compiled = Capture.compiled_modules(for(module <- called, do: {module, Stdlib.binary(module)}))
       infos =
         Map.new(compiled, fn {module, info} ->
-          {module, Map.merge(info, %{project_source: info.file, stdlib: true, relative_file: Stdlib.relative_file(Stdlib.public(module))})}
+          {module, Map.merge(info, %{project_source: info.file, stdlib: true, relative_file: Stdlib.relative_file(Stdlib.public(module)),
+            original_macro_origins: Stdlib.macro_origins(module)})}
         end)
       definitions = module_definitions(infos, nil)
       definitions ++ stdlib_definitions(definitions, modules, added ++ called)
@@ -414,6 +419,20 @@ defmodule ExNative.Frontend.Exchange do
   defp module_reference?(value, module) when is_map(value), do: module_reference?(Map.values(value), module)
   defp module_reference?(value, module) when is_list(value), do: Enum.any?(value, &module_reference?(&1, module))
   defp module_reference?(_value, _module), do: false
+
+  defp with_macro_origins(definition, %{original_macro_origins: origins}, function) when is_map(origins) do
+    entries =
+      Map.new(Map.get(origins, function, %{}), fn {{module, name, arity}, count} ->
+        {Exception.format_mfa(module, name, arity), count}
+      end)
+
+    Map.put(definition, :original_macro_expansions, entries)
+  end
+
+  defp with_macro_origins(definition, %{erlang_natives: _}, _function),
+    do: Map.put(definition, :original_macro_expansions, %{})
+
+  defp with_macro_origins(definition, _info, _function), do: definition
 
   defp library_definitions(source, modules) do
     libraries = [

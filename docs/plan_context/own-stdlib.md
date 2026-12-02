@@ -91,8 +91,9 @@ implementations. Pin independent comparisons for relevant edge cases and
 confirm that none of these paths compile original library code. The native
 standard-library coverage check now also derives and reports the pinned
 collection inventory, including modules without an ExNative implementation.
-The milestone gate for required differential coverage and provenance is
-still a separate PLAN item.
+The milestone gate reads the reports from the selected collection
+programs once their differential checks pass. It checks the complete
+inventory and rejects original code or missing provenance evidence.
 
 Pinned Elixir 1.20.5 documents 40 public `Map` arities, 44 `List` arities,
 108 `Enum` arities, and 48 `Stream` arities once defaults are expanded.
@@ -119,12 +120,12 @@ Enumerable callbacks. The source differential also compares 4,700
 Enumerable calls against pinned BEAM. The mixed list/range comprehension
 continues to use the native projection and delegate fallback.
 
-The compiler requires proof that a typed dictionary lacks an atom
-`:__struct__` tag before it dispatches to ordinary map enumeration. A map
-with an unresolved tag is diagnosed instead of traversed as an ordinary
+At r465, the compiler required proof that a typed dictionary lacked an atom
+`:__struct__` tag before it dispatched to ordinary map enumeration. A map
+with an unresolved tag was diagnosed instead of traversed as an ordinary
 map. Full tagged-map and protocol-error behavior, native Stream sources,
-and the remaining built-in implementations still need work. The
-whole-definition check cannot count macro-injected expressions.
+and other built-in implementations were outside that check. Its
+whole-definition evidence did not yet measure macro-injected expressions.
 
 The r461 standard-library and upstream reports match 40 Map arities,
 12 List arities, one Enum arity, and zero Enumerable or Stream arities.
@@ -308,9 +309,8 @@ The order-sensitive checksum folds values with
 `rem(acc * 33 + value, 1_000_000_007)`. The sort folds `257 * key + i`
 and sums its per-sort checksums modulo the same constant. The reference
 sort also checks the entire ordering by grouping the unsorted input by
-key and concatenating the groups in key order. The benchmark harness
-includes stable tuple-key sort and the range/custom Enumerable workload.
-It still needs the Stream workloads.
+key and concatenating the groups in key order. The seven-workload runner
+includes the lazy early-halt pipeline and the original π algorithm.
 
 Compare verified native and pinned BEAM runs with the same inputs and CPU
 affinity, interleave the launches, and retain raw samples. The goal calls
@@ -515,6 +515,30 @@ check depends on the successful differential runs. Dropping the
 timer report fails with the missing `Stream.timer/1` diagnostic.
 Full `./test` passed all 74 Nix checks and five host checks in
 24m39s.
+
+r479's collection provenance gate checks 39 native programs in each
+configuration after they agree with pinned BEAM. Each report must
+contain zero reached original library or adapted definitions, zero
+definitions and expressions injected by stock macros, and zero
+functions with unmeasured macro expressions. The gate rejects an
+actual stock `Kernel.update_in/2` expansion and the existing adapted
+String Myers adapter. Additional controls exercise injected, unknown,
+and absent evidence.
+
+Both collection configurations match 3,226 output lines. They include
+all 59 pinned Map doctests and eight selected Map tests. Their generated
+assertion wrappers call independently implemented operations. The
+original `StreamingPi` module is byte-for-byte intact and exercised
+through direct and protocol-based consumption and its command-line
+entry. Resource tests cover laziness, suspension and continuation,
+early halt, and exactly-once cleanup on completion, halt, and failure.
+
+Full `./test` passed all 74 Nix checks and five host checks in 11m28s.
+The first run caught the isolated struct-renaming fixture's missing
+tracer dependencies. The fixture now copies the frontend's sibling
+modules into its isolated directory. The final run used Nix's
+evaluation cache disabled for that invocation to prevent its SQLite
+write lock from serializing the ARM64 host check behind the Nix graph.
 
 The earlier order was based on reach. The original-code measure shows the project
 fixtures and the Phoenix probe reaching most. The first measure (r421,
@@ -921,7 +945,7 @@ prints for `from_struct/1` with a module and for `drop/2`, `split/2`, and
   improper list keys, exact integer and float identity, signed zero,
   pinned and literal map patterns, hashed lookups, replacement, merge,
   intersection, removal, and sorted inspection.
-- The Map fixture's reachability report records
-  `NativeStdlibMap.Record.__struct__/0` as a definition injected by
-  Kernel. The milestone's provenance work also includes accounting for
-  Kernel macro expansions inside the standard-library functions.
+- The collection provenance check includes the Map fixture, the pinned
+  Map tests and doctests, and the native dot-path update fixture. The
+  equivalent fixture with stock `Kernel` dot-path macros supplies the
+  control for original macro expansions.

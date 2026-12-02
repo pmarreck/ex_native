@@ -45,7 +45,7 @@ defmodule StreamStatefulContract do
   end
 
   defp suspend_inside(stream) do
-    IO.inspect({is_struct(stream, Stream), Enumerable.count(stream)})
+    IO.inspect({(case stream do %Stream{} -> true; _ -> false end), Enumerable.count(stream)})
     {:suspended, [first], resume} = Enumerable.reduce(stream, {:cont, []}, &suspend_item/2)
     IO.inspect({:first, first})
     {:suspended, [second], resume} = resume.({:cont, []})

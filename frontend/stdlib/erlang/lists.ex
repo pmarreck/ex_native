@@ -1,4 +1,9 @@
+Code.require_file("../../kernel_conditionals.exs", __DIR__)
+
 defmodule ExNative.Std.Erlang.Lists do
+  import Kernel, except: [if: 2, and: 2, or: 2]
+  import ExNative.Frontend.KernelConditionals, only: [if: 2, and: 2, or: 2]
+
   @moduledoc false
   # ExNative's own lists (decision 0010), written from Erlang's documented
   # behavior and observed results, and verified against Erlang's lists on
@@ -14,8 +19,6 @@ defmodule ExNative.Std.Erlang.Lists do
   # The intrinsic is native only: on BEAM, the frontend's compiler never
   # sees a definition of it.
   @compile {:no_warn_undefined, :exnative_bif}
-
-  @max_small 0x7FFFFFFFFFFFFFF
 
   def keyfind(key, n, list) do
     key_arguments(n, list)
@@ -55,7 +58,7 @@ defmodule ExNative.Std.Erlang.Lists do
 
   # A valid position searches lazily, so an improper tail fails only if the
   # search reaches it. An invalid position also reports the list's shape.
-  defp key_arguments(n, list) when is_integer(n) and n > @max_small do
+  defp key_arguments(n, list) when is_integer(n) and n > 0x7FFFFFFFFFFFFFF do
     case list_shape(list) do
       :proper -> :exnative_bif.argument_error("")
       :improper -> :exnative_bif.argument_error("  * 3rd argument: not a proper list\n")

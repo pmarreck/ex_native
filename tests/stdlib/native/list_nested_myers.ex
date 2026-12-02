@@ -41,7 +41,7 @@ defmodule NestedMyersContract do
   defp failure do
     List.myers_difference([1, 2], [3, 4], fn a, b ->
       IO.inspect({:failure, a, b})
-      raise ArgumentError, "diff callback"
+      :erlang.error(ArgumentError.exception("diff callback"))
     end)
   rescue
     error in ArgumentError -> IO.puts(Exception.message(error))

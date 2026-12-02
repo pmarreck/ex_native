@@ -1,4 +1,9 @@
+Code.require_file("../kernel_conditionals.exs", __DIR__)
+
 defmodule ExNative.Std.List do
+  import Kernel, except: [if: 2, and: 2]
+  import ExNative.Frontend.KernelConditionals, only: [if: 2, and: 2]
+
   @moduledoc false
   @compile {:no_warn_undefined, :exnative_bif}
 
@@ -51,8 +56,10 @@ defmodule ExNative.Std.List do
   def keyfind!(list, key, index) do
     case :lists.keyfind(key, index + 1, list) do
       false ->
-        message = "key #{inspect(key)} at position #{index} not found in: #{inspect(list)}"
-        raise KeyError, key: key, term: list, message: message
+        message =
+          :erlang.iolist_to_binary(["key ", inspect(key), " at position ", Integer.to_string(index),
+                                    " not found in: ", inspect(list)])
+        :erlang.error(%KeyError{key: key, term: list, message: message})
       tuple -> tuple
     end
   end

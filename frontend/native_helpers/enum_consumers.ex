@@ -1,4 +1,9 @@
+Code.require_file("../kernel_conditionals.exs", __DIR__)
+
 defmodule ExNative.Native.EnumConsumers do
+  import Kernel, except: [and: 2]
+  import ExNative.Frontend.KernelConditionals, only: [and: 2]
+
   def all?(enumerable), do: all?(enumerable, fn item -> item end)
 
   def all?(enumerable, predicate) do
@@ -68,7 +73,10 @@ defmodule ExNative.Native.EnumConsumers do
   defp stop_at_limit(size, size), do: {:halt, size}
   defp stop_at_limit(size, _limit), do: {:cont, size}
 
-  defp bad_limit(limit), do: raise(ArgumentError, "expected limit to be greater than 0, got: #{limit}")
+  defp bad_limit(limit) do
+    message = :erlang.iolist_to_binary(["expected limit to be greater than 0, got: ", Integer.to_string(limit)])
+    :erlang.error(ArgumentError.exception(message))
+  end
 
   def empty?([]), do: true
   def empty?([_ | _]), do: false

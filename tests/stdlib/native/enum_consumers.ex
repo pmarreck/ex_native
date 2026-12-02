@@ -5,9 +5,9 @@ defmodule EnumConsumerContract do
     IO.inspect(Enum.all?(source([2, 4, 3, 6]), &even/1))
     IO.inspect(Enum.any?(source([1, 3, 4, 6]), &even/1))
 
-    IO.inspect({Enum.count(2..10//2), Enum.count(%{a: 1, b: 2})})
+    IO.inspect({Enum.count(Range.new(2, 10, 2)), Enum.count(%{a: 1, b: 2})})
     IO.inspect(Enum.count(source([2, 4, 3, 6]), &even/1))
-    IO.inspect({Enum.count_until(2..10//2, 3), Enum.count_until(2..10//2, 30)})
+    IO.inspect({Enum.count_until(Range.new(2, 10, 2), 3), Enum.count_until(Range.new(2, 10, 2), 30)})
     IO.inspect(Enum.count_until(source([2, 4, 3, 6]), 2))
     IO.inspect(Enum.count_until(source([1, 2, 3, 4]), &even/1, 1))
     observe_bad_limit(fn -> Enum.count_until([], 0) end)

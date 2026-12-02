@@ -110,7 +110,7 @@ defmodule StreamTransformsContract do
   defp collect(item, acc), do: {:cont, [item | acc]}
 
   defp protocol(stream) do
-    IO.inspect({is_struct(stream, Stream), is_function(stream, 2)})
+    IO.inspect({(case stream do %Stream{} -> true; _ -> false end), is_function(stream, 2)})
     IO.inspect({Enumerable.count(stream), Enumerable.member?(stream, 0), Enumerable.slice(stream)})
   end
 

@@ -36,7 +36,7 @@ defmodule MapPathContract do
   end
 
   defp check_error(original) do
-    update_in(original.left.value, fn _ -> raise ArgumentError, "callback failed" end)
+    update_in(original.left.value, fn _ -> :erlang.error(ArgumentError.exception("callback failed")) end)
   rescue
     error in ArgumentError -> IO.puts(Exception.message(error))
   end

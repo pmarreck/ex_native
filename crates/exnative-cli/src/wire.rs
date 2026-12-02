@@ -82,6 +82,9 @@ pub struct Function {
     /// Where original Elixir or Erlang code came from, if it did.
     #[serde(default)]
     pub provenance: Option<String>,
+    /// Verified standard macro expansions attributed to this definition.
+    #[serde(default)]
+    pub original_macro_expansions: Option<BTreeMap<String, u64>>,
     pub public: bool,
     #[serde(default)]
     pub direct_float_frame: Option<DirectFloatFrame>,

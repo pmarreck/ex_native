@@ -1,14 +1,20 @@
 defmodule CycleTimersContract do
   def main do
     IO.inspect(Enum.take(Stream.cycle([1, 2, 3]), 8))
-    IO.inspect(Enum.take(Stream.cycle(7..8), 5))
+    IO.inspect(Enum.take(Stream.cycle(Range.new(7, 8)), 5))
     IO.inspect(Enum.take(Stream.cycle(source(:normal, 2)), 5))
     initial_halt()
     empty_list()
     empty_source()
     changing_source()
 
-    IO.inspect({is_function(Stream.interval(0), 2), is_struct(Stream.timer(0), Stream)})
+    interval = Stream.interval(0)
+    timer = Stream.timer(0)
+    timer_is_struct = case timer do
+      %Stream{} -> true
+      _ -> false
+    end
+    IO.inspect({is_function(interval, 2), timer_is_struct})
     IO.inspect(Enum.take(Stream.interval(0), 4))
     IO.inspect(Enum.to_list(Stream.timer(0)))
     {:suspended, [], resume} = Enumerable.reduce(Stream.timer(:infinity), {:suspend, []}, &collect/2)

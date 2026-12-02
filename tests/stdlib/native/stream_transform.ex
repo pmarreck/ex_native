@@ -44,13 +44,13 @@ defmodule StreamTransformOracle do
         IO.inspect({:step, item, acc})
         case {mode, item} do
           {:stop, 2} -> {:halt, acc}
-          {:raise, 2} -> raise "step error"
+          {:raise, 2} -> :erlang.error(RuntimeError.exception("step error"))
           _ -> {source(:inner, [item * 10, item * 10 + 1]), acc + item}
         end
       end,
       fn acc -> IO.inspect({:last, acc}); {source(:last, [100]), acc + 10} end,
       fn state -> IO.inspect({:close_transform, state}) end)
-    IO.inspect({:created, is_struct(stream, Stream), is_function(stream, 2)})
+    IO.inspect({:created, (case stream do %Stream{} -> true; _ -> false end), is_function(stream, 2)})
     stream
   end
 

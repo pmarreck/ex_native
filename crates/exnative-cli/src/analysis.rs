@@ -1941,6 +1941,8 @@ pub struct Reachability {
     /// `injected:Module` for definitions a standard macro added, and
     /// `adapted:Module` for runtime ports (see docs/plan_context/original-code-measure.md).
     pub original: BTreeMap<String, BTreeSet<String>>,
+    pub original_macro_expansions: BTreeMap<String, BTreeMap<String, u64>>,
+    pub unmeasured_macro_functions: BTreeSet<String>,
 }
 
 pub struct LoweredFunction {
@@ -3889,6 +3891,8 @@ fn lower_functions<'a>(
                 capabilities: BTreeMap::new(),
                 dependencies: Vec::new(),
                 original: BTreeMap::new(),
+                original_macro_expansions: BTreeMap::new(),
+                unmeasured_macro_functions: BTreeSet::new(),
             },
         };
         analyzer.visit(entry, &[], span)?;
@@ -4654,6 +4658,22 @@ impl Analyzer<'_> {
                 .entry(source.clone())
                 .or_default()
                 .insert(id.to_string());
+        }
+        // Count an expansion once, in the definition whose body contained it.
+        if !function.lifted {
+            match &function.original_macro_expansions {
+                Some(expansions) if !expansions.is_empty() => {
+                    self.reachability
+                        .original_macro_expansions
+                        .insert(id.to_string(), expansions.clone());
+                }
+                None => {
+                    self.reachability
+                        .unmeasured_macro_functions
+                        .insert(id.to_string());
+                }
+                Some(_) => {}
+            }
         }
         let receivers = match function.implementation.as_ref() {
             Some(Implementation::Direct { params, .. }) => literals

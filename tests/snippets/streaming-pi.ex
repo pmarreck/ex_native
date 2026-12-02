@@ -40,7 +40,7 @@ end
 defmodule NativeStreamingPi do
   def main do
     [count] = System.argv()
-    digits = StreamingPi.stream() |> Enum.take(String.to_integer(count))
+    digits = Enum.take(StreamingPi.stream(), String.to_integer(count))
     IO.inspect(digits, width: :infinity)
   end
 end
@@ -49,11 +49,11 @@ defmodule NativeStreamingPiCli do
   alias StreamingPi, as: Pi
 
   def main do
-    count = System.argv() |> List.first() |> String.to_integer()
-    IO.puts(:stderr, "Computing first #{count} digits of Pi...")
-    raw_string = Pi.stream() |> Enum.take(count) |> Enum.join()
+    count = String.to_integer(List.first(System.argv()))
+    IO.puts(:stderr, :erlang.iolist_to_binary(["Computing first ", Integer.to_string(count), " digits of Pi..."]))
+    raw_string = Enum.join(Enum.take(Pi.stream(), count))
     <<_three, rest::binary>> = raw_string
-    IO.puts "3.#{rest}"
+    IO.puts(:erlang.iolist_to_binary(["3.", rest]))
   end
 end
 
@@ -66,7 +66,10 @@ defmodule StreamingPiResourceReduction do
   defp digits(0), do: []
   defp digits(count) when count > 0 do
     {:halted, {0, reversed}} = Enumerable.reduce(StreamingPi.stream(), {:cont, {count, []}}, fn digit, {left, acc} ->
-      status = if left == 1, do: :halt, else: :cont
+      status = case left do
+        1 -> :halt
+        _ -> :cont
+      end
       {status, {left - 1, [digit | acc]}}
     end)
 

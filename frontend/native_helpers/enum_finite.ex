@@ -1,4 +1,5 @@
 defmodule ExNative.Native.EnumFinite do
+
   @moduledoc false
   @compile {:no_warn_undefined, :exnative_bif}
   alias ExNative.Native.EnumConsumers
@@ -29,18 +30,16 @@ defmodule ExNative.Native.EnumFinite do
   end
 
   def concat(enumerables) do
-    enumerables
-    |> EnumConsumers.reduce_while([], fn enumerable, reversed ->
+    reversed = EnumConsumers.reduce_while(enumerables, [], fn enumerable, reversed ->
       {:cont, prepend(enumerable, reversed)}
     end)
-    |> :lists.reverse()
+    :lists.reverse(reversed)
   end
 
   def concat(left, right) do
     reversed = prepend(left, [])
 
-    prepend(right, reversed)
-    |> :lists.reverse()
+    :lists.reverse(prepend(right, reversed))
   end
 
   def dedup_by(enumerable, mapper) do
@@ -55,8 +54,9 @@ defmodule ExNative.Native.EnumFinite do
     :lists.reverse(reversed)
   end
 
-  def drop(enumerable, count) when is_integer(count) and count < 0 do
-    enumerable |> prepend([]) |> discard_prefix(-count) |> :lists.reverse()
+  def drop(enumerable, count) when :erlang.andalso(is_integer(count), count < 0) do
+    reversed = prepend(enumerable, [])
+    :lists.reverse(discard_prefix(reversed, -count))
   end
 
   def drop(enumerable, count) when is_integer(count) do
@@ -72,23 +72,24 @@ defmodule ExNative.Native.EnumFinite do
   defp discard_prefix([], _count), do: []
   defp discard_prefix([_ | rest], count), do: discard_prefix(rest, count - 1)
 
-  def drop_every(enumerable, 0), do: enumerable |> prepend([]) |> :lists.reverse()
+  def drop_every(enumerable, 0), do: :lists.reverse(prepend(enumerable, []))
   def drop_every(_enumerable, 1), do: []
 
-  def drop_every(enumerable, interval) when is_integer(interval) and interval > 1 do
+  def drop_every(enumerable, interval) when :erlang.andalso(is_integer(interval), interval > 1) do
     periodic(enumerable, interval, fn _item, output -> output end, fn item, output -> [item | output] end)
   end
 
   def take_every(_enumerable, 0), do: []
 
-  def take_every(enumerable, interval) when is_integer(interval) and interval > 0 do
+  def take_every(enumerable, interval) when :erlang.andalso(is_integer(interval), interval > 0) do
     periodic(enumerable, interval, fn item, output -> [item | output] end, fn _item, output -> output end)
   end
 
   def map_every(enumerable, 0, mapper) when is_function(mapper, 1),
-    do: enumerable |> prepend([]) |> :lists.reverse()
+    do: :lists.reverse(prepend(enumerable, []))
 
-  def map_every(enumerable, interval, mapper) when is_integer(interval) and interval > 0 and is_function(mapper, 1) do
+  def map_every(enumerable, interval, mapper)
+      when :erlang.andalso(is_integer(interval), :erlang.andalso(interval > 0, is_function(mapper, 1))) do
     periodic(enumerable, interval, fn item, output -> [mapper.(item) | output] end, fn item, output -> [item | output] end)
   end
 
@@ -124,7 +125,7 @@ defmodule ExNative.Native.EnumFinite do
   end
 
   def reverse(enumerable, tail) when is_list(tail), do: prepend(enumerable, tail)
-  def reverse(enumerable, tail), do: prepend(enumerable, prepend(tail, []) |> :lists.reverse())
+  def reverse(enumerable, tail), do: prepend(enumerable, :lists.reverse(prepend(tail, [])))
 
   def scan(enumerable, reducer) when is_function(reducer, 2) do
     reversed = EnumConsumers.reduce_while(enumerable, [], fn

@@ -45,7 +45,7 @@ end
 
 defmodule ExNative.Frontend.Project do
   @moduledoc false
-  alias ExNative.Frontend.{Capture, Erlang, Reach, RuntimeConfig, Stdlib}
+  alias ExNative.Frontend.{Capture, Erlang, OriginalMacroEvidence, Reach, RuntimeConfig, Stdlib}
 
   # The application key of library modules captured from the code path.
   @library {:exnative, :library}
@@ -61,9 +61,10 @@ defmodule ExNative.Frontend.Project do
           Mix.Project.in_project(:exnative_capture, Path.expand(path), fn _project ->
             Mix.Task.run("loadconfig")
             arguments = ["--return-errors", "--no-listeners", "--tracer", inspect(ExNative.Frontend.MacroTracer)]
-            case Mix.Task.run("compile", arguments) do
+            {compilation, trace} = OriginalMacroEvidence.capture(fn -> Mix.Task.run("compile", arguments) end)
+            case compilation do
               {status, diagnostics} when status in [:ok, :noop] ->
-                {modules, applications, runtime} = modules(path, entry)
+                {modules, applications, runtime} = modules(path, entry, trace)
                 project =
                   Map.merge(
                     %{
@@ -105,7 +106,7 @@ defmodule ExNative.Frontend.Project do
     {result, diagnostics}
   end
 
-  defp modules(entry_source, entry) do
+  defp modules(entry_source, entry, trace) do
     config = Mix.Project.config()
     roots = if config[:app], do: [config[:app]], else: Map.keys(Mix.Project.apps_paths() || %{})
     root_paths =
@@ -158,13 +159,16 @@ defmodule ExNative.Frontend.Project do
       |> Enum.reduce(%{}, fn {app, entries}, modules ->
         {erlang, elixir} = Enum.split_with(entries, fn {_module, _binary, info} -> Map.has_key?(info, :erlang_natives) end)
         translated = Map.new(erlang, fn {module, _binary, info} -> {module, info} end)
-        compiled = Capture.compiled_modules(Enum.map(elixir, fn {module, binary, _info} -> {module, binary} end))
+        compiled = Capture.compiled_modules(
+          Enum.map(elixir, fn {module, binary, _info} -> {module, binary} end),
+          {:project, trace}
+        )
 
         converted =
           for {module, info} <- Map.merge(compiled, translated), into: %{} do
             info = Map.put(info, :project_source, info.file)
             info = if app == @library, do: Map.put(info, :library, true), else: info
-            info = if app == @stdlib, do: Map.put(info, :stdlib, true), else: info
+            info = if app == @stdlib, do: Map.merge(info, %{stdlib: true, original_macro_origins: Stdlib.macro_origins(module)}), else: info
             info =
               if app in roots do
                 Map.put(info, :entry_source, entry_source)

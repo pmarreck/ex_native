@@ -1,7 +1,12 @@
+Code.require_file("default_macro_origins.exs", __DIR__)
+Code.require_file("original_macro_evidence.exs", __DIR__)
+Code.require_file("static_map_paths.exs", __DIR__)
+
 defmodule ExNative.Frontend.Capture do
   @moduledoc """
   M0 capture of original tokens and compiler-expanded Elixir definitions.
   """
+  alias ExNative.Frontend.OriginalMacroEvidence
 
   def compile(source, file) when is_binary(source) and is_binary(file) do
     {result, diagnostics} =
@@ -10,26 +15,40 @@ defmodule ExNative.Frontend.Capture do
           quoted = Code.string_to_quoted!(source, file: file, columns: true, token_metadata: true)
           {quoted, tagged} = entry_annotations(quoted, file)
           {compilation, entry} = split_script_entry(quoted, file)
-          modules = Code.compile_quoted(compilation, file)
+          {modules, trace} =
+            OriginalMacroEvidence.capture(fn -> Code.compile_quoted(compilation, file) end)
           tagged = resolve_tagged_entry(tagged, modules, file)
           main? = Enum.any?(modules, fn {module, _} -> function_exported?(module, :main, 0) end)
           entry = tagged || if(Path.extname(file) == ".exn" and main?, do: nil, else: entry)
-          {:ok, quoted, modules, entry}
+          {:ok, quoted, modules, entry, {trace, compilation, file}}
         rescue
           error -> {:error, error}
         end
       end)
 
     case result do
-      {:ok, quoted, modules, entry} ->
-        {{:ok, %{quoted: quoted, modules: compiled_modules(modules), script_entry: entry}}, diagnostics}
+      {:ok, quoted, modules, entry, tracing} ->
+        {{:ok, %{quoted: quoted, modules: compiled_modules(modules, tracing), script_entry: entry}}, diagnostics}
 
       {:error, error} ->
         {{:error, error}, diagnostics}
     end
   end
 
-  def compiled_modules(modules), do: Map.new(modules, &debug_info!/1)
+  def compiled_modules(modules, tracing \\ nil) do
+    Map.new(modules, fn {module, beam} = compiled ->
+      {^module, info} = debug_info!(compiled)
+
+      report =
+        case tracing do
+          {trace, ast, file} -> OriginalMacroEvidence.definitions(trace, module, beam, ast, file)
+          {:project, trace} -> OriginalMacroEvidence.from_project(trace, module, beam, info.file)
+          nil -> :unmeasured
+        end
+
+      {module, Map.put(info, :original_macro_origins, OriginalMacroEvidence.by_function(report, module))}
+    end)
+  end
 
   defp split_script_entry(quoted, file) do
     {metadata, forms} = case quoted do

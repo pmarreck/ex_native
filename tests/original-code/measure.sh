@@ -2,7 +2,8 @@
 # Counts what native programs take from original Elixir or Erlang code, for
 # decision 0010 (docs/plan_context/original-code-measure.md): reached
 # functions from captured or translated library modules, reached
-# definitions from standard macros, and runtime ports of original code.
+# definitions and expressions from standard macros, and runtime ports of
+# original code.
 #
 # Usage: measure.sh OUT PROGRAM...
 # A PROGRAM is a directory emit-rust wrote, which holds its reachability.json,
@@ -30,9 +31,18 @@ for program in "$@"; do
         name=$target:$entry
     fi
     # A report without the field is an error, not a count of zero.
-    jq -ce --arg name "$name" \
-        'if has("original") then {program: $name, entry, original: (.original | map_values(length))}
-         else error("no original-code field") end' "$report" >> "$out/programs.jsonl" ||
+    jq -ce --arg name "$name" '
+        if (.original | type) == "object"
+            and (.original_macro_expansions | type) == "object"
+            and (.unmeasured_macro_functions | type) == "array"
+        then {
+            program: $name, entry,
+            original: (.original | map_values(length)),
+            macro_expansions: ([.original_macro_expansions[][]] | add // 0),
+            unmeasured_macro_functions: (.unmeasured_macro_functions | length)
+        }
+        else error("missing or malformed original-code evidence")
+        end' "$report" >> "$out/programs.jsonl" ||
         { printf 'cannot read the measure from %s\n' "$report" >&2; exit 1; }
 done
 jq -s '
@@ -42,6 +52,8 @@ jq -s '
         library_functions: total("library:"),
         injected_definitions: total("injected:"),
         adapted_adapters: total("adapted:"),
+        macro_expansions: ([.[].macro_expansions] | add // 0),
+        unmeasured_macro_functions: ([.[].unmeasured_macro_functions] | add // 0),
         sources: ([.[].original | to_entries[]] | group_by(.key)
             | map({source: .[0].key, functions: (map(.value) | add), programs: length})
             | sort_by(-.functions, .source))
@@ -49,6 +61,5 @@ jq -s '
 jq -r '
     "Original code reached by \(.programs) programs: \(.library_functions) library functions, \(.injected_definitions) injected definitions, \(.adapted_adapters) adapted adapters",
     (.sources[:15][] | "  \(.source): \(.functions) in \(.programs) programs"),
-    "Coverage: only the programs measured here, not the Phoenix probe, and whole",
-    "functions only: expressions that Elixir'"'"'s own macros insert inside a function",
-    "are not counted yet (PLAN: Independent implementation)."' "$out/summary.json" | tee "$out/report.txt"
+    "Macro expansions in reached functions: \(.macro_expansions) observed, \(.unmeasured_macro_functions) functions lack an expansion trace",
+    "The Phoenix probe is outside this report."' "$out/summary.json" | tee "$out/report.txt"

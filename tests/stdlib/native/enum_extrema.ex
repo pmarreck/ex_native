@@ -1,10 +1,10 @@
 defmodule ExtremaModuleOrder do
   def compare(left, right) do
     IO.inspect({:module_compare, left, right})
-    cond do
-      left > right -> :lt
-      left < right -> :gt
-      true -> :eq
+    case {left > right, left < right} do
+      {true, _} -> :lt
+      {_, true} -> :gt
+      _ -> :eq
     end
   end
 end
@@ -13,7 +13,7 @@ defmodule EnumExtremaContract do
   def main do
     IO.inspect(Enum.max([], &empty/0))
     IO.inspect(Enum.max([1, 4, 2], &ascending/2))
-    IO.inspect(Enum.max(2..9//3, &ascending/2, &empty/0))
+    IO.inspect(Enum.max(Range.new(2, 9, 3), &ascending/2, &empty/0))
     IO.inspect(Enum.max([2, 4, 1], ExtremaModuleOrder))
     IO.inspect(Enum.max_by(items(), &key/1))
     IO.inspect(Enum.max_by([], &key/1, &empty/0))
@@ -22,15 +22,15 @@ defmodule EnumExtremaContract do
 
     IO.inspect(Enum.min([], &empty/0))
     IO.inspect(Enum.min([1, 4, 2], &descending/2))
-    IO.inspect(Enum.min(9..2//-3, &ascending/2, &empty/0))
+    IO.inspect(Enum.min(Range.new(9, 2, -3), &ascending/2, &empty/0))
     IO.inspect(Enum.min([2, 4, 1], ExtremaModuleOrder))
     IO.inspect(Enum.min_by(items(), &key/1))
     IO.inspect(Enum.min_by([], &key/1, &empty/0))
     IO.inspect(Enum.min_by(items(), &key/1, &descending/2))
     IO.inspect(Enum.min_by(items(), &key/1, ExtremaModuleOrder, &empty/0))
 
-    IO.inspect(Enum.min_max(10..2//-3))
-    IO.inspect(Enum.min_max(9..2//3, &empty/0))
+    IO.inspect(Enum.min_max(Range.new(10, 2, -3)))
+    IO.inspect(Enum.min_max(Range.new(9, 2, 3), &empty/0))
     IO.inspect(Enum.min_max([4, 1, 4, 3], &ascending/2))
     IO.inspect(Enum.min_max([4, 1, 3], ExtremaModuleOrder))
     IO.inspect(Enum.min_max_by(items(), &key/1))

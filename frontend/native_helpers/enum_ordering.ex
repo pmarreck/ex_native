@@ -12,7 +12,8 @@ defmodule ExNative.Native.EnumOrdering do
 
   def group_by(enumerable, key), do: group_by(enumerable, key, fn item -> item end)
 
-  def group_by(enumerable, key, mapped_value) when is_function(key, 1) and is_function(mapped_value, 1) do
+  def group_by(enumerable, key, mapped_value)
+      when :erlang.andalso(is_function(key, 1), is_function(mapped_value, 1)) do
     reversed = reverse_items(enumerable)
     EnumConsumers.reduce_while(reversed, %{}, fn item, groups ->
       group = key.(item)
@@ -47,7 +48,7 @@ defmodule ExNative.Native.EnumOrdering do
   def sort_by(enumerable, key, :desc) when is_function(key, 1),
     do: keyed_sort(enumerable, key, fn a, b -> a >= b end)
 
-  def sort_by(enumerable, key, comparator) when is_function(key, 1) and is_function(comparator, 2),
+  def sort_by(enumerable, key, comparator) when :erlang.andalso(is_function(key, 1), is_function(comparator, 2)),
     do: keyed_sort(enumerable, key, comparator)
 
   def ascending_order(compare), do: fn a, b -> compare.(a, b) != :gt end

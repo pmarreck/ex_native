@@ -1,7 +1,7 @@
 defmodule EnumFiniteContract do
   def main do
     IO.inspect(Enum.concat([[1, 2], [], [3, 4]]))
-    IO.inspect(Enum.concat([1..2, 3..4]))
+    IO.inspect(Enum.concat([Range.new(1, 2), Range.new(3, 4)]))
     IO.inspect(Enum.concat(source(:left, [1, 2]), source(:right, [3, 4])))
     IO.inspect(Enum.dedup_by(source(:dedup, [1, 3, 2, 4, 5]), fn item ->
       IO.inspect({:map, item})
@@ -35,7 +35,10 @@ defmodule EnumFiniteContract do
     IO.inspect(Enum.scan(source(:scan_seeded, [1, 2, 3]), 20, &scan_item/2))
     IO.inspect(Enum.split_while(source(:split_while, [1, 2, 3, 1]), fn item ->
       IO.inspect({:predicate, item})
-      if item < 3, do: :continue, else: nil
+      case item < 3 do
+        true -> :continue
+        false -> nil
+      end
     end))
     IO.inspect(Enum.unzip(source(:unzip, [{1, :one}, {2, :two}])))
     IO.inspect(Enum.with_index(source(:index_default, [1, 2, 3])))

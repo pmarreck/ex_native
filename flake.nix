@@ -302,6 +302,18 @@
       # The programs that check ExNative's own standard library natively
       # against BEAM (stdlibNative), whose reachability stdlibNativeCoverage
       # reads.
+      independentMapPathFixture = pkgs.runCommand "exnative-independent-map-path-source" { } ''
+        mkdir "$out"
+        awk '
+          NR == 1 {
+            print
+            print "  import Kernel, except: [put_in: 2, update_in: 2]"
+            print "  import ExNative.Frontend.StaticMapPaths"
+            next
+          }
+          { print }
+        ' ${./tests/stdlib/native/map_path.ex} > "$out/map_path.ex"
+      '';
       stdlibNativeApplications = {
         enum = applicationFor ./tests/stdlib/native "enum" "NativeStdlibEnum.main/0" bigintVendor;
         enum_consumers = applicationWith ./tests/stdlib/native "enum_consumers" "EnumConsumerContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
@@ -346,6 +358,7 @@
         term_order = applicationWith ./tests/stdlib/native "term_order" "NativeTermOrder.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         map = applicationWith ./tests/stdlib/native "map" "NativeStdlibMap.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         map_path = applicationFor ./tests/stdlib/native "map_path" "MapPathContract.main/0" bigintVendor;
+        map_path_independent = applicationFor independentMapPathFixture "map_path" "MapPathContract.main/0" bigintVendor;
         time_actor = applicationTargetWith "actor" ./tests/stdlib/native "time_actor" "NativeStdlibTimeActor.main/0" { actorVendor = actorBigintVendor; };
         keyword = applicationFor ./tests/stdlib/native "keyword" "NativeStdlibKeyword.main/0" bigintVendor;
         integer = applicationFor ./tests/stdlib/native "integer" "NativeStdlibInteger.main/0" bigintVendor;
@@ -532,6 +545,9 @@
         ${stdlibNativeApplications.map_path} > map-path-native.out
         diff -u map-path-beam.out map-path-native.out
         jq -e '.original == {} and .capabilities["nested-map-update"] != null' ${stdlibNativeApplications.map_path.src}/reachability.json > /dev/null
+        ${stdlibNativeApplications.map_path_independent} > map-path-independent.out
+        diff -u map-path-beam.out map-path-independent.out
+        jq -e '.capabilities["nested-map-update"] != null' ${stdlibNativeApplications.map_path_independent.src}/reachability.json > /dev/null
         elixir -r ${./tests/stdlib/native/keyword.ex} -e "NativeStdlibKeyword.main()" > keyword-beam.out 2>/dev/null
         ${stdlibNativeApplications.keyword} > keyword-native.out
         diff -u keyword-beam.out keyword-native.out
@@ -574,18 +590,41 @@
       # compares with BEAM, or tests/stdlib/native/pending.exs says why not
       # (tests/stdlib/native/coverage.exs). The BEAM differential runs our
       # source on BEAM, so it cannot show that a function compiles natively.
+      collectionApplications = pkgs.lib.getAttrs [
+        "collection_into" "enum" "enum_consumers" "enum_extrema" "enum_finite"
+        "enum_indexing" "enum_module_order" "enum_ordering" "enum_random"
+        "enum_reductions" "enum_slide" "enum_sum_bounded" "enum_sum_wide"
+        "enumerable" "list" "list_atom_actors" "list_atoms" "list_myers"
+        "list_nested_myers" "list_tuple_sorter" "map" "map_path_independent"
+        "mapset_enumerable" "stream" "stream_actor" "stream_chunks"
+        "stream_composition" "stream_cycle_timers" "stream_distinct"
+        "stream_sources" "stream_stateful" "stream_transform" "stream_transforms"
+        "zip_group" "zip_pair"
+      ] stdlibNativeApplications // {
+        upstream_map = upstreamApplications.map;
+        inherit (snippetApplications) streaming_pi streaming_pi_protocol streaming_pi_cli;
+      };
+      reachabilityReports = applications:
+        pkgs.lib.concatMapStringsSep " " (app: "${app.src}/reachability.json") (builtins.attrValues applications);
       stdlibNativeCoverage = pkgs.runCommand "exnative-stdlib-native-coverage-check" {
-        nativeBuildInputs = [ elixir beam.erlang ];
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
         ERL_FLAGS = "+S 2:2";
       } ''
         test -e ${stdlibNative}
         test -e ${upstream}
+        test -e ${snippets}
         bash ${./tests/stdlib/native/coverage-controls.sh} \
-          ${./tests/stdlib/native/coverage.exs} ${./frontend} ${./tests/stdlib/native/pending.exs} \
+          ${./tests/stdlib/native}/coverage.exs ${./frontend} ${./tests/stdlib/native/pending.exs} \
           ${stdlibNativeApplications.keyword.src}/reachability.json \
           ${stdlibNativeApplications.stream_cycle_timers.src}/reachability.json \
-          ${pkgs.lib.concatMapStringsSep " " (app: "${app.src}/reachability.json") (builtins.attrValues stdlibNativeApplications ++ builtins.attrValues upstreamApplications)}
+          ${reachabilityReports stdlibNativeApplications} ${reachabilityReports upstreamApplications}
+        bash ${./tests/stdlib/native/collection-provenance-controls.sh} \
+          ${./tests/stdlib/native}/coverage.exs \
+          ${stdlibNativeApplications.map_path.src}/reachability.json \
+          ${snippetApplications.string_myers.src}/reachability.json \
+          ${stdlibNativeApplications.map.src}/reachability.json \
+          ${reachabilityReports collectionApplications}
         touch "$out"
       '';
       stdlibPendingProbe = pkgs.writeShellApplication {

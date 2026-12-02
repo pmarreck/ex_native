@@ -182,6 +182,7 @@ defmodule NativeUpstreamExtract do
           end
         end
 
+      program = independent_map_fixture(program, file, forms)
       header = source |> String.split("\n\n", parts: 2) |> hd()
       File.write!(
         Path.join(output, output_name <> ".ex"),
@@ -273,6 +274,58 @@ defmodule NativeUpstreamExtract do
   end
 
   defp native_support(_suites, _file), do: {[], []}
+
+  # The generated assertions and the held Map examples use the same inputs
+  # and conditions without pulling stock macro implementations into the
+  # collection provenance report.
+  defp independent_map_fixture(program, "map", forms) do
+    [sample] = for {:@, _, [{:sample, _, [value]}]} <- forms, do: value
+
+    Macro.prewalk(program, fn
+      {:@, _, [{:sample, _, [_]}]} ->
+        nil
+
+      {:@, _, [{:sample, _, context}]} when is_atom(context) ->
+        sample
+
+      {:if, _, [condition, clauses]} when is_list(clauses) ->
+        yes = Keyword.fetch!(clauses, :do)
+        no = Keyword.get(clauses, :else)
+        quote do
+          case unquote(condition) do
+            value when :erlang.orelse(value === false, value === nil) -> unquote(no)
+            _ -> unquote(yes)
+          end
+        end
+
+      {:raise, _, [message]} ->
+        quote do: :erlang.error(RuntimeError.exception(unquote(message)))
+
+      {:and, _, [left, right]} ->
+        quote do: :erlang.andalso(unquote(left), unquote(right))
+
+      {:in, _, [item, choices]} = original when is_list(choices) ->
+        if Enum.all?(choices, &is_atom/1), do: atom_membership(item, choices), else: original
+
+      original ->
+        original
+    end)
+  end
+
+  defp independent_map_fixture(program, _file, _forms), do: program
+
+  defp atom_membership(item, choices) do
+    binding = Macro.unique_var(:map_test_item, __MODULE__)
+    test = Enum.reduce(choices, false, fn choice, next ->
+      quote do: :erlang.orelse(unquote(binding) === unquote(choice), unquote(next))
+    end)
+
+    quote do
+      case unquote(item) do
+        unquote(binding) -> unquote(test)
+      end
+    end
+  end
 
   defp substitute_process_defaults(ast) do
     Macro.prewalk(ast, fn

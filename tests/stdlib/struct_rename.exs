@@ -1,6 +1,10 @@
 [frontend] = System.argv()
 File.mkdir_p!("struct-rename/stdlib")
-File.cp!(Path.join(frontend, "stdlib.exs"), "struct-rename/stdlib.exs")
+
+# Keep the loader's sibling modules available while supplying a fixture-only stdlib.
+for source <- Path.wildcard(Path.join(frontend, "*.exs")) do
+  File.cp!(source, Path.join("struct-rename", Path.basename(source)))
+end
 
 File.write!("struct-rename/stdlib/struct_literal.ex", """
 defmodule ExNative.Std.StructLiteral do
