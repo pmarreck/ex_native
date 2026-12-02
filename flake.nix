@@ -1050,6 +1050,7 @@
         binding-error = applicationFor patternFixtures "bindings" "NativeBindings.missing/0" null;
         nested-binding-error = applicationFor patternFixtures "bindings" "NativeBindings.nested_failure/0" null;
         case = applicationFor patternFixtures "case" "NativeCase.main/0" null;
+        composite-key = applicationFor patternFixtures "case" "NativeCase.composite_key/0" null;
         captures = applicationFor patternFixtures "captures" "NativeCaptures.main/0" null;
         apply = applicationFor patternFixtures "apply" "NativeApplyProbe.main/0" bigintVendor;
         capture-arity = applicationFor patternFixtures "captures" "NativeCaptures.arity/0" null;

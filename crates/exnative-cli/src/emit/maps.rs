@@ -3,7 +3,7 @@
 //! entries are widened to the result's layout where it is wider.
 
 use super::equality::map_key_call;
-use super::{Mapping, Representation, coerce, expression, list_iteration, type_name};
+use super::{Mapping, Representation, coerce, expression, list_iteration, map_keys, type_name};
 use crate::analysis::{ExprKind, FunctionId, ListDomain, MapPart, MapsOperation, Type, TypedExpr};
 use crate::shapes::Shape;
 use std::collections::BTreeMap;
@@ -65,7 +65,7 @@ fn contains(
 ) -> String {
     let shapes = representation.shapes;
     let test = |map: &str, entries: Option<(Type, Type)>| match entries {
-        Some((domain, _)) if shapes.overlaps(key_type, domain) => {
+        Some((domain, _)) if shapes.map_keys_overlap(key_type, domain) => {
             format!(
                 "({}).is_some()",
                 map_key_call(map, "get", key, key_type, domain, representation)
@@ -177,7 +177,7 @@ pub(super) fn maps<'a>(
                 |rust, _, layout| {
                     let wrap = wrapped(layout);
                     match layout.1 {
-                        Some((domain, _)) if shapes.overlaps(key, domain) => {
+                        Some((domain, _)) if shapes.map_keys_overlap(key, domain) => {
                             let found = map_key_call(
                                 "_layout",
                                 "get",
@@ -255,7 +255,7 @@ pub(super) fn maps<'a>(
                         write!(rust, "let _ = _layout; {missing}").unwrap();
                         return;
                     };
-                    if !shapes.overlaps(key, domain) {
+                    if !shapes.map_keys_overlap(key, domain) {
                         write!(rust, "let _ = _layout; {missing}").unwrap();
                         return;
                     }
@@ -290,7 +290,8 @@ pub(super) fn maps<'a>(
                 unreachable!("a merge with entries has one map layout")
             };
             let (key, value) = (*key, *value);
-            rust.push_str("let mut _entries = NativeMap::new(); ");
+            let create = map_keys::constructor(Some(key), None, representation);
+            write!(rust, "let mut _entries = {create}; ").unwrap();
             for (name, layouts) in [
                 ("&_map1", layouts(operands[0].ty, representation)),
                 ("&_map2", second),
@@ -319,7 +320,8 @@ pub(super) fn maps<'a>(
                         return;
                     };
                     let present = contains("&_map1", &first, "_k", key, representation);
-                    write!(rust, "let mut _entries = NativeMap::new(); for (_k, _v) in _layout.iter() {{ if {present} {{ _entries.insert((*_k).clone(), (*_v).clone()); }} }} let _layout = crate::ExnShared::new(_entries); {wrap}").unwrap();
+                    let create = map_keys::constructor(Some(key), None, representation);
+                    write!(rust, "let mut _entries = {create}; for (_k, _v) in _layout.iter() {{ if {present} {{ _entries.insert((*_k).clone(), (*_v).clone()); }} }} let _layout = crate::ExnShared::new(_entries); {wrap}").unwrap();
                 },
             );
             rust.push('}');
@@ -341,7 +343,8 @@ pub(super) fn maps<'a>(
             };
             let inserted_key = coerce("_key", element, *key, shapes);
             let inserted_value = coerce("_value.clone()", operands[1].ty, *value, shapes);
-            rust.push_str("let mut _entries = NativeMap::new(); for _key in ");
+            let create = map_keys::constructor(Some(*key), None, representation);
+            write!(rust, "let mut _entries = {create}; for _key in ").unwrap();
             list_iteration(rust, operands[0].ty, domain, shapes);
             write!(rust, " {{ _entries.insert({inserted_key}, {inserted_value}); }} crate::ExnShared::new(_entries) }}").unwrap();
         }
@@ -367,7 +370,7 @@ pub(super) fn fetch(
         &layouts(map, representation),
         |rust, _, layout| {
             if let Some((domain, value)) = layout.1
-                && shapes.overlaps(domain, key)
+                && shapes.map_keys_overlap(domain, key)
             {
                 let search = map_key_call("_layout", "get", "&_key", key, domain, representation);
                 let value = coerce("(*_value).clone()", value, fields[1], shapes);

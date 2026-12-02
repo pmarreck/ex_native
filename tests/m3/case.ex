@@ -59,6 +59,19 @@ defmodule NativeCase do
       %{^key => value} -> IO.puts(value)
       _ -> IO.puts("absent")
     end
+
+    case %{{:key, :suffix} => 2, {"key", :suffix} => 3} do
+      %{^key => value} -> IO.puts(value)
+      _ -> IO.puts("absent")
+    end
+  end
+
+  def unsupported_key do
+    key = %{compound: 1}
+    case %{value: 1} do
+      %{^key => value} -> IO.puts(value)
+      _ -> IO.puts("absent")
+    end
   end
 
   defp subject do

@@ -141,10 +141,13 @@ for operation in bits bytes; do
 done
 for app in case missing segment; do no_dependencies "$app" ordered-case; done
 
-run 1 exn check "$sources/case.ex" --native --entry NativeCase.composite_key/0 --diagnostics json
+check_clean composite-key case NativeCase.composite_key $'absent\n2\n'
+check_clean composite-key case NativeCase.composite_key $'absent\n3\n' key
+check_clean composite-key case NativeCase.composite_key $'absent\nabsent\n' other
+run 1 exn check "$sources/case.ex" --native --entry NativeCase.unsupported_key/0 --diagnostics json
 tail -n 1 "$stderr" | jq -e --arg file "$sources/case.ex" '
     .code == "EXN-TYPE" and .span.file == $file and (.message | contains("map pattern keys"))
-' >/dev/null || die 'wrong composite map key diagnostic'
+' >/dev/null || die 'wrong unsupported map key diagnostic'
 
 suffix=$'true\nfalse\nguard accepted\nguard accepted\nguard fallthrough\n66\nshort\n7\nwrong_prefix\n'
 clause_result() {

@@ -73,6 +73,84 @@ defmodule NativeStdlibMap do
     end
   end
 
+  defp list_key_tail(:empty), do: []
+  defp list_key_tail(:filled), do: [:tail]
+  defp list_key(index, mode), do: [index | list_key_tail(mode)]
+
+  defp list_keys do
+    map = %{[] => :empty, [1] => :integer, [1.0] => :float, [1, :tail] => :mixed, ["a"] => :binary}
+    shorter = list_key(1, :empty)
+    longer = list_key(1, :filled)
+    IO.inspect({Map.fetch(map, shorter), Map.fetch(map, longer), Map.get(map, [])})
+    IO.inspect({Map.get(map, [1.0]), Map.get(map, ["a"]), Map.get(map, System.argv())})
+
+    %{^shorter => pinned, [1.0] => literal} = map
+    IO.inspect({pinned, literal})
+    updated = %{map | shorter => :updated}
+    IO.inspect({map_size(updated), Map.fetch!(updated, [1]), Map.fetch!(map, [1])})
+    inserted = Map.put(map, shorter, :inserted)
+    {taken, smaller} = Map.pop(inserted, [1])
+    IO.inspect({map_size(inserted), taken, map_size(smaller), Map.fetch(smaller, shorter)})
+    IO.inspect(Map.new(Map.to_list(map)) === map)
+
+    hashed = Map.new(for index <- 1..64, do: {[index], 3 * index})
+    last = list_key(64, :empty)
+    IO.inspect({map_size(hashed), Map.fetch(hashed, last), Map.fetch(hashed, list_key(65, :empty))})
+    replaced = Map.put(hashed, last, -1)
+    IO.inspect({map_size(replaced), Map.fetch(replaced, [64]), Map.fetch(hashed, [64])})
+    IO.inspect({map_size(Map.delete(replaced, last)), Map.fetch(replaced, [64.0])})
+    intersection = Map.intersect(hashed, %{last => :same_key, [65] => :missing})
+    IO.inspect({map_size(intersection), Map.get(intersection, [64])})
+    merged = Map.merge(hashed, %{last => -9})
+    IO.inspect({map_size(merged), Map.get(merged, [64])})
+
+    tuple = {[1], {:tag, [2 | :tail]}}
+    equivalent_tuple = {shorter, {:tag, [2 | :tail]}}
+    typed = %{tuple => :tuple, [1, 2 | :tail] => :improper}
+    IO.inspect({Map.get(typed, equivalent_tuple), Map.get(typed, [1 | [2 | :tail]])})
+    duplicate = %{[1] => :first, shorter => :last}
+    IO.inspect({map_size(duplicate), Map.get(duplicate, [1])})
+
+    ordered = %{"b" => 5, [2] => 4, [1, 2] => 3, [1 | :tail] => 2, [1] => 1, [] => 0}
+    IO.inspect(ordered, custom_options: [sort_maps: true])
+  end
+
+  defp tuple_field(:scalar), do: :a
+  defp tuple_field(:list), do: [1]
+  defp tuple_key(mode), do: {tuple_field(mode), 1}
+  defp bits(value, width), do: <<value::size(width)>>
+
+  defp composite_keys do
+    fixed = %{{:a, 1} => :fixed}
+    key = tuple_key(:scalar)
+    IO.inspect({Map.get(fixed, key), Map.get(fixed, tuple_key(:list))})
+    composite = %{key => :fixed}
+    IO.inspect({fixed === composite, composite === fixed})
+    IO.inspect({map_size(Map.put(fixed, key, :new)), Map.get(composite, {:a, 1})})
+
+    binary = <<128>>
+    byte = bits(128, 8)
+    bit = bits(1, 1)
+    map = %{[binary] => :binary, [byte] => :same, [bit] => :one_bit}
+    IO.inspect({map_size(map), Map.fetch(map, [binary]), Map.fetch(map, [bit])})
+    IO.inspect({Map.fetch(%{binary => :binary}, byte), Map.fetch(%{byte => :bits}, binary)})
+
+    big = 1_267_650_600_228_229_401_496_703_205_376
+    integers = %{[big] => 4, [big - 1] => 3, [-big] => 0, [1] => 2, [-1] => 1}
+    IO.inspect(integers, custom_options: [sort_maps: true])
+    IO.inspect(Map.fetch(integers, [big]))
+
+    zeros = %{[-0.0] => :negative, [0.0] => :positive}
+    IO.inspect({map_size(zeros), Map.fetch(zeros, [-0.0]), Map.fetch(zeros, [0.0])})
+
+    try do
+      map = %{[3] => :existing}
+      IO.inspect(Map.has_key?(%{map | [2] => :second, [1] => :first}, [3]))
+    rescue
+      error in KeyError -> IO.inspect({error.key, error.term})
+    end
+  end
+
   defp find_in_layout(layout, key) do
     map =
       case layout do
@@ -97,6 +175,8 @@ defmodule NativeStdlibMap do
 
   def main do
     batch_updates()
+    list_keys()
+    composite_keys()
     map = %{a: 1, b: 2, c: 3}
     other = %{b: 20, d: 40}
     show(Map.new())

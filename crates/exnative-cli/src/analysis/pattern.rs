@@ -1338,7 +1338,7 @@ impl Analyzer<'_> {
             Some(Shape::Map(Some((domain, value_type)), None)) => {
                 for (key, expected) in entries {
                     let key = self.map_pattern_key(key, scope)?;
-                    if !self.shapes.overlaps(domain, key.ty) {
+                    if !self.shapes.map_keys_overlap(domain, key.ty) {
                         return Ok(false);
                     }
                     let id = plan.slot();
@@ -1423,10 +1423,27 @@ impl Analyzer<'_> {
                     kind: ExprKind::Tuple(items),
                 }
             }
+            PatternNode::List { items, tail } => {
+                let items = items
+                    .iter()
+                    .map(|item| self.map_pattern_key(item, scope))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let tail = tail
+                    .as_ref()
+                    .map(|tail| self.map_pattern_key(tail, scope).map(Box::new))
+                    .transpose()?;
+                let (ty, kind) = self.list_literal(items, tail)?;
+                TypedExpr {
+                    id: "map-pattern-list-key".into(),
+                    span: key.span.clone(),
+                    ty,
+                    kind,
+                }
+            }
             _ => {
                 return Err(self.reject(
                     "EXN-PATTERN",
-                    "map pattern key requires a literal, tuple, or pin",
+                    "map pattern key requires a literal, tuple, list, or pin",
                     &key.span,
                 ));
             }
@@ -1450,7 +1467,7 @@ impl Analyzer<'_> {
             for (member, &ty) in self.shapes.alternatives(&subject.ty).iter().enumerate() {
                 match self.shapes.get(ty) {
                     Some(Shape::Map(Some((domain, storage)), literals))
-                        if self.shapes.overlaps(*domain, key.ty) =>
+                        if self.shapes.map_keys_overlap(*domain, key.ty) =>
                     {
                         let field =
                             if let (Some(literals), ExprKind::Atom(name)) = (literals, &key.kind) {

@@ -1171,16 +1171,32 @@ defmodule ExNative.Frontend.Exchange do
     if Enum.all?(parts, &is_bitstring/1), do: {:literal, :erlang.list_to_bitstring(parts)}, else: :dynamic
   end
 
+  defp map_update_literal([], _literals), do: {:literal, []}
+
+  defp map_update_literal(list, literals) when is_list(list) do
+    {items, tail} = list_parts(list, [])
+
+    with {:literal, items} <- map_update_literals(items, literals),
+         {:literal, tail} <- map_update_literal(tail, literals) do
+      {:literal, Enum.reduce(Enum.reverse(items), tail, &[&1 | &2])}
+    end
+  end
+
   defp map_update_literal({:{}, _, items}, literals), do: map_update_tuple_literal(items, literals)
   defp map_update_literal({first, second}, literals), do: map_update_tuple_literal([first, second], literals)
   defp map_update_literal(_, _literals), do: :dynamic
 
   defp map_update_tuple_literal(items, literals) do
+    with {:literal, items} <- map_update_literals(items, literals),
+      do: {:literal, List.to_tuple(items)}
+  end
+
+  defp map_update_literals(items, literals) do
     items = Enum.map(items, &map_update_literal(&1, literals))
 
     if :dynamic in items,
       do: :dynamic,
-      else: {:literal, items |> Enum.map(&elem(&1, 1)) |> List.to_tuple()}
+      else: {:literal, Enum.map(items, &elem(&1, 1))}
   end
 
   defp regex_encoding({:{}, _, [:re_exported_pattern, version, source, _, data]}, source)

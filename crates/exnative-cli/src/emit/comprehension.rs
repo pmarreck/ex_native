@@ -214,9 +214,11 @@ pub(super) fn collect<'a>(
             seed_entry,
             ..
         } => {
+            let storage = super::map_keys::storage_type(*key, representation);
+            let create = super::map_keys::constructor(Some(*key), None, representation);
             write!(
                 rust,
-                "let mut _collected: NativeMap<{}, {}> = NativeMap::new(); ",
+                "let mut _collected: {storage}<{}, {}> = {create}; ",
                 type_name(*key, representation),
                 type_name(*value, representation)
             )

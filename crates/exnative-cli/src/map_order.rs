@@ -15,10 +15,6 @@ pub enum MapOrder {
     #[default]
     Insertion,
     // Chosen by the map order flag, which is wired after integration; tests build them.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "selected by a flag that is not wired yet")
-    )]
     Sorted,
     #[cfg_attr(
         not(test),

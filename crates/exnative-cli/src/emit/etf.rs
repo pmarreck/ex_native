@@ -27,10 +27,11 @@ pub(super) fn decode(schema: &EtfSchema, representation: Representation<'_>) -> 
             let element = decode(element, representation);
             format!("List::from_values(_wire.list(|_wire| Ok({element}), {from_byte})?.into_iter())")
         }
-        EtfSchema::Map(key, value) => {
+        EtfSchema::Map { key, key_type, value } => {
             let key = decode(key, representation);
             let value = decode(value, representation);
-            format!("{{ let mut map = NativeMap::new(); for _ in 0.._wire.map_arity()? {{ let key = {key}; let value = {value}; if map.insert(key, value).is_some() {{ return Err(etf_runtime::invalid(\"duplicate map key\")); }} }} crate::ExnShared::new(map) }}")
+            let create = super::map_keys::constructor(Some(*key_type), None, representation);
+            format!("{{ let mut map = {create}; for _ in 0.._wire.map_arity()? {{ let key = {key}; let value = {value}; if map.insert(key, value).is_some() {{ return Err(etf_runtime::invalid(\"duplicate map key\")); }} }} crate::ExnShared::new(map) }}")
         }
     }
 }

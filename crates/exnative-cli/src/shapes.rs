@@ -573,7 +573,22 @@ impl Shapes {
             Some(Shape::Tuple(fields) | Shape::Union(fields)) => {
                 fields.iter().all(|&field| self.is_inspect_sort_key(field))
             }
-            _ => matches!(ty, Type::Atom | Type::Integer | Type::Binary),
+            Some(Shape::List(element)) => {
+                element.is_none_or(|element| self.is_inspect_sort_key(element))
+            }
+            Some(Shape::ListPrefix { element, .. } | Shape::RecursiveList(element)) => {
+                self.is_inspect_sort_key(*element)
+            }
+            Some(Shape::ImproperCons { head, tail }) => {
+                self.is_inspect_sort_key(*head) && self.is_inspect_sort_key(*tail)
+            }
+            Some(Shape::ImproperList { item, terminal }) => {
+                self.is_inspect_sort_key(*item) && self.is_inspect_sort_key(*terminal)
+            }
+            _ => matches!(
+                ty,
+                Type::Atom | Type::Integer | Type::Binary | Type::BinaryList | Type::Bitstring
+            ),
         }
     }
 
@@ -582,19 +597,80 @@ impl Shapes {
     }
 
     pub fn is_map_key(&self, ty: Type) -> bool {
-        // A tuple with union fields can encode the same key in multiple outer
-        // alternatives. Keep each admitted alternative's key layout unique.
-        self.alternatives(&ty)
-            .iter()
-            .all(|ty| self.is_fixed_key(*ty))
+        match self.get(ty) {
+            Some(Shape::Union(members) | Shape::Tuple(members)) => {
+                members.iter().all(|&member| self.is_map_key(member))
+            }
+            Some(Shape::List(element)) => element.is_none_or(|element| self.is_map_key(element)),
+            Some(Shape::ListPrefix { element, .. } | Shape::RecursiveList(element)) => {
+                self.is_map_key(*element)
+            }
+            Some(Shape::ImproperCons { head, tail }) => {
+                self.is_map_key(*head) && self.is_map_key(*tail)
+            }
+            Some(Shape::ImproperList { item, terminal }) => {
+                self.is_map_key(*item) && self.is_map_key(*terminal)
+            }
+            _ => ty == Type::BinaryList || ty.comparison_rank().is_some(),
+        }
     }
 
-    fn is_fixed_key(&self, ty: Type) -> bool {
+    pub fn uses_encoded_keys(&self, ty: Type) -> bool {
+        !self
+            .alternatives(&ty)
+            .iter()
+            .all(|&ty| self.is_fixed_key(ty, false))
+    }
+
+    fn is_fixed_key(&self, ty: Type, allow_bitstring: bool) -> bool {
         match self.get(ty) {
             Some(Shape::Tuple(fields)) => {
-                fields.len() <= 12 && fields.iter().all(|ty| self.is_fixed_key(*ty))
+                fields.len() <= 12
+                    && fields
+                        .iter()
+                        .all(|&ty| self.is_fixed_key(ty, allow_bitstring))
             }
-            _ => ty.comparison_rank().is_some(),
+            _ => ty.comparison_rank().is_some() && (allow_bitstring || ty != Type::Bitstring),
+        }
+    }
+
+    // Key equality is independent of a list's element layout, the
+    // representation of a bit sequence, and the path through a union.
+    pub fn map_keys_overlap(&self, left: Type, right: Type) -> bool {
+        if left == right {
+            return true;
+        }
+        match (self.get(left), self.get(right)) {
+            (Some(Shape::Union(members)), _) => {
+                members.iter().any(|&ty| self.map_keys_overlap(ty, right))
+            }
+            (_, Some(Shape::Union(members))) => {
+                members.iter().any(|&ty| self.map_keys_overlap(left, ty))
+            }
+            (Some(Shape::Tuple(left)), Some(Shape::Tuple(right))) => {
+                left.len() == right.len()
+                    && left
+                        .iter()
+                        .zip(right)
+                        .all(|(&a, &b)| self.map_keys_overlap(a, b))
+            }
+            (
+                Some(Shape::ImproperCons { .. } | Shape::ImproperList { .. }),
+                Some(Shape::ImproperCons { .. } | Shape::ImproperList { .. }),
+            ) => true,
+            (left_shape, right_shape) => {
+                let proper = |ty: Type, shape: Option<&Shape>| {
+                    ty == Type::BinaryList
+                        || matches!(
+                            shape,
+                            Some(
+                                Shape::List(_) | Shape::ListPrefix { .. } | Shape::RecursiveList(_)
+                            )
+                        )
+                };
+                (left.is_bit_sequence() && right.is_bit_sequence())
+                    || (proper(left, left_shape) && proper(right, right_shape))
+            }
         }
     }
 
@@ -616,7 +692,10 @@ impl Shapes {
     pub fn has_exact_hash(&self, ty: Type) -> bool {
         match self.get(ty) {
             Some(Shape::Union(members)) => {
-                self.is_map_key(ty) || members.iter().all(|member| member.is_bit_sequence())
+                members
+                    .iter()
+                    .all(|&member| self.is_fixed_key(member, true))
+                    || members.iter().all(|member| member.is_bit_sequence())
             }
             Some(Shape::Tuple(fields)) => {
                 fields.len() <= 12 && fields.iter().all(|field| self.has_exact_hash(*field))

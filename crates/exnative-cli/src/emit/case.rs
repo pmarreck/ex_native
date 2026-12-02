@@ -1363,6 +1363,12 @@ fn map_text(value: &str, key: Type, item: Type, representation: Representation<'
 }
 
 pub(super) fn map_key_order(left: Type, right: Type, representation: Representation<'_>) -> String {
+    let shapes = representation.shapes;
+    if shapes.uses_encoded_keys(left) || shapes.uses_encoded_keys(right) {
+        let left = super::map_keys::identity("_left", left, representation);
+        let right = super::map_keys::identity("_right", right, representation);
+        return format!("({left}).term_cmp(&({right}))");
+    }
     for (side, ty) in [("_left", left), ("_right", right)] {
         if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, representation.shapes.get(ty))
         {

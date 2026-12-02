@@ -7,6 +7,7 @@ mod equality;
 mod etf;
 mod exception;
 mod inspect;
+mod map_keys;
 mod maps;
 mod moves;
 mod order;
@@ -1431,7 +1432,11 @@ fn rust_identifiers(source: &str) -> impl Iterator<Item = &str> {
 fn shape_references(source: &str) -> impl Iterator<Item = usize> {
     // Generated layout names are ASCII identifiers. A spelling in a literal
     // or comment can retain a declaration conservatively.
-    rust_identifiers(source).filter_map(|word| word.strip_prefix("Shape")?.parse().ok())
+    rust_identifiers(source).filter_map(|word| {
+        word.strip_prefix("Shape")
+            .and_then(|id| id.parse().ok())
+            .or_else(|| map_keys::encoder_id(word))
+    })
 }
 
 fn reachable_declarations(source: &str, representation: Representation<'_>) -> String {
@@ -1475,7 +1480,8 @@ fn reachable_declarations(source: &str, representation: Representation<'_>) -> S
         result.push_str(include_str!("runtime/recursive_list.rs"));
         result.push('\n');
     }
-    if identifiers().any(|name| name == "NativeMap") {
+    let encoded_keys = identifiers().any(|name| matches!(name, "EncodedKeyMap" | "KeyEncoding"));
+    if encoded_keys || identifiers().any(|name| name == "NativeMap") {
         // Every map uses the typed map, whose small maps keep insertion order
         // without hashing, so iteration order is the same on every run.
         result.push_str("mod typed_map {\n");
@@ -1483,6 +1489,15 @@ fn reachable_declarations(source: &str, representation: Representation<'_>) -> S
         result.push_str("}\nuse typed_map::Map as NativeMap;\n");
     }
     result.push_str(&declarations);
+    if encoded_keys {
+        result.push_str(include_str!("runtime/map_key.rs"));
+        result.push('\n');
+        if representation.map_order == crate::map_order::MapOrder::Sorted {
+            result.push_str("impl typed_map::TermOrder for EncodedKey { fn term_cmp(&self, other: &Self) -> std::cmp::Ordering { self.term_cmp(other) } }\n");
+        }
+        let encoders = identifiers().filter_map(map_keys::encoder_id).collect();
+        map_keys::emit_encoders(&mut result, encoders, representation);
+    }
     result
 }
 
@@ -1505,6 +1520,9 @@ impl std::ops::Deref for Shape{id} {{
     }
     match shape {
         Shape::Map(fields, _) => {
+            let storage = fields
+                .map(|(key, _)| map_keys::storage_type(key, representation))
+                .unwrap_or("NativeMap");
             let (key, value) = fields.map_or(
                 (Cow::Borrowed("()"), Cow::Borrowed("()")),
                 |(key, value)| {
@@ -1516,7 +1534,7 @@ impl std::ops::Deref for Shape{id} {{
             );
             writeln!(
                 rust,
-                "type Shape{id} = crate::ExnShared<NativeMap<{key}, {value}>>;\n"
+                "type Shape{id} = crate::ExnShared<{storage}<{key}, {value}>>;\n"
             )
             .unwrap();
         }
@@ -1705,7 +1723,7 @@ fn map_has_key(
         }
         Some(Shape::Map(fields, _)) => {
             if let Some((domain, _)) = fields
-                && shapes.overlaps(*domain, key)
+                && shapes.map_keys_overlap(*domain, key)
             {
                 let found = map_lookup(&format!("({map})"), "&_key", key, *domain, representation);
                 format!("if ({found}).is_some() {{ \"true\" }} else {{ \"false\" }}")
@@ -4897,13 +4915,12 @@ fn expression<'a>(
         }
         ExprKind::Map(entries) => {
             let name = type_name(expr.ty, representation);
-            write!(
-                rust,
-                "{{ let mut _entries = NativeMap::with_capacity({}); ",
-                entries.len()
-            )
-            .unwrap();
-            if let Some((key_type, value_type)) = map_fields(expr.ty, representation.shapes) {
+            let fields = map_fields(expr.ty, representation.shapes);
+            let capacity = entries.len().to_string();
+            let create =
+                map_keys::constructor(fields.map(|(key, _)| key), Some(&capacity), representation);
+            write!(rust, "{{ let mut _entries = {create}; ").unwrap();
+            if let Some((key_type, value_type)) = fields {
                 for (key, value) in entries {
                     write!(rust, "let _key: {} = ", type_name(key.ty, representation)).unwrap();
                     expression(key, indices, rust, line, mappings, representation);
@@ -5047,7 +5064,11 @@ fn expression<'a>(
                 .then(|| map_fields(map.ty, shapes))
                 .flatten();
             let tuple = match (&key.kind, fields) {
-                (ExprKind::Tuple(items), Some((domain, _))) if domain == key.ty => Some(items),
+                (ExprKind::Tuple(items), Some((domain, _)))
+                    if domain == key.ty && !shapes.uses_encoded_keys(domain) =>
+                {
+                    Some(items)
+                }
                 _ => None,
             };
             rust.push_str("{ let _map = ");
@@ -5113,7 +5134,7 @@ fn expression<'a>(
                     let field = map_fields(member, shapes);
                     let fallback = fallback_for(member);
                     let read = match field {
-                        Some((domain, value)) if shapes.overlaps(domain, key.ty) => {
+                        Some((domain, value)) if shapes.map_keys_overlap(domain, key.ty) => {
                             let search =
                                 map_lookup("_map", "&_key", key.ty, domain, representation);
                             let found = coerce("(*value).clone()", value, expr.ty, shapes);
@@ -5129,7 +5150,7 @@ fn expression<'a>(
                 return;
             }
             match fields {
-                Some((domain, value)) if shapes.overlaps(domain, key.ty) => {
+                Some((domain, value)) if shapes.map_keys_overlap(domain, key.ty) => {
                     let search = map_lookup("_map", "&_key", key.ty, domain, representation);
                     let found = coerce("(*value).clone()", value, expr.ty, shapes);
                     write!(
@@ -6688,11 +6709,19 @@ fn emit_map_insertion(
     let inserted_value = coerce("_value", value, value_type, shapes);
     if let Some(missing_key) = missing_key {
         if same_layout && key == key_type {
-            write!(rust, "let mut _map = _map; let _entry = crate::ExnShared::make_mut(&mut _map).get_mut(&_key).ok_or_else(|| {missing_key})?; *_entry = {inserted_value}; _map").unwrap();
+            let target = equality::map_key_call(
+                "crate::ExnShared::make_mut(&mut _map)",
+                "get_mut",
+                "&_key",
+                key,
+                key_type,
+                representation,
+            );
+            write!(rust, "let mut _map = _map; let _entry = ({target}).ok_or_else(|| {missing_key})?; *_entry = {inserted_value}; _map").unwrap();
             return;
         }
         let absent = match fields {
-            Some((domain, _)) if shapes.overlaps(domain, key) => {
+            Some((domain, _)) if shapes.map_keys_overlap(domain, key) => {
                 let found = map_lookup("_map", "&_key", key, domain, representation);
                 format!("({found}).is_none()")
             }
@@ -6703,7 +6732,8 @@ fn emit_map_insertion(
     if same_layout {
         write!(rust, "let mut _map = _map; crate::ExnShared::make_mut(&mut _map).insert({inserted_key}, {inserted_value}); _map").unwrap();
     } else {
-        rust.push_str("let mut _entries = NativeMap::with_capacity(_map.len() + 1); ");
+        let create = map_keys::constructor(Some(key_type), Some("_map.len() + 1"), representation);
+        write!(rust, "let mut _entries = {create}; ").unwrap();
         if let Some((old_key, old_value)) = fields {
             let widened_key = coerce("(*_old_key).clone()", old_key, key_type, shapes);
             let widened_value = coerce("(*_old_value).clone()", old_value, value_type, shapes);

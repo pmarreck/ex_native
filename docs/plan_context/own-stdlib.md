@@ -100,9 +100,14 @@ Pinned Elixir 1.20.5 documents 40 public `Map` arities, 44 `List` arities,
 Both native coverage configurations report this 244-entry inventory.
 
 The 40 verified Map functions establish coverage for a supported call to
-each function. The remaining list-key Map doctest and other known behavior
-gaps still need coverage. `List` is Elixir's module, distinct from OTP's `:lists`.
+each function. `List` is Elixir's module, distinct from OTP's `:lists`.
 `Enumerable` is the protocol exercised by `Enum`'s public consumers.
+
+The r461 standard-library and upstream reports match 40 Map arities,
+12 List arities, one Enum arity, and zero Enumerable or Stream arities.
+These counts use the existing native coverage check and its compiler
+rewrite rules. Build the milestone gate around direct native
+comparisons and their provenance reports.
 
 For `Stream`, compare lazy callback order, short-circuiting, suspension and
 resumption, finite prefixes of infinite sources, and exactly-once resource
@@ -539,11 +544,24 @@ prints for `from_struct/1` with a module and for `drop/2`, `split/2`, and
   `lib/map.ex`; lines differ, as the sources do. Elixir would record the
   frontend's absolute path, which differs between builds and machines.
 - Elixir's `map_test.exs`, extracted with `doctest Map`, runs natively
-  through our module, including the 8 selected tests and 58 of Map's 59
-  doctests. The remaining doctest uses a list as a map key (PLAN).
+  through our module, including the 8 selected tests and all 59
+  doctests, in both native runtime configurations.
 - Multi-key exact updates such as `%{map | "a" => value, "b" => other}`
   can change the types of values. Native code evaluates the map, keys, and
   values in source order, once each. The differential covers the pinned
   compiler's missing-key order for consecutive literal keys, immutable
   local aliases, constant binary expressions, and dynamic keys between
   literal groups. It also checks duplicate keys and the unchanged input map.
+- Keys containing lists use an exact term encoding for equality, hashing,
+  and diagnostic ordering. The compiler uses the same encoding for equal
+  values across unions and list layouts, and for equal binaries and
+  byte-aligned bitstrings. Iteration returns the typed key. Fixed-layout
+  scalar maps retain the existing representation.
+- The native differential compares empty, mixed, binary, nested, and
+  improper list keys, exact integer and float identity, signed zero,
+  pinned and literal map patterns, hashed lookups, replacement, merge,
+  intersection, removal, and sorted inspection.
+- The Map fixture's reachability report records
+  `NativeStdlibMap.Record.__struct__/0` as a definition injected by
+  Kernel. The milestone's provenance work also includes accounting for
+  Kernel macro expansions inside the standard-library functions.

@@ -142,7 +142,11 @@ pub enum EtfSchema {
     Atom(Vec<String>),
     Tuple(Vec<EtfSchema>),
     List(Box<EtfSchema>),
-    Map(Box<EtfSchema>, Box<EtfSchema>),
+    Map {
+        key: Box<EtfSchema>,
+        key_type: Type,
+        value: Box<EtfSchema>,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -8943,7 +8947,9 @@ impl Analyzer<'_> {
                     .into_iter()
                     .flatten()
                     .filter_map(|(domain, value)| {
-                        self.shapes.overlaps(domain, key.ty).then_some(value)
+                        self.shapes
+                            .map_keys_overlap(domain, key.ty)
+                            .then_some(value)
                     })
                     .chain((!strict).then_some(fallback))
                     .collect();
@@ -9021,7 +9027,7 @@ impl Analyzer<'_> {
                 let values: Vec<_> = entries
                     .into_iter()
                     .flatten()
-                    .filter(|(domain, _)| self.shapes.overlaps(*domain, key.ty))
+                    .filter(|(domain, _)| self.shapes.map_keys_overlap(*domain, key.ty))
                     .map(|(_, value)| value)
                     .collect();
                 let hit = (!values.is_empty()).then(|| {
@@ -9995,7 +10001,7 @@ impl Analyzer<'_> {
         }
         Err(self.reject(
             "EXN-TYPE",
-            format!("{role} require scalar values or fixed-layout tuples of scalars"),
+            format!("{role} require scalars, lists, or tuples with supported elements"),
             span,
         ))
     }

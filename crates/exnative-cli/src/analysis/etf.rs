@@ -78,7 +78,11 @@ impl Analyzer<'_> {
                         }
                         let (value_schema, value_ty) = self.etf_schema(value)?;
                         return Ok((
-                            EtfSchema::Map(Box::new(key_schema), Box::new(value_schema)),
+                            EtfSchema::Map {
+                                key: Box::new(key_schema),
+                                key_type: key_ty,
+                                value: Box::new(value_schema),
+                            },
                             self.shapes.map(Some((key_ty, value_ty))),
                         ));
                     }

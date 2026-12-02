@@ -1,4 +1,4 @@
-use super::{Representation, coerce, needs_clone, scalar_order, type_name};
+use super::{Representation, coerce, map_keys, needs_clone, scalar_order, type_name};
 use crate::analysis::{ExprKind, Program, Type};
 use crate::compare::Comparison;
 use crate::shapes::Shape;
@@ -254,7 +254,7 @@ impl Equality {
                 else {
                     return "_left.len() == _right.len()".into();
                 };
-                if !shapes.overlaps(*left_key, *right_key) {
+                if !shapes.map_keys_overlap(*left_key, *right_key) {
                     return "_left.is_empty() && _right.is_empty()".into();
                 }
                 let lookup = map_lookup("_right", "key", *left_key, *right_key, representation);
@@ -451,11 +451,15 @@ pub(super) fn map_key_call(
     representation: Representation<'_>,
 ) -> String {
     let shapes = representation.shapes;
+    if !shapes.map_keys_overlap(source, domain) {
+        return "None".into();
+    }
+    if shapes.uses_encoded_keys(domain) {
+        let identity = map_keys::identity(key, source, representation);
+        return format!("{map}.{method}(&({identity}))");
+    }
     if source == domain {
         return format!("{map}.{method}({key})");
-    }
-    if !shapes.overlaps(source, domain) {
-        return "None".into();
     }
     if let (Type::Shape(id), Some(Shape::Union(members))) = (source, shapes.get(source)) {
         let mut lookup = format!("match {key} {{ ");
@@ -465,6 +469,16 @@ pub(super) fn map_key_call(
         }
         lookup.push('}');
         return lookup;
+    }
+    if !shapes.overlaps(source, domain) {
+        // A composite query can equal a key whose map uses a fixed Rust
+        // layout, for example {a | b, 1} looking up {:a, 1}. Recover the
+        // stored key in that layout before using the ordinary map operation.
+        let needle = map_keys::identity(key, source, representation);
+        let candidate = map_keys::identity("candidate", domain, representation);
+        return format!(
+            "{{ let needle = {needle}; let stored = ({map}).iter().find_map(|(candidate, _)| ({candidate} == needle).then(|| (*candidate).clone())); stored.and_then(|stored| {map}.{method}(&stored)) }}"
+        );
     }
     let key = if needs_clone(source, representation) {
         format!("({key}).clone()")
