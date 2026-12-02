@@ -21,6 +21,7 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 - [ ] Ship no original Elixir or Erlang code and verify the supported language and OTP behavior with upstream tests and pinned BEAM before qualifying Phoenix (owner decisions 2026-11-27 13:00 EST and 2026-11-30; context: docs/decisions/0010-independent-implementation.md).
 	- [ ] Extend original-code enforcement to the wider project corpus, resolve unmeasured macro expressions in reached definitions, and fail the suite if any measure that has reached zero rises (context: docs/plan_context/original-code-measure.md).
 	- [ ] Add ExNative's own standard library: a source tree of our own Elixir modules compiled with precedence over library capture, verified against Elixir's and OTP's test suites, replacing captured modules in order of reach and disabling each captured module once replaced.
+		- [ ] Independently implement all documented arities of Base, Version, OptionParser, Range, and MapSet using native operations and Elixir-owned helpers, gated against pinned BEAM with zero original code and no execution of Erlang library functions (owner direction 2026-12-02; context: docs/plan_context/elixir-pure-stdlib.md).
 		- [ ] Owner review: Elixir modules too leave out hidden functions, except those their own macros expand into, so Config omits __eval__!/2,3, which only Config.Reader calls (assumed 2026-11-28 02:30 EST from the Erlang decision; context: docs/plan_context/own-stdlib.md).
 		- [x] Complete the independent collection milestone with all 244 documented arities in the supported input scope, zero original code across 39 differential programs per mode, and seven warmed wins against pinned BEAM (context: docs/plan_context/own-stdlib.md, done 2026-12-02 07:09 EST, verified r479, recorded r480).
 			- [x] Enforce all 244 arities and zero original code or unmeasured macro expressions in 39 differential programs per mode. Full ./test passed in 11m28s (context: docs/plan_context/own-stdlib.md, done 2026-12-02 07:02 EST, commit r479).
@@ -73,6 +74,7 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 	- [ ] Apply blame/2 for raised exception modules other than KeyError, which are rejected today, passing a stacktrace only where blame/2 uses it.
 	- [ ] Support raise/1 with an exception struct value, such as `raise %Overdrawn{}`, which native raise rejects as a non-binary message.
 - [ ] Complete the documented public Erlang `stdlib` contract against pinned OTP documentation and test suites, with independent implementations and native BEAM differentials (separate delegated goal, owner approval 2026-12-02; progress: docs/local/erlang-stdlib/progress.md; context: docs/plan_context/erlang-native-coverage.md).
+	- [x] Derive the pinned 1,589-arity inventory and independently qualify all 42 documented ordsets and orddict arities. Full ./test passed 74 Nix checks and five host checks in 9m46s (context: docs/plan_context/erlang-native-coverage.md; done 2026-12-02 15:27 EST; commit r487-a6fae3).
 	- [ ] Implement and qualify all 38 documented `queue` arities against pinned BEAM and `queue_SUITE` (in progress; context: docs/local/erlang-stdlib/progress.md).
 - [ ] Use the existing Erlang abstract-code translator as a development probe while the independent Erlang frontend and OTP modules land (context: docs/plan_context/erlang-native-coverage.md).
 	- [ ] Close the native gaps the oracle survey finds, adding each newly native function to the manifest (context: docs/plan_context/erlang-native-coverage.md).
@@ -94,6 +96,10 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 ## Future build performance
 
 - [ ] Measure cold and cached compilation costs and parallel build scaling, including Cargo jobs and Rust code-generation/LTO settings, while checking runtime speed and executable size tradeoffs.
+
+## Future Rust interoperation
+
+- [ ] Add direct build-time Cargo interop for typed calls to Rust source crates after covering the entire Elixir and Erlang API surface (deferred by owner 2026-12-02; context: docs/plan_context/rust-interop.md).
 
 ## Future runtime performance
 
