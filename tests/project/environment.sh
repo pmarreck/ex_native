@@ -17,8 +17,7 @@ env_build() {
     shift 2
     run 0 exnative emit-rust "$appenv" "$@" --diagnostics json --out-dir "$work/$name"
     check_json 'all(.[]; .severity != "error")'
-    run 0 env CARGO_HOME="$cargo_home" cargo build --manifest-path "$work/$name/Cargo.toml" \
-        --frozen --release --target x86_64-unknown-linux-musl
+    build_generated "$name" CARGO_HOME="$cargo_home"
 }
 env_build env-native "$work/cargo" --native
 run 0 env -i PATH=/unavailable "$work/env-native/target/x86_64-unknown-linux-musl/release/exnative-application"
@@ -75,10 +74,15 @@ defmodule EnvEntrypoint do
 end
 EX
 runtime_expected=$'"runtime"\n[min: 1, max: 20]\n:runtime_dev\n:host\n[http: [port: 4100]]\n{:fast, 3}\n'
+# This checks runtime configuration against Mix. Compile the generated
+# Config and Keyword specializations without LLVM optimization or LTO.
+# Other suite checks exercise the shipping optimization profiles.
+build_runtime_config() {
+    build_generated "$1" CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=0
+}
 run 0 exnative emit-rust "$runtime" --native --diagnostics json --out-dir "$work/env-runtime-native"
 check_json 'all(.[]; .severity != "error")'
-run 0 env CARGO_HOME="$work/cargo" cargo build --manifest-path "$work/env-runtime-native/Cargo.toml" \
-    --frozen --release --target x86_64-unknown-linux-musl
+build_runtime_config env-runtime-native
 run 0 env -i PATH=/unavailable EXN_RUNTIME_PORT=4100 \
     "$work/env-runtime-native/target/x86_64-unknown-linux-musl/release/exnative-application"
 expect_bytes "$stdout" "$runtime_expected"
@@ -92,8 +96,7 @@ popd >/dev/null || exit
 # library is an error rather than a warning shown as the user's.
 run 0 exnative emit-rust "$runtime" --native --entry EnvEntrypoint.main/0 --diagnostics json --out-dir "$work/env-runtime-entry"
 check_json 'all(.[]; .severity != "error")'
-run 0 env CARGO_HOME="$work/cargo" cargo build --manifest-path "$work/env-runtime-entry/Cargo.toml" \
-    --frozen --release --target x86_64-unknown-linux-musl
+build_runtime_config env-runtime-entry
 run 0 env -i PATH=/unavailable EXN_RUNTIME_PORT=4100 \
     "$work/env-runtime-entry/target/x86_64-unknown-linux-musl/release/exnative-application"
 expect_bytes "$stdout" "$runtime_expected"
@@ -137,14 +140,12 @@ end
 EX
 run 0 exnative emit-rust "$sleeper" --native --diagnostics json --out-dir "$work/sleeper-native"
 check_json 'all(.[]; .severity != "error")'
-run 0 env CARGO_HOME="$work/cargo" cargo build --manifest-path "$work/sleeper-native/Cargo.toml" \
-    --frozen --release --target x86_64-unknown-linux-musl
+build_generated sleeper-native
 run 0 env -i PATH=/unavailable "$work/sleeper-native/target/x86_64-unknown-linux-musl/release/exnative-application"
 expect_bytes "$stdout" $'rested\n'
 run 0 exnative emit-rust "$sleeper" --native --entry EnvEntrypoint.bad_sleep/0 --diagnostics json --out-dir "$work/sleeper-bad"
 check_json 'all(.[]; .severity != "error")'
-run 0 env CARGO_HOME="$work/cargo" cargo build --manifest-path "$work/sleeper-bad/Cargo.toml" \
-    --frozen --release --target x86_64-unknown-linux-musl
+build_generated sleeper-bad
 run 1 env -i PATH=/unavailable "$work/sleeper-bad/target/x86_64-unknown-linux-musl/release/exnative-application"
 grep -Fqx '** (ErlangError) Erlang error: :timeout_value' "$stderr" || { cat "$stderr" >&2; die 'native timeout_value report differs'; }
 pushd "$sleeper" >/dev/null || exit

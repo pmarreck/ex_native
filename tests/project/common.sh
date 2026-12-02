@@ -29,6 +29,15 @@ check_json() {
     jq -e -s "$1" "$stderr" >/dev/null || { cat "$stderr" >&2; die 'unexpected project diagnostic'; }
 }
 
+build_generated() {
+    local name=$1
+    shift
+    # Give Rust compilation its own deadline. The surrounding project checks
+    # and executions of the generated programs use the ordinary deadline.
+    test_timeout=5m run 0 env "$@" cargo build --manifest-path "$work/$name/Cargo.toml" \
+        --frozen --release --target x86_64-unknown-linux-musl
+}
+
 mkdir -p "$work/cargo-actor" || exit
 cat > "$work/cargo-actor/config.toml" <<TOML
 [source.crates-io]
@@ -45,8 +54,7 @@ erl_build() {
     shift
     run 0 exnative emit-rust "$erlangdep" --native "$@" --diagnostics json --out-dir "$work/$name"
     check_json 'all(.[]; .severity != "error")'
-    run 0 cargo build --manifest-path "$work/$name/Cargo.toml" \
-        --frozen --release --target x86_64-unknown-linux-musl
+    build_generated "$name"
 }
 # The report up to the first stacktrace line; BEAM frames start with the
 # application and version, and built-in function frames have no source

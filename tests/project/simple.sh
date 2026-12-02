@@ -11,8 +11,7 @@ compile_and_compare() {
     local name=$1 oracle_env=$2 expected_value=$3
     run 0 exnative emit-rust "$project" --native --diagnostics json --out-dir "$work/$name"
     check_json 'all(.[]; .severity != "error")'
-    run 0 cargo build --manifest-path "$work/$name/Cargo.toml" \
-        --frozen --release --target x86_64-unknown-linux-musl
+    build_generated "$name"
     run 0 env -i PATH=/unavailable "$work/$name/target/x86_64-unknown-linux-musl/release/exnative-application"
     expect_bytes "$stdout" "$expected_value"
     cp "$stdout" "$work/$name.native.out" || exit

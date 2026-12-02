@@ -57,8 +57,36 @@ snapshot identifies both processes and the compiler worker. The synthetic
 stall establishes the diagnostic distinction without reproducing the
 historical incident.
 
-The PLAN item stays open until the cause is understood and addressed, with
-verification that distinguishes the faulty behavior from the correction.
+On 2026-11-30, the owner deferred active investigation. The PLAN item stays
+open until the cause is understood and addressed, with verification that
+distinguishes the faulty behavior from the correction.
 Passing reruns can describe an observed rate; they cannot explain or close an
 intermittent failure. Do not normalize this incident with retries, longer
 deadlines, skips or weaker assertions.
+
+## 2026-12-01 runtime configuration build deadline
+
+The default project-loading environment check timed out in Cargo while
+building `env-runtime-entry`. The snapshot showed `rustc` accumulating
+about 85 seconds of CPU before the 90-second deadline. The generated native
+source was 1.56 MB. Explicit and inferred entry selection produced identical
+Rust, manifests and lockfiles in the reconstruction.
+
+Compiling that generated program with optimization level 1 and LTO off
+took 65 seconds. Disabling LLVM optimization as well took 18 seconds, and
+both binaries returned the same expected output. The fixture uses the
+latter flags for both entry paths. It compiles, links and runs each
+generated package and compares the runtime configuration with Mix.
+Other suite checks use the shipping optimization profiles.
+
+Both project-loading configurations passed with the revised build flags.
+The full `./test` passed all 74 declared Nix checks and five host checks
+in 11m12s with the original deadline.
+
+Later on 2026-12-01, the owner set an interim five-minute deadline for Cargo builds
+in the project-loading checks. `tests/project/common.sh` applies it only
+while building a generated package. Compiler checks, Mix commands, and
+execution of generated programs in those fixtures use 90 seconds. The
+shared watchdog records a process snapshot when either limit expires.
+An isolated control observed `5m` for the build and `90s` for the next
+command. The default and prefer-safe project-loading checks both passed.
