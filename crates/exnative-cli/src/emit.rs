@@ -5980,12 +5980,24 @@ fn expression<'a>(
             rust.push_str("? }");
         }
         ExprKind::Case { .. } => case::emit(expr, indices, rust, line, mappings, representation),
-        ExprKind::TryAfter { body, cleanup } => {
+        ExprKind::TryAfter {
+            body,
+            cleanup,
+            on_error,
+        } => {
             rust.push_str("{ let _attempt = ");
             emit_protected(body, indices, rust, line, mappings, representation);
-            rust.push_str("; let _ = ");
+            rust.push_str("; ");
+            if *on_error {
+                rust.push_str("if _attempt.is_err() { ");
+            }
+            rust.push_str("let _ = ");
             expression(cleanup, indices, rust, line, mappings, representation);
-            rust.push_str("; _attempt? }");
+            rust.push_str(if *on_error {
+                "; } _attempt? }"
+            } else {
+                "; _attempt? }"
+            });
         }
         ExprKind::TryHandle {
             body,

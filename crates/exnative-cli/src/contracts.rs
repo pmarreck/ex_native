@@ -371,9 +371,14 @@ impl SpecType {
             (ExprKind::Cond(clauses), _) => clauses
                 .iter()
                 .all(|(_, body)| body.diverges() || self.accepts_value(body, shapes, scope)),
-            (ExprKind::TryAfter { body, cleanup }, _) => {
-                cleanup.diverges() || self.accepts_value(body, shapes, scope)
-            }
+            (
+                ExprKind::TryAfter {
+                    body,
+                    cleanup,
+                    on_error,
+                },
+                _,
+            ) => (!on_error && cleanup.diverges()) || self.accepts_value(body, shapes, scope),
             (ExprKind::ActorWait { after, .. }, _) => {
                 after.diverges() || self.accepts_value(after, shapes, scope)
             }

@@ -1,7 +1,7 @@
 # Measuring original code in native output
 
 Decision 0010 drives original Elixir and Erlang code out of native output.
-The measure counts three kinds, per program in the test corpus and for the
+The measure tracks four kinds, per program in the test corpus and for the
 Phoenix probe, from the reachable program only:
 
 1. **Library functions:** reached functions compiled from captured Elixir
@@ -23,6 +23,11 @@ Phoenix probe, from the reachable program only:
    an Elixir compiler tracer, which reports each `remote_macro` and
    `imported_macro` expansion with its module, attributed to the
    enclosing definition.
+4. **Adapted runtime code:** native adapters whose implementation is a
+   port of original Elixir or Erlang code. The reached String Myers
+   adapter reports `adapted:List`. The snippet check requires that
+   marker, and the original-code report gives adapted adapters their
+   own count.
 
 `./test` reports the three totals and the most-reached sources. When ours
 replaces a library module, (1) falls; when our frontend expands macros
@@ -31,7 +36,7 @@ that reached zero rises again.
 
 ## Status (2026-11-27)
 
-Kinds 1 and 2 are counted for every program the project check emits,
+Kinds 1, 2 and 4 are counted for every program the project check emits,
 from the `original` field of the `reachability.json` that `emit-rust`
 writes beside each one (`tests/original-code/measure.sh`), so new
 fixtures are counted without being listed and a missing report fails

@@ -305,6 +305,8 @@
       stdlibNativeApplications = {
         enum = applicationFor ./tests/stdlib/native "enum" "NativeStdlibEnum.main/0" bigintVendor;
         enumerable = applicationFor ./tests/stdlib/native "enumerable" "NativeStdlibEnumerable.main/0" bigintVendor;
+        stream = applicationFor ./tests/stdlib/native "stream" "NativeStdlibStream.main/0" bigintVendor;
+        stream_actor = applicationTargetWith "actor" ./tests/stdlib/native "stream" "StreamResourceTransfers.main/0" { actorVendor = actorBigintVendor; };
         list = applicationWith ./tests/stdlib/native "list" "NativeStdlibList.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         lists = applicationFor ./tests/stdlib/native "lists" "NativeStdlibLists.main/0" bigintVendor;
         process = applicationFor ./tests/stdlib/native "process" "NativeStdlibProcess.main/0" bigintVendor;
@@ -334,6 +336,14 @@
         ${stdlibNativeApplications.enumerable} > enumerable-native.out
         diff -u enumerable-beam.out enumerable-native.out
         jq -e '.original == {}' ${stdlibNativeApplications.enumerable.src}/reachability.json > /dev/null
+        elixir -r ${./tests/stdlib/native/stream.ex} -e "NativeStdlibStream.main()" > stream-beam.out
+        ${stdlibNativeApplications.stream} > stream-native.out
+        diff -u stream-beam.out stream-native.out
+        jq -e '.original == {}' ${stdlibNativeApplications.stream.src}/reachability.json > /dev/null
+        elixir -r ${./tests/stdlib/native/stream.ex} -e "StreamResourceTransfers.main()" > stream-actor-beam.out
+        ${stdlibNativeApplications.stream_actor} > stream-actor-native.out
+        diff -u stream-actor-beam.out stream-actor-native.out
+        jq -e '.original == {}' ${stdlibNativeApplications.stream_actor.src}/reachability.json > /dev/null
         if exnative check ${./tests/stdlib/native/enumerable.ex} --native --entry NativeStdlibEnumerable.tagged_map/0 --diagnostics json > enumerable-tagged.json 2>&1; then
           echo "a map with an unresolved struct tag was accepted as a plain enumerable map" >&2
           exit 1
@@ -395,7 +405,7 @@
           exit 1
         fi
         jq -se 'any(.[]; .code == "EXN-TARGET" and .message == "Process.whereis/1 requires the actor target; build with --actor")' whereis.json > /dev/null
-        echo "native Enum, Enumerable, List, lists, timer, Process, Map, Keyword, Integer, Config, time functions, list subtraction, term order, module info and float formatting agreed with BEAM on $(cat enum-beam.out enumerable-beam.out list-beam.out lists-beam.out timer-beam.out process-beam.out process-actor-beam.out map-beam.out keyword-beam.out integer-beam.out config-beam.out time-beam.out time-actor-beam.out subtract-beam.out order-beam.out info-beam.out scientific-beam.out | wc -l) output lines"
+        echo "native Stream, Enum, Enumerable, List, lists, timer, Process, Map, Keyword, Integer, Config, time functions, list subtraction, term order, module info and float formatting agreed with BEAM on $(cat stream-beam.out stream-actor-beam.out enum-beam.out enumerable-beam.out list-beam.out lists-beam.out timer-beam.out process-beam.out process-actor-beam.out map-beam.out keyword-beam.out integer-beam.out config-beam.out time-beam.out time-actor-beam.out subtract-beam.out order-beam.out info-beam.out scientific-beam.out | wc -l) output lines"
         touch "$out"
       '';
       # Every public function of ExNative's own standard library builds
@@ -2348,6 +2358,7 @@
           cargoVendor = bigintVendor;
         };
         streaming_pi = applicationFor snippetFixtures "streaming-pi" "NativeStreamingPi.main/0" bigintVendor;
+        streaming_pi_protocol = applicationFor snippetFixtures "streaming-pi" "StreamingPiResourceReduction.main/0" bigintVendor;
         streaming_pi_cli = applicationFor snippetFixtures "streaming-pi" "NativeStreamingPiCli.main/0" bigintVendor;
         for_syntax = applicationWith snippetFixtures "for-syntax" "NativeForSyntax.main/0" {
           cargoVendor = bigintVendor;

@@ -108,6 +108,7 @@ impl IterationSource {
                         kind: ExprKind::TryAfter {
                             body: Box::new(body),
                             cleanup: Box::new(cleanup),
+                            on_error: false,
                         },
                     };
                 }

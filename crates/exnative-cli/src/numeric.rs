@@ -414,7 +414,7 @@ impl Proof<'_> {
             ExprKind::Block(items) => items
                 .iter()
                 .try_fold(None, |_, item| self.expression(item, bindings)),
-            ExprKind::TryAfter { body, cleanup } => {
+            ExprKind::TryAfter { body, cleanup, .. } => {
                 let result = self.expression(body, bindings)?;
                 self.expression(cleanup, bindings)?;
                 Ok(result)

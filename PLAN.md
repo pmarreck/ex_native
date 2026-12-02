@@ -14,7 +14,6 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 
 - [ ] Owner decision: enable Nix's ca-derivations here and on CI for early cutoff, so a program whose generated Rust is unchanged reuses its build after a compiler change (context: docs/plan_context/suite-time.md).
 - [ ] Explain the 90 s timeout of exnative check env-unknown-app in the prefer-safe project check on 2026-11-28 under heavy IO pressure; the cause remains unknown and per-thread deadline diagnostics are verified (on hold at owner request, 2026-11-30; context: docs/plan_context/check-timeouts.md).
-- [x] Give project-loading Cargo builds five minutes and keep the ordinary command deadline at 90 seconds (owner direction 2026-12-01, context: docs/plan_context/check-timeouts.md, done 2026-12-01 19:16 EST, commit r460).
 - [x] Fix the Erlang project-loading timeout by inferring the unique root main/0 before dependency capture, with a regression that detects unused library capture and the existing 90-second deadline (context: docs/plan_context/check-timeouts.md, done 2026-12-02 00:29 EST, commit r469).
 
 ## Independent implementation
@@ -30,9 +29,10 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 			- [x] Verify 22 Enum adapter arities against pinned BEAM with zero original whole definitions in the fixture, and report covered counts for each pinned collection API; full ./test passed in 10m22s (context: docs/plan_context/own-stdlib.md, done 2026-12-01 23:01 EST, commit r467).
 			- [x] Verify List integer, float, and fixed-width tuple conversions natively, raising documented native coverage to 40 of 44 arities. Full ./test passed in 21m33s (context: docs/plan_context/own-stdlib.md, done 2026-12-02 00:29 EST, commit r469).
 			- [ ] Finish List's atom conversions and both Myers arities, the tuple module sorters, and runtime-length tuple conversion (context: docs/plan_context/own-stdlib.md).
-			- [ ] Extend Enumerable to native Stream sources and the remaining supported built-in implementations, and preserve dispatch for atom-tagged maps and protocol errors (context: docs/plan_context/own-stdlib.md).
+			- [ ] Extend Enumerable to the remaining supported built-in implementations and Stream stages, and preserve dispatch for atom-tagged maps and protocol errors (context: docs/plan_context/own-stdlib.md).
 			- [ ] Make the milestone gate fail if a required module, arity, or callback lacks native differential coverage, or reached code comes from the original Elixir or Erlang implementation.
-			- [ ] Qualify Stream with StreamingPi and focused BEAM comparisons for lazy evaluation, early halt, suspension and resumption, and resource cleanup.
+			- [x] Verify the first five Stream arities, native Enumerable reduction and resource cleanup, and the original StreamingPi source at 0, 6 and 52 digits. Full ./test passed in 21m51s (context: docs/plan_context/own-stdlib.md, done 2026-12-02 00:54 EST, commit r470).
+			- [ ] Implement the remaining 43 Stream arities and continue differential coverage of lazy evaluation, early halt, suspension and resumption, and cleanup through composed transformations (context: docs/plan_context/own-stdlib.md).
 			- [ ] Register representative workloads for all five libraries before tuning, including deep map updates and StreamingPi, and beat pinned Elixir in matched warmed timings with checksummed outputs and preserved raw samples.
 		- [ ] Choose the remaining modules to replace by reach from the native suites and upstream fixtures, including String.
 		- [ ] Cover the remaining functions in tests/stdlib/native/pending.exs natively, including actor timers, send/3, spawn options, aliases, process information and dictionaries, erlang:apply/3, Config internals, and lists:keymap/3.

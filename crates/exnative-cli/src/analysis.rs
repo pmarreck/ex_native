@@ -14,6 +14,7 @@ pub(crate) mod map_update;
 mod maps;
 mod math;
 mod pattern;
+mod stream;
 mod supervisor;
 mod tail;
 mod tcp;
@@ -173,6 +174,7 @@ pub enum Adapter {
     Tcp(TcpAdapter),
     Udp(UdpAdapter),
     Enumerable(enumerable::Callback),
+    EnumerableFunctionReduce,
     Random(RandomOp),
     ForeignCall,
     ForeignSharedCall,
@@ -364,6 +366,9 @@ pub enum Adapter {
     StreamIterate,
     StreamUnfold,
     StreamResource,
+    StreamTransform {
+        filter: bool,
+    },
     BinaryCopy,
     TupleSize,
     TupleElement,
@@ -372,6 +377,7 @@ pub enum Adapter {
     BifArgumentError,
     BifKeysortFirst,
     BifMapUpdate,
+    BifOnError,
     BitSize,
     ByteSize,
     BinaryPart,
@@ -771,6 +777,8 @@ impl Adapter {
             ("Stream", "iterate", 2) => Some(Self::StreamIterate),
             ("Stream", "unfold", 2) => Some(Self::StreamUnfold),
             ("Stream", "resource", 3) => Some(Self::StreamResource),
+            ("Stream", "map", 2) => Some(Self::StreamTransform { filter: false }),
+            ("Stream", "filter", 2) => Some(Self::StreamTransform { filter: true }),
             ("String", "duplicate", 2) | ("binary", "copy", 2) => Some(Self::BinaryCopy),
             ("erlang" | "Kernel", "tuple_size", 1) => Some(Self::TupleSize),
             ("Kernel", "elem", 2) => Some(Self::TupleElement),
@@ -781,13 +789,17 @@ impl Adapter {
             ("exnative_bif", "argument_error", 1) => Some(Self::BifArgumentError),
             ("exnative_bif", "keysort_first", 2) => Some(Self::BifKeysortFirst),
             ("exnative_bif", "map_update", 4) => Some(Self::BifMapUpdate),
+            ("exnative_bif", "on_error", 2) => Some(Self::BifOnError),
+            ("exnative_bif", "enumerable_function_reduce", 6) => {
+                Some(Self::EnumerableFunctionReduce)
+            }
             ("exnative_bif", "enumerable_count", 3) => {
                 Some(Self::Enumerable(enumerable::Callback::Count))
             }
             ("exnative_bif", "enumerable_member", 4) => {
                 Some(Self::Enumerable(enumerable::Callback::Member))
             }
-            ("exnative_bif", "enumerable_reduce", 5) => {
+            ("exnative_bif", "enumerable_reduce", 6) => {
                 Some(Self::Enumerable(enumerable::Callback::Reduce))
             }
             ("exnative_bif", "enumerable_slice", 3) => {
@@ -1101,6 +1113,8 @@ impl Adapter {
             Self::StreamIterate => "Stream.iterate/2",
             Self::StreamUnfold => "Stream.unfold/2",
             Self::StreamResource => "Stream.resource/3",
+            Self::StreamTransform { filter: false } => "Stream.map/2",
+            Self::StreamTransform { filter: true } => "Stream.filter/2",
             Self::BinaryCopy => "binary.copy/2",
             Self::TupleSize => "Kernel.tuple_size/1",
             Self::TupleElement => "Kernel.elem/2",
@@ -1109,7 +1123,9 @@ impl Adapter {
             Self::BifArgumentError => "exnative_bif.argument_error/1",
             Self::BifKeysortFirst => "exnative_bif.keysort_first/2",
             Self::BifMapUpdate => "exnative_bif.map_update/4",
+            Self::BifOnError => "exnative_bif.on_error/2",
             Self::Enumerable(callback) => callback.intrinsic(),
+            Self::EnumerableFunctionReduce => "exnative_bif.enumerable_function_reduce/6",
             Self::BitSize => "Kernel.bit_size/1",
             Self::ByteSize => "Kernel.byte_size/1",
             Self::BinaryPart => "Kernel.binary_part/3",
@@ -1247,6 +1263,7 @@ impl Adapter {
             Self::StreamIterate => "stream-iterate",
             Self::StreamUnfold => "stream-unfold",
             Self::StreamResource => "stream-resource",
+            Self::StreamTransform { .. } => "stream-transform",
             Self::BinaryCopy => "binary-copy",
             Self::TupleSize | Self::TupleElement | Self::ErlangElement | Self::TupleSetElement => {
                 "typed-tuple"
@@ -1254,7 +1271,9 @@ impl Adapter {
             Self::BifArgumentError => "raise",
             Self::BifKeysortFirst => "stable-integer-keysort",
             Self::BifMapUpdate => "fused-map-update",
+            Self::BifOnError => "cleanup-on-error",
             Self::Enumerable(_) => "enumerable-dispatch",
+            Self::EnumerableFunctionReduce => "enumerable-function-reduction",
             Self::BitSize | Self::ByteSize => "bit-segments",
             Self::BinaryPart | Self::BinaryPartPair => "binary-part",
         }
@@ -1682,8 +1701,8 @@ pub struct Reachability {
     pub dependencies: Vec<String>,
     /// Reached functions that come from original Elixir or Erlang code, by
     /// source: `library:Module` for captured or translated modules and
-    /// `injected:Module` for definitions a standard macro added (see
-    /// docs/plan_context/original-code-measure.md).
+    /// `injected:Module` for definitions a standard macro added, and
+    /// `adapted:Module` for runtime ports (see docs/plan_context/original-code-measure.md).
     pub original: BTreeMap<String, BTreeSet<String>>,
 }
 
@@ -2004,6 +2023,7 @@ impl TypedExpr {
             | ExprKind::TryAfter {
                 body: left,
                 cleanup: right,
+                ..
             }
             | ExprKind::ActorWait {
                 timeout: left,
@@ -2287,7 +2307,11 @@ impl TypedExpr {
             }
             ExprKind::Case { clauses, .. } => clauses.iter().all(|clause| clause.body.diverges()),
             ExprKind::Cond(clauses) => clauses.iter().all(|(_, body)| body.diverges()),
-            ExprKind::TryAfter { body, cleanup } => body.diverges() || cleanup.diverges(),
+            ExprKind::TryAfter {
+                body,
+                cleanup,
+                on_error,
+            } => body.diverges() || !on_error && cleanup.diverges(),
             ExprKind::TryHandle {
                 success,
                 rescues,
@@ -2648,6 +2672,7 @@ pub enum ExprKind {
     TryAfter {
         body: Box<TypedExpr>,
         cleanup: Box<TypedExpr>,
+        on_error: bool,
     },
     TryHandle {
         body: Box<TypedExpr>,
@@ -5979,6 +6004,7 @@ impl Analyzer<'_> {
             ExprKind::TryAfter {
                 body: Box::new(body),
                 cleanup: Box::new(cleanup),
+                on_error: false,
             },
         ))
     }
@@ -6884,6 +6910,10 @@ impl Analyzer<'_> {
             }
             Adapter::BifKeysortFirst => return self.sort_first_integer_key(args.collect(), span),
             Adapter::BifMapUpdate => return self.map_update_same_layout(args.collect(), span),
+            Adapter::EnumerableFunctionReduce => {
+                return self.lower_enumerable_function(args.collect(), span);
+            }
+            Adapter::BifOnError => return self.cleanup_on_error(args.collect(), span),
             Adapter::Math(MathFunction::Constant { bits, .. }) => {
                 (Type::Float, ExprKind::Float(bits))
             }
@@ -7247,6 +7277,11 @@ impl Analyzer<'_> {
                 }
                 self.record_capability("typed-list", "Myers edit script");
                 self.record_capability("string-myers-difference", adapter.name());
+                self.reachability
+                    .original
+                    .entry("adapted:List".to_owned())
+                    .or_default()
+                    .insert(adapter.name().to_owned());
                 let item = self.shapes.tuple(vec![Type::Atom, Type::Binary]);
                 (
                     self.shapes.list(Some(item)),
@@ -9308,6 +9343,11 @@ impl Analyzer<'_> {
                     .expect("resolved Stream.resource cleanup callback");
                 return self.stream_resource(start, next, after);
             }
+            Adapter::StreamTransform { filter } => {
+                let source = args.next().expect("resolved stream source");
+                let transform = args.next().expect("resolved stream transform");
+                return self.stream_transform(source, transform, filter);
+            }
             Adapter::ListSequence(operation) => {
                 let list = args.next().expect("resolved list enumeration arity");
                 if matches!(operation, ListOperation::Take | ListOperation::Fetch)
@@ -9332,6 +9372,11 @@ impl Analyzer<'_> {
                     && matches!(self.shapes.get(list.ty), Some(Shape::Struct { .. }))
                 {
                     let amount = args.next().expect("resolved take amount");
+                    if matches!(self.shapes.get(list.ty), Some(Shape::Struct { module, .. }) if module == "Elixir.Stream")
+                    {
+                        let take = FunctionId::new("ExNative.Native.EnumTake", "take", 2);
+                        return self.lower_call(take, None, vec![list, amount], span);
+                    }
                     return self.take_enumerable(list, amount, span);
                 }
                 if !self.shapes.is_list_domain(list.ty) {

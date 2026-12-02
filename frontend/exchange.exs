@@ -123,15 +123,34 @@ defmodule ExNative.Frontend.Exchange do
 
   defp definitions(modules, file, single_file?) do
     source = module_definitions(modules, file, module_params_table(modules))
+    helpers = native_helper_definitions(source)
     # A Mix project's loader already takes the modules of ours it reaches.
-    stdlib = if single_file?, do: stdlib_definitions(source, modules, []), else: []
+    library_roots = if single_file?, do: source ++ helpers, else: helpers
+    stdlib = stdlib_definitions(library_roots, modules, [])
     replays = for {module, %{origin_replay: replay}} <- modules, is_function(replay, 0),
       into: %{}, do: {Atom.to_string(module), replay}
 
-    (source ++ stdlib ++ library_definitions(source, modules))
+    (source ++ helpers ++ stdlib ++ library_definitions(source, modules))
     |> EnumerableDelegates.add()
     |> Closures.lift(replays)
     |> Enum.map(&%{&1 | implementation: Bindings.normalize(&1.implementation)})
+  end
+
+  defp native_helper_definitions(source) do
+    if Enum.any?(source, &function_reference?(&1.implementation, "Enum", "take", 2)) do
+      path = Path.join(__DIR__, "native_helpers/enum_take.ex")
+      {compiled, diagnostics} = Code.with_diagnostics(fn -> Code.compile_file(path) end)
+      if diagnostics != [], do: raise(ArgumentError, "native Enum.take helper failed to compile cleanly")
+
+      infos =
+        Map.new(Capture.compiled_modules(compiled), fn {module, info} ->
+          {module, Map.put(info, :project_source, "frontend/native_helpers/enum_take.ex")}
+        end)
+
+      module_definitions(infos, nil)
+    else
+      []
+    end
   end
 
   defp module_definitions(modules, file, table \\ nil) do

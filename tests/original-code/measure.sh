@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Counts what native programs take from original Elixir or Erlang code, for
 # decision 0010 (docs/plan_context/original-code-measure.md): reached
-# functions from captured or translated library modules, and reached
-# definitions that standard macros injected into other modules.
+# functions from captured or translated library modules, reached
+# definitions from standard macros, and runtime ports of original code.
 #
 # Usage: measure.sh OUT PROGRAM...
 # A PROGRAM is a directory emit-rust wrote, which holds its reachability.json,
@@ -41,12 +41,13 @@ jq -s '
         programs: length,
         library_functions: total("library:"),
         injected_definitions: total("injected:"),
+        adapted_adapters: total("adapted:"),
         sources: ([.[].original | to_entries[]] | group_by(.key)
             | map({source: .[0].key, functions: (map(.value) | add), programs: length})
             | sort_by(-.functions, .source))
     }' "$out/programs.jsonl" > "$out/summary.json" || exit
 jq -r '
-    "Original code reached by \(.programs) programs: \(.library_functions) library functions, \(.injected_definitions) injected definitions",
+    "Original code reached by \(.programs) programs: \(.library_functions) library functions, \(.injected_definitions) injected definitions, \(.adapted_adapters) adapted adapters",
     (.sources[:15][] | "  \(.source): \(.functions) in \(.programs) programs"),
     "Coverage: only the programs measured here, not the Phoenix probe, and whole",
     "functions only: expressions that Elixir'"'"'s own macros insert inside a function",

@@ -41,8 +41,19 @@ defmodule :exnative_bif do
 
   def enumerable_count(source, map, range), do: enumerable_call(source, :count, [], map, range)
   def enumerable_member(source, value, map, range), do: enumerable_call(source, :member?, [value], map, range)
-  def enumerable_reduce(source, command, reducer, map, range), do: enumerable_call(source, :reduce, [command, reducer], map, range)
+  def enumerable_reduce(source, command, reducer, map, range, _stream), do: enumerable_call(source, :reduce, [command, reducer], map, range)
   def enumerable_slice(source, map, range), do: enumerable_call(source, :slice, [], map, range)
+
+  def enumerable_function_reduce(source, command, reducer, _resource, _iterate, _unfold),
+    do: source.(command, reducer)
+
+  def on_error(body, cleanup) do
+    body.()
+  catch
+    kind, reason ->
+      cleanup.()
+      :erlang.raise(kind, reason, __STACKTRACE__)
+  end
 
   defp enumerable_call(%Range{} = source, _name, args, _map, range), do: apply(range, [source | args])
 

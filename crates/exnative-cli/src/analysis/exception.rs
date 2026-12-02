@@ -14,10 +14,56 @@
 //! known module, and `catch :error` clauses that could catch one are
 //! rejected until supported.
 
+use super::pattern::{CaseClause, MatchFailure};
 use super::{Analyzer, ExprKind, FunctionId, Shape, Target, Type, TypedExpr};
 use crate::diagnostic::{Diagnostic, Span};
 
 impl Analyzer<'_> {
+    pub(super) fn cleanup_on_error(
+        &mut self,
+        args: Vec<TypedExpr>,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let projected = |subject: usize| TypedExpr {
+            id: format!("{}.on_error.{subject}", args[subject].id),
+            span: args[subject].span.clone(),
+            ty: args[subject].ty,
+            kind: ExprKind::CaseValue {
+                subject,
+                steps: Vec::new(),
+            },
+        };
+        let invoke = |analyzer: &mut Self, fun: TypedExpr| {
+            let id = format!("{}.call", fun.id);
+            let (ty, kind) = analyzer.invoke_values(&id, span, fun, Vec::new())?;
+            Ok::<_, Diagnostic>(TypedExpr {
+                id,
+                span: span.clone(),
+                ty,
+                kind,
+            })
+        };
+        let body = invoke(self, projected(0))?;
+        let cleanup = invoke(self, projected(1))?;
+        let result = TypedExpr {
+            id: format!("{}.on_error", args[0].id),
+            span: span.clone(),
+            ty: body.ty,
+            kind: ExprKind::TryAfter {
+                body: Box::new(body),
+                cleanup: Box::new(cleanup),
+                on_error: true,
+            },
+        };
+        let clause = CaseClause {
+            checks: Vec::new(),
+            bindings: Vec::new(),
+            guards: Vec::new(),
+            body: result,
+        };
+        Ok(self.case_expression(args, vec![clause], true, MatchFailure::Unreachable))
+    }
+
     /// Lowers an erlang:error/1 reason that Elixir reports as an exception,
     /// or returns the reason for the ErlangError lowering.
     pub(super) fn exception_struct_raise(

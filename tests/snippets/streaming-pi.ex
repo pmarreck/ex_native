@@ -56,3 +56,20 @@ defmodule NativeStreamingPiCli do
     IO.puts "3.#{rest}"
   end
 end
+
+defmodule StreamingPiResourceReduction do
+  def main do
+    [count] = System.argv()
+    IO.inspect(digits(String.to_integer(count)), width: :infinity)
+  end
+
+  defp digits(0), do: []
+  defp digits(count) when count > 0 do
+    {:halted, {0, reversed}} = Enumerable.reduce(StreamingPi.stream(), {:cont, {count, []}}, fn digit, {left, acc} ->
+      status = if left == 1, do: :halt, else: :cont
+      {status, {left - 1, [digit | acc]}}
+    end)
+
+    Enum.reverse(reversed)
+  end
+end

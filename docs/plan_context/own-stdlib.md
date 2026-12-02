@@ -186,13 +186,27 @@ resumption, finite prefixes of infinite sources, and exactly-once resource
 cleanup on completion, early halt, and failure. Use observable effects
 compared with BEAM to verify when evaluation and cleanup happen.
 
-The original `elixir_snippets/streaming_pi.exs` is already represented by
-[`StreamingPi`](../../tests/snippets/streaming-pi.ex). The snippet check
-compares the logged arbitrary-precision state and outputs against BEAM for
-zero, six, and 52 digits, and checks the digits against a fixed sequence.
-Retain this fixture while replacing the implementation behind
-`Stream.resource/3`. Add smaller fixtures for suspension and cleanup so
-those semantics can fail independently of the π calculation.
+The native Stream foundation implements `iterate/2`, `unfold/2`,
+`resource/3`, `map/2`, and `filter/2`. A mapped or filtered stream
+reduces through the independent Enumerable implementation, and
+`Enum.take/2` consumes its finite prefix. The native and actor
+fixtures check deferred callbacks, initial halt and suspension,
+resumption within a resource batch, natural termination, early halt,
+and cleanup after an exception, throw, or exit. The two fixtures
+match 149 and eight BEAM output lines respectively and have empty
+whole-definition provenance reports.
+
+The snippet check preserves the original `StreamingPi` source from
+`elixir_snippets/streaming_pi.exs` and compares its logged
+arbitrary-precision state and outputs against BEAM for zero, six, and
+52 digits. It checks the digits against a fixed sequence. The added
+`StreamingPiResourceReduction` entry consumes the same resource through
+the independent Enumerable protocol. Both paths pass the snippet check.
+[`StreamingPi`](../../tests/snippets/streaming-pi.ex)
+
+At r470 both native configurations report 111 of 244 required collection
+arities and match 1,403 standard-library BEAM output lines. The full
+`./test` passed all 74 Nix checks and five host checks in 21m51s.
 
 Use these workloads for the collection milestone. Retain the existing
 inputs for existing benchmark cases. Record fixed inputs and expected

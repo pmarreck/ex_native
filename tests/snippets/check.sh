@@ -569,6 +569,7 @@ check $'match error\n' short-input
 check $'function clause error\n' short-script
 
 fixture string_myers myers-diff-apply NativeStringMyers.main
+graph string_myers '.original["adapted:List"] == ["String.myers_difference/2"]'
 words=('')
 previous=('')
 for length in 1 2 3 4; do
@@ -665,14 +666,20 @@ done
 unset 'test_env[-1]'
 
 digits=3141592653589793238462643383279502884197169399375105
-fixture streaming_pi streaming-pi NativeStreamingPi.main
-for count in 0 6 "${#digits}"; do
-    items=''
-    for ((i=0; i<count; i++)); do items+="${digits:i:1}, "; done
-    pair 0 "$count"
-    [[ $(tail -n 1 "$stdout") == "[${items%, }]" ]] || die 'wrong pi digits'
-    clean
-done
+check_pi() {
+    local count items i
+    fixture "$1" streaming-pi "$2"
+    for count in 0 6 "${#digits}"; do
+        items=''
+        for ((i=0; i<count; i++)); do items+="${digits:i:1}, "; done
+        pair 0 "$count"
+        [[ $(tail -n 1 "$stdout") == "[${items%, }]" ]] || die 'wrong pi digits'
+        clean
+    done
+}
+check_pi streaming_pi NativeStreamingPi.main
+check_pi streaming_pi_protocol StreamingPiResourceReduction.main
+graph streaming_pi_protocol '.original == {}'
 fixture streaming_pi_cli streaming-pi NativeStreamingPiCli.main
 for count in 1 6 "${#digits}"; do
     pair 0 "$count"
