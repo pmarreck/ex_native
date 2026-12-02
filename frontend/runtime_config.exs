@@ -1,5 +1,6 @@
 defmodule ExNative.Frontend.RuntimeConfig do
   @moduledoc false
+  alias ExNative.Frontend.OriginalMacroEvidence
   # Builds a module that evaluates config/runtime.exs natively before the
   # entry runs, as `mix run` does before running a project.
   #
@@ -27,7 +28,7 @@ defmodule ExNative.Frontend.RuntimeConfig do
 
   def module, do: @module
 
-  # {:ok, binary} for the compiled loader, or {:error, reason}.
+  # Return the compiled loader and the stock macro events attributed to its definitions.
   def build(path, applications) do
     source = File.read!(path)
     body = Code.string_to_quoted!(source, file: path)
@@ -35,8 +36,15 @@ defmodule ExNative.Frontend.RuntimeConfig do
     with {:ok, body, keys} <- rewrite(body) do
       keys = keys |> Enum.uniq() |> Enum.filter(fn {app, _key} -> app in applications end)
       quoted = loader(body, keys, Mix.env(), Mix.target())
-      [{@module, binary}] = Code.compile_quoted(quoted, path)
-      {:ok, binary}
+      {[{@module, binary}], trace} =
+        OriginalMacroEvidence.capture(fn -> Code.compile_quoted(quoted, path) end)
+
+      origins =
+        trace
+        |> OriginalMacroEvidence.definitions(@module, binary, quoted, path)
+        |> OriginalMacroEvidence.by_function(@module)
+
+      {:ok, binary, origins}
     end
   rescue
     error -> {:error, Exception.message(error)}
@@ -69,10 +77,15 @@ defmodule ExNative.Frontend.RuntimeConfig do
           Process.delete({Config, :imports})
 
           # Config uses the script's value only when no config call ran.
-          if Process.delete({unquote(@module), :configured}) == nil and is_list(result) and
-               result != [] do
-            raise "config/runtime.exs returned its configuration as a value, " <>
-                    "which native programs cannot apply; use config calls instead"
+          configured = Process.delete({unquote(@module), :configured})
+
+          case :erlang.andalso(configured == nil, :erlang.andalso(is_list(result), result != [])) do
+            true ->
+              :erlang.error(RuntimeError.exception(
+                "config/runtime.exs returned its configuration as a value, which native programs cannot apply; use config calls instead"
+              ))
+
+            false -> :ok
           end
 
           unquote_splicing(hydrations)
@@ -85,10 +98,9 @@ defmodule ExNative.Frontend.RuntimeConfig do
 
         # Config.__merge__/2 merges an application's keys with this.
         defp deep_merge(_key, value1, value2) do
-          if Keyword.keyword?(value1) and Keyword.keyword?(value2) do
-            Keyword.merge(value1, value2, &deep_merge/3)
-          else
-            value2
+          case :erlang.andalso(Keyword.keyword?(value1), Keyword.keyword?(value2)) do
+            true -> Keyword.merge(value1, value2, &deep_merge/3)
+            false -> value2
           end
         end
       end

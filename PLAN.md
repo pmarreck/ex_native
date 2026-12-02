@@ -55,15 +55,15 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 ## Independent OTP behavior
 
 - [ ] Verify independently implemented OTP behavior in the supported scope with BEAM differential tests, documenting the cooperative scheduler and fault boundaries (owner direction 2026-11-30; context: docs/plan_context/otp-behaviours.md).
-	- [ ] Run a supervised OTP application through runtime configuration, GenServer messaging, dependency-ordered startup and crash recovery, comparing the same application with pinned BEAM and enforcing complete zero-original-code evidence (owner approval 2026-12-02; context: docs/plan_context/otp-behaviours.md).
+	- [x] Run a supervised OTP application through runtime configuration, GenServer messaging, dependency-ordered startup and crash recovery, comparing the same application with pinned BEAM and enforcing complete zero-original-code evidence (owner approval 2026-12-02; verified r484, 2026-12-02 13:33 EST; context: docs/plan_context/otp-behaviours.md).
 		- [x] Give each actor its own process dictionary and evaluate config/runtime.exs before the actor entry runs (verified 2026-12-02 in both Nix configurations; context: docs/plan_context/otp-behaviours.md).
 		- [x] End an actor whose failure has no registered typed reason with a reason its monitors and links receive, or stop the executable with a report (verified the unregistered runtime time unit and invalid process flag with pinned BEAM, 2026-12-02; context: docs/plan_context/otp-behaviours.md).
-		- [ ] Implement GenServer.start_link/2,3 and start/2,3 with a literal callback module, including init/1 results and the :name option.
-		- [ ] Implement GenServer.call/2,3, cast/2, and reply/2 with the callback return shapes, handle_continue/2, and timeouts.
-		- [ ] Implement GenServer.stop/1,2,3, {:stop, ...} returns, terminate/2, and Logger crash report text.
-		- [ ] Integrate GenServer child specifications with the native supervisor and verify crash replacement and sibling progress.
+		- [x] Implement GenServer.start_link/2,3 and start/2,3 with a literal callback module, including init/1 results and the :name option (verified r484, 2026-12-02 13:33 EST).
+		- [x] Implement GenServer.call/2,3, cast/2, and reply/2 with the callback return shapes, handle_continue/2, and timeouts (verified r484, 2026-12-02 13:33 EST).
+		- [x] Implement GenServer.stop/1,2,3, {:stop, ...} returns, terminate/2, and Logger crash report text (verified r484, 2026-12-02 13:33 EST).
+		- [x] Integrate GenServer child specifications with the native supervisor and verify crash replacement and sibling progress (verified r484, 2026-12-02 13:33 EST).
 		- [x] Start applications natively from their .app specifications in dependency order through Application.ensure_all_started/1,2 in the default and explicit :temporary modes (verified 2026-12-02 in both Nix configurations; context: docs/plan_context/otp-behaviours.md).
-	- [ ] Extend Application.ensure_all_started/2 to the :permanent and :transient modes, with deterministic tests of what happens when an application exits (context: docs/compatibility.md#application-startup).
+	- [ ] Track the application root's exit and extend Application.ensure_all_started/2 to the :permanent and :transient modes, with deterministic tests of each restart type (context: docs/compatibility.md#application-startup).
 	- [ ] Bind exception structs in catch :error clauses, and rescue bindings of a class the protected code raises both as a struct and natively.
 	- [ ] Give Exception.message/1 a message/1 that may raise or return a non-binary, describing the failure as Exception.message/1 does.
 	- [x] Should the next GenServer milestone use Elixir source or the previously chosen Rust runtime implementation? Answer: keep the Rust runtime implementation and verify the public APIs against pinned BEAM (context: docs/plan_context/otp-behaviours.md, decided 2026-12-02 11:08 EST).

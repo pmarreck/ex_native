@@ -10,6 +10,7 @@ pub mod dictionary;
 mod enumerable;
 mod etf;
 mod exception;
+mod gen_server;
 mod inspection;
 mod known_atoms;
 mod list_convert;
@@ -47,6 +48,7 @@ pub use app_env::{EnvCell, EnvKey};
 pub use application::ApplicationPlan;
 pub use bit_build::{BitPart, BitPartKind};
 pub use dictionary::DictAction;
+pub use gen_server::{GenServerStartPlan, RequestKind, ServerEvent, ServerReply, ServerRequest};
 pub use inspection::InspectionDocumentLayout;
 pub use maps::{MapPart, MapsOperation};
 pub use math::MathFunction;
@@ -216,6 +218,16 @@ pub enum Adapter {
     ActorExitSignal,
     ActorSend,
     SupervisorStart,
+    GenServerReply,
+    GenServerStop(usize),
+    GenServerRequest {
+        kind: RequestKind,
+        timeout: bool,
+    },
+    GenServerStart {
+        linked: bool,
+        options: bool,
+    },
     Puts {
         device: bool,
     },
@@ -522,7 +534,23 @@ impl Adapter {
             ("ExNative.ETF", "serve_binary", 1) => Some(Self::EtfServe(EtfPayload::Binary)),
             ("ExNative.ETF", "serve_atom", 2) => Some(Self::EtfServe(EtfPayload::Atom)),
             ("ExNative.ETF", "serve_term", 2) => Some(Self::EtfServe(EtfPayload::Term)),
+            ("GenServer", "reply", 2) => Some(Self::GenServerReply),
+            ("GenServer", "stop", arity @ 1..=3) => Some(Self::GenServerStop(arity)),
+            ("GenServer", "call", arity @ (2 | 3)) => Some(Self::GenServerRequest {
+                kind: RequestKind::Call,
+                timeout: arity == 3,
+            }),
+            ("GenServer", "cast", 2) => Some(Self::GenServerRequest {
+                kind: RequestKind::Cast,
+                timeout: false,
+            }),
             ("Supervisor", "start_link", 2) => Some(Self::SupervisorStart),
+            ("GenServer", name @ ("start" | "start_link"), arity @ (2 | 3)) => {
+                Some(Self::GenServerStart {
+                    linked: name == "start_link",
+                    options: arity == 3,
+                })
+            }
             ("random", "seed", 1) => Some(Self::Random(RandomOp::LegacySeed)),
             ("random", "uniform", 1) => Some(Self::Random(RandomOp::LegacyUniform)),
             ("rand", "seed", 2) => Some(Self::Random(RandomOp::Seed)),
@@ -1228,6 +1256,43 @@ impl Adapter {
             Self::ActorExitSignal => "erlang.exit/2",
             Self::ActorSend => "erlang.send/2",
             Self::SupervisorStart => "Supervisor.start_link/2",
+            Self::GenServerReply => "GenServer.reply/2",
+            Self::GenServerStop(1) => "GenServer.stop/1",
+            Self::GenServerStop(2) => "GenServer.stop/2",
+            Self::GenServerStop(3) => "GenServer.stop/3",
+            Self::GenServerStop(_) => unreachable!("GenServer stop arity"),
+            Self::GenServerRequest {
+                kind: RequestKind::Call,
+                timeout: false,
+            } => "GenServer.call/2",
+            Self::GenServerRequest {
+                kind: RequestKind::Call,
+                timeout: true,
+            } => "GenServer.call/3",
+            Self::GenServerRequest {
+                kind: RequestKind::Cast,
+                ..
+            } => "GenServer.cast/2",
+            Self::GenServerRequest {
+                kind: RequestKind::Stop,
+                ..
+            } => unreachable!("GenServer stop has separate arities"),
+            Self::GenServerStart {
+                linked: false,
+                options: false,
+            } => "GenServer.start/2",
+            Self::GenServerStart {
+                linked: false,
+                options: true,
+            } => "GenServer.start/3",
+            Self::GenServerStart {
+                linked: true,
+                options: false,
+            } => "GenServer.start_link/2",
+            Self::GenServerStart {
+                linked: true,
+                options: true,
+            } => "GenServer.start_link/3",
             Self::Join { separator: false } => "Enum.join/1",
             Self::Join { separator: true } => "Enum.join/2",
             Self::IodataToBinary => "IO.iodata_to_binary/1",
@@ -1446,7 +1511,11 @@ impl Adapter {
             | Self::ActorMonitor { .. }
             | Self::ActorDemonitor { .. }
             | Self::SupervisorStart
-            | Self::ApplicationStart { .. } => "actor-context",
+            | Self::ApplicationStart { .. }
+            | Self::GenServerStart { .. }
+            | Self::GenServerRequest { .. }
+            | Self::GenServerReply
+            | Self::GenServerStop(_) => "actor-context",
             Self::Tcp(_) => "tcp",
             Self::Udp(_) => "udp",
             Self::Join { .. } | Self::IodataToBinary => "binary-assembly",
@@ -2013,7 +2082,9 @@ impl TypedExpr {
             | ExprKind::ActorReceive { .. }
             | ExprKind::ActorExitSignal { .. }
             | ExprKind::SupervisorStart(_)
-            | ExprKind::ApplicationStart(_) => true,
+            | ExprKind::ApplicationStart(_)
+            | ExprKind::GenServerStart(_) => true,
+            ExprKind::GenServerRequest(request) if request.call.is_some() => true,
             ExprKind::Tcp(call) if call.operation.suspends() => true,
             ExprKind::Udp(call) if call.operation.suspends() => true,
             ExprKind::ActorSpawn { callback, .. } => callback.suspends(functions),
@@ -2172,6 +2243,19 @@ impl TypedExpr {
                 },
                 from_ref(present.as_ref()),
                 Some(absent.as_ref()),
+            ),
+            ExprKind::GenServerReply(reply) => {
+                (from_ref(&reply.from), from_ref(&reply.value), None)
+            }
+            ExprKind::GenServerRequest(request) => (
+                from_ref(&request.destination),
+                from_ref(&request.payload),
+                request.call.as_ref().map(|call| &call.timeout),
+            ),
+            ExprKind::GenServerStart(plan) => (
+                from_ref(&plan.argument),
+                from_ref(&plan.init),
+                plan.name.as_ref(),
             ),
             ExprKind::ForTake { body, .. } | ExprKind::ForTakeItem(body) => {
                 (from_ref(body.as_ref()), &[], None)
@@ -2439,6 +2523,9 @@ impl TypedExpr {
             | ExprKind::ActorSelf
             | ExprKind::ActorMakeRef
             | ExprKind::ActorCallback
+            | ExprKind::GenServerInput(_)
+            | ExprKind::GenServerFailure
+            | ExprKind::GenServerStopValue { .. }
             | ExprKind::SupervisorArgument(_)
             | ExprKind::SupervisorStart(_)
             | ExprKind::ApplicationStart(_)
@@ -2511,6 +2598,29 @@ impl TypedExpr {
             ExprKind::ApplicationStart(plan) => plan.applications.as_slice(),
             _ => &[],
         };
+        let callbacks = match &self.kind {
+            ExprKind::GenServerStart(plan) => plan.callbacks.as_slice(),
+            _ => &[],
+        };
+        let terminate = match &self.kind {
+            ExprKind::GenServerStart(plan) => plan.terminate.as_ref(),
+            _ => None,
+        };
+        let events = match &self.kind {
+            ExprKind::GenServerStart(plan) => plan.actions.as_ref(),
+            _ => None,
+        };
+        let server_failure = match &self.kind {
+            ExprKind::GenServerRequest(request) => request.call.as_ref().map(|call| &call.failure),
+            _ => None,
+        };
+        let stop_check = match &self.kind {
+            ExprKind::GenServerRequest(request) => request
+                .call
+                .as_ref()
+                .and_then(|call| call.matches_stop.as_ref()),
+            _ => None,
+        };
         let nested_diff = match &self.kind {
             ExprKind::ListMyers {
                 nested: Some(diff), ..
@@ -2521,6 +2631,16 @@ impl TypedExpr {
             .chain(right)
             .chain(default)
             .chain(nested_diff)
+            .chain(callbacks.iter().map(|callback| &callback.invocation))
+            .chain(terminate)
+            .chain(
+                events
+                    .into_iter()
+                    .flat_map(|events| events.continued.iter().chain(events.received.iter()))
+                    .map(|event| &event.invocation),
+            )
+            .chain(server_failure)
+            .chain(stop_check)
             .chain(offsets)
             .chain(
                 supervised
@@ -2903,6 +3023,14 @@ pub enum ExprKind {
     SupervisorArgument(usize),
     SupervisorStart(Box<SupervisorPlan>),
     ApplicationStart(Box<ApplicationPlan>),
+    GenServerStart(Box<GenServerStartPlan>),
+    GenServerRequest(Box<ServerRequest>),
+    GenServerReply(Box<ServerReply>),
+    GenServerInput(usize),
+    GenServerFailure,
+    GenServerStopValue {
+        actual: bool,
+    },
     ActorMessage,
     ActorReceive {
         matcher: Box<TypedExpr>,
@@ -3880,6 +4008,10 @@ fn lower_functions<'a>(
     let mut return_layouts = ReturnLayouts::new();
     let mut actor_message = None;
     let mut actor_exit = Type::Atom;
+    let mut server_requests = BTreeSet::<gen_server::Request>::new();
+    let mut server_states = BTreeMap::new();
+    let mut server_replies = BTreeSet::new();
+    let mut server_continuations = BTreeMap::new();
     // Some functions grow a fresh structural layout on every recursive call.
     // Bound refinement before those layouts reach native code generation.
     let mut remaining = 16;
@@ -3904,6 +4036,13 @@ fn lower_functions<'a>(
             actor_message,
             actor_exit,
             actor_failures: None,
+            servers: gen_server::ServerAnalysis {
+                previous: server_requests.clone(),
+                previous_states: server_states.clone(),
+                prior_replies: server_replies.clone(),
+                prior_continuations: server_continuations.clone(),
+                ..Default::default()
+            },
             observed_messages: BTreeSet::new(),
             observed_exits: BTreeSet::new(),
             atom_inspections: BTreeMap::new(),
@@ -3930,6 +4069,27 @@ fn lower_functions<'a>(
             roots.push(loader);
         }
         analyzer.retain_reached_functions(&roots);
+        if analyzer.servers.observed != server_requests
+            || analyzer.servers.observed_states != server_states
+            || analyzer.servers.observed_replies != server_replies
+            || analyzer.servers.observed_continuations != server_continuations
+        {
+            remaining -= 1;
+            if remaining == 0 {
+                return Err(Diagnostic::error(
+                    "EXN-TYPE-UNRESOLVED",
+                    "GenServer request layouts did not stabilize",
+                )
+                .at(span));
+            }
+            shapes = analyzer.shapes;
+            server_requests = analyzer.servers.observed;
+            server_states = analyzer.servers.observed_states;
+            server_replies = analyzer.servers.observed_replies;
+            server_continuations = analyzer.servers.observed_continuations;
+            return_layouts = ReturnLayouts::new();
+            continue;
+        }
         // Widen written application environment cells, then analyze again
         // with every store's layout known.
         let refined_env = analyzer.refined_environment();
@@ -3979,6 +4139,20 @@ fn lower_functions<'a>(
                     ExprKind::ApplicationStart(plan) => {
                         messages.extend([(plan.exit_message, None), (plan.down_message, None)]);
                         reasons.extend(plan.start_errors.iter().copied());
+                    }
+                    ExprKind::GenServerReply(reply) => {
+                        messages.insert((reply.message, None));
+                    }
+                    ExprKind::GenServerRequest(request) => {
+                        messages.insert((request.message, Some(request.kind.tag().into())));
+                        if let Some(call) = &request.call {
+                            messages.insert((call.down, None));
+                            messages.extend(call.replies.iter().map(|&reply| (reply, None)));
+                        }
+                    }
+                    ExprKind::GenServerStart(plan) => {
+                        messages.extend(plan.exit_message.map(|message| (message, None)));
+                        reasons.extend(plan.exits.iter().copied());
                     }
                     ExprKind::Transfer(TransferKind::Exit, reason, _) => {
                         reasons.insert(reason.ty);
@@ -4144,6 +4318,7 @@ struct Analyzer<'a> {
     actor_message: Option<Type>,
     actor_exit: Type,
     actor_failures: Option<ActorFailures>,
+    servers: gen_server::ServerAnalysis,
     observed_messages: BTreeSet<(Type, Option<String>)>,
     observed_exits: BTreeSet<Type>,
     atom_inspections: BTreeMap<String, String>,
@@ -8849,6 +9024,29 @@ impl Analyzer<'_> {
                 let children = args.next().expect("resolved supervisor children");
                 let options = args.next().expect("resolved supervisor options");
                 return self.supervisor_start(children, options);
+            }
+            Adapter::GenServerReply => {
+                let from = args.next().expect("GenServer callback caller");
+                let value = args.next().expect("GenServer reply payload");
+                return self.server_reply(from, value);
+            }
+            Adapter::GenServerStop(_) => {
+                let destination = args.next().expect("GenServer stop destination");
+                return self.server_stop(destination, args.next(), args.next(), span);
+            }
+            Adapter::GenServerRequest { kind, timeout } => {
+                let destination = args.next().expect("GenServer request destination");
+                let payload = args.next().expect("GenServer request payload");
+                let timeout = timeout.then(|| args.next().expect("GenServer call timeout"));
+                return self.server_request(kind, destination, payload, timeout, span);
+            }
+            Adapter::GenServerStart { linked, options } => {
+                let module = args.next().expect("resolved GenServer callback module");
+                let argument = args
+                    .next()
+                    .expect("resolved GenServer initializer argument");
+                let options = options.then(|| args.next().expect("resolved GenServer options"));
+                return self.gen_server_start(module, argument, options, linked, span);
             }
             Adapter::ActorMakeRef => (self.shapes.actor_reference(), ExprKind::ActorMakeRef),
             Adapter::ActorAlive => {

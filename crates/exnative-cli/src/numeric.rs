@@ -212,7 +212,11 @@ impl Proof<'_> {
                 self.expression(body, bindings)?;
                 Ok(None)
             }
-            ExprKind::SupervisorStart(_) | ExprKind::ApplicationStart(_) => {
+            ExprKind::SupervisorStart(_)
+            | ExprKind::ApplicationStart(_)
+            | ExprKind::GenServerStart(_)
+            | ExprKind::GenServerRequest(_)
+            | ExprKind::GenServerReply(_) => {
                 for child in expr.children() {
                     self.expression(child, bindings)?;
                 }
@@ -661,6 +665,9 @@ impl Proof<'_> {
             ExprKind::ActorSelf
             | ExprKind::ActorMakeRef
             | ExprKind::ActorCallback
+            | ExprKind::GenServerInput(_)
+            | ExprKind::GenServerFailure
+            | ExprKind::GenServerStopValue { .. }
             | ExprKind::SupervisorArgument(_)
             | ExprKind::ActorMessage
             | ExprKind::EtfInput(_)

@@ -1,0 +1,69 @@
+use super::{
+    Analyzer, Diagnostic, ExprKind, FunctionId, Request, RequestKind, Span, Type, TypedExpr,
+};
+
+pub struct ServerStop {
+    pub message: Type,
+    pub reason: Type,
+}
+
+impl Analyzer<'_> {
+    pub(super) fn server_stop_callback(&mut self, request: Request) -> ServerStop {
+        let message = self.gen_server_request_message(request);
+        ServerStop {
+            message,
+            reason: request.payload,
+        }
+    }
+
+    pub(super) fn server_termination(
+        &mut self,
+        init: &FunctionId,
+        state: Type,
+        span: &Span,
+    ) -> Result<Option<TypedExpr>, Diagnostic> {
+        let reason = self.actor_exit;
+        let method = FunctionId::new(&init.module, "terminate", 2);
+        let terminate = if self
+            .definitions
+            .get(&method)
+            .is_some_and(|definition| definition.public)
+        {
+            let input = |index, ty| TypedExpr {
+                id: format!("{init}.terminate.{index}"),
+                span: span.clone(),
+                ty,
+                kind: ExprKind::GenServerInput(index),
+            };
+            let inputs = vec![input(0, reason), input(1, state)];
+            let (target, result) = self.visit(&method, &inputs, span)?;
+            Some(TypedExpr {
+                id: format!("{init}.terminate"),
+                span: span.clone(),
+                ty: result,
+                kind: ExprKind::Call(target, inputs),
+            })
+        } else {
+            None
+        };
+        Ok(terminate)
+    }
+
+    pub(in crate::analysis) fn server_stop(
+        &mut self,
+        destination: TypedExpr,
+        reason: Option<TypedExpr>,
+        timeout: Option<TypedExpr>,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let literal = |value: &str| TypedExpr {
+            id: format!("{}.stop.{value}", destination.id),
+            span: span.clone(),
+            ty: Type::Atom,
+            kind: ExprKind::Atom(value.into()),
+        };
+        let reason = reason.unwrap_or_else(|| literal("normal"));
+        let timeout = timeout.unwrap_or_else(|| literal("infinity"));
+        self.server_request(RequestKind::Stop, destination, reason, Some(timeout), span)
+    }
+}

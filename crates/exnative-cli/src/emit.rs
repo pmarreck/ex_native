@@ -7,6 +7,7 @@ mod comprehension;
 mod equality;
 mod etf;
 mod exception;
+mod gen_server;
 mod inspect;
 mod list_myers;
 mod map_keys;
@@ -1111,6 +1112,11 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         if application_start {
             rust.push_str("\npub mod application {\n");
             rust.push_str(include_str!("runtime/application.rs"));
+            rust.push_str("\n}\n");
+        }
+        if program.reachability.capabilities.contains_key("gen-server") {
+            rust.push_str("\npub mod gen_server {\n");
+            rust.push_str(include_str!("runtime/gen_server.rs"));
             rust.push_str("\n}\n");
         }
         rust.push_str("\n}\n");
@@ -3151,6 +3157,22 @@ fn expression<'a>(
         ExprKind::SupervisorStart(plan) => {
             supervisor::start(plan, expr.ty, indices, rust, line, mappings, representation)
         }
+        ExprKind::GenServerReply(plan) => {
+            gen_server::reply(plan, indices, rust, line, mappings, representation)
+        }
+        ExprKind::GenServerStopValue { actual } => rust.push_str(if *actual {
+            "_actual_reason.0.clone()"
+        } else {
+            "_payload.clone()"
+        }),
+        ExprKind::GenServerRequest(plan) => {
+            gen_server::request(plan, expr.ty, indices, rust, line, mappings, representation)
+        }
+        ExprKind::GenServerInput(index) => write!(rust, "_server_arg{index}.clone()").unwrap(),
+        ExprKind::GenServerFailure => rust.push_str("_server_failure"),
+        ExprKind::GenServerStart(plan) => {
+            gen_server::start(plan, expr.ty, indices, rust, line, mappings, representation)
+        }
         ExprKind::BadMap { value, arguments } => {
             rust.push_str("{ let _term = ");
             expression(value, indices, rust, line, mappings, representation);
@@ -3282,7 +3304,7 @@ fn expression<'a>(
             rust.push_str("; let _name = ");
             expression(name, indices, rust, line, mappings, representation);
             let reserved = builtin_function_clause("Process.register/2");
-            write!(rust, "; match _actor.register(_pid, _name) {{ Ok(()) => \"true\", Err(actor_runtime::RegisterError::Reserved) => return Err({reserved}), Err(actor_runtime::RegisterError::Unavailable) => return Err(RuntimeError::ProcessRegistration(_pid.to_string(), _name)), }} }}").unwrap();
+            write!(rust, "; match _actor.register(_pid, _name) {{ Ok(()) => \"true\", Err(actor_runtime::RegisterError::Reserved) => return Err({reserved}), Err(actor_runtime::RegisterError::Unavailable | actor_runtime::RegisterError::Taken(_)) => return Err(RuntimeError::ProcessRegistration(_pid.to_string(), _name)), }} }}").unwrap();
         }
         ExprKind::ActorUnregister(name) => {
             rust.push_str("if _actor.unregister(");

@@ -343,6 +343,13 @@ struct Monitor<M, R> {
     observer: ActorId,
     subject: ActorId,
     message: DownMessage<M, R>,
+    kind: MonitorKind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MonitorKind {
+    Process,
+    Call,
 }
 
 impl<M, R: ExitReason> ActorTasks<M, R> {
@@ -445,6 +452,7 @@ struct ProcessCompletion<M, R: ExitReason> {
     system: Arc<ActorSystem<M, R>>,
     pid: Option<ActorId>,
     signals: Arc<ProcessSignals<R>>,
+    confirm_exit: Option<oneshot::Sender<R>>,
     child: bool,
     panicked: bool,
 }
@@ -571,6 +579,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
             system: self.system.clone(),
             pid: Some(self.pid()),
             signals: self.signals.clone(),
+            confirm_exit: None,
             child,
             panicked: false,
         }
@@ -649,6 +658,14 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
     }
 
     pub fn monitor(&self, pid: ActorId, message: DownMessage<M, R>) -> io::Result<ActorReference> {
+        self.monitor_with_kind(pid, message, MonitorKind::Process)
+    }
+
+    pub(super) fn monitor_call(&self, pid: ActorId, message: DownMessage<M, R>) -> io::Result<ActorReference> {
+        self.monitor_with_kind(pid, message, MonitorKind::Call)
+    }
+
+    fn monitor_with_kind(&self, pid: ActorId, message: DownMessage<M, R>, kind: MonitorKind) -> io::Result<ActorReference> {
         let reference = self.make_ref()?;
         let mut tasks = self.system.tasks.lock().unwrap();
         if pid.runtime == self.system.identity && tasks.endpoints.contains_key(&pid.process) {
@@ -657,6 +674,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
                 observer: self.pid(),
                 subject: pid,
                 message,
+                kind,
             });
         } else {
             self.endpoint
@@ -686,16 +704,38 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         self.endpoint.remove_first(predicate);
     }
 
+    // A GenServer reply and the monitor's terminal message share the same
+    // registry lock. Whichever wins removes the monitor, so a stale or
+    // duplicate reply cannot reach a caller that already stopped waiting.
+    pub(super) fn post_call_reply(&self, caller: ActorId, reference: ActorReference, reply: M) {
+        if reference.runtime != self.system.identity {
+            return;
+        }
+        let mut tasks = self.system.tasks.lock().unwrap();
+        if tasks.monitors.get(&reference.value).is_some_and(|monitor| monitor.observer == caller && monitor.kind == MonitorKind::Call) {
+            tasks.remove_monitor(reference.value);
+            tasks.endpoints[&caller.process].endpoint.post(reply);
+        }
+    }
+
     pub fn register(&self, pid: ActorId, name: &'static str) -> Result<(), RegisterError> {
         if matches!(name, "undefined" | "nil" | "true" | "false") {
             return Err(RegisterError::Reserved);
         }
+        self.register_actor(pid, name)
+    }
+
+    pub(super) fn register_server(&self, name: &'static str) -> Result<(), RegisterError> {
+        self.register_actor(self.pid(), name)
+    }
+
+    fn register_actor(&self, pid: ActorId, name: &'static str) -> Result<(), RegisterError> {
         if pid.runtime != self.system.identity {
             return Err(RegisterError::Unavailable);
         }
         let mut tasks = self.system.tasks.lock().unwrap();
-        if tasks.names.contains_key(name) {
-            return Err(RegisterError::Unavailable);
+        if let Some(&owner) = tasks.names.get(name) {
+            return Err(RegisterError::Taken(owner));
         }
         let process = tasks
             .endpoints
@@ -810,6 +850,9 @@ impl<M, R: ExitReason> ProcessCompletion<M, R> {
             };
             let _ = writeln!(io::stderr().lock(), "actor {pid} {status}");
         }
+        if let Some(confirm_exit) = self.confirm_exit.take() {
+            let _ = confirm_exit.send(reason);
+        }
         received
     }
 }
@@ -822,7 +865,7 @@ impl<M: Send + 'static, R: ExitReason, D: Default + Send + Sync + 'static> Actor
     where
         F: Future<Output = T> + Send,
     {
-        self.spawn_task(entry, SpawnMode::Unlinked)
+        self.spawn_task(entry, SpawnMode::Unlinked, None)
     }
 
     pub fn spawn_monitor<F, T>(
@@ -834,7 +877,7 @@ impl<M: Send + 'static, R: ExitReason, D: Default + Send + Sync + 'static> Actor
         F: Future<Output = T> + Send,
     {
         let reference = self.make_ref()?;
-        let pid = self.spawn_task(entry, SpawnMode::Monitored(reference, message))?;
+        let pid = self.spawn_task(entry, SpawnMode::Monitored(reference, message), None)?;
         Ok((pid, reference))
     }
 
@@ -846,13 +889,28 @@ impl<M: Send + 'static, R: ExitReason, D: Default + Send + Sync + 'static> Actor
     where
         F: Future<Output = T> + Send,
     {
-        self.spawn_task(entry, SpawnMode::Linked(message))
+        self.spawn_task(entry, SpawnMode::Linked(message), None)
+    }
+
+    pub(super) fn spawn_confirmed<F, T>(
+        &self,
+        entry: impl FnOnce(Actor<M, R, D>) -> F + Send + 'static,
+        link: Option<ExitMessage<M, R>>,
+    ) -> io::Result<(ActorId, oneshot::Receiver<R>)>
+    where
+        F: Future<Output = T> + Send,
+    {
+        let (confirm_exit, finished) = oneshot::channel();
+        let mode = link.map_or(SpawnMode::Unlinked, SpawnMode::Linked);
+        let pid = self.spawn_task(entry, mode, Some(confirm_exit))?;
+        Ok((pid, finished))
     }
 
     fn spawn_task<F, T>(
         &self,
         entry: impl FnOnce(Actor<M, R, D>) -> F + Send + 'static,
         mode: SpawnMode<M, R>,
+        confirm_exit: Option<oneshot::Sender<R>>,
     ) -> io::Result<ActorId>
     where
         F: Future<Output = T> + Send,
@@ -865,6 +923,7 @@ impl<M: Send + 'static, R: ExitReason, D: Default + Send + Sync + 'static> Actor
             return Err(io::Error::other("actor runtime is shutting down"));
         }
         let mut completion = child.completion(true);
+        completion.confirm_exit = confirm_exit;
         tasks.endpoints.insert(pid.process, child.record());
         match mode {
             SpawnMode::Unlinked => {}
@@ -874,6 +933,7 @@ impl<M: Send + 'static, R: ExitReason, D: Default + Send + Sync + 'static> Actor
                 observer: self.pid(),
                 subject: pid,
                 message,
+                kind: MonitorKind::Process,
             }),
         }
         let task = tokio::spawn(async move {
@@ -920,6 +980,7 @@ impl std::fmt::Display for ActorId {
 pub enum RegisterError {
     Reserved,
     Unavailable,
+    Taken(ActorId),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

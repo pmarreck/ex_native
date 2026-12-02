@@ -161,6 +161,9 @@ defmodule ExNative.Frontend.Project do
       |> Enum.reduce(%{}, fn {app, entries}, modules ->
         {erlang, elixir} = Enum.split_with(entries, fn {_module, _binary, info} -> Map.has_key?(info, :erlang_natives) end)
         translated = Map.new(erlang, fn {module, _binary, info} -> {module, info} end)
+        generated =
+          for {module, _binary, %{original_macro_origins: origins}} <- elixir, into: %{},
+              do: {module, origins}
         compiled = Capture.compiled_modules(
           Enum.map(elixir, fn {module, binary, _info} -> {module, binary} end),
           {:project, trace}
@@ -169,6 +172,11 @@ defmodule ExNative.Frontend.Project do
         converted =
           for {module, info} <- Map.merge(compiled, translated), into: %{} do
             info = Map.put(info, :project_source, info.file)
+            info =
+              case Map.fetch(generated, module) do
+                {:ok, origins} -> Map.put(info, :original_macro_origins, origins)
+                :error -> info
+              end
             info = if app == @library, do: Map.put(info, :library, true), else: info
             info = if app == @stdlib, do: Map.merge(info, %{stdlib: true, original_macro_origins: Stdlib.macro_origins(module)}), else: info
             info =
@@ -213,8 +221,9 @@ defmodule ExNative.Frontend.Project do
 
       path ->
         case RuntimeConfig.build(path, applications) do
-          {:ok, binary} ->
+          {:ok, binary, origins} ->
             [{module, info}] = debug_info(binary)
+            info = Map.put(info, :original_macro_origins, origins)
             {%{runtime_loader: module}, [{app, module, binary, info}]}
 
           {:error, reason} ->

@@ -1,0 +1,37 @@
+use super::{Analyzer, Diagnostic, ExprKind, Type, TypedExpr};
+
+pub struct ServerReply {
+    pub from: TypedExpr,
+    pub value: TypedExpr,
+    pub message: Type,
+}
+
+impl Analyzer<'_> {
+    pub(in crate::analysis) fn server_reply(
+        &mut self,
+        from: TypedExpr,
+        value: TypedExpr,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        if from.ty != self.gen_server_from() {
+            return Err(self.reject(
+                "EXN-GENSERVER",
+                "GenServer.reply/2 expects a callback's from tuple",
+                &from.span,
+            ));
+        }
+        self.require_sendable(&value)?;
+        let reference = self.shapes.actor_reference();
+        let message = self.shapes.tuple(vec![reference, value.ty]);
+        self.observed_messages.insert((message, None));
+        self.servers.observed_replies.insert(value.ty);
+        self.record_capability("gen-server", "GenServer.reply/2");
+        Ok((
+            Type::Atom,
+            ExprKind::GenServerReply(Box::new(ServerReply {
+                from,
+                value,
+                message,
+            })),
+        ))
+    }
+}

@@ -129,6 +129,30 @@ Known gaps to record as they are reached rather than discover later:
 `:sys` messages and `:sys.get_state/1`, `format_status/1`, `$ancestors`
 and `$callers`, `multi_call`, and `abcast`.
 
+The supervised application fixture starts a dependency and two GenServers.
+It parks the replacement in `init/1` until the unaffected sibling answers
+the next request. After release, the replacement reports the configured
+limit of 17 and a fresh job counter. The provenance check covers those
+callbacks, both application start functions, and the runtime loader. It
+also compiles a variant with an actual stock `Kernel.if/2` expansion and
+requires the evidence to identify that expansion in the configuration
+script. [Supervised application check](../../tests/project/supervised-otp.sh)
+
+The public GenServer checks use pinned BEAM to compare names, startup
+results, mailbox order, typed call exits, continuations, timeouts, and
+termination. The crash-report comparison uses the server name, reason,
+last message and state. Both the actor runtime's ordinary lifetime rules
+and its process-wide native fault boundary apply to callbacks.
+[Public GenServer checks](../../tests/project/gen-server.sh) · [Runtime compatibility](../compatibility.md#genserver)
+
+The r484 suite completed on 2026-12-02 at 13:33 EST in 1,608 seconds.
+All 74 Nix checks and five host checks passed. Both compiler configurations
+compared the fixtures against Elixir 1.20.5 and OTP 28.5.0.8 with one and two
+native workers. The application report measured zero original definitions,
+zero original macro expansions, and zero unmeasured functions. The
+configuration control attributed one stock expansion to the generated
+script.
+
 The receive translation done first is kept for third-party Erlang
 dependencies that receive messages, until ExNative's own Erlang frontend
 replaces the translator.

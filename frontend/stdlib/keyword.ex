@@ -284,7 +284,7 @@ defmodule ExNative.Std.Keyword do
   end
 
   def merge(keywords1, keywords2, fun)
-      when is_list(keywords1) and is_list(keywords2) and is_function(fun, 3) do
+      when :erlang.andalso(is_list(keywords1), :erlang.andalso(is_list(keywords2), is_function(fun, 3))) do
     with {:first, {:ok, checked1}} <- {:first, copy_keywords(keywords1, [])},
          {:second, {:ok, checked2}} <- {:second, copy_keywords(keywords2, [])} do
       merged = merge_pairs(checked2, only_keys(checked1, checked2), fun)
