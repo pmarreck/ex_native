@@ -322,10 +322,12 @@
         stream_composition = applicationFor ./tests/stdlib/native "stream_composition" "StreamCompositionContract.main/0" bigintVendor;
         stream_distinct = applicationWith ./tests/stdlib/native "stream_distinct" "StreamDistinctContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         stream_transform = applicationFor ./tests/stdlib/native "stream_transform" "StreamTransformOracle.main/0" bigintVendor;
+        zip_pair = applicationFor ./tests/stdlib/native "zip_pair" "ZipPairContract.main/0" bigintVendor;
         list = applicationWith ./tests/stdlib/native "list" "NativeStdlibList.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         list_atoms = applicationFor ./tests/stdlib/native "list_atoms" "ListAtomContract.main/0" bigintVendor;
         list_atom_actors = applicationTargetWith "actor" ./tests/stdlib/native "list_atoms" "ListAtomActors.main/0" { actorVendor = actorBigintVendor; };
         list_myers = applicationWith ./tests/stdlib/native "list_myers" "ListMyersContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        list_nested_myers = applicationWith ./tests/stdlib/native "list_nested_myers" "NestedMyersContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         list_tuple_sorter = applicationFor ./tests/stdlib/native "list_tuple_sorter" "ListTupleSorterContract.main/0" bigintVendor;
         lists = applicationFor ./tests/stdlib/native "lists" "NativeStdlibLists.main/0" bigintVendor;
         process = applicationFor ./tests/stdlib/native "process" "NativeStdlibProcess.main/0" bigintVendor;
@@ -336,6 +338,7 @@
         list_subtract = applicationWith ./tests/stdlib/native "list_subtract" "NativeListSubtract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         term_order = applicationWith ./tests/stdlib/native "term_order" "NativeTermOrder.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         map = applicationWith ./tests/stdlib/native "map" "NativeStdlibMap.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        map_path = applicationFor ./tests/stdlib/native "map_path" "MapPathContract.main/0" bigintVendor;
         time_actor = applicationTargetWith "actor" ./tests/stdlib/native "time_actor" "NativeStdlibTimeActor.main/0" { actorVendor = actorBigintVendor; };
         keyword = applicationFor ./tests/stdlib/native "keyword" "NativeStdlibKeyword.main/0" bigintVendor;
         integer = applicationFor ./tests/stdlib/native "integer" "NativeStdlibInteger.main/0" bigintVendor;
@@ -425,6 +428,10 @@
         ${stdlibNativeApplications.stream_transform} > stream-transform-native.out
         diff -u stream-transform-beam.out stream-transform-native.out
         jq -e '.original == {}' ${stdlibNativeApplications.stream_transform.src}/reachability.json > /dev/null
+        elixir -r ${./tests/stdlib/native/zip_pair.ex} -e 'ZipPairContract.main()' > zip-pair-beam.out
+        ${stdlibNativeApplications.zip_pair} > zip-pair-native.out
+        diff -u zip-pair-beam.out zip-pair-native.out
+        jq -e '.original == {}' ${stdlibNativeApplications.zip_pair.src}/reachability.json > /dev/null
         if exnative check ${./tests/stdlib/native/enumerable.ex} --native --entry NativeStdlibEnumerable.tagged_map/0 --diagnostics json > enumerable-tagged.json 2>&1; then
           echo "a map with an unresolved struct tag was accepted as a plain enumerable map" >&2
           exit 1
@@ -445,6 +452,10 @@
         jq -e '.original == {}' ${stdlibNativeApplications.list_atom_actors.src}/reachability.json > /dev/null
         bash ${./tests/stdlib/native/list-myers-check.sh} ${./tests/stdlib/native/list_myers.ex} ${stdlibNativeApplications.list_myers}
         jq -e '.original == {}' ${stdlibNativeApplications.list_myers.src}/reachability.json > /dev/null
+        elixir -r ${./tests/stdlib/native/list_nested_myers.ex} -e 'NestedMyersContract.main()' > list-nested-myers-beam.out
+        ${stdlibNativeApplications.list_nested_myers} > list-nested-myers-native.out
+        diff -u list-nested-myers-beam.out list-nested-myers-native.out
+        jq -e '.original == {}' ${stdlibNativeApplications.list_nested_myers.src}/reachability.json > /dev/null
         elixir -r ${./tests/stdlib/native/list_tuple_sorter.ex} -e 'ListTupleSorterContract.main()' > list-tuple-sorter-beam.out
         ${stdlibNativeApplications.list_tuple_sorter} > list-tuple-sorter-native.out
         diff -u list-tuple-sorter-beam.out list-tuple-sorter-native.out
@@ -482,6 +493,10 @@
         ${stdlibNativeApplications.map} > map-native.out
         diff -u map-beam.out map-native.out
         jq -e '.original == {}' ${stdlibNativeApplications.map.src}/reachability.json > /dev/null
+        elixir -r ${./tests/stdlib/native/map_path.ex} -e 'MapPathContract.main()' > map-path-beam.out
+        ${stdlibNativeApplications.map_path} > map-path-native.out
+        diff -u map-path-beam.out map-path-native.out
+        jq -e '.original == {} and .capabilities["nested-map-update"] != null' ${stdlibNativeApplications.map_path.src}/reachability.json > /dev/null
         elixir -r ${./tests/stdlib/native/keyword.ex} -e "NativeStdlibKeyword.main()" > keyword-beam.out 2>/dev/null
         ${stdlibNativeApplications.keyword} > keyword-native.out
         diff -u keyword-beam.out keyword-native.out
@@ -508,6 +523,7 @@
           stream-sources-beam.out stream-stateful-beam.out enum-finite-beam.out \
           stream-composition-beam.out stream-transform-beam.out enum-ordering-beam.out \
           stream-chunks-beam.out stream-distinct-beam.out enum-indexing-beam.out enum-reductions-beam.out \
+          zip-pair-beam.out list-nested-myers-beam.out map-path-beam.out \
           mapset-enumerable-beam.out list-tuple-sorter-beam.out \
           enum-sum-bounded-beam.out enum-sum-wide-beam.out list-beam.out list-atom-beam.out list-actor-atoms-beam.out \
           lists-beam.out timer-beam.out process-beam.out process-actor-beam.out map-beam.out keyword-beam.out \

@@ -612,6 +612,7 @@ impl Proof<'_> {
             | ExprKind::ForeignCallbackArg(_)
             | ExprKind::RegexProgram { .. }
             | ExprKind::FunctionRef
+            | ExprKind::ListMyersInput(_)
             | ExprKind::TryValue
             | ExprKind::TryReason
             | ExprKind::Bitstring { .. }

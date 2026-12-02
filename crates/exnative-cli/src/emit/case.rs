@@ -22,6 +22,16 @@ pub(super) fn emit<'a>(
     mappings: &mut Vec<Mapping<'a>>,
     representation: Representation<'_>,
 ) {
+    if let Some((subject, clause, binding)) = super::moves::simple_assignment(expr) {
+        let name = type_name(subject.ty, representation);
+        write!(rust, "{{ let v{binding}: {name} = ").unwrap();
+        expression(subject, indices, rust, line, mappings, representation);
+        rust.push_str("; ");
+        let _moved = super::moves::ClauseScope::enter(super::moves::single_use_bindings(clause));
+        expression(&clause.body, indices, rust, line, mappings, representation);
+        rust.push_str(" }");
+        return;
+    }
     emit_case(expr, indices, rust, line, mappings, representation, false);
 }
 

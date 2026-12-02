@@ -7,6 +7,7 @@ mod equality;
 mod etf;
 mod exception;
 mod inspect;
+mod list_myers;
 mod map_keys;
 mod maps;
 mod moves;
@@ -713,8 +714,16 @@ pub fn package(
         rust.push_str(include_str!("runtime/myers_difference.rs"));
         rust.push('\n');
     }
-    if program.reachability.capabilities.contains_key("list-myers") {
+    let nested_myers = program
+        .reachability
+        .capabilities
+        .contains_key("list-myers-nested");
+    if nested_myers || program.reachability.capabilities.contains_key("list-myers") {
         rust.push_str(include_str!("runtime/list_myers.rs"));
+        rust.push('\n');
+    }
+    if nested_myers {
+        rust.push_str(include_str!("runtime/list_myers_nested.rs"));
         rust.push('\n');
     }
     if graphemes {
@@ -4969,38 +4978,13 @@ fn expression<'a>(
                 (None, _) => rust.push_str("; let _ = (_source, _right); List::from_array([]) }"),
             }
         }
-        ExprKind::ListMyers {
-            left,
-            right,
-            domains,
-            element,
-        } => {
-            rust.push_str("{ let _left = ");
-            expression(left, indices, rust, line, mappings, representation);
-            rust.push_str("; let _right = ");
-            expression(right, indices, rust, line, mappings, representation);
-            if let Some(element) = element {
-                let shapes = representation.shapes;
-                let element_name = type_name(*element, representation);
-                for (index, (name, source)) in
-                    [("_left", left), ("_right", right)].iter().enumerate()
-                {
-                    write!(rust, "; let _items_{index}: Vec<{element_name}> = ").unwrap();
-                    if let (domain, Some(item)) = &domains[index] {
-                        write!(rust, "{{ let _source = {name}; (").unwrap();
-                        list_iteration(rust, source.ty, domain, shapes);
-                        let converted = coerce("item", *item, *element, shapes);
-                        write!(rust, ").map(|item| {converted}).collect() }}").unwrap();
-                    } else {
-                        rust.push_str("Vec::new()");
-                    }
-                }
-                let compare = equality::function_name(true, *element, *element);
-                write!(rust, "; List::from_values(list_myers(&_items_0, &_items_1, {compare}).into_iter().map(|(tag, items)| crate::ExnShared::new((tag, List::from_values(items.into_iter()))))) }}").unwrap();
-            } else {
-                rust.push_str("; List::from_array([]) }");
-            }
+        ExprKind::ListMyers { .. } => {
+            list_myers::emit(expr, indices, rust, line, mappings, representation)
         }
+        ExprKind::ListMyersInput(input) => match input {
+            crate::analysis::list_myers::Input::Callback => rust.push_str("_diff_callback.clone()"),
+            _ => write!(rust, "(*{}).clone()", input.name()).unwrap(),
+        },
         ExprKind::ListDedup {
             value,
             domain,
@@ -5116,6 +5100,7 @@ fn expression<'a>(
             arguments,
             update,
             missing,
+            path_len,
         } => {
             rust.push_str("{ ");
             let bindings = [
@@ -5129,7 +5114,16 @@ fn expression<'a>(
                 expression(argument, indices, rust, line, mappings, representation);
                 rust.push_str("; ");
             }
-            rust.push_str("if let Some(_update_slot) = crate::ExnShared::make_mut(&mut _update_map).get_mut(&_update_key) { let _update_previous = _update_slot.clone(); *_update_slot = ");
+            rust.push_str("if let Some(_update_slot) = crate::ExnShared::make_mut(&mut _update_map).get_mut(&_update_key");
+            if *path_len == 0 {
+                rust.push(')');
+            } else {
+                rust.push_str(".0)");
+                for index in 1..*path_len {
+                    write!(rust, ".and_then(|map| crate::ExnShared::make_mut(map).get_mut(&_update_key.{index}))").unwrap();
+                }
+            }
+            rust.push_str(" { let _update_previous = _update_slot.clone(); *_update_slot = ");
             expression(update, indices, rust, line, mappings, representation);
             rust.push_str("; _update_map } else { ");
             expression(missing, indices, rust, line, mappings, representation);

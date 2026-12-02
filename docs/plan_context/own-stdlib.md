@@ -180,10 +180,12 @@ code in a fresh VM.
 The independent native `List.myers_difference/2` matches BEAM on
 16,129 pairs of binary-symbol lists through length six. Separate
 cases cover mixed numeric equality, long equal lists, and large
-inputs with no matches. The nested `myers_difference/3` arity still
-needs native recursive return layouts and matching scripts and
-callback order for partial nested matches. The undocumented
-`zip/1` waits for `Enum.zip/1`.
+inputs with no matches. At r476, the independent nested
+`myers_difference/3` compares 23 native output lines, including
+nested scripts, strict numeric equality, callback traces and
+exceptions. The Rust edit search separately matches 4,800 pinned
+scripts and callback traces. The undocumented `List.zip/1` waits for
+`Enum.zip/1`.
 
 The standalone `Enum.sum/1` fixtures link integer arithmetic for
 bounded sums and select arbitrary-precision arithmetic when the sum
@@ -443,8 +445,27 @@ interleaved checksum-verified launches took 21.82 ms warmed for that
 experiment, 56.64 ms for r473, and 40.09 ms for precompiled BEAM.
 First output took 4.74, 8.00, and 254.89 ms respectively. The raw
 samples and generated sources are in `map-fused-path-overlay` in the
-evidence directory. The compiler's own lowering of this path remains
-under development.
+evidence directory.
+
+At r476 the compiler fuses typed nested atom-keyed `Map.update!`
+paths into one copy-on-write descent. It keeps the ordinary path
+for any unsupported layout, effectful callback constructor or
+missing key. The 14-line differential checks aliasing, replacement
+types, error order and deferred callback construction. The last
+compiler preview measured 35.39 ms warmed, against 58.91 ms for r473
+and 41.85 ms for pin-matched precompiled BEAM in nine interleaved
+launches on CPU 32. The raw comparison is
+`map-path-compiler-overlay/v4-deep-interleaved.json` in the evidence
+directory.
+
+r476 also adds the five pairwise zip arities across Enum and Stream.
+Their 84-line comparison checks short inputs, lazy callback order,
+initial halt, suspension and resumption, and cleanup when the mapper
+raises. Both native configurations match 2,847 BEAM output lines and
+report 214 of 244 documented collection arities. Full `./test` passed
+all 74 Nix checks and five host checks in 10m40s. The first complete
+run rejected one resolved Myers entry still listed as pending. The
+corrected run verified that only unresolved entries remain.
 
 The earlier order was based on reach. The original-code measure shows the project
 fixtures and the Phoenix probe reaching most. The first measure (r421,

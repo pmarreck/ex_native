@@ -1,8 +1,9 @@
 Code.require_file("stdlib.exs", __DIR__)
 Code.require_file("native_helper_selection.exs", __DIR__)
+Code.require_file("map_paths.exs", __DIR__)
 
 defmodule ExNative.Frontend.Exchange do
-  alias ExNative.Frontend.{Bindings, Capture, Closures, EnumerableDelegates, NativeHelperSelection, Stdlib}
+  alias ExNative.Frontend.{Bindings, Capture, Closures, EnumerableDelegates, MapPaths, NativeHelperSelection, Stdlib}
 
   # Matches the compiler's frame limit.
   @max_frame 512 * 1024 * 1024
@@ -164,6 +165,7 @@ defmodule ExNative.Frontend.Exchange do
 
     (source ++ helpers ++ stdlib ++ helper_stdlib ++ library_definitions(source, modules))
     |> EnumerableDelegates.add()
+    |> MapPaths.rewrite()
     |> Closures.lift(replays)
     |> Enum.map(&%{&1 | implementation: Bindings.normalize(&1.implementation)})
   end

@@ -9,6 +9,7 @@ mod exception;
 mod inspection;
 mod known_atoms;
 mod list_convert;
+pub(crate) mod list_myers;
 mod list_sort;
 pub(crate) mod map_update;
 mod maps;
@@ -255,6 +256,7 @@ pub enum Adapter {
     EnumOrdering(&'static str),
     EnumIndexing(&'static str),
     CollectionChunk(&'static str),
+    CollectionZip(&'static str),
     MapSetFromSource(&'static str),
     ListAccess(ListAccess),
     StringToCharlist,
@@ -302,7 +304,9 @@ pub enum Adapter {
     FunctionApply,
     ListPredicate(ListPredicate),
     ListMember,
-    ListMyers,
+    ListMyers {
+        nested: bool,
+    },
     ListKeySort,
     ListWrap,
     ListToTuple,
@@ -391,6 +395,7 @@ pub enum Adapter {
     BifInspectEnumerable,
     BifKeysortFirst,
     BifMapUpdate,
+    BifMapPathUpdate,
     BifOnError,
     BitSize,
     ByteSize,
@@ -647,7 +652,8 @@ impl Adapter {
             ("Enum", "filter", 2) => Some(Self::Iterate(Iteration::EnumFilter)),
             ("Map", "new", 2) => Some(Self::Iterate(Iteration::MapNew)),
             ("lists", "member", 2) => Some(Self::ListMember),
-            ("List", "myers_difference", 2) => Some(Self::ListMyers),
+            ("List", "myers_difference", 2) => Some(Self::ListMyers { nested: false }),
+            ("List", "myers_difference", 3) => Some(Self::ListMyers { nested: true }),
             ("List", "keysort", 3) => Some(Self::ListKeySort),
             ("List", "wrap", 1) => Some(Self::ListWrap),
             ("List", "to_tuple", 1) | ("erlang", "list_to_tuple", 1) => Some(Self::ListToTuple),
@@ -721,6 +727,11 @@ impl Adapter {
             ("Stream", "chunk_every", 2) => Some(Self::CollectionChunk("Stream.chunk_every/2")),
             ("Stream", "chunk_every", 3) => Some(Self::CollectionChunk("Stream.chunk_every/3")),
             ("Stream", "chunk_every", 4) => Some(Self::CollectionChunk("Stream.chunk_every/4")),
+            ("Stream", "zip", 2) => Some(Self::CollectionZip("Stream.zip/2")),
+            ("Stream", "zip_with", 3) => Some(Self::CollectionZip("Stream.zip_with/3")),
+            ("Enum", "zip", 2) => Some(Self::CollectionZip("Enum.zip/2")),
+            ("Enum", "zip_with", 3) => Some(Self::CollectionZip("Enum.zip_with/3")),
+            ("Enum", "zip_reduce", 4) => Some(Self::CollectionZip("Enum.zip_reduce/4")),
             ("MapSet", "new", 0) => Some(Self::MapSetFromSource("MapSet.new/0")),
             ("MapSet", "new", 1) => Some(Self::MapSetFromSource("MapSet.new/1")),
             ("MapSet", "to_list", 1) => Some(Self::MapSetFromSource("MapSet.to_list/1")),
@@ -921,6 +932,7 @@ impl Adapter {
             ("exnative_bif", "inspect_enumerable", 1) => Some(Self::BifInspectEnumerable),
             ("exnative_bif", "keysort_first", 2) => Some(Self::BifKeysortFirst),
             ("exnative_bif", "map_update", 4) => Some(Self::BifMapUpdate),
+            ("exnative_bif", "map_update_path", 4) => Some(Self::BifMapPathUpdate),
             ("exnative_bif", "on_error", 2) => Some(Self::BifOnError),
             ("exnative_bif", "enumerable_function_reduce", 6) => {
                 Some(Self::EnumerableFunctionReduce)
@@ -1077,7 +1089,7 @@ impl Adapter {
             | Self::EnumOrdering(label)
             | Self::EnumIndexing(label) => label,
             Self::MapSetFromSource(label) => label,
-            Self::CollectionChunk(label) => label,
+            Self::CollectionChunk(label) | Self::CollectionZip(label) => label,
             Self::ListAccess(ListAccess::Head) => "Kernel.hd/1",
             Self::ListAccess(ListAccess::Tail) => "Kernel.tl/1",
             Self::Regex(RegexCall::StringFirst) => "String.match?/2",
@@ -1093,7 +1105,8 @@ impl Adapter {
             Self::FunctionApply => "Kernel.apply/2",
             Self::ListPredicate(ListPredicate::FindIndex) => "Enum.find_index/2",
             Self::ListMember => "lists.member/2",
-            Self::ListMyers => "List.myers_difference/2",
+            Self::ListMyers { nested: false } => "List.myers_difference/2",
+            Self::ListMyers { nested: true } => "List.myers_difference/3",
             Self::ListKeySort => "List.keysort/3",
             Self::ListWrap => "List.wrap/1",
             Self::ListToTuple => "List.to_tuple/1",
@@ -1268,6 +1281,7 @@ impl Adapter {
             Self::BifInspectEnumerable => "exnative_bif.inspect_enumerable/1",
             Self::BifKeysortFirst => "exnative_bif.keysort_first/2",
             Self::BifMapUpdate => "exnative_bif.map_update/4",
+            Self::BifMapPathUpdate => "exnative_bif.map_update_path/4",
             Self::BifOnError => "exnative_bif.on_error/2",
             Self::Enumerable(callback) => callback.intrinsic(),
             Self::EnumerableFunctionReduce => "exnative_bif.enumerable_function_reduce/6",
@@ -1337,6 +1351,7 @@ impl Adapter {
             | Self::EnumIndexing(_) => "enum-source-consumer",
             Self::MapSetFromSource(_) => "map-set-source",
             Self::CollectionChunk(_) => "collection-chunk",
+            Self::CollectionZip(_) => "collection-zip",
             Self::ListAccess(_) => "list-access",
             Self::BinaryContains => "binary-search",
             Self::Argv => "argv",
@@ -1389,7 +1404,8 @@ impl Adapter {
             Self::FunctionApply => "function-apply",
             Self::ListPredicate(ListPredicate::FindIndex) => "enum-find-index",
             Self::ListMember => "list-membership",
-            Self::ListMyers => "list-myers",
+            Self::ListMyers { nested: false } => "list-myers",
+            Self::ListMyers { nested: true } => "list-myers-nested",
             Self::ListKeySort => "list-keysort",
             Self::ListWrap => "typed-list",
             Self::ListToTuple => "typed-tuple",
@@ -1428,6 +1444,7 @@ impl Adapter {
             Self::BifInspectEnumerable => "inspect",
             Self::BifKeysortFirst => "stable-integer-keysort",
             Self::BifMapUpdate => "fused-map-update",
+            Self::BifMapPathUpdate => "fused-map-path-update",
             Self::BifOnError => "cleanup-on-error",
             Self::Enumerable(_) => "enumerable-dispatch",
             Self::EnumerableFunctionReduce => "enumerable-function-reduction",
@@ -2113,9 +2130,18 @@ impl TypedExpr {
             }
             ExprKind::ListAppend(left, right)
             | ExprKind::ListSubtract { left, right, .. }
-            | ExprKind::ListMyers { left, right, .. }
             | ExprKind::ListAppendTail { left, right, .. }
             | ExprKind::ListDuplicate(left, right) => (from_ref(left), from_ref(right), None),
+            ExprKind::ListMyers {
+                left,
+                right,
+                nested,
+                ..
+            } => (
+                from_ref(left),
+                from_ref(right),
+                nested.as_ref().map(|diff| &diff.callback),
+            ),
             ExprKind::TrimPattern(_, value, pattern) => (from_ref(value), from_ref(pattern), None),
             ExprKind::BinaryCopy(text, count) => (from_ref(text), from_ref(count), None),
             ExprKind::TupleSet { tuple, value, .. } => (from_ref(tuple), from_ref(value), None),
@@ -2125,6 +2151,7 @@ impl TypedExpr {
                 arguments,
                 update,
                 missing,
+                ..
             } => (arguments.as_slice(), from_ref(update), Some(missing)),
             ExprKind::MapFetch {
                 map,
@@ -2352,6 +2379,7 @@ impl TypedExpr {
             | ExprKind::StreamField(_)
             | ExprKind::ForAccumulator
             | ExprKind::MapUpdateInput(_)
+            | ExprKind::ListMyersInput(_)
             | ExprKind::CustomInspectInput
             | ExprKind::CustomInspectLimit
             | ExprKind::CollectorValue(_)
@@ -2399,9 +2427,16 @@ impl TypedExpr {
             ExprKind::SupervisorStart(plan) => plan.children.as_slice(),
             _ => &[],
         };
+        let nested_diff = match &self.kind {
+            ExprKind::ListMyers {
+                nested: Some(diff), ..
+            } => diff.computation.as_ref(),
+            _ => None,
+        };
         left.iter()
             .chain(right)
             .chain(default)
+            .chain(nested_diff)
             .chain(offsets)
             .chain(
                 supervised
@@ -2854,6 +2889,7 @@ pub enum ExprKind {
         arguments: Box<[TypedExpr; 4]>,
         update: Box<TypedExpr>,
         missing: Box<TypedExpr>,
+        path_len: usize,
     },
     TryReason,
     Raise(RaiseKind, Box<TypedExpr>, Option<FunctionId>),
@@ -3234,7 +3270,10 @@ pub enum ExprKind {
         right: Box<TypedExpr>,
         domains: [(ListDomain, Option<Type>); 2],
         element: Option<Type>,
+        pair: Option<Type>,
+        nested: Option<Box<list_myers::NestedDiff>>,
     },
+    ListMyersInput(list_myers::Input),
     ListAppendTail {
         left: Box<TypedExpr>,
         right: Box<TypedExpr>,
@@ -7099,6 +7138,7 @@ impl Analyzer<'_> {
             }
             Adapter::BifKeysortFirst => return self.sort_first_integer_key(args.collect(), span),
             Adapter::BifMapUpdate => return self.map_update_same_layout(args.collect(), span),
+            Adapter::BifMapPathUpdate => return self.map_path_update(args.collect(), span),
             Adapter::EnumerableFunctionReduce => {
                 return self.lower_enumerable_function(args.collect(), span);
             }
@@ -8118,15 +8158,20 @@ impl Analyzer<'_> {
                 let predicate = args.next().expect("resolved list predicate arity");
                 self.list_predicate(operation, source, predicate, span)?
             }
-            Adapter::CollectionChunk(label) => {
-                let (module, method) = label.split_once('.').expect("registered chunk module");
-                let (name, _) = method.split_once('/').expect("registered chunk arity");
+            Adapter::CollectionChunk(label) | Adapter::CollectionZip(label) => {
+                let (module, method) = label.split_once('.').expect("registered collection module");
+                let (name, _) = method.split_once('/').expect("registered collection arity");
                 let name = if module == "Enum" {
                     format!("enum_{name}")
                 } else {
                     name.to_owned()
                 };
-                let helper = FunctionId::new("ExNative.Native.StreamChunks", &name, args.len());
+                let module = match adapter {
+                    Adapter::CollectionChunk(_) => "ExNative.Native.StreamChunks",
+                    Adapter::CollectionZip(_) => "ExNative.Native.StreamZipPair",
+                    _ => unreachable!(),
+                };
+                let helper = FunctionId::new(module, &name, args.len());
                 return self.lower_call(helper, None, args.collect(), span);
             }
             Adapter::MapSetFromSource(label) => {
@@ -9791,34 +9836,11 @@ impl Analyzer<'_> {
                     },
                 )
             }
-            Adapter::ListMyers => {
+            Adapter::ListMyers { nested } => {
                 let left = args.next().expect("resolved Myers left list");
                 let right = args.next().expect("resolved Myers right list");
-                let mut domain = |subject: &TypedExpr| {
-                    self.list_domain(subject.ty).ok_or_else(|| {
-                        self.reject(
-                            "EXN-TYPE",
-                            "List.myers_difference/2 requires typed proper lists",
-                            &subject.span,
-                        )
-                    })
-                };
-                let domains = [domain(&left)?, domain(&right)?];
-                let items: Vec<_> = domains.iter().filter_map(|(_, element)| *element).collect();
-                let element = (!items.is_empty()).then(|| self.shapes.union(items));
-                let pair = element.map(|element| {
-                    let items = self.shapes.list(Some(element));
-                    self.shapes.tuple(vec![Type::Atom, items])
-                });
-                (
-                    self.shapes.list(pair),
-                    ExprKind::ListMyers {
-                        left: Box::new(left),
-                        right: Box::new(right),
-                        domains,
-                        element,
-                    },
-                )
+                let callback = nested.then(|| args.next().expect("resolved nested Myers callback"));
+                return self.list_myers(left, right, callback, span);
             }
             Adapter::ListFlatten { .. } => {
                 let list = args.next().expect("resolved list flatten arity");

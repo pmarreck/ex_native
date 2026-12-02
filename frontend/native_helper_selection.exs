@@ -28,7 +28,9 @@ defmodule ExNative.Frontend.NativeHelperSelection do
       {"concat", 1}, {"concat", 2}, {"intersperse", 2}
     ]},
     {"stream_chunks.ex", "Enum", @chunk_methods},
-    {"stream_chunks.ex", "Stream", @chunk_methods}
+    {"stream_chunks.ex", "Stream", @chunk_methods},
+    {"stream_zip_pair.ex", "Enum", [{"zip", 2}, {"zip_with", 3}, {"zip_reduce", 4}]},
+    {"stream_zip_pair.ex", "Stream", [{"zip", 2}, {"zip_with", 3}]}
   ]
   @modules @helpers |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
 
