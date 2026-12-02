@@ -3,6 +3,8 @@
 The owner requested this future compatibility goal on 2026-11-26. The current
 plaintext HTTP endpoint benchmark does not establish Phoenix compatibility.
 This goal is additional scope and is not part of a completed milestone claim.
+Qualify the application after the independent Elixir, Erlang, and OTP
+milestone in [decision 0010](../decisions/0010-independent-implementation.md).
 
 Start with a pinned generated Phoenix application and inventory the compiler,
 Mix project, dependency, and runtime gaps. Compile the actual application and

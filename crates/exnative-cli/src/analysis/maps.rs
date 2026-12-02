@@ -7,8 +7,9 @@
 //! value that may not be a map is rejected at compile time. Emission is in
 //! emit/maps.rs.
 
-use super::{Analyzer, ExprKind, Type, TypedExpr};
+use super::{Analyzer, CaseClause, ExprKind, MatchFailure, Type, TypedExpr};
 use crate::diagnostic::Diagnostic;
+use crate::wire::Expr;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum MapPart {
@@ -21,6 +22,7 @@ pub enum MapPart {
 pub enum MapsOperation {
     List(MapPart),
     Remove,
+    RemoveStructTag,
     Take,
     Merge,
     Intersect,
@@ -47,7 +49,7 @@ impl MapsOperation {
             Self::List(MapPart::Entries) => "maps.to_list/1",
             Self::List(MapPart::Keys) => "maps.keys/1",
             Self::List(MapPart::Values) => "maps.values/1",
-            Self::Remove => "maps.remove/2",
+            Self::Remove | Self::RemoveStructTag => "maps.remove/2",
             Self::Take => "maps.take/2",
             Self::Merge => "maps.merge/2",
             Self::Intersect => "maps.intersect/2",
@@ -57,6 +59,64 @@ impl MapsOperation {
 }
 
 impl Analyzer<'_> {
+    pub(super) fn lower_map_update_batch(
+        &mut self,
+        expression: &Expr,
+        subjects: Vec<TypedExpr>,
+        order: &[usize],
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let count = (subjects.len() - 1) / 2;
+        let mut seen = vec![false; count];
+        if order.len() != count
+            || order.iter().any(|&index| {
+                seen.get_mut(index)
+                    .is_none_or(|seen| std::mem::replace(seen, true))
+            })
+        {
+            return Err(self.reject("EXN-INTERNAL", "invalid map update order", &expression.span));
+        }
+
+        // A case with no pattern evaluates its subjects once in source order.
+        // Its body performs the exact updates using the captured operands.
+        let operand = |subject| {
+            let entry: &TypedExpr = &subjects[subject];
+            TypedExpr {
+                id: format!("{}.operand.{subject}", expression.id),
+                span: entry.span.clone(),
+                ty: entry.ty,
+                kind: ExprKind::CaseValue {
+                    subject,
+                    steps: Vec::new(),
+                },
+            }
+        };
+        let mut body = operand(0);
+        for &index in order {
+            let (ty, kind) = self.map_insert(
+                body,
+                operand(2 * index + 1),
+                operand(2 * index + 2),
+                true,
+                true,
+            )?;
+            body = TypedExpr {
+                id: format!("{}.update.{index}", expression.id),
+                span: expression.span.clone(),
+                ty,
+                kind,
+            };
+        }
+        self.record_capability("typed-map", "map update");
+        self.record_capability("map-update", "map update");
+        let clause = CaseClause {
+            checks: Vec::new(),
+            bindings: Vec::new(),
+            guards: Vec::new(),
+            body,
+        };
+        Ok(self.case_expression(subjects, vec![clause], true, MatchFailure::Unreachable))
+    }
+
     /// `operands` are the built-in function's arguments in order. For a
     /// listed part, `tuples` holds each layout's entry tuple type, in the
     /// order of the map's alternatives.
@@ -76,6 +136,25 @@ impl Analyzer<'_> {
         };
         let mut tuples = Vec::new();
         let mut domain = None;
+        let struct_fields = if operation == MapsOperation::Remove
+            && matches!(&operands[0].kind, ExprKind::Atom(name) if name == "__struct__")
+        {
+            self.shapes
+                .alternatives(&operands[1].ty)
+                .iter()
+                .map(|&member| match self.shapes.get(member) {
+                    Some(crate::shapes::Shape::Struct { fields, .. }) => Some(fields.clone()),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()
+        } else {
+            None
+        };
+        let operation = if struct_fields.is_some() {
+            MapsOperation::RemoveStructTag
+        } else {
+            operation
+        };
         let ty = match operation {
             MapsOperation::List(part) => {
                 let entries = layouts(self, &operands[0])?;
@@ -113,6 +192,17 @@ impl Analyzer<'_> {
                         self.shapes.union([found, Type::Atom])
                     }
                 }
+            }
+            MapsOperation::RemoveStructTag => {
+                let layouts = struct_fields.expect("validated struct layouts");
+                let values: Vec<_> = layouts.iter().flatten().map(|&(_, ty)| ty).collect();
+                let entries = (!values.is_empty()).then(|| (Type::Atom, self.shapes.union(values)));
+                let known = if let [fields] = layouts.as_slice() {
+                    Some(fields.iter().cloned().collect())
+                } else {
+                    None
+                };
+                self.shapes.map_literal(entries, known, false)
             }
             MapsOperation::Merge => {
                 let first = layouts(self, &operands[0])?;

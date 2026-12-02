@@ -83,7 +83,75 @@ Each module is verified four ways before its capture is disabled:
 
 ## Order
 
-By reach: the modules the original-code measure shows the project
+The collection milestone set on 2026-12-01 covers `Stream`, `Map`, `List`,
+`Enum`, and the `Enumerable` protocol. Derive the required public function
+arities from pinned Elixir, including default-argument arities. Verify all
+four `Enumerable` callbacks on the applicable built-in and custom
+implementations. Pin independent comparisons for relevant edge cases and
+confirm that none of these paths compile original library code. The native
+standard-library coverage check now also derives and reports the pinned
+collection inventory, including modules without an ExNative implementation.
+The milestone gate for required differential coverage and provenance is
+still a separate PLAN item.
+
+Pinned Elixir 1.20.5 documents 40 public `Map` arities, 44 `List` arities,
+108 `Enum` arities, and 48 `Stream` arities once defaults are expanded.
+`Enumerable` declares `count/1`, `member?/2`, `reduce/3`, and `slice/1`.
+Both native coverage configurations report this 244-entry inventory.
+
+The 40 verified Map functions establish coverage for a supported call to
+each function. The remaining list-key Map doctest and other known behavior
+gaps still need coverage. `List` is Elixir's module, distinct from OTP's `:lists`.
+`Enumerable` is the protocol exercised by `Enum`'s public consumers.
+
+For `Stream`, compare lazy callback order, short-circuiting, suspension and
+resumption, finite prefixes of infinite sources, and exactly-once resource
+cleanup on completion, early halt, and failure. Use observable effects
+compared with BEAM to verify when evaluation and cleanup happen.
+
+The original `elixir_snippets/streaming_pi.exs` is already represented by
+[`StreamingPi`](../../tests/snippets/streaming-pi.ex). The snippet check
+compares the logged arbitrary-precision state and outputs against BEAM for
+zero, six, and 52 digits, and checks the digits against a fixed sequence.
+Retain this fixture while replacing the implementation behind
+`Stream.resource/3`. Add smaller fixtures for suspension and cleanup so
+those semantics can fail independently of the π calculation.
+
+Use these workloads for the collection milestone. Retain the existing
+inputs for existing benchmark cases. Record fixed inputs and expected
+outputs for new cases before tuning.
+
+| Library | Workload |
+| --- | --- |
+| `Map` | Existing `put_in` and `update_in` benchmark on a four-level map, plus the large-map read/write case. |
+| `List` | Stable tuple-key sort with repeated keys, verifying that equal-key entries keep their original order. |
+| `Enum` | Existing list pipeline with map, filter, reduce, and reverse. |
+| `Enumerable` | Direct count, membership, slice, and reduction on an integer range and a custom enumerable. Verify the callback results and consumed elements. |
+| `Stream` | A fixed prefix of the original π algorithm and a lazy map/filter/take pipeline that stops early. Preserve the original π fixture's logged state comparisons in the correctness suite. |
+
+The new cases have fixed inputs and checksums from the pinned BEAM
+reference programs. The inputs for the existing Map and Enum cases
+remain in `benchmarks/run.exs`.
+
+| Case | Inputs | Warmup checksum | Measured checksum |
+| --- | --- | ---: | ---: |
+| Stable tuple-key sort | `{rem(73 * i + 11, 257), i}` for `i` from 1 to 64,000. Sort by the first field once for warmup and four times for measurement. | 869932887 | 479731527 |
+| Enumerable callbacks | For each of 500 warmup and 20,000 measured rounds, run the four callbacks on `i..(i + 63)//3` and a custom enumerable wrapping that range. Check present and absent values, a three-element slice, and the reduction. | 474806726 | 940856984 |
+| Lazy early halt | Iterate from 1, map with `3 * x + 1`, filter multiples of five, and take 1,024 or 65,536 outputs. | 299893593 | 800575032 |
+| StreamingPi | Consume 512 or 4,096 digits through the original resource and arithmetic, with logging disabled for the timed workload. | 363230711 | 795074074 |
+
+The order-sensitive checksum folds values with
+`rem(acc * 33 + value, 1_000_000_007)`. The sort folds `257 * key + i`
+and sums its per-sort checksums modulo the same constant. The reference
+sort also checks the entire ordering by grouping the unsorted input by
+key and concatenating the groups in key order. The benchmark harness
+entries and warmed timings for the new cases remain to be added.
+
+Compare verified native and pinned BEAM runs with the same inputs and CPU
+affinity, interleave the launches, and retain raw samples. The goal calls
+for faster warmed execution on these workloads. Measure startup separately.
+
+The earlier order was based on reach. The original-code measure shows the project
 fixtures and the Phoenix probe reaching most. The first measure (r421,
 31 programs) reached 89 library functions: Erlang's `lists` (54) and
 Elixir's `Keyword` (22) lead, then `Integer` (6), `Config` (3), and
@@ -435,10 +503,11 @@ functions (`maps:find/2`, `take/2`, `put/3`, `remove/2`, `keys/1`,
 `values/1`, `to_list/1`, `from_list/1`, `from_keys/2`, `merge/2`, and
 `erlang:is_map_key/2`), never the `maps` functions written in Erlang, and
 converts other enumerables with `Enum.to_list/1` until ExNative has its
-own Enum. Lookups use a `%{^key => value}` pattern, because native
-analysis types a pattern over a value that may not be a map or over a
-union of map layouts, such as a reduce accumulator that starts as `%{}`,
-and the `maps:find/2` adapter does not accept those yet. The struct test
+own Enum. The `maps:find/2` adapter accepts unions of map layouts, including
+an empty layout or layouts whose keys and values have different types.
+Map's own lookup clauses use `%{^key => value}` to preserve their explicit
+`BadMapError` path and arguments when the input contains a non-map alternative.
+The struct test
 in `new/1` is a `%{__struct__: module}` pattern rather than `is_struct/1`,
 whose expansion calls `erlang:map_get/2`, which has no native adapter. `map/2` and `size/1`,
 deprecated and hidden, are left out; the deprecation warnings Elixir
@@ -455,19 +524,26 @@ prints for `from_struct/1` with a module and for `drop/2`, `split/2`, and
   `fetch!/2`, `new/1`, and `get/3` for single files: a module that our
   library provides is never captured. The upstream comprehension, Kernel,
   and Map fixtures still pass natively through ours.
-- Natively, 39 of the 40 build and match BEAM (`tests/stdlib/native/map.ex`),
+- Natively, all 40 documented functions build and match BEAM on supported
+  inputs (`tests/stdlib/native/map.ex`),
   through adapters for `maps:to_list/1`, `keys/1`, `values/1`, `remove/2`,
   `take/2`, `merge/2`, `from_keys/2`, and `intersect/2`, to which Elixir's
   compiler inlines `Map.intersect/2` (`analysis/maps.rs`,
-  `emit/maps.rs`). `from_struct/1` needs a struct converted to a map
-  (PLAN), and `get_and_update/3` with arithmetic on the value waits on the
-  nil-arithmetic question.
+  `emit/maps.rs`). `from_struct/1` uses native `maps:remove/2` with the
+  literal `:__struct__` key. This builds a plain map from the remaining
+  fields and preserves known types for a single struct layout.
+  `get_and_update/3` with arithmetic on the value waits on the nil-arithmetic
+  question.
 - Native stack frames in our modules name their source relative to
   ExNative's tree, `frontend/stdlib/map.ex`, where Elixir's name
   `lib/map.ex`; lines differ, as the sources do. Elixir would record the
   frontend's absolute path, which differs between builds and machines.
 - Elixir's `map_test.exs`, extracted with `doctest Map`, runs natively
-  through our module: the 8 selected tests and 57 of Map's 59 doctests.
-  The other two use a list as a map key and the update syntax
-  `%{map | key => value}` with binary keys whose values change type, which
-  native code does not support yet (PLAN).
+  through our module, including the 8 selected tests and 58 of Map's 59
+  doctests. The remaining doctest uses a list as a map key (PLAN).
+- Multi-key exact updates such as `%{map | "a" => value, "b" => other}`
+  can change the types of values. Native code evaluates the map, keys, and
+  values in source order, once each. The differential covers the pinned
+  compiler's missing-key order for consecutive literal keys, immutable
+  local aliases, constant binary expressions, and dynamic keys between
+  literal groups. It also checks duplicate keys and the unchanged input map.

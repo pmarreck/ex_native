@@ -2,19 +2,116 @@
 # ExNative's own Map and compared with BEAM's output (flake check
 # stdlibNative). Map order is unspecified, so maps print as their sorted
 # entries, and keys and values print sorted. The BEAM differential
-# (differential.exs) covers malformed input. Not yet native (PLAN):
-# from_struct/1, which needs a struct converted to a map.
+# (differential.exs) covers malformed input.
+defmodule NativeStdlibMap.Record do
+  defstruct count: 1, label: "default"
+end
+
+defmodule NativeStdlibMap.Empty do
+  defstruct []
+end
+
 defmodule NativeStdlibMap do
   defp show(map), do: IO.inspect(entries(map))
   defp entries(map), do: :lists.sort(Map.to_list(map))
 
+  defp traced(label, value) do
+    IO.puts(label)
+    value
+  end
+
+  defp update_many(map, first, second) do
+    %{traced("map", map) |
+      traced("first key", first) => traced("first value", "one"),
+      traced("second key", second) => traced("second value", 42)}
+  end
+
+  defp update_with_local_key(map) do
+    key = "z"
+    %{map | key => 1, "a" => 2}
+  end
+
+  defp update_with_literal_binary_key(map), do: %{map | "" <> "z" => 1, "a" => 2}
+
+  defp batch_updates do
+    original = %{"a" => 1, "b" => 2}
+    show(update_many(original, "a", "b"))
+    show(update_many(original, "b", "b"))
+    show(original)
+
+    try do
+      show(update_many(%{}, "z", "a"))
+    rescue
+      error in KeyError -> IO.inspect({error.key, error.term})
+    end
+
+    try do
+      show(%{traced("map", %{}) | "z" => traced("first value", 1), "a" => traced("second value", 2)})
+    rescue
+      error in KeyError -> IO.inspect({error.key, error.term})
+    end
+
+    try do
+      show(%{traced("map", %{}) |
+        "z" => traced("first value", 1),
+        traced("second key", "m") => traced("second value", 2),
+        "a" => traced("third value", 3)})
+    rescue
+      error in KeyError -> IO.inspect({error.key, error.term})
+    end
+
+    try do
+      show(update_with_local_key(%{"present" => 0}))
+    rescue
+      error in KeyError -> IO.inspect({error.key, error.term})
+    end
+
+    try do
+      show(update_with_literal_binary_key(%{"present" => 0}))
+    rescue
+      error in KeyError -> IO.inspect({error.key, error.term})
+    end
+  end
+
+  defp find_in_layout(layout, key) do
+    map =
+      case layout do
+        :count -> %{entry: 42}
+        :label -> %{entry: "label"}
+        :binary -> %{"entry" => :symbol}
+        :empty -> %{}
+      end
+
+    :maps.find(key, map)
+  end
+
+  defp strip_record(mode) do
+    struct =
+      case mode do
+        :record -> %NativeStdlibMap.Record{count: 41}
+        :empty -> %NativeStdlibMap.Empty{}
+      end
+
+    Map.from_struct(struct)
+  end
+
   def main do
+    batch_updates()
     map = %{a: 1, b: 2, c: 3}
     other = %{b: 20, d: 40}
     show(Map.new())
     show(Map.new([a: 1, b: 2, a: 3]))
     show(Map.new([{:a, 1}, {:b, 2}], fn {key, value} -> {key, value * 10} end))
     show(Map.from_keys([:x, :y, :x], 0))
+    record = %NativeStdlibMap.Record{count: 42}
+    fields = Map.from_struct(record)
+    IO.inspect({fields.count + 1, fields.label, Map.has_key?(fields, :__struct__), record.count})
+    show(Map.from_struct(NativeStdlibMap.Record))
+    show(Map.from_struct(%NativeStdlibMap.Empty{}))
+    for mode <- [:record, :empty], do: show(strip_record(mode))
+    for layout <- [:count, :label, :binary, :empty], key <- [:entry, "entry", :missing] do
+      IO.inspect(find_in_layout(layout, key))
+    end
     IO.inspect({Map.get(map, :a), Map.get(map, :z), Map.get(map, :z, :default)})
     IO.inspect({Map.get_lazy(map, :z, fn -> 0 end), Map.get_lazy(map, :a, fn -> 0 end)})
     IO.inspect({Map.fetch(map, :b), Map.fetch(map, :z), Map.fetch!(map, :c)})

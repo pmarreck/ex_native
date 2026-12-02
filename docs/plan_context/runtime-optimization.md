@@ -5,6 +5,47 @@ starting with math and binary handling, then list operations and deeply
 nested map access and updates. Each change needs matched BEAM benchmarks
 and differential correctness evidence.
 
+## Deep map update investigation
+
+The `put_in` and `update_in` fixture updates a four-level tree of two-entry
+maps. The expanded calls traverse the path through `Map.update!/3`. The
+emitted Rust clones a map reference while checking for the selected key and
+keeps that reference live through the insertion. Copy-on-write then copies a
+map even where the caller had given up its last reference. The generated
+callback chain also allocates environments for closures, including empty ones.
+
+The first experiment stored up to two entries in the map header. In an
+interleaved single-CPU `--fast` run its deep update median changed from 93.66
+to 92.66 ms, with precompiled BEAM at 39.89 ms. The separate nested-map
+update workload regressed from 29.91 to 46.90 ms, so the experiment was
+reverted. Both CPU cohorts showed the same pattern. All launches checked
+the warmup and timed checksums.
+
+The retained change stores empty and single-capture callback environments
+inline when the capture is an atom, integer, float, or shared map. The
+emitted types still identify each function and preserve captures. The
+compiler no longer emits the four empty reference-counted environments
+or the single-capture heap wrappers on this benchmark's path. This is an
+allocation optimization. The key scans inspect at most two entries on the
+affected path.
+
+Interleaved `--fast` comparison on a Threadripper 3990X with pinned Elixir
+1.20.5 and OTP 28.5.0.8. Each runtime and CPU count had nine fresh launches,
+with verified warmup and timed checksums. Values are warmed medians in ms.
+
+| Workload | CPUs | r459 | Inline closures | Precompiled BEAM |
+| --- | ---: | ---: | ---: | ---: |
+| `put_in` and `update_in` | 1 | 93.67 | 80.00 | 39.90 |
+| `put_in` and `update_in` | 12 | 93.33 | 81.03 | 39.00 |
+| Nested map updates | 1 | 29.57 | 29.47 | 111.95 |
+| Large maps | 1 | 56.74 | 56.81 | 117.14 |
+
+The update path still checks a key and then looks it up again to insert the
+new value. Compiler-generated aliases also force copies of maps passed
+through guarded `Map.update!/3` clauses. A later optimization can reduce
+these costs by moving uniquely held values after a successful match and
+retaining copy-on-write when a map is genuinely shared.
+
 ## Binary fast paths (r404)
 
 The first pass changed the generated code and the binary runtime:

@@ -515,35 +515,68 @@ defmodule ExNative.Frontend.Exchange do
   defp prepare_struct_calls(clauses, current, modules) do
     Enum.map(clauses, fn {meta, params, guards, body} ->
       body =
-        Macro.prewalk(body, fn
-          {{:., _, [Kernel, :struct]}, meta, [module]} = call when is_atom(module) ->
-            case Capture.static_struct(module, modules) do
-              {:ok, fields, declared} ->
-                {:%, Keyword.put(meta, :exnative_struct_fields, declared), [module, {:%{}, [], fields}]}
-
-              :unavailable ->
-                call
-            end
-
-          # `raise Module, key: value` calls Module.exception/1 with a literal
-          # keyword list, which defexception's exception/1 passes to
-          # Kernel.struct!/2.
-          {{:., _, [module, :exception]}, meta, [fields]} = call when is_atom(module) and is_list(fields) ->
-            literal_exception(call, module, fields, meta, modules)
-
-          {:exception, meta, [fields]} = call when is_list(fields) ->
-            literal_exception(call, current, fields, meta, modules)
-
-          {{:., _, [Kernel, :struct!]}, meta, [module, fields]} = call when is_atom(module) and is_list(fields) ->
-            literal_struct(call, module, fields, meta, modules)
-
-          node ->
-            node
-        end)
+        Macro.traverse(
+          body,
+          %{},
+          fn node, literals -> {prepare_struct_call(node, current, modules), literals} end,
+          &prepare_map_update_keys/2
+        )
+        |> elem(0)
 
       {meta, params, guards, body}
     end)
   end
+
+  defp prepare_struct_call(node, current, modules) do
+    case node do
+      {{:., _, [Kernel, :struct]}, meta, [module]} = call when is_atom(module) ->
+        case Capture.static_struct(module, modules) do
+          {:ok, fields, declared} ->
+            {:%, Keyword.put(meta, :exnative_struct_fields, declared), [module, {:%{}, [], fields}]}
+
+          :unavailable ->
+            call
+        end
+
+      # `raise Module, key: value` calls Module.exception/1 with a literal
+      # keyword list, which defexception's exception/1 passes to
+      # Kernel.struct!/2.
+      {{:., _, [module, :exception]}, meta, [fields]} = call when is_atom(module) and is_list(fields) ->
+        literal_exception(call, module, fields, meta, modules)
+
+      {:exception, meta, [fields]} = call when is_list(fields) ->
+        literal_exception(call, current, fields, meta, modules)
+
+      {{:., _, [Kernel, :struct!]}, meta, [module, fields]} = call when is_atom(module) and is_list(fields) ->
+        literal_struct(call, module, fields, meta, modules)
+
+      node ->
+        node
+    end
+  end
+
+  # Expanded variable versions identify immutable bindings, including
+  # rebindings of the same source name. The postorder walk sees a binding
+  # before uses in subsequent expressions and never evaluates user code.
+  defp prepare_map_update_keys(
+         {:=, _, [{name, meta, context}, value]} = assignment, literals
+       )
+       when is_atom(name) and is_list(meta) and is_atom(context) do
+    case {meta[:version], map_update_literal(value, literals)} do
+      {version, {:literal, literal}} when is_integer(version) ->
+        {assignment, Map.put(literals, version, literal)}
+
+      _ ->
+        {assignment, literals}
+    end
+  end
+
+  defp prepare_map_update_keys({:%{}, meta, [{:|, _, [_, [_, _ | _] = entries]}]} = map, literals) do
+    order = map_update_order(entries, literals)
+    {put_elem(map, 1, Keyword.put(meta, :exnative_update_order, order)), literals}
+  end
+
+  defp prepare_map_update_keys(node, literals), do: {node, literals}
 
   # RuntimeError and ArgumentError keep their native raises: the raise
   # recognizer below and the ArgumentError.exception/1 adapter.
@@ -1034,6 +1067,13 @@ defmodule ExNative.Frontend.Exchange do
       value: expression(value, "#{id}.value", file, origin)}
   end
 
+  defp node({:%{}, meta, [{:|, _, [map, [_, _ | _] = entries]}]}, id, file, origin) do
+    %{kind: "map_update_batch",
+      map: expression(map, "#{id}.map", file, origin),
+      entries: map_entries(entries, id, file, origin),
+      order: Keyword.get_lazy(meta, :exnative_update_order, fn -> map_update_order(entries, %{}) end)}
+  end
+
   defp node({:%{}, _, items}, id, file, origin), do: map_node(items, id, file, origin)
 
   defp node({name, _, args}, id, file, origin) when is_atom(name) and is_list(args) do
@@ -1088,16 +1128,59 @@ defmodule ExNative.Frontend.Exchange do
 
   defp map_node(items, id, file, origin) do
     if Enum.all?(items, &match?({_, _}, &1)) do
-      entries =
-        Enum.with_index(items, fn {key, value}, index ->
-          [expression(key, "#{id}.#{index}.key", file, origin),
-           expression(value, "#{id}.#{index}.value", file, origin)]
-        end)
-
-      %{kind: "map", entries: entries}
+      %{kind: "map", entries: map_entries(items, id, file, origin)}
     else
       unsupported("map update")
     end
+  end
+
+  defp map_entries(entries, id, file, origin) do
+    Enum.with_index(entries, fn {key, value}, index ->
+      [expression(key, "#{id}.#{index}.key", file, origin),
+       expression(value, "#{id}.#{index}.value", file, origin)]
+    end)
+  end
+
+  # BEAM evaluates the operands in written order. It checks each consecutive
+  # run of literal keys in exact term order, with dynamic keys between runs.
+  defp map_update_order(entries, literals) do
+    entries
+    |> Enum.with_index(fn {key, _}, index -> {map_update_literal(key, literals), index} end)
+    |> Enum.chunk_by(fn {key, _} -> key != :dynamic end)
+    |> Enum.flat_map(fn
+      [{{:literal, _}, _} | _] = run ->
+        Enum.sort(run, fn {{:literal, a}, _}, {{:literal, b}, _} -> :erts_internal.cmp_term(a, b) <= 0 end)
+      run -> run
+    end)
+    |> Enum.map(&elem(&1, 1))
+  end
+
+  defp map_update_literal(key, _literals) when is_atom(key) or is_number(key) or is_bitstring(key),
+    do: {:literal, key}
+
+  defp map_update_literal({name, meta, context}, literals)
+       when is_atom(name) and is_list(meta) and is_atom(context) do
+    case Map.fetch(literals, meta[:version]) do
+      {:ok, literal} -> {:literal, literal}
+      :error -> :dynamic
+    end
+  end
+
+  defp map_update_literal({:<<>>, _, segments}, _literals) do
+    parts = Enum.map(segments, &literal_bit_part/1)
+    if Enum.all?(parts, &is_bitstring/1), do: {:literal, :erlang.list_to_bitstring(parts)}, else: :dynamic
+  end
+
+  defp map_update_literal({:{}, _, items}, literals), do: map_update_tuple_literal(items, literals)
+  defp map_update_literal({first, second}, literals), do: map_update_tuple_literal([first, second], literals)
+  defp map_update_literal(_, _literals), do: :dynamic
+
+  defp map_update_tuple_literal(items, literals) do
+    items = Enum.map(items, &map_update_literal(&1, literals))
+
+    if :dynamic in items,
+      do: :dynamic,
+      else: {:literal, items |> Enum.map(&elem(&1, 1)) |> List.to_tuple()}
   end
 
   defp regex_encoding({:{}, _, [:re_exported_pattern, version, source, _, data]}, source)

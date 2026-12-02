@@ -375,6 +375,12 @@ pub enum Node {
         key: Box<Expr>,
         value: Box<Expr>,
     },
+    MapUpdateBatch {
+        map: Box<Expr>,
+        entries: Vec<(Expr, Expr)>,
+        /// Update order after evaluating the entries in source order.
+        order: Vec<usize>,
+    },
     Struct {
         module: String,
         fields: Vec<(String, Expr)>,

@@ -5,40 +5,38 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 
 ## Worktree continuity
 
-- [ ] Retain `.worktrees/suite` as the active implementation and verification checkout; source, job state and next actions are indexed in `docs/local/execution-20261130/CONTINUATION.md`.
+- [ ] Retain `.worktrees/suite` at r459 as the published suite checkpoint while development continues on primary `yolo` (`docs/local/execution-20261130/CONTINUATION.md`).
 - [ ] Retain `.worktrees/archived-stdlib-draft` at e4883cd for recovery of the reconciled project split and help/adapter draft, delivered through r454; staged and unstaged changes were verified after relocation (context: docs/local/timeout-investigation/worktree-archives/moves.log).
 - [ ] Retain `.worktrees/archived-runtime-benchmarks` at 4b0d5b2 as the archival benchmark checkout; its two untracked binary-fast-path JSON files were verified and backed up (context: docs/local/timeout-investigation/worktree-archives/moves.log).
 - [ ] Preserve `/var/tmp/exnative-arm64-sdk-branch.M2Qqjcrw/source`: staged Windows ARM64 OTP work at d24828b, associated with retained branch `windows-arm64` (on hold at owner request, 2026-11-26).
 
 ## Reliability
 
-- [x] Build the checks and the programs they generate with the compiler built without the build revision, which forced a full rebuild for every commit and kept CI from reusing local builds, so CI stopped at its 30-minute limit on a66d114 (context: docs/plan_context/suite-time.md; done 2026-11-28 10:57 EST; commit r451).
-- [x] Confirm CI passes within its limit after removing the native check compiler's revision label: all 74 targets passed on 886bc18 in 312 s, within the 30-minute limit (context: docs/plan_context/suite-time.md; done 2026-11-30 17:30 EST; commit r453).
-- [x] Split the project-loading check into discovered parallel sections and overlap both configurations with the host checks, retaining every BEAM comparison and adding FIFO-based scheduling and failure controls; full ./test passed in 21m42s with 74 declared checks and five host checks (context: docs/plan_context/suite-time.md; done 2026-11-30 17:11 EST; commit r453).
 - [x] Reduce the host-check critical path with two fixed lanes: all 74 Nix targets and five host checks passed in 10m37s, with 1.31 GiB scope peak under its 16 GiB cap; FIFO controls verify both host lanes and their failures (context: docs/plan_context/suite-time.md; done 2026-11-30 18:11 EST; commit r455).
 - [x] Eliminate intermittent scheduling-fixture log corruption: a preserved reproduction shows a host record inserted within the long build record; per-invocation files remove concurrent append writes, with 320 controls, focused Nix verification and full ./test passing (context: docs/plan_context/suite-time.md; done 2026-11-30 18:11 EST; commit r455).
 - [x] Verify deadline snapshots distinguish a compiler worker waiting on the frontend from its main thread waiting on a futex; the FIFO control fails before per-thread logging and passes with it, and full ./test passed in 16m48s (context: docs/plan_context/check-timeouts.md; done 2026-11-30 20:02 EST; commit r457).
 - [ ] Owner decision: enable Nix's ca-derivations here and on CI for early cutoff, so a program whose generated Rust is unchanged reuses its build after a compiler change (context: docs/plan_context/suite-time.md).
-- [ ] Explain the 90 s timeout of exnative check env-unknown-app in the prefer-safe project check on 2026-11-28 under heavy IO pressure; the reconstructed historical compiler passes and a controlled stall verifies per-thread deadline diagnostics for a recurrence (context: docs/plan_context/check-timeouts.md).
+- [ ] Explain the 90 s timeout of exnative check env-unknown-app in the prefer-safe project check on 2026-11-28 under heavy IO pressure; the cause remains unknown and per-thread deadline diagnostics are verified (on hold at owner request, 2026-11-30; context: docs/plan_context/check-timeouts.md).
+- [x] Give project-loading Cargo builds five minutes and keep the ordinary command deadline at 90 seconds (owner direction 2026-12-01, context: docs/plan_context/check-timeouts.md, done 2026-12-01 19:16 EST, commit r460).
 - [x] Remove the small sysroot's import from derivation during Nix evaluation; all 74 check derivations evaluate with it disabled, both SDKs build with a lockfile drift check, and full ./test passed in 19m28s (context: docs/plan_context/suite-time.md; done 2026-11-30 20:55 EST; commit r459).
-
-## M11
-
-- [ ] Verify the full acceptance matrix on each claimed platform and prepare the release evidence, runnable examples, and license report (on hold at owner request, 2026-11-26).
 
 ## Independent implementation
 
-- [ ] Ship no original Elixir or Erlang code, with Elixir's and OTP's test suites and pinned BEAM verifying behavior, standard library first (owner decision 2026-11-27 13:00 EST; context: docs/decisions/0010-independent-implementation.md).
-	- [ ] Extend the original-code measure to the Phoenix probe, whose analysis does not finish yet, and to expressions that Elixir's own macros inject, counted by the compiler tracer per enclosing definition, then fail the suite when a total that reached zero rises, and remove the coverage caveat that tests/original-code/measure.sh prints.
+- [ ] Ship no original Elixir or Erlang code and verify the supported language and OTP behavior with upstream tests and pinned BEAM before qualifying Phoenix (owner decisions 2026-11-27 13:00 EST and 2026-11-30; context: docs/decisions/0010-independent-implementation.md).
+	- [ ] Count expressions that Elixir's own macros inject with the compiler tracer per enclosing definition, fail the suite when a corpus total that reached zero rises, and report which measures the corpus verifies (context: docs/plan_context/original-code-measure.md).
 	- [ ] Add ExNative's own standard library: a source tree of our own Elixir modules compiled with precedence over library capture, verified against Elixir's and OTP's test suites, replacing captured modules in order of reach and disabling each captured module once replaced.
 		- [ ] Owner review: Elixir modules too leave out hidden functions, except those their own macros expand into, so Config omits __eval__!/2,3, which only Config.Reader calls (assumed 2026-11-28 02:30 EST from the Erlang decision; context: docs/plan_context/own-stdlib.md).
-		- [ ] Choose the next modules to replace by what the Phoenix probe reaches once its analysis finishes, and meanwhile by what the native suites and upstream fixtures reach (Enum, Map, String, List).
-		- [x] Check mechanically that every public function of our standard library builds natively in a program the suite compares with BEAM, or is pending with the compiler's reason: 221 of 270 count; native builds now reject Process.whereis/1 with the actor target instead of emitting Rust that cannot compile (context: docs/plan_context/own-stdlib.md; done 2026-11-28 09:52 EST; commit r450).
+		- [ ] Independently implement every documented public arity of Stream, Map, List, and Enum and all Enumerable callbacks, verify supported behavior against pinned BEAM, and beat pinned Elixir on representative workloads (owner direction 2026-12-01; context: docs/plan_context/own-stdlib.md).
+			- [x] Derive all 244 documented arities and Enumerable callbacks from pinned Elixir in both native standard-library coverage checks (context: docs/plan_context/own-stdlib.md, done 2026-12-01 18:41 EST, commit r461).
+			- [ ] Make the milestone gate fail if a required module, arity, or callback lacks native differential coverage, or reached code comes from the original Elixir or Erlang implementation.
+			- [ ] Qualify Stream with StreamingPi and focused BEAM comparisons for lazy evaluation, early halt, suspension and resumption, and resource cleanup.
+			- [ ] Register representative workloads for all five libraries before tuning, including deep map updates and StreamingPi, and beat pinned Elixir in matched warmed timings with checksummed outputs and preserved raw samples.
+		- [ ] Choose the remaining modules to replace by reach from the native suites and upstream fixtures, including String.
 		- [x] Track the pending-reason probe and exercise missing, stale and unknown entries in both stdlibNativeCoverage configurations; all 98 target probes returned diagnostics, 47 reasons matched verbatim, and full ./test passed in 10m01s (context: docs/plan_context/own-stdlib.md; done 2026-11-30 20:19 EST; commit r458).
-		- [ ] Cover the 49 functions in tests/stdlib/native/pending.exs natively: the actor backend's timers, send/3, spawn options, aliases, process info and per-process dictionary; erlang:apply/3; Config's internals; lists:keymap/3; Map.from_struct/1.
-		- [ ] Build Map.from_struct/1 natively, converting a struct to a map in the maps:remove/2 adapter, and accept unions of map layouts in the maps:find/2 adapter.
-		- [x] Run Map's doctests natively, as Keyword's are: 57 of the 59 run and agree (context: docs/plan_context/own-stdlib.md; done 2026-11-28 09:04 EST; commit r449).
-		- [ ] Support a list as a map key and the update syntax %{map | key => value} with binary keys whose values change type natively, for the 2 held-back Map doctests.
+		- [ ] Cover the 48 remaining functions in tests/stdlib/native/pending.exs natively, including actor timers, send/3, spawn options, aliases, process information and dictionaries, erlang:apply/3, Config internals, and lists:keymap/3.
+		- [x] Build Map.from_struct/1 natively through maps:remove/2 and accept unions of layouts in maps:find/2. All 40 Map functions and 222 of the 270 current stdlib functions have BEAM comparisons, and all 96 remaining probes report their rejection (context: docs/plan_context/own-stdlib.md, done 2026-12-01 13:24 EST, commit r461).
+		- [x] Build multi-key exact map updates natively with source-order operand evaluation and pinned missing-key behavior, re-enabling Map doctest (8) for 58 of 59 doctests (context: docs/plan_context/own-stdlib.md, done 2026-12-01 19:16 EST, commit r461).
+		- [ ] Support lists as native map keys and run the remaining held-back Map doctest against pinned BEAM (context: docs/plan_context/own-stdlib.md).
 		- [ ] Remove map entries in amortized constant time from a uniquely owned map, with tombstones compacted when they outnumber live entries, as runtime/map.rs describes.
 		- [ ] Run OTP's lists_SUITE natively too, translating the suite as an Erlang module of the program.
 		- [ ] Question for the owner: arithmetic whose argument the analysis proves may be nil, such as fn v -> v + 10 end passed to Keyword.get_and_update/3, which calls it with nil only for a missing key, is rejected at compile time (EXN-TYPE); should such operations instead compile to the ArithmeticError BEAM raises at run time, possibly with a warning? One upstream test and one doctest wait on this, and lists:keymap/3 with arithmetic in its function, whose argument is a tuple element of unnarrowed type. Recommendation given 2026-11-28 01:20 EST: compile it to BEAM's run-time ArithmeticError with a warning, and offer an option that makes the warning an error.
@@ -50,13 +48,13 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 	- [ ] Write ExNative's own frontend in Rust: a tokenizer and parser checked against Code.string_to_quoted/2 on a corpus, then a macro expander with our own Kernel and a compile-time evaluator for user and dependency macros.
 		- [ ] When our frontend replaces Elixir's compiler, rename the ExNative.Std modules to their public names and delete the frontend's name mapping (owner decision 2026-11-27 19:45 EST; context: docs/plan_context/own-stdlib.md).
 	- [ ] Write ExNative's own Erlang frontend for third-party Erlang dependencies such as cowboy, ranch, and telemetry.
+	- [ ] Build the native and actor acceptance corpus from Elixir and Erlang source with the independent frontends and libraries; verify zero original Elixir or Erlang code in the output and use pinned BEAM separately for differential checks.
 	- [ ] Precompile the runtime's non-generic parts once into a cached static library, linked with link-time optimization, to cut per-program build time.
 - [ ] Embed a build manifest in every executable, with the compiler revision, each resolved setting and its source, runtime alternatives, features, and map hash decisions, and add exn inspect to print it, with no paths or user names (owner request 2026-11-27 14:55 EST; context: docs/plan_context/build-manifest.md).
 
-## Future framework compatibility
+## Independent OTP behavior
 
-- [ ] Make everything work on WASI within its limits: every program the native and actor targets build also builds as a WASI command, actor mode runs on a single-threaded scheduler, sockets use WASI Preview 2 where the host provides them, and whatever WASI cannot support is diagnosed with the reason (owner request 2026-11-28 00:00 EST; context: docs/compatibility.md#webassembly-application-output).
-- [ ] Compile and deploy a full Phoenix application, including a LiveView example, embedded templates, framework runtime dependencies, and packaged assets, with differential application tests and representative benchmarks (context: docs/plan_context/phoenix-application.md).
+- [ ] Verify independently implemented OTP behavior in the supported scope with BEAM differential tests, documenting the cooperative scheduler and fault boundaries (owner direction 2026-11-30; context: docs/plan_context/otp-behaviours.md).
 	- [ ] Evaluate config/runtime.exs in actor builds, which needs the per-actor process dictionary.
 	- [ ] Bind exception structs in catch :error clauses, and rescue bindings of a class the protected code raises both as a struct and natively.
 	- [ ] Give Exception.message/1 a message/1 that may raise or return a non-binary, describing the failure as Exception.message/1 does.
@@ -71,16 +69,22 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 		- [ ] Start applications natively from their .app specifications in dependency order, as Application.ensure_all_started/1,2 does.
 	- [ ] Apply blame/2 for raised exception modules other than KeyError, which are rejected today, passing a stacktrace only where blame/2 uses it.
 	- [ ] Support raise/1 with an exception struct value, such as `raise %Overdrawn{}`, which native raise rejects as a non-binary message.
-- [ ] Translate Erlang abstract code from captured dependencies and OTP modules into the native exchange format, keeping native implementations only for BEAM built-in functions (owner decision 2026-11-27; context: docs/plan_context/phoenix-application.md).
+- [ ] Use the existing Erlang abstract-code translator as a development probe while the independent Erlang frontend and OTP modules land (context: docs/plan_context/erlang-native-coverage.md).
 	- [ ] Close the native gaps the oracle survey finds, adding each newly native function to the manifest (context: docs/plan_context/erlang-native-coverage.md).
 		- [ ] Compile grapheme segmentation through unicode_util and unicode:characters_to_list/1,2 natively, which every `string` function needs.
 		- [ ] Define erlang:binary_to_list/1 and erlang:apply/3 natively (maps:keys/1 and maps:remove/2 are native since r449).
 		- [ ] Accept map keys and ordered comparisons over non-scalar layouts, and arithmetic on operands not proven to be integers, where the oracle needs them.
-	- [ ] Implement the remaining built-in functions that captured library code reaches, starting with those the Phoenix probe needs, such as binary:match/2.
+	- [ ] Implement remaining built-in functions reached by the corpus and upstream tests, including binary:match/2.
 	- [ ] Add singleton atom types so a case clause on a literal atom narrows the remaining alternatives, which library idioms such as `case :os.getenv(name) do false -> default; value -> List.to_string(value) end` need (context: docs/plan_context/phoenix-application.md).
 	- [ ] Support Erlang `catch` expressions, which need a native stacktrace value for errors.
 	- [ ] Lower `erlang:error/1` reasons that Elixir converts into other exceptions, such as `badarg` and `{badkey, Key}`, to those exceptions.
+
+## Future framework compatibility
+
+- [ ] Compile and deploy a full Phoenix application after the independent implementation milestone, including the LiveView example, embedded templates, framework runtime dependencies, and packaged assets, with differential application tests and representative benchmarks (context: docs/plan_context/phoenix-application.md).
+	- [ ] Extend the original-code measure to the Phoenix probe once its analysis finishes, verify all three totals are zero, and use the probe to prioritize the remaining framework dependencies and native operations (context: docs/plan_context/original-code-measure.md).
 - [ ] Qualify IPv6 TCP/UDP, DNS, TLS, HTTP/WebSockets, Plug/session behavior, and real Ecto/PostgreSQL integration for the Phoenix application; inventory other database adapters and development tooling gaps (context: docs/plan_context/phoenix-application.md).
+- [ ] Make everything work on WASI within its limits: every program the native and actor targets build also builds as a WASI command, actor mode runs on a single-threaded scheduler, sockets use WASI Preview 2 where the host provides them, and whatever WASI cannot support is diagnosed with the reason (owner request 2026-11-28 00:00 EST; context: docs/compatibility.md#webassembly-application-output).
 
 ## Future build performance
 
@@ -88,6 +92,8 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 
 ## Future runtime performance
 
+- [x] Inline small callback environments. The warmed put_in and update_in case fell from 93.67 to 80.00 ms on one CPU, with the nested-update and large-map controls stable (context: docs/plan_context/runtime-optimization.md, done 2026-12-01 13:15 EST, commit r461).
+- [ ] Reduce unnecessary copies and repeated lookups on the Map.update!/3 path through put_in and update_in, preserving aliased snapshots, missing-key errors, and callback evaluation order (context: docs/plan_context/runtime-optimization.md).
 - [ ] Profile the remaining BEAM advantage in binary decoding, literal dispatch, and append/checksum workloads; investigate borrowed match cursors and batched field loads with varying payloads and preserved error/arithmetic behavior (context: benchmarks/README.md).
 - [ ] Raise runtime performance beyond pinned Elixir with math and binary handling first, then list operations and deeply nested map access and updates, each with matched BEAM benchmarks and differential correctness evidence (owner request 2026-11-27; binary, list and map workloads benchmarked and ahead of BEAM except append and checksum (within 4 percent) as of r409; context: docs/plan_context/runtime-optimization.md).
 	- [ ] Enforce docs/decisions/0008-unsafe-code.md: forbid unsafe_code in the compiler crate, deny it in generated programs with allow attributes only on C calls and the allocator, and add a suite gate that lists every unsafe site on each run and fails on one without a SAFETY comment or missing from a checked-in inventory (owner request 2026-11-27 11:00 EST, gate question 11:05 EST).
@@ -108,4 +114,5 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 
 ## Platform delivery
 
+- [ ] M11: Verify the full acceptance matrix on each claimed platform and prepare the release evidence, runnable examples, and license report (on hold at owner request, 2026-11-26).
 - [ ] Qualify `exn` delivery on Windows ARM64 with the pinned OTP frontend, hosted application builds, and a Windows ARM64 verifier (on hold at owner request, 2026-11-26).

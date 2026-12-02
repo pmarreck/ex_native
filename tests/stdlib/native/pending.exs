@@ -9,7 +9,6 @@
   "Config.__import__!/1" => "no native definition or adapter for File.read!/1",
   "Config.__target__!/0" => "native: expected a fixed-shape tuple; actor: Process.get/1 needs a per-process dictionary, which actor builds do not have yet",
   "Config.read_config/1" => "native: expected a typed map; actor: Process.get/1 needs a per-process dictionary, which actor builds do not have yet",
-  "Map.from_struct/1" => "native: maps.remove/2 requires a typed map, and native analysis does not treat a struct as one yet",
   "Process.alias/0" => "no native definition or adapter for erlang.alias/0",
   "Process.alias/1" => "no native definition or adapter for erlang.alias/1",
   "Process.cancel_timer/1" => "actor: erlang.cancel_timer/1 is not available in the actor backend yet",

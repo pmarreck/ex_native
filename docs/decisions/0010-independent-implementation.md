@@ -23,7 +23,7 @@ is replaced:
   no Erlang layer underneath: our `Enum` does not call our `lists`.
 - **Standard library first.** Until the new frontend exists, the current
   frontend compiles our standard library's Elixir source as a build tool,
-  which lets Phoenix work continue on reimplemented pieces. Each captured
+  so differential tests can verify each replacement as it lands. Each captured
   or translated module is disabled once ours replaces it. Binaries are
   not free of original code until the new frontend lands, because the
   current frontend still expands Elixir's own macros: `defstruct`,
@@ -36,6 +36,12 @@ is replaced:
 - **Our own Erlang frontend** compiles third-party Erlang dependencies,
   such as cowboy, ranch, and telemetry, from their source. They are part
   of the application, not of OTP.
+- **OTP semantics before Phoenix** (owner direction, 2026-11-30). Qualify
+  process messaging, links, monitors, GenServer callbacks, supervision, and
+  application startup against pinned BEAM within the supported scope. Retain
+  the documented cooperative scheduling and native fault boundaries in the
+  [specification](../ExNative-SPEC.md). Address any additional runtime
+  guarantees explicitly as their compatibility requirements become clear.
 - **Compile-time execution.** As in Elixir, building an application runs
   its dependencies' macro code with the builder's privileges. The
   compiler notes on stderr which macros it executes.

@@ -4546,6 +4546,15 @@ impl Analyzer<'_> {
                 let entries = self.map_layouts(map)?;
                 Some(self.map_insert_layout(entries, key, value))
             }
+            Node::MapUpdateBatch { map, entries, .. } => {
+                let mut layout = self.return_hint(map, module, scope)?;
+                for (key, value) in entries {
+                    let key = self.return_hint(key, module, scope)?;
+                    let value = self.return_hint(value, module, scope)?;
+                    layout = self.map_insert_layout(self.map_layouts(layout)?, key, value);
+                }
+                Some(layout)
+            }
             Node::Variable { version } => scope
                 .iter()
                 .find_map(|(binding, ty)| (*binding == *version).then_some(*ty)),
@@ -5079,6 +5088,19 @@ impl Analyzer<'_> {
                 self.record_capability("typed-map", "map update");
                 self.record_capability("map-update", "map update");
                 update
+            }
+            Node::MapUpdateBatch {
+                map,
+                entries,
+                order,
+            } => {
+                let mut subjects = Vec::with_capacity(1 + 2 * entries.len());
+                subjects.push(self.expression(map, caller, params)?);
+                for (key, value) in entries {
+                    subjects.push(self.expression(key, caller, params)?);
+                    subjects.push(self.expression(value, caller, params)?);
+                }
+                self.lower_map_update_batch(expr, subjects, order)?
             }
             Node::AtomWords { value } => {
                 let value = self.expression(value, caller, params)?;
@@ -8994,11 +9016,18 @@ impl Analyzer<'_> {
                 } else {
                     (first, second)
                 };
-                let entries = self.require_map(&map)?;
+                let entries = self.map_members(&map)?;
                 self.require_map_key(key.ty, "map lookup keys", &key.span)?;
-                let hit = entries
+                let values: Vec<_> = entries
+                    .into_iter()
+                    .flatten()
                     .filter(|(domain, _)| self.shapes.overlaps(*domain, key.ty))
-                    .map(|(_, value)| self.shapes.tuple(vec![Type::Atom, value]));
+                    .map(|(_, value)| value)
+                    .collect();
+                let hit = (!values.is_empty()).then(|| {
+                    let value = self.shapes.union(values);
+                    self.shapes.tuple(vec![Type::Atom, value])
+                });
                 let ty = self.shapes.union(hit.into_iter().chain([Type::Atom]));
                 (
                     ty,
@@ -10217,13 +10246,6 @@ impl Analyzer<'_> {
                 require_present,
             },
         ))
-    }
-
-    fn require_map(&self, value: &TypedExpr) -> Result<Option<(Type, Type)>, Diagnostic> {
-        match self.shapes.get(value.ty) {
-            Some(Shape::Map(entries, _)) => Ok(*entries),
-            _ => Err(self.reject("EXN-TYPE", "expected a typed map", &value.span)),
-        }
     }
 
     fn map_members(&self, value: &TypedExpr) -> Result<Vec<Option<(Type, Type)>>, Diagnostic> {

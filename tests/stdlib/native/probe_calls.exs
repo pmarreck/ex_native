@@ -4,7 +4,6 @@
   "Config.__import__!/1" => "Config.__import__!(\"other.exs\")",
   "Config.__target__!/0" => "Config.__target__!()",
   "Config.read_config/1" => "Config.read_config(:app)",
-  "Map.from_struct/1" => "Map.from_struct(%URI{host: \"h\"})",
   "Process.alias/0" => "Process.alias()",
   "Process.alias/1" => "Process.alias([:reply])",
   "Process.cancel_timer/1" => "Process.cancel_timer(Process.send_after(self(), :tick, 1000))",

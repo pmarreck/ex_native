@@ -7,10 +7,8 @@
   {"map", NativeUpstreamMap,
    ["maps in attributes", "maps keywords and atoms", "maps with variables",
     "map_size/1", "update maps", "map dot access", "variable keys", "structs",
-    # Held back until native maps accept a list as a key and the update
-    # syntax %{map | key => value} with binary keys whose values change type
-    # (PLAN).
-    {:doctests, except: ["module Map (5)", "module Map (8)"]}]},
+    # Held back until native maps accept a list as a key (PLAN).
+    {:doctests, except: ["module Map (5)"]}]},
   {"kernel", NativeUpstreamKernel,
    [
      "op ambiguity",

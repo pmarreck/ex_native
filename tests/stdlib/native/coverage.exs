@@ -28,6 +28,33 @@ defmodule NativeCoverage do
     end
   end
 
+  def collection_inventory do
+    for module <- [Map, List, Enum, Enumerable, Stream] do
+      arities = collection_arities(module)
+      exports = MapSet.new(module.__info__(:functions))
+
+      if arities == [] or not Enum.all?(arities, &MapSet.member?(exports, &1)) do
+        raise "invalid documented collection inventory for #{inspect(module)}: #{inspect(arities)}"
+      end
+
+      {module, arities}
+    end
+  end
+
+  defp collection_arities(Enumerable), do: Enumerable.__protocol__(:functions)
+
+  defp collection_arities(module) do
+    {:docs_v1, _, _, _, _, _, docs} = Code.fetch_docs(module)
+
+    arities =
+      for {{:function, name, arity}, _, _, doc, metadata} <- docs,
+          is_map(doc),
+          declared <- (arity - Map.get(metadata, :defaults, 0))..arity,
+          do: {name, declared}
+
+    arities |> Enum.uniq() |> Enum.sort()
+  end
+
   # The name the compiler's reports use: Map for ExNative.Std.Map, lists
   # for ExNative.Std.Erlang.Lists.
   def public(module) do
@@ -95,6 +122,10 @@ native = Enum.count(functions, &elem(&1, 1))
 for {module, exports} <- modules do
   built = Enum.count(exports, fn {name, arity} -> NativeCoverage.native?(names, module, name, arity) end)
   IO.puts("native #{inspect(module) |> String.trim_leading(":")}: #{built} of #{length(exports)} functions")
+end
+
+for {module, arities} <- NativeCoverage.collection_inventory() do
+  IO.puts("pinned collection API #{inspect(module)}: #{length(arities)} required arities")
 end
 
 IO.puts("native coverage: #{native} of #{length(functions)} functions build natively, #{map_size(pending)} pending with reasons")

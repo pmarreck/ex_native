@@ -1588,9 +1588,14 @@ impl std::ops::Deref for Shape{id} {{
             emit_product(rust, representation, id, fields.iter().map(|(_, ty)| *ty));
         }
         Shape::Function { .. } => writeln!(rust, "type Shape{id} = ();\n").unwrap(),
-        Shape::Closure { captures, .. } => {
-            emit_product(rust, representation, id, captures.iter().copied());
-        }
+        Shape::Closure { captures, .. } => match captures.as_slice() {
+            [] => writeln!(rust, "type Shape{id} = ();\n").unwrap(),
+            [capture] if inline_closure(captures, representation.shapes) => {
+                let capture = type_name(*capture, representation);
+                writeln!(rust, "type Shape{id} = ({capture},);\n").unwrap();
+            }
+            _ => emit_product(rust, representation, id, captures.iter().copied()),
+        },
         Shape::RegexProgram => writeln!(rust, "type Shape{id} = RegexProgram;\n").unwrap(),
         Shape::ForeignHandle(_) => writeln!(rust, "type Shape{id} = ForeignHandle;\n").unwrap(),
         Shape::ActorPid => writeln!(rust, "type Shape{id} = actor_runtime::ActorId;\n").unwrap(),
@@ -1630,6 +1635,16 @@ impl std::ops::Deref for Shape{id} {{
             let element = type_name(*element, representation);
             writeln!(rust, "type Shape{id} = List<{element}>;\n").unwrap();
         }
+    }
+}
+
+// The shape already identifies the callback. Empty environments and a
+// single scalar or shared map fit inline without a separate heap allocation.
+fn inline_closure(captures: &[Type], shapes: &Shapes) -> bool {
+    match captures {
+        [] | [Type::Atom | Type::Float | Type::Integer] => true,
+        [capture] => matches!(shapes.get(*capture), Some(Shape::Map(..))),
+        _ => false,
     }
 }
 
@@ -5148,22 +5163,9 @@ fn expression<'a>(
                 expression(value, indices, rust, line, mappings, representation);
                 rust.push_str("; ");
             }
-            let shapes = representation.shapes;
             if let Some(hit) = hit {
-                let (domain, _) = map_fields(map.ty, shapes).expect("lookup can find a map entry");
-                let search = map_lookup("_map", "&_key", key.ty, domain, representation);
-                let found = coerce(
-                    "crate::ExnShared::new((\"ok\", (*_value).clone()))",
-                    *hit,
-                    expr.ty,
-                    shapes,
-                );
-                let missing = coerce("\"error\"", Type::Atom, expr.ty, shapes);
-                write!(
-                    rust,
-                    "match ({search}) {{ Some(_value) => {found}, None => {missing} }} }}"
-                )
-                .unwrap();
+                maps::fetch(rust, map.ty, key.ty, *hit, expr.ty, representation);
+                rust.push('}');
             } else {
                 rust.push_str("\"error\" }");
             }
@@ -5302,9 +5304,15 @@ fn expression<'a>(
             write!(rust, "; {size} }}").unwrap();
         }
         ExprKind::Tuple(items) => {
-            rust.push_str("crate::ExnShared::new(");
+            let inline = matches!(representation.shapes.get(expr.ty),
+                Some(Shape::Closure { captures, .. }) if inline_closure(captures, representation.shapes));
+            if !inline {
+                rust.push_str("crate::ExnShared::new(");
+            }
             tuple_values(items, indices, rust, line, mappings, representation);
-            rust.push(')');
+            if !inline {
+                rust.push(')');
+            }
         }
         ExprKind::Struct(values) => {
             let Some(Shape::Struct { fields, .. }) = representation.shapes.get(expr.ty) else {

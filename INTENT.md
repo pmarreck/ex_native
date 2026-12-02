@@ -10,6 +10,10 @@ repository builds and verification. The delivered compiler and application
 build commands work on hosts without Nix, and generated executables deploy
 without access to the Nix store.
 
+Prioritize the independent Elixir and Erlang implementation, including
+observable OTP behavior, before qualifying Phoenix. The documented subset
+and its differential tests define the first acceptance milestone.
+
 The native target should produce small self-contained tools and include only
 the dependencies reachable from the application entry point. The optional
 actor target should add cooperative actors, selective receive, and

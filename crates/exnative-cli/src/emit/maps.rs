@@ -117,7 +117,9 @@ pub(super) fn maps<'a>(
     };
     let names: &[&str] = match operation {
         MapsOperation::List(_) => &["_map"],
-        MapsOperation::Remove | MapsOperation::Take => &["_key", "_map"],
+        MapsOperation::Remove | MapsOperation::RemoveStructTag | MapsOperation::Take => {
+            &["_key", "_map"]
+        }
         MapsOperation::Merge | MapsOperation::Intersect => &["_map1", "_map2"],
         MapsOperation::FromKeys => &["_source", "_value"],
     };
@@ -198,6 +200,42 @@ pub(super) fn maps<'a>(
                     }
                 },
             );
+            rust.push('}');
+        }
+        MapsOperation::RemoveStructTag => {
+            let destination = super::map_fields(expr.ty, shapes);
+            let source = operands[1].ty;
+            let entries = |rust: &mut String, layout| {
+                let Some(Shape::Struct { fields, .. }) = shapes.get(layout) else {
+                    unreachable!("analysis validated the struct layouts")
+                };
+                write!(
+                    rust,
+                    "let mut _fields = NativeMap::with_capacity({}); ",
+                    fields.len()
+                )
+                .unwrap();
+                if let Some((_, storage)) = destination {
+                    for (index, (name, ty)) in fields.iter().enumerate() {
+                        let value =
+                            coerce(&format!("_struct.{index}.clone()"), *ty, storage, shapes);
+                        write!(rust, "_fields.insert({name:?}, {value}); ").unwrap();
+                    }
+                }
+                rust.push_str("crate::ExnShared::new(_fields)");
+            };
+            if let (Type::Shape(id), Some(Shape::Union(members))) = (source, shapes.get(source)) {
+                rust.push_str("match _map { ");
+                for (index, &member) in members.iter().enumerate() {
+                    write!(rust, "Shape{id}::V{index}(_struct) => {{ ").unwrap();
+                    entries(rust, member);
+                    rust.push_str(" }, ");
+                }
+                rust.push('}');
+            } else {
+                rust.push_str("let _struct = _map; ");
+                entries(rust, source);
+            }
             rust.push('}');
         }
         MapsOperation::Take => {
@@ -308,4 +346,45 @@ pub(super) fn maps<'a>(
             write!(rust, " {{ _entries.insert({inserted_key}, {inserted_value}); }} crate::ExnShared::new(_entries) }}").unwrap();
         }
     }
+}
+
+pub(super) fn fetch(
+    rust: &mut String,
+    map: Type,
+    key: Type,
+    hit: Type,
+    result: Type,
+    representation: Representation<'_>,
+) {
+    let shapes = representation.shapes;
+    let Some(Shape::Tuple(fields)) = shapes.get(hit) else {
+        unreachable!("a successful map lookup returns an ok tuple")
+    };
+    let missing = coerce("\"error\"", Type::Atom, result, shapes);
+    dispatch(
+        rust,
+        "&_map",
+        &layouts(map, representation),
+        |rust, _, layout| {
+            if let Some((domain, value)) = layout.1
+                && shapes.overlaps(domain, key)
+            {
+                let search = map_key_call("_layout", "get", "&_key", key, domain, representation);
+                let value = coerce("(*_value).clone()", value, fields[1], shapes);
+                let found = coerce(
+                    &format!("crate::ExnShared::new((\"ok\", {value}))"),
+                    hit,
+                    result,
+                    shapes,
+                );
+                write!(
+                    rust,
+                    "match ({search}) {{ Some(_value) => {found}, None => {missing} }}"
+                )
+                .unwrap();
+            } else {
+                rust.push_str(&missing);
+            }
+        },
+    );
 }
