@@ -177,11 +177,31 @@ The order-sensitive checksum folds values with
 and sums its per-sort checksums modulo the same constant. The reference
 sort also checks the entire ordering by grouping the unsorted input by
 key and concatenating the groups in key order. The benchmark harness
-entries and warmed timings for the new cases remain to be added.
+still needs entries for the new cases.
 
 Compare verified native and pinned BEAM runs with the same inputs and CPU
 affinity, interleave the launches, and retain raw samples. The goal calls
 for faster warmed execution on these workloads. Measure startup separately.
+
+### r463 baseline
+
+The `--fast` comparison used one matched CPU with pinned Elixir 1.20.5
+and OTP 28.5.0.8. Nine interleaved launches per runtime matched the
+warmup and measured checksums. Times are medians in milliseconds.
+
+| Workload | Warmed ExNative | Warmed precompiled BEAM | First output ExNative | First output precompiled BEAM |
+| --- | ---: | ---: | ---: | ---: |
+| List pipeline | 33.56 | 61.75 | 13.26 | 247.86 |
+| `put_in` and `update_in` | 80.34 | 40.07 | 36.44 | 255.63 |
+| Large maps | 57.79 | 117.22 | 44.71 | 251.71 |
+| Stable tuple-key sort | 182.37 | 23.90 | 17.10 | 251.13 |
+
+The stable sort runs once for warmup and four times for measurement.
+The ExNative samples range from 178.90 to 186.21 ms. Precompiled BEAM
+ranges from 23.64 to 24.36 ms. Raw samples and the runner that extends
+the existing benchmark driver are in
+`docs/local/20261201-collection-milestone/`. Stream and Enumerable
+measurements remain open.
 
 The earlier order was based on reach. The original-code measure shows the project
 fixtures and the Phoenix probe reaching most. The first measure (r421,
