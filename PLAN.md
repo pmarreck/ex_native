@@ -28,7 +28,8 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 			- [x] Run stable slice sorting for typed integer first keys in List.keysort/2, with BEAM comparisons for wide keys, equal-key order and fallback inputs; full ./test passed in 20m18s (context: docs/plan_context/own-stdlib.md, done 2026-12-01 22:46 EST, commit r466).
 			- [x] Verify 22 Enum adapter arities against pinned BEAM with zero original whole definitions in the fixture, and report covered counts for each pinned collection API; full ./test passed in 10m22s (context: docs/plan_context/own-stdlib.md, done 2026-12-01 23:01 EST, commit r467).
 			- [x] Verify List integer, float, and fixed-width tuple conversions natively, raising documented native coverage to 40 of 44 arities. Full ./test passed in 21m33s (context: docs/plan_context/own-stdlib.md, done 2026-12-02 00:29 EST, commit r469).
-			- [ ] Finish List's atom conversions and both Myers arities, the tuple module sorters, and runtime-length tuple conversion (context: docs/plan_context/own-stdlib.md).
+			- [x] Verify List's atom conversions and plain Myers diff natively, bringing List to 43 of 44 documented arities. Full ./test passed in 10m49s (context: docs/plan_context/own-stdlib.md, done 2026-12-02 01:32 EST, commit r471).
+			- [ ] Finish native List.myers_difference/3, the tuple module sorters, and runtime-length tuple conversion (context: docs/plan_context/own-stdlib.md).
 			- [ ] Extend Enumerable to the remaining supported built-in implementations and Stream stages, and preserve dispatch for atom-tagged maps and protocol errors (context: docs/plan_context/own-stdlib.md).
 			- [ ] Make the milestone gate fail if a required module, arity, or callback lacks native differential coverage, or reached code comes from the original Elixir or Erlang implementation.
 			- [x] Verify the first five Stream arities, native Enumerable reduction and resource cleanup, and the original StreamingPi source at 0, 6 and 52 digits. Full ./test passed in 21m51s (context: docs/plan_context/own-stdlib.md, done 2026-12-02 00:54 EST, commit r470).
@@ -36,7 +37,6 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 			- [ ] Register representative workloads for all five libraries before tuning, including deep map updates and StreamingPi, and beat pinned Elixir in matched warmed timings with checksummed outputs and preserved raw samples.
 		- [ ] Choose the remaining modules to replace by reach from the native suites and upstream fixtures, including String.
 		- [ ] Cover the remaining functions in tests/stdlib/native/pending.exs natively, including actor timers, send/3, spawn options, aliases, process information and dictionaries, erlang:apply/3, Config internals, and lists:keymap/3.
-		- [x] Build multi-key exact map updates natively with source-order operand evaluation and pinned missing-key behavior, re-enabling Map doctest (8) for 58 of 59 doctests (context: docs/plan_context/own-stdlib.md, done 2026-12-01 19:16 EST, commit r461).
 		- [x] Support lists as native map keys and run all 59 upstream Map doctests in both native configurations (context: docs/plan_context/own-stdlib.md, done 2026-12-01 20:00 EST, commit r462).
 		- [ ] Remove map entries in amortized constant time from a uniquely owned map, with tombstones compacted when they outnumber live entries, as runtime/map.rs describes.
 		- [ ] Run OTP's lists_SUITE natively too, translating the suite as an Erlang module of the program.

@@ -36,6 +36,7 @@ defmodule ExNative.Frontend.Exchange do
         {:ok, %{modules: modules, script_entry: entry} = project} ->
           packet = %{status: "ok", functions: definitions(modules, source_path, single_file?), diagnostics: diagnostics}
           packet = add_project(packet, project, source_path)
+          packet = add_atom_seeds(packet)
 
           case entry do
             {module, name} -> Map.put(packet, :script_entry, %{module: module_name(module), name: Atom.to_string(name)})
@@ -66,6 +67,35 @@ defmodule ExNative.Frontend.Exchange do
 
     File.write!(output, [<<"EXNF", 2::16>> | sections], [:exclusive])
   end
+
+  # Runtime interning can observe existing atoms even when their definitions
+  # are unreachable from the native entry. Keep symbols and literals from
+  # the captured source if the program uses a charlist atom conversion.
+  defp add_atom_seeds(%{functions: functions} = packet) do
+    needed =
+      Enum.any?(functions, fn definition ->
+        Enum.any?(["list_to_atom", "list_to_existing_atom"], fn name ->
+          function_reference?(definition.implementation, "erlang", name, 1)
+        end)
+      end)
+
+    if needed do
+      atoms =
+        Enum.reduce(functions, MapSet.new(), fn definition, atoms ->
+          atoms = atoms |> MapSet.put(definition.module_atom) |> MapSet.put(definition.name)
+          atom_literals(definition.implementation, atoms)
+        end)
+
+      Map.put(packet, :static_atoms, Enum.sort(atoms))
+    else
+      packet
+    end
+  end
+
+  defp atom_literals(%{kind: "atom", value: name}, atoms), do: MapSet.put(atoms, name)
+  defp atom_literals(value, atoms) when is_map(value), do: atom_literals(Map.values(value), atoms)
+  defp atom_literals(value, atoms) when is_list(value), do: Enum.reduce(value, atoms, &atom_literals/2)
+  defp atom_literals(_value, atoms), do: atoms
 
   # Building ran the code of these macros at compile time.
   defp macro_note({:ok, %{macros: macros}}) when map_size(macros) > 0 do

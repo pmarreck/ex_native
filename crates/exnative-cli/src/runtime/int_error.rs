@@ -283,6 +283,15 @@ impl RuntimeError {
         })
     }
 
+    fn system_limit_message(&self) -> Vec<u8> {
+        self.source_error()
+            .to_string()
+            .strip_prefix("** (SystemLimitError) ")
+            .expect("system limit error display has an exception prefix")
+            .as_bytes()
+            .to_vec()
+    }
+
     fn regex_compile_message(&self) -> Vec<u8> {
         self.to_string()
             .strip_prefix("** (Regex.CompileError) ")

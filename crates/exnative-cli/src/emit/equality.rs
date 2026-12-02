@@ -32,6 +32,10 @@ impl Equality {
                 if let ExprKind::ListDedup {
                     element: Some(item),
                     ..
+                }
+                | ExprKind::ListMyers {
+                    element: Some(item),
+                    ..
                 } = &expr.kind
                 {
                     equality.require(true, *item, *item, representation);

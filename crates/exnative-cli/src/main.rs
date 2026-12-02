@@ -936,6 +936,7 @@ fn read_frame(frame: &Path, source: &Path, json: bool) -> Result<Captured, Failu
             runtime_config,
             runtime_config_error,
             runtime_loader,
+            static_atoms,
         } => {
             for diagnostic in diagnostics {
                 diagnostic.source_excerpt(source, json).print(json);
@@ -946,8 +947,9 @@ fn read_frame(frame: &Path, source: &Path, json: bool) -> Result<Captured, Failu
                 runtime_config,
                 runtime_config_error,
                 runtime_loader,
+                static_atoms,
             };
-            Ok((functions, script_entry, project))
+            Ok((functions, script_entry.map(|entry| *entry), project))
         }
         wire::Packet::SourceError { mut diagnostics } => {
             let last = diagnostics

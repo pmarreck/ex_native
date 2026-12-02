@@ -169,17 +169,32 @@ standard-library comparison matches 1,246 output lines from pinned
 BEAM. The full `./test` passed 74 Nix checks and five host checks in
 21m33s.
 
-The remaining four documented List arities are `to_atom/1`,
-`to_existing_atom/1`, and both `myers_difference` arities. Both Myers
-arities reach a recursive return layout the compiler cannot infer.
-A separate exhaustive comparison of pairs of binary-symbol lists
-through length six agrees
-with BEAM for the plain diff and an always-matching nested callback
-(16,129 comparisons each). It finds 460 script differences when the
-callback matches only the pair `{0, 1}`. Callback invocation order also
-differs in that mode. Keep the broader oracle when resolving the
-remaining Myers behavior. The undocumented `zip/1` waits for
-`Enum.zip/1`.
+Native `to_atom/1` and `to_existing_atom/1` share a process-wide
+intern table. The compiler seeds it with atoms from captured names
+and literals, including literals in unreached definitions. The
+comparisons cover UTF-8 names, embedded zero bytes, invalid character
+lists, the 255-character limit, and two actors interning the same
+name. The static-name comparison runs independently compiled BEAM
+code in a fresh VM.
+
+The independent native `List.myers_difference/2` matches BEAM on
+16,129 pairs of binary-symbol lists through length six. Separate
+cases cover mixed numeric equality, long equal lists, and large
+inputs with no matches. The nested `myers_difference/3` arity still
+needs native recursive return layouts and matching scripts and
+callback order for partial nested matches. The undocumented
+`zip/1` waits for `Enum.zip/1`.
+
+The standalone `Enum.sum/1` fixtures link integer arithmetic for
+bounded sums and select arbitrary-precision arithmetic when the sum
+can exceed the signed 64-bit range. The bounded fixture retains a
+dependency-free reachability report. The two wide results match BEAM.
+
+At r471 both native configurations report 43 of 44 documented List
+arities and 114 of 244 required collection arities. Each configuration
+matches 1,460 standard-library BEAM output lines and the separate
+16,129-pair Myers comparison. The full `./test` passed all 74 Nix
+checks and five host checks in 10m49s.
 
 For `Stream`, compare lazy callback order, short-circuiting, suspension and
 resumption, finite prefixes of infinite sources, and exactly-once resource
@@ -314,6 +329,20 @@ runtime on CPU 32. Times are medians in milliseconds.
 | --- | ---: | ---: | ---: | ---: |
 | Lazy early halt | 9.54 | 18.13 | 2.04 | 242.52 |
 | StreamingPi | 311.70 | 512.03 | 2.03 | 245.96 |
+
+The labeled r470 build repeated both workloads with the same inputs and
+checksums in nine interleaved launches per runtime on CPU 32.
+
+| Workload | Warmed ExNative | Warmed precompiled BEAM | First output ExNative | First output precompiled BEAM |
+| --- | ---: | ---: | ---: | ---: |
+| Lazy early halt | 18.78 | 18.44 | 2.07 | 249.35 |
+| StreamingPi | 319.86 | 523.15 | 8.48 | 252.48 |
+
+The native early-halt samples ranged from 10.91 to 214.06 ms. Aligning
+the function order in the prototype and r470 generated Rust leaves
+changes to helper names and source-frame metadata. The difference
+between the timed runs still needs a same-run comparison. The raw
+r470 samples are in `docs/local/20261201-collection-milestone/r470-stream-production-performance.json`.
 
 Raw samples, checksums, exact compiler paths, and the runner are recorded
 under `docs/local/20261201-collection-milestone/`.

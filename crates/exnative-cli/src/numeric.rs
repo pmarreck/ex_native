@@ -1,5 +1,5 @@
 use crate::analysis::{
-    Adapter, ExprKind, FunctionId, MatchStep, Program, RadixOp, Type, TypedExpr,
+    Adapter, ExprKind, FunctionId, ListOperation, MatchStep, Program, RadixOp, Type, TypedExpr,
 };
 use crate::int_checked::CheckedError;
 use crate::int_digits::{ParseSmallError, digit_prefix, integer_radix, parse_small};
@@ -229,6 +229,22 @@ impl Proof<'_> {
                     .first()
                     .copied()
                     .filter(|first| arities.iter().all(|arity| arity == first)))
+            }
+            ExprKind::ListSequence {
+                operation: ListOperation::Sum,
+                list,
+                ..
+            } => {
+                let ExprKind::List { items, tail: None } = &list.kind else {
+                    return Err(self.reason("list summation may exceed i64"));
+                };
+                let mut sum = 0i64;
+                for item in items {
+                    sum = sum
+                        .checked_add(self.integer(item, bindings)?)
+                        .ok_or_else(|| self.reason("list summation may exceed i64"))?;
+                }
+                Ok(Some(sum))
             }
             ExprKind::LargeInteger(_) => Err(self.reason("integer literal outside i64")),
             ExprKind::Variable(version) => Ok(bindings[version]),
@@ -562,6 +578,7 @@ impl Proof<'_> {
             | ExprKind::List { .. }
             | ExprKind::ListAppend(..)
             | ExprKind::ListSubtract { .. }
+            | ExprKind::ListMyers { .. }
             | ExprKind::Maps { .. }
             | ExprKind::ListAppendTail { .. }
             | ExprKind::ListFlatten { .. }
@@ -572,6 +589,7 @@ impl Proof<'_> {
             | ExprKind::ListSequence { .. }
             | ExprKind::ListIntegerKeySort(_)
             | ExprKind::ListFloatParse(_)
+            | ExprKind::ListAtomParse { .. }
             | ExprKind::BinaryCopy(..)
             | ExprKind::Project { .. }
             | ExprKind::Struct(_)

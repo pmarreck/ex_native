@@ -304,10 +304,15 @@
       # reads.
       stdlibNativeApplications = {
         enum = applicationFor ./tests/stdlib/native "enum" "NativeStdlibEnum.main/0" bigintVendor;
+        enum_sum_bounded = applicationFor ./tests/stdlib/native "enum_sum" "EnumSumContract.bounded/0" bigintVendor;
+        enum_sum_wide = applicationFor ./tests/stdlib/native "enum_sum" "EnumSumContract.wide/0" bigintVendor;
         enumerable = applicationFor ./tests/stdlib/native "enumerable" "NativeStdlibEnumerable.main/0" bigintVendor;
         stream = applicationFor ./tests/stdlib/native "stream" "NativeStdlibStream.main/0" bigintVendor;
         stream_actor = applicationTargetWith "actor" ./tests/stdlib/native "stream" "StreamResourceTransfers.main/0" { actorVendor = actorBigintVendor; };
         list = applicationWith ./tests/stdlib/native "list" "NativeStdlibList.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        list_atoms = applicationFor ./tests/stdlib/native "list_atoms" "ListAtomContract.main/0" bigintVendor;
+        list_atom_actors = applicationTargetWith "actor" ./tests/stdlib/native "list_atoms" "ListAtomActors.main/0" { actorVendor = actorBigintVendor; };
+        list_myers = applicationWith ./tests/stdlib/native "list_myers" "ListMyersContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         lists = applicationFor ./tests/stdlib/native "lists" "NativeStdlibLists.main/0" bigintVendor;
         process = applicationFor ./tests/stdlib/native "process" "NativeStdlibProcess.main/0" bigintVendor;
         time = applicationFor ./tests/stdlib/native "time" "NativeStdlibTime.main/0" bigintVendor;
@@ -332,6 +337,14 @@
         ${stdlibNativeApplications.enum} > enum-native.out
         diff -u enum-beam.out enum-native.out
         jq -e '.original == {}' ${stdlibNativeApplications.enum.src}/reachability.json > /dev/null
+        elixir -r ${./tests/stdlib/native/enum_sum.ex} -e 'EnumSumContract.bounded()' > enum-sum-bounded-beam.out
+        ${stdlibNativeApplications.enum_sum_bounded} > enum-sum-bounded-native.out
+        diff -u enum-sum-bounded-beam.out enum-sum-bounded-native.out
+        jq -e '.original == {} and (.dependencies | index("ibig")) == null' ${stdlibNativeApplications.enum_sum_bounded.src}/reachability.json > /dev/null
+        elixir -r ${./tests/stdlib/native/enum_sum.ex} -e 'EnumSumContract.wide()' > enum-sum-wide-beam.out
+        ${stdlibNativeApplications.enum_sum_wide} > enum-sum-wide-native.out
+        diff -u enum-sum-wide-beam.out enum-sum-wide-native.out
+        jq -e '.original == {} and (.dependencies | index("ibig")) != null' ${stdlibNativeApplications.enum_sum_wide.src}/reachability.json > /dev/null
         elixir -r ${./tests/stdlib/native/enumerable.ex} -e "NativeStdlibEnumerable.main()" > enumerable-beam.out
         ${stdlibNativeApplications.enumerable} > enumerable-native.out
         diff -u enumerable-beam.out enumerable-native.out
@@ -352,6 +365,18 @@
         elixir -r ${./tests/stdlib/native/list.ex} -e "NativeStdlibList.main()" > list-beam.out
         ${stdlibNativeApplications.list} > list-native.out
         diff -u list-beam.out list-native.out
+        mkdir list-atom-beam
+        elixirc -o list-atom-beam ${./tests/stdlib/native/list_atoms.ex}
+        elixir -pa list-atom-beam -e 'ListAtomContract.main()' > list-atom-beam.out
+        ${stdlibNativeApplications.list_atoms} > list-atom-native.out
+        diff -u list-atom-beam.out list-atom-native.out
+        jq -e '.original == {}' ${stdlibNativeApplications.list_atoms.src}/reachability.json > /dev/null
+        elixir -pa list-atom-beam -e 'ListAtomActors.main()' > list-actor-atoms-beam.out
+        timeout 120 ${stdlibNativeApplications.list_atom_actors} > list-actor-atoms-native.out
+        diff -u list-actor-atoms-beam.out list-actor-atoms-native.out
+        jq -e '.original == {}' ${stdlibNativeApplications.list_atom_actors.src}/reachability.json > /dev/null
+        bash ${./tests/stdlib/native/list-myers-check.sh} ${./tests/stdlib/native/list_myers.ex} ${stdlibNativeApplications.list_myers}
+        jq -e '.original == {}' ${stdlibNativeApplications.list_myers.src}/reachability.json > /dev/null
         elixir -r ${./tests/stdlib/native/lists.ex} -e "NativeStdlibLists.main()" > lists-beam.out
         ${stdlibNativeApplications.lists} > lists-native.out
         diff -u lists-beam.out lists-native.out
@@ -405,7 +430,12 @@
           exit 1
         fi
         jq -se 'any(.[]; .code == "EXN-TARGET" and .message == "Process.whereis/1 requires the actor target; build with --actor")' whereis.json > /dev/null
-        echo "native Stream, Enum, Enumerable, List, lists, timer, Process, Map, Keyword, Integer, Config, time functions, list subtraction, term order, module info and float formatting agreed with BEAM on $(cat stream-beam.out stream-actor-beam.out enum-beam.out enumerable-beam.out list-beam.out lists-beam.out timer-beam.out process-beam.out process-actor-beam.out map-beam.out keyword-beam.out integer-beam.out config-beam.out time-beam.out time-actor-beam.out subtract-beam.out order-beam.out info-beam.out scientific-beam.out | wc -l) output lines"
+        output_lines=$(cat stream-beam.out stream-actor-beam.out enum-beam.out enumerable-beam.out \
+          enum-sum-bounded-beam.out enum-sum-wide-beam.out list-beam.out list-atom-beam.out list-actor-atoms-beam.out \
+          lists-beam.out timer-beam.out process-beam.out process-actor-beam.out map-beam.out keyword-beam.out \
+          integer-beam.out config-beam.out time-beam.out time-actor-beam.out subtract-beam.out order-beam.out \
+          info-beam.out scientific-beam.out | wc -l)
+        echo "native Stream, Enum, Enumerable, List, lists, timer, Process, Map, Keyword, Integer, Config, time functions, list subtraction, term order, module info and float formatting agreed with BEAM on $output_lines output lines"
         touch "$out"
       '';
       # Every public function of ExNative's own standard library builds

@@ -296,6 +296,7 @@ pub enum Adapter {
     FunctionApply,
     ListPredicate(ListPredicate),
     ListMember,
+    ListMyers,
     ListWrap,
     ListToTuple,
     ListImproper,
@@ -312,6 +313,9 @@ pub enum Adapter {
         explicit: bool,
     },
     ParseFloatChars,
+    ParseAtomChars {
+        existing: bool,
+    },
     ParseIntegerPrefix {
         explicit: bool,
     },
@@ -632,6 +636,7 @@ impl Adapter {
             ("Enum", "filter", 2) => Some(Self::Iterate(Iteration::EnumFilter)),
             ("Map", "new", 2) => Some(Self::Iterate(Iteration::MapNew)),
             ("lists", "member", 2) => Some(Self::ListMember),
+            ("List", "myers_difference", 2) => Some(Self::ListMyers),
             ("List", "wrap", 1) => Some(Self::ListWrap),
             ("List", "to_tuple", 1) | ("erlang", "list_to_tuple", 1) => Some(Self::ListToTuple),
             ("List", "improper?", 1) => Some(Self::ListImproper),
@@ -680,6 +685,12 @@ impl Adapter {
                 explicit: arity == 2,
             }),
             ("List", "to_float", 1) | ("erlang", "list_to_float", 1) => Some(Self::ParseFloatChars),
+            ("List", "to_atom", 1) | ("erlang", "list_to_atom", 1) => {
+                Some(Self::ParseAtomChars { existing: false })
+            }
+            ("List", "to_existing_atom", 1) | ("erlang", "list_to_existing_atom", 1) => {
+                Some(Self::ParseAtomChars { existing: true })
+            }
             ("erlang", "monotonic_time", 0) => Some(Self::ClockTime {
                 clock: Clock::Monotonic,
                 unit: false,
@@ -955,6 +966,7 @@ impl Adapter {
             Self::FunctionApply => "Kernel.apply/2",
             Self::ListPredicate(ListPredicate::FindIndex) => "Enum.find_index/2",
             Self::ListMember => "lists.member/2",
+            Self::ListMyers => "List.myers_difference/2",
             Self::ListWrap => "List.wrap/1",
             Self::ListToTuple => "List.to_tuple/1",
             Self::ListImproper => "List.improper?/1",
@@ -1018,6 +1030,8 @@ impl Adapter {
             Self::ParseIntegerChars { explicit: false } => "List.to_integer/1",
             Self::ParseIntegerChars { explicit: true } => "List.to_integer/2",
             Self::ParseFloatChars => "List.to_float/1",
+            Self::ParseAtomChars { existing: false } => "List.to_atom/1",
+            Self::ParseAtomChars { existing: true } => "List.to_existing_atom/1",
             Self::ParseIntegerPrefix { explicit: false } => "Integer.parse/1",
             Self::ParseIntegerPrefix { explicit: true } => "Integer.parse/2",
             Self::FormatInteger => "Integer.to_string/1",
@@ -1222,6 +1236,7 @@ impl Adapter {
             | Self::ParseIntegerPrefix { .. }
             | Self::ParseIntegerChars { .. } => "integer-parsing",
             Self::ParseFloatChars => "charlist-float-parsing",
+            Self::ParseAtomChars { .. } => "charlist-atom-parsing",
             Self::FormatInteger
             | Self::FormatIntegerRadix
             | Self::FormatIntegerCharlist
@@ -1237,6 +1252,7 @@ impl Adapter {
             Self::FunctionApply => "function-apply",
             Self::ListPredicate(ListPredicate::FindIndex) => "enum-find-index",
             Self::ListMember => "list-membership",
+            Self::ListMyers => "list-myers",
             Self::ListWrap => "typed-list",
             Self::ListToTuple => "typed-tuple",
             Self::ListImproper => "improper-list-test",
@@ -1496,6 +1512,7 @@ pub enum Target {
 }
 
 pub struct Program {
+    pub static_atoms: Vec<String>,
     pub target: Target,
     pub entry: FunctionId,
     /// Runs before the entry: the config/runtime.exs loader.
@@ -1859,6 +1876,7 @@ impl TypedExpr {
             | ExprKind::ListWrap { value, .. }
             | ExprKind::ListIntegerKeySort(value)
             | ExprKind::ListFloatParse(value)
+            | ExprKind::ListAtomParse { value, .. }
             | ExprKind::ListImproper(value)
             | ExprKind::ListDedup { value, .. }
             | ExprKind::AtomWords(value)
@@ -1954,6 +1972,7 @@ impl TypedExpr {
             }
             ExprKind::ListAppend(left, right)
             | ExprKind::ListSubtract { left, right, .. }
+            | ExprKind::ListMyers { left, right, .. }
             | ExprKind::ListAppendTail { left, right, .. }
             | ExprKind::ListDuplicate(left, right) => (from_ref(left), from_ref(right), None),
             ExprKind::TrimPattern(_, value, pattern) => (from_ref(value), from_ref(pattern), None),
@@ -2366,6 +2385,7 @@ pub enum RescueMessage {
     Raised,
     Arithmetic,
     Argument,
+    SystemLimit,
     RegexCompile,
     MatchException(Type),
     KeyError {
@@ -2654,6 +2674,10 @@ pub enum ExprKind {
     ListImproper(Box<TypedExpr>),
     ListIntegerKeySort(Box<TypedExpr>),
     ListFloatParse(Box<TypedExpr>),
+    ListAtomParse {
+        value: Box<TypedExpr>,
+        existing: bool,
+    },
     ListDedup {
         value: Box<TypedExpr>,
         domain: ListDomain,
@@ -3060,6 +3084,12 @@ pub enum ExprKind {
         right_domain: ListDomain,
         right_element: Option<Type>,
     },
+    ListMyers {
+        left: Box<TypedExpr>,
+        right: Box<TypedExpr>,
+        domains: [(ListDomain, Option<Type>); 2],
+        element: Option<Type>,
+    },
     ListAppendTail {
         left: Box<TypedExpr>,
         right: Box<TypedExpr>,
@@ -3376,6 +3406,7 @@ pub fn analyze(
         .as_ref()
         .map(|loader| FunctionId::new(loader, "load", 0));
     let mut program = Program {
+        static_atoms: project.static_atoms.clone(),
         target,
         entry,
         prelude,
@@ -5805,6 +5836,12 @@ impl Analyzer<'_> {
                                 "rescue-argument-error",
                                 class,
                             ),
+                            Some([class]) if class == "SystemLimitError" => (
+                                self.exception_shape(class),
+                                RescueMessage::SystemLimit,
+                                "rescue-system-limit-error",
+                                class,
+                            ),
                             Some([class]) if class == "Regex.CompileError" => (
                                 self.exception_shape(class),
                                 RescueMessage::RegexCompile,
@@ -7079,16 +7116,18 @@ impl Analyzer<'_> {
                 let exception = module
                     .strip_prefix("Elixir.")
                     .and_then(MatchException::from_class);
-                let custom = exception.is_none()
-                    && !matches!(
-                        module.as_str(),
-                        "Elixir.RuntimeError"
-                            | "Elixir.ArithmeticError"
-                            | "Elixir.ArgumentError"
-                            | "Elixir.Regex.CompileError"
-                    )
-                    && fields.iter().any(|(field, _)| field == "__exception__");
-                if custom {
+                let builtin_field = match module.as_str() {
+                    _ if exception.is_some() => Some("term"),
+                    "Elixir.RuntimeError"
+                    | "Elixir.ArithmeticError"
+                    | "Elixir.ArgumentError"
+                    | "Elixir.SystemLimitError"
+                    | "Elixir.Regex.CompileError" => Some("message"),
+                    _ => None,
+                };
+                if builtin_field.is_none()
+                    && fields.iter().any(|(field, _)| field == "__exception__")
+                {
                     // Exception.message/1 calls the module's message/1 and
                     // describes a result that raises or is not a binary;
                     // natively it is the call itself when neither can happen.
@@ -7116,14 +7155,7 @@ impl Analyzer<'_> {
                     }
                     return Ok((ty, kind));
                 }
-                let field = match module.as_str() {
-                    _ if exception.is_some() => "term",
-                    "Elixir.RuntimeError"
-                    | "Elixir.ArithmeticError"
-                    | "Elixir.ArgumentError"
-                    | "Elixir.Regex.CompileError" => "message",
-                    _ => return Err(unsupported()),
-                };
+                let field = builtin_field.ok_or_else(unsupported)?;
                 let (_, ty) = fields
                     .iter()
                     .find(|(name, _)| name == field)
@@ -8820,6 +8852,24 @@ impl Analyzer<'_> {
                 }
                 (Type::Float, ExprKind::ListFloatParse(Box::new(value)))
             }
+            Adapter::ParseAtomChars { existing } => {
+                let value = args.next().expect("resolved atom charlist argument");
+                if !self.shapes.is_list_domain(value.ty) {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        format!("{} requires a typed proper list", adapter.name()),
+                        &value.span,
+                    ));
+                }
+                self.record_capability("unicode-atom", adapter.name());
+                (
+                    Type::Atom,
+                    ExprKind::ListAtomParse {
+                        value: Box::new(value),
+                        existing,
+                    },
+                )
+            }
             Adapter::Join { .. } | Adapter::IodataToBinary => {
                 let items = args.next().expect("resolved binary assembly input");
                 if adapter == Adapter::IodataToBinary && items.ty == Type::Binary {
@@ -9417,6 +9467,7 @@ impl Analyzer<'_> {
                                 &list.span,
                             ));
                         }
+                        self.record_capability("integer-arithmetic", adapter.name());
                         Type::Integer
                     }
                     ListOperation::Sort | ListOperation::Uniq => {
@@ -9516,6 +9567,35 @@ impl Analyzer<'_> {
                         left_element,
                         right_domain,
                         right_element,
+                    },
+                )
+            }
+            Adapter::ListMyers => {
+                let left = args.next().expect("resolved Myers left list");
+                let right = args.next().expect("resolved Myers right list");
+                let mut domain = |subject: &TypedExpr| {
+                    self.list_domain(subject.ty).ok_or_else(|| {
+                        self.reject(
+                            "EXN-TYPE",
+                            "List.myers_difference/2 requires typed proper lists",
+                            &subject.span,
+                        )
+                    })
+                };
+                let domains = [domain(&left)?, domain(&right)?];
+                let items: Vec<_> = domains.iter().filter_map(|(_, element)| *element).collect();
+                let element = (!items.is_empty()).then(|| self.shapes.union(items));
+                let pair = element.map(|element| {
+                    let items = self.shapes.list(Some(element));
+                    self.shapes.tuple(vec![Type::Atom, items])
+                });
+                (
+                    self.shapes.list(pair),
+                    ExprKind::ListMyers {
+                        left: Box::new(left),
+                        right: Box::new(right),
+                        domains,
+                        element,
                     },
                 )
             }

@@ -16,7 +16,7 @@ pub enum Packet {
         functions: Vec<Function>,
         diagnostics: Vec<Diagnostic>,
         #[serde(default)]
-        script_entry: Option<ScriptEntry>,
+        script_entry: Option<Box<ScriptEntry>>,
         #[serde(default)]
         applications: Vec<String>,
         #[serde(default)]
@@ -27,6 +27,8 @@ pub enum Packet {
         runtime_config_error: Option<String>,
         #[serde(default)]
         runtime_loader: Option<String>,
+        #[serde(default)]
+        static_atoms: Vec<String>,
     },
     SourceError {
         diagnostics: Vec<Diagnostic>,
@@ -43,6 +45,7 @@ pub struct Project {
     pub runtime_config_error: Option<String>,
     /// The module whose load/0 evaluates config/runtime.exs before the entry.
     pub runtime_loader: Option<String>,
+    pub static_atoms: Vec<String>,
 }
 
 #[derive(Deserialize)]

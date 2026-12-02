@@ -406,6 +406,10 @@ pub fn package(
             || program
                 .reachability
                 .capabilities
+                .contains_key("rescue-system-limit-error")
+            || program
+                .reachability
+                .capabilities
                 .contains_key("rescue-regex-compile-error")
             || grapheme_slices
             || myers_difference
@@ -709,6 +713,10 @@ pub fn package(
         rust.push_str(include_str!("runtime/myers_difference.rs"));
         rust.push('\n');
     }
+    if program.reachability.capabilities.contains_key("list-myers") {
+        rust.push_str(include_str!("runtime/list_myers.rs"));
+        rust.push('\n');
+    }
     if graphemes {
         rust.push_str(include_str!("runtime/graphemes.rs"));
         rust.push('\n');
@@ -914,6 +922,13 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         .contains_key("charlist-float-parsing")
     {
         rust.push_str(include_str!("runtime/float_chars.rs"));
+    }
+    if program
+        .reachability
+        .capabilities
+        .contains_key("charlist-atom-parsing")
+    {
+        emit_atom_table(&mut rust, program);
     }
     if equality.mixed_numeric || order.mixed_numeric || has_mixed_numeric_comparison(program) {
         rust.push_str(include_str!("runtime/compare_float.rs"));
@@ -2637,11 +2652,38 @@ fn optional_integer(name: &str, ty: Type, shapes: &Shapes) -> String {
     }
 }
 
-fn charlist_bytes(name: &str, ty: Type, representation: Representation<'_>) -> String {
+fn emit_atom_table(rust: &mut String, program: &Program) {
+    let mut atoms: BTreeSet<String> = ["", "Elixir", "true", "false", "nil"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    atoms.extend(program.static_atoms.iter().cloned());
+    for function in program.functions.values() {
+        function.body.walk(&mut |expr| {
+            if let ExprKind::Atom(atom) = &expr.kind {
+                atoms.insert(atom.clone());
+            }
+        });
+    }
+    writeln!(
+        rust,
+        "const STATIC_NATIVE_ATOMS: &[&str] = &{:?};",
+        atoms.into_iter().collect::<Vec<_>>()
+    )
+    .unwrap();
+    rust.push_str(include_str!("runtime/atom_table.rs"));
+}
+
+fn charlist_values(
+    name: &str,
+    ty: Type,
+    unicode: bool,
+    representation: Representation<'_>,
+) -> String {
     if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, representation.shapes.get(ty)) {
         let mut expression = format!("match &{name} {{ ");
         for (variant, member) in members.iter().enumerate() {
-            let body = charlist_bytes("items", *member, representation);
+            let body = charlist_values("items", *member, unicode, representation);
             write!(expression, "Shape{id}::V{variant}(items) => {body}, ").unwrap();
         }
         expression.push('}');
@@ -2654,15 +2696,29 @@ fn charlist_bytes(name: &str, ty: Type, representation: Representation<'_>) -> S
             .alternatives(ty)
             .contains(&Type::Integer)
     }) else {
-        return "None".into();
+        return if ty == Type::BinaryList {
+            format!("{name}.as_slice().is_empty().then(Vec::new)")
+        } else {
+            format!("({name}.len() == 0).then(Vec::new)")
+        };
     };
     let optional = optional_integer("item", element, representation.shapes);
-    let byte = if representation.bigint {
-        "match number { Integer::Small(value) => u8::try_from(*value).ok(), Integer::Big(_) => None }"
-    } else {
-        "u8::try_from(*number).ok()"
+    let convert = |number: &str| {
+        if unicode {
+            format!("u32::try_from(*{number}).ok().and_then(char::from_u32)")
+        } else {
+            format!("u8::try_from(*{number}).ok()")
+        }
     };
-    format!("{name}.iter().map(|item| ({optional}).and_then(|number| {byte})).collect()")
+    let element = if representation.bigint {
+        format!(
+            "match number {{ Integer::Small(value) => {}, Integer::Big(_) => None }}",
+            convert("value")
+        )
+    } else {
+        convert("number")
+    };
+    format!("{name}.iter().map(|item| ({optional}).and_then(|number| {element})).collect()")
 }
 
 fn float_operand(variable: &str, ty: Type, bigint: bool) -> String {
@@ -4354,8 +4410,14 @@ fn expression<'a>(
         ExprKind::ListFloatParse(value) => {
             rust.push_str("{ let _chars = ");
             expression(value, indices, rust, line, mappings, representation);
-            let bytes = charlist_bytes("_chars", value.ty, representation);
+            let bytes = charlist_values("_chars", value.ty, false, representation);
             write!(rust, "; parse_charlist_float({bytes})? }}").unwrap();
+        }
+        ExprKind::ListAtomParse { value, existing } => {
+            rust.push_str("{ let _chars = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let chars = charlist_values("_chars", value.ty, true, representation);
+            write!(rust, "; parse_charlist_atom({chars}, {existing})? }}").unwrap();
         }
         ExprKind::IntegerRadix {
             operation,
@@ -4373,7 +4435,7 @@ fn expression<'a>(
                 } else {
                     rust.push_str("10i64");
                 }
-                let bytes = charlist_bytes("_chars", value.ty, representation);
+                let bytes = charlist_values("_chars", value.ty, false, representation);
                 write!(
                     rust,
                     "; let _radix = required_radix(_base)?; let _text: Option<Vec<u8>> = {bytes}"
@@ -4899,6 +4961,38 @@ fn expression<'a>(
                     rust.push_str(".collect(); List::from_values(_items.into_iter()) }");
                 }
                 (None, _) => rust.push_str("; let _ = (_source, _right); List::from_array([]) }"),
+            }
+        }
+        ExprKind::ListMyers {
+            left,
+            right,
+            domains,
+            element,
+        } => {
+            rust.push_str("{ let _left = ");
+            expression(left, indices, rust, line, mappings, representation);
+            rust.push_str("; let _right = ");
+            expression(right, indices, rust, line, mappings, representation);
+            if let Some(element) = element {
+                let shapes = representation.shapes;
+                let element_name = type_name(*element, representation);
+                for (index, (name, source)) in
+                    [("_left", left), ("_right", right)].iter().enumerate()
+                {
+                    write!(rust, "; let _items_{index}: Vec<{element_name}> = ").unwrap();
+                    if let (domain, Some(item)) = &domains[index] {
+                        write!(rust, "{{ let _source = {name}; (").unwrap();
+                        list_iteration(rust, source.ty, domain, shapes);
+                        let converted = coerce("item", *item, *element, shapes);
+                        write!(rust, ").map(|item| {converted}).collect() }}").unwrap();
+                    } else {
+                        rust.push_str("Vec::new()");
+                    }
+                }
+                let compare = equality::function_name(true, *element, *element);
+                write!(rust, "; List::from_values(list_myers(&_items_0, &_items_1, {compare}).into_iter().map(|(tag, items)| crate::ExnShared::new((tag, List::from_values(items.into_iter()))))) }}").unwrap();
+            } else {
+                rust.push_str("; List::from_array([]) }");
             }
         }
         ExprKind::ListDedup {
@@ -6085,6 +6179,10 @@ fn expression<'a>(
                         RescueMessage::Argument => {
                             rust.push_str("{ ");
                             "Binary::from_buffer(_try_error.argument_message())"
+                        }
+                        RescueMessage::SystemLimit => {
+                            rust.push_str("{ ");
+                            "Binary::from_buffer(_try_error.system_limit_message())"
                         }
                         RescueMessage::RegexCompile => {
                             rust.push_str("{ ");
