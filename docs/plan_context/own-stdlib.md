@@ -467,6 +467,40 @@ all 74 Nix checks and five host checks in 10m40s. The first complete
 run rejected one resolved Myers entry still listed as pending. The
 corrected run verified that only unresolved entries remain.
 
+The labeled r476 build beat precompiled Elixir 1.20.5 and OTP
+28.5.0.8 on every registered workload. The run used CPU 32 and nine
+interleaved checksum-verified launches per runtime with matched
+inputs. Times are medians in milliseconds. The raw samples and
+file checksum are in `r476-registered-collection-performance.json`
+and its companion files.
+
+| Workload | Warmed ExNative | Warmed precompiled BEAM | Speedup | First output ExNative | First output precompiled BEAM |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| List pipelines | 33.735 | 62.559 | 1.85× | 23.944 | 259.587 |
+| Stable tuple-key sort | 8.818 | 21.671 | 2.46× | 18.795 | 258.149 |
+| Enumerable callbacks | 29.315 | 135.113 | 4.61× | 23.360 | 253.481 |
+| Deep `put_in` and `update_in` | 33.681 | 40.223 | 1.19× | 21.424 | 258.551 |
+| Large maps | 57.489 | 118.424 | 2.06× | 14.863 | 260.756 |
+| Lazy early halt | 16.761 | 18.867 | 1.13× | 10.849 | 252.730 |
+| StreamingPi | 317.802 | 557.057 | 1.75× | 35.369 | 251.539 |
+
+r477 adds 26 documented arities. Enum's extrema compare callback
+order, tie handling, module comparators, empty fallbacks, ranges
+and resource traversal. Random sampling compares seeded legacy and
+modern generators, arbitrary integer bounds, and every slot of
+128- and 129-item samples through ordered checksums. The slide
+cases check reversed and out-of-bounds ranges, negative indices,
+and resource traversal before and after validation.
+
+The grouped zip cases check outer enumeration, lazy rows, early
+halt, suspension and mapper failure. The tuple-returning forms
+require a source count the compiler can determine. Stream cycling
+and timer cases check empty sources, restart, zero-delay ticks and
+halting an infinite timer without waiting. Both native configurations
+report 240 of 244 documented arities and match 3,146 BEAM output
+lines. Full `./test` passed all 74 Nix checks and five host checks
+in 24m33s.
+
 The earlier order was based on reach. The original-code measure shows the project
 fixtures and the Phoenix probe reaching most. The first measure (r421,
 31 programs) reached 89 library functions: Erlang's `lists` (54) and

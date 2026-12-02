@@ -268,10 +268,8 @@ pub fn package(
     let regex = program.uses_regex();
     let etf_worker = program.reachability.capabilities.contains_key("etf-worker");
     let random = program.reachability.capabilities.contains_key("random");
-    let random_integer = program
-        .reachability
-        .capabilities
-        .contains_key("legacy-random-uniform");
+    let random_bounded = capabilities.contains_key("bounded-random-uniform");
+    let random_integer = capabilities.contains_key("legacy-random-uniform") || random_bounded;
     let regex_replace = program
         .reachability
         .capabilities
@@ -533,6 +531,9 @@ pub fn package(
     if random {
         rust.push_str("\nmod random_runtime {\n");
         rust.push_str(include_str!("runtime/random.rs"));
+        if representation.bigint && random_bounded {
+            rust.push_str(include_str!("runtime/random_big.rs"));
+        }
         rust.push_str("\n}\n");
     }
     if split_words || trim_whitespace {
@@ -6589,6 +6590,16 @@ fn expression<'a>(
             }
         }
         ExprKind::RandomUniform => rust.push_str("Float(random_runtime::uniform().to_bits())"),
+        ExprKind::BoundedRandom(range) => {
+            rust.push_str("{ let _range = ");
+            expression(range, indices, rust, line, mappings, representation);
+            let failure = builtin_function_clause(":rand.uniform/1");
+            if representation.bigint {
+                write!(rust, "; if _range.as_big().as_ref() <= &IBig::from(0) {{ return Err({failure}); }} random_runtime::uniform_big(&_range)? }}").unwrap();
+            } else {
+                write!(rust, "; if _range <= 0 {{ return Err({failure}); }} random_runtime::uniform_bounded(_range as u64) as i64 }}").unwrap();
+            }
+        }
         ExprKind::SeedRandom(algorithm, seed) => {
             rust.push_str("{ let _seed = ");
             expression(seed, indices, rust, line, mappings, representation);

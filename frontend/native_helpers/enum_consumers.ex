@@ -25,7 +25,7 @@ defmodule ExNative.Native.EnumConsumers do
 
   def count(enumerable) do
     case Enumerable.count(enumerable) do
-      {:ok, size} -> size
+      {:ok, size} when is_integer(size) -> size
       {:error, _implementation} -> reduce_while(enumerable, 0, fn _item, size -> {:cont, size + 1} end)
     end
   end

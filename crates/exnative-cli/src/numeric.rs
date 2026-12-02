@@ -551,6 +551,7 @@ impl Proof<'_> {
             | ExprKind::GraphemeRange { .. }
             | ExprKind::LegacyRandomSeed(..)
             | ExprKind::LegacyRandomUniform(..)
+            | ExprKind::BoundedRandom(..)
             | ExprKind::RandomUniform
             | ExprKind::SeedRandom(..)
             | ExprKind::Shuffle(..)

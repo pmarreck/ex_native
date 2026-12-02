@@ -309,6 +309,9 @@
         enum_indexing = applicationFor ./tests/stdlib/native "enum_indexing" "EnumIndexingContract.main/0" bigintVendor;
         enum_ordering = applicationWith ./tests/stdlib/native "enum_ordering" "EnumOrderingContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         enum_reductions = applicationFor ./tests/stdlib/native "enum_reductions" "EnumReductionsContract.main/0" bigintVendor;
+        enum_extrema = applicationFor ./tests/stdlib/native "enum_extrema" "EnumExtremaContract.main/0" bigintVendor;
+        enum_random = applicationWith ./tests/stdlib/native "enum_random" "NativeEnumRandomContract.main/0" { cargoVendor = bigintVendor; inherit mathVendor; ryu = floatShort; };
+        enum_slide = applicationFor ./tests/stdlib/native "enum_slide" "NativeEnumSlideContract.main/0" bigintVendor;
         enum_sum_bounded = applicationFor ./tests/stdlib/native "enum_sum" "EnumSumContract.bounded/0" bigintVendor;
         enum_sum_wide = applicationFor ./tests/stdlib/native "enum_sum" "EnumSumContract.wide/0" bigintVendor;
         enumerable = applicationFor ./tests/stdlib/native "enumerable" "NativeStdlibEnumerable.main/0" bigintVendor;
@@ -317,12 +320,14 @@
         stream_actor = applicationTargetWith "actor" ./tests/stdlib/native "stream" "StreamResourceTransfers.main/0" { actorVendor = actorBigintVendor; };
         stream_transforms = applicationFor ./tests/stdlib/native "stream_transforms" "StreamTransformsContract.main/0" bigintVendor;
         stream_sources = applicationFor ./tests/stdlib/native "stream_sources" "StreamSourcesContract.main/0" bigintVendor;
+        stream_cycle_timers = applicationFor ./tests/stdlib/native "stream_cycle_timers" "CycleTimersContract.main/0" bigintVendor;
         stream_stateful = applicationWith ./tests/stdlib/native "stream_stateful" "StreamStatefulContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         stream_chunks = applicationWith ./tests/stdlib/native "stream_chunks" "StreamChunkContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         stream_composition = applicationFor ./tests/stdlib/native "stream_composition" "StreamCompositionContract.main/0" bigintVendor;
         stream_distinct = applicationWith ./tests/stdlib/native "stream_distinct" "StreamDistinctContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         stream_transform = applicationFor ./tests/stdlib/native "stream_transform" "StreamTransformOracle.main/0" bigintVendor;
         zip_pair = applicationFor ./tests/stdlib/native "zip_pair" "ZipPairContract.main/0" bigintVendor;
+        zip_group = applicationFor ./tests/stdlib/native "zip_group" "NativeZipGroupContract.main/0" bigintVendor;
         list = applicationWith ./tests/stdlib/native "list" "NativeStdlibList.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         list_atoms = applicationFor ./tests/stdlib/native "list_atoms" "ListAtomContract.main/0" bigintVendor;
         list_atom_actors = applicationTargetWith "actor" ./tests/stdlib/native "list_atoms" "ListAtomActors.main/0" { actorVendor = actorBigintVendor; };
@@ -374,6 +379,18 @@
         ${stdlibNativeApplications.enum_reductions} > enum-reductions-native.out
         diff -u enum-reductions-beam.out enum-reductions-native.out
         jq -e '.original == {}' ${stdlibNativeApplications.enum_reductions.src}/reachability.json > /dev/null
+        elixir -r ${./tests/stdlib/native/enum_extrema.ex} -e 'EnumExtremaContract.main()' > enum-extrema-beam.out
+        ${stdlibNativeApplications.enum_extrema} > enum-extrema-native.out
+        diff -u enum-extrema-beam.out enum-extrema-native.out
+        jq -e '.original == {}' ${stdlibNativeApplications.enum_extrema.src}/reachability.json > /dev/null
+        elixir -r ${./tests/stdlib/native/enum_random.ex} -e 'NativeEnumRandomContract.main()' > enum-random-beam.out
+        ${stdlibNativeApplications.enum_random} > enum-random-native.out
+        diff -u enum-random-beam.out enum-random-native.out
+        jq -e '.original == {}' ${stdlibNativeApplications.enum_random.src}/reachability.json > /dev/null
+        elixir -r ${./tests/stdlib/native/enum_slide.ex} -e 'NativeEnumSlideContract.main()' > enum-slide-beam.out
+        ${stdlibNativeApplications.enum_slide} > enum-slide-native.out
+        diff -u enum-slide-beam.out enum-slide-native.out
+        jq -e '.original == {}' ${stdlibNativeApplications.enum_slide.src}/reachability.json > /dev/null
         elixir -r ${./tests/stdlib/native/enum_sum.ex} -e 'EnumSumContract.bounded()' > enum-sum-bounded-beam.out
         ${stdlibNativeApplications.enum_sum_bounded} > enum-sum-bounded-native.out
         diff -u enum-sum-bounded-beam.out enum-sum-bounded-native.out
@@ -408,6 +425,10 @@
         ${stdlibNativeApplications.stream_sources} > stream-sources-native.out
         diff -u stream-sources-beam.out stream-sources-native.out
         jq -e '.original == {}' ${stdlibNativeApplications.stream_sources.src}/reachability.json > /dev/null
+        elixir -r ${./tests/stdlib/native/stream_cycle_timers.ex} -e 'CycleTimersContract.main()' > stream-cycle-timers-beam.out
+        ${stdlibNativeApplications.stream_cycle_timers} > stream-cycle-timers-native.out
+        diff -u stream-cycle-timers-beam.out stream-cycle-timers-native.out
+        jq -e '.original == {}' ${stdlibNativeApplications.stream_cycle_timers.src}/reachability.json > /dev/null
         elixir -r ${./tests/stdlib/native/stream_stateful.ex} -e 'StreamStatefulContract.main()' > stream-stateful-beam.out
         ${stdlibNativeApplications.stream_stateful} > stream-stateful-native.out
         diff -u stream-stateful-beam.out stream-stateful-native.out
@@ -432,6 +453,10 @@
         ${stdlibNativeApplications.zip_pair} > zip-pair-native.out
         diff -u zip-pair-beam.out zip-pair-native.out
         jq -e '.original == {}' ${stdlibNativeApplications.zip_pair.src}/reachability.json > /dev/null
+        elixir -r ${./tests/stdlib/native/zip_group.ex} -e 'NativeZipGroupContract.main()' > zip-group-beam.out
+        ${stdlibNativeApplications.zip_group} > zip-group-native.out
+        diff -u zip-group-beam.out zip-group-native.out
+        jq -e '.original == {}' ${stdlibNativeApplications.zip_group.src}/reachability.json > /dev/null
         if exnative check ${./tests/stdlib/native/enumerable.ex} --native --entry NativeStdlibEnumerable.tagged_map/0 --diagnostics json > enumerable-tagged.json 2>&1; then
           echo "a map with an unresolved struct tag was accepted as a plain enumerable map" >&2
           exit 1
@@ -523,6 +548,7 @@
           stream-sources-beam.out stream-stateful-beam.out enum-finite-beam.out \
           stream-composition-beam.out stream-transform-beam.out enum-ordering-beam.out \
           stream-chunks-beam.out stream-distinct-beam.out enum-indexing-beam.out enum-reductions-beam.out \
+          enum-extrema-beam.out enum-random-beam.out enum-slide-beam.out stream-cycle-timers-beam.out zip-group-beam.out \
           zip-pair-beam.out list-nested-myers-beam.out map-path-beam.out \
           mapset-enumerable-beam.out list-tuple-sorter-beam.out \
           enum-sum-bounded-beam.out enum-sum-wide-beam.out list-beam.out list-atom-beam.out list-actor-atoms-beam.out \

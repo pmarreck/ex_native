@@ -2,6 +2,8 @@ mod app_env;
 pub mod atom_words;
 mod bit_build;
 mod bit_fold;
+mod collection_extrema;
+mod collection_zip;
 pub mod dictionary;
 mod enumerable;
 mod etf;
@@ -160,6 +162,7 @@ pub enum RandomOp {
     LegacySeed,
     LegacyUniform,
     Uniform,
+    Bounded,
     Seed,
     Shuffle,
 }
@@ -255,8 +258,10 @@ pub enum Adapter {
     EnumFinite(&'static str),
     EnumOrdering(&'static str),
     EnumIndexing(&'static str),
+    EnumExtrema(&'static str),
     CollectionChunk(&'static str),
     CollectionZip(&'static str),
+    StreamCycleTimers(&'static str),
     MapSetFromSource(&'static str),
     ListAccess(ListAccess),
     StringToCharlist,
@@ -310,6 +315,7 @@ pub enum Adapter {
     ListKeySort,
     ListWrap,
     ListToTuple,
+    ListToTupleWidth(usize),
     ListImproper,
     ListDedup,
     Transfer(TransferKind),
@@ -510,6 +516,7 @@ impl Adapter {
             ("random", "uniform", 1) => Some(Self::Random(RandomOp::LegacyUniform)),
             ("rand", "seed", 2) => Some(Self::Random(RandomOp::Seed)),
             ("rand", "uniform", 0) => Some(Self::Random(RandomOp::Uniform)),
+            ("rand", "uniform", 1) => Some(Self::Random(RandomOp::Bounded)),
             ("Enum", "shuffle", 1) => Some(Self::Random(RandomOp::Shuffle)),
             ("erlang" | "Kernel", "max", 2) => Some(Self::Extremum { max: true }),
             ("erlang" | "Kernel", "min", 2) => Some(Self::Extremum { max: false }),
@@ -657,6 +664,11 @@ impl Adapter {
             ("List", "keysort", 3) => Some(Self::ListKeySort),
             ("List", "wrap", 1) => Some(Self::ListWrap),
             ("List", "to_tuple", 1) | ("erlang", "list_to_tuple", 1) => Some(Self::ListToTuple),
+            ("exnative_bif", width, 1) if width.starts_with("tuple_width_") => width
+                .strip_prefix("tuple_width_")?
+                .parse()
+                .ok()
+                .map(Self::ListToTupleWidth),
             ("List", "improper?", 1) => Some(Self::ListImproper),
             ("Enum", "dedup", 1) => Some(Self::ListDedup),
             ("Enum", "find_index", 2) => Some(Self::ListPredicate(ListPredicate::FindIndex)),
@@ -717,6 +729,14 @@ impl Adapter {
             ("Enum", "slice", 3) => Some(Self::EnumIndexing("Enum.slice/3")),
             ("Enum", "split", 2) => Some(Self::EnumIndexing("Enum.split/2")),
             ("Enum", "reverse_slice", 3) => Some(Self::EnumIndexing("Enum.reverse_slice/3")),
+            ("Enum", "slide", 3) => Some(Self::EnumIndexing("Enum.slide/3")),
+            ("Enum", "random", 1) => Some(Self::EnumFinite("Enum.random/1")),
+            ("Enum", "take_random", 2) => Some(Self::EnumFinite("Enum.take_random/2")),
+            ("Enum", "zip_with", 2) => Some(Self::CollectionZip("Enum.zip_with/2")),
+            ("Enum", "zip_reduce", 3) => Some(Self::CollectionZip("Enum.zip_reduce/3")),
+            ("Enum", "zip", 1) => Some(Self::CollectionZip("Enum.zip/1")),
+            ("Stream", "zip", 1) => Some(Self::CollectionZip("Stream.zip/1")),
+            ("Stream", "zip_with", 2) => Some(Self::CollectionZip("Stream.zip_with/2")),
             ("Enum", "chunk_while", 4) => Some(Self::CollectionChunk("Enum.chunk_while/4")),
             ("Enum", "chunk_by", 2) => Some(Self::CollectionChunk("Enum.chunk_by/2")),
             ("Enum", "chunk_every", 2) => Some(Self::CollectionChunk("Enum.chunk_every/2")),
@@ -872,13 +892,32 @@ impl Adapter {
             ("Enum", "to_list", 1) => Some(Self::ListSequence(ListOperation::ToList)),
             ("Enum", "sort", 1) => Some(Self::ListSequence(ListOperation::Sort)),
             ("Enum", "uniq", 1) => Some(Self::ListSequence(ListOperation::Uniq)),
-            ("Enum", "min", 1) => Some(Self::ListSequence(ListOperation::Min)),
             ("Enum", "max", 1) => Some(Self::ListSequence(ListOperation::Max)),
+            ("Enum", "max", 2) => Some(Self::EnumExtrema("Enum.max/2")),
+            ("Enum", "max", 3) => Some(Self::EnumExtrema("Enum.max/3")),
+            ("Enum", "min", 1) => Some(Self::ListSequence(ListOperation::Min)),
+            ("Enum", "min", 2) => Some(Self::EnumExtrema("Enum.min/2")),
+            ("Enum", "min", 3) => Some(Self::EnumExtrema("Enum.min/3")),
+            ("Enum", "max_by", 2) => Some(Self::EnumExtrema("Enum.max_by/2")),
+            ("Enum", "max_by", 3) => Some(Self::EnumExtrema("Enum.max_by/3")),
+            ("Enum", "max_by", 4) => Some(Self::EnumExtrema("Enum.max_by/4")),
+            ("Enum", "min_by", 2) => Some(Self::EnumExtrema("Enum.min_by/2")),
+            ("Enum", "min_by", 3) => Some(Self::EnumExtrema("Enum.min_by/3")),
+            ("Enum", "min_by", 4) => Some(Self::EnumExtrema("Enum.min_by/4")),
+            ("Enum", "min_max", 1) => Some(Self::EnumExtrema("Enum.min_max/1")),
+            ("Enum", "min_max", 2) => Some(Self::EnumExtrema("Enum.min_max/2")),
+            ("Enum", "min_max", 3) => Some(Self::EnumExtrema("Enum.min_max/3")),
+            ("Enum", "min_max_by", 2) => Some(Self::EnumExtrema("Enum.min_max_by/2")),
+            ("Enum", "min_max_by", 3) => Some(Self::EnumExtrema("Enum.min_max_by/3")),
+            ("Enum", "min_max_by", 4) => Some(Self::EnumExtrema("Enum.min_max_by/4")),
             ("Enum", "take", 2) => Some(Self::ListSequence(ListOperation::Take)),
             ("Enum", "fetch", 2) => Some(Self::ListSequence(ListOperation::Fetch)),
             ("Stream", "iterate", 2) => Some(Self::StreamIterate),
             ("Stream", "unfold", 2) => Some(Self::StreamUnfold),
             ("Stream", "resource", 3) => Some(Self::StreamResource),
+            ("Stream", "cycle", 1) => Some(Self::StreamCycleTimers("Stream.cycle/1")),
+            ("Stream", "interval", 1) => Some(Self::StreamCycleTimers("Stream.interval/1")),
+            ("Stream", "timer", 1) => Some(Self::StreamCycleTimers("Stream.timer/1")),
             ("Stream", "map", 2) => Some(Self::StreamTransform(stream::Stage::Map)),
             ("Stream", "each", 2) => Some(Self::StreamTransform(stream::Stage::Each)),
             ("Stream", "dedup", 1) => Some(Self::StreamTransform(stream::Stage::Dedup)),
@@ -1087,7 +1126,9 @@ impl Adapter {
             Self::EnumFromSource(label)
             | Self::EnumFinite(label)
             | Self::EnumOrdering(label)
-            | Self::EnumIndexing(label) => label,
+            | Self::EnumIndexing(label)
+            | Self::EnumExtrema(label)
+            | Self::StreamCycleTimers(label) => label,
             Self::MapSetFromSource(label) => label,
             Self::CollectionChunk(label) | Self::CollectionZip(label) => label,
             Self::ListAccess(ListAccess::Head) => "Kernel.hd/1",
@@ -1110,6 +1151,7 @@ impl Adapter {
             Self::ListKeySort => "List.keysort/3",
             Self::ListWrap => "List.wrap/1",
             Self::ListToTuple => "List.to_tuple/1",
+            Self::ListToTupleWidth(_) => "exnative_bif.tuple_width/1",
             Self::ListImproper => "List.improper?/1",
             Self::ListDedup => "Enum.dedup/1",
             Self::ListPredicate(ListPredicate::SplitWith) => "Enum.split_with/2",
@@ -1127,6 +1169,7 @@ impl Adapter {
             Self::Random(RandomOp::LegacyUniform) => "random.uniform/1",
             Self::Random(RandomOp::Seed) => "rand.seed/2",
             Self::Random(RandomOp::Uniform) => "rand.uniform/0",
+            Self::Random(RandomOp::Bounded) => "rand.uniform/1",
             Self::Random(RandomOp::Shuffle) => "Enum.shuffle/1",
             Self::Extremum { max: true } => "Kernel.max/2",
             Self::Extremum { max: false } => "Kernel.min/2",
@@ -1348,7 +1391,9 @@ impl Adapter {
             Self::EnumFromSource(_)
             | Self::EnumFinite(_)
             | Self::EnumOrdering(_)
-            | Self::EnumIndexing(_) => "enum-source-consumer",
+            | Self::EnumIndexing(_)
+            | Self::EnumExtrema(_) => "enum-source-consumer",
+            Self::StreamCycleTimers(_) => "stream-cycle-timers",
             Self::MapSetFromSource(_) => "map-set-source",
             Self::CollectionChunk(_) => "collection-chunk",
             Self::CollectionZip(_) => "collection-zip",
@@ -1408,7 +1453,7 @@ impl Adapter {
             Self::ListMyers { nested: true } => "list-myers-nested",
             Self::ListKeySort => "list-keysort",
             Self::ListWrap => "typed-list",
-            Self::ListToTuple => "typed-tuple",
+            Self::ListToTuple | Self::ListToTupleWidth(_) => "typed-tuple",
             Self::ListImproper => "improper-list-test",
             Self::ListDedup => "enum-dedup",
             Self::ListPredicate(ListPredicate::SplitWith) => "enum-split-with",
@@ -2048,6 +2093,7 @@ impl TypedExpr {
             | ExprKind::Grapheme(_, value)
             | ExprKind::LegacyRandomSeed(value, _)
             | ExprKind::LegacyRandomUniform(value)
+            | ExprKind::BoundedRandom(value)
             | ExprKind::SeedRandom(_, value)
             | ExprKind::Shuffle(value)
             | ExprKind::ChardataToBinary { value, .. }
@@ -3388,6 +3434,7 @@ pub enum ExprKind {
     },
     LegacyRandomSeed(Box<TypedExpr>, Type),
     LegacyRandomUniform(Box<TypedExpr>),
+    BoundedRandom(Box<TypedExpr>),
     RandomUniform,
     SeedRandom(RandomAlgorithm, Box<TypedExpr>),
     Shuffle(Box<TypedExpr>),
@@ -4478,7 +4525,9 @@ impl Analyzer<'_> {
         inputs: &[TypedExpr],
         call: &Span,
     ) -> Result<(FunctionId, Type), Diagnostic> {
-        let function = self.definitions[id];
+        let Some(&function) = self.definitions.get(id) else {
+            return Err(self.reject("EXN-CALL", format!("no native definition for {id}"), call));
+        };
         let with_call_path = |mut diagnostic: Diagnostic| {
             diagnostic.path = self.path(&id.to_string());
             diagnostic
@@ -8131,6 +8180,10 @@ impl Analyzer<'_> {
                 let list = args.next().expect("resolved list to tuple argument");
                 return self.tuple_from_list(list, span);
             }
+            Adapter::ListToTupleWidth(width) => {
+                let list = args.next().expect("resolved list to tuple argument");
+                return self.tuple_from_list_width(list, width, span);
+            }
             Adapter::ListWrap => {
                 let value = args.next().expect("resolved List.wrap arity");
                 let members = self.shapes.alternatives(&value.ty).to_vec();
@@ -8158,6 +8211,10 @@ impl Analyzer<'_> {
                 let predicate = args.next().expect("resolved list predicate arity");
                 self.list_predicate(operation, source, predicate, span)?
             }
+            Adapter::CollectionZip(label @ ("Enum.zip/1" | "Stream.zip/1")) => {
+                let sources = args.next().expect("resolved grouped zip arity");
+                return self.zip_tuple_group(label.starts_with("Enum."), sources, span);
+            }
             Adapter::CollectionChunk(label) | Adapter::CollectionZip(label) => {
                 let (module, method) = label.split_once('.').expect("registered collection module");
                 let (name, _) = method.split_once('/').expect("registered collection arity");
@@ -8168,6 +8225,9 @@ impl Analyzer<'_> {
                 };
                 let module = match adapter {
                     Adapter::CollectionChunk(_) => "ExNative.Native.StreamChunks",
+                    Adapter::CollectionZip(
+                        "Enum.zip_with/2" | "Enum.zip_reduce/3" | "Stream.zip_with/2",
+                    ) => "ExNative.Native.StreamZipGroup",
                     Adapter::CollectionZip(_) => "ExNative.Native.StreamZipPair",
                     _ => unreachable!(),
                 };
@@ -8185,19 +8245,41 @@ impl Analyzer<'_> {
             Adapter::EnumFromSource(label)
             | Adapter::EnumFinite(label)
             | Adapter::EnumOrdering(label)
-            | Adapter::EnumIndexing(label) => {
+            | Adapter::EnumIndexing(label)
+            | Adapter::EnumExtrema(label) => {
                 let method = label
                     .strip_prefix("Enum.")
                     .and_then(|label| label.split_once('/').map(|(name, _arity)| name))
                     .expect("registered Enum adapter label");
                 let module = match adapter {
+                    Adapter::EnumFinite(_) if matches!(method, "random" | "take_random") => {
+                        "ExNative.Native.EnumRandom"
+                    }
                     Adapter::EnumFinite(_) => "ExNative.Native.EnumFinite",
                     Adapter::EnumOrdering(_) => "ExNative.Native.EnumOrdering",
+                    Adapter::EnumIndexing(_) if method == "slide" => "ExNative.Native.EnumSlide",
                     Adapter::EnumIndexing(_) => "ExNative.Native.EnumIndexing",
+                    Adapter::EnumExtrema(_) => "ExNative.Native.EnumExtrema",
                     _ => "ExNative.Native.EnumConsumers",
                 };
+                if matches!(adapter, Adapter::EnumExtrema(_)) {
+                    return self.enum_extrema(method, args.collect(), span);
+                }
                 let consumer = FunctionId::new(module, method, args.len());
                 return self.lower_call(consumer, None, args.collect(), span);
+            }
+            Adapter::StreamCycleTimers(label) => {
+                let name = label
+                    .strip_prefix("Stream.")
+                    .and_then(|label| label.split_once('/').map(|(name, _)| name))
+                    .expect("registered Stream source label");
+                let name = if name == "cycle" && self.shapes.is_list_domain(args.as_slice()[0].ty) {
+                    "cycle_list"
+                } else {
+                    name
+                };
+                let source = FunctionId::new("ExNative.Native.StreamCycleTimers", name, args.len());
+                return self.lower_call(source, None, args.collect(), span);
             }
             Adapter::EnumReduce => {
                 let source = args.next().expect("resolved Enum.reduce arity");
@@ -8514,6 +8596,12 @@ impl Analyzer<'_> {
                             Type::Integer,
                             ExprKind::LegacyRandomUniform(Box::new(input)),
                         )
+                    }
+                    RandomOp::Bounded => {
+                        self.require_integer(adapter, &input)?;
+                        self.record_capability("bounded-random-uniform", adapter.name());
+                        self.record_capability("float-arithmetic", adapter.name());
+                        (Type::Integer, ExprKind::BoundedRandom(Box::new(input)))
                     }
                     RandomOp::Uniform => unreachable!("uniform/0 has no input"),
                     RandomOp::Shuffle => {
@@ -9694,6 +9782,21 @@ impl Analyzer<'_> {
                 if operation == ListOperation::ToList && !self.shapes.is_list_domain(list.ty) {
                     let to_list = FunctionId::new("ExNative.Native.EnumFinite", "to_list", 1);
                     return self.lower_call(to_list, None, vec![list], span);
+                }
+                if matches!(operation, ListOperation::Min | ListOperation::Max)
+                    && self.shapes.alternatives(&list.ty).iter().any(|ty| {
+                        self.shapes.list_element(*ty).is_none_or(|element| {
+                            element.is_some_and(|ty| !self.shapes.is_scalar(ty))
+                        })
+                    })
+                {
+                    let name = if operation == ListOperation::Min {
+                        "min"
+                    } else {
+                        "max"
+                    };
+                    let source = FunctionId::new("ExNative.Native.EnumExtrema", name, 1);
+                    return self.lower_call(source, None, vec![list], span);
                 }
                 if !self.shapes.is_list_domain(list.ty) {
                     return Err(self.reject(

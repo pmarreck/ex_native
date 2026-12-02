@@ -6,6 +6,13 @@ const LEGACY_MODULI: [u32; 3] = [30_269, 30_307, 30_323];
 const LEGACY_MULTIPLIERS: [u32; 3] = [171, 172, 170];
 const LEGACY_DEFAULT: [u32; 3] = [3_172, 9_814, 20_125];
 const MASK_58: u64 = (1 << 58) - 1;
+const EXSSS_BITS: u32 = 58;
+
+#[derive(Clone, Copy)]
+enum Word {
+    Legacy(u64),
+    Modern(u64),
+}
 
 thread_local! {
     static LEGACY: Cell<Option<[u32; 3]>> = const { Cell::new(None) };
@@ -75,7 +82,7 @@ fn exs64_next(state: u64) -> (u64, u64) {
     (state.wrapping_mul(2_685_821_657_736_338_717), state)
 }
 
-pub fn uniform() -> f64 {
+fn next_word() -> Word {
     RAND.with(|cell| {
         let state = cell.get().unwrap_or_else(|| {
             let random = RandomState::new();
@@ -89,7 +96,7 @@ pub fn uniform() -> f64 {
             Generator::Exs64(state) => {
                 let (value, next) = exs64_next(state);
                 cell.set(Some(Generator::Exs64(next)));
-                value as f64 / 18_446_744_073_709_551_616.0
+                Word::Legacy(value)
             }
             Generator::Exsss(first, second) => {
                 let shift = first ^ ((first << 24) & MASK_58);
@@ -98,10 +105,56 @@ pub fn uniform() -> f64 {
                 let scramble = ((scramble << 7) & MASK_58) | (scramble >> 51);
                 let value = (scramble * 9) & MASK_58;
                 cell.set(Some(Generator::Exsss(second, next)));
-                (value >> 5) as f64 / 9_007_199_254_740_992.0
+                Word::Modern(value)
             }
         }
     })
+}
+
+fn fraction(value: u64) -> f64 {
+    value as f64 / 18_446_744_073_709_551_616.0
+}
+
+pub fn uniform() -> f64 {
+    match next_word() {
+        Word::Legacy(value) => fraction(value),
+        Word::Modern(value) => (value >> 5) as f64 / 9_007_199_254_740_992.0,
+    }
+}
+
+fn modern_word() -> u64 {
+    match next_word() {
+        Word::Modern(value) => value,
+        Word::Legacy(_) => unreachable!("the modern generator remains selected"),
+    }
+}
+
+pub fn uniform_bounded(limit: u64) -> u64 {
+    let top = 1_u64 << EXSSS_BITS;
+    match next_word() {
+        Word::Legacy(value) => value % limit + 1,
+        Word::Modern(mut value) if limit <= top => {
+            // Discard the incomplete final bucket to keep all outcomes even.
+            loop {
+                let residue = value % limit;
+                if value - residue <= top - limit {
+                    return residue + 1;
+                }
+                value = modern_word();
+            }
+        }
+        Word::Modern(mut first) => {
+            let limit = u128::from(limit);
+            loop {
+                let value = (u128::from(first) << EXSSS_BITS) | u128::from(modern_word());
+                let residue = value % limit;
+                if value - residue <= (1_u128 << (EXSSS_BITS * 2)) - limit {
+                    return (residue + 1) as u64;
+                }
+                first = modern_word();
+            }
+        }
+    }
 }
 
 fn shuffle_keyed<T>(keyed: &mut [(f64, T)]) {

@@ -9,20 +9,30 @@ defmodule ExNative.Frontend.NativeHelperSelection do
       {"concat", 1}, {"concat", 2}, {"dedup_by", 2}, {"drop", 2}, {"flat_map_reduce", 3}, {"reduce", 2},
       {"drop_every", 2}, {"intersperse", 2}, {"map_every", 3}, {"map_intersperse", 3},
       {"map_join", 2}, {"map_reduce", 3}, {"reverse", 2}, {"scan", 2}, {"scan", 3},
-      {"split_while", 2}, {"take_every", 2}, {"to_list", 1}, {"unzip", 1}, {"with_index", 1}, {"with_index", 2}
+      {"split_while", 2}, {"take_every", 2}, {"to_list", 1}, {"unzip", 1}, {"with_index", 1}, {"with_index", 2},
+      {"slide", 3}
     ]},
     {"enum_ordering.ex", "Enum", [
       {"frequencies", 1}, {"frequencies_by", 2}, {"group_by", 2}, {"group_by", 3},
       {"sort", 2}, {"sort_by", 2}, {"sort_by", 3}, {"uniq_by", 2}
     ]},
     {"enum_indexing.ex", "Enum", [
-      {"at", 2}, {"at", 3}, {"fetch!", 2}, {"slice", 2}, {"slice", 3}, {"split", 2}, {"reverse_slice", 3}
+      {"at", 2}, {"at", 3}, {"fetch!", 2}, {"slice", 2}, {"slice", 3}, {"split", 2}, {"reverse_slice", 3},
+      {"slide", 3}
+    ]},
+    {"enum_slide.ex", "Enum", [{"slide", 3}]},
+    {"enum_random.ex", "Enum", [{"random", 1}, {"take_random", 2}]},
+    {"enum_extrema.ex", "Enum", [
+      {"max", 1}, {"max", 2}, {"max", 3}, {"min", 1}, {"min", 2}, {"min", 3},
+      {"max_by", 2}, {"max_by", 3}, {"max_by", 4}, {"min_by", 2}, {"min_by", 3}, {"min_by", 4},
+      {"min_max", 1}, {"min_max", 2}, {"min_max", 3}, {"min_max_by", 2}, {"min_max_by", 3}, {"min_max_by", 4}
     ]},
     {"map_set.ex", "MapSet", :any},
     {"stream_take.ex", "Stream", [{"take", 2}]},
     {"stream_sources.ex", "Stream", [
       {"duplicate", 2}, {"from_index", 0}, {"from_index", 1}, {"repeatedly", 1}, {"run", 1}
     ]},
+    {"stream_cycle_timers.ex", "Stream", [{"cycle", 1}, {"interval", 1}, {"timer", 1}]},
     {"stream_transform.ex", "Stream", [
       {"transform", 3}, {"transform", 4}, {"transform", 5}, {"flat_map", 2},
       {"concat", 1}, {"concat", 2}, {"intersperse", 2}
@@ -30,7 +40,9 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"stream_chunks.ex", "Enum", @chunk_methods},
     {"stream_chunks.ex", "Stream", @chunk_methods},
     {"stream_zip_pair.ex", "Enum", [{"zip", 2}, {"zip_with", 3}, {"zip_reduce", 4}]},
-    {"stream_zip_pair.ex", "Stream", [{"zip", 2}, {"zip_with", 3}]}
+    {"stream_zip_pair.ex", "Stream", [{"zip", 2}, {"zip_with", 3}]},
+    {"stream_zip_group.ex", "Enum", [{"zip", 1}, {"zip_with", 2}, {"zip_reduce", 3}]},
+    {"stream_zip_group.ex", "Stream", [{"zip", 1}, {"zip_with", 2}]}
   ]
   @modules @helpers |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
 
