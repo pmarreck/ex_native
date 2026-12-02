@@ -771,6 +771,20 @@ A call through a module variable, such as `mod.run(x)` or Erlang's `M:run(X)`, r
 
 Recursive functions whose base clause returns an appended or reversed accumulator, such as `rest ++ :lists.reverse(acc)` in `Keyword.merge/3`, infer their return type from the accumulator, so `Keyword.merge/2,3` and Elixir's `Config` deep merge compile from their definitions. The project check compares native and `mix run` output for an Erlang path dependency, including the error reports for a failed match, an `if` without a true branch, and a missing function clause. A separate check translates ten OTP modules and two fixtures, compiles them as Elixir, and compares 1,658 calls with the originals. [Erlang dependency fixture](../tests/project/erlangdep) · [Translation oracle](../tests/erlang)
 
+## Independently implemented Elixir library modules
+
+ExNative covers 88 documented entries from pinned Elixir 1.20.5 across five modules. The executable comparisons call each documented arity directly, including default arities and the documented Version struct constructor.
+
+| Module | Entries | Coverage |
+| --- | ---: | --- |
+| `Base` | 40 | Base16, Base32, and Base64 families, including URL and hex variants, padding, case, ignored whitespace, and decoding errors. |
+| `Range` | 7 | Signed steps, shifts, splits, traversal, and arithmetic disjointness for wide integers. Fixtures include empty ranges, negative-step singletons, and unaligned endpoints. |
+| `MapSet` | 18 | Set operations use ExNative's native map storage and preserve exact term identity. Comparisons of unordered results check membership. |
+| `Version` | 10 | Semantic versions and requirements, pre-release comparison, errors, String.Chars, and native inspection with limits, width, and colors. A Mix project checks protocol and exception discovery. |
+| `OptionParser` | 13 | Typed flags, grouped and Unicode aliases, shell splitting, argv formatting from lists, maps, and Streams, atom handling, and parse and protocol errors. |
+
+The pinned upstream named suites contribute 333 tests. The source differential compares the independent implementations on pinned BEAM and detects a deliberate mutation in each owned module. The native differential compares program output and deprecation warning text. Native deprecation diagnostics contain the warning line. The reachability gate rejects any original definition, original macro expansion, unmeasured macro function, or reached Erlang library definition. Both native modes passed these checks and all 244 previous collection arities in r489-f0a19b3. [Native fixtures](../tests/stdlib/native/) · [Source comparisons](../tests/stdlib/calls/)
+
 ## BEAM interoperability
 
 A BEAM supervisor can run a native executable built with `ExNative.ETF.serve_int64/1`. The worker reads requests of the form `{:request, integer, opaque}` and replies with `{:reply, integer, opaque}`. Both integers fit in a signed 64-bit value. The handler receives the request integer and returns the result. The worker passes through the encoded opaque value byte for byte. Standard input and output carry uncompressed standalone ETF with a four-byte big-endian length and a 16 MiB frame limit. [Erlang External Term Format](https://www.erlang.org/docs/28/apps/erts/erl_ext_dist.html)
