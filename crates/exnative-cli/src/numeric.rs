@@ -536,6 +536,7 @@ impl Proof<'_> {
             | ExprKind::RecursiveMapReturn { .. }
             | ExprKind::MapFetch { .. }
             | ExprKind::MapPut { .. }
+            | ExprKind::MapUpdateSame { .. }
             | ExprKind::MapHasKey { .. }
             | ExprKind::MapSize { .. }
             | ExprKind::ListLength { .. }
@@ -584,6 +585,7 @@ impl Proof<'_> {
             | ExprKind::EnumerableField { .. }
             | ExprKind::StreamField(_)
             | ExprKind::ForAccumulator
+            | ExprKind::MapUpdateInput(_)
             | ExprKind::CustomInspectInput
             | ExprKind::CustomInspectLimit
             | ExprKind::CollectorValue(_)

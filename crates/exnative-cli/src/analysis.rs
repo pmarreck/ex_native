@@ -9,6 +9,7 @@ mod exception;
 mod inspection;
 mod known_atoms;
 mod list_sort;
+pub(crate) mod map_update;
 mod maps;
 mod math;
 mod pattern;
@@ -364,6 +365,7 @@ pub enum Adapter {
     TupleSetElement,
     BifArgumentError,
     BifKeysortFirst,
+    BifMapUpdate,
     BitSize,
     ByteSize,
     BinaryPart,
@@ -765,6 +767,7 @@ impl Adapter {
             // to report argument errors (frontend/stdlib).
             ("exnative_bif", "argument_error", 1) => Some(Self::BifArgumentError),
             ("exnative_bif", "keysort_first", 2) => Some(Self::BifKeysortFirst),
+            ("exnative_bif", "map_update", 4) => Some(Self::BifMapUpdate),
             ("exnative_bif", "enumerable_count", 3) => {
                 Some(Self::Enumerable(enumerable::Callback::Count))
             }
@@ -1088,6 +1091,7 @@ impl Adapter {
             Self::ErlangElement => "erlang.element/2",
             Self::BifArgumentError => "exnative_bif.argument_error/1",
             Self::BifKeysortFirst => "exnative_bif.keysort_first/2",
+            Self::BifMapUpdate => "exnative_bif.map_update/4",
             Self::Enumerable(callback) => callback.intrinsic(),
             Self::BitSize => "Kernel.bit_size/1",
             Self::ByteSize => "Kernel.byte_size/1",
@@ -1229,6 +1233,7 @@ impl Adapter {
             }
             Self::BifArgumentError => "raise",
             Self::BifKeysortFirst => "stable-integer-keysort",
+            Self::BifMapUpdate => "fused-map-update",
             Self::Enumerable(_) => "enumerable-dispatch",
             Self::BitSize | Self::ByteSize => "bit-segments",
             Self::BinaryPart | Self::BinaryPartPair => "binary-part",
@@ -1916,6 +1921,11 @@ impl TypedExpr {
             ExprKind::TupleSet { tuple, value, .. } => (from_ref(tuple), from_ref(value), None),
             ExprKind::BadMap { value, arguments } => (from_ref(value), from_ref(arguments), None),
             ExprKind::ListFlatten { list, tail } => (from_ref(list), &[], tail.as_deref()),
+            ExprKind::MapUpdateSame {
+                arguments,
+                update,
+                missing,
+            } => (arguments.as_slice(), from_ref(update), Some(missing)),
             ExprKind::MapFetch {
                 map,
                 key,
@@ -2140,6 +2150,7 @@ impl TypedExpr {
             | ExprKind::EnumerableField { .. }
             | ExprKind::StreamField(_)
             | ExprKind::ForAccumulator
+            | ExprKind::MapUpdateInput(_)
             | ExprKind::CustomInspectInput
             | ExprKind::CustomInspectLimit
             | ExprKind::CollectorValue(_)
@@ -2623,6 +2634,12 @@ pub enum ExprKind {
         caught: Vec<(CatchReason, Box<TypedExpr>)>,
     },
     TryValue,
+    MapUpdateInput(map_update::Input),
+    MapUpdateSame {
+        arguments: Box<[TypedExpr; 4]>,
+        update: Box<TypedExpr>,
+        missing: Box<TypedExpr>,
+    },
     TryReason,
     Raise(RaiseKind, Box<TypedExpr>, Option<FunctionId>),
     Transfer(TransferKind, Box<TypedExpr>, Option<FunctionId>),
@@ -6844,6 +6861,7 @@ impl Analyzer<'_> {
                 return self.lower_enumerable(callback, args.collect(), span);
             }
             Adapter::BifKeysortFirst => return self.sort_first_integer_key(args.collect(), span),
+            Adapter::BifMapUpdate => return self.map_update_same_layout(args.collect(), span),
             Adapter::Math(MathFunction::Constant { bits, .. }) => {
                 (Type::Float, ExprKind::Float(bits))
             }

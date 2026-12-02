@@ -173,8 +173,50 @@ defmodule NativeStdlibMap do
     Map.from_struct(struct)
   end
 
+  defp update_snapshots do
+    original = %{a: 1, b: 2}
+    callback = fn old ->
+      IO.inspect({:callback, old, original.b})
+      old + original.b
+    end
+    updated = Map.update!(traced("update map", original), traced("update key", :a),
+      traced("update function", callback))
+    IO.inspect({original.a, original.b, updated.a, updated.b})
+
+    original_tree = %{left: %{n: 1}, right: %{n: 1}}
+    tree = update_in(original_tree.left.n, &(&1 + original_tree.right.n))
+    IO.inspect({original_tree.left.n, original_tree.right.n, tree.left.n, tree.right.n})
+
+    changed = Map.update!(original, :a, &Integer.to_string/1)
+    IO.inspect({original.a, original.b, changed.a, changed.b})
+    changed_integer_keys = Map.update!(%{1 => 12, 2 => 34}, 1, &(&1 + 2))
+    IO.inspect({Map.fetch!(changed_integer_keys, 1), Map.fetch!(changed_integer_keys, 2)})
+
+    missing_from = %{update_snapshot_first: original.a, update_snapshot_second: original.b}
+    try do
+      Map.update!(missing_from, :missing, fn _ -> traced("unexpected callback", 99) end)
+    rescue
+      error in KeyError ->
+        # Either order is valid for the two keys in the rendered map.
+        prefix = "key :missing not found in:\n\n    "
+        forward = prefix <> "%{update_snapshot_first: 1, update_snapshot_second: 2}\n"
+        reverse = prefix <> "%{update_snapshot_second: 2, update_snapshot_first: 1}\n"
+        message = Exception.message(error)
+        true = (message == forward or message == reverse)
+        IO.inspect({error.key, entries(error.term)})
+    end
+
+    try do
+      Map.update!(original, :a, fn _ -> raise ArgumentError, "callback failed" end)
+    rescue
+      error in ArgumentError -> IO.puts(Exception.message(error))
+    end
+    IO.inspect({original.a, original.b})
+  end
+
   def main do
     batch_updates()
+    update_snapshots()
     list_keys()
     composite_keys()
     map = %{a: 1, b: 2, c: 3}

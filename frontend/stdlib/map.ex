@@ -1,4 +1,5 @@
 defmodule ExNative.Std.Map do
+  @compile {:no_warn_undefined, :exnative_bif}
   @moduledoc false
   # ExNative's own Map (decision 0010), written from Elixir's documented
   # behavior and observed results, and verified against Elixir's Map on BEAM
@@ -125,6 +126,10 @@ defmodule ExNative.Std.Map do
   end
 
   def update!(map, key, fun) when is_function(fun, 1) do
+    :exnative_bif.map_update(map, key, fun, &update_lookup!/3)
+  end
+
+  defp update_lookup!(map, key, fun) do
     case map do
       %{^key => value} -> :maps.put(key, fun.(value), map)
       %{} -> raise KeyError, key: key, term: map

@@ -46,6 +46,24 @@ through guarded `Map.update!/3` clauses. A later optimization can reduce
 these costs by moving uniquely held values after a successful match and
 retaining copy-on-write when a map is genuinely shared.
 
+The single-slot lowering reads and writes an atom-keyed map through one
+mutable slot when the callback returns the existing value's layout.
+Copy-on-write preserves captured aliases. The source implementation handles
+other layouts and missing keys. The integrated fixture checks operand
+evaluation order, callbacks that raise or change the value type, and the
+original values through nested aliases.
+
+The first full differential exposed an order-dependent assertion in that
+fixture. BEAM could render the two keys in the KeyError term in either
+order. The test now checks either complete permitted message and compares
+the exception's sorted payload entries. The saved control creates the two
+atoms in opposite orders, producing different raw messages and identical
+fixture output. A changed expected key is rejected under both orders.
+Both native configurations match the reference on all 139 fixture lines.
+The exact r468 `./test` passed all 74 Nix checks and five host checks in
+10m15s. The collection milestone still requires faster warmed deep-map
+updates than pinned BEAM.
+
 ## Binary fast paths (r404)
 
 The first pass changed the generated code and the binary runtime:

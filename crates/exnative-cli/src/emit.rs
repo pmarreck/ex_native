@@ -4942,6 +4942,37 @@ fn expression<'a>(
             )
             .unwrap();
         }
+        ExprKind::MapUpdateInput(input) => {
+            rust.push_str(input.name());
+            if *input != crate::analysis::map_update::Input::Previous
+                && needs_clone(expr.ty, representation)
+            {
+                rust.push_str(".clone()");
+            }
+        }
+        ExprKind::MapUpdateSame {
+            arguments,
+            update,
+            missing,
+        } => {
+            rust.push_str("{ ");
+            let bindings = [
+                "mut _update_map",
+                "_update_key",
+                "_update_callback",
+                "_update_fallback",
+            ];
+            for (argument, binding) in arguments.iter().zip(bindings) {
+                write!(rust, "let {binding} = ").unwrap();
+                expression(argument, indices, rust, line, mappings, representation);
+                rust.push_str("; ");
+            }
+            rust.push_str("if let Some(_update_slot) = crate::ExnShared::make_mut(&mut _update_map).get_mut(&_update_key) { let _update_previous = _update_slot.clone(); *_update_slot = ");
+            expression(update, indices, rust, line, mappings, representation);
+            rust.push_str("; _update_map } else { ");
+            expression(missing, indices, rust, line, mappings, representation);
+            rust.push_str(" } }");
+        }
         ExprKind::MapPut {
             map,
             key,

@@ -270,8 +270,8 @@ The isolated `Map.update!/3` prototype looked up the value and wrote it
 back through one copy-on-write map slot. Warmed deep updates took
 53.21 ms against 39.64 ms on BEAM. First output was 8.75 ms against
 247.05 ms. Its native fixture matches the reference for captured aliases,
-missing keys, callback order, and raised errors. This path is still a
-prototype.
+missing keys, callback order, and raised errors. r468 ships this path
+and passes the full suite in 10m15s.
 
 A second map prototype moved small-map child values out of their slots
 before applying the callback. It matched the reference behavior and took
