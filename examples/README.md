@@ -49,6 +49,37 @@ to the Elixir program.
   --native --small -- roundtrip "hello world"
 ```
 
+### Rust crate through C FFI
+
+Build the musl archive and link it with the Elixir example on Linux amd64.
+
+```sh
+rust_archive=$(nix build .#rust-crate-archive --no-link --print-out-paths)
+./bin/exn run examples/ffi-rust.ex --entry ExNativeRustRanks.main/0 \
+  --native --release --link-static "$rust_archive/libexnative_byte_ranks.a"
+```
+
+The Rust function reads an Elixir binary for the duration of each call and
+returns the sum of the sorted bytes weighted by their ranks. The example
+prints successful results and the `UINT64_MAX` sentinel for oversize input.
+`nix build .#rust-crate-example` packages the complete executable.
+
+### BEAM-supervised jobs
+
+Build the native worker and run the BEAM supervision example with the pinned
+Elixir toolchain.
+
+```sh
+prime_worker=$(nix build .#prime-job-worker --no-link --print-out-paths)
+nix develop --command elixir -r examples/job-runner.ex -r examples/prime-job.ex \
+  tests/etf/job-runner.exs "$prime_worker"
+```
+
+The example sends requests across a framed ETF Port. It verifies the replies,
+forces a worker exit, and verifies that the supervisor's replacement can run
+another job. See the [benchmark](../benchmarks/README.md#supervised-prime-job)
+for the warmed round-trip measurement.
+
 ### WebAssembly command
 
 Build a WASI Preview 1 command and run it with a WASI runtime.

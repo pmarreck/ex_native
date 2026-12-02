@@ -1,14 +1,23 @@
 use super::supervisor::{ChildRestart, ChildShutdown, SupervisorChild};
-use super::{Analyzer, ExprKind, FunctionId, Type, TypedExpr};
+use super::{Analyzer, ExprKind, FunctionId, TransferKind, Type, TypedExpr};
 use crate::diagnostic::{Diagnostic, Span};
 use crate::wire::ApplicationSpec;
 use std::collections::BTreeSet;
 
+pub enum ApplicationMode {
+    Temporary,
+    Transient,
+    Permanent,
+}
+
 pub struct ApplicationPlan {
     pub applications: Vec<ApplicationTree>,
+    pub mode: ApplicationMode,
     pub exit_message: Type,
     pub down_message: Type,
     pub start_errors: BTreeSet<Type>,
+    pub start_reason: Type,
+    pub exited: Type,
     pub success: Type,
     pub failure: Type,
 }
@@ -35,15 +44,22 @@ impl Analyzer<'_> {
         let ExprKind::Atom(app) = &app.kind else {
             return Err(self.reject("EXN-APP", "expected a literal application name", &app.span));
         };
-        if let [mode] = mode
-            && !matches!(&mode.kind, ExprKind::Atom(name) if name == "temporary")
-        {
-            return Err(self.reject(
-                "EXN-APP",
-                "native application startup supports :temporary",
-                &mode.span,
-            ));
-        }
+        let restart = match mode {
+            [] => ApplicationMode::Temporary,
+            [mode] => match &mode.kind {
+                ExprKind::Atom(name) if name == "temporary" => ApplicationMode::Temporary,
+                ExprKind::Atom(name) if name == "transient" => ApplicationMode::Transient,
+                ExprKind::Atom(name) if name == "permanent" => ApplicationMode::Permanent,
+                _ => {
+                    return Err(self.reject(
+                        "EXN-APP",
+                        "expected a literal application restart type",
+                        &mode.span,
+                    ));
+                }
+            },
+            _ => unreachable!("application adapter arity"),
+        };
         let mut ordered = Vec::new();
         dependency_order(
             app,
@@ -85,6 +101,7 @@ impl Analyzer<'_> {
                         span,
                     )?;
                     self.supervisor_start_errors(&tree, &mut start_errors, span)?;
+                    self.application_start_exits(&tree.start, &mut start_errors);
                     Ok(ApplicationCallback {
                         module: start.module.clone(),
                         tree,
@@ -107,9 +124,11 @@ impl Analyzer<'_> {
         let argument = self.shapes.union(callback_arguments);
         let args = self.shapes.list(Some(argument));
         let mfa = self.shapes.tuple(vec![Type::Atom, Type::Atom, args]);
-        let reason = self
+        let start_reason = self
             .shapes
             .union(std::iter::once(Type::Atom).chain(start_errors.iter().copied()));
+        let exited = self.shapes.tuple(vec![Type::Atom, start_reason]);
+        let reason = self.shapes.union([start_reason, exited]);
         let failed = self.shapes.tuple(vec![reason, mfa]);
         let application = self.shapes.tuple(vec![Type::Atom, failed]);
         let failure = self.shapes.tuple(vec![Type::Atom, application]);
@@ -126,13 +145,39 @@ impl Analyzer<'_> {
                 .union_with_tags([(success, Some("ok")), (failure, Some("error"))]),
             ExprKind::ApplicationStart(Box::new(ApplicationPlan {
                 applications,
+                mode: restart,
                 exit_message,
                 down_message,
                 start_errors,
+                start_reason,
+                exited,
                 success,
                 failure,
             })),
         ))
+    }
+
+    fn application_start_exits(&self, start: &TypedExpr, reasons: &mut BTreeSet<Type>) {
+        let ExprKind::Call(target, _) = &start.kind else {
+            unreachable!()
+        };
+        let mut pending = vec![target.clone()];
+        let mut measured = BTreeSet::new();
+        while let Some(target) = pending.pop() {
+            if measured.insert(target.clone())
+                && let Some(function) = self.lowered.get(&target)
+            {
+                function
+                    .body
+                    .walk(&mut |expression| match &expression.kind {
+                        ExprKind::Transfer(TransferKind::Exit, reason, _) => {
+                            reasons.extend(self.shapes.alternatives(&reason.ty).iter().copied());
+                        }
+                        ExprKind::Call(function, _) => pending.push(function.clone()),
+                        _ => {}
+                    });
+            }
+        }
     }
 }
 

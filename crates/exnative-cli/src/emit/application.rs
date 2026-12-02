@@ -1,5 +1,5 @@
 use super::{Mapping, Representation, coerce, expression, supervisor};
-use crate::analysis::{ApplicationPlan, FunctionId, Type};
+use crate::analysis::{ApplicationMode, ApplicationPlan, FunctionId, Type};
 use crate::shapes::Shape;
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -21,6 +21,7 @@ pub(super) fn start<'a>(
             rust.push_str("Some(");
             supervisor::emit_child(
                 &callback.tree,
+                supervisor::FactoryKind::Application,
                 indices,
                 rust,
                 line,
@@ -34,13 +35,18 @@ pub(super) fn start<'a>(
         rust.push_str(" }, ");
     }
     let signals = supervisor::signals(plan.exit_message, plan.down_message, representation);
+    let mode = match plan.mode {
+        ApplicationMode::Temporary => "Temporary",
+        ApplicationMode::Transient => "Transient",
+        ApplicationMode::Permanent => "Permanent",
+    };
     let success = coerce(
         "crate::ExnShared::new((\"ok\", List::from_values(started.into_iter())))",
         plan.success,
         result,
         shapes,
     );
-    write!(rust, "]; match NATIVE_APPLICATIONS.ensure_started(_actor, _specs, {signals}).await? {{ Ok(started) => {success}, Err(failure) => match failure.app {{ ").unwrap();
+    write!(rust, "]; match NATIVE_APPLICATIONS.ensure_started(_actor, _specs, actor_runtime::ApplicationMode::{mode}, {signals}).await? {{ Ok(started) => {success}, Err(failure) => match failure.app {{ ").unwrap();
     let Some(Shape::Tuple(failure)) = shapes.get(plan.failure) else {
         unreachable!()
     };
@@ -57,7 +63,21 @@ pub(super) fn start<'a>(
         .list_element(mfa[2])
         .flatten()
         .expect("nonempty callback argument list");
-    let reason = supervisor::startup_error_reason("failure.reason.0", failed[0], representation);
+    let raw = supervisor::startup_error_reason(
+        "failure.error.reason.0",
+        plan.start_reason,
+        representation,
+    );
+    let exited = coerce(
+        "crate::ExnShared::new((\"EXIT\", _reason))",
+        plan.exited,
+        failed[0],
+        shapes,
+    );
+    let rejected = coerce("_reason", plan.start_reason, failed[0], shapes);
+    let reason = format!(
+        "{{ let _reason = {raw}; if failure.error.exited {{ {exited} }} else {{ {rejected} }} }}"
+    );
     let error = coerce(
         &format!(
             "crate::ExnShared::new((\"error\", crate::ExnShared::new((failure.app, crate::ExnShared::new(({reason}, _mfa))))))"

@@ -19,7 +19,7 @@ pushd "$project" >/dev/null || exit
 run 0 env MIX_BUILD_PATH="$work/beam-mix" mix compile
 run 0 env MIX_BUILD_PATH="$work/beam-mix" mix run --no-start --no-compile \
     -e 'Logger.configure(level: :none); NativeAppStartup.main()'
-expect_bytes "$stdout" $'dependency started\napplication refused startup\nstartup failure carried callback and arguments\ntrue\ndependency started\n{:ok, [:native_app_dep]}\napplication refused startup\nstartup failure carried callback and arguments\ntrue\napplication started\n17\n{:ok, [:native_app_startup]}\n{:ok, []}\ntrue\n'
+expect_bytes "$stdout" $'dependency started\ntrue\ndependency started\napplication refused startup\nstartup failure carried callback and arguments\ntrue\ndependency started\n{:ok, [:native_app_dep]}\napplication refused startup\nstartup failure carried callback and arguments\ntrue\napplication started\n17\n{:ok, [:native_app_startup]}\n{:ok, []}\ntrue\n'
 cp "$stdout" "$work/application-startup.beam.out" || exit
 popd >/dev/null || exit
 

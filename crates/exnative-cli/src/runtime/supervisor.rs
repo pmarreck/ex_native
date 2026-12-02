@@ -41,13 +41,13 @@ pub struct Signals<M, R> {
 }
 
 type Starting<'a, R> = Pin<Box<dyn Future<Output = Result<Option<ActorId>, R>> + Send + 'a>>;
-type Factory<M, R, D> = Box<dyn for<'a> Fn(&'a Actor<M, R, D>) -> Starting<'a, R> + Send + Sync>;
+type Factory<M, R, D, E> = Box<dyn for<'a> Fn(&'a Actor<M, R, D>) -> Starting<'a, E> + Send + Sync>;
 
-pub struct ChildSpec<M, R: ExitReason, D> {
+pub struct ChildSpec<M, R: ExitReason, D, E = R> {
     pub id: &'static str,
     pub restart: Restart,
     pub shutdown: Shutdown,
-    pub start: Factory<M, R, D>,
+    pub start: Factory<M, R, D, E>,
 }
 
 pub struct StartFailure<R> {

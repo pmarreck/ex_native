@@ -4,6 +4,7 @@ set -uo pipefail
 # shellcheck source=tests/cli-helpers.sh
 source "$1" || exit
 applications=$(realpath -e "$2") && peer=$(realpath -e "$3") || exit
+job_runner=$(realpath -e "$4") && prime_job=$(realpath -e "$5") && job_oracle=$(realpath -e "$6") || exit
 setup etf
 
 artifact() {
@@ -32,6 +33,11 @@ check_graph binary '(.adapters | has("ExNative.ETF.serve_binary/1")) and
 check_graph integer '(.adapters | has("ExNative.ETF.serve_integer/1")) and (.dependencies == ["ibig"])'
 check_graph atom '(.adapters | has("ExNative.ETF.serve_atom/2")) and (.dependencies == [])'
 check_graph term '(.adapters | has("ExNative.ETF.serve_term/2")) and (.dependencies == ["ibig"])'
+prime=$(artifact prime executable) || exit
+run 0 elixir -r "$job_runner" -r "$prime_job" "$job_oracle" "$prime"
+expect_bytes "$stdout" $'Correlated ETF jobs and supervised port replacement matched pinned BEAM\n'
+expect_bytes "$stderr" $'ETF: integer outside i64\n'
+check_graph prime '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []'
 
 # Keep arbitrary bytes in files. Each argument is the escaped text for one frame.
 write_frames() {

@@ -53,6 +53,7 @@ pub enum RootOutcome<T, R> {
 pub trait ExitReason: Clone + Send + Sync + 'static {
     fn atom(name: &'static str) -> Self;
     fn atom_name(&self) -> Option<&'static str>;
+    fn diagnostic(&self) -> String;
 }
 
 impl ExitReason for &'static str {
@@ -63,7 +64,30 @@ impl ExitReason for &'static str {
     fn atom_name(&self) -> Option<&'static str> {
         Some(*self)
     }
+
+    fn diagnostic(&self) -> String {
+        (*self).to_owned()
+    }
 }
+
+#[derive(Clone, Copy)]
+pub enum ApplicationMode {
+    Temporary,
+    Transient,
+    Permanent,
+}
+
+impl ApplicationMode {
+    pub(super) fn stops_runtime<R: ExitReason>(self, reason: &R) -> bool {
+        match self {
+            Self::Temporary => false,
+            Self::Transient => reason.atom_name() != Some("normal"),
+            Self::Permanent => true,
+        }
+    }
+}
+
+const ROOT_PROCESS: u64 = 1;
 
 fn parse_worker_count(name: &str, value: &OsStr) -> io::Result<NonZeroUsize> {
     value
@@ -223,7 +247,7 @@ fn run_actor_runtime<M, R: ExitReason, D: Default, T>(
     static RUNTIMES: AtomicU64 = AtomicU64::new(1);
     let system = Arc::new(ActorSystem {
         identity: fresh_id(&RUNTIMES)?,
-        next_process: AtomicU64::new(1),
+        next_process: AtomicU64::new(ROOT_PROCESS),
         next_reference: AtomicU64::new(1),
         tasks: Mutex::new(ActorTasks {
             closing: false,
@@ -231,6 +255,7 @@ fn run_actor_runtime<M, R: ExitReason, D: Default, T>(
             endpoints: BTreeMap::new(),
             names: BTreeMap::new(),
             monitors: BTreeMap::new(),
+            application_failure: None,
         }),
         completed: Notify::new(),
     });
@@ -249,6 +274,10 @@ fn run_actor_runtime<M, R: ExitReason, D: Default, T>(
             io::ErrorKind::TimedOut,
             "actor shutdown timed out",
         ));
+    }
+    if let Some((failure, app, reason)) = system.tasks.lock().unwrap().application_failure.take() {
+        let reason = reason.diagnostic();
+        return Err(io::Error::other(format!("{failure}: {app}: {reason}")));
     }
     Ok(result)
 }
@@ -313,6 +342,7 @@ struct ActorTasks<M, R: ExitReason> {
     endpoints: BTreeMap<u64, ProcessRecord<M, R>>,
     names: BTreeMap<&'static str, ActorId>,
     monitors: BTreeMap<u64, Monitor<M, R>>,
+    application_failure: Option<(&'static str, &'static str, R)>,
 }
 
 struct ProcessRecord<M, R: ExitReason> {
@@ -323,6 +353,7 @@ struct ProcessRecord<M, R: ExitReason> {
     watched_by: BTreeSet<u64>,
     links: BTreeMap<u64, ExitMessage<M, R>>,
     trap_exit: bool,
+    applications: Vec<(&'static str, ApplicationMode)>,
     #[cfg(feature = "tcp")]
     tcp: super::tcp_runtime::TcpOwner,
     #[cfg(feature = "udp")]
@@ -353,6 +384,19 @@ enum MonitorKind {
 }
 
 impl<M, R: ExitReason> ActorTasks<M, R> {
+    fn fail_application(&mut self, failure: &'static str, app: &'static str, reason: R) {
+        // Commit the fatal outcome before terminal messages become visible.
+        // Waking the root directly also works when it traps ordinary exits.
+        if let Some(root) = self.endpoints.get(&ROOT_PROCESS)
+            && !self.closing
+            && self.application_failure.is_none()
+        {
+            self.application_failure = Some((failure, app, reason));
+            let _ = root.signals.received_exit.set(R::atom(failure));
+            root.signals.ready.notify_one();
+        }
+    }
+
     fn add_link(&mut self, first: ActorId, second: ActorId, message: ExitMessage<M, R>) {
         for (pid, peer) in [(first, second), (second, first)] {
             self.endpoints
@@ -555,6 +599,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
             watched_by: BTreeSet::new(),
             links: BTreeMap::new(),
             trap_exit: false,
+            applications: Vec::new(),
             #[cfg(feature = "tcp")]
             tcp: super::tcp_runtime::TcpOwner::default(),
             #[cfg(feature = "udp")]
@@ -605,6 +650,40 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
 
     pub fn mark_exit(&self, reason: R) {
         let _ = self.signals.source_exit.set(reason);
+    }
+
+    pub(super) fn track_application_root(
+        &self,
+        pid: ActorId,
+        app: &'static str,
+        mode: ApplicationMode,
+    ) -> bool {
+        if pid.runtime != self.system.identity {
+            return false;
+        }
+        let mut tasks = self.system.tasks.lock().unwrap();
+        let Some(record) = tasks.endpoints.get_mut(&pid.process) else {
+            return false;
+        };
+        record.applications.push((app, mode));
+        true
+    }
+
+    pub(super) fn untrack_application_root(&self, pid: ActorId, app: &'static str) {
+        let mut tasks = self.system.tasks.lock().unwrap();
+        if pid.runtime == self.system.identity
+            && let Some(record) = tasks.endpoints.get_mut(&pid.process)
+        {
+            record.applications.retain(|(name, _)| *name != app);
+        }
+    }
+
+    pub(super) fn fail_application(&self, failure: &'static str, app: &'static str, reason: R) {
+        self.system
+            .tasks
+            .lock()
+            .unwrap()
+            .fail_application(failure, app, reason);
     }
 
     pub fn link(&self, pid: ActorId, message: ExitMessage<M, R>) -> bool {
@@ -820,6 +899,13 @@ impl<M, R: ExitReason> ProcessCompletion<M, R> {
             .or_else(|| terminal_panic.then(|| R::atom("exnative_panic")))
             .or_else(|| self.signals.source_exit.get().cloned())
             .unwrap_or_else(|| R::atom(if tasks.closing { "shutdown" } else { "normal" }));
+        if let Some((app, _)) = process
+            .applications
+            .into_iter()
+            .find(|(_, mode)| mode.stops_runtime(&reason))
+        {
+            tasks.fail_application("application_terminated", app, reason.clone());
+        }
         for (peer, message) in process.links {
             if let Some(record) = tasks.endpoints.get_mut(&peer) {
                 record.links.remove(&pid.process);

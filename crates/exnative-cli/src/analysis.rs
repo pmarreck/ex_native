@@ -45,7 +45,7 @@ use std::fmt;
 use std::rc::Rc;
 
 pub use app_env::{EnvCell, EnvKey};
-pub use application::ApplicationPlan;
+pub use application::{ApplicationMode, ApplicationPlan};
 pub use bit_build::{BitPart, BitPartKind};
 pub use dictionary::DictAction;
 pub use gen_server::{GenServerStartPlan, RequestKind, ServerEvent, ServerReply, ServerRequest};

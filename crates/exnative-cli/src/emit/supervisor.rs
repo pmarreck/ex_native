@@ -22,7 +22,15 @@ pub(super) fn start<'a>(
     let shapes = representation.shapes;
     rust.push_str("{ use actor_runtime::supervisor; let _children: Vec<supervisor::ChildSpec<ActorMessage, ActorExitReason, ActorDictionary>> = vec![");
     for child in &plan.children {
-        emit_child(child, indices, rust, line, mappings, representation);
+        emit_child(
+            child,
+            FactoryKind::Supervisor,
+            indices,
+            rust,
+            line,
+            mappings,
+            representation,
+        );
         rust.push_str(", ");
     }
     let strategy = match plan.strategy {
@@ -79,8 +87,14 @@ pub(super) fn signals(
     )
 }
 
+pub(super) enum FactoryKind {
+    Supervisor,
+    Application,
+}
+
 pub(super) fn emit_child<'a>(
     child: &'a SupervisorChild,
+    factory: FactoryKind,
     indices: &BTreeMap<&FunctionId, usize>,
     rust: &mut String,
     line: usize,
@@ -108,11 +122,18 @@ pub(super) fn emit_child<'a>(
     }
     rust.push_str("Box::pin(async move { match ");
     emit_protected(&child.start, indices, rust, line, mappings, representation);
-    let decoded = startup_result("_value", child.start.ty, representation);
+    let mut decoded = startup_result("_value", child.start.ty, representation);
     let raised = actor_exit_reason("_error", representation);
+    let error = match factory {
+        FactoryKind::Supervisor => raised,
+        FactoryKind::Application => {
+            decoded = format!("({decoded}).map_err(application::StartError::rejected)");
+            format!("application::StartError {{ reason: {raised}, exited: true }}")
+        }
+    };
     write!(
         rust,
-        " {{ Ok(_value) => {decoded}, Err(_error) => Err({raised}) }} }}) }}) }} }}"
+        " {{ Ok(_value) => {decoded}, Err(_error) => Err({error}) }} }}) }}) }} }}"
     )
     .unwrap();
 }

@@ -54,6 +54,10 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 
 ## Independent OTP behavior
 
+- [ ] Qualify application restart modes, BEAM-supervised native jobs, and Rust library interoperation (owner approval 2026-12-02; progress: docs/local/20261202-otp-deployment/STATUS.md; context: docs/plan_context/otp-behaviours.md).
+	- [ ] Track the application root's exit and extend Application.ensure_all_started/2 to the :permanent and :transient modes, with deterministic tests of each restart type (context: docs/compatibility.md#application-startup).
+	- [ ] Qualify a BEAM-supervised native job runner using the existing ETF port boundary, with request correlation, failure and restart tests, and measured speed on a representative compute job (owner use case 2026-12-02; context: docs/plan_context/otp-behaviours.md).
+	- [ ] Prove simple Rust-crate interop through the existing C ABI and static linking, and evaluate existing BEAM NIF compatibility separately (owner use case 2026-12-02; context: docs/plan_context/otp-behaviours.md).
 - [ ] Verify independently implemented OTP behavior in the supported scope with BEAM differential tests, documenting the cooperative scheduler and fault boundaries (owner direction 2026-11-30; context: docs/plan_context/otp-behaviours.md).
 	- [x] Run a supervised OTP application through runtime configuration, GenServer messaging, dependency-ordered startup and crash recovery, comparing the same application with pinned BEAM and enforcing complete zero-original-code evidence (owner approval 2026-12-02; verified r484, 2026-12-02 13:33 EST; context: docs/plan_context/otp-behaviours.md).
 		- [x] Give each actor its own process dictionary and evaluate config/runtime.exs before the actor entry runs (verified 2026-12-02 in both Nix configurations; context: docs/plan_context/otp-behaviours.md).
@@ -63,12 +67,12 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 		- [x] Implement GenServer.stop/1,2,3, {:stop, ...} returns, terminate/2, and Logger crash report text (verified r484, 2026-12-02 13:33 EST).
 		- [x] Integrate GenServer child specifications with the native supervisor and verify crash replacement and sibling progress (verified r484, 2026-12-02 13:33 EST).
 		- [x] Start applications natively from their .app specifications in dependency order through Application.ensure_all_started/1,2 in the default and explicit :temporary modes (verified 2026-12-02 in both Nix configurations; context: docs/plan_context/otp-behaviours.md).
-	- [ ] Track the application root's exit and extend Application.ensure_all_started/2 to the :permanent and :transient modes, with deterministic tests of each restart type (context: docs/compatibility.md#application-startup).
 	- [ ] Bind exception structs in catch :error clauses, and rescue bindings of a class the protected code raises both as a struct and natively.
 	- [ ] Give Exception.message/1 a message/1 that may raise or return a non-binary, describing the failure as Exception.message/1 does.
 	- [x] Should the next GenServer milestone use Elixir source or the previously chosen Rust runtime implementation? Answer: keep the Rust runtime implementation and verify the public APIs against pinned BEAM (context: docs/plan_context/otp-behaviours.md, decided 2026-12-02 11:08 EST).
 	- [ ] Apply blame/2 for raised exception modules other than KeyError, which are rejected today, passing a stacktrace only where blame/2 uses it.
 	- [ ] Support raise/1 with an exception struct value, such as `raise %Overdrawn{}`, which native raise rejects as a non-binary message.
+- [ ] Complete the documented public Erlang `stdlib` contract against pinned OTP documentation and test suites, with independent implementations and native BEAM differentials (separate delegated goal, owner approval 2026-12-02; progress: docs/local/erlang-stdlib/progress.md; context: docs/plan_context/erlang-native-coverage.md).
 - [ ] Use the existing Erlang abstract-code translator as a development probe while the independent Erlang frontend and OTP modules land (context: docs/plan_context/erlang-native-coverage.md).
 	- [ ] Close the native gaps the oracle survey finds, adding each newly native function to the manifest (context: docs/plan_context/erlang-native-coverage.md).
 		- [ ] Compile grapheme segmentation through unicode_util and unicode:characters_to_list/1,2 natively, which every `string` function needs.
@@ -78,8 +82,6 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 	- [ ] Add singleton atom types so a case clause on a literal atom narrows the remaining alternatives, which library idioms such as `case :os.getenv(name) do false -> default; value -> List.to_string(value) end` need (context: docs/plan_context/phoenix-application.md).
 	- [ ] Support Erlang `catch` expressions, which need a native stacktrace value for errors.
 	- [ ] Lower `erlang:error/1` reasons that Elixir converts into other exceptions, such as `badarg` and `{badkey, Key}`, to those exceptions.
-	- [ ] Qualify a BEAM-supervised native job runner using the existing ETF port boundary, with request correlation, failure and restart tests, and measured speed on a representative compute job (owner use case 2026-12-02; context: docs/plan_context/otp-behaviours.md).
-	- [ ] Prove simple Rust-crate interop through the existing C ABI and static linking, and evaluate existing BEAM NIF compatibility separately (owner use case 2026-12-02; context: docs/plan_context/otp-behaviours.md).
 
 ## Future framework compatibility
 

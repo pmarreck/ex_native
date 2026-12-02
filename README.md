@@ -67,10 +67,16 @@ walk follows direct calls, captures, protocol implementations, and the
 functions a module can receive through dispatch where its name appears as a
 value. Application environment reads and writes with literal application
 and key atoms start from the project's configuration over each
-application's `.app` defaults. This does not provide automatic OTP
-application startup, `config/runtime.exs` evaluation, or general framework
-compatibility.
-The qualified project fixture uses local path dependencies on Linux AMD64.
+application's `.app` defaults. Supported `config/runtime.exs` scripts run
+before the entry. Actor programs can start declared applications and their
+dependencies with `Application.ensure_all_started/1,2`. The qualified project
+fixtures use local path dependencies on Linux AMD64.
+
+Macros and Mix compilation run at build time. A reached attempt to load
+BEAM modules or evaluate Elixir source at runtime produces a compilation
+diagnostic. Calls through module-valued parameters work when the compiler
+can resolve the module from the caller. Runtime loading of C libraries uses
+the separate [shared-library interface](docs/compatibility.md#c-interoperability).
 
 Settings such as the target come from the first of the command line, the
 environment (`EXN_TARGET`), the project's `exnative.json`, and the global

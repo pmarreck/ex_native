@@ -160,18 +160,17 @@ replaces the translator.
 ## Supervised native job runners
 
 The owner identified CPU-intensive jobs delegated by an OTP application as
-a use case on 2026-12-02. A BEAM supervisor already runs an ExNative worker
-as a port with framed ETF request and reply messages and restarts the worker
-after a failure. That process boundary gives the BEAM application a way to
-observe and recover from a native executable exit. A follow-on fixture can
-apply the same boundary to a supervised job runner and measure throughput,
-latency and restart behavior. See [the existing ETF coverage](../compatibility.md#beam-interoperability).
+a use case on 2026-12-02. The job runner uses a BEAM-owned port and an OTP
+supervisor to observe and recover from a native executable exit. Opaque ETF
+references identify concurrent callers. The worker runs one CPU job at a
+time. The [prime job benchmark](../benchmarks/README.md#supervised-prime-job)
+records warmed round-trip performance against the same BEAM function.
 
-For Rust libraries, first qualify a small C ABI wrapper around a Rust crate
-compiled to a static library and called through ExNative's existing FFI.
-Record the build inputs and what the wrapper owns at the call boundary.
-Existing BEAM NIFs have a separate compatibility question around their VM
-API and term representation. See [the existing FFI coverage](../compatibility.md#c-interoperability).
+The Rust example uses a `no_std` Cargo crate packaged as an object archive
+and called through the existing C ABI. The pinned BEAM NIF probe confirms
+the VM symbols and term handling that a NIF needs. The compatibility
+decision is to qualify the plain C ABI for native library interop and use
+BEAM to host existing NIFs. [Interoperability checks](../compatibility.md#c-interoperability)
 
 ## Original recommendation
 

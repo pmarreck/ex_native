@@ -1892,6 +1892,7 @@
       etfIntegerWorker = applicationFor ./examples "etf-integer-worker" "ExNativeEtfIntegerWorker.main/0" bigintVendor;
       etfAtomWorker = applicationFor ./examples "etf-atom-worker" "ExNativeEtfAtomWorker.main/0" null;
       etfTermWorker = applicationFor ./examples "etf-term-worker" "ExNativeEtfTermWorker.main/0" bigintVendor;
+      primeJobWorker = applicationFor ./examples "prime-job" "ExNativePrimeJob.main/0" bigintVendor;
       # The extractor and its selection only, so unrelated fixture edits do not
       # regenerate the upstream fixtures.
       upstreamExtractor = pkgs.lib.fileset.toSource {
@@ -2446,7 +2447,8 @@
           integer = etfIntegerWorker;
           atom = etfAtomWorker;
           term = etfTermWorker;
-        }} ${./tests/etf/peer.exs}
+          prime = primeJobWorker;
+        }} ${./tests/etf/peer.exs} ${./examples/job-runner.ex} ${./examples/prime-job.ex} ${./tests/etf/job-runner.exs}
         touch "$out"
       '';
       cFixtures = pkgs.pkgsMusl.stdenv.mkDerivation {
@@ -2475,6 +2477,34 @@
         ryu = floatShort;
         cArchives = [ "${cFixtures}/libexnative-fixture.a" ];
       };
+      rustCrateArchive = pkgs.runCommand "exnative-byte-ranks-archive" {
+        nativeBuildInputs = [ rust pkgs.binutils ];
+      } ''
+        export CARGO_HOME="$TMPDIR/cargo"
+        export CARGO_TARGET_DIR="$TMPDIR/target"
+        cargo rustc --manifest-path ${./examples/rust-crate}/Cargo.toml \
+          --frozen --offline --release --target ${target} --lib -- \
+          -Ccodegen-units=1 -Cpanic=abort --emit=obj="$TMPDIR/byte-ranks.o"
+        nm -u "$TMPDIR/byte-ranks.o" > undefined
+        if grep -Ev ' U (memcpy|memset)$' undefined; then exit 1; fi
+        mkdir -p "$out"
+        ar rcs "$out/libexnative_byte_ranks.a" "$TMPDIR/byte-ranks.o"
+      '';
+      rustCrateExample = applicationWith ./examples "ffi-rust" "ExNativeRustRanks.main/0" {
+        cargoVendor = bigintVendor;
+        cArchives = [ "${rustCrateArchive}/libexnative_byte_ranks.a" ];
+      };
+      nifProbe = pkgs.stdenv.mkDerivation {
+        pname = "exnative-beam-nif-probe";
+        version = "0";
+        dontUnpack = true;
+        buildPhase = ''
+          "$CC" -std=c11 -O2 -fPIC -shared -I${beam.erlang}/lib/erlang/usr/include ${./tests/ffi/nif.c} -o probe.so
+        '';
+        installPhase = ''
+          install -Dm755 probe.so "$out/probe.so"
+        '';
+      };
       sharedLibraries = pkgs.stdenv.mkDerivation {
         pname = "exnative-shared-fixtures";
         version = "0";
@@ -2500,6 +2530,19 @@
       } ''
         bash ${./tests/ffi/check.sh} ${./tests/cli-helpers.sh} ${compiler}/bin/exn ${./tests/ffi/scalars.ex} \
           ${cScalars} ${cScalars.evidence} ${cFixtures}/oracle ${./tests/ffi/callbacks.ex} ${cCallbacks}
+        env -i PATH=/unavailable ${rustCrateExample} > rust-crate.actual
+        printf '%s\n' 1819 0 2147516416 18446744073709551615 14 1819 true > rust-crate.expected
+        diff -u rust-crate.expected rust-crate.actual
+        readelf -lW ${rustCrateExample} > rust-crate.headers
+        if grep -Eq 'INTERP|/nix/store/' rust-crate.headers; then exit 1; fi
+        nm -D ${nifProbe}/probe.so > nif.symbols
+        grep -E ' T nif_init$' nif.symbols
+        for symbol in enif_get_int enif_make_int enif_make_badarg; do
+          grep -F " U $symbol" nif.symbols
+        done
+        ERL_FLAGS='+S 2:2 +fnu' elixir -r ${./tests/ffi/nif.ex} -e 'ExNativeNifProbe.main()' -- ${nifProbe}/probe
+        if exn check ${./tests/ffi/nif.ex} --native --entry ExNativeNifProbe.main/0 --diagnostics json 2> nif.rejected; then exit 1; fi
+        jq -e '.code == "EXN-CALL" and .message == "no native definition or adapter for erlang.load_nif/2"' nif.rejected
         readelf -lW ${sharedLibraryApplication} | grep -F '[Requesting program interpreter: /lib64/ld-linux-x86-64.so.2]'
         readelf -dW ${sharedLibraryApplication} > dynamic
         if grep -Eq '\((RPATH|RUNPATH)\)|/nix/store/' dynamic; then exit 1; fi
@@ -2715,6 +2758,9 @@
       packages.${system} = macosPackages // {
         math-libc-example = mathLibcExample;
         default = labeledCompiler;
+        prime-job-worker = primeJobWorker;
+        rust-crate-archive = rustCrateArchive;
+        rust-crate-example = rustCrateExample;
         path-export = pathExport;
         inherit m0;
         hello = applications.hello;

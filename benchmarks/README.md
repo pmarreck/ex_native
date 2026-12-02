@@ -342,3 +342,29 @@ A separate five-launch run of `r256-e8f68a` at 128 logical CPUs measured the
 Mandelbrot workload at 15.440 / 519.802 ms to first output and 16.708 /
 29.957 ms warmed. Its matching single-CPU warmed medians were 278.367 /
 784.040 ms.
+## Supervised prime job
+
+The [job runner benchmark](job-runner.exs) compares the same trial-division
+function on pinned BEAM and through a persistent ExNative worker supervised
+by BEAM. Each job counts the 78,498 primes through 1,000,000. The native
+measurement includes the synchronous GenServer call and packet-4 ETF round
+trip. The benchmark warms each engine three times and verifies every result.
+It reports 11 alternating-order samples per engine. Worker startup is outside
+the timed interval.
+
+```sh
+prime_worker=$(nix build .#prime-job-worker --no-link --print-out-paths)
+nix develop --command taskset -c 63 env ERL_FLAGS='+S 1:1' elixir \
+  -r examples/job-runner.ex -r examples/prime-job.ex \
+  benchmarks/job-runner.exs "$prime_worker"
+```
+
+Measured on Linux amd64, AMD Ryzen Threadripper 3990X, Elixir 1.20.5 and OTP
+28.5.0.8, with 1 or 12 available physical cores. Each run had one job in
+flight. Times are median wall milliseconds with minimum and maximum in
+parentheses.
+
+| Cores | Direct BEAM | Supervised native |
+| ---: | ---: | ---: |
+| 1 | 332.20 (331.54–333.31) | 329.90 (329.47–330.86) |
+| 12 | 331.31 (330.51–333.10) | 331.35 (328.88–335.29) |
