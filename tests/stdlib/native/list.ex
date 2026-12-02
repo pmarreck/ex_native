@@ -11,6 +11,7 @@ defmodule NativeStdlibList do
     positions()
     printable()
     large_stable_sort()
+    conversions()
   end
 
   defp endpoints do
@@ -121,5 +122,48 @@ defmodule NativeStdlibList do
     Enum.reduce(sorted, 0, fn {key, index}, accumulator ->
       rem(33 * accumulator + 257 * key + index, 1_000_000_007)
     end)
+  end
+
+  defp conversions do
+    IO.inspect({List.to_integer(~c"+123"), List.to_integer(~c"-0"), List.to_integer(~c"Ff", 16)})
+    IO.inspect({List.to_integer(~c"9223372036854775808"), List.to_integer(~c"-9223372036854775809")})
+    IO.inspect(List.to_integer(Enum.map(~c"12345", &(&1 + 1))))
+
+    for chars <- [[], ~c"+", [49, 0], [49, 257], [49, :bad], ~c"1_000"] do
+      conversion_result(fn -> List.to_integer(chars) end)
+    end
+    conversion_result(fn -> List.to_integer(~c"invalid", 37) end)
+
+    for chars <- [
+          ~c"1,0", ~c"-0.0", ~c"1.0e-400", ~c"1.7976931348623157e308",
+          ~c"1.7976931348623159e308", ~c".5", ~c"1.0e+", [49, 46, 48, 0, 50],
+          [49, 46, 48, 0, :bad]
+        ] do
+      conversion_result(fn ->
+        <<bits::64>> = <<List.to_float(chars)::float-64>>
+        bits
+      end)
+    end
+
+    IO.inspect(List.to_tuple([conversion_operand(:first), conversion_operand(42), conversion_operand("third")]))
+    IO.inspect(convert_pair([42, :tag | conversion_empty()]))
+    IO.inspect(List.to_tuple(conversion_empty()))
+    IO.inspect(List.to_tuple([]))
+  end
+
+  defp conversion_result(fun) do
+    try do
+      IO.inspect(fun.())
+    rescue
+      error in ArgumentError -> IO.puts(Exception.message(error))
+    end
+  end
+
+  defp conversion_operand(value), do: IO.inspect(value)
+  defp convert_pair(list), do: List.to_tuple(list)
+
+  defp conversion_empty do
+    IO.puts("empty list returned")
+    []
   end
 end

@@ -908,6 +908,13 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     if parsing || formatting {
         emit_radix(&mut rust, representation, parsing, formatting);
     }
+    if program
+        .reachability
+        .capabilities
+        .contains_key("charlist-float-parsing")
+    {
+        rust.push_str(include_str!("runtime/float_chars.rs"));
+    }
     if equality.mixed_numeric || order.mixed_numeric || has_mixed_numeric_comparison(program) {
         rust.push_str(include_str!("runtime/compare_float.rs"));
         rust.push('\n');
@@ -2630,6 +2637,34 @@ fn optional_integer(name: &str, ty: Type, shapes: &Shapes) -> String {
     }
 }
 
+fn charlist_bytes(name: &str, ty: Type, representation: Representation<'_>) -> String {
+    if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, representation.shapes.get(ty)) {
+        let mut expression = format!("match &{name} {{ ");
+        for (variant, member) in members.iter().enumerate() {
+            let body = charlist_bytes("items", *member, representation);
+            write!(expression, "Shape{id}::V{variant}(items) => {body}, ").unwrap();
+        }
+        expression.push('}');
+        return expression;
+    }
+    let element = representation.shapes.list_element(ty).flatten();
+    let Some(element) = element.filter(|ty| {
+        representation
+            .shapes
+            .alternatives(ty)
+            .contains(&Type::Integer)
+    }) else {
+        return "None".into();
+    };
+    let optional = optional_integer("item", element, representation.shapes);
+    let byte = if representation.bigint {
+        "match number { Integer::Small(value) => u8::try_from(*value).ok(), Integer::Big(_) => None }"
+    } else {
+        "u8::try_from(*number).ok()"
+    };
+    format!("{name}.iter().map(|item| ({optional}).and_then(|number| {byte})).collect()")
+}
+
 fn float_operand(variable: &str, ty: Type, bigint: bool) -> String {
     match ty {
         Type::Float => format!("f64::from_bits({variable}.0)"),
@@ -4316,11 +4351,37 @@ fn expression<'a>(
             }
             rust.push_str("?.to_bits()) }");
         }
+        ExprKind::ListFloatParse(value) => {
+            rust.push_str("{ let _chars = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let bytes = charlist_bytes("_chars", value.ty, representation);
+            write!(rust, "; parse_charlist_float({bytes})? }}").unwrap();
+        }
         ExprKind::IntegerRadix {
             operation,
             value,
             radix,
         } => {
+            if *operation == RadixOp::ParseChars {
+                rust.push_str("{ let _chars = ");
+                expression(value, indices, rust, line, mappings, representation);
+                rust.push_str("; let _base = ");
+                if let Some(radix) = radix {
+                    expression(radix, indices, rust, line, mappings, representation);
+                } else if representation.bigint {
+                    rust.push_str("Integer::Small(10)");
+                } else {
+                    rust.push_str("10i64");
+                }
+                let bytes = charlist_bytes("_chars", value.ty, representation);
+                write!(
+                    rust,
+                    "; let _radix = required_radix(_base)?; let _text: Option<Vec<u8>> = {bytes}"
+                )
+                .unwrap();
+                rust.push_str("; parse_integer_digits(&_text.ok_or(RuntimeError::InvalidIntegerText)?, _radix)? }");
+                return;
+            }
             if *operation == RadixOp::Format
                 && (value.ty != Type::Integer
                     || radix
@@ -4368,6 +4429,7 @@ fn expression<'a>(
             match operation {
                 RadixOp::Parse => rust.push_str("parse_integer("),
                 RadixOp::Format => rust.push_str("format_integer("),
+                RadixOp::ParseChars => unreachable!("charlists use byte collection"),
             }
             if borrow {
                 rust.push('(');

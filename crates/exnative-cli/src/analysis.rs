@@ -8,6 +8,7 @@ mod etf;
 mod exception;
 mod inspection;
 mod known_atoms;
+mod list_convert;
 mod list_sort;
 pub(crate) mod map_update;
 mod maps;
@@ -294,6 +295,7 @@ pub enum Adapter {
     ListPredicate(ListPredicate),
     ListMember,
     ListWrap,
+    ListToTuple,
     ListImproper,
     ListDedup,
     Transfer(TransferKind),
@@ -304,6 +306,10 @@ pub enum Adapter {
     Math(MathFunction),
     ParseInteger,
     ParseIntegerRadix,
+    ParseIntegerChars {
+        explicit: bool,
+    },
+    ParseFloatChars,
     ParseIntegerPrefix {
         explicit: bool,
     },
@@ -429,6 +435,7 @@ pub enum FloatOp {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum RadixOp {
     Parse,
+    ParseChars,
     Format,
 }
 
@@ -620,6 +627,7 @@ impl Adapter {
             ("Map", "new", 2) => Some(Self::Iterate(Iteration::MapNew)),
             ("lists", "member", 2) => Some(Self::ListMember),
             ("List", "wrap", 1) => Some(Self::ListWrap),
+            ("List", "to_tuple", 1) | ("erlang", "list_to_tuple", 1) => Some(Self::ListToTuple),
             ("List", "improper?", 1) => Some(Self::ListImproper),
             ("Enum", "dedup", 1) => Some(Self::ListDedup),
             ("Enum", "find_index", 2) => Some(Self::ListPredicate(ListPredicate::FindIndex)),
@@ -661,6 +669,11 @@ impl Adapter {
             ("String", "to_integer", 2) | ("erlang", "binary_to_integer", 2) => {
                 Some(Self::ParseIntegerRadix)
             }
+            ("List", "to_integer", arity @ (1 | 2))
+            | ("erlang", "list_to_integer", arity @ (1 | 2)) => Some(Self::ParseIntegerChars {
+                explicit: arity == 2,
+            }),
+            ("List", "to_float", 1) | ("erlang", "list_to_float", 1) => Some(Self::ParseFloatChars),
             ("erlang", "monotonic_time", 0) => Some(Self::ClockTime {
                 clock: Clock::Monotonic,
                 unit: false,
@@ -931,6 +944,7 @@ impl Adapter {
             Self::ListPredicate(ListPredicate::FindIndex) => "Enum.find_index/2",
             Self::ListMember => "lists.member/2",
             Self::ListWrap => "List.wrap/1",
+            Self::ListToTuple => "List.to_tuple/1",
             Self::ListImproper => "List.improper?/1",
             Self::ListDedup => "Enum.dedup/1",
             Self::ListPredicate(ListPredicate::SplitWith) => "Enum.split_with/2",
@@ -989,6 +1003,9 @@ impl Adapter {
             Self::RangeNew { step: true } => "Range.new/3",
             Self::ParseInteger => "String.to_integer/1",
             Self::ParseIntegerRadix => "String.to_integer/2",
+            Self::ParseIntegerChars { explicit: false } => "List.to_integer/1",
+            Self::ParseIntegerChars { explicit: true } => "List.to_integer/2",
+            Self::ParseFloatChars => "List.to_float/1",
             Self::ParseIntegerPrefix { explicit: false } => "Integer.parse/1",
             Self::ParseIntegerPrefix { explicit: true } => "Integer.parse/2",
             Self::FormatInteger => "Integer.to_string/1",
@@ -1184,9 +1201,11 @@ impl Adapter {
             Self::FloatUnary(_) | Self::FloatBinary(_) => "float-arithmetic",
             Self::Math(MathFunction::Constant { .. }) => "math-constants",
             Self::Math(MathFunction::Libm { .. }) => "portable-math",
-            Self::ParseInteger | Self::ParseIntegerRadix | Self::ParseIntegerPrefix { .. } => {
-                "integer-parsing"
-            }
+            Self::ParseInteger
+            | Self::ParseIntegerRadix
+            | Self::ParseIntegerPrefix { .. }
+            | Self::ParseIntegerChars { .. } => "integer-parsing",
+            Self::ParseFloatChars => "charlist-float-parsing",
             Self::FormatInteger
             | Self::FormatIntegerRadix
             | Self::FormatIntegerCharlist
@@ -1203,6 +1222,7 @@ impl Adapter {
             Self::ListPredicate(ListPredicate::FindIndex) => "enum-find-index",
             Self::ListMember => "list-membership",
             Self::ListWrap => "typed-list",
+            Self::ListToTuple => "typed-tuple",
             Self::ListImproper => "improper-list-test",
             Self::ListDedup => "enum-dedup",
             Self::ListPredicate(ListPredicate::SplitWith) => "enum-split-with",
@@ -1819,6 +1839,7 @@ impl TypedExpr {
             | ExprKind::SplitWords(value)
             | ExprKind::ListWrap { value, .. }
             | ExprKind::ListIntegerKeySort(value)
+            | ExprKind::ListFloatParse(value)
             | ExprKind::ListImproper(value)
             | ExprKind::ListDedup { value, .. }
             | ExprKind::AtomWords(value)
@@ -2608,6 +2629,7 @@ pub enum ExprKind {
     ListMember(Box<TypedExpr>, Box<TypedExpr>),
     ListImproper(Box<TypedExpr>),
     ListIntegerKeySort(Box<TypedExpr>),
+    ListFloatParse(Box<TypedExpr>),
     ListDedup {
         value: Box<TypedExpr>,
         domain: ListDomain,
@@ -7844,6 +7866,10 @@ impl Analyzer<'_> {
                     },
                 )
             }
+            Adapter::ListToTuple => {
+                let list = args.next().expect("resolved list to tuple argument");
+                return self.tuple_from_list(list, span);
+            }
             Adapter::ListWrap => {
                 let value = args.next().expect("resolved List.wrap arity");
                 let members = self.shapes.alternatives(&value.ty).to_vec();
@@ -8725,6 +8751,39 @@ impl Analyzer<'_> {
                         radix,
                     },
                 )
+            }
+            Adapter::ParseIntegerChars { .. } => {
+                let value = args.next().expect("resolved integer charlist argument");
+                if !self.shapes.is_list_domain(value.ty) {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        format!("{} requires a typed proper list", adapter.name()),
+                        &value.span,
+                    ));
+                }
+                let radix = args.next().map(Box::new);
+                if let Some(radix) = &radix {
+                    self.require_integer(adapter, radix)?;
+                }
+                (
+                    Type::Integer,
+                    ExprKind::IntegerRadix {
+                        operation: RadixOp::ParseChars,
+                        value: Box::new(value),
+                        radix,
+                    },
+                )
+            }
+            Adapter::ParseFloatChars => {
+                let value = args.next().expect("resolved float charlist argument");
+                if !self.shapes.is_list_domain(value.ty) {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        format!("{} requires a typed proper list", adapter.name()),
+                        &value.span,
+                    ));
+                }
+                (Type::Float, ExprKind::ListFloatParse(Box::new(value)))
             }
             Adapter::Join { .. } | Adapter::IodataToBinary => {
                 let items = args.next().expect("resolved binary assembly input");

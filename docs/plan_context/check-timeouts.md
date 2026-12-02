@@ -90,3 +90,37 @@ execution of generated programs in those fixtures use 90 seconds. The
 shared watchdog records a process snapshot when either limit expires.
 An isolated control observed `5m` for the build and `90s` for the next
 command. The default and prefer-safe project-loading checks both passed.
+
+## 2026-12-02 Erlang project loading with an inferred entry
+
+Both configurations of the List conversion suite reached the 90-second
+deadline while emitting Rust for the Erlang dependency fixture. The
+watchdog showed the Rust driver waiting on BEAM and a BEAM dirty CPU
+scheduler with more than 60 seconds of CPU time.
+
+The frontend used all 53 root functions to discover dependencies when
+the caller omitted `--entry`. The walk examined 11,024 definitions
+over 16 waves and loaded libraries used only by other entry points. The
+compiler later selected the one public `main/0`. Instrumented runs of
+the old inferred path took 61 and 80 seconds. The latter used r468,
+before the List conversions. An isolated syscall trace of the staged
+compiler took 83 seconds.
+
+The frontend now identifies the single public `main/0` in the root
+applications before capture. The runtime configuration loader and
+application callbacks remain roots. An inferred entry and the same
+explicit entry each walked 16 definitions in one wave and finished in
+about three seconds. Their reachability reports, Cargo files, and
+generated Rust matched after normalizing the two fixture paths.
+
+The Erlang project test requires capture to include the dependency
+`:erl_helper` and exclude `GenServer`, which unrelated project functions
+reference. This assertion fails with the old frontend and passes with
+early entry inference. The check keeps its 90-second deadline. Local
+traces and the old failure logs are in
+`docs/local/20261201-collection-milestone/timeout-erlang-project`.
+
+The corrected r469 stage passed both project-loading configurations
+and the full `./test`. The Erlang sections finished in 110 and 109
+seconds, including the native programs, BEAM comparisons, and
+generated Cargo builds.

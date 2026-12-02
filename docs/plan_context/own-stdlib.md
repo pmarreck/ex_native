@@ -156,11 +156,24 @@ sorts also build their output prefixes with tail calls. The native
 fixtures check stable default, function, and module sorting at that
 size and exercise large unique sorts against pinned BEAM.
 
-The native coverage report lists eight documented List arities as
-pending. Six conversions are inlined by the frontend to Erlang BIFs
-that need native definitions. Both Myers arities reach a recursive
-return layout the compiler cannot infer. A separate exhaustive
-comparison of pairs of binary-symbol lists through length six agrees
+Native List conversions include `to_integer/1,2`, `to_float/1` and
+`to_tuple/1` for lists the compiler proves have a fixed length. The
+conversion fixture checks runtime digits, radices, invalid text, float
+bits including signed zero, and tuple operand effects and order.
+Conversion to a tuple whose length is known only at runtime needs a
+native representation for that tuple.
+
+At r469 both configurations report 40 of 44 documented List arities
+and 106 of 244 required collection arities overall. Each native
+standard-library comparison matches 1,246 output lines from pinned
+BEAM. The full `./test` passed 74 Nix checks and five host checks in
+21m33s.
+
+The remaining four documented List arities are `to_atom/1`,
+`to_existing_atom/1`, and both `myers_difference` arities. Both Myers
+arities reach a recursive return layout the compiler cannot infer.
+A separate exhaustive comparison of pairs of binary-symbol lists
+through length six agrees
 with BEAM for the plain diff and an always-matching nested callback
 (16,129 comparisons each). It finds 460 script differences when the
 callback matches only the pair `{0, 1}`. Callback invocation order also

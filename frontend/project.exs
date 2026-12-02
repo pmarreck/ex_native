@@ -261,9 +261,8 @@ defmodule ExNative.Frontend.Project do
       %{module: module, file: "nofile", definitions: [], erlang_natives: [], translation_error: Exception.message(error)}
   end
 
-  # Capture and convert only the dependency functions reachable from the root
-  # project, the application callbacks, and an explicit entry. Conversion
-  # cost and frame size otherwise grow with every module of every dependency.
+  # Capture and convert only the dependency functions reachable from the
+  # project entry, the application callbacks, and the runtime loader.
   defp reachable(loaded, roots, applications, entry) do
     graph = Map.new(loaded, fn {_app, module, _binary, info} -> {module, graph_entry(info)} end)
     root_modules = for {app, module, _binary, _info} <- loaded, app in roots, do: module
@@ -277,15 +276,12 @@ defmodule ExNative.Frontend.Project do
           Map.has_key?(graph, module),
           mfa <- Reach.public(module, graph),
           do: mfa
-    # A build with an entry converts what the entry, the application
-    # callbacks and the runtime configuration loader, which runs before the
-    # entry, reach, which is all the compiler analyzes; one without, what
-    # every function of the root project reaches.
+    # The runtime configuration loader runs before the entry.
     loader = RuntimeConfig.module()
     loader_functions = if Map.has_key?(graph, loader), do: Reach.public(loader, graph), else: []
 
     roots =
-      case entry_roots(entry, graph) do
+      case entry_roots(entry, graph, root_modules) do
         [] -> root_functions ++ callbacks
         entry_functions -> entry_functions ++ callbacks ++ loader_functions
       end
@@ -381,9 +377,21 @@ defmodule ExNative.Frontend.Project do
     _ -> nil
   end
 
-  defp entry_roots(nil, _graph), do: []
+  defp entry_roots(nil, graph, root_modules) do
+    # Match the compiler's selection of a unique public main/0 in the
+    # root applications. Other root functions can draw in unused libraries.
+    entries =
+      for module <- root_modules,
+          match?({:def, _}, graph[module].definitions[{:main, 0}]),
+          do: {module, :main, 0}
 
-  defp entry_roots(entry, graph) do
+    case entries do
+      [entry] -> [entry]
+      _ -> []
+    end
+  end
+
+  defp entry_roots(entry, graph, _root_modules) do
     with [function, arity] <- String.split(entry, "/"),
          {arity, ""} <- Integer.parse(arity),
          [_ | _] = parts <- String.split(function, "."),

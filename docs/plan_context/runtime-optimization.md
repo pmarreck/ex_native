@@ -64,6 +64,23 @@ The exact r468 `./test` passed all 74 Nix checks and five host checks in
 10m15s. The collection milestone still requires faster warmed deep-map
 updates than pinned BEAM.
 
+The labeled r468 comparison used nine interleaved launches per runtime
+on CPU 32 with every checksum verified. Median times are in milliseconds.
+
+| Workload | Warmed r468 | Warmed precompiled BEAM | First output r468 | First output precompiled BEAM |
+| --- | ---: | ---: | ---: | ---: |
+| `put_in` and `update_in` | 53.35 | 39.74 | 8.63 | 245.94 |
+| Large maps | 56.82 | 116.32 | 7.67 | 246.42 |
+
+The warmed deep-map time fell by 33% from r465's 79.70 ms. The raw r468
+samples are under `docs/local/20261201-collection-milestone/`.
+
+A later prototype moved each previous value out of an optional slot
+without shifting entries. It matched all 139 native Map fixture lines.
+Its warmed medians were 55.29 ms for deep updates and 56.27 ms for large
+maps, compared with 39.62 ms and 116.30 ms on BEAM. r468's single-slot
+update remains the faster deep-update implementation.
+
 ## Binary fast paths (r404)
 
 The first pass changed the generated code and the binary runtime:

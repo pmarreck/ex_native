@@ -283,7 +283,7 @@ impl Proof<'_> {
                 }
             }
             ExprKind::IntegerRadix {
-                operation: RadixOp::Parse,
+                operation: operation @ (RadixOp::Parse | RadixOp::ParseChars),
                 value,
                 radix,
             } => {
@@ -295,10 +295,27 @@ impl Proof<'_> {
                 let Some(radix) = integer_radix(radix) else {
                     return Ok(Some(0));
                 };
-                let ExprKind::Binary(bytes) = &value.kind else {
-                    return Err(self.reason("runtime input to String.to_integer"));
+                let bytes = match &value.kind {
+                    ExprKind::Binary(bytes) => bytes.clone(),
+                    ExprKind::List { items, tail: None } => {
+                        let mut bytes = Vec::with_capacity(items.len());
+                        for item in items {
+                            let byte = self.integer(item, bindings)?;
+                            let Ok(byte) = u8::try_from(byte) else {
+                                return Ok(Some(0));
+                            };
+                            bytes.push(byte);
+                        }
+                        bytes
+                    }
+                    _ => {
+                        return Err(self.reason(match operation {
+                            RadixOp::Parse => "runtime input to String.to_integer",
+                            _ => "runtime input to List.to_integer",
+                        }));
+                    }
                 };
-                match parse_small(bytes, radix) {
+                match parse_small(&bytes, radix) {
                     Ok(value) => Ok(Some(value)),
                     Err(ParseSmallError::InvalidText) => Ok(Some(0)),
                     Err(ParseSmallError::Overflow) => {
@@ -554,6 +571,7 @@ impl Proof<'_> {
             | ExprKind::ListDuplicate(..)
             | ExprKind::ListSequence { .. }
             | ExprKind::ListIntegerKeySort(_)
+            | ExprKind::ListFloatParse(_)
             | ExprKind::BinaryCopy(..)
             | ExprKind::Project { .. }
             | ExprKind::Struct(_)

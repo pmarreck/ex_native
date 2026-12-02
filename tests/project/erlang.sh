@@ -13,6 +13,15 @@ run 0 exnative check "$erlangdep" --native --entry UsesMacros.run/0 --diagnostic
 check_json 'any(.[]; .code == "EXN-MACROS" and .message == "compiling ran macro code from 1 module(s): MyMacros")'
 run 0 exnative check "$erlangdep" --native --entry UsesMacros.run/0 --diagnostics json
 check_json 'all(.[]; .code != "EXN-MACROS")'
+# The inferred main reaches the Erlang dependency. GenServer is reachable
+# only from other project functions, so capturing it detects an unpruned walk.
+run 0 env "EXN_ADAPTER_QUERY=$(command -v exnative)" \
+    elixir -r "$frontend/capture.exs" -r "$frontend/project.exs" -e '
+    [project] = System.argv()
+    {{:ok, %{modules: modules}}, _diagnostics} = ExNative.Frontend.Project.compile(project)
+    true = Map.has_key?(modules, :erl_helper)
+    false = Map.has_key?(modules, GenServer)
+' -- "$erlangdep"
 erl_build erl-native
 run 0 env -i PATH=/unavailable "$work/erl-native/target/x86_64-unknown-linux-musl/release/exnative-application"
 expect_bytes "$stdout" "$erl_expected"
