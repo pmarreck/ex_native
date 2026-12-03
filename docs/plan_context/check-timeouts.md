@@ -200,3 +200,28 @@ The standalone standard-library differential passed its positive suite
 and mutation controls. The final full `./test` passed both Nix
 configurations and all five host checks in 10m19s, including both
 project capture regressions and the fixed-clock timer control.
+
+## 2026-12-03 cold Erlang project exception fixture
+
+The 179-check file metadata suite failed after 30m35s on staged tree
+`479dc7168c6d2c32bd81e13f5c1a4f45376ec148` based on `a79745c`.
+The prefer-safe exception check hit its 90-second deadline emitting
+Rust for `Raising.built/0` in the cold Erlang dependency fixture.
+BEAM had used about 1.6 CPU seconds and its scheduler threads were
+waiting. No major page faults were reported for the compiler processes.
+The other preference and all five host checks passed.
+
+The failing compiler and its last full-green counterpart emit identical
+Rust, Cargo files, and entry reachability for a successful cold run in
+the same preference. A traced cold host run finished in seven seconds.
+Four groups of diagnostic Nix builds completed 270 cold compiles without
+recurrence. The full exception assertions also passed under both
+preferences with process tracing and with failure-time-only crash capture.
+
+The isolated crash capture control verified exit 124 and preserved a
+complete BEAM shutdown dump identifying the waiting process. A full
+diagnostic run uses the original suite and enables that capture for the
+two exception checks, with their 90-second deadlines intact. The staged
+metadata paths already match pinned BEAM in the focused Linux checks and
+in two Windows time zones under Wine. The timeout remains open.
+[Local evidence](../local/elixir-stdlib-prerequisites/raising-build-watchdog/)
