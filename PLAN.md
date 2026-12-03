@@ -12,7 +12,6 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 
 ## Reliability
 
-- [x] Fix the compiler watchdog in `m5FixedSegments` with a precompiled Nix frontend, verify the original diagnostic within 30 seconds under the reproducing CPU quota, and pass all 74 Nix and five host checks in 26m01s (done 2026-12-02 23:15 EST, commit 0cc7407; context: docs/local/erlang-stdlib/shared-next-slice-qualification/).
 - [ ] Owner decision: enable Nix's ca-derivations here and on CI for early cutoff, so a program whose generated Rust is unchanged reuses its build after a compiler change (context: docs/plan_context/suite-time.md).
 - [ ] Explain the 90 s timeout of exnative check env-unknown-app in the prefer-safe project check on 2026-11-28 under heavy IO pressure; the cause remains unknown and per-thread deadline diagnostics are verified (on hold at owner request, 2026-11-30; context: docs/plan_context/check-timeouts.md).
 
@@ -28,7 +27,8 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 	- [x] Qualify 14 ETS arities for typed table operations, owner cleanup, ordered keys and match specifications with typed select projections (all 95 Nix and five host checks passed in 20m29s; done 2026-12-03 02:17 EST, commit 0f26685).
 	- [x] Qualify local spawn options, unique integers, and dynamic tuple updates, preserving the hello-world pruning contract (all 101 Nix and five host checks passed in 27m12s; done 2026-12-03 03:12 EST, commit 971c6ae).
 	- [x] Qualify static MFA application, runtime-selected String split options, local process and system information, and binary and flat-list Unicode conversion (all 111 Nix and five host checks passed in 8m46s; done 2026-12-03 03:43 EST, commit e7a99e2).
-	- [ ] Close the remaining Registry prerequisites, including runtime-selected ETS projections and partition hashing, and qualify their use through Registry (context: docs/plan_context/elixir-stdlib-dependencies.md).
+	- [x] Qualify portable data term hashing, runtime-selected ETS projections, and nested Unicode conversion (all 113 Nix and five host checks passed in 24m43s; done 2026-12-03 04:15 EST, commit fdd73d6).
+	- [ ] Complete Registry's PID partition hashing and verify the ETS prerequisites through public unique and duplicate registries, including inspection, dispatch, locks, and cleanup (context: docs/plan_context/elixir-stdlib-dependencies.md).
 - [ ] Complete independent Elixir standard-library coverage against pinned documentation and upstream tests after qualifying its Erlang prerequisites (second goal and primary product surface, owner direction 2026-12-02, context: docs/plan_context/elixir-stdlib-dependencies.md).
 - [ ] Ship no original Elixir or Erlang code and verify the supported language and OTP behavior with upstream tests and pinned BEAM before qualifying Phoenix (owner decisions 2026-11-27 13:00 EST and 2026-11-30; context: docs/decisions/0010-independent-implementation.md).
 	- [ ] Extend original-code enforcement to the wider project corpus, resolve unmeasured macro expressions in reached definitions, and fail the suite if any measure that has reached zero rises (context: docs/plan_context/original-code-measure.md).
