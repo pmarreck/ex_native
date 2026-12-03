@@ -12,12 +12,15 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 
 ## Reliability
 
+- [ ] Fix the compiler watchdog timeout in `m5FixedSegments` without changing its deadline or asserted diagnostic, then qualify the staged Erlang slice with full `./test` (context: docs/local/erlang-stdlib/shared-next-slice-qualification/).
 - [ ] Owner decision: enable Nix's ca-derivations here and on CI for early cutoff, so a program whose generated Rust is unchanged reuses its build after a compiler change (context: docs/plan_context/suite-time.md).
 - [ ] Explain the 90 s timeout of exnative check env-unknown-app in the prefer-safe project check on 2026-11-28 under heavy IO pressure; the cause remains unknown and per-thread deadline diagnostics are verified (on hold at owner request, 2026-11-30; context: docs/plan_context/check-timeouts.md).
 - [x] Bound native project capture at process services and make the Process differential validate rounded timer readings, with deterministic controls for both failures. Full ./test passed in 10m19s (context: docs/plan_context/check-timeouts.md, done 2026-12-02 04:02 EST, commit r474).
 
 ## Independent implementation
 
+- [ ] Complete the Erlang and ERTS runtime prerequisites for the remaining Elixir standard-library APIs, following the dependency inventory in pinned source and native verification (first goal, owner direction 2026-12-02, context: docs/plan_context/elixir-stdlib-dependencies.md).
+- [ ] Complete independent Elixir standard-library coverage against pinned documentation and upstream tests after qualifying its Erlang prerequisites (second goal and primary product surface, owner direction 2026-12-02, context: docs/plan_context/elixir-stdlib-dependencies.md).
 - [ ] Ship no original Elixir or Erlang code and verify the supported language and OTP behavior with upstream tests and pinned BEAM before qualifying Phoenix (owner decisions 2026-11-27 13:00 EST and 2026-11-30; context: docs/decisions/0010-independent-implementation.md).
 	- [ ] Extend original-code enforcement to the wider project corpus, resolve unmeasured macro expressions in reached definitions, and fail the suite if any measure that has reached zero rises (context: docs/plan_context/original-code-measure.md).
 	- [ ] Add ExNative's own standard library: a source tree of our own Elixir modules compiled with precedence over library capture, verified against Elixir's and OTP's test suites, replacing captured modules in order of reach and disabling each captured module once replaced.
@@ -75,7 +78,7 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 	- [x] Should the next GenServer milestone use Elixir source or the previously chosen Rust runtime implementation? Answer: keep the Rust runtime implementation and verify the public APIs against pinned BEAM (context: docs/plan_context/otp-behaviours.md, decided 2026-12-02 11:08 EST).
 	- [ ] Apply blame/2 for raised exception modules other than KeyError, which are rejected today, passing a stacktrace only where blame/2 uses it.
 	- [ ] Support raise/1 with an exception struct value, such as `raise %Overdrawn{}`, which native raise rejects as a non-binary message.
-- [ ] Complete the documented public Erlang `stdlib` contract against pinned OTP documentation and test suites, with independent implementations and native BEAM differentials (separate delegated goal, owner approval 2026-12-02; progress: docs/local/erlang-stdlib/progress.md; context: docs/plan_context/erlang-native-coverage.md).
+- [ ] Finish the remaining public Erlang `stdlib` contract after the Elixir standard-library milestone (deferred by owner 2026-12-02, prior evidence: docs/local/erlang-stdlib/progress.md, context: docs/plan_context/erlang-native-coverage.md).
 	- [x] Derive the pinned 1,589-arity inventory and independently qualify all 42 documented ordsets and orddict arities. Full ./test passed 74 Nix checks and five host checks in 9m46s (context: docs/plan_context/erlang-native-coverage.md; done 2026-12-02 15:27 EST; commit r487-a6fae3).
 	- [ ] Implement and qualify all 38 documented `queue` arities against pinned BEAM and `queue_SUITE` (in progress; context: docs/local/erlang-stdlib/progress.md).
 - [ ] Use the existing Erlang abstract-code translator as a development probe while the independent Erlang frontend and OTP modules land (context: docs/plan_context/erlang-native-coverage.md).
