@@ -558,3 +558,30 @@ The full `./test` passed all 175 Nix checks and five host checks in
 written by Mix. The complete cold exception checks passed in 101 and
 99 seconds with the same 90-second per-command deadline.
 [Full suite receipt](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-lock-attribution-suite.log)
+
+A trace of the original packaged compiler joined 139 I/O requests to
+their replies by monitor reference and client/device PID. It covered 33
+requests during the Erlang source scan, 34 during bytecode compilation,
+and two from Mix's Erlang compile notice. Their longest round trips
+were 265, 67, and 76 microseconds, respectively. The compiler emitted
+byte-identical artifacts to the untraced control. Deleting one recorded
+reply made the checker fail. These measurements describe a successful
+run and give a baseline for interpreting any I/O wait in a future dump.
+[I/O handoff trace](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-io-handoff-pinned.output/) [Joined trace summary](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-io-handoff-pinned.integer-summary.tsv)
+
+The exact staged tree `ff25ee7`, combining the file metadata patch with
+`8e22794`, passed all 179 Nix checks and five host checks in 25m47s. Both
+preferences matched pinned BEAM on 1,181 POSIX time results and 173 file
+metadata results per time zone. The complete cold exception checks
+passed in 108 and 103 seconds with the 90-second per-command watchdog.
+The original stall did not recur, and its cause remains open.
+[Combined suite receipt](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-lock-metadata-suite.log)
+
+On recurrence, save the failing Nix derivation and its log before
+rerunning. The watchdog identifies the frontend's OS PID and records
+the locked port, BEAM process stacks, and monitor links. Start with the
+frontend's waiting stack and follow its monitor links to the worker.
+Use a lock record to attribute ownership if the stack shows a lock
+wait. The record can also describe a lock held during ordinary
+compilation. Preserve whether the dump was complete when comparing the
+result with the saved controls.
