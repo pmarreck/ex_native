@@ -219,9 +219,10 @@ recurrence. The full exception assertions also passed under both
 preferences with process tracing and with failure-time-only crash capture.
 
 The isolated crash capture control verified exit 124 and preserved a
-complete BEAM shutdown dump identifying the waiting process. A full
-diagnostic run uses the original suite and enables that capture for the
-two exception checks, with their 90-second deadlines intact. The staged
-metadata paths already match pinned BEAM in the focused Linux checks and
-in two Windows time zones under Wine. The timeout remains open.
+complete BEAM shutdown dump identifying the waiting process. The warmed
+and cold diagnostic suites kept all assertions and both 90-second
+exception deadlines. They each passed all 179 Nix checks and five host
+checks in 8m53s and 21m38s, respectively. The staged metadata paths also
+match pinned BEAM in the focused Linux checks and in two Windows time
+zones under Wine. The original timeout remains unexplained.
 [Local evidence](../local/elixir-stdlib-prerequisites/raising-build-watchdog/)
