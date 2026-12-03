@@ -89,6 +89,12 @@ check_dump() (
         grep -Fq 'Slogan: Received SIGUSR1' "$stderr" &&
         grep -Fxq "BEAM crash snapshot $completeness" "$stderr" ||
         { cat "$stderr" >&2; die "the watchdog did not report the $completeness BEAM snapshot"; }
+    awk -v complete="BEAM crash snapshot $completeness" '
+        $0 == complete { classified = 1 }
+        /^Slogan: Received SIGUSR1$/ { before_stacks = classified }
+        END { exit !before_stacks }
+    ' "$stderr" ||
+        { cat "$stderr" >&2; die 'the watchdog deferred completeness until after the stack scan'; }
     if [[ $completeness == complete ]]; then
         grep -Fq "'Elixir.Process':sleep/1" "$stderr" ||
             { cat "$stderr" >&2; die 'the watchdog did not report the waiting BEAM stack'; }

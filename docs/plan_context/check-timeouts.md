@@ -465,3 +465,54 @@ dirty I/O threads in the original failure were parked in futex waits.
 The controlled include wait provides a distinct signature for a blocked
 scanner file open.
 [Erlang include wait controls](../local/elixir-stdlib-prerequisites/raising-build-watchdog/erlang-include-wait-checked.output/)
+
+The pinned Mix scanner and Erlang compiler use unordered task streams
+with an infinite per-task timeout. An isolated control used those same
+stream options to scan and compile the fixture's real Erlang module.
+Each scheduler configuration started eight concurrent callers from a
+message barrier. All 9,216 single-item streams joined their workers and
+returned the same parsed forms or compiled bytes as the direct calls.
+The run covered one, two, and four schedulers with empty stderr. Each
+caller preserved its original links, monitors, and mailbox, including
+an unrelated queued message. It exercises the task handoff without
+starting a fresh Mix project for each item. The original cold compiler
+stall remains open.
+[Erlang task handoff control](../local/elixir-stdlib-prerequisites/raising-build-watchdog/erlang-task-handoffs-mailboxes.output/)
+
+The watchdog now checks the final dump marker before extracting stacks
+and skips the literals, binary data, and atom table after the relevant
+sections. The stack reader stops early when it reaches the existing
+4,096-line budget during deep stack extraction. By then OTP has written
+all of the process metadata. The M1 mutation with the old helper fails
+because it reports completeness after scanning. The new helper passes
+with both complete and incomplete BEAM dumps.
+
+A syscall count on a captured dump confirmed that the old scan read
+all 3,360,547 bytes and the bounded scan read 1,966,080. A second input
+filled the stack budget before a large synthetic heap section and
+reduced the scan from 3,978,517 to 786,432 bytes. In both cases the
+printed stacks and process details matched byte for byte.
+[Deadline regression](../local/elixir-stdlib-prerequisites/raising-build-watchdog/beam-dump-order-capped.output/) [Stack scan byte counts](../local/elixir-stdlib-prerequisites/raising-build-watchdog/beam-dump-read-volume-cap.output/)
+
+The four-minute Phoenix constant-entry observation previously returned
+exit 137 during watchdog cleanup. Classifying the dump before reading
+its stacks preserved the incomplete status on the next run, which also
+returned 137. With the stack reader's early stop in place, the same
+observation returned the intended exit 124 in 241.220 seconds. It
+reported a complete dump and retained the `Capture.replay_origins/3`
+stack. The four-minute observation limit and cleanup allowance stayed
+the same. The Phoenix observation is a separate workload from the
+intermittent 90-second Mix exception fixture.
+[Incomplete Phoenix capture](../local/elixir-stdlib-prerequisites/phoenix-leaf-bounded-crash-dump.output/) [Phoenix capture with bounded stack extraction](../local/elixir-stdlib-prerequisites/phoenix-leaf-stack-cap-crash-dump.output/)
+
+The final helper also preserved exit 124 and a complete
+`Mix.Sync.Lock.await_close/1` snapshot when the controlled lock holder
+waited for the real 90-second limit. The control ran the original cold
+compiler and fixture. The holder was intentional, and the original
+intermittent incident still has no identified cause.
+[Held Mix lock at the real deadline](../local/elixir-stdlib-prerequisites/raising-build-watchdog/beam-dump-stack-cap-real-mix-lock.output/)
+
+The exact candidate passed all 175 Nix checks and five host checks in
+8m50s. The complete cold exception fixtures passed in 103 and 104
+seconds with their existing per-command deadlines.
+[Full suite receipt](../local/elixir-stdlib-prerequisites/raising-build-watchdog/beam-dump-stack-cap-suite.log)

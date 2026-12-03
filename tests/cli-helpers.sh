@@ -116,18 +116,27 @@ capture_beam_waiters() {
             sleep 0.1
         done
         if [[ -s $dump ]]; then
-            awk "
+            # OTP writes its completion marker last. Read it separately so
+            # the stack scan can stop before the literals and binary data.
+            # The VM can leave its crash-progress line unterminated.
+            if tail -c 5 "$dump" | cmp -s - <(printf "=end\n"); then
+                printf "\nBEAM crash snapshot complete\n"
+            else
+                printf "\nBEAM crash snapshot incomplete\n"
+            fi
+            LC_ALL=C awk "
+                /^=literals\$|^=binary:|^=atoms\$/ { exit }
                 /^=/ { process = (\$0 ~ /^=proc:/) }
+                /^=proc_stack:/ { deep = 1 }
                 /^Slogan: |^=proc:|^=proc_stack:|^Name: |^State: |^Current call: |^Program counter: |:SReturn addr / {
                     if (++count <= 4096) print substr(\$0, 1, 240)
+                    if (deep && count >= 4096) exit
                 }
                 process && /^(Spawned as: |Spawned by: |Message queue length: |Link list: )/ {
                     if (++details <= 2048) print substr(\$0, 1, 240)
                 }
-                /^=end\$/ { complete = 1 }
                 END {
                     if (details > 2048) print \"BEAM process details truncated\"
-                    print (complete ? \"BEAM crash snapshot complete\" : \"BEAM crash snapshot incomplete\")
                 }
             " "$dump"
         else
