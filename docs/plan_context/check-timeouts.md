@@ -662,6 +662,15 @@ I/O schedulers were in futex waits in the original timeout. A pipe that
 remained full at the deadline would have left a different snapshot.
 [Full-pipe control](../local/elixir-stdlib-prerequisites/raising-build-watchdog/compiler-stdout-backpressure-run.output/) [Pinned terminal writer NIF](https://github.com/erlang/otp/blob/OTP-28.5.0.8/erts/emulator/nifs/common/prim_tty_nif.c)
 
+A paired replay used the archived default and prefer-safe compilers and
+ran the full original exception checks in separate workspaces within one
+Nix sandbox. Each retained the 90-second compile deadline and its BEAM
+comparisons. The cold `Raising.built/0` commands took 3.229 and 3.286
+seconds, with 3.229 seconds of overlap. Both full exception checks
+passed. This replay exercises simultaneous starts of the two historical
+compilers under light pressure. The original stall remains unexplained.
+[Paired exception checks](../local/elixir-stdlib-prerequisites/raising-build-watchdog/paired-original-exception-checks-run.output/)
+
 On recurrence, save the failing Nix derivation and its log before
 rerunning. The watchdog identifies the frontend's OS PID and records
 the locked port, BEAM process stacks, and monitor links. Start with the
