@@ -1,3 +1,20 @@
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ProcessInfoField {
+    RegisteredName,
+    TrapExit,
+    Links,
+    MonitoredBy,
+    MessageQueueLen,
+}
+
+pub enum ProcessInfoValue {
+    RegisteredName(Option<&'static str>),
+    TrapExit(bool),
+    Links(Vec<ActorId>),
+    MonitoredBy(Vec<ActorId>),
+    MessageQueueLen(usize),
+}
+
 impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
     pub fn process_registered_name(&self, pid: ActorId) -> Option<Option<&'static str>> {
         self.read_process(pid, |_, process| process.name)
@@ -8,34 +25,73 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
     }
 
     pub fn process_links(&self, pid: ActorId) -> Option<Vec<ActorId>> {
-        self.read_process(pid, |_, process| {
-            process
-                .links
-                .keys()
-                .map(|&process| ActorId {
-                    runtime: pid.runtime,
-                    process,
-                })
-                .collect()
-        })
+        self.read_process(pid, |_, process| Self::linked_processes(pid, process))
     }
 
     pub fn process_monitored_by(&self, pid: ActorId) -> Option<Vec<ActorId>> {
-        self.read_process(pid, |tasks, process| {
-            process
-                .watched_by
-                .iter()
-                .map(|id| tasks.monitors[id].observer)
-                .collect()
-        })
+        self.read_process(pid, Self::monitor_observers)
     }
 
     pub fn process_message_count(&self, pid: ActorId) -> Option<usize> {
         if pid.runtime != self.system.identity {
             return None;
         }
-        #[allow(unused_mut)]
+        let mut rejected = Vec::new();
         let mut tasks = self.system.tasks.lock().unwrap();
+        let count = self.message_count_locked(pid, &mut tasks, &mut rejected);
+        drop(tasks);
+        drop(rejected);
+        count
+    }
+
+    pub fn process_info_snapshot(
+        &self,
+        pid: ActorId,
+        fields: &[ProcessInfoField],
+    ) -> Option<Vec<ProcessInfoValue>> {
+        if pid.runtime != self.system.identity {
+            return None;
+        }
+        let mut rejected = Vec::new();
+        let mut tasks = self.system.tasks.lock().unwrap();
+        let message_count = if fields.contains(&ProcessInfoField::MessageQueueLen) {
+            Some(self.message_count_locked(pid, &mut tasks, &mut rejected)?)
+        } else {
+            None
+        };
+        let record = tasks.endpoints.get(&pid.process)?;
+        let values = fields
+            .iter()
+            .map(|field| match field {
+                ProcessInfoField::RegisteredName => ProcessInfoValue::RegisteredName(record.name),
+                ProcessInfoField::TrapExit => ProcessInfoValue::TrapExit(record.trap_exit),
+                ProcessInfoField::Links => ProcessInfoValue::Links(Self::linked_processes(pid, record)),
+                ProcessInfoField::MonitoredBy => ProcessInfoValue::MonitoredBy(Self::monitor_observers(&tasks, record)),
+                ProcessInfoField::MessageQueueLen => ProcessInfoValue::MessageQueueLen(message_count.expect("requested queue length")),
+            })
+            .collect();
+        drop(tasks);
+        drop(rejected);
+        Some(values)
+    }
+
+    fn linked_processes(pid: ActorId, process: &ProcessRecord<M, R>) -> Vec<ActorId> {
+        process.links.keys().map(|&process| ActorId {
+            runtime: pid.runtime,
+            process,
+        }).collect()
+    }
+
+    fn monitor_observers(tasks: &ActorTasks<M, R>, process: &ProcessRecord<M, R>) -> Vec<ActorId> {
+        process.watched_by.iter().map(|id| tasks.monitors[id].observer).collect()
+    }
+
+    fn message_count_locked(
+        &self,
+        pid: ActorId,
+        tasks: &mut ActorTasks<M, R>,
+        _rejected: &mut Vec<Message<M>>,
+    ) -> Option<usize> {
         let mailbox = tasks
             .endpoints
             .get(&pid.process)?
@@ -54,12 +110,12 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         };
         drop(queue);
         #[cfg(feature = "actor-aliases")]
-        for reference in admission.retired {
-            tasks.remove_monitor(reference.get());
+        {
+            for reference in admission.retired {
+                tasks.remove_monitor(reference.get());
+            }
+            _rejected.extend(admission.rejected);
         }
-        drop(tasks);
-        #[cfg(feature = "actor-aliases")]
-        drop(admission.rejected);
         Some(count)
     }
 

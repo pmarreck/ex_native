@@ -124,7 +124,7 @@ fn nested_conversion(
     let fragment = references::variants("_part", *leaf, "_member", rep.shapes, |value, ty| {
         if ty == Type::Binary {
             format!("UnicodeFragment::Binary({value})")
-        } else {
+        } else if ty == Type::Integer {
             let integer = if rep.bigint {
                 format!(
                     "match {value} {{ Integer::Small(value) => u32::try_from(*value).ok(), Integer::Big(_) => None }}"
@@ -133,6 +133,8 @@ fn nested_conversion(
                 format!("u32::try_from(*{value}).ok()")
             };
             format!("UnicodeFragment::Integer({integer})")
+        } else {
+            "UnicodeFragment::Invalid".to_owned()
         }
     });
     let binary = coerce("bytes", Type::Binary, *leaf, rep.shapes);
@@ -144,9 +146,10 @@ fn nested_conversion(
     let binary_failure = failure("rest", Type::Binary);
     let list_failure = failure("rest", nested);
     let latin1 = call.latin1_input;
+    let check = call.check_nested_leaves;
     format!(
         "{{ let _list = {list};
-            let (_prefix, _failure) = unicode_nested(&_list, {latin1}, |_part| {fragment}, |bytes| {binary});
+            let (_prefix, _failure) = unicode_nested(&_list, {latin1}, {check}, |_part| {fragment}, |bytes| {binary})?;
             let _converted = {converted};
             match _failure {{
                 Some((_kind, UnicodeRemainder::Binary(rest))) => {binary_failure},

@@ -13,6 +13,7 @@ mod exception;
 mod gen_server;
 mod inspect;
 mod list_myers;
+mod local_nodes;
 mod map_keys;
 mod maps;
 mod moves;
@@ -20,6 +21,7 @@ mod order;
 mod portable_term_hash;
 mod process_info;
 mod process_monitor;
+mod process_names;
 mod process_spawn;
 mod process_timer;
 mod references;
@@ -408,6 +410,10 @@ pub fn package(
     let representation = Representation {
         map_order,
         owned_binary: chardata
+            || program
+                .reachability
+                .capabilities
+                .contains_key("os-process-id-binary")
             || ets_projection
             || program.uses_network()
             || program
@@ -717,6 +723,10 @@ pub fn package(
         .contains_key("float-scientific")
     {
         rust.push_str(include_str!("runtime/float_scientific.rs"));
+        rust.push('\n');
+    }
+    if capabilities.contains_key("local-node-list") {
+        rust.push_str(include_str!("runtime/local_nodes.rs"));
         rust.push('\n');
     }
     if program.reachability.capabilities.contains_key("time") {
@@ -3482,20 +3492,38 @@ fn expression<'a>(
             expression(pid, indices, rust, line, mappings, representation);
             rust.push_str(") { \"true\" } else { \"false\" }");
         }
-        ExprKind::ActorRegister { pid, name } => {
+        ExprKind::ActorRegister {
+            pid,
+            name,
+            direct: true,
+        } => {
+            rust.push_str("{ let _name = ");
+            expression(name, indices, rust, line, mappings, representation);
+            rust.push_str("; let _pid = ");
+            expression(pid, indices, rust, line, mappings, representation);
+            let result = process_names::registration(name.ty, pid.ty, representation);
+            write!(rust, "; {result} }}").unwrap();
+        }
+        ExprKind::ActorRegister {
+            pid,
+            name,
+            direct: false,
+        } => {
             rust.push_str("{ let _pid = ");
             expression(pid, indices, rust, line, mappings, representation);
             rust.push_str("; let _name = ");
             expression(name, indices, rust, line, mappings, representation);
             let reserved = builtin_function_clause("Process.register/2");
-            write!(rust, "; match _actor.register(_pid, _name) {{ Ok(()) => \"true\", Err(actor_runtime::RegisterError::Reserved) => return Err({reserved}), Err(actor_runtime::RegisterError::Unavailable | actor_runtime::RegisterError::Taken(_)) => return Err(RuntimeError::ProcessRegistration(_pid.to_string(), _name)), }} }}").unwrap();
+            write!(rust, "; match _actor.register(_pid, _name) {{ Ok(()) => \"true\", Err(actor_runtime::RegisterError::Reserved) => return Err({reserved}), Err(actor_runtime::RegisterError::Unavailable | actor_runtime::RegisterError::AlreadyNamed | actor_runtime::RegisterError::Taken(_)) => return Err(RuntimeError::ProcessRegistration(_pid.to_string(), _name)), }} }}").unwrap();
         }
         ExprKind::ActorUnregister(name) => {
-            rust.push_str("if _actor.unregister(");
+            rust.push_str("{ let _name = ");
             expression(name, indices, rust, line, mappings, representation);
-            rust.push_str(
-                ") { \"true\" } else { return Err(RuntimeError::ProcessArgument(\"not a pid\")); }",
-            );
+            let name = typed_operand("_name", name.ty, Type::Atom, representation);
+            write!(
+                rust,
+                "; if ({name}).is_some_and(|name| _actor.unregister(name)) {{ \"true\" }} else {{ return Err(RuntimeError::ProcessArgument(\"not a pid\")); }} }}"
+            ).unwrap();
         }
         ExprKind::ActorList { names } => {
             let method = if *names {
@@ -3505,12 +3533,14 @@ fn expression<'a>(
             };
             write!(rust, "List::from_values(_actor.{method}().into_iter())").unwrap();
         }
-        ExprKind::ActorWhereis(name, pid) => {
-            rust.push_str("match _actor.whereis(");
+        ExprKind::ActorWhereis { name, pid, direct } => {
+            rust.push_str("{ let _name = ");
             expression(name, indices, rust, line, mappings, representation);
+            let name = typed_operand("_name", name.ty, Type::Atom, representation);
             let found = coerce("_pid", *pid, expr.ty, representation.shapes);
-            let missing = coerce("\"nil\"", Type::Atom, expr.ty, representation.shapes);
-            write!(rust, ") {{ Some(_pid) => {found}, None => {missing} }}").unwrap();
+            let missing = if *direct { "\"undefined\"" } else { "\"nil\"" };
+            let missing = coerce(missing, Type::Atom, expr.ty, representation.shapes);
+            write!(rust, "; let Some(name) = {name} else {{ return Err(RuntimeError::BifArgument(\"  * 1st argument: not an atom\\n\")); }}; match _actor.whereis(name) {{ Some(_pid) => {found}, None => {missing} }} }}").unwrap();
         }
         ExprKind::ProcessInfo(call) => {
             rust.push_str("{ let _pid = ");
@@ -4266,6 +4296,13 @@ fn expression<'a>(
             rust.push_str(&system_info::information(call, expr.ty, representation));
             rust.push_str(" }");
         }
+        ExprKind::LocalNodes(selector) => {
+            rust.push_str("{ let _node_selector = ");
+            expression(selector, indices, rust, line, mappings, representation);
+            rust.push_str("; ");
+            rust.push_str(&local_nodes::list(selector, representation));
+            rust.push_str(" }");
+        }
         ExprKind::UniqueInteger(options) => {
             rust.push_str("{ ");
             if let Some(options) = options {
@@ -4294,7 +4331,7 @@ fn expression<'a>(
         } => {
             let native = match clock {
                 Clock::Monotonic => "exn_monotonic_native()",
-                Clock::System => "exn_system_native()",
+                Clock::System | Clock::OperatingSystem => "exn_system_native()",
             };
             match unit {
                 None | Some(UnitSource::Parts(NATIVE_TIME_PARTS)) if representation.bigint => {
@@ -4324,7 +4361,7 @@ fn expression<'a>(
                         mappings,
                         representation,
                     );
-                    let parts = time_unit_lookup("_unit", operands[*index].ty, representation);
+                    let parts = time_unit_lookup("_unit", operands[*index].ty);
                     let error = sourced_error(
                         format!(
                             "RuntimeError::BifArgument({:?})",
@@ -4336,7 +4373,7 @@ fn expression<'a>(
                     );
                     write!(
                         rust,
-                        "; let Some(_parts) = ({parts}) else {{ return Err({error}) }}; Integer::normalize(ibig::IBig::from(exn_convert_time({native}, {NATIVE_TIME_PARTS}, _parts))) }}"
+                        "; let Some(_parts) = ({parts}) else {{ return Err({error}) }}; exn_convert_time_units(&Integer::Small({native}), &Integer::Small({NATIVE_TIME_PARTS}), &_parts) }}"
                     )
                     .unwrap();
                 }
@@ -4353,7 +4390,9 @@ fn expression<'a>(
             let mut parts = Vec::new();
             for (name, unit) in [("_from", from), ("_to", to)] {
                 match unit {
-                    UnitSource::Parts(value) => parts.push(format!("Some({value}i64)")),
+                    UnitSource::Parts(value) => {
+                        parts.push(format!("Some(Integer::Small({value}))"));
+                    }
                     UnitSource::Operand(index) => {
                         write!(rust, "; let {name}_unit = ").unwrap();
                         expression(
@@ -4367,7 +4406,6 @@ fn expression<'a>(
                         parts.push(time_unit_lookup(
                             &format!("{name}_unit"),
                             operands[*index].ty,
-                            representation,
                         ));
                     }
                 }
@@ -4398,7 +4436,7 @@ fn expression<'a>(
                 );
                 write!(
                     rust,
-                    "; let (_from, _to) = match ({}, {}) {{ (Some(_from), Some(_to)) => (_from, _to), (None, Some(_)) => return Err({second}), (Some(_), None) => return Err({third}), (None, None) => return Err({both}) }}; exn_convert_time_integer(&_time, _from, _to) }}",
+                    "; let (_from, _to) = match ({}, {}) {{ (Some(_from), Some(_to)) => (_from, _to), (None, Some(_)) => return Err({second}), (Some(_), None) => return Err({third}), (None, None) => return Err({both}) }}; exn_convert_time_units(&_time, &_from, &_to) }}",
                     parts[0], parts[1]
                 )
                 .unwrap();
@@ -4671,6 +4709,8 @@ fn expression<'a>(
                 Extension => "filename_extension",
                 Rootname(_) => "filename_rootname",
                 Split => "List::from_values(filename_split",
+                Type => "filename_type",
+                Relative => "filename_relative",
             };
             write!(rust, "{name}(").unwrap();
             expression(&arguments[0], indices, rust, line, mappings, representation);
@@ -8527,15 +8567,10 @@ fn actor_exit_reason(error: &str, representation: Representation<'_>) -> String 
 
 /// The parts per second of a time unit held in `variable`, as an
 /// `Option<i64>`: an atom's by name, or a positive integer's.
-fn time_unit_lookup(variable: &str, ty: Type, representation: Representation<'_>) -> String {
+fn time_unit_lookup(variable: &str, ty: Type) -> String {
     match ty {
-        Type::Atom => format!("exn_time_unit_atom({variable})"),
-        Type::Integer if representation.bigint => {
-            format!(
-                "match &{variable} {{ Integer::Small(_parts) if *_parts > 0 => Some(*_parts), _ => None }}"
-            )
-        }
-        Type::Integer => format!("Some({variable}).filter(|_parts| *_parts > 0)"),
+        Type::Atom => format!("exn_time_unit_atom({variable}).map(Integer::Small)"),
+        Type::Integer => format!("exn_positive_time_unit({variable})"),
         _ => unreachable!("analysis admits atom and integer time units only"),
     }
 }

@@ -87,7 +87,11 @@ impl Analyzer<'_> {
                     return Err(self.reject("EXN-TYPE", "ETS table name must be an atom", span));
                 }
                 self.record_capability("ets-ordered-keys", operation.name());
-                self.shapes.union([Type::Atom, reference])
+                match self.ets_named_table(&args[1]) {
+                    Some(true) => Type::Atom,
+                    Some(false) => reference,
+                    None => self.shapes.union([Type::Atom, reference]),
+                }
             }
             EtsOperation::Insert | EtsOperation::InsertNew => {
                 for &operand in self.shapes.alternatives(&args[1].ty) {
@@ -184,6 +188,23 @@ impl Analyzer<'_> {
                 projection,
             }),
         ))
+    }
+
+    fn ets_named_table(&self, options: &TypedExpr) -> Option<bool> {
+        let ExprKind::List { items, tail: None } = &options.kind else {
+            return None;
+        };
+        let mut dynamic_atom = false;
+        for item in items {
+            if let ExprKind::Atom(name) = &item.kind {
+                if name == "named_table" {
+                    return Some(true);
+                }
+            } else {
+                dynamic_atom |= self.shapes.alternatives(&item.ty).contains(&Type::Atom);
+            }
+        }
+        (!dynamic_atom).then_some(false)
     }
 
     fn validate_ets_rows(&self, rows: &[Type], span: &Span) -> Result<(), Diagnostic> {

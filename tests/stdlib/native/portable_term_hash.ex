@@ -57,6 +57,16 @@ defmodule NativePortableTermHashContract do
     IO.inspect(range_error(:invalid))
     IO.inspect(range_error(4_294_967_297))
     IO.inspect(range_error(1208925819614629174706176))
+
+    for choice <- [:small, :invalid] do
+      range =
+        case choice do
+          :small -> 97
+          :invalid -> :invalid
+        end
+
+      IO.inspect(range_error(range))
+    end
   end
 
   defp hashes(value) do

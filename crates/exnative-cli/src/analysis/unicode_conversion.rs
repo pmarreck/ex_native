@@ -35,6 +35,7 @@ pub struct UnicodeConversionCall {
     pub output: Type,
     pub remainder: Type,
     pub nested_remainder: Option<Type>,
+    pub check_nested_leaves: bool,
     pub integer_remainder: Type,
     pub error: Type,
 }
@@ -72,23 +73,26 @@ impl Analyzer<'_> {
         };
         let mut remainders = vec![Type::Binary];
         let mut nested = false;
+        let mut invalid_leaves = Vec::new();
         for &member in self.shapes.alternatives(&value.ty) {
             let proper_list = self.shapes.list_element(member);
             match (proper_list, self.shapes.get(member)) {
                 (Some(Some(Type::Integer)), _) => remainders.push(integer_remainder),
                 (Some(None), _) => (),
-                (Some(Some(_)), _) | (_, Some(Shape::RecursiveList(_)))
-                    if !latin1_output && unicode_leaf_domain(&self.shapes, member) =>
-                {
-                    nested = true;
-                }
                 (Some(Some(_)), _) | (_, Some(Shape::RecursiveList(_))) => {
-                    let message = if latin1_output {
-                        "native Latin-1 output requires binary or flat integer-list input"
-                    } else {
-                        "native Unicode conversion needs integer or binary leaves"
-                    };
-                    return Err(self.reject("EXN-UNICODE-UNSUPPORTED", message, &value.span));
+                    let prior_leaves = invalid_leaves.len();
+                    if latin1_output
+                        || !unicode_leaf_types(&self.shapes, member, &mut invalid_leaves)
+                        || (latin1_input && invalid_leaves.len() > prior_leaves)
+                    {
+                        let message = if latin1_output {
+                            "native Latin-1 output requires binary or flat integer-list input"
+                        } else {
+                            "unsupported leaf layout in native Unicode conversion"
+                        };
+                        return Err(self.reject("EXN-UNICODE-UNSUPPORTED", message, &value.span));
+                    }
+                    nested = true;
                 }
                 (None, Some(Shape::ImproperCons { .. } | Shape::ImproperList { .. })) => {
                     return Err(self.reject(
@@ -100,8 +104,13 @@ impl Analyzer<'_> {
                 (None, _) => (),
             }
         }
+        let check_nested_leaves = !invalid_leaves.is_empty();
         let nested_remainder = nested.then(|| {
-            let leaf = self.shapes.union([Type::Integer, Type::Binary]);
+            let leaf = self.shapes.union(
+                [Type::Integer, Type::Binary]
+                    .into_iter()
+                    .chain(invalid_leaves),
+            );
             let list = self.shapes.recursive_list(leaf);
             remainders.push(list);
             self.record_capability("nested-unicode-character-conversion", operation.name());
@@ -125,6 +134,7 @@ impl Analyzer<'_> {
                 output,
                 remainder,
                 nested_remainder,
+                check_nested_leaves,
                 integer_remainder,
                 error,
             }),
@@ -132,14 +142,19 @@ impl Analyzer<'_> {
     }
 }
 
-fn unicode_leaf_domain(shapes: &Shapes, ty: Type) -> bool {
+fn unicode_leaf_types(shapes: &Shapes, ty: Type, invalid: &mut Vec<Type>) -> bool {
     shapes.alternatives(&ty).iter().all(|&member| {
-        matches!(member, Type::Integer | Type::Binary)
-            || match (shapes.list_element(member), shapes.get(member)) {
-                (Some(None), _) => true,
-                (Some(Some(element)), _) => unicode_leaf_domain(shapes, element),
-                (_, Some(Shape::RecursiveList(element))) => unicode_leaf_domain(shapes, *element),
-                _ => false,
+        match (member, shapes.list_element(member), shapes.get(member)) {
+            (Type::Binary | Type::Integer, _, _) | (_, Some(None), _) => true,
+            (_, Some(Some(element)), _) => unicode_leaf_types(shapes, element, invalid),
+            (_, _, Some(Shape::RecursiveList(element))) => {
+                unicode_leaf_types(shapes, *element, invalid)
             }
+            (Type::Atom | Type::Float, _, _) | (_, _, Some(Shape::Tuple(_) | Shape::Map(..))) => {
+                invalid.push(member);
+                true
+            }
+            _ => false,
+        }
     })
 }

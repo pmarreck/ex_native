@@ -1,5 +1,6 @@
 defmodule NativeFilenameContract do
   def main do
+    IO.inspect(:os.type())
     fragments = ["", "/", "//", ".", "..", ".git", "a", "b.ex", "\\", "C:"]
 
     for prefix <- fragments, suffix <- fragments do
@@ -13,6 +14,8 @@ defmodule NativeFilenameContract do
     filename_parts("/foo///bar/")
     filename_parts("C:/work//report.txt")
     filename_parts("C:\\work\\report.txt")
+    path_type_parts("1:/nonletter")
+    path_type_parts("/\\server/share")
     filename_parts("\\server\\share")
     filename_parts(<<255, 47, 255, 46, 101, 120>>)
     filename_parts(<<97, 0, 98, 46, 120>>)
@@ -30,5 +33,11 @@ defmodule NativeFilenameContract do
       {:filename.basename(path), :filename.dirname(path), :filename.extension(path),
        :filename.rootname(path), :filename.split(path)}
     )
+
+    path_type_parts(path)
+  end
+
+  defp path_type_parts(path) do
+    IO.inspect({:filename.pathtype(path), Path.type(path), Path.relative(path)})
   end
 end

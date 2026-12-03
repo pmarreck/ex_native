@@ -1,7 +1,7 @@
 use super::{Analyzer, ExprKind, Type, TypedExpr};
 use crate::diagnostic::Diagnostic;
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProcessInfoItem {
     RegisteredName,
     TrapExit,
@@ -28,6 +28,44 @@ impl ProcessInfoItem {
             Self::MessageQueueLen => "message_queue_len",
         }
     }
+
+    pub const UNSUPPORTED: &[&str] = &[
+        "async_dist",
+        "backtrace",
+        "binary",
+        "catchlevel",
+        "current_function",
+        "current_location",
+        "current_stacktrace",
+        "dictionary",
+        "error_handler",
+        "fullsweep_after",
+        "garbage_collection",
+        "garbage_collection_info",
+        "group_leader",
+        "heap_size",
+        "initial_call",
+        "label",
+        "last_calls",
+        "magic_ref",
+        "max_heap_size",
+        "memory",
+        "message_queue_data",
+        "messages",
+        "min_bin_vheap_size",
+        "min_heap_size",
+        "monitors",
+        "parent",
+        "priority",
+        "priority_messages",
+        "reductions",
+        "sequential_trace_token",
+        "stack_size",
+        "status",
+        "suspending",
+        "total_heap_size",
+        "trace",
+    ];
 }
 
 pub struct ProcessInfoCall {
@@ -35,6 +73,7 @@ pub struct ProcessInfoCall {
     pub item: Box<TypedExpr>,
     pub fields: Vec<(ProcessInfoItem, Type)>,
     pub unregistered: Option<Type>,
+    pub list: Option<Type>,
     pub elixir: bool,
 }
 
@@ -45,26 +84,20 @@ impl Analyzer<'_> {
         item: TypedExpr,
         elixir: bool,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        let items = if let ExprKind::Atom(name) = &item.kind {
-            let Some(field) = ProcessInfoItem::ALL
-                .into_iter()
-                .find(|field| field.label() == name)
-            else {
-                return Err(self.reject(
-                    "EXN-ACTOR-UNSUPPORTED",
-                    "unsupported process information item",
-                    &item.span,
-                ));
-            };
-            vec![field]
-        } else if self.shapes.is_list_domain(item.ty) {
-            return Err(self.reject(
-                "EXN-ACTOR-UNSUPPORTED",
-                "process information lists need a native snapshot adapter",
-                &item.span,
-            ));
-        } else {
-            ProcessInfoItem::ALL.into()
+        let list = self.shapes.is_list_domain(item.ty);
+        let items = match &item.kind {
+            ExprKind::List { items, tail: None } if list => {
+                let mut fields = Vec::new();
+                for item in items {
+                    for field in self.process_information_items(item)? {
+                        if !fields.contains(&field) {
+                            fields.push(field);
+                        }
+                    }
+                }
+                fields
+            }
+            _ => self.process_information_items(&item)?,
         };
         let pid_type = self.shapes.actor_pid();
         let mut results = vec![Type::Atom];
@@ -75,7 +108,7 @@ impl Analyzer<'_> {
                 ProcessInfoItem::RegisteredName => {
                     let empty = self.shapes.list(None);
                     unregistered = Some(empty);
-                    if elixir {
+                    if elixir || list {
                         self.shapes.union([Type::Atom, empty])
                     } else {
                         results.push(empty);
@@ -89,8 +122,16 @@ impl Analyzer<'_> {
                 ProcessInfoItem::MessageQueueLen => Type::Integer,
             };
             let tuple = self.shapes.tuple(vec![Type::Atom, value]);
-            results.push(tuple);
             fields.push((item, tuple));
+        }
+        let list = list.then(|| {
+            let element =
+                (!fields.is_empty()).then(|| self.shapes.union(fields.iter().map(|&(_, ty)| ty)));
+            self.shapes.list(element)
+        });
+        match list {
+            Some(list) => results.push(list),
+            None => results.extend(fields.iter().map(|&(_, ty)| ty)),
         }
         let result = self.shapes.union(results);
         Ok((
@@ -100,8 +141,29 @@ impl Analyzer<'_> {
                 item: Box::new(item),
                 fields,
                 unregistered,
+                list,
                 elixir,
             }),
         ))
+    }
+
+    fn process_information_items(
+        &self,
+        value: &TypedExpr,
+    ) -> Result<Vec<ProcessInfoItem>, Diagnostic> {
+        match &value.kind {
+            ExprKind::Atom(name) if ProcessInfoItem::UNSUPPORTED.contains(&name.as_str()) => {
+                Err(self.reject(
+                    "EXN-ACTOR-UNSUPPORTED",
+                    "unsupported process information item",
+                    &value.span,
+                ))
+            }
+            ExprKind::Atom(name) => Ok(ProcessInfoItem::ALL
+                .into_iter()
+                .filter(|field| field.label() == name)
+                .collect()),
+            _ => Ok(ProcessInfoItem::ALL.into()),
+        }
     }
 }

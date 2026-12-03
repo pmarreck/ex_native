@@ -49,6 +49,23 @@ defmodule NativeUnicodeConversionContract do
     IO.inspect(convert_latin1_invalid([65, -1]))
     IO.inspect(convert_latin1_invalid([65, -1208925819614629174706176]))
     IO.inspect(convert_invalid(42))
+    IO.inspect(invalid_binary([:not_chardata]))
+    IO.inspect(invalid_binary([65, [1.25]]))
+    IO.inspect(invalid_binary([65, <<0xFF>>, [{:not_chardata}]]))
+    IO.inspect(invalid_binary([65, -1, %{not: :chardata}]))
+    IO.inspect(invalid_list([65, <<0xE2>>, [:not_chardata]]))
+    IO.inspect(invalid_list([65, <<0xFF>>, [66, :not_chardata, 67]]))
+
+    for choice <- [:valid, :invalid] do
+      input = case choice do
+        :valid -> [65, [66]]
+        :invalid -> [65, [:not_chardata]]
+      end
+
+      IO.inspect(invalid_binary(input))
+      IO.inspect(invalid_list(input))
+    end
+
     IO.inspect(String.to_charlist("µ🦀"))
   end
 
@@ -75,6 +92,18 @@ defmodule NativeUnicodeConversionContract do
 
   defp convert_latin1_invalid(value) do
     :unicode.characters_to_binary(value, :utf8, :latin1)
+  rescue
+    error in ArgumentError -> Exception.message(error)
+  end
+
+  defp invalid_binary(value) do
+    :unicode.characters_to_binary(value) === "AB"
+  rescue
+    error in ArgumentError -> Exception.message(error)
+  end
+
+  defp invalid_list(value) do
+    :unicode.characters_to_list(value) === [65, 66]
   rescue
     error in ArgumentError -> Exception.message(error)
   end

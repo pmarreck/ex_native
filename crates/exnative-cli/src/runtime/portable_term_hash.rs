@@ -178,6 +178,11 @@ fn hash_value(term: &mut &[u8], hash: u32, work: &mut Vec<HashWork>) -> u32 {
             }
         }
         KEY_NIL => hash_term_words(hash, 2, 2, 0),
+        KEY_LOCAL_PID => {
+            key_word(term);
+            let number = u64::from_le_bytes(key_word(term));
+            hash_term_words(hash, 5, number as u32, 0)
+        }
         KEY_TUPLE => {
             let arity = key_length(term);
             if arity != 0 {

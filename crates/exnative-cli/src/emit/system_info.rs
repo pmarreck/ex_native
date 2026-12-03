@@ -34,6 +34,21 @@ pub(super) fn information(call: &SystemInfoCall, result: Type, rep: Representati
                 };
                 integer(&expression, rep)
             }
+            SystemInfoItem::OperatingSystem => r#"crate::ExnShared::new(
+                if cfg!(windows) { ("win32", "nt") }
+                else if cfg!(target_os = "macos") { ("unix", "darwin") }
+                else { ("unix", std::env::consts::OS) }
+            )"#
+            .into(),
+            SystemInfoItem::ProcessId(_) if ty == Type::Binary => {
+                "Binary::from_buffer(std::process::id().to_string().into_bytes())".into()
+            }
+            SystemInfoItem::ProcessId(_) => {
+                let character = integer("i64::from(byte)", rep);
+                format!(
+                    "List::from_values(std::process::id().to_string().into_bytes().into_iter().map(|byte| {character}))"
+                )
+            }
         };
         coerce(&text, ty, result, rep.shapes)
     };

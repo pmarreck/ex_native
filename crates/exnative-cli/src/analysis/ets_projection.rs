@@ -27,20 +27,45 @@ impl Analyzer<'_> {
                 return None;
             };
             let result = items.last()?;
+            let subject = ets_tuple_subject(&mut self.shapes, row, head);
             if matches!(&result.kind, ExprKind::Atom(name) if name == "$_") {
-                inferred.push(row);
+                inferred.push(subject);
                 continue;
             }
             projects = true;
             let mut bindings = BTreeMap::new();
-            ets_bind_types(&self.shapes, head, row, &mut bindings);
-            inferred.push(ets_result_type(&mut self.shapes, result, row, &bindings)?);
+            ets_bind_types(&self.shapes, head, subject, &mut bindings);
+            inferred.push(ets_result_type(
+                &mut self.shapes,
+                result,
+                subject,
+                &bindings,
+            )?);
         }
         if !projects {
             return None;
         }
         let result = self.shapes.union(inferred);
         ets_decodable(&self.shapes, result).then_some(result)
+    }
+}
+
+fn ets_tuple_subject(shapes: &mut Shapes, row: Type, head: &TypedExpr) -> Type {
+    let ExprKind::Tuple(items) = &head.kind else {
+        return row;
+    };
+    let matching: Vec<_> = shapes
+        .alternatives(&row)
+        .iter()
+        .copied()
+        .filter(|&member| {
+            matches!(shapes.get(member), Some(Shape::Tuple(fields)) if fields.len() == items.len())
+        })
+        .collect();
+    if matching.is_empty() {
+        row
+    } else {
+        shapes.union(matching)
     }
 }
 
@@ -143,6 +168,23 @@ fn ets_result_type(
             }
             [operator, value] if matches!(&operator.kind, ExprKind::Atom(name) if name == "const") => {
                 value.ty
+            }
+            [operator, index, value] if matches!(&operator.kind, ExprKind::Atom(name) if name == "element") =>
+            {
+                let ExprKind::Integer(position) = index.kind else {
+                    return None;
+                };
+                let position = usize::try_from(position).ok()?.checked_sub(1)?;
+                let value = ets_result_type(shapes, value, row, bindings)?;
+                let fields = shapes
+                    .alternatives(&value)
+                    .iter()
+                    .map(|&member| match shapes.get(member) {
+                        Some(Shape::Tuple(fields)) => fields.get(position).copied(),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                shapes.union(fields)
             }
             [operator, ..] if matches!(&operator.kind, ExprKind::Atom(name) if ets_boolean_expression(name)) => {
                 Type::Atom

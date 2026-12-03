@@ -927,6 +927,13 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         self.register_actor(pid, name)
     }
 
+    pub fn register_bif(&self, pid: ActorId, name: &'static str) -> Result<(), RegisterError> {
+        if name == "undefined" {
+            return Err(RegisterError::Reserved);
+        }
+        self.register_actor(pid, name)
+    }
+
     pub(super) fn register_server(&self, name: &'static str) -> Result<(), RegisterError> {
         self.register_actor(self.pid(), name)
     }
@@ -936,17 +943,17 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
             return Err(RegisterError::Unavailable);
         }
         let mut tasks = self.system.tasks.lock().unwrap();
+        let process = tasks
+            .endpoints
+            .get(&pid.process)
+            .ok_or(RegisterError::Unavailable)?;
+        if process.name.is_some() {
+            return Err(RegisterError::AlreadyNamed);
+        }
         if let Some(&owner) = tasks.names.get(name) {
             return Err(RegisterError::Taken(owner));
         }
-        let process = tasks
-            .endpoints
-            .get_mut(&pid.process)
-            .ok_or(RegisterError::Unavailable)?;
-        if process.name.is_some() {
-            return Err(RegisterError::Unavailable);
-        }
-        process.name = Some(name);
+        tasks.endpoints.get_mut(&pid.process).expect("registered process record").name = Some(name);
         tasks.names.insert(name, pid);
         Ok(())
     }
@@ -1219,6 +1226,7 @@ impl std::fmt::Display for ActorId {
 }
 
 pub enum RegisterError {
+    AlreadyNamed,
     Reserved,
     Unavailable,
     Taken(ActorId),

@@ -7,6 +7,15 @@ pub enum SystemInfoItem {
     OtpRelease,
     Schedulers,
     SchedulersOnline,
+    OperatingSystem,
+    ProcessId(ProcessIdFormat),
+}
+
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+pub enum ProcessIdFormat {
+    Characters,
+    System,
+    LegacySystem,
 }
 
 impl SystemInfoItem {
@@ -23,6 +32,8 @@ impl SystemInfoItem {
             Self::OtpRelease => "otp_release",
             Self::Schedulers => "schedulers",
             Self::SchedulersOnline => "schedulers_online",
+            Self::OperatingSystem => "os_type",
+            Self::ProcessId(_) => "os_pid",
         }
     }
 
@@ -34,29 +45,39 @@ impl SystemInfoItem {
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 pub enum SystemInfoQuery {
     Erlang,
-    Elixir(SystemInfoItem),
+    Fixed(SystemInfoItem),
 }
 
 impl SystemInfoQuery {
     pub(super) fn resolve(module: &str, name: &str, arity: usize) -> Option<Self> {
         let item = match (module, name, arity) {
             ("erlang", "system_info", 1) => return Some(Self::Erlang),
+            ("os", "type", 0) => SystemInfoItem::OperatingSystem,
+            ("os", "getpid", 0) => SystemInfoItem::ProcessId(ProcessIdFormat::Characters),
+            ("System", "pid", 0) => SystemInfoItem::ProcessId(ProcessIdFormat::System),
+            ("System", "get_pid", 0) => SystemInfoItem::ProcessId(ProcessIdFormat::LegacySystem),
             ("System", "endianness", 0) => SystemInfoItem::Endian,
             ("System", "otp_release", 0) => SystemInfoItem::OtpRelease,
             ("System", "schedulers", 0) => SystemInfoItem::Schedulers,
             ("System", "schedulers_online", 0) => SystemInfoItem::SchedulersOnline,
             _ => return None,
         };
-        Some(Self::Elixir(item))
+        Some(Self::Fixed(item))
     }
 
     pub(super) fn name(self) -> &'static str {
         match self {
             Self::Erlang => "erlang.system_info/1",
-            Self::Elixir(SystemInfoItem::Endian) => "System.endianness/0",
-            Self::Elixir(SystemInfoItem::OtpRelease) => "System.otp_release/0",
-            Self::Elixir(SystemInfoItem::Schedulers) => "System.schedulers/0",
-            Self::Elixir(SystemInfoItem::SchedulersOnline) => "System.schedulers_online/0",
+            Self::Fixed(SystemInfoItem::Endian) => "System.endianness/0",
+            Self::Fixed(SystemInfoItem::OtpRelease) => "System.otp_release/0",
+            Self::Fixed(SystemInfoItem::Schedulers) => "System.schedulers/0",
+            Self::Fixed(SystemInfoItem::SchedulersOnline) => "System.schedulers_online/0",
+            Self::Fixed(SystemInfoItem::OperatingSystem) => "os.type/0",
+            Self::Fixed(SystemInfoItem::ProcessId(ProcessIdFormat::Characters)) => "os.getpid/0",
+            Self::Fixed(SystemInfoItem::ProcessId(ProcessIdFormat::System)) => "System.pid/0",
+            Self::Fixed(SystemInfoItem::ProcessId(ProcessIdFormat::LegacySystem)) => {
+                "System.get_pid/0"
+            }
         }
     }
 }
@@ -73,7 +94,7 @@ impl Analyzer<'_> {
         item: Option<TypedExpr>,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let fields = match (&query, &item) {
-            (SystemInfoQuery::Elixir(field), None) => vec![*field],
+            (SystemInfoQuery::Fixed(field), None) => vec![*field],
             (SystemInfoQuery::Erlang, Some(item)) => {
                 if let ExprKind::Atom(key) = &item.kind {
                     let Some(field) = SystemInfoItem::resolve(key) else {
@@ -103,6 +124,17 @@ impl Analyzer<'_> {
                     }
                     SystemInfoItem::OtpRelease => Type::Binary,
                     SystemInfoItem::Schedulers | SystemInfoItem::SchedulersOnline => Type::Integer,
+                    SystemInfoItem::OperatingSystem => {
+                        self.shapes.tuple(vec![Type::Atom, Type::Atom])
+                    }
+                    SystemInfoItem::ProcessId(ProcessIdFormat::Characters) => {
+                        self.record_capability("typed-list", query.name());
+                        self.shapes.list(Some(Type::Integer))
+                    }
+                    SystemInfoItem::ProcessId(_) => {
+                        self.record_capability("os-process-id-binary", query.name());
+                        Type::Binary
+                    }
                 };
                 (field, ty)
             })

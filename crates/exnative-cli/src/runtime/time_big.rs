@@ -8,3 +8,21 @@ fn exn_convert_time_integer(time: &Integer, from: i64, to: i64) -> Integer {
         }
     }
 }
+
+fn exn_positive_time_unit(unit: Integer) -> Option<Integer> {
+    let positive = match &unit {
+        Integer::Small(value) => *value > 0,
+        Integer::Big(value) => **value > ibig::IBig::from(0),
+    };
+    positive.then_some(unit)
+}
+
+fn exn_convert_time_units(time: &Integer, from: &Integer, to: &Integer) -> Integer {
+    use ibig::ops::DivEuclid;
+    match (from, to) {
+        (Integer::Small(from), Integer::Small(to)) => exn_convert_time_integer(time, *from, *to),
+        _ => Integer::normalize(
+            (&*time.as_big() * &*to.as_big()).div_euclid(&*from.as_big()),
+        ),
+    }
+}

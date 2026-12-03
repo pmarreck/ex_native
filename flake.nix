@@ -286,9 +286,10 @@
           ((.adapters | keys) as $adapters |
           [
             "filename.basename/1", "filename.basename/2", "filename.dirname/1", "filename.extension/1",
-            "filename.rootname/1", "filename.rootname/2", "filename.split/1",
+            "filename.rootname/1", "filename.rootname/2", "filename.split/1", "filename.pathtype/1",
             "Path.basename/1", "Path.basename/2", "Path.dirname/1", "Path.extname/1",
-            "Path.rootname/1", "Path.rootname/2", "Path.split/1"
+            "Path.rootname/1", "Path.rootname/2", "Path.split/1", "Path.type/1", "Path.relative/1",
+            "os.type/0"
           ] | all(. as $entry | $adapters | index($entry) != null))
         ' "$report"
         cp "$report" "$out/reachability.json"
@@ -441,6 +442,33 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
+      runtimeCodeApp = applicationFor ./tests/stdlib/prerequisites "runtime_code"
+        "RuntimeCodeFixture.build_time/0" null;
+      runtimeCodeEvidence = pkgs.runCommand "exnative-runtime-code-evidence" {
+        nativeBuildInputs = [ compiler pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        env -i PATH=/unavailable ${runtimeCodeApp} > "$out/build-time.out"
+        printf '42\n' | diff -u - "$out/build-time.out"
+        for mode in native actor; do
+          for spec in evaluate:Code.eval_string/1 apply_eval:Code.eval_quoted/1 load:code.load_binary/3 require_at_runtime:Code.require_file/1; do
+            entry=''${spec%%:*}
+            call=''${spec#*:}
+            status=0
+            exn check ${./tests/stdlib/prerequisites/runtime_code.ex} --"$mode" \
+              --entry "RuntimeCodeFixture.$entry/0" --diagnostics json \
+              > "$out/$mode-$entry.stdout" 2> "$out/$mode-$entry.json" || status=$?
+            test "$status" = 1
+            jq -e --arg call "$call" '
+              .code == "EXN-RUNTIME-CODE" and
+              .message == ($call + " requires runtime code evaluation or loading") and
+              (.span.file | endswith("runtime_code.ex"))
+            ' "$out/$mode-$entry.json"
+          done
+        done
+      '';
       stringSplitOptionsApp = applicationFor ./tests/stdlib/prerequisites "string_split_options"
         "NativeStringSplitOptionsContract.main/0" bigintGraphemeVendor;
       stringSplitOptionsEvidence = pkgs.runCommand "exnative-string-split-options-evidence" {
@@ -484,7 +512,8 @@
           jq -e '
             .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
             (.adapters | has("erlang.process_info/2") and has("Process.info/2") and
-              has("erlang.processes/0") and has("erlang.registered/0"))
+              has("erlang.processes/0") and has("erlang.registered/0") and
+              has("erlang.register/2") and has("erlang.whereis/1"))
           ' "$report"
         done
         cp ${processInfoApp.src}/reachability.json "$out/reachability.json"
@@ -586,6 +615,78 @@
         done
         cp ${systemInformationApp.src}/reachability.json "$out/reachability.json"
       '';
+      operatingSystemProcessIdApp = applicationFor ./tests/stdlib/native "os_process_id"
+        "NativeOperatingSystemProcessIdContract.main/0" null;
+      operatingSystemProcessIdActor = applicationTargetWith "actor" ./tests/stdlib/native
+        "os_process_id" "NativeOperatingSystemProcessIdContract.actor/0" { inherit actorVendor; };
+      operatingSystemProcessIdEvidence = pkgs.runCommand "exnative-os-process-id-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        source=${./tests/stdlib/native/os_process_id.ex}
+        for entry in main actor; do
+          timeout 120 bash -c 'exec elixir -r "$1" -e "NativeOperatingSystemProcessIdContract.$2()" -- "$$"' \
+            elixir "$source" "$entry" > "$out/beam-$entry.out"
+        done
+        timeout 120 bash -c 'exec env -i PATH=/unavailable "$1" "$$"' \
+          native ${operatingSystemProcessIdApp} > "$out/native-main.out"
+        for workers in 1 2 4; do
+          timeout 120 bash -c 'exec env -i PATH=/unavailable EXN_WORKER_THREADS="$2" "$1" "$$"' \
+            actor ${operatingSystemProcessIdActor} "$workers" > "$out/native-actor-$workers.out"
+          diff -u "$out/beam-actor.out" "$out/native-actor-$workers.out"
+        done
+        printf '%s\n' true true true | diff -u - "$out/native-main.out"
+        printf '%s\n' true true true true | diff -u - "$out/beam-actor.out"
+        diff -u "$out/beam-main.out" "$out/native-main.out"
+        for report in ${operatingSystemProcessIdApp.src}/reachability.json ${operatingSystemProcessIdActor.src}/reachability.json; do
+          jq -e '
+            .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.adapters | has("os.getpid/0") and has("System.pid/0") and has("System.get_pid/0"))
+          ' "$report"
+        done
+      '';
+      localNodeApp = applicationFor ./tests/stdlib/native "local_nodes"
+        "NativeLocalNodeContract.main/0" null;
+      localNodeEvidence = pkgs.runCommand "exnative-local-node-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/native/local_nodes.ex} \
+          -e 'NativeLocalNodeContract.main()' > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${localNodeApp} > "$out/native.out"
+        diff -u "$out/beam.out" "$out/native.out"
+        report=${localNodeApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("erlang.node/0") and has("erlang.is_alive/0") and
+            has("erlang.nodes/0") and has("erlang.nodes/1"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
+      operatingSystemClockApp = applicationFor ./tests/stdlib/native "os_clock"
+        "NativeOperatingSystemClockContract.main/0" bigintVendor;
+      operatingSystemClockEvidence = pkgs.runCommand "exnative-os-clock-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/native/os_clock.ex} \
+          -e 'NativeOperatingSystemClockContract.main()' > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${operatingSystemClockApp} > "$out/native.out"
+        diff -u "$out/beam.out" "$out/native.out"
+        report=${operatingSystemClockApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("os.system_time/0") and has("os.system_time/1") and
+            has("erlang.convert_time_unit/3"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       portableTermHashApp = applicationFor ./tests/stdlib/native "portable_term_hash"
         "NativePortableTermHashContract.main/0" bigintVendor;
       portableTermHashEvidence = pkgs.runCommand "exnative-portable-term-hash-evidence" {
@@ -602,6 +703,49 @@
         jq -e '
           .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
           (.adapters | has("erlang.phash2/1") and has("erlang.phash2/2"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
+      registryUniqueApp = applicationTargetWith "actor" ./tests/stdlib/native "registry_unique"
+        "NativeUniqueRegistryContract.main/0" { actorVendor = actorBigintVendor; };
+      registryCleanupApp = applicationTargetWith "actor" ./tests/stdlib/native "registry_cleanup"
+        "NativeRegistryCleanupContract.main/0" { actorVendor = actorBigintVendor; };
+      registryUniqueEvidence = pkgs.runCommand "exnative-registry-unique-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/native/registry_unique.ex} \
+          -e 'NativeUniqueRegistryContract.main()' > "$out/beam.out"
+        run_registry() {
+          local workers=$1 application=$2 output=$3 status=0
+          timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" "$application" \
+            > "$output.out" 2> "$output.stderr" || status=$?
+          if [ "$status" != 0 ] || [ -s "$output.stderr" ]; then
+            cat "$output.stderr" >&2
+            return 1
+          fi
+        }
+        for workers in 1 2 4; do
+          run_registry "$workers" ${registryUniqueApp} "$out/native-$workers"
+          diff -u "$out/beam.out" "$out/native-$workers.out"
+          run_registry "$workers" ${registryCleanupApp} "$out/shutdown-$workers"
+          printf '%s\n' true true true | diff -u - "$out/shutdown-$workers.out"
+        done
+        report=${registryUniqueApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("Registry.start_link/1") and has("Registry.register/3") and
+            has("Registry.lookup/2") and has("Registry.unregister/2") and
+            has("Registry.keys/2") and has("Registry.values/3") and has("Registry.count/1") and
+            has("Registry.match/3") and has("Registry.match/4") and
+            has("Registry.count_match/3") and has("Registry.count_match/4") and
+            has("Registry.unregister_match/3") and has("Registry.unregister_match/4") and
+            has("Registry.update_value/3") and
+            has("Registry.meta/2") and has("Registry.put_meta/3") and has("Registry.delete_meta/2") and
+            has("erlang.phash2/2") and has("ets.insert_new/2") and has("ets.info/2") and
+            has("ets.select/2") and has("ets.select_count/2"))
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
@@ -3520,14 +3664,19 @@
         inherit processAliasEvidence;
         inherit processMonitorEvidence;
         inherit staticApplyEvidence;
+        inherit runtimeCodeEvidence;
         inherit stringSplitOptionsEvidence;
         inherit processInfoEvidence;
         inherit processSpawnEvidence;
         inherit uniqueIntegerEvidence;
         inherit tupleUpdateEvidence;
         inherit systemInformationEvidence;
+        inherit operatingSystemClockEvidence;
+        inherit operatingSystemProcessIdEvidence;
+        inherit localNodeEvidence;
         inherit portableTermHashEvidence;
         inherit etsTablesEvidence;
+        inherit registryUniqueEvidence;
         inherit processTimerEvidence;
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference;

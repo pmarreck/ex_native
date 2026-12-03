@@ -54,6 +54,35 @@ fn filename_separator(byte: u8) -> bool {
     byte == b'/' || (cfg!(windows) && byte == b'\\')
 }
 
+fn filename_prefix(bytes: &[u8]) -> (&'static str, usize) {
+    match bytes {
+        [first, second, ..]
+            if cfg!(windows) && filename_separator(*first) && filename_separator(*second) =>
+        {
+            ("absolute", 2)
+        }
+        [first, ..] if filename_separator(*first) => {
+            (if cfg!(windows) { "volumerelative" } else { "absolute" }, 1)
+        }
+        [_, b':', third, ..] if cfg!(windows) && filename_separator(*third) => ("absolute", 3),
+        [_, b':', ..] if cfg!(windows) => ("volumerelative", 2),
+        _ => ("relative", 0),
+    }
+}
+
+fn filename_type(source: Binary) -> &'static str {
+    filename_prefix(source.as_bytes()).0
+}
+
+fn filename_relative(source: Binary) -> Binary {
+    let bytes = source.as_bytes();
+    if !cfg!(windows) && bytes == b"/" {
+        return Binary::Literal(b".");
+    }
+    let (_, prefix) = filename_prefix(bytes);
+    source.byte_slice(prefix, bytes.len() - prefix)
+}
+
 fn filename_basename(source: Binary, suffix: Option<Binary>) -> Binary {
     let path = Filename::new(&source);
     let basename = path.basename_range();

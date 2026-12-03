@@ -32,6 +32,8 @@ mod maps;
 mod math;
 mod mfa_apply;
 mod pattern;
+mod registry;
+mod runtime_code;
 mod stream;
 mod supervisor;
 mod system_info;
@@ -221,9 +223,13 @@ pub enum Adapter {
     },
     ActorUnalias,
     ActorAlive,
-    ActorRegister,
+    ActorRegister {
+        direct: bool,
+    },
     ActorUnregister,
-    ActorWhereis,
+    ActorWhereis {
+        direct: bool,
+    },
     ActorList {
         names: bool,
         elixir: bool,
@@ -331,6 +337,7 @@ pub enum Adapter {
     },
     Ets(EtsOperation),
     StringUnicodeFunction(&'static str),
+    RegistryFunction(&'static str),
     CompileBinaryPattern,
     BinaryPatternNeedles,
     UnicodeNormalization(unicode_normalization::Form),
@@ -409,14 +416,15 @@ pub enum Adapter {
     },
     FormatInteger,
     FormatIntegerRadix,
-    // erlang:monotonic_time/0,1 and erlang:system_time/0,1, with a unit
-    // when `unit`.
+    // Monotonic and wall clocks, with a unit when `unit`.
     ClockTime {
         clock: Clock,
         unit: bool,
     },
     ConvertTimeUnit,
     SystemInfo(SystemInfoQuery),
+    LocalNodes(bool),
+    NodeAlive,
     PortableTermHash(bool),
     UniqueInteger(bool),
     // erlang:integer_to_list/1,2, to which Elixir's compiler inlines
@@ -574,11 +582,12 @@ impl FloatOp {
     }
 }
 
-/// True when a native adapter implements the call, so the frontend need not
-/// capture the library definition behind it.
+/// True when native analysis handles the call without the library definition.
 pub fn capture_boundary(module: &str, name: &str, arity: usize, target: Target) -> bool {
     let id = FunctionId::new(module, name, arity);
-    Adapter::from_call(&id).is_some() || (target == Target::Native && is_process_service(&id))
+    Adapter::from_call(&id).is_some()
+        || runtime_code::needs_runtime_code(&id)
+        || (target == Target::Native && is_process_service(&id))
 }
 
 impl Adapter {
@@ -649,6 +658,11 @@ impl Adapter {
             ("erlang" | "Kernel", "self", 0) => Some(Self::ActorSelf),
             ("erlang" | "Kernel", "node", 0) => Some(Self::Node { argument: false }),
             ("erlang" | "Kernel", "node", 1) => Some(Self::Node { argument: true }),
+            ("Node", "self", 0) => Some(Self::Node { argument: false }),
+            ("erlang", "nodes", arity @ (0 | 1)) | ("Node", "list", arity @ (0 | 1)) => {
+                Some(Self::LocalNodes(arity == 1))
+            }
+            ("erlang", "is_alive", 0) | ("Node", "alive?", 0) => Some(Self::NodeAlive),
             ("erlang" | "Kernel", "make_ref", 0) => Some(Self::ActorMakeRef),
             ("erlang", "alias", arity @ (0 | 1)) => Some(Self::ActorAlias {
                 options: arity == 1,
@@ -662,9 +676,11 @@ impl Adapter {
                 dictionary::DictOp::resolve(module, name, arity).map(Self::Dictionary)
             }
             ("erlang", "is_process_alive", 1) | ("Process", "alive?", 1) => Some(Self::ActorAlive),
-            ("Process", "register", 2) => Some(Self::ActorRegister),
+            ("Process", "register", 2) => Some(Self::ActorRegister { direct: false }),
+            ("erlang", "register", 2) => Some(Self::ActorRegister { direct: true }),
             ("Process" | "erlang", "unregister", 1) => Some(Self::ActorUnregister),
-            ("Process", "whereis", 1) => Some(Self::ActorWhereis),
+            ("Process", "whereis", 1) => Some(Self::ActorWhereis { direct: false }),
+            ("erlang", "whereis", 1) => Some(Self::ActorWhereis { direct: true }),
             ("erlang", "processes", 0) => Some(Self::ActorList {
                 names: false,
                 elixir: false,
@@ -745,6 +761,35 @@ impl Adapter {
                     .map(|operation| Self::Filename { operation, path })
             }
             ("String", "count", 2) => Some(Self::StringUnicodeFunction("String.count/2")),
+            ("Registry", "start_link", 1) => Some(Self::RegistryFunction("Registry.start_link/1")),
+            ("Registry", "register", 3) => Some(Self::RegistryFunction("Registry.register/3")),
+            ("Registry", "lookup", 2) => Some(Self::RegistryFunction("Registry.lookup/2")),
+            ("Registry", "unregister", 2) => Some(Self::RegistryFunction("Registry.unregister/2")),
+            ("Registry", "keys", 2) => Some(Self::RegistryFunction("Registry.keys/2")),
+            ("Registry", "values", 3) => Some(Self::RegistryFunction("Registry.values/3")),
+            ("Registry", "count", 1) => Some(Self::RegistryFunction("Registry.count/1")),
+            ("Registry", "meta", 2) => Some(Self::RegistryFunction("Registry.meta/2")),
+            ("Registry", "put_meta", 3) => Some(Self::RegistryFunction("Registry.put_meta/3")),
+            ("Registry", "delete_meta", 2) => {
+                Some(Self::RegistryFunction("Registry.delete_meta/2"))
+            }
+            ("Registry", "match", 3) => Some(Self::RegistryFunction("Registry.match/3")),
+            ("Registry", "match", 4) => Some(Self::RegistryFunction("Registry.match/4")),
+            ("Registry", "count_match", 3) => {
+                Some(Self::RegistryFunction("Registry.count_match/3"))
+            }
+            ("Registry", "count_match", 4) => {
+                Some(Self::RegistryFunction("Registry.count_match/4"))
+            }
+            ("Registry", "unregister_match", 3) => {
+                Some(Self::RegistryFunction("Registry.unregister_match/3"))
+            }
+            ("Registry", "unregister_match", 4) => {
+                Some(Self::RegistryFunction("Registry.unregister_match/4"))
+            }
+            ("Registry", "update_value", 3) => {
+                Some(Self::RegistryFunction("Registry.update_value/3"))
+            }
             ("String", "equivalent?", 2) => {
                 Some(Self::StringUnicodeFunction("String.equivalent?/2"))
             }
@@ -983,9 +1028,17 @@ impl Adapter {
                 clock: Clock::System,
                 unit: true,
             }),
+            ("os", "system_time", arity @ (0 | 1)) => Some(Self::ClockTime {
+                clock: Clock::OperatingSystem,
+                unit: arity == 1,
+            }),
+            ("System", "os_time", 0) => Some(Self::ClockTime {
+                clock: Clock::OperatingSystem,
+                unit: false,
+            }),
             ("erlang", "convert_time_unit", 3) => Some(Self::ConvertTimeUnit),
             ("erlang", "phash2", 1 | 2) => Some(Self::PortableTermHash(id.arity == 2)),
-            (module @ ("erlang" | "System"), name, arity)
+            (module @ ("erlang" | "System" | "os"), name, arity)
                 if SystemInfoQuery::resolve(module, name, arity).is_some() =>
             {
                 SystemInfoQuery::resolve(module, name, arity).map(Self::SystemInfo)
@@ -1229,6 +1282,7 @@ impl Adapter {
             Self::Filename { operation, path } => operation.name(path),
             Self::Ets(operation) => operation.name(),
             Self::StringUnicodeFunction(label) => label,
+            Self::RegistryFunction(label) => label,
             Self::CompileBinaryPattern => "binary.compile_pattern/1",
             Self::BinaryPatternNeedles => "exnative_bif.binary_pattern_needles/2",
             Self::UnicodeNormalization(form) => form.name(),
@@ -1381,9 +1435,11 @@ impl Adapter {
             Self::ActorAlias { options: true } => "erlang.alias/1",
             Self::ActorUnalias => "erlang.unalias/1",
             Self::ActorAlive => "Process.alive?/1",
-            Self::ActorRegister => "Process.register/2",
+            Self::ActorRegister { direct: false } => "Process.register/2",
+            Self::ActorRegister { direct: true } => "erlang.register/2",
             Self::ActorUnregister => "Process.unregister/1",
-            Self::ActorWhereis => "Process.whereis/1",
+            Self::ActorWhereis { direct: false } => "Process.whereis/1",
+            Self::ActorWhereis { direct: true } => "erlang.whereis/1",
             Self::ActorList {
                 names: false,
                 elixir: false,
@@ -1519,8 +1575,19 @@ impl Adapter {
                 clock: Clock::System,
                 unit: true,
             } => "erlang.system_time/1",
+            Self::ClockTime {
+                clock: Clock::OperatingSystem,
+                unit: false,
+            } => "os.system_time/0",
+            Self::ClockTime {
+                clock: Clock::OperatingSystem,
+                unit: true,
+            } => "os.system_time/1",
             Self::ConvertTimeUnit => "erlang.convert_time_unit/3",
             Self::SystemInfo(query) => query.name(),
+            Self::LocalNodes(false) => "erlang.nodes/0",
+            Self::LocalNodes(true) => "erlang.nodes/1",
+            Self::NodeAlive => "erlang.is_alive/0",
             Self::PortableTermHash(false) => "erlang.phash2/1",
             Self::PortableTermHash(true) => "erlang.phash2/2",
             Self::UniqueInteger(false) => "erlang.unique_integer/0",
@@ -1715,11 +1782,12 @@ impl Adapter {
             | Self::ActorAlias { .. }
             | Self::ActorUnalias
             | Self::ActorAlive
-            | Self::ActorRegister
+            | Self::ActorRegister { .. }
             | Self::ActorUnregister
-            | Self::ActorWhereis
+            | Self::ActorWhereis { .. }
             | Self::ActorList { .. }
             | Self::ActorInfo { .. }
+            | Self::RegistryFunction(_)
             | Self::ActorMonitor { .. }
             | Self::ActorDemonitor { .. }
             | Self::ActorTimer(_)
@@ -1750,6 +1818,9 @@ impl Adapter {
             | Self::FormatIntegerCharlistRadix => "integer-formatting",
             Self::ClockTime { .. } | Self::ConvertTimeUnit => "time",
             Self::SystemInfo(_) => "system-information",
+            Self::LocalNodes(false) => "typed-list",
+            Self::LocalNodes(true) => "local-node-list",
+            Self::NodeAlive => "node",
             Self::PortableTermHash(_) => "portable-term-hash",
             Self::UniqueInteger(_) => "unique-integer",
             Self::Compare(_) => "comparison",
@@ -2383,7 +2454,7 @@ impl TypedExpr {
             ExprKind::Puts(value, _)
             | ExprKind::ActorAlive(value)
             | ExprKind::ActorUnregister(value)
-            | ExprKind::ActorWhereis(value, _)
+            | ExprKind::ActorWhereis { name: value, .. }
             | ExprKind::ActorUnalias {
                 reference: value, ..
             }
@@ -2666,6 +2737,7 @@ impl TypedExpr {
             | ExprKind::ActorRegister {
                 pid: left,
                 name: right,
+                ..
             }
             | ExprKind::ForFilter {
                 condition: left,
@@ -2800,6 +2872,7 @@ impl TypedExpr {
                 list, key, default, ..
             } => (from_ref(list), from_ref(key), default.as_deref()),
             ExprKind::SystemInfo(call) => (&[], &[], call.item.as_deref()),
+            ExprKind::LocalNodes(item) => (from_ref(item), &[], None),
             ExprKind::PortableTermHash { term, range } => {
                 (from_ref(term.as_ref()), &[], range.as_deref())
             }
@@ -3136,11 +3209,12 @@ pub enum RawErrorKind {
 /// The System environment variable lookups with native adapters. They are
 /// typed more precisely than the library definitions, whose
 /// `case :os.getenv(...)` cannot narrow away the `false` atom.
-/// The clock erlang:monotonic_time/0,1 or erlang:system_time/0,1 reads.
+/// Clocks exposed through Erlang and Elixir.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Clock {
     Monotonic,
     System,
+    OperatingSystem,
 }
 
 /// Parts per second of the native time unit, which is the nanosecond, as on
@@ -3291,6 +3365,7 @@ pub enum ExprKind {
     ProcessInfo(ProcessInfoCall),
     UniqueInteger(Option<Box<TypedExpr>>),
     SystemInfo(SystemInfoCall),
+    LocalNodes(Box<TypedExpr>),
     ForeignCall {
         prototype: Prototype,
         library: Option<Box<TypedExpr>>,
@@ -3329,9 +3404,14 @@ pub enum ExprKind {
     ActorRegister {
         pid: Box<TypedExpr>,
         name: Box<TypedExpr>,
+        direct: bool,
     },
     ActorUnregister(Box<TypedExpr>),
-    ActorWhereis(Box<TypedExpr>, Type),
+    ActorWhereis {
+        name: Box<TypedExpr>,
+        pid: Type,
+        direct: bool,
+    },
     ActorList {
         names: bool,
     },
@@ -7600,6 +7680,13 @@ impl Analyzer<'_> {
         remote: bool,
         span: &Span,
     ) -> Result<Option<Adapter>, Diagnostic> {
+        if runtime_code::needs_runtime_code(id) {
+            return Err(self.reject(
+                "EXN-RUNTIME-CODE",
+                format!("{id} requires runtime code evaluation or loading"),
+                span,
+            ));
+        }
         let definition = self.definitions.get(id);
         // A native program reports the outermost call into a process
         // service, such as GenServer.call/3, rather than the spawn or
@@ -8227,7 +8314,8 @@ impl Analyzer<'_> {
                     .map(|argument| {
                         if argument.ty == Type::Binary {
                             Ok(argument)
-                        } else if path {
+                        } else if path && !matches!(operation, Filename::Type | Filename::Relative)
+                        {
                             self.chardata_value(argument, false)
                         } else {
                             Err(self.reject(
@@ -8238,10 +8326,10 @@ impl Analyzer<'_> {
                         }
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                let result = if operation == Filename::Split {
-                    self.shapes.list(Some(Type::Binary))
-                } else {
-                    Type::Binary
+                let result = match operation {
+                    Filename::Split => self.shapes.list(Some(Type::Binary)),
+                    Filename::Type => Type::Atom,
+                    _ => Type::Binary,
                 };
                 (result, ExprKind::Filename(operation, arguments))
             }
@@ -8251,6 +8339,17 @@ impl Analyzer<'_> {
                     .expect("registered string adapter arity");
                 let helper = FunctionId::new("ExNative.Native.StringUnicode", name, args.len());
                 return self.lower_call(helper, None, args.collect(), span);
+            }
+            Adapter::RegistryFunction(label) => {
+                let (name, _) = label["Registry.".len()..]
+                    .split_once('/')
+                    .expect("Registry arity");
+                let args: Vec<_> = args.collect();
+                if name == "start_link" {
+                    self.registry_options(&args[0])?;
+                }
+                let helper = FunctionId::new("ExNative.Native.Registry", name, args.len());
+                return self.lower_call(helper, None, args, span);
             }
             Adapter::CompileBinaryPattern => {
                 let value = args.next().expect("resolved binary pattern arity");
@@ -9628,35 +9727,63 @@ impl Analyzer<'_> {
                 }
                 (Type::Atom, ExprKind::ActorAlive(Box::new(pid)))
             }
-            Adapter::ActorRegister => {
-                let pid = args.next().expect("resolved process registration PID");
-                let name = args.next().expect("resolved process registration name");
-                if !matches!(self.shapes.get(pid.ty), Some(Shape::ActorPid)) {
-                    return Err(self.reject(
-                        "EXN-TYPE",
-                        "Process.register/2 requires a local PID",
-                        &pid.span,
-                    ));
+            Adapter::ActorRegister { direct } => {
+                let first = args.next().expect("first process registration argument");
+                let second = args.next().expect("second process registration argument");
+                let (pid, name) = if direct {
+                    (second, first)
+                } else {
+                    (first, second)
+                };
+                if !direct {
+                    if !matches!(self.shapes.get(pid.ty), Some(Shape::ActorPid)) {
+                        return Err(self.reject(
+                            "EXN-TYPE",
+                            "Process.register/2 requires a local PID",
+                            &pid.span,
+                        ));
+                    }
+                    self.require_process_name(&name)?;
                 }
-                self.require_process_name(&name)?;
                 (
                     Type::Atom,
                     ExprKind::ActorRegister {
                         pid: Box::new(pid),
                         name: Box::new(name),
+                        direct,
                     },
                 )
             }
-            Adapter::ActorUnregister | Adapter::ActorWhereis => {
+            Adapter::ActorUnregister => {
                 let name = args.next().expect("resolved process name arity");
-                self.require_process_name(&name)?;
-                if adapter == Adapter::ActorUnregister {
-                    (Type::Atom, ExprKind::ActorUnregister(Box::new(name)))
-                } else {
-                    let pid = self.shapes.actor_pid();
-                    let result = self.shapes.union([Type::Atom, pid]);
-                    (result, ExprKind::ActorWhereis(Box::new(name), pid))
+                (Type::Atom, ExprKind::ActorUnregister(Box::new(name)))
+            }
+            Adapter::ActorWhereis { direct } => {
+                let name = args.next().expect("resolved process name arity");
+                if !direct {
+                    self.require_process_name(&name)?;
+                } else if !self.shapes.alternatives(&name.ty).contains(&Type::Atom) {
+                    let error = TypedExpr {
+                        id: format!("{}.whereis_failure", name.id),
+                        span: name.span.clone(),
+                        ty: Type::Atom,
+                        kind: ExprKind::BifArgumentError {
+                            details: "  * 1st argument: not an atom\n".into(),
+                            origin: self.source_origin(),
+                        },
+                    };
+                    return Ok((Type::Atom, ExprKind::Block(vec![name, error])));
                 }
+                let pid = self.shapes.actor_pid();
+                let result = self.shapes.union([Type::Atom, pid]);
+                (
+                    result,
+                    ExprKind::ActorWhereis {
+                        name: Box::new(name),
+                        pid,
+                        direct,
+                    },
+                )
             }
             Adapter::ActorMonitor { direct, options } => {
                 if direct {
@@ -9980,6 +10107,23 @@ impl Analyzer<'_> {
                 (result, ExprKind::RegexVersion { elixir })
             }
             Adapter::SystemInfo(query) => self.system_information(query, args.next())?,
+            Adapter::LocalNodes(false) => (
+                self.shapes.list(None),
+                ExprKind::List {
+                    items: Vec::new(),
+                    tail: None,
+                },
+            ),
+            Adapter::LocalNodes(true) => {
+                self.record_capability("typed-list", adapter.name());
+                self.record_capability("erlang-error", adapter.name());
+                let selector = args.next().expect("resolved node selector arity");
+                (
+                    self.shapes.list(Some(Type::Atom)),
+                    ExprKind::LocalNodes(Box::new(selector)),
+                )
+            }
+            Adapter::NodeAlive => (Type::Atom, ExprKind::Atom("false".into())),
             Adapter::PortableTermHash(explicit_range) => {
                 let term = args.next().expect("phash2 term");
                 if !self.shapes.is_portable_hash_term(term.ty) {

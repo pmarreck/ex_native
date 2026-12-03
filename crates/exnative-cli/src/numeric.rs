@@ -627,6 +627,7 @@ impl Proof<'_> {
             | ExprKind::DynamicTupleSet(_)
             | ExprKind::ProcessInfo(_)
             | ExprKind::SystemInfo(_)
+            | ExprKind::LocalNodes(_)
             | ExprKind::PortableTermHash { .. }
             | ExprKind::UnicodeConversion(_)
             | ExprKind::ErlangRaise { .. }
@@ -673,7 +674,7 @@ impl Proof<'_> {
             | ExprKind::BadFunction(value)
             | ExprKind::ActorAlive(value)
             | ExprKind::ActorUnregister(value)
-            | ExprKind::ActorWhereis(value, _)
+            | ExprKind::ActorWhereis { name: value, .. }
             | ExprKind::ActorLink { pid: value, .. }
             | ExprKind::ActorTrapExit(value)
             | ExprKind::ActorAlias(Some(value))
@@ -687,9 +688,10 @@ impl Proof<'_> {
                 self.expression(value, bindings)?;
                 Ok(None)
             }
-            ExprKind::ActorRegister { pid, name } => {
-                self.expression(pid, bindings)?;
-                self.expression(name, bindings)?;
+            ExprKind::ActorRegister { pid, name, direct } => {
+                let (first, second) = if *direct { (name, pid) } else { (pid, name) };
+                self.expression(first, bindings)?;
+                self.expression(second, bindings)?;
                 Ok(None)
             }
             ExprKind::ActorMonitor {

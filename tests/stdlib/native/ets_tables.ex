@@ -146,6 +146,15 @@ defmodule NativeEtsTablesContract do
     IO.inspect(:ets.select_count(table, [{{:_, :"$1", :_}, [{:"=:=", :"$1", 1}], [true]}]))
     IO.inspect(:ets.select_count(table, [{:_, [{:is_float, {:element, 2, :"$_"}}], [true]}]))
     IO.inspect(:ets.select_count(table, [{:_, [{:>, {:element, 2, :"$_"}, 1.5}], [true]}]))
+    IO.inspect(
+      :ets.select(table, [{{:float, :_, :_}, [], [{:element, 2, :"$_"}]}]) === [1.0]
+    )
+
+    IO.inspect(
+      :ets.select(table, [
+        {{:other, :_, :_}, [], [{{{:element, 1, :"$_"}, {:element, 2, :"$_"}}}]}
+      ]) === [{:other, 2}]
+    )
     IO.inspect(:ets.select_count(table, [{{:_, :_, %{b: :b}}, [], [true]}]))
     IO.inspect(:ets.select_count(table, [{{:_, :_, %{b: :"$1"}}, [{:is_atom, :"$1"}], [true]}]))
     IO.inspect(:ets.select_count(table, [

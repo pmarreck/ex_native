@@ -8,8 +8,15 @@ const BAD_OPTION: &str =
 pub(super) fn operation(call: &EtsCall, result: Type, rep: Representation<'_>) -> String {
     if call.operation == EtsOperation::New {
         let settings = options("_ets_arg1", call.args[1].ty, rep);
-        let named = coerce("name", Type::Atom, result, rep.shapes);
-        let reference = coerce("reference", call.reference, result, rep.shapes);
+        let table = |value: &str, ty| {
+            if rep.shapes.alternatives(&result).contains(&ty) {
+                coerce(value, ty, result, rep.shapes)
+            } else {
+                r#"unreachable!("ETS table identity agrees with the compiled options")"#.into()
+            }
+        };
+        let named = table("name", Type::Atom);
+        let reference = table("reference", call.reference);
         let created = table_result(&format!("_actor.create_table(_ets_arg0, {settings})"));
         return format!(
             "match {created} {{
