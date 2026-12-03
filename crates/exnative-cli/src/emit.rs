@@ -4750,16 +4750,20 @@ fn expression<'a>(
         ExprKind::ErlangRaise { reason, origin } => {
             rust.push_str("{ let _reason = ");
             expression(reason, indices, rust, line, mappings, representation);
-            let error = match representation
-                .match_exception_terms
-                .binary_search(&reason.ty)
-            {
-                Ok(member) => format!(
-                    "RuntimeError::TypedErlang(Box::new(MatchExceptionTerm::V{member}(_reason)))"
-                ),
-                Err(_) => {
-                    let inspected = case::value_text("&_reason", reason.ty, representation);
-                    format!("RuntimeError::Erlang({inspected})")
+            let error = if matches!(&reason.kind, ExprKind::Atom(name) if name == "badarith") {
+                "RuntimeError::Arithmetic".to_owned()
+            } else {
+                match representation
+                    .match_exception_terms
+                    .binary_search(&reason.ty)
+                {
+                    Ok(member) => format!(
+                        "RuntimeError::TypedErlang(Box::new(MatchExceptionTerm::V{member}(_reason)))"
+                    ),
+                    Err(_) => {
+                        let inspected = case::value_text("&_reason", reason.ty, representation);
+                        format!("RuntimeError::Erlang({inspected})")
+                    }
                 }
             };
             let error = sourced_error(error, origin.as_ref(), &expr.span, representation);
@@ -8378,6 +8382,10 @@ fn emit_actor_failures(
     if let Some(layout) = &failures.arithmetic {
         let reason = coerce("reason", layout.reason, target, shapes);
         writeln!(rust, r#"        RuntimeError::ArithmeticCall(..) => {{ let reason = crate::ExnShared::new(("badarith", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
+    }
+    if let Some(layout) = failures.raised_arithmetic {
+        let reason = coerce("reason", layout, target, shapes);
+        writeln!(rust, r#"        RuntimeError::Arithmetic => {{ let reason = crate::ExnShared::new(("badarith", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = failures.cond_clause {
         let reason = coerce("reason", layout, target, shapes);

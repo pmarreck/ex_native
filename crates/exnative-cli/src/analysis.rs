@@ -1848,6 +1848,7 @@ pub struct ActorFailures {
     pub matched: BTreeMap<(MatchException, Type), FailureLayout>,
     pub bad_boolean: BTreeMap<Type, FailureLayout>,
     pub arithmetic: Option<ArithmeticFailureLayout>,
+    pub raised_arithmetic: Option<Type>,
     pub badarg: Option<Type>,
     pub builtin_arguments: BTreeSet<Type>,
     pub source_arguments: BTreeSet<Type>,
@@ -3268,7 +3269,7 @@ pub enum ExprKind {
         origin: Option<FunctionId>,
     },
     EmptyEnumeration,
-    /// erlang:error/1 with a reason that Elixir reports as ErlangError.
+    /// erlang:error/1 with a reason the native runtime can report.
     ErlangRaise {
         reason: Box<TypedExpr>,
         origin: Option<FunctionId>,
@@ -4174,6 +4175,7 @@ fn lower_functions<'a>(
                 if let Some(arithmetic) = &failures.arithmetic {
                     reasons.insert(arithmetic.reason);
                 }
+                reasons.extend(failures.raised_arithmetic);
                 reasons.extend(failures.cond_clause);
                 reasons.extend(failures.timeout_value);
                 reasons.extend(failures.badarg);
@@ -4345,6 +4347,7 @@ impl Analyzer<'_> {
         let mut builtin_arguments = BTreeSet::new();
         let mut source_arguments = BTreeSet::new();
         let mut has_arithmetic = false;
+        let mut has_raised_arithmetic = false;
         let mut has_badarg = false;
         let mut has_cond_clause = false;
         let mut has_timeout_value = false;
@@ -4457,6 +4460,8 @@ impl Analyzer<'_> {
                 }
                 kind => {
                     has_arithmetic |= actor_division_name(kind).is_some();
+                    has_raised_arithmetic |= matches!(kind, ExprKind::ErlangRaise { reason, origin: Some(_) }
+                        if matches!(&reason.kind, ExprKind::Atom(name) if name == "badarith"));
                     has_cond_clause |= cond_failure_span(kind, &self.shapes).is_some();
                     has_timeout_value |= expr.actor_timeout_failure_span().is_some();
                     for (exception, ty) in match_exception_terms(kind) {
@@ -4477,6 +4482,7 @@ impl Analyzer<'_> {
             && matched.is_empty()
             && bad_boolean.is_empty()
             && !has_arithmetic
+            && !has_raised_arithmetic
             && !has_badarg
             && !has_cond_clause
             && !has_timeout_value
@@ -4503,6 +4509,8 @@ impl Analyzer<'_> {
             .shapes
             .tuple(vec![Type::Atom, Type::Atom, frame_argument, location]);
         let stack = self.shapes.list(Some(frame));
+        let raised_arithmetic =
+            has_raised_arithmetic.then(|| self.shapes.tuple(vec![Type::Atom, stack]));
         let badarg = has_badarg.then(|| self.shapes.tuple(vec![Type::Atom, stack]));
         let cond_clause = has_cond_clause.then(|| self.shapes.tuple(vec![Type::Atom, stack]));
         let timeout_value = has_timeout_value.then(|| self.shapes.tuple(vec![Type::Atom, stack]));
@@ -4578,6 +4586,7 @@ impl Analyzer<'_> {
             matched,
             bad_boolean,
             arithmetic,
+            raised_arithmetic,
             badarg,
             builtin_arguments,
             source_arguments,
@@ -8760,7 +8769,9 @@ impl Analyzer<'_> {
                 let bad_boolean = matches!(&reason.kind, ExprKind::Tuple(fields)
                     if fields.len() == 3 && matches!(&fields[0].kind, ExprKind::Atom(tag) if tag == "badbool"));
                 if !bad_boolean {
-                    if !self.reported_as_erlang_error(&reason) {
+                    if !self.reported_as_erlang_error(&reason)
+                        && !matches!(&reason.kind, ExprKind::Atom(name) if name == "badarith")
+                    {
                         return Err(self.reject(
                             "EXN-UNSUPPORTED",
                             "this erlang.error reason may be one that Elixir converts to another exception",
@@ -12061,7 +12072,7 @@ fn effect_free(expr: &TypedExpr) -> bool {
     }
 }
 
-// Calls into OTP behaviours and the services built on them, which run as
+// Calls into OTP behavior modules and the services built on them, which run as
 /// processes whatever their definitions say.
 fn is_process_service(id: &FunctionId) -> bool {
     match id.module.as_str() {

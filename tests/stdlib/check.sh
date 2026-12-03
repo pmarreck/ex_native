@@ -14,7 +14,7 @@ setup stdlib-differential
 test_timeout=600s
 modules=(Base Config Enumerable Keyword Integer List Map MapSet OptionParser OptionParser.ParseError Process Range Version
     Version.InvalidVersionError Version.InvalidRequirementError String.Chars.Version String.Chars.Version.Requirement
-    :lists :orddict :ordsets :timer)
+    :base64 :lists :orddict :ordsets :proplists :queue :timer)
 
 run 0 elixir "$fixtures/struct_rename.exs" "$frontend"
 grep -Fxq 'standard-library bytecode preserved the URI struct literal' "$stdout" ||
@@ -53,5 +53,13 @@ grep -Eq '^otp lists_SUITE: [0-9]+ cases, [0-9]+ passed, [1-9][0-9]* failed$' "$
 for mode in original candidate control; do
     run 0 elixir "$fixtures/otp_ordsets.exs" "$frontend/stdlib/erlang/ordsets.ex" "${otp_suite%/*}" "$mode"
     run 0 elixir "$fixtures/otp_orddict.exs" "$frontend/stdlib/erlang/orddict.ex" "${otp_suite%/*}" "$mode"
+    run 0 elixir "$fixtures/otp_queue.exs" "$frontend/stdlib/erlang/queue.ex" "${otp_suite%/*}/queue_SUITE.erl" "$mode"
+done
+run 0 elixir "$fixtures/base64_malformed.exs" "$frontend"
+for mode in original candidate; do
+    run 0 elixir "$fixtures/otp_base64.exs" "$frontend/stdlib/erlang/base64.ex" "${otp_suite%/*}/base64_SUITE.erl" "$mode"
+done
+for mode in original candidate; do
+    run 0 elixir "$fixtures/otp_proplists.exs" "$frontend/stdlib/erlang/proplists.ex" "${otp_suite%/*}/proplists_SUITE.erl" "$mode"
 done
 echo "the standard library agreed with ${modules[*]} on BEAM, OTP's lists_SUITE passed against our lists, and each control mutation was detected"

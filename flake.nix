@@ -171,6 +171,15 @@
       } ''
         elixir ${./nix/unicode-case.exs} "$out"
       '';
+      compiledFrontend = pkgs.runCommand "exnative-compiled-frontend" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        mkdir "$out"
+        cp -R --no-preserve=mode ${./frontend}/. "$out"
+        elixir ${./nix/compile-frontend.exs} "$out"
+      '';
       # labeled = false builds the same compiler without the rN-abcdef
       # revision, which changes with every commit, so that what depends on
       # it is rebuilt only when the compiler's sources change.
@@ -188,7 +197,7 @@
         src = compilerSources;
         strictDeps = true;
         nativeBuildInputs = [ toolchain ] ++ buildPkgs.lib.optional buildPkgs.stdenv.hostPlatform.isDarwin buildPkgs.cctools;
-        EXN_FRONTEND = if portable then null else ./frontend;
+        EXN_FRONTEND = if portable then null else compiledFrontend;
         EXN_ELIXIR = if portable then null else "${elixir}/bin/elixir";
         EXN_UNICODE_CASE_DATA = unicodeCaseData;
         EXN_ERLANG_BIN = if portable then null else "${beam.erlang}/bin";
@@ -333,6 +342,22 @@
         };
         range = applicationFor ./tests/stdlib/native "range" "NativeRangeContract.main/0" bigintVendor;
         version = applicationFor ./tests/stdlib/native "version" "NativeVersionContract.main/0" bigintVendor;
+        base64 = applicationWith ./tests/stdlib/native "base64" "ErlangBase64Contract.main/0" {
+          cargoVendor = bigintVendor;
+          ryu = floatShort;
+        };
+        arithmetic_reason = applicationTargetWith "actor" ./tests/stdlib/native
+          "erlang_arithmetic_reason" "ErlangArithmeticReasonContract.main/0" {
+            actorVendor = actorBigintVendor;
+          };
+        queue = applicationWith ./tests/stdlib/native "queue" "ErlangQueueContract.main/0" {
+          cargoVendor = bigintVendor;
+          ryu = floatShort;
+        };
+        proplists = applicationWith ./tests/stdlib/native "proplists" "ErlangProplistsContract.main/0" {
+          cargoVendor = bigintVendor;
+          ryu = floatShort;
+        };
         orddict = applicationWith ./tests/stdlib/native "orddict" "ErlangOrddictContract.main/0" {
           cargoVendor = bigintVendor;
           ryu = floatShort;
@@ -612,6 +637,26 @@
         diff -u orddict-beam.out orddict-native.out
         elixir ${./tests/erlang/stdlib_module_coverage.exs} ${stdlibInventory}/public-functions.tsv \
           orddict ErlangOrddictContract ${stdlibNativeApplications.orddict.src}/reachability.json
+        elixir -r ${./tests/stdlib/native/base64.ex} -e 'ErlangBase64Contract.main()' > base64-beam.out
+        ${stdlibNativeApplications.base64} > base64-native.out
+        diff -u base64-beam.out base64-native.out
+        elixir ${./tests/erlang/stdlib_module_coverage.exs} ${stdlibInventory}/public-functions.tsv \
+          base64 ErlangBase64Contract ${stdlibNativeApplications.base64.src}/reachability.json
+        timeout 120 elixir -r ${./tests/stdlib/native/erlang_arithmetic_reason.ex} \
+          -e 'ErlangArithmeticReasonContract.main()' > arithmetic-reason-beam.out 2>/dev/null
+        timeout 120 ${stdlibNativeApplications.arithmetic_reason} > arithmetic-reason-native.out 2>/dev/null
+        diff -u arithmetic-reason-beam.out arithmetic-reason-native.out
+        grep -Fx 'badarith with source frame' arithmetic-reason-native.out >/dev/null
+        elixir -r ${./tests/stdlib/native/queue.ex} -e 'ErlangQueueContract.main()' > queue-beam.out
+        ${stdlibNativeApplications.queue} > queue-native.out
+        diff -u queue-beam.out queue-native.out
+        elixir ${./tests/erlang/stdlib_module_coverage.exs} ${stdlibInventory}/public-functions.tsv \
+          queue ErlangQueueContract ${stdlibNativeApplications.queue.src}/reachability.json
+        elixir -r ${./tests/stdlib/native/proplists.ex} -e 'ErlangProplistsContract.main()' > proplists-beam.out
+        ${stdlibNativeApplications.proplists} > proplists-native.out
+        diff -u proplists-beam.out proplists-native.out
+        elixir ${./tests/erlang/stdlib_module_coverage.exs} ${stdlibInventory}/public-functions.tsv \
+          proplists ErlangProplistsContract ${stdlibNativeApplications.proplists.src}/reachability.json
         elixir -r ${./tests/stdlib/native/timer.ex} -e "NativeStdlibTimer.main()" > timer-beam.out
         ${stdlibNativeApplications.timer} > timer-native.out
         diff -u timer-beam.out timer-native.out

@@ -128,3 +128,32 @@ OTP 28.5.0.8 `shell_docs:test(orddict, [])` separately reports that the
 stack frame. The pinned `dict_SUITE` is exercised independently, and the
 native call evidence compares the runtime result and exception class
 without relying on that doctest's stack rendering.
+
+The independent `base64` module covers all 12 pinned callable arities.
+Its legal byte-input cases cover both alphabets, padding, MIME noise,
+and binary and list results. Pinned BEAM comparisons cover 12,512
+generated calls and 44,824 malformed byte-input calls. All 18 pinned
+`base64_SUITE` cases pass. The native fixture checks raw badarith and
+ArithmeticError rescue in addition to standard and MIME output.
+
+Literal `erlang:error(:badarith)` lowers to the native arithmetic error
+on both targets. A monitored actor sends the raw reason and the
+source frame in its exit payload. Its dedicated native fixture checks
+that message against pinned BEAM.
+
+The independent `queue` module covers all 38 pinned callable arities,
+including deprecated `lait/1`. The generated BEAM differential compares
+5,264 calls, including all errors exposed by its improper-input fixtures
+and 14 callback-order observations. All six pinned `queue_SUITE` cases
+pass against OTP and the candidate, and both test lanes detect a
+nonempty `new/0` mutation. The native direct coverage and provenance gate
+checks the same public arity inventory as the other independent modules.
+
+The independent `proplists` module covers all 22 pinned callable
+arities. It preserves the first entry's shadowing, exact numeric
+keys, alias and negation substitution, and the original expansion
+order. The 20,584 BEAM comparisons treat `get_keys/1` as an exact
+set of keys because its documented order is unspecified. The four
+pinned `proplists_SUITE` cases pass. The native fixture compares
+complete maps by exact equality and checks every public arity
+with the direct clean-provenance gate.
