@@ -136,6 +136,17 @@ defmodule ExNative.Native.Registry do
     end
   end
 
+  def dispatch(registry, key, function), do: dispatch(registry, key, function, [])
+
+  def dispatch(registry, key, function, _options)
+      when is_atom(registry) and is_function(function, 1) do
+    case lookup(registry, key) do
+      [] -> :ok
+      entries -> function.(entries)
+    end
+    :ok
+  end
+
   def match(registry, key, pattern), do: match(registry, key, pattern, [])
 
   def match(registry, key, pattern, guards)

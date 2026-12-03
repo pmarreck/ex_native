@@ -628,6 +628,7 @@ impl Proof<'_> {
             | ExprKind::ProcessInfo(_)
             | ExprKind::SystemInfo(_)
             | ExprKind::LocalNodes(_)
+            | ExprKind::Iodata { .. }
             | ExprKind::PortableTermHash { .. }
             | ExprKind::UnicodeConversion(_)
             | ExprKind::ErlangRaise { .. }

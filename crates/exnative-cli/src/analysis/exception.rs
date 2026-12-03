@@ -254,7 +254,7 @@ impl Analyzer<'_> {
         class: &str,
         span: &Span,
     ) -> Result<Option<Type>, Diagnostic> {
-        const NATIVE_CLASSES: [&str; 19] = [
+        const NATIVE_CLASSES: [&str; 18] = [
             "ArgumentError",
             "ArithmeticError",
             "BadArityError",
@@ -272,7 +272,6 @@ impl Analyzer<'_> {
             "RuntimeError",
             "SystemLimitError",
             "TryClauseError",
-            "UnicodeConversionError",
             "WithClauseError",
         ];
         let raised = self.caught_layouts(body, |kind| match kind {
@@ -287,6 +286,18 @@ impl Analyzer<'_> {
         }
         let native = if class == "KeyError" {
             self.key_error_binding(body, span)?.is_some()
+        } else if class == "UnicodeConversionError" {
+            !self
+                .caught_layouts(body, |kind| {
+                    matches!(
+                        kind,
+                        ExprKind::ChardataToBinary { io: false, .. }
+                            | ExprKind::StringToCharlist(_)
+                            | ExprKind::SystemEnv { .. }
+                    )
+                    .then_some(())
+                })?
+                .is_empty()
         } else {
             NATIVE_CLASSES.contains(&class)
         };

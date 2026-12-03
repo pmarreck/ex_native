@@ -55,6 +55,26 @@ defmodule NativeUnicodeConversionContract do
     IO.inspect(invalid_binary([65, -1, %{not: :chardata}]))
     IO.inspect(invalid_list([65, <<0xE2>>, [:not_chardata]]))
     IO.inspect(invalid_list([65, <<0xFF>>, [66, :not_chardata, 67]]))
+    IO.inspect(public_list_string([65, [66]]))
+    IO.inspect(public_list_string([65, [:not_chardata]]))
+    IO.inspect(public_list_chars([65, [66]]))
+    IO.inspect(public_list_chars([65, [<<0xFF>>, :not_chardata]]))
+    for choice <- [:bad_data, :bad_byte, :truncated, :bad_integer, :valid] do
+      value = case choice do
+        :bad_data -> [65, [:not_chardata]]
+        :bad_byte -> [65, [<<0xFF>>, 66]]
+        :truncated -> [65, [<<0xE2>>]]
+        :bad_integer -> [65, [-1, 66]]
+        :valid -> [65, [66]]
+      end
+
+      IO.inspect(public_mixed_string(value))
+      IO.inspect(public_mixed_chars(value))
+    end
+    case :unicode.characters_to_binary([65, [<<0xFF>>, 66], 67]) do
+      {:error, "A", rest} ->
+        IO.inspect({hd(hd(rest)), hd(tl(rest)), tl(tl(rest))} === {<<0xFF>>, 67, []})
+    end
 
     for choice <- [:valid, :invalid] do
       input = case choice do
@@ -106,6 +126,32 @@ defmodule NativeUnicodeConversionContract do
     :unicode.characters_to_list(value) === [65, 66]
   rescue
     error in ArgumentError -> Exception.message(error)
+  end
+
+  defp public_list_string(value) do
+    List.to_string(value) === "AB"
+  rescue
+    error in ArgumentError -> Exception.message(error)
+  end
+
+  defp public_list_chars(value) do
+    List.to_charlist(value) === [65, 66]
+  rescue
+    error in ArgumentError -> Exception.message(error)
+  end
+
+  defp public_mixed_string(value) do
+    List.to_string(value) === "AB"
+  rescue
+    error in ArgumentError -> Exception.message(error)
+    error in UnicodeConversionError -> {error.encoded, Exception.message(error)}
+  end
+
+  defp public_mixed_chars(value) do
+    List.to_charlist(value) === [65, 66]
+  rescue
+    error in ArgumentError -> Exception.message(error)
+    error in UnicodeConversionError -> {error.encoded, Exception.message(error)}
   end
 
 end

@@ -230,21 +230,25 @@ defmodule ExNative.Std.List do
   end
 
   defp conversion({:error, encoded, rest}),
-    do: raise(UnicodeConversionError, encoded: encoded, rest: rest, kind: :invalid)
+    do: :erlang.error(UnicodeConversionError.exception(encoded: encoded, rest: rest, kind: :invalid))
 
   defp conversion({:incomplete, encoded, rest}),
-    do: raise(UnicodeConversionError, encoded: encoded, rest: rest, kind: :incomplete)
+    do: :erlang.error(UnicodeConversionError.exception(encoded: encoded, rest: rest, kind: :incomplete))
 
   defp conversion(value), do: value
 
   defp conversion_argument(list, target, description, alternative) do
-    raise ArgumentError,
-      "cannot convert the given list to a #{target}.\n\n" <>
-        "To be converted to a #{target}, a list #{description}\n\n" <>
-        "  * strings\n  * integers representing Unicode code points\n" <>
-        "  * #{alternative}a list containing one of these three elements\n\n" <>
-        "Please check the given list or call inspect/1 to get the list representation, got:\n\n" <>
-        inspect(list) <> "\n"
+    message =
+      :erlang.iolist_to_binary([
+        "cannot convert the given list to a ", target, ".\n\n",
+        "To be converted to a ", target, ", a list ", description, "\n\n",
+        "  * strings\n  * integers representing Unicode code points\n",
+        "  * ", alternative, "a list containing one of these three elements\n\n",
+        "Please check the given list or call inspect/1 to get the list representation, got:\n\n",
+        inspect(list), "\n"
+      ])
+
+    :erlang.error(ArgumentError.exception(message))
   end
 
   def myers_difference(left, right), do: edit_script(left, right, nil)

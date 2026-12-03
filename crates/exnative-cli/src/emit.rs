@@ -12,6 +12,7 @@ mod ets_projection;
 mod exception;
 mod gen_server;
 mod inspect;
+mod iodata;
 mod list_myers;
 mod local_nodes;
 mod map_keys;
@@ -410,6 +411,7 @@ pub fn package(
     let representation = Representation {
         map_order,
         owned_binary: chardata
+            || capabilities.contains_key("iodata")
             || program
                 .reachability
                 .capabilities
@@ -2354,6 +2356,26 @@ fn list_access(
                     "{{ let (_, _rest) = {value}.0.match_prefix::<1>(false).expect(\"nonempty improper list\"); {tail} }}"
                 )
             }
+        };
+    }
+    if let Some(Shape::RecursiveList(leaf)) = shapes.get(source) {
+        return match operation {
+            ListAccess::Head => {
+                let first_leaf = coerce("_leaf.clone()", *leaf, result, shapes);
+                let first_branch = coerce("_branch.clone()", source, result, shapes);
+                format!(
+                    "match {value}.first().ok_or(RuntimeError::NonemptyList)? {{
+                        RecursiveItem::Leaf(_leaf) => {first_leaf},
+                        RecursiveItem::Branch(_branch) => {first_branch},
+                    }}"
+                )
+            }
+            ListAccess::Tail => coerce(
+                &format!("{value}.match_prefix::<1>(false).ok_or(RuntimeError::NonemptyList)?.1"),
+                source,
+                result,
+                shapes,
+            ),
         };
     }
     let Some(element) = shapes.list_element(source).flatten() else {
@@ -4301,6 +4323,13 @@ fn expression<'a>(
             expression(selector, indices, rust, line, mappings, representation);
             rust.push_str("; ");
             rust.push_str(&local_nodes::list(selector, representation));
+            rust.push_str(" }");
+        }
+        ExprKind::Iodata { value, length } => {
+            rust.push_str("{ let _source = ");
+            expression(value, indices, rust, line, mappings, representation);
+            rust.push_str("; ");
+            rust.push_str(&iodata::result(value.ty, *length, representation));
             rust.push_str(" }");
         }
         ExprKind::UniqueInteger(options) => {

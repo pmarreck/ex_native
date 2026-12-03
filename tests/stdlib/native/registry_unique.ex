@@ -37,6 +37,7 @@ defmodule NativeUniqueRegistryContract do
     IO.inspect(Registry.count(registry) === 1)
     IO.inspect(Registry.update_value(registry, :b, &promote/1) === {{:ready, 18}, {:ready, 8}})
     IO.inspect(Registry.lookup(registry, :b) === [{self(), {:ready, 18}}])
+    dispatch(registry)
     release_registration(registry)
     contend(registry)
     reserved_keys(registry)
@@ -119,6 +120,31 @@ defmodule NativeUniqueRegistryContract do
   end
 
   defp promote({:ready, value}), do: {:ready, value + 10}
+
+  defp dispatch(registry) do
+    IO.inspect(Registry.dispatch(registry, :missing, fn _ -> IO.inspect(:unexpected_dispatch) end))
+
+    parent = self()
+    reference = make_ref()
+
+    IO.inspect(
+      Registry.dispatch(registry, :b, fn entries ->
+        send(parent, {reference, self(), entries})
+      end, parallel: true)
+    )
+
+    receive do
+      {^reference, pid, entries} ->
+        IO.inspect(pid === parent)
+        IO.inspect(entries === [{parent, {:ready, 18}}])
+    end
+
+    try do
+      Registry.dispatch(registry, :b, fn _ -> :erlang.error(:dispatcher_failure) end)
+    catch
+      :error, reason -> IO.inspect(reason === :dispatcher_failure)
+    end
+  end
 
   defp metadata(registry) do
     IO.inspect(Registry.meta(registry, :seed) === {:ok, "configured"})

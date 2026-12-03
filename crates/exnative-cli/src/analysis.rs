@@ -23,6 +23,7 @@ mod exception;
 mod filename;
 mod gen_server;
 mod inspection;
+mod iodata;
 mod known_atoms;
 mod list_convert;
 pub(crate) mod list_myers;
@@ -297,6 +298,7 @@ pub enum Adapter {
         separator: bool,
     },
     IodataToBinary,
+    IodataLength,
     RangeNew {
         step: bool,
     },
@@ -381,6 +383,7 @@ pub enum Adapter {
     ErlangError,
     ErlangErrorArgs,
     ArgumentException,
+    UnicodeConversionException,
     FunctionArity,
     HasFunctionArity,
     FunctionApply,
@@ -744,6 +747,7 @@ impl Adapter {
             ("erlang", "iolist_to_binary", 1) | ("IO", "iodata_to_binary", 1) => {
                 Some(Self::IodataToBinary)
             }
+            ("erlang", "iolist_size", 1) | ("IO", "iodata_length", 1) => Some(Self::IodataLength),
             ("Range", "new", 2) => Some(Self::RangeNew { step: false }),
             ("Range", "new", 3) => Some(Self::RangeNew { step: true }),
             ("String", "to_charlist", 1) => Some(Self::StringToCharlist),
@@ -769,6 +773,8 @@ impl Adapter {
             ("Registry", "values", 3) => Some(Self::RegistryFunction("Registry.values/3")),
             ("Registry", "count", 1) => Some(Self::RegistryFunction("Registry.count/1")),
             ("Registry", "meta", 2) => Some(Self::RegistryFunction("Registry.meta/2")),
+            ("Registry", "dispatch", 3) => Some(Self::RegistryFunction("Registry.dispatch/3")),
+            ("Registry", "dispatch", 4) => Some(Self::RegistryFunction("Registry.dispatch/4")),
             ("Registry", "put_meta", 3) => Some(Self::RegistryFunction("Registry.put_meta/3")),
             ("Registry", "delete_meta", 2) => {
                 Some(Self::RegistryFunction("Registry.delete_meta/2"))
@@ -986,6 +992,7 @@ impl Adapter {
             ("erlang", "error", 1) => Some(Self::ErlangError),
             ("erlang", "error", 2) => Some(Self::ErlangErrorArgs),
             ("ArgumentError", "exception", 1) => Some(Self::ArgumentException),
+            ("UnicodeConversionError", "exception", 1) => Some(Self::UnicodeConversionException),
             ("erlang", "fun_info", 2) => Some(Self::FunctionArity),
             ("erlang" | "Kernel", "is_function", 2) => Some(Self::HasFunctionArity),
             ("erlang" | "Kernel", "apply", 2) => Some(Self::FunctionApply),
@@ -1387,6 +1394,7 @@ impl Adapter {
             Self::ErlangError => "erlang.error/1",
             Self::ErlangErrorArgs => "erlang.error/2",
             Self::ArgumentException => "ArgumentError.exception/1",
+            Self::UnicodeConversionException => "UnicodeConversionError.exception/1",
             Self::FunctionArity => "erlang.fun_info/2",
             Self::HasFunctionArity => "Kernel.is_function/2",
             Self::FunctionApply => "Kernel.apply/2",
@@ -1546,6 +1554,7 @@ impl Adapter {
             Self::Join { separator: false } => "Enum.join/1",
             Self::Join { separator: true } => "Enum.join/2",
             Self::IodataToBinary => "IO.iodata_to_binary/1",
+            Self::IodataLength => "erlang.iolist_size/1",
             Self::RangeNew { step: false } => "Range.new/2",
             Self::RangeNew { step: true } => "Range.new/3",
             Self::ParseInteger => "String.to_integer/1",
@@ -1800,6 +1809,7 @@ impl Adapter {
             Self::Tcp(_) => "tcp",
             Self::Udp(_) => "udp",
             Self::Join { .. } | Self::IodataToBinary => "binary-assembly",
+            Self::IodataLength => "iodata",
             Self::RangeNew { step: false } => "range-construction",
             Self::RangeNew { step: true } => "range-step",
             Self::IntegerUnary(_) | Self::IntegerBinary(_) => "integer-arithmetic",
@@ -1827,7 +1837,7 @@ impl Adapter {
             Self::TypePredicate(_) => "type-predicates",
             Self::ShortBoolean(_) | Self::BooleanNot | Self::ErlangError => "boolean-short-circuit",
             Self::ErlangErrorArgs => "raise",
-            Self::ArgumentException => "typed-struct",
+            Self::ArgumentException | Self::UnicodeConversionException => "typed-struct",
             Self::FunctionArity => "function-introspection",
             Self::HasFunctionArity => "function-arity-test",
             Self::FunctionApply | Self::MfaApply => "function-apply",
@@ -2500,6 +2510,7 @@ impl TypedExpr {
             | ExprKind::TrimWhitespace(_, value)
             | ExprKind::StringCase { value, .. }
             | ExprKind::ListAccess(_, value)
+            | ExprKind::Iodata { value, .. }
             | ExprKind::StringChars(value)
             | ExprKind::AtomToBinary { value, .. }
             | ExprKind::FloatParse { value, .. }
@@ -3366,6 +3377,10 @@ pub enum ExprKind {
     UniqueInteger(Option<Box<TypedExpr>>),
     SystemInfo(SystemInfoCall),
     LocalNodes(Box<TypedExpr>),
+    Iodata {
+        value: Box<TypedExpr>,
+        length: bool,
+    },
     ForeignCall {
         prototype: Prototype,
         library: Option<Box<TypedExpr>>,
@@ -8348,6 +8363,9 @@ impl Analyzer<'_> {
                 if name == "start_link" {
                     self.registry_options(&args[0])?;
                 }
+                if name == "dispatch" {
+                    self.registry_dispatcher(&args[2])?;
+                }
                 let helper = FunctionId::new("ExNative.Native.Registry", name, args.len());
                 return self.lower_call(helper, None, args, span);
             }
@@ -8896,18 +8914,28 @@ impl Analyzer<'_> {
                     Box::new(args.next().expect("resolved binary match arity")),
                 ),
             ),
-            Adapter::ListToString => {
-                let argument = args.next().expect("resolved List.to_string arity");
+            Adapter::ListToString | Adapter::ListToCharlist => {
+                let to_charlist = matches!(adapter, Adapter::ListToCharlist);
+                let argument = args.next().expect("resolved List conversion arity");
+                if self.shapes.is_list_domain(argument.ty) && !self.shapes.is_chardata(argument.ty)
+                {
+                    let name = if to_charlist {
+                        "to_charlist"
+                    } else {
+                        "to_string"
+                    };
+                    let function = FunctionId::new("List", name, 1);
+                    return self.lower_call(function, None, vec![argument], span);
+                }
                 let value = self.chardata_value(argument, false)?;
-                (value.ty, value.kind)
-            }
-            Adapter::ListToCharlist => {
-                let argument = args.next().expect("resolved List.to_charlist arity");
-                let value = self.chardata_value(argument, false)?;
-                (
-                    self.shapes.list(Some(Type::Integer)),
-                    ExprKind::StringToCharlist(Box::new(value)),
-                )
+                if to_charlist {
+                    (
+                        self.shapes.list(Some(Type::Integer)),
+                        ExprKind::StringToCharlist(Box::new(value)),
+                    )
+                } else {
+                    (value.ty, value.kind)
+                }
             }
             Adapter::StringCase { uppercase, .. } => {
                 let value = args.next().expect("resolved string case arity");
@@ -9192,6 +9220,12 @@ impl Analyzer<'_> {
                             ListAccess::Head => *head,
                             ListAccess::Tail => *tail,
                         }),
+                        Some(Shape::RecursiveList(leaf)) => {
+                            if operation == ListAccess::Head {
+                                output.push(*leaf);
+                            }
+                            output.push(member);
+                        }
                         _ if let Some(element) = self.shapes.list_element(member).flatten() => {
                             output.push(match operation {
                                 ListAccess::Head => element,
@@ -9272,6 +9306,10 @@ impl Analyzer<'_> {
             Adapter::ArgumentException => {
                 let options = args.next().expect("resolved ArgumentError.exception arity");
                 self.argument_exception(options)?
+            }
+            Adapter::UnicodeConversionException => {
+                let helper = FunctionId::new("ExNative.Native.UnicodeError", "exception", 1);
+                return self.lower_call(helper, None, args.collect(), span);
             }
             Adapter::ErlangErrorArgs => {
                 let reason = args.next().expect("resolved erlang.error reason");
@@ -10343,8 +10381,16 @@ impl Analyzer<'_> {
             }
             Adapter::Join { .. } | Adapter::IodataToBinary => {
                 let items = args.next().expect("resolved binary assembly input");
-                if adapter == Adapter::IodataToBinary && items.ty == Type::Binary {
-                    return Ok((Type::Binary, items.kind));
+                if adapter == Adapter::IodataToBinary {
+                    if items.ty == Type::Binary {
+                        return Ok((Type::Binary, items.kind));
+                    }
+                    if !matches!(
+                        self.list_domain(items.ty),
+                        Some((_, None | Some(Type::Binary)))
+                    ) {
+                        return Ok(self.iodata(items, false));
+                    }
                 }
                 let separator = args.next().unwrap_or_else(|| TypedExpr {
                     id: format!("{}.separator", items.id),
@@ -10367,13 +10413,6 @@ impl Analyzer<'_> {
                     ));
                 }
                 let conversion = if let Some(element) = element.filter(|ty| *ty != Type::Binary) {
-                    if adapter == Adapter::IodataToBinary {
-                        return Err(self.reject(
-                            "EXN-TYPE",
-                            "IO.iodata_to_binary/1 currently requires a binary or a proper list of binaries",
-                            &items.span,
-                        ));
-                    }
                     let id = format!("{}.join-item", items.id);
                     let (ty, kind) = self.string_chars(TypedExpr {
                         id: id.clone(),
@@ -10404,6 +10443,9 @@ impl Analyzer<'_> {
                         conversion,
                     },
                 )
+            }
+            Adapter::IodataLength => {
+                self.iodata(args.next().expect("resolved iolist size arity"), true)
             }
             Adapter::RangeNew { step } => {
                 let first = args.next().expect("resolved Range.new arity");

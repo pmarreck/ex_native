@@ -2,6 +2,22 @@ use super::{Analyzer, ExprKind, TypedExpr};
 use crate::diagnostic::Diagnostic;
 
 impl Analyzer<'_> {
+    pub(super) fn registry_dispatcher(&self, dispatcher: &TypedExpr) -> Result<(), Diagnostic> {
+        if self
+            .shapes
+            .alternatives(&dispatcher.ty)
+            .iter()
+            .all(|&member| self.shapes.function_arity(member) == Some(1))
+        {
+            return Ok(());
+        }
+        Err(self.reject(
+            "EXN-REGISTRY-UNSUPPORTED",
+            "native Registry dispatch requires an arity-one function",
+            &dispatcher.span,
+        ))
+    }
+
     pub(super) fn registry_options(&self, options: &TypedExpr) -> Result<(), Diagnostic> {
         let unsupported = || {
             self.reject(

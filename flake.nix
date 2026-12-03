@@ -667,6 +667,25 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
+      iodataApp = applicationFor ./tests/stdlib/native "iodata"
+        "NativeIodataContract.main/0" bigintVendor;
+      iodataEvidence = pkgs.runCommand "exnative-iodata-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/native/iodata.ex} \
+          -e 'NativeIodataContract.main()' > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${iodataApp} > "$out/native.out"
+        diff -u "$out/beam.out" "$out/native.out"
+        report=${iodataApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("IO.iodata_to_binary/1") and has("erlang.iolist_size/1"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       operatingSystemClockApp = applicationFor ./tests/stdlib/native "os_clock"
         "NativeOperatingSystemClockContract.main/0" bigintVendor;
       operatingSystemClockEvidence = pkgs.runCommand "exnative-os-clock-evidence" {
@@ -744,6 +763,7 @@
             has("Registry.unregister_match/3") and has("Registry.unregister_match/4") and
             has("Registry.update_value/3") and
             has("Registry.meta/2") and has("Registry.put_meta/3") and has("Registry.delete_meta/2") and
+            has("Registry.dispatch/3") and has("Registry.dispatch/4") and
             has("erlang.phash2/2") and has("ets.insert_new/2") and has("ets.info/2") and
             has("ets.select/2") and has("ets.select_count/2"))
         ' "$report"
@@ -3674,6 +3694,7 @@
         inherit operatingSystemClockEvidence;
         inherit operatingSystemProcessIdEvidence;
         inherit localNodeEvidence;
+        inherit iodataEvidence;
         inherit portableTermHashEvidence;
         inherit etsTablesEvidence;
         inherit registryUniqueEvidence;
