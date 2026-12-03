@@ -259,3 +259,12 @@ compiler commands retained their 90-second deadline. Both metadata
 preferences matched pinned BEAM on 1,181 POSIX time results and 173
 file metadata results in each of two time zones. The metadata patch
 remains staged while the original incident stays open.
+
+A separate Nix sandbox exercised the original failed compiler and cold
+fixture with the same 90-second deadline. Twelve samples each used the
+original VM options, one scheduler, balanced schedulers, two I/O poll
+threads and pollsets, four schedulers with four poll threads and pollsets,
+or one dirty I/O scheduler and one async thread. All 72 finished in three
+to four seconds and produced byte-identical Rust source, Cargo manifests,
+and lockfiles. The controlled changes did not reproduce the stall.
+[Matrix evidence](../local/elixir-stdlib-prerequisites/raising-build-watchdog/scheduler-matrix.samples.tsv)
