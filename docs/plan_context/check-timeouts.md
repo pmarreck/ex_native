@@ -330,3 +330,18 @@ dependency work. Trace overhead and run-to-run variation limit the
 precision of that inference. The runs emitted identical artifacts, and
 the missing failure-time stack remains the evidence needed to locate
 the original wait. [Compiler event and CPU samples](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-dependency-cpu-probe.summary.tsv)
+
+The next trace joined the task-stream messages by worker PID, stream
+reference, and item ordinal. All eight cold runs showed both Erlang
+workers receiving their work, sending results that reached the Mix
+caller, and triggering normal exits that the stream monitor relayed.
+The caller stopped each stream monitor and received its normal exit.
+The scanner's full handoff took 5.7–8.6 ms and the compiler's took
+16.5–20.0 ms. After the worker sent its result, the monitor's exit
+reached the caller within 90 microseconds in all 16 handoffs. All eight
+runs retained the 90-second deadline and emitted the same Rust and
+Cargo files as the uninstrumented control. Removing the recorded
+result-receive event made the trace checker fail. The original stall
+did not recur, so these traces show how the handoffs complete in
+successful runs while the original wait remains unexplained.
+[Task stream trace summary](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-task-protocol-probe.summary.tsv)
