@@ -3,6 +3,7 @@ mod app_env;
 mod application;
 pub mod atom_words;
 pub use actor_timer::{TimerCall, TimerOperation};
+pub use filename::Filename;
 mod binary_functions;
 mod bit_build;
 mod bit_fold;
@@ -13,6 +14,7 @@ pub mod dictionary;
 mod enumerable;
 mod etf;
 mod exception;
+mod filename;
 mod gen_server;
 mod inspection;
 mod known_atoms;
@@ -303,6 +305,10 @@ pub enum Adapter {
     SystemEnv(SystemEnvOp),
     Grapheme(GraphemeOp),
     BinaryFunction(&'static str),
+    Filename {
+        operation: Filename,
+        path: bool,
+    },
     StringUnicodeFunction(&'static str),
     CompileBinaryPattern,
     BinaryPatternNeedles,
@@ -675,6 +681,11 @@ impl Adapter {
             ("String", "codepoints", 1) => Some(Self::Grapheme(GraphemeOp::Codepoints)),
             ("String", "next_codepoint", 1) => Some(Self::Grapheme(GraphemeOp::NextCodepoint)),
             ("String", "length", 1) => Some(Self::Grapheme(GraphemeOp::Length)),
+            (module @ ("Path" | "filename"), function, arity) => {
+                let path = module == "Path";
+                Filename::resolve(function, arity, path)
+                    .map(|operation| Self::Filename { operation, path })
+            }
             ("String", "count", 2) => Some(Self::StringUnicodeFunction("String.count/2")),
             ("String", "equivalent?", 2) => {
                 Some(Self::StringUnicodeFunction("String.equivalent?/2"))
@@ -1141,6 +1152,7 @@ impl Adapter {
             Self::SystemEnv(SystemEnvOp::Fetch) => "System.fetch_env/1",
             Self::Grapheme(operation) => operation.name(),
             Self::BinaryFunction(label) => label,
+            Self::Filename { operation, path } => operation.name(path),
             Self::StringUnicodeFunction(label) => label,
             Self::CompileBinaryPattern => "binary.compile_pattern/1",
             Self::BinaryPatternNeedles => "exnative_bif.binary_pattern_needles/2",
@@ -1524,6 +1536,7 @@ impl Adapter {
             Self::Grapheme(_) | Self::GraphemeRange(_) => "unicode-grapheme",
             Self::UnicodeNormalization(_) => "unicode-normalization",
             Self::BinaryFunction(_) => "binary-library-function",
+            Self::Filename { .. } => "filename",
             Self::StringUnicodeFunction(_) => "string-unicode-function",
             Self::CompileBinaryPattern | Self::BinaryPatternNeedles => "compiled-binary-pattern",
             Self::StringMyersDifference => "unicode-grapheme",
@@ -2185,6 +2198,7 @@ impl TypedExpr {
             | ExprKind::Tcp(TcpCall { args: items, .. })
             | ExprKind::Udp(UdpCall { args: items, .. })
             | ExprKind::ActorTimer(TimerCall { args: items, .. })
+            | ExprKind::Filename(_, items)
             | ExprKind::Case {
                 subjects: items, ..
             }
@@ -3085,6 +3099,7 @@ pub enum ExprKind {
     ForeignResource,
     EtfCallback,
     EtfInput(EtfPayload),
+    Filename(Filename, Vec<TypedExpr>),
     EtfServe {
         callback: Box<TypedExpr>,
         body: Box<TypedExpr>,
@@ -7956,6 +7971,29 @@ impl Analyzer<'_> {
                     .expect("registered binary adapter arity");
                 let helper = FunctionId::new("ExNative.Native.ErlangBinary", name, args.len());
                 return self.lower_call(helper, None, args.collect(), span);
+            }
+            Adapter::Filename { operation, path } => {
+                let arguments = args
+                    .map(|argument| {
+                        if argument.ty == Type::Binary {
+                            Ok(argument)
+                        } else if path {
+                            self.chardata_value(argument, false)
+                        } else {
+                            Err(self.reject(
+                                "EXN-TYPE",
+                                "native filename operation requires a binary path",
+                                &argument.span,
+                            ))
+                        }
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let result = if operation == Filename::Split {
+                    self.shapes.list(Some(Type::Binary))
+                } else {
+                    Type::Binary
+                };
+                (result, ExprKind::Filename(operation, arguments))
             }
             Adapter::StringUnicodeFunction(label) => {
                 let (name, _) = label["String.".len()..]

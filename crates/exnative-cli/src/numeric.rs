@@ -688,6 +688,12 @@ impl Proof<'_> {
                 }
                 Ok(None)
             }
+            ExprKind::Filename(_, arguments) => {
+                for argument in arguments {
+                    self.expression(argument, bindings)?;
+                }
+                Ok(None)
+            }
             ExprKind::ActorExitSignal { pid, reason, .. } => {
                 self.expression(pid, bindings)?;
                 self.expression(reason, bindings)?;

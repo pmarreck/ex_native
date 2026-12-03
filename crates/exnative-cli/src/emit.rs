@@ -31,12 +31,12 @@ use crate::analysis::UnitSource;
 use crate::analysis::atom_words::{self, Domains, WordError};
 use crate::analysis::{
     ActorFailures, Adapter, BitPosition, BooleanOp, Clock, CollectionArm, CollectorValue,
-    DotFieldAccess, DotFieldFailure, EtfPayload, ExprKind, ForDomain, FunctionId, FunctionTail,
-    GraphemeOp, GraphemeRange, ListAccess, ListDomain, ListEnd, ListFallback, ListOperation,
-    ListPredicate, MatchException, MatchStep, NATIVE_TIME_PARTS, OutputChannel, Program,
-    Projection, RadixOp, RaiseKind, RandomAlgorithm, RegexCapture, RegexRun, RescueMessage,
-    SpawnSignal, StringCaseMode, StringMatch, Target, TcpCall, TcpOperation, TransferKind, TrimOp,
-    Type, TypedExpr, actor_division_name, cond_failure_span, puts_types,
+    DotFieldAccess, DotFieldFailure, EtfPayload, ExprKind, Filename, ForDomain, FunctionId,
+    FunctionTail, GraphemeOp, GraphemeRange, ListAccess, ListDomain, ListEnd, ListFallback,
+    ListOperation, ListPredicate, MatchException, MatchStep, NATIVE_TIME_PARTS, OutputChannel,
+    Program, Projection, RadixOp, RaiseKind, RandomAlgorithm, RegexCapture, RegexRun,
+    RescueMessage, SpawnSignal, StringCaseMode, StringMatch, Target, TcpCall, TcpOperation,
+    TransferKind, TrimOp, Type, TypedExpr, actor_division_name, cond_failure_span, puts_types,
 };
 use crate::analysis::{
     CatchErrorLayout, CatchReason, FailureLayout, RawErrorKind, SystemEnvOp, UdpCall, UdpOperation,
@@ -272,6 +272,7 @@ pub fn package(
         .capabilities
         .contains_key("trim-pattern");
     let capabilities = &program.reachability.capabilities;
+    let filenames = capabilities.contains_key("filename");
     let string_case = capabilities.contains_key("string-case-conversion");
     let unicode_normalization = capabilities.contains_key("unicode-normalization");
     let compiled_binary_pattern = capabilities.contains_key("compiled-binary-pattern");
@@ -379,6 +380,7 @@ pub fn package(
                 .contains_key("catch-error")
             || finite_atom_words
             || split_words
+            || filenames
             || replace_prefix
             || split_pattern
             || trim_whitespace
@@ -558,6 +560,10 @@ pub fn package(
     }
     if split_pattern {
         rust.push_str(include_str!("runtime/split_pattern.rs"));
+        rust.push('\n');
+    }
+    if filenames {
+        rust.push_str(include_str!("runtime/filename.rs"));
         rust.push('\n');
     }
     if capabilities.contains_key("split-pattern-list") {
@@ -4445,6 +4451,31 @@ fn expression<'a>(
                 options.parts, options.trim, options.include_captures,
             )
             .unwrap();
+        }
+        ExprKind::Filename(operation, arguments) => {
+            use Filename::*;
+            let name = match operation {
+                Basename(_) => "filename_basename",
+                Dirname => "filename_dirname",
+                Extension => "filename_extension",
+                Rootname(_) => "filename_rootname",
+                Split => "List::from_values(filename_split",
+            };
+            write!(rust, "{name}(").unwrap();
+            expression(&arguments[0], indices, rust, line, mappings, representation);
+            match operation {
+                Basename(true) | Rootname(true) => {
+                    rust.push_str(", Some(");
+                    expression(&arguments[1], indices, rust, line, mappings, representation);
+                    rust.push(')');
+                }
+                Basename(false) | Rootname(false) => rust.push_str(", None"),
+                _ => {}
+            }
+            rust.push(')');
+            if *operation == Split {
+                rust.push_str(".into_iter())");
+            }
         }
         ExprKind::SplitPattern {
             text,

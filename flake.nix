@@ -266,6 +266,31 @@
           cargoVendor = bigintGraphemeVendor;
           pcre2 = regexPcre2.out;
         };
+      filenameApp = applicationFor ./tests/stdlib/prerequisites "filename"
+        "NativeFilenameContract.main/0" bigintVendor;
+      filenameEvidence = pkgs.runCommand "exnative-filename-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/filename.ex} \
+          -e 'NativeFilenameContract.main()' > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${filenameApp} > "$out/native.out"
+        diff -u "$out/beam.out" "$out/native.out"
+        report=${filenameApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          ((.adapters | keys) as $adapters |
+          [
+            "filename.basename/1", "filename.basename/2", "filename.dirname/1", "filename.extension/1",
+            "filename.rootname/1", "filename.rootname/2", "filename.split/1",
+            "Path.basename/1", "Path.basename/2", "Path.dirname/1", "Path.extname/1",
+            "Path.rootname/1", "Path.rootname/2", "Path.split/1"
+          ] | all(. as $entry | $adapters | index($entry) != null))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       stringUnicodeEvidence = pkgs.runCommand "exnative-string-unicode-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -986,7 +1011,8 @@
           ${binaryBasicsEvidence}/reachability.json ${binaryStringEvidence}/reachability.json \
           ${unicodeNormalizationEvidence}/reachability.json \
           ${processAliasEvidence}/reachability.json ${processMonitorEvidence}/reachability.json \
-          ${processTimerEvidence}/reachability.json ${stringUnicodeEvidence}/reachability.json
+          ${processTimerEvidence}/reachability.json ${stringUnicodeEvidence}/reachability.json \
+          ${filenameEvidence}/reachability.json
         bash ${./tests/stdlib/native/collection-provenance-controls.sh} \
           ${./tests/stdlib/native}/coverage.exs \
           ${stdlibNativeApplications.map_path.src}/reachability.json \
@@ -3218,6 +3244,7 @@
       checks.${system} = {
         inherit binaryBasicsEvidence binaryStringEvidence compiledBinaryPatternEvidence unicodeNormalizationEvidence;
         inherit stringUnicodeEvidence;
+        inherit filenameEvidence;
         inherit stdlibInventory elixirStdlibInventory;
         inherit processAliasEvidence;
         inherit processMonitorEvidence;
