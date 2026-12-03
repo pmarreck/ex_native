@@ -577,6 +577,28 @@ passed in 108 and 103 seconds with the 90-second per-command watchdog.
 The original stall did not recur, and its cause remains open.
 [Combined suite receipt](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-lock-metadata-suite.log)
 
+The archived compiler start tick and failed Nix log's modification time
+are about 90.05 seconds apart. Two journal records from the same boot
+give the same monotonic-to-wall-clock offset. The duration agrees with
+the watchdog having reached its deadline. A separate replay used the
+original absolute fixture path and sourced the failed derivation's own
+project setup, including its Cargo environment. Four runs used the old
+watchdog and four used the current snapshot settings. All eight finished
+in 3.23–3.43 seconds and emitted identical Rust and Cargo files.
+[Historical elapsed time](../local/elixir-stdlib-prerequisites/raising-build-watchdog/original-elapsed.summary.tsv) [Exact fixture replays](../local/elixir-stdlib-prerequisites/raising-build-watchdog/exact-cold-fixture-replay.summary.tsv)
+
+Elixir 1.21.0-rc.0 includes a fix for releasing `Code.ensure_compiled/1`
+deadlocks at low compile concurrency. In a successful trace of the
+original fixture, the compiler ran the eight root source files at
+concurrency two. Two soft struct waits and one hard module wait all
+resolved as `:found` without invoking the deadlock resolver. Adding two
+files that explicitly wait for unavailable modules made the same tracer
+record the resolver and two `:deadlock` replies. The unmodified traced
+fixture emitted byte-identical Rust and Cargo files. The sampled wait
+paths supply no evidence that the upstream fix explains the original
+stall.
+[Elixir release notes](https://github.com/elixir-lang/elixir/releases/tag/v1.21.0-rc.0) [Original fixture trace](../local/elixir-stdlib-prerequisites/raising-build-watchdog/parallel-compiler-resolver.events.summary.tsv) [Resolver control](../local/elixir-stdlib-prerequisites/raising-build-watchdog/parallel-compiler-resolver.calibration.summary.tsv)
+
 On recurrence, save the failing Nix derivation and its log before
 rerunning. The watchdog identifies the frontend's OS PID and records
 the locked port, BEAM process stacks, and monitor links. Start with the
