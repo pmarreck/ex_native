@@ -633,6 +633,12 @@ impl Proof<'_> {
             | ExprKind::ReadFile { .. }
             | ExprKind::OsEnvironmentList(_)
             | ExprKind::ListDirectory { .. }
+            | ExprKind::FilesystemMutation { .. }
+            | ExprKind::WriteBinaryFile { .. }
+            | ExprKind::CopyFile { .. }
+            | ExprKind::FileTypeInfo { .. }
+            | ExprKind::ReadFileLink { .. }
+            | ExprKind::FilesystemPairOperation { .. }
             | ExprKind::LocalNodes(_)
             | ExprKind::Iodata { .. }
             | ExprKind::PortableTermHash { .. }

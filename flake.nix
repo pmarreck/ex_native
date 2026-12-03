@@ -345,6 +345,229 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
+      filesystemMutationApp = applicationFor ./tests/stdlib/prerequisites "filesystem_mutation"
+        "NativeFilesystemMutationContract.main/0" bigintVendor;
+      bareFileMutationApp = applicationFor ./tests/stdlib/prerequisites "filesystem_mutation"
+        "NativeFilesystemMutationContract.bare/0" bigintVendor;
+      filesystemMutationEvidence = pkgs.runCommand "exnative-filesystem-mutation-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir -p "$out" template/container template/café template/target bare
+        touch template/data template/container/{file,remove,remove-bang} template/target/leaf
+        ln -s target template/link
+        ln -s unavailable template/dangling
+        cp -a template beam
+        cp -a template native
+        (cd beam && timeout 120 elixir -r ${./tests/stdlib/prerequisites/filesystem_mutation.ex} \
+          -e 'NativeFilesystemMutationContract.main()') > "$out/beam.out"
+        (cd native && timeout 120 env -i PATH=/unavailable ${filesystemMutationApp}) \
+          > "$out/native.out" 2> "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        diff -r beam native
+        test -f native/target/leaf
+        test ! -e native/link && test ! -L native/link
+        test ! -L native/dangling
+        if [[ -s "$out/native.stderr" ]]; then
+          cat "$out/native.stderr"
+          exit 1
+        fi
+        (cd bare && timeout 120 env -i ${bareFileMutationApp}) \
+          > "$out/bare.stdout" 2> "$out/bare.stderr"
+        test ! -s "$out/bare.stdout" && test ! -s "$out/bare.stderr"
+        test -d bare/bare
+        report=${filesystemMutationApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("file.make_dir/1") and has("file.del_dir/1") and has("file.delete/1") and
+           has("File.mkdir/1") and has("File.mkdir!/1") and has("File.rmdir/1") and
+           has("File.rmdir!/1") and has("File.rm/1") and has("File.rm!/1"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
+      fileLinksApp = applicationFor ./tests/stdlib/prerequisites "file_links"
+        "NativeFileLinksContract.main/0" bigintVendor;
+      bareCreateLinkApp = applicationFor ./tests/stdlib/prerequisites "file_links"
+        "NativeFileLinksContract.bare/0" bigintVendor;
+      fileLinksEvidence = pkgs.runCommand "exnative-file-links-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir -p "$out" beam/café native/café bare
+        for fixture in beam native; do
+          printf 'payload' > "$fixture/source"
+          printf 'accent' > "$fixture/café/data"
+        done
+        (cd beam && timeout 120 elixir -r ${./tests/stdlib/prerequisites/file_links.ex} \
+          -e 'NativeFileLinksContract.main()') > "$out/beam.out"
+        (cd native && timeout 120 env -i PATH=/unavailable ${fileLinksApp}) \
+          > "$out/native.out" 2> "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        diff -r --no-dereference beam native
+        test native/source -ef native/raw-hard
+        test native/café/data -ef native/public-hard
+        test -L native/public-symbolic
+        test -L native/dangling && test ! -e native/dangling
+        if [[ -s "$out/native.stderr" ]]; then
+          cat "$out/native.stderr"
+          exit 1
+        fi
+        cp native/source bare/source
+        (cd bare && timeout 120 env -i ${bareCreateLinkApp}) \
+          > "$out/bare.stdout" 2> "$out/bare.stderr"
+        test ! -s "$out/bare.stdout" && test ! -s "$out/bare.stderr"
+        test bare/source -ef bare/bare
+        report=${fileLinksApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("file.make_link/2") and has("file.make_symlink/2") and has("file.read_link/1") and
+           has("File.ln/2") and has("File.ln!/2") and has("File.ln_s/2") and has("File.ln_s!/2") and
+           has("File.read_link/1") and has("File.read_link!/1"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
+      changeDirectoryApp = applicationFor ./tests/stdlib/prerequisites "change_directory"
+        "NativeChangeDirectoryContract.main/0" bigintVendor;
+      changeDirectoryEvidence = pkgs.runCommand "exnative-change-directory-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir -p "$out" beam/café native/café
+        for fixture in beam native; do
+          printf 'working-directory' > "$fixture/café/marker"
+        done
+        (cd beam && timeout 120 elixir -r ${./tests/stdlib/prerequisites/change_directory.ex} \
+          -e 'NativeChangeDirectoryContract.main()') > "$out/beam.out"
+        (cd native && timeout 120 env -i PATH=/unavailable ${changeDirectoryApp}) \
+          > "$out/native.out" 2> "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        if [[ -s "$out/native.stderr" ]]; then
+          cat "$out/native.stderr"
+          exit 1
+        fi
+        report=${changeDirectoryApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("file.set_cwd/1") and has("File.cd/1") and has("File.cd!/1") and has("File.cd!/2"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
+      fileTypeApp = applicationFor ./tests/stdlib/prerequisites "file_type"
+        "NativeFileTypeContract.main/0" bigintVendor;
+      fileTypeEvidence = pkgs.runCommand "exnative-file-type-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir -p "$out" fixture/café fixture/subdir
+        cd fixture
+        touch plain café/data
+        mkfifo pipe
+        ln -s plain linked-file
+        ln -s subdir linked-dir
+        ln -s absent dangling
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/file_type.ex} \
+          -e 'NativeFileTypeContract.main()' > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${fileTypeApp} \
+          > "$out/native.out" 2> "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        if [[ -s "$out/native.stderr" ]]; then
+          cat "$out/native.stderr"
+          exit 1
+        fi
+        report=${fileTypeApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("elixir_utils.read_file_type/1") and has("elixir_utils.read_file_type/2") and
+           has("elixir_utils.read_link_type/1") and has("File.regular?/1") and has("File.regular?/2") and
+           has("File.dir?/1") and has("File.dir?/2") and has("File.exists?/1") and has("File.exists?/2"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
+      copyFileApp = applicationFor ./tests/stdlib/prerequisites "copy_file"
+        "NativeCopyFileContract.main/0" bigintVendor;
+      bareCopyFileApp = applicationFor ./tests/stdlib/prerequisites "copy_file"
+        "NativeCopyFileContract.bare/0" bigintVendor;
+      copyFileEvidence = pkgs.runCommand "exnative-copy-file-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir -p "$out" beam/{directory,café} native/{directory,café} bare
+        for fixture in beam native bare; do
+          printf 'abcde\000z' > "$fixture/source"
+          printf 'self' > "$fixture/same"
+        done
+        (cd beam && timeout 120 elixir -r ${./tests/stdlib/prerequisites/copy_file.ex} \
+          -e 'NativeCopyFileContract.main()') > "$out/beam.out"
+        (cd native && timeout 120 env -i PATH=/unavailable ${copyFileApp}) \
+          > "$out/native.out" 2> "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        diff -r beam native
+        if [[ -s "$out/native.stderr" ]]; then
+          cat "$out/native.stderr"
+          exit 1
+        fi
+        (cd bare && timeout 120 env -i ${bareCopyFileApp}) \
+          > "$out/bare.stdout" 2> "$out/bare.stderr"
+        test ! -s "$out/bare.stdout" && test ! -s "$out/bare.stderr"
+        cmp -- bare/source bare/bare
+        report=${copyFileApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("file.copy/2") and has("file.copy/3") and has("File.copy/2") and
+           has("File.copy/3") and has("File.copy!/2") and has("File.copy!/3"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
+      renameFileApp = applicationFor ./tests/stdlib/prerequisites "rename_file"
+        "NativeRenameFileContract.main/0" bigintVendor;
+      bareRenameFileApp = applicationFor ./tests/stdlib/prerequisites "rename_file"
+        "NativeRenameFileContract.bare/0" bigintVendor;
+      renameFileEvidence = pkgs.runCommand "exnative-rename-file-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir -p "$out" beam/{directory,café,full-directory,unmoved-directory} \
+          native/{directory,café,full-directory,unmoved-directory} bare
+        for fixture in beam native; do
+          printf 'payload' > "$fixture/source"
+          printf 'previous' > "$fixture/destination"
+          printf 'child' > "$fixture/full-directory/leaf"
+        done
+        printf 'payload' > bare/source
+        (cd beam && timeout 120 elixir -r ${./tests/stdlib/prerequisites/rename_file.ex} \
+          -e 'NativeRenameFileContract.main()') > "$out/beam.out"
+        (cd native && timeout 120 env -i PATH=/unavailable ${renameFileApp}) \
+          > "$out/native.out" 2> "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        diff -r beam native
+        if [[ -s "$out/native.stderr" ]]; then
+          cat "$out/native.stderr"
+          exit 1
+        fi
+        (cd bare && timeout 120 env -i ${bareRenameFileApp}) \
+          > "$out/bare.stdout" 2> "$out/bare.stderr"
+        test ! -s "$out/bare.stdout" && test ! -s "$out/bare.stderr"
+        test ! -e bare/source
+        printf 'payload' | cmp - bare/bare
+        report=${renameFileApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("file.rename/2") and has("File.rename/2") and has("File.rename!/2"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       systemHomeApp = applicationFor ./tests/stdlib/prerequisites "system_home"
         "NativeSystemHomeContract.main/0" bigintVendor;
       requiredHomeApp = applicationFor ./tests/stdlib/prerequisites "system_home"
@@ -407,6 +630,39 @@
         jq -e '
           .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
           (.adapters | has("file.read_file/1") and has("file.read_file/2") and has("File.read/1") and has("File.read/2"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
+      writeFileApp = applicationFor ./tests/stdlib/prerequisites "write_file"
+        "NativeWriteFileContract.main/0" bigintVendor;
+      bareWriteFileApp = applicationFor ./tests/stdlib/prerequisites "write_file"
+        "NativeWriteFileContract.bare/0" bigintVendor;
+      writeFileEvidence = pkgs.runCommand "exnative-write-file-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir -p "$out" beam/{directory,café} native/{directory,café} bare
+        (cd beam && timeout 120 elixir -r ${./tests/stdlib/prerequisites/write_file.ex} \
+          -e 'NativeWriteFileContract.main()') > "$out/beam.out"
+        (cd native && timeout 120 env -i PATH=/unavailable ${writeFileApp}) \
+          > "$out/native.out" 2> "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        diff -r beam native
+        if [[ -s "$out/native.stderr" ]]; then
+          cat "$out/native.stderr"
+          exit 1
+        fi
+        (cd bare && timeout 120 env -i ${bareWriteFileApp}) \
+          > "$out/bare.stdout" 2> "$out/bare.stderr"
+        test ! -s "$out/bare.stdout" && test ! -s "$out/bare.stderr"
+        printf written | cmp - bare/bare
+        report=${writeFileApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("file.write_file/2") and has("file.write_file/3") and
+           has("File.write/2") and has("File.write/3") and has("File.write!/2") and has("File.write!/3"))
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
@@ -4044,6 +4300,13 @@
         inherit unicodeConversionEvidence;
         inherit filenameEvidence findExecutableEvidence workingDirectoryEvidence;
         inherit readFileEvidence listDirectoryEvidence osEnvironmentEvidence fileErrorsEvidence;
+        inherit filesystemMutationEvidence;
+        inherit writeFileEvidence;
+        inherit fileLinksEvidence;
+        inherit changeDirectoryEvidence;
+        inherit fileTypeEvidence;
+        inherit copyFileEvidence;
+        inherit renameFileEvidence;
         inherit systemHomeEvidence;
         inherit stdlibInventory elixirStdlibInventory;
         inherit processAliasEvidence;

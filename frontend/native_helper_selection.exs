@@ -2,6 +2,15 @@ defmodule ExNative.Frontend.NativeHelperSelection do
   @moduledoc false
 
   @chunk_methods [{"chunk_while", 4}, {"chunk_by", 2}, {"chunk_every", 2}, {"chunk_every", 3}, {"chunk_every", 4}]
+  @file_changes [{"mkdir", 1}, {"rmdir", 1}, {"rm", 1}]
+  @file_change_bangs [{"mkdir!", 1}, {"rmdir!", 1}, {"rm!", 1}]
+  @file_mutations @file_changes ++ @file_change_bangs
+  @file_writes [{"write", 2}, {"write", 3}, {"write!", 2}, {"write!", 3}]
+  @file_links [{"read_link", 1}, {"read_link!", 1}, {"ln", 2}, {"ln!", 2}, {"ln_s", 2}, {"ln_s!", 2}]
+  @file_cd [{"cd", 1}, {"cd!", 1}, {"cd!", 2}]
+  @file_type_queries [{"exists?", 1}, {"exists?", 2}, {"dir?", 1}, {"dir?", 2}, {"regular?", 1}, {"regular?", 2}]
+  @file_copy [{"copy", 2}, {"copy", 3}, {"copy!", 2}, {"copy!", 3}]
+  @file_rename [{"rename", 2}, {"rename!", 2}]
   @helpers [
     {"erlang_binary.ex", "binary", [
       {"at", 2}, {"bin_to_list", 1}, {"bin_to_list", 2},
@@ -23,6 +32,31 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"file_error.ex", "File", [{"cwd!", 0}, {"read!", 1}, {"read!", 2}, {"ls!", 0}, {"ls!", 1}]},
     {"file_error.ex", "File.Error", [{"message", 1}]},
     {"file_error.ex", "file", [{"format_error", 1}]},
+    {"file.ex", "File", @file_mutations},
+    {"file_error.ex", "File", @file_change_bangs},
+    {"io_chardata.ex", "File", @file_mutations},
+    {"file_write.ex", "file", [{"write_file", 2}, {"write_file", 3}]},
+    {"file_write.ex", "File", @file_writes},
+    {"file.ex", "File", @file_writes},
+    {"io_chardata.ex", "File", @file_writes},
+    {"file_error.ex", "File", [{"write!", 2}, {"write!", 3}]},
+    {"file.ex", "File", @file_links},
+    {"io_chardata.ex", "File", @file_links},
+    {"file_error.ex", "File", [{"read_link!", 1}, {"ln!", 2}, {"ln_s!", 2}]},
+    {"file_error.ex", "File.LinkError", [{"message", 1}]},
+    {"file.ex", "File", @file_cd},
+    {"io_chardata.ex", "File", @file_cd},
+    {"file_error.ex", "File", [{"cd!", 1}, {"cd!", 2}]},
+    {"file.ex", "File", @file_type_queries},
+    {"io_chardata.ex", "File", @file_type_queries},
+    {"file.ex", "File", @file_copy},
+    {"io_chardata.ex", "File", @file_copy},
+    {"file_error.ex", "File", [{"copy!", 2}, {"copy!", 3}]},
+    {"file_error.ex", "File.CopyError", [{"message", 1}]},
+    {"file.ex", "File", @file_rename},
+    {"io_chardata.ex", "File", @file_rename},
+    {"file_error.ex", "File", [{"rename!", 2}]},
+    {"file_error.ex", "File.RenameError", [{"message", 1}]},
     {"io_chardata.ex", "File", [{"read", 1}, {"read", 2}, {"ls", 0}, {"ls", 1}]},
     {"io_chardata.ex", "File", [{"read!", 1}, {"read!", 2}, {"ls!", 0}, {"ls!", 1}]},
     {"io_chardata.ex", "IO", [{"chardata_to_string", 1}]},

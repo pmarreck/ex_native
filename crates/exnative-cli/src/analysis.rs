@@ -21,6 +21,8 @@ mod process_info;
 pub use process_info::{ProcessInfoCall, ProcessInfoItem};
 mod exception;
 mod filename;
+mod filesystem_mutation;
+pub use filesystem_mutation::{FilesystemMutation, FilesystemPairOperation};
 mod gen_server;
 mod inspection;
 mod iodata;
@@ -303,6 +305,16 @@ pub enum Adapter {
     IodataLength,
     IoChardataToString,
     FileErrorFunction(&'static str),
+    FilesystemMutation(FilesystemMutation),
+    WriteFile(usize),
+    WriteBinaryFile,
+    CopyFile(bool),
+    FileTypeInfo {
+        follow: bool,
+        options: bool,
+    },
+    ReadFileLink,
+    FilesystemPairOperation(FilesystemPairOperation),
     ListDirectory {
         public: bool,
         with_path: bool,
@@ -788,6 +800,63 @@ impl Adapter {
             ("File", "read!", 2) => Some(Self::FileErrorFunction("File.read!/2")),
             ("File", "ls!", 0) => Some(Self::FileErrorFunction("File.ls!/0")),
             ("File", "ls!", 1) => Some(Self::FileErrorFunction("File.ls!/1")),
+            ("File", "mkdir", 1) => Some(Self::FileErrorFunction("File.mkdir/1")),
+            ("File", "mkdir!", 1) => Some(Self::FileErrorFunction("File.mkdir!/1")),
+            ("File", "rmdir", 1) => Some(Self::FileErrorFunction("File.rmdir/1")),
+            ("File", "rmdir!", 1) => Some(Self::FileErrorFunction("File.rmdir!/1")),
+            ("File", "rm", 1) => Some(Self::FileErrorFunction("File.rm/1")),
+            ("File", "rm!", 1) => Some(Self::FileErrorFunction("File.rm!/1")),
+            ("File", "write", 2) => Some(Self::FileErrorFunction("File.write/2")),
+            ("File", "write", 3) => Some(Self::FileErrorFunction("File.write/3")),
+            ("File", "write!", 2) => Some(Self::FileErrorFunction("File.write!/2")),
+            ("File", "write!", 3) => Some(Self::FileErrorFunction("File.write!/3")),
+            ("File", "copy", 2) => Some(Self::FileErrorFunction("File.copy/2")),
+            ("File", "copy", 3) => Some(Self::FileErrorFunction("File.copy/3")),
+            ("File", "copy!", 2) => Some(Self::FileErrorFunction("File.copy!/2")),
+            ("File", "copy!", 3) => Some(Self::FileErrorFunction("File.copy!/3")),
+            ("file", "copy", arity @ (2 | 3)) => Some(Self::CopyFile(arity == 3)),
+            ("File", "read_link", 1) => Some(Self::FileErrorFunction("File.read_link/1")),
+            ("File", "read_link!", 1) => Some(Self::FileErrorFunction("File.read_link!/1")),
+            ("File", "ln", 2) => Some(Self::FileErrorFunction("File.ln/2")),
+            ("File", "ln!", 2) => Some(Self::FileErrorFunction("File.ln!/2")),
+            ("File", "ln_s", 2) => Some(Self::FileErrorFunction("File.ln_s/2")),
+            ("File", "ln_s!", 2) => Some(Self::FileErrorFunction("File.ln_s!/2")),
+            ("file", "read_link", 1) => Some(Self::ReadFileLink),
+            ("File", "rename", 2) => Some(Self::FileErrorFunction("File.rename/2")),
+            ("File", "rename!", 2) => Some(Self::FileErrorFunction("File.rename!/2")),
+            ("file", "make_link", 2) => Some(Self::FilesystemPairOperation(
+                FilesystemPairOperation::HardLink,
+            )),
+            ("file", "make_symlink", 2) => Some(Self::FilesystemPairOperation(
+                FilesystemPairOperation::SymbolicLink,
+            )),
+            ("file", "rename", 2) => Some(Self::FilesystemPairOperation(
+                FilesystemPairOperation::Rename,
+            )),
+            ("File", "cd", 1) => Some(Self::FileErrorFunction("File.cd/1")),
+            ("File", "cd!", 1) => Some(Self::FileErrorFunction("File.cd!/1")),
+            ("File", "cd!", 2) => Some(Self::FileErrorFunction("File.cd!/2")),
+            ("File", "exists?", 1) => Some(Self::FileErrorFunction("File.exists?/1")),
+            ("File", "exists?", 2) => Some(Self::FileErrorFunction("File.exists?/2")),
+            ("File", "dir?", 1) => Some(Self::FileErrorFunction("File.dir?/1")),
+            ("File", "dir?", 2) => Some(Self::FileErrorFunction("File.dir?/2")),
+            ("File", "regular?", 1) => Some(Self::FileErrorFunction("File.regular?/1")),
+            ("File", "regular?", 2) => Some(Self::FileErrorFunction("File.regular?/2")),
+            ("elixir_utils", "read_file_type", arity @ (1 | 2)) => Some(Self::FileTypeInfo {
+                follow: true,
+                options: arity == 2,
+            }),
+            ("elixir_utils", "read_link_type", 1) => Some(Self::FileTypeInfo {
+                follow: false,
+                options: false,
+            }),
+            ("file", "write_file", arity @ (2 | 3)) => Some(Self::WriteFile(arity)),
+            ("exnative_bif", "write_binary_file", 4) => Some(Self::WriteBinaryFile),
+            (
+                module @ ("file" | "exnative_bif"),
+                function @ ("make_dir" | "del_dir" | "delete" | "delete_writable_file" | "set_cwd"),
+                arity,
+            ) => FilesystemMutation::resolve(module, function, arity).map(Self::FilesystemMutation),
             ("file", "list_dir", 1) => Some(Self::ListDirectory {
                 public: false,
                 with_path: true,
@@ -1640,6 +1709,23 @@ impl Adapter {
             Self::IodataLength => "erlang.iolist_size/1",
             Self::IoChardataToString => "IO.chardata_to_string/1",
             Self::FileErrorFunction(label) => label,
+            Self::FilesystemMutation(operation) => operation.name(),
+            Self::WriteFile(2) => "file.write_file/2",
+            Self::WriteFile(_) => "file.write_file/3",
+            Self::WriteBinaryFile => "exnative_bif.write_binary_file/4",
+            Self::CopyFile(false) => "file.copy/2",
+            Self::CopyFile(true) => "file.copy/3",
+            Self::FileTypeInfo {
+                follow: true,
+                options: false,
+            } => "elixir_utils.read_file_type/1",
+            Self::FileTypeInfo {
+                follow: true,
+                options: true,
+            } => "elixir_utils.read_file_type/2",
+            Self::FileTypeInfo { follow: false, .. } => "elixir_utils.read_link_type/1",
+            Self::ReadFileLink => "file.read_link/1",
+            Self::FilesystemPairOperation(operation) => operation.name(),
             Self::ListDirectory { public: false, .. } => "file.list_dir/1",
             Self::ListDirectory {
                 public: true,
@@ -1828,6 +1914,13 @@ impl Adapter {
             Self::ReadFile { .. } => "read-file",
             Self::IoChardataToString => "io-chardata-to-string",
             Self::FileErrorFunction(_) => "file-error-function",
+            Self::FilesystemMutation(_) => "filesystem-mutation",
+            Self::WriteFile(_) | Self::WriteBinaryFile => "write-file",
+            Self::CopyFile(_) => "copy-file",
+            Self::FileTypeInfo { .. } => "filesystem-type",
+            Self::ReadFileLink => "filesystem-read-link",
+            Self::FilesystemPairOperation(FilesystemPairOperation::Rename) => "filesystem-rename",
+            Self::FilesystemPairOperation(_) => "filesystem-create-link",
             Self::ListDirectory { .. } => "list-directory",
             Self::Grapheme(GraphemeOp::Codepoints | GraphemeOp::NextCodepoint) => "utf8-codepoints",
             Self::Grapheme(_) | Self::GraphemeRange(_) => "unicode-grapheme",
@@ -2537,6 +2630,9 @@ impl TypedExpr {
             | ExprKind::ConvertTimeUnit {
                 operands: items, ..
             } => (items, &[], None),
+            ExprKind::WriteBinaryFile { operands, .. } => (operands.as_slice(), &[], None),
+            ExprKind::FilesystemPairOperation { paths, .. } => (paths.as_slice(), &[], None),
+            ExprKind::CopyFile { paths, limit, .. } => (paths.as_slice(), &[], limit.as_deref()),
             ExprKind::ForeignCall {
                 arguments,
                 library,
@@ -2562,6 +2658,11 @@ impl TypedExpr {
                 ..
             }
             | ExprKind::ReadFile {
+                path: name,
+                options: default,
+                ..
+            }
+            | ExprKind::FileTypeInfo {
                 path: name,
                 options: default,
                 ..
@@ -2610,6 +2711,8 @@ impl TypedExpr {
             | ExprKind::StringToCharlist(value)
             | ExprKind::FloatScientific(value)
             | ExprKind::ListDirectory { path: value, .. }
+            | ExprKind::FilesystemMutation { path: value, .. }
+            | ExprKind::ReadFileLink { path: value, .. }
             | ExprKind::RegexNames(value)
             | ExprKind::RegexEscape(value)
             | ExprKind::SplitWords(value)
@@ -3708,6 +3811,38 @@ pub enum ExprKind {
         characters: Type,
     },
     WorkingDirectory(WorkingDirectory),
+    FilesystemMutation {
+        operation: FilesystemMutation,
+        path: Box<TypedExpr>,
+        error: Type,
+    },
+    WriteBinaryFile {
+        operands: Box<[TypedExpr; 4]>,
+        error: Type,
+    },
+    CopyFile {
+        paths: Box<[TypedExpr; 2]>,
+        limit: Option<Box<TypedExpr>>,
+        ok: Type,
+        error: Type,
+    },
+    FileTypeInfo {
+        follow: bool,
+        path: Box<TypedExpr>,
+        options: Option<Box<TypedExpr>>,
+        ok: Type,
+        error: Type,
+    },
+    ReadFileLink {
+        path: Box<TypedExpr>,
+        ok: Type,
+        error: Type,
+    },
+    FilesystemPairOperation {
+        paths: Box<[TypedExpr; 2]>,
+        operation: FilesystemPairOperation,
+        error: Type,
+    },
     ListDirectory {
         path: Box<TypedExpr>,
         ok: Type,
@@ -8450,6 +8585,38 @@ impl Analyzer<'_> {
                 return self.lower_call(helper, None, args.collect(), span);
             }
             Adapter::HomeDirectory(query) => self.home_directory(query, args.next())?,
+            Adapter::FilesystemMutation(operation) => self.filesystem_mutation(
+                operation,
+                args.next().expect("resolved file mutation arity"),
+            )?,
+            Adapter::WriteFile(arity) => {
+                let helper = FunctionId::new("ExNative.Native.FileWrite", "write", arity);
+                return self.lower_call(helper, None, args.collect(), span);
+            }
+            Adapter::WriteBinaryFile => {
+                let mut args = args;
+                let operands = std::array::from_fn(|_| args.next().expect("resolved write arity"));
+                self.write_binary_file(operands)?
+            }
+            Adapter::CopyFile(_) => self.copy_file(
+                args.next().expect("resolved file copy source"),
+                args.next().expect("resolved file copy destination"),
+                args.next(),
+            )?,
+            Adapter::FileTypeInfo { follow, .. } => self.file_type_info(
+                follow,
+                args.next().expect("resolved file type arity"),
+                args.next(),
+            )?,
+            Adapter::ReadFileLink => {
+                self.read_link(args.next().expect("resolved read link arity"))?
+            }
+            Adapter::FilesystemPairOperation(operation) => {
+                let mut args = args;
+                let paths =
+                    std::array::from_fn(|_| args.next().expect("resolved create link arity"));
+                self.filesystem_pair_operation(operation, paths)?
+            }
             Adapter::IoChardataToString => {
                 let helper = FunctionId::new("ExNative.Native.IO", "chardata_to_string", 1);
                 return self.lower_call(helper, None, args.collect(), span);

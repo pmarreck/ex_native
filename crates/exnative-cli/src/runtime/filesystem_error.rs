@@ -1,6 +1,10 @@
 fn filesystem_error(error: std::io::Error) -> &'static str {
     use std::io::ErrorKind;
 
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(1) {
+        return "eperm";
+    }
     #[cfg(windows)]
     {
         const ERROR_INVALID_NAME: i32 = 123;
@@ -33,6 +37,11 @@ fn filesystem_error(error: std::io::Error) -> &'static str {
         ErrorKind::IsADirectory => "eisdir",
         ErrorKind::InvalidInput => "einval",
         ErrorKind::OutOfMemory => "enomem",
+        ErrorKind::AlreadyExists => "eexist",
+        ErrorKind::DirectoryNotEmpty => "enotempty",
+        ErrorKind::ReadOnlyFilesystem => "erofs",
+        ErrorKind::StorageFull => "enospc",
+        ErrorKind::CrossesDevices => "exdev",
         _ => "eio",
     }
 }

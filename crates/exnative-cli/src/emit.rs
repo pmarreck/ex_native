@@ -439,6 +439,13 @@ pub fn package(
             || capabilities.contains_key("home-directory-binary")
             || capabilities.contains_key("read-file")
             || capabilities.contains_key("list-directory")
+            || capabilities.contains_key("filesystem-mutation")
+            || capabilities.contains_key("write-file")
+            || capabilities.contains_key("copy-file")
+            || capabilities.contains_key("filesystem-type")
+            || capabilities.contains_key("filesystem-read-link")
+            || capabilities.contains_key("filesystem-create-link")
+            || capabilities.contains_key("filesystem-rename")
             || replace_prefix
             || split_pattern
             || trim_whitespace
@@ -640,13 +647,27 @@ pub fn package(
         rust.push_str(include_str!("runtime/home_directory.rs"));
         rust.push('\n');
     }
-    let reads_filesystem =
-        capabilities.contains_key("read-file") || capabilities.contains_key("list-directory");
-    if capabilities.contains_key("working-directory") || reads_filesystem {
+    let filesystem_mutation = capabilities.contains_key("filesystem-mutation");
+    let write_file = capabilities.contains_key("write-file");
+    let copy_file = capabilities.contains_key("copy-file");
+    let filesystem_type = capabilities.contains_key("filesystem-type");
+    let read_link = capabilities.contains_key("filesystem-read-link");
+    let create_link = capabilities.contains_key("filesystem-create-link");
+    let rename_file = capabilities.contains_key("filesystem-rename");
+    let filesystem_path = capabilities.contains_key("read-file")
+        || capabilities.contains_key("list-directory")
+        || filesystem_mutation
+        || write_file
+        || copy_file
+        || filesystem_type
+        || read_link
+        || rename_file
+        || create_link;
+    if capabilities.contains_key("working-directory") || filesystem_path {
         rust.push_str(include_str!("runtime/filesystem_error.rs"));
         rust.push('\n');
     }
-    if reads_filesystem {
+    if filesystem_path {
         rust.push_str(include_str!("runtime/filesystem_path.rs"));
         rust.push('\n');
     }
@@ -656,6 +677,34 @@ pub fn package(
     }
     if capabilities.contains_key("list-directory") {
         rust.push_str(include_str!("runtime/list_directory.rs"));
+        rust.push('\n');
+    }
+    if filesystem_mutation {
+        rust.push_str(include_str!("runtime/filesystem_mutation.rs"));
+        rust.push('\n');
+    }
+    if write_file {
+        rust.push_str(include_str!("runtime/write_file.rs"));
+        rust.push('\n');
+    }
+    if copy_file {
+        rust.push_str(include_str!("runtime/copy_file.rs"));
+        rust.push('\n');
+    }
+    if filesystem_type {
+        rust.push_str(include_str!("runtime/file_type.rs"));
+        rust.push('\n');
+    }
+    if read_link {
+        rust.push_str(include_str!("runtime/filesystem_links.rs"));
+        rust.push('\n');
+    }
+    if create_link {
+        rust.push_str(include_str!("runtime/create_file_link.rs"));
+        rust.push('\n');
+    }
+    if rename_file {
+        rust.push_str(include_str!("runtime/rename_file.rs"));
         rust.push('\n');
     }
     if capabilities.contains_key("split-pattern-list") {
@@ -4419,6 +4468,203 @@ fn expression<'a>(
                 "i64::from(point)"
             };
             write!(rust, "{function}(|point| {point})").unwrap();
+        }
+        ExprKind::FilesystemMutation {
+            operation,
+            path,
+            error,
+        } => {
+            rust.push_str("{ let _path = ");
+            expression(path, indices, rust, line, mappings, representation);
+            let success = coerce(r#""ok""#, Type::Atom, expr.ty, representation.shapes);
+            let failure = coerce(
+                r#"crate::ExnShared::new(("error", reason))"#,
+                *error,
+                expr.ty,
+                representation.shapes,
+            );
+            write!(
+                rust,
+                "; match {} {{ Ok(()) => {success}, Err(reason) => {failure} }} }}",
+                operation.runtime_call()
+            )
+            .unwrap();
+        }
+        ExprKind::WriteBinaryFile { operands, error } => {
+            rust.push_str("{ ");
+            for (name, operand) in ["_path", "_bytes", "_write_modes", "_public"]
+                .iter()
+                .zip(operands.iter())
+            {
+                write!(rust, "let {name} = ").unwrap();
+                expression(operand, indices, rust, line, mappings, representation);
+                rust.push_str("; ");
+            }
+            let call = references::variants(
+                "&_write_modes",
+                operands[2].ty,
+                "_modes",
+                representation.shapes,
+                |modes, ty| {
+                    let values = match representation.shapes.list_element(ty) {
+                        Some(None) => "std::iter::empty()".to_string(),
+                        _ => format!("({modes}).iter().copied()"),
+                    };
+                    format!(
+                        "write_local_file(_path.as_bytes(), _bytes.as_bytes(), {values}, _public == \"true\")"
+                    )
+                },
+            );
+            let success = coerce(r#""ok""#, Type::Atom, expr.ty, representation.shapes);
+            let failure = coerce(
+                r#"crate::ExnShared::new(("error", reason))"#,
+                *error,
+                expr.ty,
+                representation.shapes,
+            );
+            write!(
+                rust,
+                "match {call} {{ Ok(()) => {success}, Err(reason) => {failure} }} }}"
+            )
+            .unwrap();
+        }
+        ExprKind::CopyFile {
+            paths,
+            limit,
+            ok,
+            error,
+        } => {
+            rust.push_str("{ let _source = ");
+            expression(&paths[0], indices, rust, line, mappings, representation);
+            rust.push_str("; let _destination = ");
+            expression(&paths[1], indices, rust, line, mappings, representation);
+            let limit = if let Some(limit) = limit {
+                rust.push_str("; let _length = ");
+                expression(limit, indices, rust, line, mappings, representation);
+                references::variants(
+                    "&_length",
+                    limit.ty,
+                    "_length_value",
+                    representation.shapes,
+                    |value, ty| match ty {
+                        Type::Atom => "Some(u64::MAX)".to_owned(),
+                        Type::Integer if representation.bigint => format!(
+                            "match {value} {{
+                                Integer::Small(value) => u64::try_from(*value).ok(),
+                                Integer::Big(value) if value.as_ref() >= &IBig::from(0) =>
+                                    Some(u64::try_from(value.as_ref()).unwrap_or(u64::MAX)),
+                                _ => None,
+                            }}"
+                        ),
+                        Type::Integer => format!("u64::try_from(*({value})).ok()"),
+                        _ => "None".to_owned(),
+                    },
+                )
+            } else {
+                "Some(u64::MAX)".to_owned()
+            };
+            let count = if representation.bigint {
+                "Integer::Small(bytes)"
+            } else {
+                "bytes"
+            };
+            let success = coerce(
+                &format!(r#"crate::ExnShared::new(("ok", {count}))"#),
+                *ok,
+                expr.ty,
+                representation.shapes,
+            );
+            let failure = coerce(
+                r#"crate::ExnShared::new(("error", reason))"#,
+                *error,
+                expr.ty,
+                representation.shapes,
+            );
+            write!(
+                rust,
+                "; match copy_local_file(_source.as_bytes(), _destination.as_bytes(), {limit}) {{ Ok(bytes) => {success}, Err(reason) => {failure} }} }}"
+            )
+            .unwrap();
+        }
+        ExprKind::FileTypeInfo {
+            follow,
+            path,
+            options,
+            ok,
+            error,
+        } => {
+            rust.push_str("{ let _path = ");
+            expression(path, indices, rust, line, mappings, representation);
+            if let Some(options) = options {
+                rust.push_str("; let _options = ");
+                expression(options, indices, rust, line, mappings, representation);
+            }
+            let success = coerce(
+                r#"crate::ExnShared::new(("ok", kind))"#,
+                *ok,
+                expr.ty,
+                representation.shapes,
+            );
+            let failure = coerce(
+                r#"crate::ExnShared::new(("error", reason))"#,
+                *error,
+                expr.ty,
+                representation.shapes,
+            );
+            write!(
+                rust,
+                "; match local_file_type(_path.as_bytes(), {follow}) {{ Ok(kind) => {success}, Err(reason) => {failure} }} }}"
+            )
+            .unwrap();
+        }
+        ExprKind::ReadFileLink { path, ok, error } => {
+            rust.push_str("{ let _path = ");
+            expression(path, indices, rust, line, mappings, representation);
+            let point = if representation.bigint {
+                "Integer::Small(i64::from(point))"
+            } else {
+                "i64::from(point)"
+            };
+            let success = coerce(
+                r#"crate::ExnShared::new(("ok", target))"#,
+                *ok,
+                expr.ty,
+                representation.shapes,
+            );
+            let failure = coerce(
+                r#"crate::ExnShared::new(("error", reason))"#,
+                *error,
+                expr.ty,
+                representation.shapes,
+            );
+            write!(
+                rust,
+                "; match read_local_link(_path.as_bytes(), |point| {point}) {{ Ok(target) => {success}, Err(reason) => {failure} }} }}"
+            )
+            .unwrap();
+        }
+        ExprKind::FilesystemPairOperation {
+            paths,
+            operation,
+            error,
+        } => {
+            rust.push_str("{ let _existing = ");
+            expression(&paths[0], indices, rust, line, mappings, representation);
+            rust.push_str("; let _new = ");
+            expression(&paths[1], indices, rust, line, mappings, representation);
+            let success = coerce(r#""ok""#, Type::Atom, expr.ty, representation.shapes);
+            let failure = coerce(
+                r#"crate::ExnShared::new(("error", reason))"#,
+                *error,
+                expr.ty,
+                representation.shapes,
+            );
+            write!(
+                rust,
+                "; match {} {{ Ok(()) => {success}, Err(reason) => {failure} }} }}",
+                operation.runtime_call()
+            )
+            .unwrap();
         }
         ExprKind::ListDirectory { path, ok, error } => {
             rust.push_str("{ let _path = ");
