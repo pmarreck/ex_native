@@ -26,6 +26,29 @@ defmodule NativeFilenameContract do
     IO.inspect({Path.dirname(path), Path.extname(path), Path.rootname(path)})
     IO.inspect({Path.rootname(path, ".txt"), Path.split(path)})
     IO.inspect(Path.basename(<<255, 47, 254>>))
+    join_paths(fragments)
+  end
+
+  defp join_paths(fragments) do
+    fragments = fragments ++ ["/./", "a/.", "a/../", "c:\\", "/\\server", "\\/server", "//server"]
+
+    for left <- fragments, right <- fragments do
+      IO.inspect({:filename.join(left, right), Path.join(left, right)})
+    end
+
+    for paths <- [["/", "var//", "./one"], ["first/."], ["a", "C:usr", "foo"], ["a/", "/b//"]] do
+      IO.inspect({:filename.join(paths), Path.join(paths)})
+    end
+
+    IO.inspect(Path.join(["foo", [?ç]], "/bar"))
+    IO.inspect({:filename.join(<<255, 0>>, "leaf"), Path.join(<<255, 0>>, "leaf")})
+    IO.inspect({empty_join(:filename), empty_join(Path)})
+  end
+
+  defp empty_join(module) do
+    apply(module, :join, [[]])
+  rescue
+    exception in FunctionClauseError -> Exception.message(exception)
   end
 
   defp filename_parts(path) do

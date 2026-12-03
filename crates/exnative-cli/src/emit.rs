@@ -435,6 +435,7 @@ pub fn package(
             || finite_atom_words
             || split_words
             || filenames
+            || capabilities.contains_key("working-directory-binary")
             || replace_prefix
             || split_pattern
             || trim_whitespace
@@ -620,6 +621,14 @@ pub fn package(
     }
     if filenames {
         rust.push_str(include_str!("runtime/filename.rs"));
+        rust.push('\n');
+    }
+    if capabilities.contains_key("os-find-executable") {
+        rust.push_str(include_str!("runtime/find_executable.rs"));
+        rust.push('\n');
+    }
+    if capabilities.contains_key("working-directory") {
+        rust.push_str(include_str!("runtime/working_directory.rs"));
         rust.push('\n');
     }
     if capabilities.contains_key("split-pattern-list") {
@@ -4318,6 +4327,13 @@ fn expression<'a>(
             rust.push_str(&system_info::information(call, expr.ty, representation));
             rust.push_str(" }");
         }
+        ExprKind::WorkingDirectory(call) => {
+            rust.push_str(&system_info::working_directory(
+                call,
+                expr.ty,
+                representation,
+            ));
+        }
         ExprKind::LocalNodes(selector) => {
             rust.push_str("{ let _node_selector = ");
             expression(selector, indices, rust, line, mappings, representation);
@@ -4487,6 +4503,35 @@ fn expression<'a>(
             write!(
                 rust,
                 "; match os_getenv(_name.iter().map(|point| {point}), {codepoint})? {{ Some(_value) => {found}, None => {missing} }} }}"
+            )
+            .unwrap();
+        }
+        ExprKind::FindExecutable {
+            name,
+            path,
+            characters,
+        } => {
+            rust.push_str("{ let _name = ");
+            expression(name, indices, rust, line, mappings, representation);
+            let make = if representation.bigint {
+                "|point| Integer::Small(i64::from(u32::from(point)))"
+            } else {
+                "|point| i64::from(u32::from(point))"
+            };
+            let search = if let Some(path) = path {
+                rust.push_str("; let _path = ");
+                expression(path, indices, rust, line, mappings, representation);
+                let points = system_info::charlist_points("_path", path.ty, representation);
+                format!("Some({points})")
+            } else {
+                "None".into()
+            };
+            let name = system_info::charlist_points("_name", name.ty, representation);
+            let found = coerce("_value", *characters, expr.ty, representation.shapes);
+            let missing = coerce("\"false\"", Type::Atom, expr.ty, representation.shapes);
+            write!(
+                rust,
+                "; match os_find_executable(({name}).into_iter(), {search}, {make}) {{ Some(_value) => {found}, None => {missing} }} }}"
             )
             .unwrap();
         }
@@ -4732,6 +4777,28 @@ fn expression<'a>(
         }
         ExprKind::Filename(operation, arguments) => {
             use Filename::*;
+            if let JoinMany(path) = operation {
+                rust.push_str("{ let _parts = ");
+                expression(&arguments[0], indices, rust, line, mappings, representation);
+                let empty = representation.shapes.list_element(arguments[0].ty) == Some(None);
+                let parts = if empty {
+                    "std::iter::empty::<&Binary>()"
+                } else {
+                    "_parts.iter()"
+                };
+                let function = if *path {
+                    "Path.join/1"
+                } else {
+                    ":filename.join/1"
+                };
+                let error = builtin_function_clause(function);
+                write!(
+                    rust,
+                    "; filename_join_many({parts}, {path}).ok_or_else(|| {error})? }}"
+                )
+                .unwrap();
+                return;
+            }
             let name = match operation {
                 Basename(_) => "filename_basename",
                 Dirname => "filename_dirname",
@@ -4740,6 +4807,9 @@ fn expression<'a>(
                 Split => "List::from_values(filename_split",
                 Type => "filename_type",
                 Relative => "filename_relative",
+                Join(false) => "filename_join",
+                Join(true) => "path_join",
+                JoinMany(_) => unreachable!("handled join of a path list"),
             };
             write!(rust, "{name}(").unwrap();
             expression(&arguments[0], indices, rust, line, mappings, representation);
@@ -4750,6 +4820,10 @@ fn expression<'a>(
                     rust.push(')');
                 }
                 Basename(false) | Rootname(false) => rust.push_str(", None"),
+                Join(_) => {
+                    rust.push_str(", ");
+                    expression(&arguments[1], indices, rust, line, mappings, representation);
+                }
                 _ => {}
             }
             rust.push(')');

@@ -270,6 +270,95 @@
         };
       filenameApp = applicationFor ./tests/stdlib/prerequisites "filename"
         "NativeFilenameContract.main/0" bigintVendor;
+      workingDirectoryApp = applicationFor ./tests/stdlib/prerequisites "working_directory"
+        "NativeWorkingDirectoryContract.main/0" bigintVendor;
+      workingDirectoryEvidence = pkgs.runCommand "exnative-working-directory-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir -p "$out" 'working-café' unlinked-beam unlinked-native
+        (
+          cd 'working-café'
+          timeout 120 elixir -r ${./tests/stdlib/prerequisites/working_directory.ex} \
+            -e 'NativeWorkingDirectoryContract.main()' > "$out/normal.beam.out"
+          timeout 120 env -i PATH=/unavailable ${workingDirectoryApp} \
+            > "$out/normal.native.out" 2> "$out/normal.stderr"
+        )
+        (
+          cd unlinked-beam
+          timeout 120 elixir -r ${./tests/stdlib/prerequisites/working_directory.ex} \
+            -e 'File.rmdir!(File.cwd!()); NativeWorkingDirectoryContract.main()' > "$out/unlinked.beam.out"
+        )
+        (
+          parent=$PWD
+          cd unlinked-native
+          rmdir "$parent/unlinked-native"
+          timeout 120 env -i PATH=/unavailable ${workingDirectoryApp} \
+            > "$out/unlinked.native.out" 2> "$out/unlinked.stderr"
+        )
+        for mode in normal unlinked; do
+          diff -u "$out/$mode.beam.out" "$out/$mode.native.out"
+          if [[ -s "$out/$mode.stderr" ]]; then
+            cat "$out/$mode.stderr"
+            exit 1
+          fi
+        done
+        report=${workingDirectoryApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("file.get_cwd/0") and has("File.cwd/0"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
+      findExecutableApp = applicationFor ./tests/stdlib/prerequisites "find_executable"
+        "NativeFindExecutableContract.main/0" bigintVendor;
+      findExecutableEvidence = pkgs.runCommand "exnative-find-executable-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir -p "$out" first/folder first/sub second 'quoted path'
+        install -m 644 /dev/null first/tool
+        install -m 100 /dev/null second/tool
+        install -m 755 /dev/null tool
+        install -m 755 /dev/null 'quoted path/tool'
+        install -m 755 /dev/null 'quoted path/café'
+        install -m 755 /dev/null first/sub/program
+        ln -s ../second/tool first/link
+
+        for kind in complete empty absent; do
+          case "$kind" in
+            complete) export EXN_TEST_PATH='first:second:"quoted path"' ;;
+            empty) export EXN_TEST_PATH="" ;;
+            absent) unset EXN_TEST_PATH ;;
+          esac
+          timeout 120 elixir -r ${./tests/stdlib/prerequisites/find_executable.ex} -e '
+            case System.get_env("EXN_TEST_PATH") do
+              nil -> System.delete_env("PATH")
+              path -> System.put_env("PATH", path)
+            end
+            NativeFindExecutableContract.main()
+          ' > "$out/$kind.beam.out"
+          if [[ "$kind" == absent ]]; then
+            timeout 120 env -i ${findExecutableApp} > "$out/$kind.native.out" 2> "$out/$kind.stderr"
+          else
+            timeout 120 env -i "PATH=$EXN_TEST_PATH" ${findExecutableApp} > "$out/$kind.native.out" 2> "$out/$kind.stderr"
+          fi
+          diff -u "$out/$kind.beam.out" "$out/$kind.native.out"
+          if [[ -s "$out/$kind.stderr" ]]; then
+            cat "$out/$kind.stderr"
+            exit 1
+          fi
+        done
+
+        report=${findExecutableApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("os.find_executable/1") and has("os.find_executable/2") and has("System.find_executable/1"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       filenameEvidence = pkgs.runCommand "exnative-filename-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -289,6 +378,7 @@
             "filename.rootname/1", "filename.rootname/2", "filename.split/1", "filename.pathtype/1",
             "Path.basename/1", "Path.basename/2", "Path.dirname/1", "Path.extname/1",
             "Path.rootname/1", "Path.rootname/2", "Path.split/1", "Path.type/1", "Path.relative/1",
+            "filename.join/1", "filename.join/2", "Path.join/1", "Path.join/2",
             "os.type/0"
           ] | all(. as $entry | $adapters | index($entry) != null))
         ' "$report"
@@ -3679,7 +3769,7 @@
         inherit binaryBasicsEvidence binaryStringEvidence compiledBinaryPatternEvidence unicodeNormalizationEvidence;
         inherit stringUnicodeEvidence;
         inherit unicodeConversionEvidence;
-        inherit filenameEvidence;
+        inherit filenameEvidence findExecutableEvidence workingDirectoryEvidence;
         inherit stdlibInventory elixirStdlibInventory;
         inherit processAliasEvidence;
         inherit processMonitorEvidence;

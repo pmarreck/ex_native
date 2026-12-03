@@ -551,6 +551,7 @@ impl Proof<'_> {
             | ExprKind::BinaryPart { .. }
             | ExprKind::StringToCharlist(_)
             | ExprKind::OsGetenv { .. }
+            | ExprKind::FindExecutable { .. }
             | ExprKind::ClockTime { .. }
             | ExprKind::FloatScientific(_)
             | ExprKind::ConvertTimeUnit { .. }
@@ -627,6 +628,7 @@ impl Proof<'_> {
             | ExprKind::DynamicTupleSet(_)
             | ExprKind::ProcessInfo(_)
             | ExprKind::SystemInfo(_)
+            | ExprKind::WorkingDirectory(_)
             | ExprKind::LocalNodes(_)
             | ExprKind::Iodata { .. }
             | ExprKind::PortableTermHash { .. }

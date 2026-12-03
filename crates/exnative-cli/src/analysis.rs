@@ -38,7 +38,7 @@ mod runtime_code;
 mod stream;
 mod supervisor;
 mod system_info;
-pub use system_info::{SystemInfoCall, SystemInfoItem, SystemInfoQuery};
+pub use system_info::{SystemInfoCall, SystemInfoItem, SystemInfoQuery, WorkingDirectory};
 mod tail;
 mod tcp;
 mod tuple_set;
@@ -330,6 +330,9 @@ pub enum Adapter {
     ListAccess(ListAccess),
     StringToCharlist,
     OsGetenv,
+    OsFindExecutable(bool),
+    SystemFindExecutable,
+    WorkingDirectory(bool),
     SystemEnv(SystemEnvOp),
     Grapheme(GraphemeOp),
     BinaryFunction(&'static str),
@@ -752,6 +755,11 @@ impl Adapter {
             ("Range", "new", 3) => Some(Self::RangeNew { step: true }),
             ("String", "to_charlist", 1) => Some(Self::StringToCharlist),
             ("os", "getenv", 1) => Some(Self::OsGetenv),
+            ("os", "find_executable", 1) => Some(Self::OsFindExecutable(false)),
+            ("os", "find_executable", 2) => Some(Self::OsFindExecutable(true)),
+            ("System", "find_executable", 1) => Some(Self::SystemFindExecutable),
+            ("file", "get_cwd", 0) => Some(Self::WorkingDirectory(false)),
+            ("File", "cwd", 0) => Some(Self::WorkingDirectory(true)),
             ("System", "get_env", 1) => Some(Self::SystemEnv(SystemEnvOp::Get)),
             ("System", "get_env", 2) => Some(Self::SystemEnv(SystemEnvOp::GetDefault)),
             ("System", "fetch_env", 1) => Some(Self::SystemEnv(SystemEnvOp::Fetch)),
@@ -1281,6 +1289,11 @@ impl Adapter {
             Self::ExceptionMessage => "Exception.message/1",
             Self::StringToCharlist => "String.to_charlist/1",
             Self::OsGetenv => "os.getenv/1",
+            Self::OsFindExecutable(false) => "os.find_executable/1",
+            Self::OsFindExecutable(true) => "os.find_executable/2",
+            Self::SystemFindExecutable => "System.find_executable/1",
+            Self::WorkingDirectory(false) => "file.get_cwd/0",
+            Self::WorkingDirectory(true) => "File.cwd/0",
             Self::SystemEnv(SystemEnvOp::Get) => "System.get_env/1",
             Self::SystemEnv(SystemEnvOp::GetDefault) => "System.get_env/2",
             Self::SystemEnv(SystemEnvOp::Fetch) => "System.fetch_env/1",
@@ -1725,6 +1738,9 @@ impl Adapter {
             Self::Dictionary(_) => "process-dictionary",
             Self::StringToCharlist | Self::ListToString | Self::ListToCharlist => "utf8-chardata",
             Self::OsGetenv | Self::SystemEnv(_) => "os-environment",
+            Self::OsFindExecutable(_) => "os-find-executable",
+            Self::SystemFindExecutable => "system-find-executable",
+            Self::WorkingDirectory(_) => "working-directory",
             Self::Grapheme(GraphemeOp::Codepoints | GraphemeOp::NextCodepoint) => "utf8-codepoints",
             Self::Grapheme(_) | Self::GraphemeRange(_) => "unicode-grapheme",
             Self::UnicodeNormalization(_) => "unicode-normalization",
@@ -2450,9 +2466,12 @@ impl TypedExpr {
                 ..
             } => (arguments, from_ref(callback.as_ref()), Some(body.as_ref())),
             ExprKind::List { items, tail } => (items, &[], tail.as_deref()),
-            ExprKind::SystemEnv { name, default, .. } => {
-                (from_ref(name.as_ref()), &[], default.as_deref())
-            }
+            ExprKind::SystemEnv { name, default, .. }
+            | ExprKind::FindExecutable {
+                name,
+                path: default,
+                ..
+            } => (from_ref(name.as_ref()), &[], default.as_deref()),
             ExprKind::InspectValue { value, custom, .. } => (
                 from_ref(value),
                 custom
@@ -2883,6 +2902,7 @@ impl TypedExpr {
                 list, key, default, ..
             } => (from_ref(list), from_ref(key), default.as_deref()),
             ExprKind::SystemInfo(call) => (&[], &[], call.item.as_deref()),
+            ExprKind::WorkingDirectory(_) => (&[], &[], None),
             ExprKind::LocalNodes(item) => (from_ref(item), &[], None),
             ExprKind::PortableTermHash { term, range } => {
                 (from_ref(term.as_ref()), &[], range.as_deref())
@@ -3585,6 +3605,12 @@ pub enum ExprKind {
         name: Box<TypedExpr>,
         value: Type,
     },
+    FindExecutable {
+        name: Box<TypedExpr>,
+        path: Option<Box<TypedExpr>>,
+        characters: Type,
+    },
+    WorkingDirectory(WorkingDirectory),
     /// erlang:float_to_binary/1's text of a float: 20 digits after the
     /// point in scientific notation.
     FloatScientific(Box<TypedExpr>),
@@ -8254,6 +8280,46 @@ impl Analyzer<'_> {
                     },
                 )
             }
+            Adapter::OsFindExecutable(_) => {
+                let name = args.next().expect("resolved executable name");
+                let path = args.next();
+                for argument in std::iter::once(&name).chain(path.as_ref()) {
+                    if !self
+                        .shapes
+                        .alternatives(&argument.ty)
+                        .iter()
+                        .all(|&member| {
+                            matches!(
+                                self.shapes.list_element(member),
+                                Some(None | Some(Type::Integer))
+                            )
+                        })
+                    {
+                        return Err(self.reject(
+                            "EXN-TYPE",
+                            "native executable lookup requires flat lists of integers",
+                            &argument.span,
+                        ));
+                    }
+                }
+                self.record_capability("filename", adapter.name());
+                self.record_capability("os-environment", adapter.name());
+                self.record_capability("typed-list", adapter.name());
+                let characters = self.shapes.list(Some(Type::Integer));
+                (
+                    self.shapes.union([Type::Atom, characters]),
+                    ExprKind::FindExecutable {
+                        name: Box::new(name),
+                        path: path.map(Box::new),
+                        characters,
+                    },
+                )
+            }
+            Adapter::SystemFindExecutable => {
+                let helper = FunctionId::new("ExNative.Native.System", "find_executable", 1);
+                return self.lower_call(helper, None, args.collect(), span);
+            }
+            Adapter::WorkingDirectory(binary) => self.working_directory(binary, adapter.name()),
             Adapter::SystemEnv(op) => {
                 let name = args.next().expect("resolved System environment name");
                 if name.ty != Type::Binary {
@@ -8325,11 +8391,29 @@ impl Analyzer<'_> {
                 return self.lower_call(helper, None, args.collect(), span);
             }
             Adapter::Filename { operation, path } => {
+                if matches!(operation, Filename::JoinMany(_)) {
+                    let parts = args.next().expect("resolved filename join arity");
+                    match self.shapes.list_element(parts.ty) {
+                        Some(None | Some(Type::Binary)) => {}
+                        _ => {
+                            return Err(self.reject(
+                                "EXN-TYPE",
+                                "native filename join requires a proper list of binary paths",
+                                &parts.span,
+                            ));
+                        }
+                    }
+                    self.record_capability("typed-list", adapter.name());
+                    return Ok((Type::Binary, ExprKind::Filename(operation, vec![parts])));
+                }
                 let arguments = args
-                    .map(|argument| {
+                    .enumerate()
+                    .map(|(index, argument)| {
                         if argument.ty == Type::Binary {
                             Ok(argument)
-                        } else if path && !matches!(operation, Filename::Type | Filename::Relative)
+                        } else if path
+                            && !matches!(operation, Filename::Type | Filename::Relative)
+                            && !(matches!(operation, Filename::Join(true)) && index == 1)
                         {
                             self.chardata_value(argument, false)
                         } else {

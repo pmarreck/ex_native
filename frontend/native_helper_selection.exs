@@ -17,6 +17,7 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"string_unicode.ex", "String", [{"count", 2}, {"equivalent?", 2}, {"normalize", 2}]},
     {"unicode_error.ex", "List", [{"to_string", 1}, {"to_charlist", 1}]},
     {"unicode_error.ex", "UnicodeConversionError", [{"exception", 1}]},
+    {"system.ex", "System", [{"find_executable", 1}]},
     {"registry.ex", "Registry",
      [{"start_link", 1}, {"register", 3}, {"lookup", 2}, {"unregister", 2},
       {"keys", 2}, {"values", 3}, {"count", 1}, {"match", 3}, {"match", 4},

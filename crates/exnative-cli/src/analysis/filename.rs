@@ -7,6 +7,8 @@ pub enum Filename {
     Split,
     Type,
     Relative,
+    Join(bool),
+    JoinMany(bool),
 }
 
 impl Filename {
@@ -21,6 +23,8 @@ impl Filename {
             ("pathtype", 1) if !path => Some(Self::Type),
             ("type", 1) if path => Some(Self::Type),
             ("relative", 1) if path => Some(Self::Relative),
+            ("join", 2) => Some(Self::Join(path)),
+            ("join", 1) => Some(Self::JoinMany(path)),
             _ => None,
         }
     }
@@ -44,6 +48,10 @@ impl Filename {
             (Self::Split, true) => "Path.split/1",
             (Self::Type, true) => "Path.type/1",
             (Self::Relative, _) => "Path.relative/1",
+            (Self::Join(false), _) => "filename.join/2",
+            (Self::Join(true), _) => "Path.join/2",
+            (Self::JoinMany(false), _) => "filename.join/1",
+            (Self::JoinMany(true), _) => "Path.join/1",
         }
     }
 }

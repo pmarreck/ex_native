@@ -87,7 +87,36 @@ pub struct SystemInfoCall {
     pub values: Vec<(SystemInfoItem, Type)>,
 }
 
+pub struct WorkingDirectory {
+    pub ok: Type,
+    pub error: Type,
+    pub warning: Option<Type>,
+}
+
 impl Analyzer<'_> {
+    pub(super) fn working_directory(&mut self, binary: bool, adapter: &str) -> (Type, ExprKind) {
+        let (path, warning) = if binary {
+            self.record_capability("working-directory-binary", adapter);
+            (Type::Binary, None)
+        } else {
+            self.record_capability("typed-list", adapter);
+            let warning = self
+                .shapes
+                .tagged_tuple(vec![Type::Atom, Type::Atom], "error");
+            let warning = self.shapes.tagged_tuple(vec![Type::Atom, warning], "ok");
+            (self.shapes.list(Some(Type::Integer)), Some(warning))
+        };
+        let ok = self.shapes.tagged_tuple(vec![Type::Atom, path], "ok");
+        let error = self
+            .shapes
+            .tagged_tuple(vec![Type::Atom, Type::Atom], "error");
+        let ty = self.shapes.union([ok, error].into_iter().chain(warning));
+        (
+            ty,
+            ExprKind::WorkingDirectory(WorkingDirectory { ok, error, warning }),
+        )
+    }
+
     pub(super) fn system_information(
         &mut self,
         query: SystemInfoQuery,

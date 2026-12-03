@@ -83,6 +83,105 @@ fn filename_relative(source: Binary) -> Binary {
     source.byte_slice(prefix, bytes.len() - prefix)
 }
 
+fn filename_join(left: Binary, right: Binary) -> Binary {
+    Binary::from_buffer(filename_join_bytes(left.as_bytes(), right.as_bytes()))
+}
+
+fn filename_join_bytes(left: &[u8], right: &[u8]) -> Vec<u8> {
+    let (first, second) = if filename_prefix(right).0 == "relative" {
+        (left, right)
+    } else {
+        (right, &[][..])
+    };
+    let mut result = Vec::with_capacity(first.len() + second.len() + 1);
+    let first = if cfg!(windows) {
+        match first {
+            [drive, b':', rest @ ..] if drive.is_ascii_alphabetic() => {
+                result.extend([drive.to_ascii_lowercase(), b':']);
+                rest
+            }
+            [b'/', b'/', rest @ ..] | [b'\\', b'\\' | b'/', rest @ ..] => {
+                result.extend(b"//");
+                rest
+            }
+            _ => first,
+        }
+    } else {
+        first
+    };
+    append_filename_bytes(&mut result, first);
+    if !second.is_empty() {
+        if result.ends_with(b"/.") {
+            result.pop();
+        } else if !result.ends_with(b"/") && !(cfg!(windows) && result.ends_with(b":")) {
+            result.push(b'/');
+        }
+        append_filename_bytes(&mut result, second);
+    }
+    if result.ends_with(b"/")
+        && result != b"/"
+        && !(cfg!(windows) && (result == b"//" || matches!(result.as_slice(), [_, b':', b'/'])))
+    {
+        result.pop();
+    }
+    result
+}
+
+fn append_filename_bytes(result: &mut Vec<u8>, path: &[u8]) {
+    for &byte in path {
+        if filename_separator(byte) {
+            if result.ends_with(b"/.") {
+                result.pop();
+            } else if !result.ends_with(b"/") {
+                result.push(b'/');
+            }
+        } else {
+            result.push(byte);
+        }
+    }
+}
+
+fn path_trim_separator(path: &[u8]) -> &[u8] {
+    if path != b"/" && path.last().copied().is_some_and(filename_separator) {
+        &path[..path.len() - 1]
+    } else {
+        path
+    }
+}
+
+fn path_join(left: Binary, right: Binary) -> Binary {
+    if right.as_bytes() == b"/" {
+        return left.byte_slice(0, path_trim_separator(path_trim_separator(left.as_bytes())).len());
+    }
+    let right = filename_relative(right);
+    if left.as_bytes().is_empty() {
+        return right.byte_slice(0, path_trim_separator(right.as_bytes()).len());
+    }
+    let root = left.as_bytes() == b"/";
+    let left = path_trim_separator(left.as_bytes());
+    let mut result = Vec::with_capacity(left.len() + right.byte_length() + 1);
+    result.extend(left);
+    if !root {
+        result.push(b'/');
+    }
+    result.extend(right.as_bytes());
+    result.truncate(path_trim_separator(&result).len());
+    Binary::from_buffer(result)
+}
+
+fn filename_join_many<'a>(
+    mut parts: impl Iterator<Item = &'a Binary>,
+    path: bool,
+) -> Option<Binary> {
+    let first = parts.next()?.clone();
+    if path {
+        Some(parts.fold(first, |left, right| path_join(left, right.clone())))
+    } else {
+        let joined = parts.fold(first, |left, right| filename_join(left, right.clone()));
+        Some(Binary::from_buffer(filename_join_bytes(joined.as_bytes(), b"")))
+    }
+}
+
 fn filename_basename(source: Binary, suffix: Option<Binary>) -> Binary {
     let path = Filename::new(&source);
     let basename = path.basename_range();

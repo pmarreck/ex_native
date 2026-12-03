@@ -49,6 +49,8 @@ checks.x86_64-linux.processInfoEvidence
 checks.x86_64-linux.processTimerEvidence
 checks.x86_64-linux.stringUnicodeEvidence
 checks.x86_64-linux.filenameEvidence
+checks.x86_64-linux.findExecutableEvidence
+checks.x86_64-linux.workingDirectoryEvidence
 checks.x86_64-linux.etsTablesEvidence
 checks.x86_64-linux.registryUniqueEvidence
 checks.x86_64-linux.portableTermHashEvidence
@@ -111,6 +113,8 @@ checks.x86_64-linux.preferSafe-processInfoEvidence
 checks.x86_64-linux.preferSafe-processTimerEvidence
 checks.x86_64-linux.preferSafe-stringUnicodeEvidence
 checks.x86_64-linux.preferSafe-filenameEvidence
+checks.x86_64-linux.preferSafe-findExecutableEvidence
+checks.x86_64-linux.preferSafe-workingDirectoryEvidence
 checks.x86_64-linux.preferSafe-etsTablesEvidence
 checks.x86_64-linux.preferSafe-registryUniqueEvidence
 checks.x86_64-linux.preferSafe-portableTermHashEvidence

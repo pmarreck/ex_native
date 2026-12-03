@@ -1,5 +1,5 @@
-use super::{Representation, Type, coerce, typed_operand};
-use crate::analysis::{SystemInfoCall, SystemInfoItem};
+use super::{Representation, Shape, Type, builtin_function_clause, coerce, typed_operand};
+use crate::analysis::{SystemInfoCall, SystemInfoItem, WorkingDirectory};
 use std::fmt::Write;
 
 pub(super) fn information(call: &SystemInfoCall, result: Type, rep: Representation<'_>) -> String {
@@ -75,4 +75,65 @@ fn integer(value: &str, rep: Representation<'_>) -> String {
     } else {
         value.to_owned()
     }
+}
+
+pub(super) fn charlist_points(value: &str, ty: Type, rep: Representation<'_>) -> String {
+    if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, rep.shapes.get(ty)) {
+        let mut arms = String::new();
+        for (index, &member) in members.iter().enumerate() {
+            let points = charlist_points("_member", member, rep);
+            write!(arms, "Shape{id}::V{index}(_member) => {points}, ").unwrap();
+        }
+        return format!("match {value} {{ {arms} }}");
+    }
+    if rep.shapes.list_element(ty) == Some(None) {
+        return "Vec::<Option<u32>>::new()".to_owned();
+    }
+    let point = if rep.bigint {
+        "match point { Integer::Small(point) => u32::try_from(*point).ok(), _ => None }"
+    } else {
+        "u32::try_from(*point).ok()"
+    };
+    format!("{value}.iter().map(|point| {point}).collect::<Vec<_>>()")
+}
+
+pub(super) fn working_directory(
+    call: &WorkingDirectory,
+    result: Type,
+    rep: Representation<'_>,
+) -> String {
+    let (path, undecodable) = if let Some(warning) = call.warning {
+        let point = integer("i64::from(u32::from(character))", rep);
+        let path = format!(
+            "List::from_values(path.chars().map(|character| {point}).collect::<Vec<_>>().into_iter())"
+        );
+        let undecodable = coerce(
+            r#"crate::ExnShared::new(("ok", crate::ExnShared::new(("error", "warning"))))"#,
+            warning,
+            result,
+            rep.shapes,
+        );
+        (path, undecodable)
+    } else {
+        let error = builtin_function_clause("IO.chardata_to_string/1");
+        (
+            "Binary::from_buffer(path.into_bytes())".into(),
+            format!("return Err({error})"),
+        )
+    };
+    let success = coerce(
+        &format!("crate::ExnShared::new((\"ok\", {path}))"),
+        call.ok,
+        result,
+        rep.shapes,
+    );
+    let failure = coerce(
+        r#"crate::ExnShared::new(("error", reason))"#,
+        call.error,
+        result,
+        rep.shapes,
+    );
+    format!(
+        "match working_directory() {{ Ok(Some(path)) => {success}, Ok(None) => {undecodable}, Err(reason) => {failure} }}"
+    )
 }
