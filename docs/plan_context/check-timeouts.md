@@ -599,6 +599,14 @@ paths supply no evidence that the upstream fix explains the original
 stall.
 [Elixir release notes](https://github.com/elixir-lang/elixir/releases/tag/v1.21.0-rc.0) [Original fixture trace](../local/elixir-stdlib-prerequisites/raising-build-watchdog/parallel-compiler-resolver.events.summary.tsv) [Resolver control](../local/elixir-stdlib-prerequisites/raising-build-watchdog/parallel-compiler-resolver.calibration.summary.tsv)
 
+The original compiler and project setup also completed two fresh runs
+at each of OTP's ten modified-timing levels. The VM used two schedulers
+and the compiler kept its 90-second watchdog. Modified timing changes
+the scheduling of spawns and reduction checks inside BEAM. The twenty
+runs took 3.109–6.267 seconds and emitted byte-identical Rust and Cargo
+files. The original stall did not recur under those scheduling changes.
+[Modified-timing samples](../local/elixir-stdlib-prerequisites/raising-build-watchdog/cold-fixture-modified-timing.summary.tsv)
+
 On recurrence, save the failing Nix derivation and its log before
 rerunning. The watchdog identifies the frontend's OS PID and records
 the locked port, BEAM process stacks, and monitor links. Start with the
