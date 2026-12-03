@@ -396,3 +396,14 @@ application controller become runtime implementations written from
 documentation and test suites, and nothing of OTP's is compiled
 (docs/plan_context/otp-behaviours.md and
 docs/decisions/0010-independent-implementation.md).
+
+On 2026-12-03, a fresh actor-target analysis at `a921aba` staged the
+same locked application and ran its production `exn check`. The
+diagnostic run used a five-minute observation limit and reached it with
+exit 124 and an empty diagnostic stream. At 259 seconds, the linked
+BEAM frontend had used 567 CPU seconds and the compiler driver was
+still waiting for its output. This run yielded no updated native
+analysis diagnostic. Focused native GenServer, supervision, and
+application startup fixtures have advanced since r419. The generated
+application's native acceptance, including LiveView and PostgreSQL,
+remains open. [Current probe receipt](../local/elixir-stdlib-prerequisites/phoenix-current-actor-check.output/)
