@@ -12,7 +12,7 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 
 ## Reliability
 
-- [ ] Fix the compiler watchdog timeout in `m5FixedSegments` without changing its deadline or asserted diagnostic, then qualify the staged Erlang slice with full `./test` (context: docs/local/erlang-stdlib/shared-next-slice-qualification/).
+- [x] Fix the compiler watchdog in `m5FixedSegments` with a precompiled Nix frontend, verify the original diagnostic within 30 seconds under the reproducing CPU quota, and pass all 74 Nix and five host checks in 26m01s (done 2026-12-02 23:15 EST, commit 0cc7407; context: docs/local/erlang-stdlib/shared-next-slice-qualification/).
 - [ ] Owner decision: enable Nix's ca-derivations here and on CI for early cutoff, so a program whose generated Rust is unchanged reuses its build after a compiler change (context: docs/plan_context/suite-time.md).
 - [ ] Explain the 90 s timeout of exnative check env-unknown-app in the prefer-safe project check on 2026-11-28 under heavy IO pressure; the cause remains unknown and per-thread deadline diagnostics are verified (on hold at owner request, 2026-11-30; context: docs/plan_context/check-timeouts.md).
 - [x] Bound native project capture at process services and make the Process differential validate rounded timer readings, with deterministic controls for both failures. Full ./test passed in 10m19s (context: docs/plan_context/check-timeouts.md, done 2026-12-02 04:02 EST, commit r474).
@@ -20,6 +20,8 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 ## Independent implementation
 
 - [ ] Complete the Erlang and ERTS runtime prerequisites for the remaining Elixir standard-library APIs, following the dependency inventory in pinned source and native verification (first goal, owner direction 2026-12-02, context: docs/plan_context/elixir-stdlib-dependencies.md).
+	- [ ] Integrate the pinned public Elixir inventory and arity-level dependency survey into the Nix suite (focused inventory passed; context: docs/local/elixir-stdlib-prerequisites/README.md).
+	- [ ] Integrate and qualify raw binary search, splitting, and Unicode normalization for binary input in both native runtime preferences, including the corresponding `String` paths and pinned malformed-input behavior (isolated focused checks passed; context: docs/local/elixir-stdlib-prerequisites/README.md).
 - [ ] Complete independent Elixir standard-library coverage against pinned documentation and upstream tests after qualifying its Erlang prerequisites (second goal and primary product surface, owner direction 2026-12-02, context: docs/plan_context/elixir-stdlib-dependencies.md).
 - [ ] Ship no original Elixir or Erlang code and verify the supported language and OTP behavior with upstream tests and pinned BEAM before qualifying Phoenix (owner decisions 2026-11-27 13:00 EST and 2026-11-30; context: docs/decisions/0010-independent-implementation.md).
 	- [ ] Extend original-code enforcement to the wider project corpus, resolve unmeasured macro expressions in reached definitions, and fail the suite if any measure that has reached zero rises (context: docs/plan_context/original-code-measure.md).
@@ -80,7 +82,7 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 	- [ ] Support raise/1 with an exception struct value, such as `raise %Overdrawn{}`, which native raise rejects as a non-binary message.
 - [ ] Finish the remaining public Erlang `stdlib` contract after the Elixir standard-library milestone (deferred by owner 2026-12-02, prior evidence: docs/local/erlang-stdlib/progress.md, context: docs/plan_context/erlang-native-coverage.md).
 	- [x] Derive the pinned 1,589-arity inventory and independently qualify all 42 documented ordsets and orddict arities. Full ./test passed 74 Nix checks and five host checks in 9m46s (context: docs/plan_context/erlang-native-coverage.md; done 2026-12-02 15:27 EST; commit r487-a6fae3).
-	- [ ] Implement and qualify all 38 documented `queue` arities against pinned BEAM and `queue_SUITE` (in progress; context: docs/local/erlang-stdlib/progress.md).
+	- [x] Independently qualify 38 `queue`, 12 `base64`, and 22 `proplists` arities against pinned BEAM and their OTP suites, with full `./test` in 26m01s (done 2026-12-02 23:15 EST, commit 0cc7407; context: docs/plan_context/erlang-native-coverage.md).
 - [ ] Use the existing Erlang abstract-code translator as a development probe while the independent Erlang frontend and OTP modules land (context: docs/plan_context/erlang-native-coverage.md).
 	- [ ] Close the native gaps the oracle survey finds, adding each newly native function to the manifest (context: docs/plan_context/erlang-native-coverage.md).
 		- [ ] Compile grapheme segmentation through unicode_util and unicode:characters_to_list/1,2 natively, which every `string` function needs.
