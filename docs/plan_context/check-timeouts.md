@@ -243,3 +243,19 @@ the OS process ID, acquires files exclusively, and removes them after
 both successful and failed queries. The project check verifies query
 ownership and cleanup on both outcomes. The timed-out Nix fixture used
 its own temporary directory, and its timeout remains unexplained.
+
+The real compiler watchdog was also exercised by holding the cold
+`Raising.built/0` fixture in `Process.sleep/1` during Mix compilation.
+After BEAM confirmed that it was waiting, the control signaled the
+watchdog. The watchdog reported the waiting stack and a complete dump,
+preserved exit 124, and produced no generated Rust.
+
+The exact staged file metadata tree passed all 179 Nix checks and five
+host checks in 31m09s with both reliability changes. Its default
+exception check built fresh in 113 seconds for the full check. The
+prefer-safe exception check used the same Nix output as the preceding
+focused run, which built that check in 116 seconds. The individual
+compiler commands retained their 90-second deadline. Both metadata
+preferences matched pinned BEAM on 1,181 POSIX time results and 173
+file metadata results in each of two time zones. The metadata patch
+remains staged while the original incident stays open.
