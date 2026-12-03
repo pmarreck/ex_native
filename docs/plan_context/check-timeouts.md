@@ -268,3 +268,21 @@ or one dirty I/O scheduler and one async thread. All 72 finished in three
 to four seconds and produced byte-identical Rust source, Cargo manifests,
 and lockfiles. The controlled changes did not reproduce the stall.
 [Matrix evidence](../local/elixir-stdlib-prerequisites/raising-build-watchdog/scheduler-matrix.samples.tsv)
+
+The original timeout recorded BEAM's final I/O poll thread as PID 115
+and the sandbox PID allocator at 117. In four separate traced Nix
+sandboxes, the next two IDs after that thread went to `inet_gethost`
+and its worker, which both exited. The first adapter query consistently
+used the third ID after the thread. The original snapshot therefore
+points to a stall before the first adapter process started.
+[PID traces](../local/elixir-stdlib-prerequisites/raising-build-watchdog/pid-budget-probe.summary.tsv) [Linux PID allocator field](https://github.com/torvalds/linux/blob/master/fs/proc/loadavg.c)
+
+Four successful runs measured per-phase CPU use with the same compiler
+and fixture. They produced byte-identical Rust and Cargo files to an
+unmodified control. Loading `closures.exs` finished at 142–157 CPU
+ticks, loading `enumerable_delegates.exs` at 159–175, and starting Mix
+at 344–369. The stalled VM had accumulated 158 ticks. That puts the
+focus on frontend source loading around those two files. The measured
+ranges are observations from successful executions and do not locate the
+original waiting process.
+[Phase measurements](../local/elixir-stdlib-prerequisites/raising-build-watchdog/phase-cpu-granular-fixed.summary.tsv)
