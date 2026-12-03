@@ -151,6 +151,24 @@ fn ets_result_type(
             let element = (!bound.is_empty()).then(|| shapes.union(bound));
             shapes.list(element)
         }
+        ExprKind::Map(entries) => {
+            if entries.is_empty() {
+                shapes.map(None)
+            } else {
+                let mut keys = Vec::with_capacity(entries.len());
+                let mut values = Vec::with_capacity(entries.len());
+                for (key, value) in entries {
+                    keys.push(ets_result_type(shapes, key, row, bindings)?);
+                    values.push(ets_result_type(shapes, value, row, bindings)?);
+                }
+                let key = shapes.union(keys);
+                let value = shapes.union(values);
+                if !shapes.is_map_key(key) {
+                    return None;
+                }
+                shapes.map(Some((key, value)))
+            }
+        }
         ExprKind::Atom(name) => match ets_variable(name.as_bytes()) {
             Some(index) => shapes.union(bindings.get(&index)?.iter().copied()),
             None => result.ty,

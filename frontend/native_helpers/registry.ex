@@ -47,7 +47,7 @@ defmodule ExNative.Native.Registry do
   defp register_unique(partition, registrations, table, key, value, owner) do
     Process.link(partition)
     :ets.insert(registrations, {owner, {table, key}})
-    case :ets.insert_new(table, {key, owner, value}) do
+    case :ets.insert_new(table, {key, {owner, value}}) do
       true ->
         {:ok, partition}
 
@@ -58,7 +58,7 @@ defmodule ExNative.Native.Registry do
 
   defp existing_registration(partition, registrations, table, key, value, owner) do
     case :ets.lookup(table, key) do
-      [{_, registered, _} = record] when is_pid(registered) ->
+      [{_, {registered, _}} = record] when is_pid(registered) ->
         case Process.alive?(registered) do
           true ->
             case owner === registered do
@@ -82,7 +82,7 @@ defmodule ExNative.Native.Registry do
     partitions = partition_count(registry)
     {_, table, _} = route(registry, :erlang.phash2(key, partitions))
     case :ets.lookup(table, key) do
-      [{_, owner, value}] when is_pid(owner) -> [{owner, value}]
+      [{_, {owner, value}}] when is_pid(owner) -> [{owner, value}]
       [] -> []
     end
   end
@@ -93,7 +93,7 @@ defmodule ExNative.Native.Registry do
     {_, table, _} = route(registry, :erlang.phash2(key, partitions))
     {partition, _, registrations} = route(registry, :erlang.phash2(owner, partitions))
     case :ets.lookup(table, key) do
-      [{_, ^owner, _} = record] ->
+      [{_, {^owner, _}} = record] ->
         :ets.delete_object(table, record)
         release_registration(partition, registrations, table, key, owner)
 
@@ -124,7 +124,7 @@ defmodule ExNative.Native.Registry do
 
   defp owned_registration?(table, key, owner) do
     case :ets.lookup(table, key) do
-      [{_, ^owner, _}] -> true
+      [{_, {^owner, _}}] -> true
       _ -> false
     end
   end
@@ -147,6 +147,33 @@ defmodule ExNative.Native.Registry do
     :ok
   end
 
+  def lock(registry, key, function) when is_atom(registry) and is_function(function, 0) do
+    partitions = partition_count(registry)
+    {partition, _, _} = route(registry, :erlang.phash2(key, partitions))
+    server = lock_server(partition)
+    request = GenServer.call(server, {:lock, key}, :infinity)
+
+    try do
+      function.()
+    after
+      send(server, {:release_lock, key, request})
+    end
+  end
+
+  defp lock_server(partition) do
+    request = Process.monitor(partition)
+    send(partition, {:registry_lock_server, self(), request})
+
+    receive do
+      {:registry_lock_ready, ^request, server} when is_pid(server) ->
+        Process.demonitor(request, [:flush])
+        server
+
+      {:DOWN, ^request, :process, ^partition, reason} ->
+        :erlang.exit(reason)
+    end
+  end
+
   def match(registry, key, pattern), do: match(registry, key, pattern, [])
 
   def match(registry, key, pattern, guards)
@@ -155,7 +182,7 @@ defmodule ExNative.Native.Registry do
     {_, table, _} = route(registry, :erlang.phash2(key, partitions))
     key_guard = {:"=:=", {:element, 1, :"$_"}, {:const, key}}
     :ets.select(table, [
-      {{:_, :_, pattern}, [key_guard | guards], [{{{:element, 2, :"$_"}, {:element, 3, :"$_"}}}]}
+      {{:_, {:_, pattern}}, [key_guard | guards], [{:element, 2, :"$_"}]}
     ])
   end
 
@@ -166,7 +193,7 @@ defmodule ExNative.Native.Registry do
     partitions = partition_count(registry)
     {_, table, _} = route(registry, :erlang.phash2(key, partitions))
     key_guard = {:"=:=", {:element, 1, :"$_"}, {:const, key}}
-    :ets.select_count(table, [{{:_, :_, pattern}, [key_guard | guards], [true]}])
+    :ets.select_count(table, [{{:_, {:_, pattern}}, [key_guard | guards], [true]}])
   end
 
   def unregister_match(registry, key, pattern), do: unregister_match(registry, key, pattern, [])
@@ -178,7 +205,7 @@ defmodule ExNative.Native.Registry do
     {_, table, _} = route(registry, :erlang.phash2(key, partitions))
     key_guard = {:"=:=", {:element, 1, :"$_"}, {:const, key}}
 
-    case :ets.select_delete(table, [{{:_, owner, pattern}, [key_guard | guards], [true]}]) do
+    case :ets.select_delete(table, [{{:_, {owner, pattern}}, [key_guard | guards], [true]}]) do
       0 ->
         :ok
 
@@ -195,9 +222,9 @@ defmodule ExNative.Native.Registry do
     {_, table, _} = route(registry, :erlang.phash2(key, partitions))
 
     case :ets.lookup(table, key) do
-      [{_, ^owner, previous}] ->
+      [{_, {^owner, previous}}] ->
         next = update.(previous)
-        :ets.insert(table, {key, owner, next})
+        :ets.insert(table, {key, {owner, next}})
         {next, previous}
 
       _ ->
@@ -207,6 +234,34 @@ defmodule ExNative.Native.Registry do
 
   def count(registry) when is_atom(registry) do
     count_partitions(registry, partition_count(registry), 0, 0)
+  end
+
+  def count_select(registry, specification)
+      when is_atom(registry) and is_list(specification) do
+    partitions = partition_count(registry)
+    grouped =
+      for clause <- specification do
+        case clause do
+          {{key, owner, value}, guards, body} ->
+            {{key, {owner, value}}, guards, body}
+
+          _ ->
+            description = :erlang.iolist_to_binary([
+              "invalid match specification in Registry.count_select/2: ", inspect(specification)
+            ])
+            :erlang.error(ArgumentError.exception(description))
+        end
+      end
+
+    count_selected(registry, partitions, 0, grouped, 0)
+  end
+
+  defp count_selected(_, partitions, index, _, total) when index >= partitions, do: total
+
+  defp count_selected(registry, partitions, index, specification, total) do
+    {_, table, _} = route(registry, index)
+    selected = :ets.select_count(table, specification)
+    count_selected(registry, partitions, index + 1, specification, total + selected)
   end
 
   defp count_partitions(_, count, index, total) when index >= count, do: total
@@ -303,18 +358,34 @@ defmodule ExNative.Native.RegistryOwner do
     table = :ets.new(:native_registry_partition, [:set, :public])
     registrations = :ets.new(:native_registry_owners, [:bag, :public])
     send(owner, {:registry_partition_ready, self(), table, registrations})
-    partition_loop(owner, registrations)
+    partition_loop(owner, registrations, nil)
   end
 
-  defp partition_loop(owner, registrations) do
+  defp partition_loop(owner, registrations, lock_server) do
     receive do
       {:EXIT, ^owner, _} ->
         :ok
 
+      {:EXIT, ^lock_server, _} when is_pid(lock_server) ->
+        partition_loop(owner, registrations, nil)
+
       {:EXIT, registered, _} ->
         discard_exited_registrations(:ets.take(registrations, registered), registered)
-        partition_loop(owner, registrations)
+        partition_loop(owner, registrations, lock_server)
+
+      {:registry_lock_server, requestor, request}
+      when is_pid(requestor) and is_reference(request) ->
+        server = ensure_lock_server(lock_server)
+        send(requestor, {:registry_lock_ready, request, server})
+        partition_loop(owner, registrations, server)
     end
+  end
+
+  defp ensure_lock_server(server) when is_pid(server), do: server
+
+  defp ensure_lock_server(nil) do
+    {:ok, server} = GenServer.start_link(ExNative.Native.RegistryLockServer, self(), [])
+    server
   end
 
   def discard_exited_registrations([], _), do: :ok
@@ -326,7 +397,7 @@ defmodule ExNative.Native.RegistryOwner do
 
   defp delete_exited_row(table, key, registered) do
     case :ets.lookup(table, key) do
-      [{_, ^registered, _} = record] -> :ets.delete_object(table, record)
+      [{_, {^registered, _}} = record] -> :ets.delete_object(table, record)
       _ -> :ok
     end
   rescue

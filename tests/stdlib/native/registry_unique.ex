@@ -26,6 +26,7 @@ defmodule NativeUniqueRegistryContract do
     IO.inspect(Registry.values(registry, :a, supervisor) === [])
     IO.inspect(Registry.values(registry, :a, :not_a_pid) === [])
     IO.inspect(Registry.count(registry) === 2)
+    count_selected(registry)
     IO.inspect(length(Registry.keys(registry, self())) === 2)
     IO.inspect(:lists.member(:a, Registry.keys(registry, self())))
     IO.inspect(:lists.member(:b, Registry.keys(registry, self())))
@@ -41,6 +42,26 @@ defmodule NativeUniqueRegistryContract do
     release_registration(registry)
     contend(registry)
     reserved_keys(registry)
+  end
+
+  defp count_selected(registry) do
+    IO.inspect(Registry.count_select(registry, []) === 0)
+    IO.inspect(Registry.count_select(registry, [{{:_, :_, {:ready, :_}}, [], [true]}]) === 2)
+    IO.inspect(
+      Registry.count_select(registry, [{{:_, :_, {:ready, :"$1"}}, [{:>, :"$1", 7}], [true]}]) === 1
+    )
+    IO.inspect(
+      Registry.count_select(registry, [
+        {{:_, :_, :_}, [{:is_pid, {:element, 1, {:element, 2, :"$_"}}}], [true]}
+      ]) === 2
+    )
+    print_invalid_projection(registry)
+  end
+
+  defp print_invalid_projection(registry) do
+    IO.inspect(Registry.count_select(registry, [{:_, [], [true]}]))
+  rescue
+    error in ArgumentError -> IO.puts(Exception.message(error))
   end
 
   defp release_registration(registry) do

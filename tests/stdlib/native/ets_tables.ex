@@ -6,6 +6,7 @@ defmodule NativeEtsTablesContract do
     key_operations()
     match_patterns()
     select_matches()
+    map_projections()
     ordered_keys()
   end
 
@@ -176,6 +177,38 @@ defmodule NativeEtsTablesContract do
     IO.inspect(:ets.select_delete(table, [{:_, [], [false]}]))
     IO.inspect(:ets.match_delete(table, {:other, :_, %{b: :other}}))
     IO.inspect(:ets.info(table, :size))
+  end
+
+  defp map_projections do
+    table = :ets.new(:map_projections, [:ordered_set])
+    true = :ets.insert(table, [
+      {:a, 7, :ready, :fixture, 1},
+      {:b, 8, :ready, :fixture, 2}
+    ])
+
+    IO.inspect(
+      :ets.select(table, [{{:"$1", :"$2", :_, :_, :_}, [], [%{key: :"$1", value: :"$2"}]}]) ===
+        [%{key: :a, value: 7}, %{key: :b, value: 8}]
+    )
+    IO.inspect(
+      :ets.select(table, [{{:"$1", :"$2", :_, :_, :_}, [], [%{:"$1" => :"$2"}]}]) ===
+        [%{a: 7}, %{b: 8}]
+    )
+    IO.inspect(
+      :ets.select(table, [{{:"$1", :"$2", :_, :_, :_}, [], [%{:"$_" => :"$2"}]}]) ===
+        [%{{:a, 7, :ready, :fixture, 1} => 7}, %{{:b, 8, :ready, :fixture, 2} => 8}]
+    )
+    IO.inspect(
+      :ets.select(table, [{{:"$1", :"$2", :_, :_, :_}, [], [%{{:const, :"$1"} => :"$2"}]}]) ===
+        [%{:"$1" => 7}, %{:"$1" => 8}]
+    )
+    IO.inspect(
+      :ets.select(table, [
+        {{:"$1", :"$2", :_, :_, :_}, [], [%{nested: [:"$1", {{:"$1", :"$2"}}]}]}
+      ]) ===
+        [%{nested: [:a, {:a, 7}]}, %{nested: [:b, {:b, 8}]}]
+    )
+    IO.inspect(:ets.select(table, [{{:_, :_, :_, :_, :_}, [], [%{}]}]) === [%{}, %{}])
   end
 
   defp ordered_keys do

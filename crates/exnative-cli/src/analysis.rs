@@ -824,6 +824,10 @@ impl Adapter {
             ("Registry", "keys", 2) => Some(Self::RegistryFunction("Registry.keys/2")),
             ("Registry", "values", 3) => Some(Self::RegistryFunction("Registry.values/3")),
             ("Registry", "count", 1) => Some(Self::RegistryFunction("Registry.count/1")),
+            ("Registry", "lock", 3) => Some(Self::RegistryFunction("Registry.lock/3")),
+            ("Registry", "count_select", 2) => {
+                Some(Self::RegistryFunction("Registry.count_select/2"))
+            }
             ("Registry", "meta", 2) => Some(Self::RegistryFunction("Registry.meta/2")),
             ("Registry", "dispatch", 3) => Some(Self::RegistryFunction("Registry.dispatch/3")),
             ("Registry", "dispatch", 4) => Some(Self::RegistryFunction("Registry.dispatch/4")),
@@ -8667,6 +8671,13 @@ impl Analyzer<'_> {
                 let args: Vec<_> = args.collect();
                 if name == "start_link" {
                     self.registry_options(&args[0])?;
+                }
+                if name == "lock" && args[1].ty != Type::Atom {
+                    return Err(self.reject(
+                        "EXN-REGISTRY-UNSUPPORTED",
+                        "native Registry.lock requires an atom key",
+                        &args[1].span,
+                    ));
                 }
                 if name == "dispatch" {
                     self.registry_dispatcher(&args[2])?;

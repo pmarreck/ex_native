@@ -14,8 +14,8 @@ defmodule NativeRegistryCleanupContract do
     monitor = Process.monitor(owner)
     closing = receive do {:closing_table, table} when is_reference(table) -> table end
     kept = :ets.new(:retained_table, [:set, :public])
-    :ets.insert(kept, {:abandoned, owner, 7})
-    :ets.insert(kept, {:retained, self(), 8})
+    :ets.insert(kept, {:abandoned, {owner, 7}})
+    :ets.insert(kept, {:retained, {self(), 8}})
     send(owner, :stop)
     receive do {:DOWN, ^monitor, :process, ^owner, :normal} -> :ok end
     IO.inspect(:ets.info(closing, :size) === :undefined)
@@ -27,6 +27,6 @@ defmodule NativeRegistryCleanupContract do
       )
 
     IO.inspect(:ets.lookup(kept, :abandoned) === [])
-    IO.inspect(:ets.lookup(kept, :retained) === [{:retained, self(), 8}])
+    IO.inspect(:ets.lookup(kept, :retained) === [{:retained, {self(), 8}}])
   end
 end

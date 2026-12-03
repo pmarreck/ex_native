@@ -19,7 +19,7 @@ enum EtsMatchExpr<'s> {
     Bindings,
     Tuple(Vec<Self>),
     Cons(Box<(Self, Self)>),
-    Map(Vec<(&'s [u8], Self)>),
+    Map(Vec<(Self, Self)>),
     Call(EtsMatchFunction, Vec<Self>),
 }
 
@@ -168,7 +168,7 @@ impl<'s> EtsMatchExpr<'s> {
                     .map(|_| {
                         let key = strip_first_ets_term(&mut tail);
                         let item = strip_first_ets_term(&mut tail);
-                        Ok((key, Self::parse(item, variables)?))
+                        Ok((Self::parse(key, variables)?, Self::parse(item, variables)?))
                     })
                     .collect::<Result<_, RuntimeError>>()?,
             ),
@@ -207,11 +207,13 @@ impl<'s> EtsMatchExpr<'s> {
                 encoding.0.extend_from_slice(&eval(&pair.1)?);
             }
             Self::Map(fields) => {
-                let entries = fields
-                    .iter()
-                    .map(|(key, value)| Some((key.to_vec(), eval(value)?.into_owned())))
-                    .collect::<Option<_>>()?;
-                encoding.map(entries);
+                // Evaluate entries in the term's iteration order. A later
+                // expression can resolve to the same key as an earlier one.
+                let mut entries = std::collections::BTreeMap::new();
+                for (key, value) in fields {
+                    entries.insert(eval(key)?.into_owned(), eval(value)?.into_owned());
+                }
+                encoding.map(entries.into_iter().collect());
             }
             Self::Call(function, args) => return function.evaluate(args, eval),
         }
