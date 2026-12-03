@@ -2,7 +2,7 @@
 
 # Dependencies come before the scripts that require them. The CLI can then
 # retain its existing script entry points for both source and packaged frontends.
-files = [
+shared_files = [
   "default_macro_origins.exs",
   "original_macro_evidence.exs",
   "static_map_paths.exs",
@@ -16,27 +16,48 @@ files = [
   "exchange.exs"
 ]
 
-bootstrap = Path.join(frontend, "bootstrap")
-File.mkdir!(bootstrap)
+project_files = [
+  "reach.exs",
+  "erlang_shapes.exs",
+  "erlang_patterns.exs",
+  "erlang.exs",
+  "runtime_config.exs",
+  "project.exs"
+]
 
-modules =
-  Enum.flat_map(files, fn file ->
-    [_ | _] = compiled = Code.require_file(file, frontend)
+compile_layer = fn files, directory, loader ->
+  bootstrap = Path.join(frontend, directory)
+  File.mkdir!(bootstrap)
 
-    for {module, bytecode} <- compiled do
-      name = Atom.to_string(module)
-      File.write!(Path.join(bootstrap, name <> ".beam"), bytecode, [:exclusive])
-      name
-    end
-  end)
+  modules =
+    Enum.flat_map(files, fn file ->
+      [_ | _] = compiled = Code.require_file(file, frontend)
 
-File.write!(Path.join(frontend, "load_bootstrap.exs"), """
-for name <- #{inspect(modules, limit: :infinity)} do
-  path = Path.join([__DIR__, "bootstrap", name])
-  {:module, _} = :code.load_abs(String.to_charlist(path))
+      for {module, bytecode} <- compiled do
+        name = Atom.to_string(module)
+        File.write!(Path.join(bootstrap, name <> ".beam"), bytecode, [:exclusive])
+        name
+      end
+    end)
+
+  File.write!(Path.join(frontend, loader), """
+  for name <- #{inspect(modules, limit: :infinity)} do
+    path = Path.join([__DIR__, #{inspect(directory)}, name])
+    {:module, _} = :code.load_abs(String.to_charlist(path))
+  end
+  """, [:exclusive])
 end
-""", [:exclusive])
 
-for file <- files do
+compile_layer.(shared_files, "bootstrap", "load_bootstrap.exs")
+# The shared layer is already loaded during packaging. Keep the project
+# modules in their own layer so single-file compilation does not load them.
+compile_layer.(project_files, "project_bootstrap", "load_project_bootstrap.exs")
+
+for file <- shared_files do
   File.write!(Path.join(frontend, file), ~s[Code.require_file("load_bootstrap.exs", __DIR__)\n])
 end
+
+File.write!(Path.join(frontend, "project.exs"), """
+Code.require_file("load_bootstrap.exs", __DIR__)
+Code.require_file("load_project_bootstrap.exs", __DIR__)
+""")
