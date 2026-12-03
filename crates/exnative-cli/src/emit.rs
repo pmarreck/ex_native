@@ -7,6 +7,8 @@ mod case;
 mod comprehension;
 mod equality;
 mod etf;
+mod ets;
+mod ets_projection;
 mod exception;
 mod gen_server;
 mod inspect;
@@ -91,7 +93,7 @@ const TOKIO_NET_DEPENDENCY: &str = "tokio = { version = \"=1.48.0\", default-fea
 const SOCKET2_DEPENDENCY: &str = "socket2 = { version = \"=0.6.5\", default-features = false }";
 const LIBC_DEPENDENCY: &str = "libc = { version = \"=0.2.191\", default-features = false }";
 pub(crate) const ACTOR_CAPABILITY_FEATURES: &[&str] =
-    &["tcp", "udp", "actor-aliases", "actor-timers"];
+    &["tcp", "udp", "actor-aliases", "actor-timers", "actor-ets"];
 
 #[derive(Clone, Copy)]
 struct Representation<'a> {
@@ -111,6 +113,7 @@ struct Representation<'a> {
     asynchronous_push: bool,
     actor_context: bool,
     actor_message: Option<Type>,
+    ets_row: Option<Type>,
     actor_exit: Type,
     actor_failures: Option<&'a ActorFailures>,
     actor_frames: &'a actor_frames::Frames<'a>,
@@ -273,6 +276,28 @@ pub fn package(
         .contains_key("trim-pattern");
     let capabilities = &program.reachability.capabilities;
     let filenames = capabilities.contains_key("filename");
+    let ets_ordered = capabilities.contains_key("ets-ordered-keys");
+    if ets_ordered || capabilities.contains_key("ets-pattern") {
+        rust.push_str(include_str!("runtime/ets_variable.rs"));
+        rust.push_str(include_str!("runtime/ets_pattern.rs"));
+        rust.push('\n');
+    }
+    let ets_match_spec = capabilities.contains_key("ets-match-spec");
+    let ets_projection = capabilities.contains_key("ets-select-projection");
+    if ets_match_spec {
+        rust.push_str(include_str!("runtime/ets_match_spec.rs"));
+    }
+    if ets_ordered || ets_match_spec {
+        rust.push_str(include_str!("runtime/ets_term_order.rs"));
+        let wide_float = if bigint {
+            "let magnitude = IBig::from(ibig::UBig::from_le_bytes(magnitude));
+             let integer = Integer::normalize(if negative { -magnitude } else { magnitude });
+             compare_big_float(&integer, float)"
+        } else {
+            "let _ = (negative, magnitude, float); unreachable!(\"wide integer in fixed-width ETS\")"
+        };
+        writeln!(rust, "fn ets_compare_wide_float(negative: bool, magnitude: &[u8], float: f64) -> std::cmp::Ordering {{ {wide_float} }}").unwrap();
+    }
     let string_case = capabilities.contains_key("string-case-conversion");
     let unicode_normalization = capabilities.contains_key("unicode-normalization");
     let compiled_binary_pattern = capabilities.contains_key("compiled-binary-pattern");
@@ -363,6 +388,7 @@ pub fn package(
     let representation = Representation {
         map_order,
         owned_binary: chardata
+            || ets_projection
             || program.uses_network()
             || program
                 .reachability
@@ -453,6 +479,7 @@ pub fn package(
         asynchronous_push: false,
         actor_context,
         actor_message: program.actor_message,
+        ets_row: program.ets_row,
         actor_exit: program.actor_exit,
         actor_failures: program.actor_failures.as_ref(),
         actor_frames: &actor_frames,
@@ -969,14 +996,20 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     {
         rust.push_str(include_str!("runtime/float_chars.rs"));
     }
-    if program
-        .reachability
-        .capabilities
-        .contains_key("charlist-atom-parsing")
+    if ets_projection
+        || program
+            .reachability
+            .capabilities
+            .contains_key("charlist-atom-parsing")
     {
         emit_atom_table(&mut rust, program);
     }
-    if equality.mixed_numeric || order.mixed_numeric || has_mixed_numeric_comparison(program) {
+    if ets_ordered
+        || ets_match_spec
+        || equality.mixed_numeric
+        || order.mixed_numeric
+        || has_mixed_numeric_comparison(program)
+    {
         rust.push_str(include_str!("runtime/compare_float.rs"));
         rust.push('\n');
         if bigint {
@@ -1132,8 +1165,20 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             rust.push_str(include_str!("runtime/udp.rs"));
             rust.push_str("\n}\n");
         }
+        if capabilities.contains_key("ets") {
+            let row = program
+                .ets_row
+                .map_or_else(|| "()".into(), |ty| type_name(ty, representation));
+            writeln!(rust, "type EtsValue = {row};").unwrap();
+        }
         rust.push_str("\nmod actor_runtime {\n");
         rust.push_str(include_str!("runtime/actor.rs"));
+        if capabilities.contains_key("ets") {
+            rust.push_str("\ntype EtsValue = super::EtsValue;\nmod ets {\n");
+            rust.push_str(include_str!("runtime/ets.rs"));
+            rust.push_str("\n}\n");
+            rust.push_str(include_str!("runtime/actor_tables.rs"));
+        }
         if capabilities.contains_key("process-aliases") {
             rust.push_str(include_str!("runtime/process_alias.rs"));
             rust.push_str(include_str!("runtime/process_monitor.rs"));
@@ -1250,6 +1295,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     }
     if capabilities.contains_key("process-timers") {
         runtime_features.push("actor-timers");
+    }
+    if capabilities.contains_key("ets") {
+        runtime_features.push("actor-ets");
     }
     let (manifest, lock) = runtime_package(
         &runtime_features,
@@ -1596,7 +1644,8 @@ fn reachable_declarations(source: &str, representation: Representation<'_>) -> S
         result.push_str(include_str!("runtime/recursive_list.rs"));
         result.push('\n');
     }
-    let encoded_keys = identifiers().any(|name| matches!(name, "EncodedKeyMap" | "KeyEncoding"));
+    let encoded_keys =
+        identifiers().any(|name| matches!(name, "EncodedKeyMap" | "KeyEncoding" | "ets_term_cmp"));
     if encoded_keys || identifiers().any(|name| name == "NativeMap") {
         // Every map uses the typed map, whose small maps keep insertion order
         // without hashing, so iteration order is the same on every run.
@@ -2750,7 +2799,7 @@ fn optional_integer(name: &str, ty: Type, shapes: &Shapes) -> String {
 }
 
 fn emit_atom_table(rust: &mut String, program: &Program) {
-    let mut atoms: BTreeSet<String> = ["", "Elixir", "true", "false", "nil"]
+    let mut atoms: BTreeSet<String> = ["", "Elixir", "EXIT", "true", "false", "nil"]
         .into_iter()
         .map(str::to_owned)
         .collect();
@@ -3474,6 +3523,16 @@ fn expression<'a>(
             } else {
                 "\"true\" }"
             });
+        }
+        ExprKind::Ets(call) => {
+            rust.push_str("{ ");
+            for (index, argument) in call.args.iter().enumerate() {
+                write!(rust, "let _ets_arg{index} = ").unwrap();
+                expression(argument, indices, rust, line, mappings, representation);
+                rust.push_str("; ");
+            }
+            rust.push_str(&ets::operation(call, expr.ty, representation));
+            rust.push_str(" }");
         }
         ExprKind::ActorTimer(call) => {
             rust.push_str("{ ");

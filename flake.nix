@@ -372,6 +372,29 @@
       '';
       processMonitorApp = applicationTargetWith "actor" ./tests/stdlib/native "process_monitor"
         "NativeProcessMonitorContract.main/0" { actorVendor = actorBigintVendor; };
+      etsTablesApp = applicationTargetWith "actor" ./tests/stdlib/native "ets_tables"
+        "NativeEtsTablesContract.main/0" { actorVendor = actorBigintVendor; };
+      etsTablesEvidence = pkgs.runCommand "exnative-ets-tables-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/native/ets_tables.ex} \
+          -e 'NativeEtsTablesContract.main()' > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${etsTablesApp} > "$out/native.out"
+        diff -u "$out/beam.out" "$out/native.out"
+        report=${etsTablesApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("ets.new/2") and has("ets.insert/2") and has("ets.insert_new/2") and has("ets.lookup/2") and
+            has("ets.lookup_element/3") and has("ets.member/2") and has("ets.take/2") and
+            has("ets.delete/2") and has("ets.delete_object/2") and has("ets.info/2") and
+            has("ets.match_delete/2") and has("ets.select/2") and
+            has("ets.select_count/2") and has("ets.select_delete/2"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       processTimerApp = applicationTargetWith "actor" ./tests/stdlib/native "process_timer"
         "NativeProcessTimerContract.main/0" { actorVendor = actorBigintVendor; };
       processTimerEvidence = pkgs.runCommand "exnative-process-timer-evidence" {
@@ -1012,7 +1035,7 @@
           ${unicodeNormalizationEvidence}/reachability.json \
           ${processAliasEvidence}/reachability.json ${processMonitorEvidence}/reachability.json \
           ${processTimerEvidence}/reachability.json ${stringUnicodeEvidence}/reachability.json \
-          ${filenameEvidence}/reachability.json
+          ${filenameEvidence}/reachability.json ${etsTablesEvidence}/reachability.json
         bash ${./tests/stdlib/native/collection-provenance-controls.sh} \
           ${./tests/stdlib/native}/coverage.exs \
           ${stdlibNativeApplications.map_path.src}/reachability.json \
@@ -2020,6 +2043,7 @@
         cp ${./tests/m8/Cargo.toml} Cargo.toml
         cp ${./tests/m8/Cargo.lock} Cargo.lock
         cp ${./tests/m8/mailbox.rs} mailbox.rs
+        cp ${./crates/exnative-cli/src/runtime/ets.rs} ets.rs
         cat ${./crates/exnative-cli/src/runtime/actor.rs} > actor.rs
         cp ${./crates/exnative-cli/src/runtime/supervisor.rs} supervisor.rs
         cat >> actor.rs <<'EOF'
@@ -2029,6 +2053,16 @@
         include!("${./crates/exnative-cli/src/runtime/process_monitor.rs}");
         #[cfg(feature = "actor-timers")]
         include!("${./crates/exnative-cli/src/runtime/process_timer.rs}");
+        #[cfg(feature = "actor-ets")]
+        #[path = "ets.rs"]
+        mod ets;
+        #[cfg(feature = "actor-ets")]
+        include!("${./crates/exnative-cli/src/runtime/actor_tables.rs}");
+        #[cfg(all(test, feature = "actor-ets"))]
+        #[path = "${./tests/m8/actor_ets.rs}"]
+        mod actor_ets_tests;
+        #[cfg(all(test, feature = "actor-ets"))]
+        type EtsValue = actor_ets_tests::Event;
 
         #[cfg(all(test, feature = "actor-timers"))]
         #[path = "${./tests/m8/process_timer.rs}"]
@@ -2070,7 +2104,7 @@
         export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes"
         timeout 60s cargo test --frozen --target ${target}
         timeout 60s cargo test --frozen --target ${target} --features actor-aliases
-        timeout 60s cargo test --frozen --target ${target} --features actor-aliases,actor-timers
+        timeout 60s cargo test --frozen --target ${target} --features actor-aliases,actor-timers,actor-ets
         touch "$out"
       '';
       actorPanicSource = pkgs.runCommand "exnative-generated-actor-panic-probe" {
@@ -3248,6 +3282,7 @@
         inherit stdlibInventory elixirStdlibInventory;
         inherit processAliasEvidence;
         inherit processMonitorEvidence;
+        inherit etsTablesEvidence;
         inherit processTimerEvidence;
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference;

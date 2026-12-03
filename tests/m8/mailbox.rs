@@ -2,6 +2,10 @@
 #[path = "actor.rs"]
 mod actor;
 
+#[cfg(all(test, not(feature = "actor-ets")))]
+#[path = "ets.rs"]
+mod ets;
+
 #[cfg(test)]
 mod tests {
     use super::actor::{

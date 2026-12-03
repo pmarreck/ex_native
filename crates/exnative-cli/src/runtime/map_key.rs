@@ -9,6 +9,10 @@ const KEY_TUPLE: u8 = 5;
 const KEY_NIL: u8 = 6;
 const KEY_CONS: u8 = 7;
 const KEY_BITS: u8 = 8;
+const KEY_ACTOR_REFERENCE: u8 = 9;
+const KEY_COMPILED_PATTERN_REFERENCE: u8 = 10;
+const KEY_LOCAL_PID: u8 = 11;
+const KEY_MAP: u8 = 12;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct EncodedKey(Vec<u8>);
@@ -33,7 +37,8 @@ impl KeyEncoding {
     }
 
     fn big_integer(&mut self, negative: bool, magnitude: &[u8]) {
-        self.0.extend_from_slice(&[KEY_BIG_INTEGER, u8::from(negative)]);
+        self.0
+            .extend_from_slice(&[KEY_BIG_INTEGER, u8::from(negative)]);
         self.length(magnitude.len());
         self.0.extend_from_slice(magnitude);
     }
@@ -62,6 +67,36 @@ impl KeyEncoding {
         self.0.push(KEY_NIL);
     }
 
+    fn map(&mut self, mut entries: Vec<(Vec<u8>, Vec<u8>)>) {
+        // Keep the exact identity independent of the table's map iteration order.
+        entries.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+        self.0.push(KEY_MAP);
+        self.length(entries.len());
+        for (key, value) in entries {
+            self.0.extend(key);
+            self.0.extend(value);
+        }
+    }
+
+    fn local_pid(&mut self, runtime: u64, process: u64) {
+        self.identity(KEY_LOCAL_PID, [runtime, process]);
+    }
+
+    fn actor_reference(&mut self, identity: [u64; 2]) {
+        self.identity(KEY_ACTOR_REFERENCE, identity);
+    }
+
+    fn compiled_pattern_reference(&mut self, identity: u64) {
+        self.identity(KEY_COMPILED_PATTERN_REFERENCE, [0, identity]);
+    }
+
+    fn identity(&mut self, tag: u8, words: [u64; 2]) {
+        self.0.push(tag);
+        for word in words {
+            self.0.extend_from_slice(&word.to_le_bytes());
+        }
+    }
+
     fn of<K>(key: &K, encode: fn(&K, &mut Self)) -> EncodedKey {
         let mut identity = Self::default();
         encode(key, &mut identity);
@@ -83,7 +118,13 @@ impl EncodedKey {
             remaining -= 1;
             let a = key_bytes(&mut left, 1)[0];
             let b = key_bytes(&mut right, 1)[0];
-            let rank = |tag| if tag == KEY_BIG_INTEGER { KEY_INTEGER } else { tag };
+            let rank = |tag| {
+                if tag == KEY_BIG_INTEGER {
+                    KEY_INTEGER
+                } else {
+                    tag
+                }
+            };
             let order = rank(a).cmp(&rank(b));
             if order.is_ne() {
                 return order;
@@ -97,7 +138,8 @@ impl EncodedKey {
                 (KEY_BIG_INTEGER, KEY_INTEGER) => wide_key_order(left),
                 (KEY_INTEGER, KEY_BIG_INTEGER) => wide_key_order(right).reverse(),
                 (KEY_FLOAT, KEY_FLOAT) => {
-                    let float = |bytes: &mut &[u8]| f64::from_bits(u64::from_le_bytes(key_word(bytes)));
+                    let float =
+                        |bytes: &mut &[u8]| f64::from_bits(u64::from_le_bytes(key_word(bytes)));
                     float(&mut left).total_cmp(&float(&mut right))
                 }
                 (KEY_ATOM, KEY_ATOM) => {
@@ -123,6 +165,17 @@ impl EncodedKey {
                     Ordering::Equal
                 }
                 (KEY_NIL, KEY_NIL) => Ordering::Equal,
+                (KEY_LOCAL_PID, KEY_LOCAL_PID)
+                | (KEY_ACTOR_REFERENCE, KEY_ACTOR_REFERENCE)
+                | (KEY_COMPILED_PATTERN_REFERENCE, KEY_COMPILED_PATTERN_REFERENCE) => {
+                    let id = |bytes: &mut &[u8]| {
+                        [
+                            u64::from_le_bytes(key_word(bytes)),
+                            u64::from_le_bytes(key_word(bytes)),
+                        ]
+                    };
+                    id(&mut left).cmp(&id(&mut right))
+                }
                 _ => unreachable!("internally encoded map key"),
             };
             if order.is_ne() {
@@ -169,7 +222,11 @@ fn big_key_order(left: &mut &[u8], right: &mut &[u8]) -> std::cmp::Ordering {
     let magnitude = a_length
         .cmp(&b_length)
         .then_with(|| a.iter().rev().cmp(b.iter().rev()));
-    if a_negative { magnitude.reverse() } else { magnitude }
+    if a_negative {
+        magnitude.reverse()
+    } else {
+        magnitude
+    }
 }
 
 // The typed key is still needed when iteration returns it to Elixir code.
@@ -210,7 +267,9 @@ impl<K: Clone, V: Clone> EncodedKeyMap<K, V> {
 
     fn insert(&mut self, key: K, value: V) -> Option<V> {
         let identity = KeyEncoding::of(&key, self.encode);
-        self.entries.insert(identity, (key, value)).map(|(_, value)| value)
+        self.entries
+            .insert(identity, (key, value))
+            .map(|(_, value)| value)
     }
 
     fn remove(&mut self, key: &EncodedKey) -> Option<V> {

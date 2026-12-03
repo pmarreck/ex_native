@@ -38,6 +38,10 @@ fn invalid_binary_pattern(argument: u8) -> RuntimeError {
 }
 
 impl BinaryPatternReference {
+    fn identity(&self) -> u64 {
+        self.0.identity
+    }
+
     fn needles(&self, tag: &str) -> Result<List<Binary>, RuntimeError> {
         let expected = if self.0.needles.len() == 1 {
             "bm"

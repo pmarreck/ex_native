@@ -9,6 +9,7 @@ path = "mailbox.rs"
 
 [features]
 actor-aliases = []
+actor-ets = []
 actor-timers = []
 tcp = []
 udp = []

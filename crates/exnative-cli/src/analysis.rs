@@ -13,6 +13,9 @@ mod collection_zip;
 pub mod dictionary;
 mod enumerable;
 mod etf;
+pub use ets::{EtsCall, EtsOperation};
+mod ets;
+mod ets_projection;
 mod exception;
 mod filename;
 mod gen_server;
@@ -309,6 +312,7 @@ pub enum Adapter {
         operation: Filename,
         path: bool,
     },
+    Ets(EtsOperation),
     StringUnicodeFunction(&'static str),
     CompileBinaryPattern,
     BinaryPatternNeedles,
@@ -553,6 +557,7 @@ pub fn capture_boundary(module: &str, name: &str, arity: usize, target: Target) 
 impl Adapter {
     fn from_call(id: &FunctionId) -> Option<Self> {
         match (id.module.as_str(), id.name.as_str(), id.arity) {
+            ("ets", function, arity) => EtsOperation::resolve(function, arity).map(Self::Ets),
             ("ExNative.ETF", "serve_int64", 1) => Some(Self::EtfServe(EtfPayload::Int64)),
             ("ExNative.ETF", "serve_integer", 1) => Some(Self::EtfServe(EtfPayload::Integer)),
             ("ExNative.ETF", "serve_binary", 1) => Some(Self::EtfServe(EtfPayload::Binary)),
@@ -1153,6 +1158,7 @@ impl Adapter {
             Self::Grapheme(operation) => operation.name(),
             Self::BinaryFunction(label) => label,
             Self::Filename { operation, path } => operation.name(path),
+            Self::Ets(operation) => operation.name(),
             Self::StringUnicodeFunction(label) => label,
             Self::CompileBinaryPattern => "binary.compile_pattern/1",
             Self::BinaryPatternNeedles => "exnative_bif.binary_pattern_needles/2",
@@ -1585,7 +1591,8 @@ impl Adapter {
             Self::Extremum { .. } => "comparison",
             Self::ForeignCall | Self::ForeignSharedCall | Self::ForeignWithHandle => "c-ffi",
             Self::Node { .. } => "node",
-            Self::ActorSelf
+            Self::Ets(_)
+            | Self::ActorSelf
             | Self::ActorSpawn { .. }
             | Self::ActorLink { .. }
             | Self::ActorTrapExit
@@ -1917,6 +1924,7 @@ pub struct Program {
     pub suspending: BTreeSet<FunctionId>,
     pub boxed_futures: BTreeSet<FunctionId>,
     pub actor_message: Option<Type>,
+    pub ets_row: Option<Type>,
     pub actor_exit: Type,
     pub actor_failures: Option<ActorFailures>,
     pub foreign: BTreeMap<String, Prototype>,
@@ -2199,6 +2207,7 @@ impl TypedExpr {
             | ExprKind::Udp(UdpCall { args: items, .. })
             | ExprKind::ActorTimer(TimerCall { args: items, .. })
             | ExprKind::Filename(_, items)
+            | ExprKind::Ets(EtsCall { args: items, .. })
             | ExprKind::Case {
                 subjects: items, ..
             }
@@ -3081,6 +3090,7 @@ fn has_iso_calendar_inspection(module: &str, values: &[(&String, TypedExpr)]) ->
 }
 
 pub enum ExprKind {
+    Ets(EtsCall),
     ForeignCall {
         prototype: Prototype,
         library: Option<Box<TypedExpr>>,
@@ -3955,6 +3965,7 @@ pub fn analyze(
         functions: analyzer.lowered,
         reachability: analyzer.reachability,
         actor_message: analyzer.actor_message,
+        ets_row: analyzer.ets_row,
         actor_exit: analyzer.actor_exit,
         actor_failures: analyzer.actor_failures,
         foreign: BTreeMap::new(),
@@ -4145,6 +4156,7 @@ fn lower_functions<'a>(
     let mut env_layouts = BTreeMap::new();
     let mut return_layouts = ReturnLayouts::new();
     let mut actor_message = None;
+    let mut ets_row = None;
     let mut actor_exit = Type::Atom;
     let mut server_requests = BTreeSet::<gen_server::Request>::new();
     let mut server_states = BTreeMap::new();
@@ -4172,6 +4184,7 @@ fn lower_functions<'a>(
             shapes,
             return_layouts,
             actor_message,
+            ets_row,
             actor_exit,
             actor_failures: None,
             servers: gen_server::ServerAnalysis {
@@ -4244,6 +4257,31 @@ fn lower_functions<'a>(
             env_layouts = refined_env;
             return_layouts = ReturnLayouts::new();
             continue;
+        }
+        if analyzer.reachability.capabilities.contains_key("ets") {
+            let mut rows = BTreeSet::new();
+            for function in analyzer.lowered.values() {
+                function.body.walk(&mut |expr| {
+                    if let ExprKind::Ets(call) = &expr.kind {
+                        rows.extend(call.rows.iter().copied());
+                    }
+                });
+            }
+            let refined = (!rows.is_empty()).then(|| analyzer.shapes.union(rows));
+            if refined != ets_row {
+                remaining -= 1;
+                if remaining == 0 {
+                    return Err(Diagnostic::error(
+                        "EXN-TYPE-UNRESOLVED",
+                        "ETS object layout did not stabilize",
+                    )
+                    .at(span));
+                }
+                shapes = analyzer.shapes;
+                ets_row = refined;
+                return_layouts = ReturnLayouts::new();
+                continue;
+            }
         }
         if target == Target::Actor {
             let mut messages = BTreeSet::new();
@@ -4461,6 +4499,7 @@ struct Analyzer<'a> {
     shapes: Shapes,
     return_layouts: ReturnLayouts,
     actor_message: Option<Type>,
+    ets_row: Option<Type>,
     actor_exit: Type,
     actor_failures: Option<ActorFailures>,
     servers: gen_server::ServerAnalysis,
@@ -7965,6 +8004,7 @@ impl Analyzer<'_> {
                     ExprKind::StringMyersDifference(Box::new(left), Box::new(right)),
                 )
             }
+            Adapter::Ets(operation) => return self.lower_ets(operation, args.collect(), span),
             Adapter::BinaryFunction(label) => {
                 let (name, _) = label["binary.".len()..]
                     .split_once('/')

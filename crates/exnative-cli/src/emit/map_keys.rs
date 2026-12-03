@@ -102,6 +102,9 @@ fn append(value: &str, ty: Type, representation: Representation<'_>) -> String {
 
 fn encode_shape(ty: Type, representation: Representation<'_>) -> String {
     let shapes = representation.shapes;
+    if let Some(body) = shapes.recursive_map_body(ty) {
+        return append("&value.0", body, representation);
+    }
     match shapes.get(ty).expect("encoded map key is a shape") {
         Shape::Union(members) => {
             let name = type_name(ty, representation);
@@ -140,6 +143,24 @@ fn encode_shape(ty: Type, representation: Representation<'_>) -> String {
             let item = append("item", *item, representation);
             let terminal = append("&value.1", *terminal, representation);
             format!("for item in value.0.iter() {{ encoding.cons(); {item} }} {terminal}")
+        }
+        Shape::Map(None, _) => "let _ = value; encoding.map(Vec::new());".into(),
+        Shape::Map(Some((key, item)), _) => {
+            let key = append("key", *key, representation);
+            let item = append("item", *item, representation);
+            format!(
+                "let entries = value.iter().map(|(key, item)| {{
+                    let key = {{ let mut bytes = KeyEncoding::default(); let encoding = &mut bytes; {key} bytes.0 }};
+                    let item = {{ let mut bytes = KeyEncoding::default(); let encoding = &mut bytes; {item} bytes.0 }};
+                    (key, item)
+                }}).collect();
+                encoding.map(entries);"
+            )
+        }
+        Shape::ActorPid => "encoding.local_pid(value.runtime, value.process);".into(),
+        Shape::ActorReference => "encoding.actor_reference(value.identity());".into(),
+        Shape::BinaryPatternReference => {
+            "encoding.compiled_pattern_reference(value.identity());".into()
         }
         _ => unreachable!("analysis admits only encodable map keys"),
     }

@@ -260,6 +260,8 @@ fn run_actor_runtime<M, R: ExitReason, D: Default, T>(
             application_failure: None,
             #[cfg(feature = "actor-timers")]
             timers: ActorTimers::new(),
+            #[cfg(feature = "actor-ets")]
+            tables: ActorTables::new(),
         }),
         completed: Notify::new(),
     });
@@ -351,6 +353,8 @@ struct ActorTasks<M, R: ExitReason> {
     application_failure: Option<(&'static str, &'static str, R)>,
     #[cfg(feature = "actor-timers")]
     timers: ActorTimers<M>,
+    #[cfg(feature = "actor-ets")]
+    tables: ActorTables,
 }
 
 struct ProcessRecord<M, R: ExitReason> {
@@ -933,6 +937,8 @@ impl<M, R: ExitReason> ProcessCompletion<M, R> {
             .expect("running process");
         #[cfg(feature = "actor-timers")]
         let canceled_timers = tasks.timers.remove_process(pid);
+        #[cfg(feature = "actor-ets")]
+        let removed_tables = tasks.tables.remove_owner(pid.process);
         #[cfg(feature = "tcp")]
         process.tcp.close_all();
         #[cfg(feature = "udp")]
@@ -979,6 +985,8 @@ impl<M, R: ExitReason> ProcessCompletion<M, R> {
         drop(tasks);
         #[cfg(feature = "actor-timers")]
         drop(canceled_timers);
+        #[cfg(feature = "actor-ets")]
+        drop(removed_tables);
         if self.child && self.panicked {
             let status = if terminal_panic {
                 "panicked"
@@ -1124,6 +1132,17 @@ pub enum RegisterError {
 pub struct ActorReference {
     runtime: u64,
     value: u64,
+}
+
+#[cfg(feature = "actor-ets")]
+impl ActorReference {
+    pub fn from_identity([runtime, value]: [u64; 2]) -> Self {
+        Self { runtime, value }
+    }
+
+    pub fn identity(self) -> [u64; 2] {
+        [self.runtime, self.value]
+    }
 }
 
 pub struct Pid<M> {

@@ -694,6 +694,12 @@ impl Proof<'_> {
                 }
                 Ok(None)
             }
+            ExprKind::Ets(call) => {
+                for argument in &call.args {
+                    self.expression(argument, bindings)?;
+                }
+                Ok(None)
+            }
             ExprKind::ActorExitSignal { pid, reason, .. } => {
                 self.expression(pid, bindings)?;
                 self.expression(reason, bindings)?;

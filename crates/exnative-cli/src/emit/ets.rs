@@ -1,0 +1,353 @@
+use super::{Representation, Shape, Type, coerce, map_keys, typed_operand};
+use crate::analysis::{EtsCall, EtsOperation};
+use std::fmt::Write;
+
+const BAD_OPTION: &str =
+    r#"return Err(RuntimeError::BifArgument("  * 2nd argument: invalid options\n"))"#;
+
+pub(super) fn operation(call: &EtsCall, result: Type, rep: Representation<'_>) -> String {
+    if call.operation == EtsOperation::New {
+        let settings = options("_ets_arg1", call.args[1].ty, rep);
+        let named = coerce("name", Type::Atom, result, rep.shapes);
+        let reference = coerce("reference", call.reference, result, rep.shapes);
+        let created = table_result(&format!("_actor.create_table(_ets_arg0, {settings})"));
+        return format!(
+            "match {created} {{
+                actor_runtime::TableIdentifier::Named(name) => {named},
+                actor_runtime::TableIdentifier::Reference(reference) => {reference},
+            }}"
+        );
+    }
+
+    let table = dispatch("_ets_arg0", call.args[0].ty, rep, |value, ty| {
+        match (ty, rep.shapes.get(ty)) {
+            (Type::Atom, _) => format!("actor_runtime::TableIdentifier::Named({value})"),
+            (_, Some(Shape::ActorReference)) => format!("actor_runtime::TableIdentifier::Reference({value})"),
+            _ => r#"return Err(RuntimeError::BifArgument("  * 1st argument: the table identifier does not refer to an existing ETS table\n"))"#.into(),
+        }
+    });
+    let operation = match call.operation {
+        EtsOperation::Lookup | EtsOperation::Take => {
+            let runtime = if call.operation == EtsOperation::Lookup {
+                "lookup_table"
+            } else {
+                "take_table"
+            };
+            let lookup = keyed(runtime, call.args[1].ty, rep);
+            format!("List::from_values({lookup}.into_iter())")
+        }
+        EtsOperation::LookupElement => lookup_element(call, result, rep),
+        EtsOperation::Member => {
+            let member = keyed("member_table", call.args[1].ty, rep);
+            format!("if {member} {{ \"true\" }} else {{ \"false\" }}")
+        }
+        EtsOperation::Delete => {
+            let delete = keyed("delete_table_key", call.args[1].ty, rep);
+            format!("{delete}; \"true\"")
+        }
+        EtsOperation::DeleteObject => {
+            let delete = dispatch("_ets_arg1", call.args[1].ty, rep, |value, ty| {
+                let Some(Shape::Tuple(fields)) = rep.shapes.get(ty) else {
+                    unreachable!("ETS objects are tuples");
+                };
+                let key = map_keys::identity(&format!("&{value}.0"), fields[0], rep);
+                let object = map_keys::identity(&format!("&{value}"), ty, rep);
+                table_result(&format!(
+                    "_actor.delete_table_object(table, ({key}).0, &({object}).0)"
+                ))
+            });
+            format!("{delete}; \"true\"")
+        }
+        EtsOperation::MatchDelete => {
+            let pattern = map_keys::identity("&_ets_arg1", call.args[1].ty, rep);
+            let delete = table_result(
+                "_actor.match_delete_table(table, || {
+                    ets_pattern_variables(&pattern.0, &mut std::collections::BTreeSet::new())
+                        .map_err(|()| RuntimeError::BifArgument(\"  * 2nd argument: not a valid match specification\\n\"))
+                }, |(), object| ets_pattern_matches(&pattern.0, object))",
+            );
+            format!("let pattern = {pattern}; {delete}?; \"true\"")
+        }
+        EtsOperation::Select => {
+            let specification = map_keys::identity("&_ets_arg1", call.args[1].ty, rep);
+            if let Some(projection) = call.projection {
+                let value = super::ets_projection::decode("term.as_ref()", projection, rep);
+                let selected = table_result(&format!(
+                    "_actor.select_table(table, || EtsMatchSpec::parse(&input.0),
+                         |specification, object, _row| specification.evaluate(object)
+                         .map(|term| {value}.ok_or(RuntimeError::UnsupportedEtsMatchExpression)))"
+                ));
+                return format!(
+                    "let table = {table};
+                     let input = {specification};
+                     let values = {selected}?.into_iter().collect::<Result<Vec<_>, _>>()?;
+                     List::from_values(values.into_iter())"
+                );
+            }
+            let selected = table_result(
+                "_actor.select_table(table, || EtsMatchSpec::parse(&input.0)?.returning_objects(),
+                    |specification, object, row| specification.evaluate(object).map(|_| row.clone()))",
+            );
+            if rep.ets_row.is_some() {
+                format!(
+                    "let input = {specification};
+                    List::from_values({selected}?.into_iter())"
+                )
+            } else {
+                format!(
+                    "let input = {specification};
+                    let _ = {selected}?;
+                    ()"
+                )
+            }
+        }
+        EtsOperation::SelectCount | EtsOperation::SelectDelete => {
+            let specification = map_keys::identity("&_ets_arg1", call.args[1].ty, rep);
+            let method = if call.operation == EtsOperation::SelectCount {
+                "count_table_matches"
+            } else {
+                "match_delete_table"
+            };
+            let call = table_result(&format!(
+                "_actor.{method}(table, || EtsMatchSpec::parse(&input.0),
+                    |specification, object| specification.qualifies(object))"
+            ));
+            let count = if rep.bigint {
+                "Integer::Small(count as i64)"
+            } else {
+                "count as i64"
+            };
+            format!(
+                "let input = {specification};
+                let count = {call}?;
+                {count}"
+            )
+        }
+        EtsOperation::Info => info(call, result, rep),
+        EtsOperation::Insert | EtsOperation::InsertNew => {
+            let rows = records("_ets_arg1", call.args[1].ty, rep);
+            let insert = table_result(&format!(
+                "_actor.insert_table(table, {rows}, {})",
+                call.operation == EtsOperation::InsertNew,
+            ));
+            format!("if {insert} {{ \"true\" }} else {{ \"false\" }}")
+        }
+        EtsOperation::New => unreachable!("handled separately"),
+    };
+    format!("let table = {table}; {operation}")
+}
+
+fn keyed(function: &str, ty: Type, rep: Representation<'_>) -> String {
+    let key = map_keys::identity("&_ets_arg1", ty, rep);
+    table_result(&format!("_actor.{function}(table, ({key}).0)"))
+}
+
+fn lookup_element(call: &EtsCall, result: Type, rep: Representation<'_>) -> String {
+    const RANGE: &str = r#"RuntimeError::BifArgument("  * 3rd argument: out of range\n")"#;
+    const INTEGER: &str = r#"RuntimeError::BifArgument("  * 3rd argument: not an integer\n")"#;
+    const POSITION: &str = r#"RuntimeError::BifArgument("  * 3rd argument: position is greater than the size of the object\n")"#;
+    const KEY: &str =
+        r#"RuntimeError::BifArgument("  * 2nd argument: not a key that exists in the table\n")"#;
+    let index = dispatch("_ets_arg2", call.args[2].ty, rep, |value, ty| {
+        if ty != Type::Integer {
+            format!("return Err({INTEGER})")
+        } else if rep.bigint {
+            format!(
+                "match {value} {{ Integer::Small(position) => position, Integer::Big(_) => return Err({RANGE}) }}"
+            )
+        } else {
+            value.into()
+        }
+    });
+    let lookup = keyed("lookup_with_kind", call.args[1].ty, rep);
+    let setup = format!(
+        "let position: i64 = {index};
+        if position <= 0 {{ return Err({RANGE}); }}
+        let (kind, rows) = {lookup};
+        if rows.is_empty() {{ return Err({KEY}); }}"
+    );
+    let Some((element, list)) = call.element else {
+        return format!("{setup} return Err({POSITION})");
+    };
+    let row = rep.ets_row.expect("an element implies an ETS layout");
+    let extract = dispatch("_object", row, rep, |value, row| {
+        let Some(Shape::Tuple(fields)) = rep.shapes.get(row) else {
+            unreachable!("ETS object fields are tuples");
+        };
+        let mut code = String::from("match position { ");
+        for (index, &field) in fields.iter().enumerate() {
+            let position = index + 1;
+            if let crate::analysis::ExprKind::Integer(known) = call.args[2].kind
+                && usize::try_from(known) != Ok(position)
+            {
+                continue;
+            }
+            let field = coerce(
+                &format!("{value}.{index}.clone()"),
+                field,
+                element,
+                rep.shapes,
+            );
+            write!(code, "{position} => Ok({field}), ").unwrap();
+        }
+        write!(code, "_ => Err({POSITION}), }}").unwrap();
+        code
+    });
+    let list_value = coerce("List::from_values(fields)", list, result, rep.shapes);
+    let single = coerce(
+        "fields.next().expect(\"existing ETS key\")",
+        element,
+        result,
+        rep.shapes,
+    );
+    format!(
+        "{setup}
+        let values = rows.into_iter().map(|_object| {extract}).collect::<Result<Vec<_>, RuntimeError>>()?;
+        let mut fields = values.into_iter();
+        match kind {{
+            actor_runtime::TableKind::Set | actor_runtime::TableKind::OrderedSet(_) => {single},
+            actor_runtime::TableKind::Bag | actor_runtime::TableKind::DuplicateBag => {list_value},
+        }}"
+    )
+}
+
+fn info(call: &EtsCall, result: Type, rep: Representation<'_>) -> String {
+    let mut fields = String::new();
+    let types = rep.shapes.alternatives(&result);
+    if types.contains(&Type::Integer) {
+        let integer = if rep.bigint {
+            "Integer::Small(size as i64)"
+        } else {
+            "size as i64"
+        };
+        let size = coerce(integer, Type::Integer, result, rep.shapes);
+        write!(fields, "Some(\"size\") => {size}, ").unwrap();
+    }
+    if let Some(&pid) = types
+        .iter()
+        .find(|&&ty| matches!(rep.shapes.get(ty), Some(Shape::ActorPid)))
+    {
+        let owner = coerce("owner", pid, result, rep.shapes);
+        write!(fields, "Some(\"owner\") => {owner}, ").unwrap();
+    }
+    let missing = coerce("\"undefined\"", Type::Atom, result, rep.shapes);
+    let item = typed_operand("_ets_arg1", call.args[1].ty, Type::Atom, rep);
+    format!(
+        "match _actor.table_info(table) {{
+            None => {missing},
+            Some((owner, size)) => match {item} {{
+                {fields}
+                _ => return Err(RuntimeError::BifArgument(\"  * 2nd argument: invalid ETS information item\\n\")),
+            }},
+        }}"
+    )
+}
+
+fn table_result(call: &str) -> String {
+    format!(
+        "({call}).map_err(|error| match error {{
+            actor_runtime::TableError::SystemLimit => RuntimeError::SystemLimit,
+            actor_runtime::TableError::NameTaken => RuntimeError::BifArgument(\"  * 1st argument: table name already exists\\n\"),
+            actor_runtime::TableError::UnknownTable => RuntimeError::BifArgument(\"  * 1st argument: the table identifier does not refer to an existing ETS table\\n\"),
+            actor_runtime::TableError::Access => RuntimeError::BifArgument(\"  * 1st argument: the table identifier refers to an ETS table with insufficient access rights\\n\"),
+        }})?"
+    )
+}
+
+fn records(value: &str, ty: Type, rep: Representation<'_>) -> String {
+    dispatch(value, ty, rep, |value, ty| {
+        match rep.shapes.list_element(ty) {
+            Some(None) => "Vec::new()".into(),
+            Some(Some(row)) => {
+                let encoding = encode_record("(*_row).clone()", row, rep);
+                format!("{value}.iter().map(|_row| {encoding}).collect::<Vec<_>>()")
+            }
+            None => format!("vec![{}]", encode_record(value, ty, rep)),
+        }
+    })
+}
+
+fn encode_record(value: &str, ty: Type, rep: Representation<'_>) -> String {
+    let row = dispatch("_ets_row", ty, rep, |value, ty| {
+        let Some(Shape::Tuple(fields)) = rep.shapes.get(ty) else {
+            unreachable!("ETS rows have tuple layouts");
+        };
+        let key = map_keys::identity(&format!("&{value}.0"), fields[0], rep);
+        let identity = map_keys::identity(&format!("&{value}"), ty, rep);
+        let object = coerce(value, ty, rep.ets_row.expect("storage layout"), rep.shapes);
+        format!("(({key}).0, actor_runtime::TableObject::new(({identity}).0, {object}))")
+    });
+    format!("{{ let _ets_row = {value}; {row} }}")
+}
+
+fn options(value: &str, ty: Type, rep: Representation<'_>) -> String {
+    const DEFAULT: &str = "actor_runtime::TableOptions {
+        named: false,
+        kind: actor_runtime::TableKind::Set,
+        protection: actor_runtime::Protection::Protected,
+    }";
+    dispatch(value, ty, rep, |value, ty| {
+        match rep.shapes.list_element(ty) {
+            Some(None) => DEFAULT.into(),
+            Some(Some(element)) => {
+                let option = dispatch("_option", element, rep, |value, ty| {
+                    if ty == Type::Atom {
+                        format!(
+                        "match *{value} {{
+                            \"named_table\" => settings.named = true,
+                            \"set\" => settings.kind = actor_runtime::TableKind::Set,
+                            \"ordered_set\" => settings.kind = actor_runtime::TableKind::OrderedSet(|left, right| ets_term_cmp(left, right, false)),
+                            \"bag\" => settings.kind = actor_runtime::TableKind::Bag,
+                            \"duplicate_bag\" => settings.kind = actor_runtime::TableKind::DuplicateBag,
+                            \"public\" => settings.protection = actor_runtime::Protection::Public,
+                            \"protected\" => settings.protection = actor_runtime::Protection::Protected,
+                            \"private\" => settings.protection = actor_runtime::Protection::Private,
+                            \"compressed\" => (),
+                            _ => {BAD_OPTION},
+                        }}"
+                    )
+                    } else if let Some(Shape::Tuple(fields)) = rep.shapes.get(ty)
+                        && let [key, flag] = fields.as_slice()
+                    {
+                        let key =
+                            typed_operand(&format!("{value}.0.clone()"), *key, Type::Atom, rep);
+                        let flag =
+                            typed_operand(&format!("{value}.1.clone()"), *flag, Type::Atom, rep);
+                        format!(
+                        "match ({key}, {flag}) {{
+                            (Some(\"read_concurrency\" | \"write_concurrency\" | \"decentralized_counters\"), Some(\"true\" | \"false\")) => (),
+                            (Some(\"write_concurrency\"), Some(\"auto\")) => (),
+                            _ => {BAD_OPTION},
+                        }}"
+                    )
+                    } else {
+                        BAD_OPTION.into()
+                    }
+                });
+                format!(
+                    "{{ let mut settings = {DEFAULT}; for _option in {value}.iter() {{ {option} }} settings }}"
+                )
+            }
+            None => BAD_OPTION.into(),
+        }
+    })
+}
+
+fn dispatch(
+    value: &str,
+    ty: Type,
+    rep: Representation<'_>,
+    branch: impl Fn(&str, Type) -> String,
+) -> String {
+    if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, rep.shapes.get(ty)) {
+        let mut code = format!("match {value} {{ ");
+        for (index, &member) in members.iter().enumerate() {
+            let action = branch("_member", member);
+            write!(code, "Shape{id}::V{index}(_member) => {action}, ").unwrap();
+        }
+        code.push('}');
+        code
+    } else {
+        branch(value, ty)
+    }
+}

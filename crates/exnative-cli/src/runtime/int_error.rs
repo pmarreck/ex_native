@@ -86,6 +86,7 @@ enum RuntimeError {
     TypedBadBoolean(&'static str, Box<MatchExceptionTerm>),
     // A built-in function's badarg with Elixir's argument lines, or none.
     BifArgument(&'static str),
+    UnsupportedEtsMatchExpression,
     // erlang:error/1 with a reason Elixir does not convert: the inspected
     // term, or the term itself when a catch site needs it.
     Erlang(String),
@@ -274,6 +275,7 @@ impl RuntimeError {
                 "ErlangError"
             }
             Self::Io(_)
+            | Self::UnsupportedEtsMatchExpression
             | Self::IntegerInvariant
             | Self::AtomWordInvariant
             | Self::Thrown(_)
@@ -587,6 +589,7 @@ impl std::fmt::Display for RuntimeError {
             Self::TypedBadBoolean(operation, value) => write!(formatter, "** (BadBooleanError) expected a boolean on left-side of {operation:?}, got:\n\n    {value:?}\n"),
             Self::BifArgument("") => formatter.write_str("** (ArgumentError) argument error"),
             Self::BifArgument(details) => write!(formatter, "** (ArgumentError) errors were found at the given arguments:\n\n{details}"),
+            Self::UnsupportedEtsMatchExpression => formatter.write_str("error[EXN-UNSUPPORTED]: ETS match specification expression is outside the supported native subset"),
             Self::Erlang(reason) => write!(formatter, "** (ErlangError) Erlang error: {reason}"),
             Self::TypedErlang(reason) => write!(formatter, "** (ErlangError) Erlang error: {reason:?}"),
             Self::IntegerInvariant => {

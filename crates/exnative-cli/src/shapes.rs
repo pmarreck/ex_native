@@ -624,19 +624,36 @@ impl Shapes {
     }
 
     pub fn is_map_key(&self, ty: Type) -> bool {
+        self.is_encoded_term(ty, false)
+    }
+
+    pub fn is_ets_term(&self, ty: Type) -> bool {
+        self.is_encoded_term(ty, true)
+    }
+
+    fn is_encoded_term(&self, ty: Type, actor_terms: bool) -> bool {
         match self.get(ty) {
-            Some(Shape::Union(members) | Shape::Tuple(members)) => {
-                members.iter().all(|&member| self.is_map_key(member))
+            Some(Shape::Map(fields, _)) if actor_terms => fields.is_none_or(|(key, value)| {
+                self.is_encoded_term(key, true) && self.is_encoded_term(value, true)
+            }),
+            Some(Shape::Union(members) | Shape::Tuple(members)) => members
+                .iter()
+                .all(|&member| self.is_encoded_term(member, actor_terms)),
+            Some(Shape::List(element)) => {
+                element.is_none_or(|element| self.is_encoded_term(element, actor_terms))
             }
-            Some(Shape::List(element)) => element.is_none_or(|element| self.is_map_key(element)),
             Some(Shape::ListPrefix { element, .. } | Shape::RecursiveList(element)) => {
-                self.is_map_key(*element)
+                self.is_encoded_term(*element, actor_terms)
             }
             Some(Shape::ImproperCons { head, tail }) => {
-                self.is_map_key(*head) && self.is_map_key(*tail)
+                self.is_encoded_term(*head, actor_terms) && self.is_encoded_term(*tail, actor_terms)
             }
             Some(Shape::ImproperList { item, terminal }) => {
-                self.is_map_key(*item) && self.is_map_key(*terminal)
+                self.is_encoded_term(*item, actor_terms)
+                    && self.is_encoded_term(*terminal, actor_terms)
+            }
+            Some(Shape::ActorPid | Shape::ActorReference | Shape::BinaryPatternReference) => {
+                actor_terms
             }
             _ => ty == Type::BinaryList || ty.comparison_rank().is_some(),
         }
