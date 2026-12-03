@@ -18,7 +18,6 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 ## Independent implementation
 
 - [ ] Complete the Erlang and ERTS runtime prerequisites for the remaining Elixir standard-library APIs, following the dependency inventory in pinned source and native verification (first goal, owner direction 2026-12-02, context: docs/plan_context/elixir-stdlib-dependencies.md).
-	- [x] Integrate the pinned public Elixir inventory and arity-level dependency survey into the Nix suite (done 2026-12-03 00:02 EST, commit beba847).
 	- [x] Qualify 25 binary and four binary-input Unicode normalization arities against pinned OTP, preserve malformed-input behavior, and make the proplists map-order comparison deterministic (full ./test passed in 14m26s; done 2026-12-03 00:02 EST, commit beba847).
 	- [ ] Finish the Erlang prerequisites for String, including Unicode chardata, and qualify the public String routes that consume the binary and normalization adapters (context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [x] Qualify process aliases, local send/3, and monitor options for PID targets in both runtime preferences and across one, two, and four workers (all 87 Nix and five host checks passed in 8m37s; done 2026-12-03 01:07 EST, commit 5a675f7).
@@ -30,6 +29,7 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 	- [x] Qualify portable data term hashing, runtime-selected ETS projections, and nested Unicode conversion (all 113 Nix and five host checks passed in 24m43s; done 2026-12-03 04:15 EST, commit fdd73d6).
 	- [x] Qualify local PID partition hashing, scoped unique Registry routes, shutdown cleanup, local process names and queries, node and OS queries, path classification, and runtime code diagnostics (all 123 Nix and five host checks passed in 29m08s; done 2026-12-03 05:40 EST, commit 7e88a0a).
 	- [ ] Finish Registry's unique and duplicate ETS routes, including selection, dispatch, locks, and cleanup (context: docs/plan_context/elixir-stdlib-dependencies.md).
+	- [x] Qualify nested and improper Iodata traversal, unique Registry function dispatch, and Unicode exception rescue for mixed typed lists (all 125 Nix and five host checks passed in 29m14s, done 2026-12-03 06:10 EST, commit 503a47e).
 - [ ] Complete independent Elixir standard-library coverage against pinned documentation and upstream tests after qualifying its Erlang prerequisites (second goal and primary product surface, owner direction 2026-12-02, context: docs/plan_context/elixir-stdlib-dependencies.md).
 - [ ] Ship no original Elixir or Erlang code and verify the supported language and OTP behavior with upstream tests and pinned BEAM before qualifying Phoenix (owner decisions 2026-11-27 13:00 EST and 2026-11-30; context: docs/decisions/0010-independent-implementation.md).
 	- [ ] Extend original-code enforcement to the wider project corpus, resolve unmeasured macro expressions in reached definitions, and fail the suite if any measure that has reached zero rises (context: docs/plan_context/original-code-measure.md).
