@@ -10,7 +10,7 @@ cp -r --no-preserve=mode,ownership "$fixtures/erlangdep" "$erlangdep" || exit
 # Structs built from literal fields, and exceptions raised with erlang:error/1
 # reported as Elixir's top-level report shows them, KeyError hints included.
 built_expected=$'%Point{x: 1, y: 0}\n%Point{x: 3, y: 2}\n%Overdrawn{amount: 5, message: "overdrawn"}\n'
-deadline_beam_dump=1 erl_build erl-built --entry Raising.built/0
+deadline_beam_dump=1 deadline_mix_lock_report="$fixtures/diagnostics/mix-lock-report.sh" erl_build erl-built --entry Raising.built/0
 run 0 env -i PATH=/unavailable "$work/erl-built/target/x86_64-unknown-linux-musl/release/exnative-application"
 expect_bytes "$stdout" "$built_expected"
 pushd "$erlangdep" >/dev/null || exit

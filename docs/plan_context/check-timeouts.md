@@ -516,3 +516,45 @@ The exact candidate passed all 175 Nix checks and five host checks in
 8m50s. The complete cold exception fixtures passed in 103 and 104
 seconds with their existing per-command deadlines.
 [Full suite receipt](../local/elixir-stdlib-prerequisites/raising-build-watchdog/beam-dump-stack-cap-suite.log)
+
+Sixteen further cold runs used the original compiler derivation, fixture,
+and 90-second watchdog. They emitted the same Rust and Cargo files as the
+uncontended reference in 3.216–3.468 seconds. Linux I/O pressure `some`
+averaged 7.63–16.51 percent over the ten seconds before those runs. The
+original failure recorded 8.17 percent at the deadline. These samples
+show that comparable host I/O pressure can coexist with a successful
+cold compile. The original wait remains unidentified.
+[Cold compiler and I/O pressure samples](../local/elixir-stdlib-prerequisites/raising-build-watchdog/cold-mix-ambient-io.output/)
+
+The first cold exception command now asks the watchdog to read the
+fixture's Mix build-lock records before requesting the BEAM dump. The
+report reads the active slot of each pinned Mix switch file, reports its
+port and recorded PID, and gives the filesystem probe one second. The
+held-lock control reported the actual independent holder's PID and
+preserved exit 124 and the full `Mix.Sync.Lock.await_close/1` stack at
+the 90-second deadline. The parser checks also cover a released slot,
+invalid and truncated records, and symlink targets outside the lock
+directories.
+
+A separate control pointed a stale record at a listening port that
+never sent the Mix handshake. The compiler closed that connection after
+5,000 ms and finished in 8.248 seconds with byte-identical artifacts.
+The final record showed port zero and no PID. A live port in a lock
+record therefore needs supporting socket or BEAM stack evidence when
+diagnosing an acquisition wait.
+[Held lock attribution](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-lock-attribution-real-deadline.output/) [Stale lock and unrelated peer](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-stale-lock-peer.output/) [Lock record boundary checks](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-lock-report-boundaries.output/)
+
+A compile alias added for a separate control held the build lock while
+awaiting a task that requested the same lock. The command returned 124
+at the real deadline. The recorded owner PID matched the frontend VM,
+and the complete dump showed the owner waiting in `Task.await_receive/3`
+and the worker waiting in `Mix.Sync.Lock.await_close/1`. The original
+fixture has no such alias, and the successful trace of that fixture
+showed all seven lock calls in one BEAM process.
+[Same-VM lock control](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-in-vm-lock-await-receive-control.output/)
+
+The full `./test` passed all 175 Nix checks and five host checks in
+8m40s. Both simple project checks identified the released record
+written by Mix. The complete cold exception checks passed in 101 and
+99 seconds with the same 90-second per-command deadline.
+[Full suite receipt](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-lock-attribution-suite.log)

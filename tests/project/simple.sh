@@ -22,6 +22,9 @@ compile_and_compare() {
 }
 
 compile_and_compare dev dev $'41\n'
+run 0 bash "$fixtures/diagnostics/mix-lock-report.sh"
+grep -Eq '^Mix lock mix_lock_user[0-9]*/[A-Za-z0-9_-]+/lock_0 port=0 recorded_pid=none$' "$stdout" ||
+    { cat "$stdout" >&2; die 'Mix lock report did not identify the released project lock'; }
 test_env+=(MIX_ENV=test)
 compile_and_compare test test $'49\n'
 test_env+=(MIX_ENV=dev)

@@ -150,6 +150,10 @@ capture_beam_waiters() {
 deadline_exceeded() {
     descendants "$$"
     snapshot >&3
+    if [[ -n ${EXN_TEST_MIX_LOCK_REPORT-} ]]; then
+        timeout --kill-after=1s 1s bash "$EXN_TEST_MIX_LOCK_REPORT" >&3 ||
+            printf "Mix lock report did not finish\n" >&3
+    fi
     if capture_beam_waiters >&3; then
         descendants "$$"
         if ((${#started[@]} > 0)); then
@@ -178,6 +182,9 @@ run() {
         dump_dir=$(mktemp -d "$work/deadline-beam.XXXXXXXX") || die 'could not isolate the BEAM dump'
         deadline_env=("EXN_TEST_BEAM_DUMP=$dump_dir/beam.dump"
             "ERL_CRASH_DUMP=$dump_dir/beam.dump" ERL_CRASH_DUMP_SECONDS=3)
+        if [[ -n ${deadline_mix_lock_report:-} ]]; then
+            deadline_env+=("EXN_TEST_MIX_LOCK_REPORT=$deadline_mix_lock_report")
+        fi
     fi
     env -i "${test_env[@]}" "${deadline_env[@]}" timeout --foreground --kill-after=10s "${test_timeout:-30s}" \
         bash -c "$deadline_wrapper" deadline "${test_timeout:-30s}" "$@" >"$stdout" 2>"$stderr" || status=$?
