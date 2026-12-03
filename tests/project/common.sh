@@ -54,7 +54,7 @@ erl_build() {
     shift
     run 0 exnative emit-rust "$erlangdep" --native "$@" --diagnostics json --out-dir "$work/$name"
     check_json 'all(.[]; .severity != "error")'
-    build_generated "$name"
+    deadline_beam_dump=0 build_generated "$name"
 }
 # The report up to the first stacktrace line; BEAM frames start with the
 # application and version, and built-in function frames have no source

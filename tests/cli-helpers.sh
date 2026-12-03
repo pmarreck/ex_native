@@ -86,17 +86,83 @@ snapshot() {
         read -r stat < "/proc/pressure/$pressure" && printf "%s pressure: %s\n" "$pressure" "$stat"
     done
 }
+capture_beam_waiters() {
+    local dump=${EXN_TEST_BEAM_DUMP-} pid comm state birth original_birth
+    local ppid majflt utime stime wchan cwd setting stop
+    [[ -n $dump && ! -e $dump ]] || return 1
+    for pid in "${started[@]}"; do
+        read_task "/proc/$pid" || continue
+        [[ $comm == beam.smp ]] || continue
+        original_birth=$birth
+        cwd=$(readlink "/proc/$pid/cwd") || continue
+        [[ $cwd == "$HOME" || $cwd == "$HOME/"* ]] || continue
+        setting=""
+        while IFS= read -r -d "" setting; do
+            if [[ $setting == "ERL_CRASH_DUMP=$dump" ]]; then
+                break
+            fi
+        done < "/proc/$pid/environ"
+        [[ $setting == "ERL_CRASH_DUMP=$dump" ]] || continue
+        read_task "/proc/$pid" || continue
+        [[ $comm == beam.smp && $birth == "$original_birth" ]] || continue
+        printf "Requesting BEAM crash snapshot from pid %s (start %s)\n" "$pid" "$birth"
+        kill -USR1 "$pid" || continue
+
+        # The check has already expired. Use part of its cleanup interval
+        # to let the VM write its stack information.
+        stop=$((SECONDS + 4))
+        while ((SECONDS < stop)) && read_task "/proc/$pid" &&
+            [[ $state != Z && $birth == "$original_birth" ]]; do
+            sleep 0.1
+        done
+        if [[ -s $dump ]]; then
+            awk "
+                /^Slogan: |^=proc:|^=proc_stack:|^Name: |^State: |^Current call: |^Program counter: |:SReturn addr / {
+                    if (++count <= 4096) print substr(\$0, 1, 240)
+                }
+                /^=end\$/ { print \"BEAM crash snapshot complete\" }
+            " "$dump"
+        else
+            printf "BEAM did not write a crash snapshot before cleanup\n"
+        fi
+        return 0
+    done
+    return 1
+}
+
+deadline_exceeded() {
+    descendants "$$"
+    snapshot >&3
+    if capture_beam_waiters >&3; then
+        descendants "$$"
+        if ((${#started[@]} > 0)); then
+            printf "Processes remaining after BEAM capture:\n" >&3
+            snapshot >&3
+        fi
+    fi
+    if ((${#started[@]} > 0)); then
+        kill -KILL "${started[@]}"
+    fi
+    exit 124
+}
+
 limit=$1
 shift
-trap "descendants \$\$; snapshot >&3; kill -KILL \"\${started[@]}\"; exit 124" TERM
+trap deadline_exceeded TERM
 "$@" <&0 2>&3 3>&- &
 wait "$!"
 '
 
 run() {
-    local wanted=$1 status=0
+    local wanted=$1 status=0 dump_dir
+    local -a deadline_env=()
     shift
-    env -i "${test_env[@]}" timeout --foreground --kill-after=10s "${test_timeout:-30s}" \
+    if [[ ${deadline_beam_dump:-0} == 1 ]]; then
+        dump_dir=$(mktemp -d "$work/deadline-beam.XXXXXXXX") || die 'could not isolate the BEAM dump'
+        deadline_env=("EXN_TEST_BEAM_DUMP=$dump_dir/beam.dump"
+            "ERL_CRASH_DUMP=$dump_dir/beam.dump" ERL_CRASH_DUMP_SECONDS=3)
+    fi
+    env -i "${test_env[@]}" "${deadline_env[@]}" timeout --foreground --kill-after=10s "${test_timeout:-30s}" \
         bash -c "$deadline_wrapper" deadline "${test_timeout:-30s}" "$@" >"$stdout" 2>"$stderr" || status=$?
     if [[ $status != "$wanted" ]]; then
         cat "$stdout" "$stderr" >&2

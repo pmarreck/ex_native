@@ -6,6 +6,13 @@ source "$1" || exit
 source_file=$2
 setup deadline
 
+parent_of() {
+    local stat parent
+    read -r stat < "/proc/$1/stat" || return 1
+    read -r _ parent _ <<< "${stat##*) }"
+    printf '%s\n' "$parent"
+}
+
 mkfifo "$work/ready" "$work/held" || exit
 shim=$work/held-frontend
 {
@@ -23,11 +30,8 @@ env -i "${test_env[@]}" EXN_ELIXIR="$shim" \
     > "$stdout" 2> "$stderr" &
 wrapper=$!
 read -r frontend < "$work/ready" || exit
-read -r frontend_stat < "/proc/$frontend/stat" || exit
-read -r _ compiler _ <<< "${frontend_stat##*) }"
-read -r compiler_stat < "/proc/$compiler/stat" || exit
-read -r _ supervisor _ <<< "${compiler_stat##*) }"
-[[ $supervisor == "$wrapper" ]] || die 'the held frontend did not belong to the test command'
+compiler=$(parent_of "$frontend") || exit
+[[ $(parent_of "$compiler") == "$wrapper" ]] || die 'the held frontend did not belong to the test command'
 cat "/proc/$wrapper/stat" "/proc/$wrapper/cmdline" >> "$work/operations.log" || exit
 kill -TERM "$wrapper" || exit
 status=0
@@ -38,3 +42,43 @@ grep -Eq "^  pid $compiler \(parent $wrapper, start [0-9]+\) exnative: state " "
     grep -Eq '^    tid [0-9]+ exnative: state ., wchan [^,]+, cpu ticks [0-9]+, major faults [0-9]+$' "$stderr" &&
     grep -Eq "^  pid $frontend \(parent $compiler, start [0-9]+\) .*: state " "$stderr" ||
     { cat "$stderr" >&2; die 'deadline snapshot lost the compiler worker or its process ancestry'; }
+
+# The VM announces readiness only after its caller has a stable waiting stack.
+mkfifo "$work/beam-ready" || exit
+cat > "$work/waiting.exs" <<'ELIXIR' || exit
+defmodule WaitingFrontend do
+  def announce(parent, ready) do
+    case Process.info(parent, [:status, :current_function]) do
+      [status: :waiting, current_function: {Process, :sleep, 1}] ->
+        File.write!(ready, System.pid() <> "\n")
+
+      _ ->
+        announce(parent, ready)
+    end
+  end
+end
+
+parent = self()
+[ready] = System.argv()
+spawn(fn -> WaitingFrontend.announce(parent, ready) end)
+Process.sleep(:infinity)
+ELIXIR
+
+deadline_beam_dump=1 test_timeout=50s run 124 elixir "$work/waiting.exs" "$work/beam-ready" &
+runner=$!
+beam=$(timeout --kill-after=2s 45s cat "$work/beam-ready") ||
+    { wait "$runner"; die 'BEAM did not announce its waiting stack'; }
+[[ $beam =~ ^[0-9]+$ ]] || die 'invalid readiness PID'
+wrapper=$(parent_of "$beam") || die 'the waiting VM has no watchdog'
+timer=$(parent_of "$wrapper") || die 'the watchdog has no timer'
+[[ $(parent_of "$timer") == "$runner" ]] || die 'the waiting VM belongs to another command'
+[[ $(readlink "/proc/$wrapper/cwd") == "$work" ]] || die 'the watchdog is outside the fixture'
+cat "/proc/$wrapper/stat" "/proc/$wrapper/cmdline" >> "$work/operations.log" || exit
+kill -TERM "$wrapper" || exit
+wait "$runner" || exit
+
+grep -Fq "Requesting BEAM crash snapshot from pid $beam (start " "$stderr" &&
+    grep -Fq 'Slogan: Received SIGUSR1' "$stderr" &&
+    grep -Fq "'Elixir.Process':sleep/1" "$stderr" &&
+    grep -Fxq 'BEAM crash snapshot complete' "$stderr" ||
+    { cat "$stderr" >&2; die 'the watchdog did not report the waiting BEAM stack'; }

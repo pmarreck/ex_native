@@ -225,4 +225,12 @@ exception deadlines. They each passed all 179 Nix checks and five host
 checks in 8m53s and 21m38s, respectively. The staged metadata paths also
 match pinned BEAM in the focused Linux checks and in two Windows time
 zones under Wine. The original timeout remains unexplained.
+
+The cold `Raising.built/0` command now opts into a BEAM stack snapshot
+when the same deadline fires. The watchdog uses an isolated crash dump
+path, checks the VM's ancestry, start identity, and environment, and
+reports bounded stack information before the existing failure cleanup
+finishes. The M1 control triggers the watchdog only after BEAM announces
+that its stack is waiting. It requires exit 124 and the waiting stack
+in the report. This preserves evidence for diagnosing a recurrence.
 [Local evidence](../local/elixir-stdlib-prerequisites/raising-build-watchdog/)
