@@ -120,7 +120,10 @@ capture_beam_waiters() {
                 /^Slogan: |^=proc:|^=proc_stack:|^Name: |^State: |^Current call: |^Program counter: |:SReturn addr / {
                     if (++count <= 4096) print substr(\$0, 1, 240)
                 }
-                /^=end\$/ { print \"BEAM crash snapshot complete\" }
+                /^=end\$/ { complete = 1 }
+                END {
+                    print (complete ? \"BEAM crash snapshot complete\" : \"BEAM crash snapshot incomplete\")
+                }
             " "$dump"
         else
             printf "BEAM did not write a crash snapshot before cleanup\n"

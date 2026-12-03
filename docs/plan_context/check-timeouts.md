@@ -360,3 +360,27 @@ layer, including its native and actor checks, with the existing
 prototype. It removes a startup path from the experiment, and the
 cause of the original stall remains unverified.
 [Paired startup measurements](../local/elixir-stdlib-prerequisites/raising-build-watchdog/precompiled-project-layer-comparison.summary.tsv) [Exception fixture output](../local/elixir-stdlib-prerequisites/raising-build-watchdog/precompiled-project-layer-full-exceptions.output/)
+
+A host comparison used the same Nix-built compiler and byte-checked
+fixture with the watchdog outside its CPU quota. With no added quota it
+emitted Rust in 2.86 seconds. At eight percent of one CPU it finished in
+60.87 seconds with identical Rust and Cargo files. At two percent it hit
+the 90-second deadline with 173 BEAM CPU ticks. One scheduler was runnable
+and its stack was checking the frontend's `Project` module. The original
+snapshot had 158 BEAM CPU ticks and both schedulers were sleeping. The
+forced timeout reproduces the deadline exit and a similar CPU count
+while showing a different scheduler state. The original cause remains
+open. [CPU quota comparison](../local/elixir-stdlib-prerequisites/raising-build-watchdog/cold-quota-native-2pct/)
+
+The two-percent control also produced a crash dump with usable stacks
+and no closing marker. The watchdog now reports incomplete dumps
+explicitly. The M1 regression exercises both a complete dump with the
+waiting stack and a deliberately truncated dump from a live BEAM VM.
+Both still require exit 124. Running that fixture with the previous
+helper fails on the missing incomplete-dump report. Repeating the
+two-percent quota control with the updated helper produced exit 124
+and the incomplete-dump report from the actual cold compiler command.
+The full suite passed all 175 Nix checks and five host checks in 9m41s.
+The two exception fixtures finished in 115 and 116 seconds and kept
+their per-command deadlines.
+[Complete and truncated dump check](../local/elixir-stdlib-prerequisites/raising-build-watchdog/incomplete-dump-control-exact-previous.output/) [Quota comparison summary](../local/elixir-stdlib-prerequisites/raising-build-watchdog/cold-quota-comparison.summary.tsv)
