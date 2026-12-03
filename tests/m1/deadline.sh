@@ -50,6 +50,7 @@ defmodule WaitingFrontend do
     case Process.info(parent, [:status, :current_function]) do
       [status: :waiting, current_function: {Process, :sleep, 1}] ->
         File.write!(ready, System.pid() <> "\n")
+        Process.sleep(:infinity)
 
       _ ->
         announce(parent, ready)
@@ -59,7 +60,9 @@ end
 
 parent = self()
 [ready] = System.argv()
-spawn(fn -> WaitingFrontend.announce(parent, ready) end)
+Process.register(parent, :exnative_deadline_waiter)
+send(parent, :exnative_deadline_mailbox_payload)
+spawn_monitor(fn -> WaitingFrontend.announce(parent, ready) end)
 Process.sleep(:infinity)
 ELIXIR
 
@@ -89,6 +92,17 @@ check_dump() (
     if [[ $completeness == complete ]]; then
         grep -Fq "'Elixir.Process':sleep/1" "$stderr" ||
             { cat "$stderr" >&2; die 'the watchdog did not report the waiting BEAM stack'; }
+        awk '
+            /^=/ { waiter = 0 }
+            /^Name: exnative_deadline_waiter$/ { waiter = 1 }
+            waiter && /^Message queue length: 1$/ { queued = 1 }
+            waiter && /^Link list: .*[{]to,</ { monitored = 1 }
+            END { exit !(queued && monitored) }
+        ' "$stderr" ||
+            { cat "$stderr" >&2; die 'the watchdog did not report the waiting BEAM process mailbox and monitor'; }
+        if grep -Fq exnative_deadline_mailbox_payload "$stderr"; then
+            die 'the watchdog reported the message payload'
+        fi
     fi
 )
 

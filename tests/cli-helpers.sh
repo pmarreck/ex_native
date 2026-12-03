@@ -117,11 +117,16 @@ capture_beam_waiters() {
         done
         if [[ -s $dump ]]; then
             awk "
+                /^=/ { process = (\$0 ~ /^=proc:/) }
                 /^Slogan: |^=proc:|^=proc_stack:|^Name: |^State: |^Current call: |^Program counter: |:SReturn addr / {
                     if (++count <= 4096) print substr(\$0, 1, 240)
                 }
+                process && /^(Spawned as: |Spawned by: |Message queue length: |Link list: )/ {
+                    if (++details <= 2048) print substr(\$0, 1, 240)
+                }
                 /^=end\$/ { complete = 1 }
                 END {
+                    if (details > 2048) print \"BEAM process details truncated\"
                     print (complete ? \"BEAM crash snapshot complete\" : \"BEAM crash snapshot incomplete\")
                 }
             " "$dump"

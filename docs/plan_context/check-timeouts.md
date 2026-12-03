@@ -436,3 +436,32 @@ fire naturally. It again returned exit 124 and captured
 `Mix.Sync.Lock.await_close/1`, with both schedulers asleep at 148 CPU
 ticks.
 [Mix lock wait controls](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-lock-wait-retained-trace.output/) [Full-deadline control](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-lock-full-deadline.output/)
+
+The watchdog summary also records each process's initial call, spawning
+process, mailbox length, and monitor or link relationships. These fields
+let a future capture tie a waiting stack to a specific worker and show
+whether messages were queued. The summary excludes message contents and
+caps the additional fields separately from stack lines. The M1 check
+uses a registered process with one queued message and a live monitor.
+The previous helper fails this assertion and the updated helper passes
+it with both the complete and truncated dump controls intact. The real
+Mix lock fixture also preserved exit 124 and its lock stack at the same
+90-second deadline with the richer summary.
+All 175 Nix checks and five host checks passed in 9m15s. The two cold
+exception fixtures finished in 102 and 101 seconds.
+[M1 negative control](../local/elixir-stdlib-prerequisites/raising-build-watchdog/beam-process-state-before.output/) [Real Mix lock snapshot](../local/elixir-stdlib-prerequisites/raising-build-watchdog/beam-process-state-mix-lock.output/) [Full suite receipt](../local/elixir-stdlib-prerequisites/raising-build-watchdog/beam-process-state-suite-verified.log)
+
+A separate control inserted an empty include into the cold Erlang path
+dependency. The regular include let the original compiler finish in
+three seconds. Replacing it with a FIFO and opening a writer let the
+scanner continue to its expected `espipe` encoding error. Holding the
+FIFO until the real deadline produced exit 124 and no generated Rust.
+The main task was in `Task.Supervised.stream_reduce/7` with an empty
+mailbox. The monitor and spawning records connected it to the worker
+in `epp:wait_epp_reply/2` and the parser in `file:path_open_first/4`.
+Both ordinary schedulers were idle at 149 BEAM CPU ticks. The dirty
+I/O thread opening the FIFO was parked in `wait_for_partner`. All ten
+dirty I/O threads in the original failure were parked in futex waits.
+The controlled include wait provides a distinct signature for a blocked
+scanner file open.
+[Erlang include wait controls](../local/elixir-stdlib-prerequisites/raising-build-watchdog/erlang-include-wait-checked.output/)
