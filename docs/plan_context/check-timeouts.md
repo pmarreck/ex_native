@@ -384,3 +384,48 @@ The full suite passed all 175 Nix checks and five host checks in 9m41s.
 The two exception fixtures finished in 115 and 116 seconds and kept
 their per-command deadlines.
 [Complete and truncated dump check](../local/elixir-stdlib-prerequisites/raising-build-watchdog/incomplete-dump-control-exact-previous.output/) [Quota comparison summary](../local/elixir-stdlib-prerequisites/raising-build-watchdog/cold-quota-comparison.summary.tsv)
+
+The exact staged file metadata tree, including the updated watchdog,
+passed all 179 Nix checks and five host checks in 9m32s. Both exception
+fixtures finished in 113 seconds. This establishes that the diagnostic
+change integrates with the staged metadata work. The original timeout
+remains unexplained.
+[Combined suite receipt](../local/elixir-stdlib-prerequisites/raising-build-watchdog/milestone-metadata-with-complete-and-partial-dump-checks.log)
+
+An external sampler and process trace placed the normal hostname
+resolver's exit at 26–37 BEAM CPU ticks in four sandbox runs. The
+helper lived for 4.2–5.2 ms. Providing an explicit domain in a private
+`inetrc` bypassed that helper in four additional runs. All eight used
+the original compiler and emitted identical Rust and Cargo files.
+The original 158-tick snapshot falls well beyond the observed resolver
+phase. This narrows the investigation to later startup behavior.
+[Resolver measurements](../local/elixir-stdlib-prerequisites/raising-build-watchdog/resolver-stage-all-thread-children.summary.tsv)
+
+The candidate Nix frontend builder precompiles the eight project-loader
+modules in a separate layer and loads that layer only for Mix projects.
+In an isolated copy with the project helper source files deliberately
+poisoned, the previous package failed and the new package emitted
+byte-identical Rust and Cargo files to the original clean run. A second
+control poisoned the project entry in the new package and verified
+that single-file compilation still emitted identical artifacts.
+With a five-percent quota on one CPU, the original cold compiler hit
+the same 90-second deadline and the new package finished in 74.42
+seconds. The earlier prototype also passed at five percent, while both
+builds hit the deadline at four percent. These controls verify a
+reduction in startup work under CPU pressure. The original incident
+remains open.
+[Packaged frontend regression](../local/elixir-stdlib-prerequisites/raising-build-watchdog/canonical-project-frontend-check.output/) [Packaged quota control](../local/elixir-stdlib-prerequisites/raising-build-watchdog/cold-quota-packaged-precompiled/)
+
+A separate pinned BEAM process held the fixture's real Mix build lock
+while the original compiler opened the same project. Releasing the lock
+after the compiler reached `Mix.Sync.Lock.await_close/1` let it emit
+identical Rust and Cargo files to an uncontended build. In the held
+control, a trace confirmed entry to `await_close/1` before the test
+signaled the watchdog. The diagnostic preserved exit 124 and a complete
+dump with that stack. Both schedulers were asleep at 147 BEAM CPU ticks,
+which is similar to the original snapshot at 158. The controlled wait
+had an independently verified lock holder. The original fixture started
+from a fresh temporary directory and its saved evidence identifies no
+holder. CPU ticks and kernel thread states alone cannot distinguish this
+wait from an unrelated parked BEAM task.
+[Mix lock wait controls](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-lock-wait-retained-trace.output/)
