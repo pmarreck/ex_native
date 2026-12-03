@@ -109,7 +109,7 @@ The compiler itself may need dependencies that the generated application does no
 
 - Complete Elixir, Erlang, Mix, or OTP compatibility.
 - BEAM bytecode execution, distributed Erlang, remote PIDs, hot code loading, or release upgrades.
-- Transparent NIF, port, ETS, process dictionary, or arbitrary Erlang-module support.
+- Transparent NIFs, ports, full ETS and process dictionary compatibility, or arbitrary Erlang-module support.
 - Scheduler reductions, automatic CPU preemption, independent moving garbage collectors, or private heaps.
 - Unrestricted runtime evaluation, dynamic module discovery, or a universal `term()` interpreter.
 - A universal third-party package translator.
