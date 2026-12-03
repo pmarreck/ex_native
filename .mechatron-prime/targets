@@ -36,6 +36,11 @@ checks.x86_64-linux.erlangNative
 checks.x86_64-linux.stdlibDifferential
 checks.x86_64-linux.stdlibNative
 checks.x86_64-linux.stdlibNativeCoverage
+checks.x86_64-linux.elixirStdlibInventory
+checks.x86_64-linux.binaryBasicsEvidence
+checks.x86_64-linux.binaryStringEvidence
+checks.x86_64-linux.compiledBinaryPatternEvidence
+checks.x86_64-linux.unicodeNormalizationEvidence
 checks.x86_64-linux.preferSafe-cliPreference
 checks.x86_64-linux.preferSafe-suiteOrchestration
 checks.x86_64-linux.preferSafe-m0
@@ -73,3 +78,7 @@ checks.x86_64-linux.preferSafe-erlangNative
 checks.x86_64-linux.preferSafe-stdlibDifferential
 checks.x86_64-linux.preferSafe-stdlibNative
 checks.x86_64-linux.preferSafe-stdlibNativeCoverage
+checks.x86_64-linux.preferSafe-binaryBasicsEvidence
+checks.x86_64-linux.preferSafe-binaryStringEvidence
+checks.x86_64-linux.preferSafe-compiledBinaryPatternEvidence
+checks.x86_64-linux.preferSafe-unicodeNormalizationEvidence

@@ -537,6 +537,7 @@ fn native_name(ty: Type, shapes: &Shapes) -> &'static str {
             Shape::Function { .. } => "a named function capture",
             Shape::Closure { .. } => "an anonymous function",
             Shape::RegexProgram => "a compiled regex pattern",
+            Shape::BinaryPatternReference => "a compiled binary pattern reference",
             Shape::ActorPid => "a local actor PID",
             Shape::ActorReference => "a local actor reference",
             Shape::TcpSocket => "a local TCP socket",

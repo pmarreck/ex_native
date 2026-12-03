@@ -79,7 +79,10 @@ impl TypePredicate {
             Self::Map => matches!(shapes.get(ty), Some(Shape::Map(..) | Shape::Struct { .. })),
             Self::Number => matches!(ty, Type::Integer | Type::Float),
             Self::Pid => matches!(shapes.get(ty), Some(Shape::ActorPid)),
-            Self::Reference => matches!(shapes.get(ty), Some(Shape::ActorReference)),
+            Self::Reference => matches!(
+                shapes.get(ty),
+                Some(Shape::ActorReference | Shape::BinaryPatternReference)
+            ),
             Self::Tuple => matches!(shapes.get(ty), Some(Shape::Tuple(_))),
         };
         Some(result)

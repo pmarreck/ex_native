@@ -551,6 +551,9 @@ impl Proof<'_> {
             | ExprKind::StringChars(_)
             | ExprKind::AtomToBinary { .. }
             | ExprKind::Grapheme(..)
+            | ExprKind::UnicodeNormalization { .. }
+            | ExprKind::CompileBinaryPattern(..)
+            | ExprKind::BinaryPatternNeedles { .. }
             | ExprKind::StringMyersDifference(..)
             | ExprKind::GraphemeRange { .. }
             | ExprKind::LegacyRandomSeed(..)

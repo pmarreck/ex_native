@@ -38,6 +38,8 @@ pkgs.runCommand "exnative-application-notices" {
   install -Dm644 ${erlang.src}/erts/emulator/ryu/vendor.info "$out/otp-ryu/vendor.info"
   install -Dm644 ${../LICENSE} "$out/exnative/LICENSE"
   install -Dm644 ${elixir.src}/LICENSE "$out/elixir/LICENSE"
+  install -Dm644 ${unicodeLicense} "$out/unicode-16.0/LICENSE"
+  install -Dm644 ${erlang.src}/lib/stdlib/uc_spec/vendor.info "$out/unicode-16.0/vendor.info"
   install -Dm644 ${unicodeLicense} "$out/unicode-17.0/LICENSE"
   install -Dm644 ${unicodeReadme} "$out/unicode-17.0/ReadMe.txt"
 

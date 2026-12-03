@@ -3,6 +3,16 @@ defmodule ExNative.Frontend.NativeHelperSelection do
 
   @chunk_methods [{"chunk_while", 4}, {"chunk_by", 2}, {"chunk_every", 2}, {"chunk_every", 3}, {"chunk_every", 4}]
   @helpers [
+    {"erlang_binary.ex", "binary", [
+      {"at", 2}, {"bin_to_list", 1}, {"bin_to_list", 2},
+      {"bin_to_list", 3}, {"decode_hex", 1}, {"decode_unsigned", 1},
+      {"decode_unsigned", 2}, {"encode_hex", 1}, {"encode_hex", 2},
+      {"encode_unsigned", 1}, {"encode_unsigned", 2}, {"first", 1},
+      {"join", 2}, {"last", 1}, {"longest_common_prefix", 1},
+      {"longest_common_suffix", 1}, {"match", 2}, {"match", 3},
+      {"matches", 2}, {"matches", 3}, {"part", 2},
+      {"part", 3}, {"split", 2}, {"split", 3}
+    ]},
     {"enum_take.ex", "Enum", [{"take", 2}]},
     {"enum_consumers.ex", "Enum", :any},
     {"enum_consumers.ex", "OptionParser", [{"to_argv", 1}, {"to_argv", 2}]},

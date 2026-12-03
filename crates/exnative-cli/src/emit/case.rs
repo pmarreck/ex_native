@@ -1253,6 +1253,7 @@ pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'
             | Shape::StreamUnfold { .. }
             | Shape::StreamResource { .. } => "\"anonymous function\".to_owned()".into(),
             Shape::RegexProgram => "\"compiled regex pattern\".to_owned()".into(),
+            Shape::BinaryPatternReference => "\"<binary pattern reference>\".to_owned()".into(),
             Shape::ActorPid => "\"<local PID>\".to_owned()".into(),
             Shape::TcpSocket => "\"<local TCP socket>\".to_owned()".into(),
             Shape::UdpSocket => "\"<local UDP socket>\".to_owned()".into(),

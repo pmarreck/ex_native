@@ -153,7 +153,7 @@ fn class(ty: Type, shapes: &Shapes) -> Option<u8> {
         Type::BinaryList => Some(8),
         Type::Binary | Type::Bitstring => Some(9),
         Type::Shape(_) => match shapes.get(ty)? {
-            Shape::ActorReference => Some(2),
+            Shape::ActorReference | Shape::BinaryPatternReference => Some(2),
             Shape::Function { .. } | Shape::Closure { .. } => Some(3),
             Shape::TcpSocket | Shape::UdpSocket => Some(4),
             Shape::ActorPid => Some(5),

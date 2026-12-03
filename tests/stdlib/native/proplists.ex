@@ -17,7 +17,8 @@ defmodule ErlangProplistsContract do
     IO.inspect(:lists.sort(:proplists.get_keys(properties)))
     IO.inspect(:proplists.split(properties, [:a, :missing, :a]))
     IO.inspect(:proplists.to_map(properties) === %{a: 1, b: 2})
-    IO.inspect(:proplists.from_map(%{a: true, b: 2}))
+    # from_map/1 inherits the unspecified enumeration order of maps:to_list/1.
+    IO.inspect(:lists.sort(:proplists.from_map(%{exnative_order_a: true, exnative_order_b: 2})))
     IO.inspect(:proplists.substitute_aliases([a: :x], properties))
     IO.inspect(:proplists.substitute_negations([a: :x], [:a, :b]))
     IO.inspect(:proplists.expand([a: [:inserted, :b]], [:a, :b, :a]))

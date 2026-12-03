@@ -170,6 +170,7 @@
         ERL_FLAGS = "+S 2:2";
       } ''
         elixir ${./nix/unicode-case.exs} "$out"
+        elixir ${./nix/unicode-normalization.exs} ${beam.erlang.src}/lib/stdlib/uc_spec "$out/normalization.rs"
       '';
       compiledFrontend = pkgs.runCommand "exnative-compiled-frontend" {
         nativeBuildInputs = [ elixir beam.erlang ];
@@ -258,6 +259,48 @@
       # asserts the revision's value.
       compiler = compilerFor { triple = target; platform = "linux-amd64"; toolchain = rust; labeled = false; };
       labeledCompiler = compilerFor { triple = target; platform = "linux-amd64"; toolchain = rust; };
+      unicodeNormalizationApp = applicationFor ./tests/stdlib/prerequisites "unicode_binary"
+        "ErlangUnicodeNormalizationContract.main/0" bigintVendor;
+      unicodeNormalizationConformance = pkgs.runCommand "exnative-unicode-normalization-conformance" {
+        nativeBuildInputs = [ rust elixir beam.erlang ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        cat ${./crates/exnative-cli/src/unicode_normalization.rs} \
+          ${unicodeCaseData}/normalization.rs \
+          ${./crates/exnative-cli/src/runtime/unicode_normalization.rs} > normalize.rs
+        cp ${./tests/stdlib/prerequisites/unicode_probe.rs} probe.rs
+        rustc --edition=2024 -O -D warnings probe.rs -o probe
+        elixir ${./tests/stdlib/prerequisites/unicode_oracle.exs} \
+          ${beam.erlang.src}/lib/stdlib/test/unicode_util_SUITE_data/NormalizationTest.txt \
+          "$out/expected.tsv" > "$out/elixir.txt"
+        cat "$out/elixir.txt"
+        env -i PATH=/unavailable ./probe < "$out/expected.tsv" | tee "$out/native.txt"
+      '';
+      unicodeNormalizationEvidence = pkgs.runCommand "exnative-unicode-normalization-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        for sample in "ﬁ lé 가" "é Ǻ Å" "" malformed truncated pictograph; do
+          elixir -r ${./tests/stdlib/prerequisites/unicode_binary.ex} \
+            -e 'ErlangUnicodeNormalizationContract.main()' -- "$sample" >> "$out/beam.out"
+          env -i PATH=/unavailable ${unicodeNormalizationApp} "$sample" >> "$out/native.out"
+        done
+        diff -u "$out/beam.out" "$out/native.out"
+        cat ${unicodeNormalizationConformance}/elixir.txt \
+          ${unicodeNormalizationConformance}/native.txt > "$out/conformance.txt"
+        report=${unicodeNormalizationApp.src}/reachability.json
+        jq -e '
+          .entry as $entry | .adapters as $adapters |
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          all(("nfc", "nfd", "nfkc", "nfkd"); "unicode.characters_to_\(.)_binary/1" as $mfa |
+            $adapters[$mfa] == [$entry, "ErlangUnicodeNormalizationContract.normalize/2", $mfa])
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       cliPreference = pkgs.runCommand "exnative-cli-preference-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
@@ -306,6 +349,28 @@
       } ''
         export HOME="$TMPDIR"
         elixir ${./tests/erlang/stdlib_inventory.exs} ${beam.erlang.src} "$out"
+      '';
+      elixirStdlibInventory = pkgs.runCommand "exnative-elixir-stdlib-inventory" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.gawk ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        mkdir "$out"
+        elixir ${./tests/stdlib/prerequisites}/inventory.exs ${elixir}/lib/elixir/lib "$out" > "$out/summary.txt"
+        cat "$out/summary.txt"
+        test "$(wc -l < "$out/no-abstract-root.tsv")" -eq 1
+        awk -F '\t' '
+          $1 == "elixir" { core[$3]++; modules[$2] = 1 }
+          END {
+            exit !(length(modules) == 73 && core["function"] == 1710 &&
+              core["macro"] == 123 && core["callback"] == 65 && core["macrocallback"] == 1)
+          }
+        ' "$out/public-arities.tsv"
+        awk -F '\t' '
+          $2 == "String" && $4 == "count" && $5 == 2 && $6 == ":binary.matches/2" && $7 == "String.count/2" { matches = 1 }
+          $2 == "String" && $4 == "normalize" && $5 == 2 && $6 == ":unicode.characters_to_nfc_binary/1" { normalization = 1 }
+          END { exit !(matches && normalization) }
+        ' "$out/static-boundaries.tsv"
       '';
       stdlibDifferential = pkgs.runCommand "exnative-stdlib-differential-check" {
         nativeBuildInputs = [ elixir beam.erlang ];
@@ -468,6 +533,69 @@
           exnative emit-rust project --native --entry NativeVersionMix.main/0 --out-dir "$out"
         '';
       };
+      binaryBasicsApp = applicationFor ./tests/stdlib/native "binary_basics" "ErlangBinaryBasics.main/0" bigintVendor;
+      compiledBinaryPatternApp = applicationFor ./tests/stdlib/prerequisites "compiled_binary_pattern"
+        "ErlangCompiledBinaryPatternContract.main/0" bigintVendor;
+      compiledBinaryPatternEvidence = pkgs.runCommand "exnative-compiled-binary-pattern-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        fixture=${./tests/stdlib/prerequisites/compiled_binary_pattern.ex}
+        for input in "zabaaba," "aaxa" "" "éaa"; do
+          elixir -r "$fixture" -e 'ErlangCompiledBinaryPatternContract.main()' -- "$input" > beam.out
+          env -i PATH=/unavailable ${compiledBinaryPatternApp} "$input" > native.out
+          diff -u beam.out native.out
+          cat native.out >> "$out/output.txt"
+        done
+        report=${compiledBinaryPatternApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          .adapters["binary.compile_pattern/1"] == [.entry, "binary.compile_pattern/1"]
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
+      binaryStringApp = applicationFor ./tests/stdlib/prerequisites
+        "binary_string" "ErlangBinaryStringPrerequisite.native/0" bigintVendor;
+      binaryStringEvidence = pkgs.runCommand "exnative-binary-string-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        fixture=${./tests/stdlib/prerequisites/binary_string.ex}
+        for case_name in default repeated empty; do
+          case "$case_name" in
+            default) args=() ;;
+            repeated) args=("aba,,,abababa,,") ;;
+            empty) args=("") ;;
+          esac
+          elixir -r "$fixture" -e 'ErlangBinaryStringPrerequisite.beam()' -- "''${args[@]}" > "$out/$case_name.beam"
+          env -i PATH=/unavailable ${binaryStringApp} "''${args[@]}" > "$out/$case_name.native"
+          diff -u "$out/$case_name.beam" "$out/$case_name.native"
+        done
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and
+          .unmeasured_macro_functions == [] and
+          .adapters["binary.matches/2"] == [.entry, "binary.matches/2"] and
+          .adapters["binary.split/3"] == [.entry, "binary.split/3"]
+        ' ${binaryStringApp.src}/reachability.json
+        cp ${binaryStringApp.src}/reachability.json "$out/reachability.json"
+      '';
+      binaryBasicsEvidence = pkgs.runCommand "exnative-binary-basics-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        elixir -r ${./tests/stdlib/native/binary_basics.ex} -e 'ErlangBinaryBasics.main()' > "$out/beam.out"
+        env -i PATH=/unavailable ${binaryBasicsApp} > "$out/native.out"
+        diff -u "$out/beam.out" "$out/native.out"
+        elixir ${./tests/erlang/stdlib_module_coverage.exs} ${./tests/stdlib/binary-basics-arities.tsv} \
+          binary ErlangBinaryBasics ${binaryBasicsApp.src}/reachability.json > "$out/direct.txt"
+        cp ${binaryBasicsApp.src}/reachability.json "$out/reachability.json"
+      '';
       stdlibNative = pkgs.runCommand "exnative-stdlib-native-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -652,9 +780,13 @@
         diff -u queue-beam.out queue-native.out
         elixir ${./tests/erlang/stdlib_module_coverage.exs} ${stdlibInventory}/public-functions.tsv \
           queue ErlangQueueContract ${stdlibNativeApplications.queue.src}/reachability.json
-        elixir -r ${./tests/stdlib/native/proplists.ex} -e 'ErlangProplistsContract.main()' > proplists-beam.out
+        elixir ${./tests/stdlib/proplists_order_oracle.exs} ${./tests/stdlib/native/proplists.ex} \
+          exnative_order_a exnative_order_b > proplists-beam.out
+        elixir ${./tests/stdlib/proplists_order_oracle.exs} ${./tests/stdlib/native/proplists.ex} \
+          exnative_order_b exnative_order_a > proplists-beam-reversed.out
         ${stdlibNativeApplications.proplists} > proplists-native.out
         diff -u proplists-beam.out proplists-native.out
+        diff -u proplists-beam-reversed.out proplists-native.out
         elixir ${./tests/erlang/stdlib_module_coverage.exs} ${stdlibInventory}/public-functions.tsv \
           proplists ErlangProplistsContract ${stdlibNativeApplications.proplists.src}/reachability.json
         elixir -r ${./tests/stdlib/native/timer.ex} -e "NativeStdlibTimer.main()" > timer-beam.out
@@ -764,7 +896,9 @@
           ${./tests/stdlib/native}/coverage.exs ${./frontend} ${./tests/stdlib/native/pending.exs} \
           ${stdlibNativeApplications.keyword.src}/reachability.json \
           ${stdlibNativeApplications.stream_cycle_timers.src}/reachability.json \
-          ${reachabilityReports stdlibNativeApplications} ${reachabilityReports upstreamApplications}
+          ${reachabilityReports stdlibNativeApplications} ${reachabilityReports upstreamApplications} \
+          ${binaryBasicsEvidence}/reachability.json ${binaryStringEvidence}/reachability.json \
+          ${unicodeNormalizationEvidence}/reachability.json
         bash ${./tests/stdlib/native/collection-provenance-controls.sh} \
           ${./tests/stdlib/native}/coverage.exs \
           ${stdlibNativeApplications.map_path.src}/reachability.json \
@@ -2960,7 +3094,8 @@
         sdk-link = macosSdkLinkCheck;
       };
       checks.${system} = {
-        inherit stdlibInventory;
+        inherit binaryBasicsEvidence binaryStringEvidence compiledBinaryPatternEvidence unicodeNormalizationEvidence;
+        inherit stdlibInventory elixirStdlibInventory;
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference;
         phoenixBeam = phoenixAcceptance.beamCheck;

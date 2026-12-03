@@ -30,6 +30,7 @@ pub enum Shape {
         captures: Vec<Type>,
     },
     RegexProgram,
+    BinaryPatternReference,
     ActorPid,
     ActorReference,
     TcpSocket,
@@ -234,6 +235,7 @@ impl Shapes {
                     | Shape::List(None)
                     | Shape::Map(None, _)
                     | Shape::RegexProgram
+                    | Shape::BinaryPatternReference
                     | Shape::ForeignHandle(_),
                 )
                 | None => {}
@@ -737,6 +739,7 @@ impl Shapes {
             Some(Shape::Closure { .. }) => false,
             Some(
                 Shape::RegexProgram
+                | Shape::BinaryPatternReference
                 | Shape::StreamIterate { .. }
                 | Shape::StreamUnfold { .. }
                 | Shape::StreamResource { .. },
@@ -789,6 +792,7 @@ impl Shapes {
                 Shape::Function { .. }
                 | Shape::ActorPid
                 | Shape::ActorReference
+                | Shape::BinaryPatternReference
                 | Shape::TcpSocket
                 | Shape::UdpSocket,
             )
@@ -1075,6 +1079,10 @@ impl Shapes {
 
     pub fn regex_program(&mut self) -> Type {
         self.intern(Shape::RegexProgram)
+    }
+
+    pub fn binary_pattern_reference(&mut self) -> Type {
+        self.intern(Shape::BinaryPatternReference)
     }
 
     pub fn actor_pid(&mut self) -> Type {

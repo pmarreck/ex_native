@@ -1,6 +1,7 @@
 mod app_env;
 mod application;
 pub mod atom_words;
+mod binary_functions;
 mod bit_build;
 mod bit_fold;
 mod collectable;
@@ -25,6 +26,7 @@ mod supervisor;
 mod tail;
 mod tcp;
 mod udp;
+mod unicode_adapter;
 
 use crate::compare::Comparison;
 use crate::contracts::Contract;
@@ -35,6 +37,7 @@ use crate::int_checked::{BinaryOp, Unary};
 use crate::numeric;
 use crate::shapes::{Shape, Shapes};
 use crate::type_predicate::TypePredicate;
+use crate::unicode_normalization;
 use crate::wire::{
     Clause, DirectFloatFrame, Expr, Function, Implementation, Node, Pattern, PatternNode, Project,
     RegexOption, StructInspection,
@@ -289,6 +292,10 @@ pub enum Adapter {
     OsGetenv,
     SystemEnv(SystemEnvOp),
     Grapheme(GraphemeOp),
+    BinaryFunction(&'static str),
+    CompileBinaryPattern,
+    BinaryPatternNeedles,
+    UnicodeNormalization(unicode_normalization::Form),
     StringMyersDifference,
     GraphemeRange(GraphemeRange),
     Regex(RegexCall),
@@ -641,6 +648,11 @@ impl Adapter {
             ("String", "codepoints", 1) => Some(Self::Grapheme(GraphemeOp::Codepoints)),
             ("String", "next_codepoint", 1) => Some(Self::Grapheme(GraphemeOp::NextCodepoint)),
             ("String", "length", 1) => Some(Self::Grapheme(GraphemeOp::Length)),
+            ("unicode", function, 1) => {
+                unicode_normalization::Form::for_erlang(function).map(Self::UnicodeNormalization)
+            }
+            ("binary", "compile_pattern", 1) => Some(Self::CompileBinaryPattern),
+            ("exnative_bif", "binary_pattern_needles", 2) => Some(Self::BinaryPatternNeedles),
             ("String", "graphemes", 1) => Some(Self::Grapheme(GraphemeOp::Split)),
             ("String", "myers_difference", 2) => Some(Self::StringMyersDifference),
             ("String", "first", 1) => Some(Self::Grapheme(GraphemeOp::First)),
@@ -1006,6 +1018,9 @@ impl Adapter {
                 Some(Self::StreamTransform(stream::Stage::Delegated))
             }
             ("String", "duplicate", 2) | ("binary", "copy", 2) => Some(Self::BinaryCopy),
+            ("binary", function, arity) => {
+                binary_functions::resolve(function, arity).map(Self::BinaryFunction)
+            }
             ("erlang" | "Kernel", "tuple_size", 1) => Some(Self::TupleSize),
             ("Kernel", "elem", 2) => Some(Self::TupleElement),
             ("erlang", "setelement", 3) => Some(Self::TupleSetElement),
@@ -1093,6 +1108,10 @@ impl Adapter {
             Self::SystemEnv(SystemEnvOp::GetDefault) => "System.get_env/2",
             Self::SystemEnv(SystemEnvOp::Fetch) => "System.fetch_env/1",
             Self::Grapheme(operation) => operation.name(),
+            Self::BinaryFunction(label) => label,
+            Self::CompileBinaryPattern => "binary.compile_pattern/1",
+            Self::BinaryPatternNeedles => "exnative_bif.binary_pattern_needles/2",
+            Self::UnicodeNormalization(form) => form.name(),
             Self::StringMyersDifference => "String.myers_difference/2",
             Self::GraphemeRange(operation) => operation.name(),
             Self::Regex(RegexCall::RegexFirst) => "Regex.match?/2",
@@ -1451,6 +1470,9 @@ impl Adapter {
             Self::OsGetenv | Self::SystemEnv(_) => "os-environment",
             Self::Grapheme(GraphemeOp::Codepoints | GraphemeOp::NextCodepoint) => "utf8-codepoints",
             Self::Grapheme(_) | Self::GraphemeRange(_) => "unicode-grapheme",
+            Self::UnicodeNormalization(_) => "unicode-normalization",
+            Self::BinaryFunction(_) => "binary-library-function",
+            Self::CompileBinaryPattern | Self::BinaryPatternNeedles => "compiled-binary-pattern",
             Self::StringMyersDifference => "unicode-grapheme",
             Self::Regex(_) | Self::RegexNames | Self::RegexReplace { .. } => "regex",
             Self::RegexField { .. } => "regex-metadata",
@@ -2196,6 +2218,8 @@ impl TypedExpr {
             | ExprKind::FloatParse { value, .. }
             | ExprKind::RoundFloat(value)
             | ExprKind::Grapheme(_, value)
+            | ExprKind::CompileBinaryPattern(value)
+            | ExprKind::UnicodeNormalization { value, .. }
             | ExprKind::LegacyRandomSeed(value, _)
             | ExprKind::LegacyRandomUniform(value)
             | ExprKind::BoundedRandom(value)
@@ -2364,6 +2388,11 @@ impl TypedExpr {
             | ExprKind::Compare(_, left, right)
             | ExprKind::Extremum(_, left, right)
             | ExprKind::StringMyersDifference(left, right)
+            | ExprKind::BinaryPatternNeedles {
+                tag: left,
+                reference: right,
+                ..
+            }
             | ExprKind::Regex { left, right, .. }
             | ExprKind::RegexCompile {
                 source: left,
@@ -3218,6 +3247,17 @@ pub enum ExprKind {
     },
     RoundFloat(Box<TypedExpr>),
     Grapheme(GraphemeOp, Box<TypedExpr>),
+    CompileBinaryPattern(Box<TypedExpr>),
+    BinaryPatternNeedles {
+        tag: Box<TypedExpr>,
+        reference: Box<TypedExpr>,
+        reference_type: Type,
+    },
+    UnicodeNormalization {
+        form: unicode_normalization::Form,
+        value: Box<TypedExpr>,
+        error_tuple: Type,
+    },
     StringMyersDifference(Box<TypedExpr>, Box<TypedExpr>),
     GraphemeRange {
         operation: GraphemeRange,
@@ -7822,6 +7862,58 @@ impl Analyzer<'_> {
                     ExprKind::StringMyersDifference(Box::new(left), Box::new(right)),
                 )
             }
+            Adapter::BinaryFunction(label) => {
+                let (name, _) = label["binary.".len()..]
+                    .split_once('/')
+                    .expect("registered binary adapter arity");
+                let helper = FunctionId::new("ExNative.Native.ErlangBinary", name, args.len());
+                return self.lower_call(helper, None, args.collect(), span);
+            }
+            Adapter::CompileBinaryPattern => {
+                let value = args.next().expect("resolved binary pattern arity");
+                let reference = self.shapes.binary_pattern_reference();
+                (
+                    self.shapes.tuple(vec![Type::Atom, reference]),
+                    ExprKind::CompileBinaryPattern(Box::new(value)),
+                )
+            }
+            Adapter::BinaryPatternNeedles => {
+                let tag = Box::new(args.next().expect("resolved binary pattern tag"));
+                let reference = Box::new(args.next().expect("resolved binary pattern reference"));
+                let reference_type = self.shapes.binary_pattern_reference();
+                (
+                    self.shapes.list(Some(Type::Binary)),
+                    ExprKind::BinaryPatternNeedles {
+                        tag,
+                        reference,
+                        reference_type,
+                    },
+                )
+            }
+            Adapter::UnicodeNormalization(form) => {
+                let value = args.next().expect("resolved Unicode normalization arity");
+                if value.ty != Type::Binary {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        format!(
+                            "{} requires UTF-8 binary input in the native runtime",
+                            form.name()
+                        ),
+                        &value.span,
+                    ));
+                }
+                let error_tuple = self
+                    .shapes
+                    .tuple(vec![Type::Atom, Type::Binary, Type::Binary]);
+                (
+                    self.shapes.union([Type::Binary, error_tuple]),
+                    ExprKind::UnicodeNormalization {
+                        form,
+                        value: Box::new(value),
+                        error_tuple,
+                    },
+                )
+            }
             Adapter::Grapheme(operation) => {
                 let value = args.next().expect("resolved string operation arity");
                 if value.ty != Type::Binary {
@@ -8764,6 +8856,22 @@ impl Analyzer<'_> {
                             details: String::new(),
                             origin: self.source_origin(),
                         },
+                    ));
+                }
+                if let ExprKind::Tuple(fields) = &reason.kind
+                    && let [tag, _] = fields.as_slice()
+                    && matches!(&tag.kind, ExprKind::Atom(name) if name == "badmatch")
+                {
+                    let ExprKind::Tuple(fields) = reason.kind else {
+                        unreachable!("matched a two-element badmatch reason");
+                    };
+                    let value = fields.into_iter().nth(1).expect("badmatch error term");
+                    self.record_capability("erlang-error", adapter.name());
+                    return Ok(self.case_expression(
+                        vec![value],
+                        Vec::new(),
+                        false,
+                        MatchFailure::Assignment(Some(span.clone())),
                     ));
                 }
                 let bad_boolean = matches!(&reason.kind, ExprKind::Tuple(fields)

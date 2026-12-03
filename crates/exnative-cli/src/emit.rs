@@ -1,6 +1,7 @@
 mod actor_frames;
 mod app_env;
 mod application;
+mod binary_pattern;
 mod bit_build;
 mod case;
 mod comprehension;
@@ -267,6 +268,8 @@ pub fn package(
         .contains_key("trim-pattern");
     let capabilities = &program.reachability.capabilities;
     let string_case = capabilities.contains_key("string-case-conversion");
+    let unicode_normalization = capabilities.contains_key("unicode-normalization");
+    let compiled_binary_pattern = capabilities.contains_key("compiled-binary-pattern");
     let regex = program.uses_regex();
     let etf_worker = program.reachability.capabilities.contains_key("etf-worker");
     let random = program.reachability.capabilities.contains_key("random");
@@ -376,6 +379,8 @@ pub fn package(
             || trim_whitespace
             || trim_pattern
             || string_case
+            || unicode_normalization
+            || compiled_binary_pattern
             || argv
             || join
             || formatting
@@ -586,6 +591,20 @@ pub fn package(
     }
     if replace_prefix {
         rust.push_str(include_str!("runtime/replace_prefix.rs"));
+        rust.push('\n');
+    }
+    if unicode_normalization {
+        rust.push_str("\nmod unicode_normalization {\n");
+        rust.push_str(include_str!("unicode_normalization.rs"));
+        rust.push_str(include_str!(concat!(
+            env!("EXN_UNICODE_CASE_DATA"),
+            "/normalization.rs"
+        )));
+        rust.push_str(include_str!("runtime/unicode_normalization.rs"));
+        rust.push_str("\n}\n");
+    }
+    if compiled_binary_pattern {
+        rust.push_str(include_str!("runtime/compiled_binary_pattern.rs"));
         rust.push('\n');
     }
     if bit_runtime {
@@ -1681,6 +1700,9 @@ impl std::ops::Deref for Shape{id} {{
             _ => emit_product(rust, representation, id, captures.iter().copied()),
         },
         Shape::RegexProgram => writeln!(rust, "type Shape{id} = RegexProgram;\n").unwrap(),
+        Shape::BinaryPatternReference => {
+            writeln!(rust, "type Shape{id} = BinaryPatternReference;\n").unwrap()
+        }
         Shape::ForeignHandle(_) => writeln!(rust, "type Shape{id} = ForeignHandle;\n").unwrap(),
         Shape::ActorPid => writeln!(rust, "type Shape{id} = actor_runtime::ActorId;\n").unwrap(),
         Shape::TcpSocket => writeln!(rust, "type Shape{id} = tcp_runtime::TcpSocket;\n").unwrap(),
@@ -3596,6 +3618,59 @@ fn expression<'a>(
             };
             let outcome = grapheme_outcome(*operation, expr.ty, bytes, representation);
             write!(rust, "; {outcome} }}").unwrap();
+        }
+        ExprKind::CompileBinaryPattern(value) => {
+            rust.push_str("{ let _pattern = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let needles = binary_pattern::needles("_pattern", value.ty, representation);
+            write!(
+                rust,
+                "; crate::ExnShared::new(compile_binary_pattern({needles})?) }}"
+            )
+            .unwrap();
+        }
+        ExprKind::BinaryPatternNeedles {
+            tag,
+            reference,
+            reference_type,
+        } => {
+            rust.push_str("{ let _tag = ");
+            expression(tag, indices, rust, line, mappings, representation);
+            rust.push_str("; let _reference = ");
+            expression(reference, indices, rust, line, mappings, representation);
+            let tag = typed_operand("_tag", tag.ty, Type::Atom, representation);
+            let reference =
+                typed_operand("_reference", reference.ty, *reference_type, representation);
+            write!(rust,
+                "; let (Some(_tag), Some(_reference)) = ({tag}, {reference}) else {{ return Err(invalid_binary_pattern(2)); }};
+                 _reference.needles(_tag)? }}").unwrap();
+        }
+        ExprKind::UnicodeNormalization {
+            form,
+            value,
+            error_tuple,
+        } => {
+            rust.push_str("{ let _text = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let good = coerce(
+                "Binary::from_buffer(text.into_bytes())",
+                Type::Binary,
+                expr.ty,
+                representation.shapes,
+            );
+            let invalid = coerce(
+                "crate::ExnShared::new((\"error\", Binary::from_buffer(prefix.into_bytes()), _text.byte_slice(offset, _text.byte_length() - offset)))",
+                *error_tuple,
+                expr.ty,
+                representation.shapes,
+            );
+            write!(rust,
+                "; match unicode_normalization::normalize(_text.as_bytes(), unicode_normalization::Form::{form:?}) {{
+                    Ok(text) => {good},
+                    Err(unicode_normalization::NormalizeError::Invalid {{ prefix, offset }}) => {invalid},
+                    Err(unicode_normalization::NormalizeError::BadArgument) => return Err(RuntimeError::BifArgument(\"  * 1st argument: not valid character data (an iodata term)\\n\")),
+                }} }}"
+            ).unwrap();
         }
         ExprKind::GraphemeRange {
             operation,

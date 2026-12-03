@@ -53,6 +53,7 @@ mod typed_map_hashed;
     reason = "generated programs use the template's whole interface; the compiler only tests it"
 )]
 mod typed_map_sorted;
+mod unicode_normalization;
 mod wire;
 
 use analysis::{FunctionId, Target};
