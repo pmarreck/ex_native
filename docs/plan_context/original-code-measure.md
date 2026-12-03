@@ -24,10 +24,11 @@ Phoenix probe, from the reachable program only:
    `imported_macro` expansion with its module, attributed to the
    enclosing definition.
 4. **Adapted runtime code:** native adapters whose implementation is a
-   port of original Elixir or Erlang code. The reached String Myers
-   adapter reports `adapted:List`. The snippet check requires that
-   marker, and the original-code report gives adapted adapters their
-   own count.
+   port of original Elixir or Erlang code. The original-code report
+   gives these adapters their own count. A collection coverage control
+   inserts a synthetic `adapted:List` entry and verifies that the
+   checker rejects it. The String Myers snippet now exercises the
+   independent implementation and requires clean reachability evidence.
 
 `emit-rust` writes these measures into `reachability.json`, and
 `exn explain-reachability` returns the same evidence. The `original`
