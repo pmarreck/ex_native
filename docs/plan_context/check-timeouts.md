@@ -345,3 +345,18 @@ result-receive event made the trace checker fail. The original stall
 did not recur, so these traces show how the handoffs complete in
 successful runs while the original wait remains unexplained.
 [Task stream trace summary](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-task-protocol-probe.summary.tsv)
+
+A Nix experiment kept the failing compiler and bundled frontend as
+inputs and added a separate precompiled layer for its Mix project
+loader. Loading that layer removed eight frontend module verification
+passes before Mix ran. User and dependency compilation still ran in
+Mix. In paired traces, the first Erlang dependency compiler began at
+83 BEAM CPU ticks with the layer and at 164 with the original frontend.
+Six fresh runs per configuration had median wall times of 2.62 and
+3.35 seconds respectively. Each emitted the same Rust and Cargo files.
+The full exception fixture passed in 99 seconds for the experimental
+layer, including its native and actor checks, with the existing
+90-second limit on each frontend command. The layer is a diagnostic
+prototype. It removes a startup path from the experiment, and the
+cause of the original stall remains unverified.
+[Paired startup measurements](../local/elixir-stdlib-prerequisites/raising-build-watchdog/precompiled-project-layer-comparison.summary.tsv) [Exception fixture output](../local/elixir-stdlib-prerequisites/raising-build-watchdog/precompiled-project-layer-full-exceptions.output/)
