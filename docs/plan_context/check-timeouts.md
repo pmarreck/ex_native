@@ -286,3 +286,23 @@ focus on frontend source loading around those two files. The measured
 ranges are observations from successful executions and do not locate the
 original waiting process.
 [Phase measurements](../local/elixir-stdlib-prerequisites/raising-build-watchdog/phase-cpu-granular-fixed.summary.tsv)
+
+An isolated launcher compiled `Bindings`, `Closures`, and
+`EnumerableDelegates` with the pinned toolchain and loaded those BEAM
+modules before Mix. This avoids compiling those three helper sources in
+the compiler command. The launcher must load them eagerly because the
+default Mix compilation prunes extra code paths. An experiment that
+only added the BEAM directory reached an undefined helper after Mix.
+
+Three controls made the original launcher raise when it opened one of
+the source files. The launcher with compiled helpers emitted identical
+Rust and Cargo files for each case. A separate control held
+`enumerable_delegates.exs` at a stable wait. The watchdog reported its
+stack and returned 124, using the same deadline handler. BEAM had
+accumulated 155 ticks in that control. With the same waiting source,
+the launcher with compiled helpers returned 0 and emitted identical
+files. It also passed the complete original prefer-safe exception check
+in 110 seconds with its existing deadlines and assertions. The
+prototype demonstrates that this part of startup can be removed from
+the compiler command. The original wait remains unexplained.
+[Launcher and controls](../local/elixir-stdlib-prerequisites/raising-build-watchdog/precompiled-startup-watchdog-control.summary.tsv)
