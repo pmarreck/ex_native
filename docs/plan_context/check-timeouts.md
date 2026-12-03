@@ -318,3 +318,15 @@ locking and four with the lock disabled for diagnosis produced the
 same Rust and Cargo files as the unmodified control. All retained the
 90-second watchdog. None entered a lock wait or reproduced the
 original stall. [Path dependency trace](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-dependency-lock-probe.summary.tsv)
+
+A follow-up trace sampled the BEAM CPU counter when it observed the
+dependency scanner and compiler calls. Across eight cold runs, scanning
+began at 154–172 ticks, bytecode compilation returned at 157–176, and
+the root Elixir compiler began at 162–181. The observer sampled each of
+these events within 1.9 ms of the VM trace timestamp. With normal Mix
+locking, the corresponding ranges were 163–172, 166–176, and 171–181.
+The timings overlap or approach the original 158-tick point around the
+dependency work. Trace overhead and run-to-run variation limit the
+precision of that inference. The runs emitted identical artifacts, and
+the missing failure-time stack remains the evidence needed to locate
+the original wait. [Compiler event and CPU samples](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-dependency-cpu-probe.summary.tsv)
