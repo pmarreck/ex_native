@@ -18,10 +18,36 @@ defmodule NativeUnicodeConversionContract do
     pair(<<65, 0xF7, 0x80, 0x80>>)
     pair(<<65, 0xF8>>)
     pair(<<65, 0xFF, 0x80>>)
+    pair([[97, 98], "µ", ["🦀"]])
+    pair([65, <<0xE2>>, [], [<<0x82>>, <<0xAC>>, 66]])
+    pair([65, [<<0xE2>>, <<0x82>>]])
+    pair([65, <<0xE2>>, [<<0x82>>, 66]])
+    pair([65, [<<0xFF>>, 66], 67])
+    pair([65, [0xD800, 66], 67])
+    pair([65, [<<0xC0>>, <<0x80>>], 67])
+    pair([65, <<0xE2>>, [<<0xFF>>, 66], 67])
+    pair([[65, <<0xE2>>], [[<<0xFF>>], []], [[], 68]])
+    pair([[65, <<0xE2>>], [<<0xFF, 66, 67>>]])
+    pair([[65, <<0xE2>>], [<<0xFF>>]])
+    pair([[65, <<0xE2, 0x82>>], [<<0xAC, 0xFF>>]])
     IO.inspect(:unicode.characters_to_binary(<<65, 0x80, 0xFF>>, :latin1, :unicode))
     IO.inspect(:unicode.characters_to_binary([65, 128, 255], :latin1, :utf8))
     IO.inspect(:unicode.characters_to_binary([65, 256, 66], :latin1, :utf8))
     IO.inspect(:unicode.characters_to_binary("µ", :unicode, :utf8))
+    IO.inspect(:unicode.characters_to_binary([65, [<<128, 255>>, 66], 67], :latin1, :utf8))
+    IO.inspect(:unicode.characters_to_binary([65, [256, 66], 67], :latin1, :utf8))
+    IO.inspect(:unicode.characters_to_binary(<<65, 0x80, 0xFF>>, :latin1, :latin1))
+    IO.inspect(:unicode.characters_to_binary([65, 128, 255], :latin1, :latin1))
+    IO.inspect(:unicode.characters_to_binary([65, 256, 66], :latin1, :latin1))
+    IO.inspect(:unicode.characters_to_binary("µ", :unicode, :latin1))
+    IO.inspect(:unicode.characters_to_binary("µ🦀", :utf8, :latin1))
+    IO.inspect(:unicode.characters_to_binary(<<"µ🦀", 0xFF>>, :utf8, :latin1))
+    IO.inspect(:unicode.characters_to_binary(<<"µ", 0xC0>>, :utf8, :latin1))
+    IO.inspect(:unicode.characters_to_binary([65, 256, 66], :utf8, :latin1))
+    IO.inspect(:unicode.characters_to_binary([65, 256, -1], :utf8, :latin1))
+    IO.inspect(:unicode.characters_to_binary([65, 1208925819614629174706176], :utf8, :latin1))
+    IO.inspect(convert_latin1_invalid([65, -1]))
+    IO.inspect(convert_latin1_invalid([65, -1208925819614629174706176]))
     IO.inspect(convert_invalid(42))
     IO.inspect(String.to_charlist("µ🦀"))
   end
@@ -43,6 +69,12 @@ defmodule NativeUnicodeConversionContract do
 
   defp convert_invalid(value) do
     :unicode.characters_to_binary(value)
+  rescue
+    error in ArgumentError -> Exception.message(error)
+  end
+
+  defp convert_latin1_invalid(value) do
+    :unicode.characters_to_binary(value, :utf8, :latin1)
   rescue
     error in ArgumentError -> Exception.message(error)
   end

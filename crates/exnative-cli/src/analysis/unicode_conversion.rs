@@ -1,6 +1,6 @@
 use super::{Analyzer, ExprKind, Type, TypedExpr};
 use crate::diagnostic::Diagnostic;
-use crate::shapes::Shape;
+use crate::shapes::{Shape, Shapes};
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 pub enum UnicodeConversion {
@@ -30,9 +30,12 @@ impl UnicodeConversion {
 
 pub struct UnicodeConversionCall {
     pub value: Box<TypedExpr>,
-    pub latin1: bool,
+    pub latin1_input: bool,
+    pub latin1_output: bool,
     pub output: Type,
     pub remainder: Type,
+    pub nested_remainder: Option<Type>,
+    pub integer_remainder: Type,
     pub error: Type,
 }
 
@@ -43,52 +46,67 @@ impl Analyzer<'_> {
         mut args: impl Iterator<Item = TypedExpr>,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let value = args.next().expect("Unicode conversion input");
-        let latin1 = if operation == UnicodeConversion::EncodedBinary {
+        let (latin1_input, latin1_output) = if operation == UnicodeConversion::EncodedBinary {
             let input = args.next().expect("source encoding");
             let output = args.next().expect("destination encoding");
-            let latin1 = matches!(&input.kind, ExprKind::Atom(name) if name == "latin1");
+            let latin1 =
+                |value: &TypedExpr| matches!(&value.kind, ExprKind::Atom(name) if name == "latin1");
             let utf8 = |value: &TypedExpr| matches!(&value.kind, ExprKind::Atom(name) if matches!(name.as_str(), "utf8" | "unicode"));
-            if !(latin1 || utf8(&input)) || !utf8(&output) {
+            if !(latin1(&input) || utf8(&input)) || !(latin1(&output) || utf8(&output)) {
                 return Err(self.reject(
                     "EXN-UNICODE-UNSUPPORTED",
-                    "Unicode conversion supports literal UTF-8 or Latin-1 input and UTF-8 output",
+                    "Unicode conversion supports literal UTF-8 or Latin-1 encodings",
                     &input.span,
                 ));
             }
-            latin1
+            (latin1(&input), latin1(&output))
         } else {
-            false
+            (false, false)
         };
         let integers = self.shapes.list(Some(Type::Integer));
+        let integer_remainder = if latin1_output {
+            let item = self.shapes.union([Type::Integer, integers]);
+            self.shapes.list(Some(item))
+        } else {
+            integers
+        };
         let mut remainders = vec![Type::Binary];
+        let mut nested = false;
         for &member in self.shapes.alternatives(&value.ty) {
-            match self.shapes.list_element(member) {
-                Some(Some(Type::Integer)) => remainders.push(integers),
-                Some(Some(_)) => {
-                    return Err(self.reject(
-                        "EXN-UNICODE-UNSUPPORTED",
-                        "this Unicode conversion requires binary or flat integer-list character data",
-                        &value.span,
-                    ));
-                }
-                None if matches!(
-                    self.shapes.get(member),
-                    Some(
-                        Shape::RecursiveList(_)
-                            | Shape::ImproperCons { .. }
-                            | Shape::ImproperList { .. }
-                    )
-                ) =>
+            let proper_list = self.shapes.list_element(member);
+            match (proper_list, self.shapes.get(member)) {
+                (Some(Some(Type::Integer)), _) => remainders.push(integer_remainder),
+                (Some(None), _) => (),
+                (Some(Some(_)), _) | (_, Some(Shape::RecursiveList(_)))
+                    if !latin1_output && unicode_leaf_domain(&self.shapes, member) =>
                 {
+                    nested = true;
+                }
+                (Some(Some(_)), _) | (_, Some(Shape::RecursiveList(_))) => {
+                    let message = if latin1_output {
+                        "native Latin-1 output requires binary or flat integer-list input"
+                    } else {
+                        "native Unicode conversion needs integer or binary leaves"
+                    };
+                    return Err(self.reject("EXN-UNICODE-UNSUPPORTED", message, &value.span));
+                }
+                (None, Some(Shape::ImproperCons { .. } | Shape::ImproperList { .. })) => {
                     return Err(self.reject(
                         "EXN-UNICODE-UNSUPPORTED",
-                        "this Unicode conversion requires binary or flat integer-list character data",
+                        "native Unicode conversion does not support improper lists",
                         &value.span,
                     ));
                 }
-                _ => (),
+                (None, _) => (),
             }
         }
+        let nested_remainder = nested.then(|| {
+            let leaf = self.shapes.union([Type::Integer, Type::Binary]);
+            let list = self.shapes.recursive_list(leaf);
+            remainders.push(list);
+            self.record_capability("nested-unicode-character-conversion", operation.name());
+            list
+        });
         let output = if operation == UnicodeConversion::List {
             integers
         } else {
@@ -102,11 +120,26 @@ impl Analyzer<'_> {
             self.shapes.union([output, error]),
             ExprKind::UnicodeConversion(UnicodeConversionCall {
                 value: Box::new(value),
-                latin1,
+                latin1_input,
+                latin1_output,
                 output,
                 remainder,
+                nested_remainder,
+                integer_remainder,
                 error,
             }),
         ))
     }
+}
+
+fn unicode_leaf_domain(shapes: &Shapes, ty: Type) -> bool {
+    shapes.alternatives(&ty).iter().all(|&member| {
+        matches!(member, Type::Integer | Type::Binary)
+            || match (shapes.list_element(member), shapes.get(member)) {
+                (Some(None), _) => true,
+                (Some(Some(element)), _) => unicode_leaf_domain(shapes, element),
+                (_, Some(Shape::RecursiveList(element))) => unicode_leaf_domain(shapes, *element),
+                _ => false,
+            }
+    })
 }

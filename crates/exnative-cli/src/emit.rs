@@ -17,6 +17,7 @@ mod map_keys;
 mod maps;
 mod moves;
 mod order;
+mod portable_term_hash;
 mod process_info;
 mod process_monitor;
 mod process_spawn;
@@ -798,6 +799,14 @@ pub fn package(
     }
     if capabilities.contains_key("unicode-character-conversion") {
         rust.push_str(include_str!("runtime/unicode_conversion.rs"));
+        rust.push('\n');
+    }
+    if capabilities.contains_key("portable-term-hash") {
+        rust.push_str(include_str!("runtime/portable_term_hash.rs"));
+        rust.push('\n');
+    }
+    if capabilities.contains_key("nested-unicode-character-conversion") {
+        rust.push_str(include_str!("runtime/unicode_nested.rs"));
         rust.push('\n');
     }
     if myers_difference {
@@ -4230,6 +4239,22 @@ fn expression<'a>(
             } else {
                 rust.push_str("Binary::from_buffer(regex_runtime::regex_version()?)");
             }
+        }
+        ExprKind::PortableTermHash { term, range } => {
+            rust.push_str("{ let _hash_term = ");
+            expression(term, indices, rust, line, mappings, representation);
+            rust.push_str("; ");
+            if let Some(range) = range {
+                rust.push_str("let _hash_range = ");
+                expression(range, indices, rust, line, mappings, representation);
+                rust.push_str("; ");
+            }
+            rust.push_str(&portable_term_hash::result(
+                term,
+                range.as_deref(),
+                representation,
+            ));
+            rust.push_str(" }");
         }
         ExprKind::SystemInfo(call) => {
             rust.push_str("{ ");

@@ -203,6 +203,27 @@ defmodule NativeEtsTablesContract do
     IO.inspect(:ets.select(table, [{{:"$1", :last}, [], [{:const, "last"}]}]) === [])
     IO.inspect(:ets.select(table, [{{:"$1", :ordered}, [], [{:const, "last"}]}]) === ["last"])
     IO.inspect(:ets.select(table, [{{:"$1", :ordered}, [], [{:is_atom, :"$1"}]}]) === [true])
+    Process.put(:ets_result, :record)
+    IO.inspect(dynamic_select(table) === [{:last, :ordered}])
+    Process.put(:ets_result, :projection)
+    IO.inspect(dynamic_select(table) === [:ordered])
+    Process.put(:ets_result, :constant)
+    IO.inspect(dynamic_select(table) === ["selected"])
+    Process.put(:ets_result, :none)
+    IO.inspect(dynamic_select(table) === [])
+  end
+
+  defp dynamic_select(table) do
+    :ets.select(table, selected_spec(Process.get(:ets_result)))
+  end
+
+  defp selected_spec(mode) do
+    case mode do
+      :record -> [{{:last, :_}, [], [:"$_"]}]
+      :projection -> [{{:last, :"$1"}, [], [:"$1"]}]
+      :constant -> [{{:last, :_}, [], [{:const, "selected"}]}]
+      _ -> []
+    end
   end
 
   defp invalid_select(table, spec) do

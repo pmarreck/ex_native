@@ -586,6 +586,25 @@
         done
         cp ${systemInformationApp.src}/reachability.json "$out/reachability.json"
       '';
+      portableTermHashApp = applicationFor ./tests/stdlib/native "portable_term_hash"
+        "NativePortableTermHashContract.main/0" bigintVendor;
+      portableTermHashEvidence = pkgs.runCommand "exnative-portable-term-hash-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/native/portable_term_hash.ex} \
+          -e 'NativePortableTermHashContract.main()' > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${portableTermHashApp} > "$out/native.out"
+        diff -u "$out/beam.out" "$out/native.out"
+        report=${portableTermHashApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("erlang.phash2/1") and has("erlang.phash2/2"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       etsTablesApp = applicationTargetWith "actor" ./tests/stdlib/native "ets_tables"
         "NativeEtsTablesContract.main/0" { actorVendor = actorBigintVendor; };
       etsTablesEvidence = pkgs.runCommand "exnative-ets-tables-evidence" {
@@ -3507,6 +3526,7 @@
         inherit uniqueIntegerEvidence;
         inherit tupleUpdateEvidence;
         inherit systemInformationEvidence;
+        inherit portableTermHashEvidence;
         inherit etsTablesEvidence;
         inherit processTimerEvidence;
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;

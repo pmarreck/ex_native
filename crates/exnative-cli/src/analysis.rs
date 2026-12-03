@@ -417,6 +417,7 @@ pub enum Adapter {
     },
     ConvertTimeUnit,
     SystemInfo(SystemInfoQuery),
+    PortableTermHash(bool),
     UniqueInteger(bool),
     // erlang:integer_to_list/1,2, to which Elixir's compiler inlines
     // Integer.to_charlist/1,2: the formatted digits as a charlist.
@@ -983,6 +984,7 @@ impl Adapter {
                 unit: true,
             }),
             ("erlang", "convert_time_unit", 3) => Some(Self::ConvertTimeUnit),
+            ("erlang", "phash2", 1 | 2) => Some(Self::PortableTermHash(id.arity == 2)),
             (module @ ("erlang" | "System"), name, arity)
                 if SystemInfoQuery::resolve(module, name, arity).is_some() =>
             {
@@ -1519,6 +1521,8 @@ impl Adapter {
             } => "erlang.system_time/1",
             Self::ConvertTimeUnit => "erlang.convert_time_unit/3",
             Self::SystemInfo(query) => query.name(),
+            Self::PortableTermHash(false) => "erlang.phash2/1",
+            Self::PortableTermHash(true) => "erlang.phash2/2",
             Self::UniqueInteger(false) => "erlang.unique_integer/0",
             Self::UniqueInteger(true) => "erlang.unique_integer/1",
             Self::FormatIntegerCharlist => "Integer.to_charlist/1",
@@ -1746,6 +1750,7 @@ impl Adapter {
             | Self::FormatIntegerCharlistRadix => "integer-formatting",
             Self::ClockTime { .. } | Self::ConvertTimeUnit => "time",
             Self::SystemInfo(_) => "system-information",
+            Self::PortableTermHash(_) => "portable-term-hash",
             Self::UniqueInteger(_) => "unique-integer",
             Self::Compare(_) => "comparison",
             Self::TypePredicate(_) => "type-predicates",
@@ -2795,6 +2800,9 @@ impl TypedExpr {
                 list, key, default, ..
             } => (from_ref(list), from_ref(key), default.as_deref()),
             ExprKind::SystemInfo(call) => (&[], &[], call.item.as_deref()),
+            ExprKind::PortableTermHash { term, range } => {
+                (from_ref(term.as_ref()), &[], range.as_deref())
+            }
             ExprKind::Binary(_)
             | ExprKind::RegexVersion { .. }
             | ExprKind::RegexProgram { .. }
@@ -3267,6 +3275,10 @@ fn has_iso_calendar_inspection(module: &str, values: &[(&String, TypedExpr)]) ->
 }
 
 pub enum ExprKind {
+    PortableTermHash {
+        term: Box<TypedExpr>,
+        range: Option<Box<TypedExpr>>,
+    },
     RegexVersion {
         elixir: bool,
     },
@@ -9968,6 +9980,23 @@ impl Analyzer<'_> {
                 (result, ExprKind::RegexVersion { elixir })
             }
             Adapter::SystemInfo(query) => self.system_information(query, args.next())?,
+            Adapter::PortableTermHash(explicit_range) => {
+                let term = args.next().expect("phash2 term");
+                if !self.shapes.is_portable_hash_term(term.ty) {
+                    return Err(self.reject(
+                        "EXN-TERM-HASH-UNSUPPORTED",
+                        "portable term hashing needs a supported data layout",
+                        &term.span,
+                    ));
+                }
+                (
+                    Type::Integer,
+                    ExprKind::PortableTermHash {
+                        term: Box::new(term),
+                        range: explicit_range.then(|| Box::new(args.next().expect("phash2 range"))),
+                    },
+                )
+            }
             Adapter::UniqueInteger(options) => (
                 Type::Integer,
                 ExprKind::UniqueInteger(options.then(|| Box::new(args.next().unwrap()))),

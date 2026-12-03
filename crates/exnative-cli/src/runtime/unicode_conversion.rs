@@ -17,6 +17,23 @@ fn latin1_to_utf8(value: Binary) -> Binary {
     Binary::from_buffer(text.into_bytes())
 }
 
+fn utf8_to_latin1(value: Binary) -> (Binary, Option<(&'static str, Binary)>) {
+    let (valid, failure) = unicode_binary_prefix(value.clone());
+    if valid.as_bytes().is_ascii() {
+        return (valid, failure);
+    }
+    let text = std::str::from_utf8(valid.as_bytes()).expect("validated UTF-8 prefix");
+    let mut bytes = Vec::with_capacity(text.len());
+    for (offset, character) in text.char_indices() {
+        let Ok(byte) = u8::try_from(character as u32) else {
+            let rest = value.byte_slice(offset, value.byte_length() - offset);
+            return (Binary::from_buffer(bytes), Some(("error", rest)));
+        };
+        bytes.push(byte);
+    }
+    (Binary::from_buffer(bytes), failure)
+}
+
 fn unicode_integer_prefix<T>(
     source: &List<T>,
     max: u32,

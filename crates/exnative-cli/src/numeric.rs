@@ -627,6 +627,7 @@ impl Proof<'_> {
             | ExprKind::DynamicTupleSet(_)
             | ExprKind::ProcessInfo(_)
             | ExprKind::SystemInfo(_)
+            | ExprKind::PortableTermHash { .. }
             | ExprKind::UnicodeConversion(_)
             | ExprKind::ErlangRaise { .. }
             | ExprKind::RaiseKeyError { .. }

@@ -2,6 +2,13 @@ use crate::analysis::{FunctionId, Type};
 use crate::wire::StructInspection;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum EncodedTerm {
+    MapKey,
+    Ets,
+    PortableHash,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Shape {
     Union(Vec<Type>),
@@ -624,36 +631,41 @@ impl Shapes {
     }
 
     pub fn is_map_key(&self, ty: Type) -> bool {
-        self.is_encoded_term(ty, false)
+        self.is_encoded_term(ty, EncodedTerm::MapKey)
     }
 
     pub fn is_ets_term(&self, ty: Type) -> bool {
-        self.is_encoded_term(ty, true)
+        self.is_encoded_term(ty, EncodedTerm::Ets)
     }
 
-    fn is_encoded_term(&self, ty: Type, actor_terms: bool) -> bool {
+    pub fn is_portable_hash_term(&self, ty: Type) -> bool {
+        self.is_encoded_term(ty, EncodedTerm::PortableHash)
+    }
+
+    fn is_encoded_term(&self, ty: Type, kind: EncodedTerm) -> bool {
         match self.get(ty) {
-            Some(Shape::Map(fields, _)) if actor_terms => fields.is_none_or(|(key, value)| {
-                self.is_encoded_term(key, true) && self.is_encoded_term(value, true)
-            }),
+            Some(Shape::Map(fields, _)) if kind != EncodedTerm::MapKey => {
+                fields.is_none_or(|(key, value)| {
+                    self.is_encoded_term(key, kind) && self.is_encoded_term(value, kind)
+                })
+            }
             Some(Shape::Union(members) | Shape::Tuple(members)) => members
                 .iter()
-                .all(|&member| self.is_encoded_term(member, actor_terms)),
+                .all(|&member| self.is_encoded_term(member, kind)),
             Some(Shape::List(element)) => {
-                element.is_none_or(|element| self.is_encoded_term(element, actor_terms))
+                element.is_none_or(|element| self.is_encoded_term(element, kind))
             }
             Some(Shape::ListPrefix { element, .. } | Shape::RecursiveList(element)) => {
-                self.is_encoded_term(*element, actor_terms)
+                self.is_encoded_term(*element, kind)
             }
             Some(Shape::ImproperCons { head, tail }) => {
-                self.is_encoded_term(*head, actor_terms) && self.is_encoded_term(*tail, actor_terms)
+                self.is_encoded_term(*head, kind) && self.is_encoded_term(*tail, kind)
             }
             Some(Shape::ImproperList { item, terminal }) => {
-                self.is_encoded_term(*item, actor_terms)
-                    && self.is_encoded_term(*terminal, actor_terms)
+                self.is_encoded_term(*item, kind) && self.is_encoded_term(*terminal, kind)
             }
             Some(Shape::ActorPid | Shape::ActorReference | Shape::BinaryPatternReference) => {
-                actor_terms
+                kind == EncodedTerm::Ets
             }
             _ => ty == Type::BinaryList || ty.comparison_rank().is_some(),
         }
