@@ -125,13 +125,13 @@ fn binary_to_charlist<T>(
     codepoint: impl Fn(char) -> T,
 ) -> Result<List<T>, RuntimeError> {
     let bytes = value.as_bytes();
-    let text = std::str::from_utf8(bytes).map_err(|error| {
-        let reason = if error.error_len().is_none() {
+    let text = utf8_prefix(bytes).map_err(|error| {
+        let reason = if error.incomplete {
             "incomplete"
         } else {
             "invalid"
         };
-        RuntimeError::UnicodeConversion(encoding_error(reason, &bytes[error.valid_up_to()..]))
+        RuntimeError::UnicodeConversion(encoding_error(reason, &bytes[error.offset..]))
     })?;
     let chars: Vec<_> = text.chars().map(codepoint).collect();
     Ok(List::from_values(chars.into_iter()))

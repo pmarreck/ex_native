@@ -625,6 +625,9 @@ impl Proof<'_> {
             | ExprKind::Dictionary { .. }
             | ExprKind::TupleSet { .. }
             | ExprKind::DynamicTupleSet(_)
+            | ExprKind::ProcessInfo(_)
+            | ExprKind::SystemInfo(_)
+            | ExprKind::UnicodeConversion(_)
             | ExprKind::ErlangRaise { .. }
             | ExprKind::RaiseKeyError { .. }
             | ExprKind::RaiseException { .. }
@@ -636,6 +639,8 @@ impl Proof<'_> {
                 Ok(None)
             }
             ExprKind::Binary(_)
+            | ExprKind::RegexVersion { .. }
+            | ExprKind::ActorList { .. }
             | ExprKind::ForeignCallbackArg(_)
             | ExprKind::RegexProgram { .. }
             | ExprKind::FunctionRef
@@ -659,6 +664,9 @@ impl Proof<'_> {
             | ExprKind::EnvValue
             | ExprKind::Argv => Ok(None),
             ExprKind::BadArity {
+                arguments: value, ..
+            }
+            | ExprKind::UndefinedMfa {
                 arguments: value, ..
             }
             | ExprKind::BadFunction(value)

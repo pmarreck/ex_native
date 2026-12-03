@@ -51,6 +51,11 @@ enum RuntimeError {
     },
     BadFunction(String),
     BadArity(Box<BadArityFailure>),
+    UndefinedMfa {
+        module: &'static str,
+        function: &'static str,
+        arity: usize,
+    },
     Key(String),
     MapKey {
         key: &'static str,
@@ -88,6 +93,7 @@ enum RuntimeError {
     BifArgument(&'static str),
     UnsupportedEtsMatchExpression,
     UnsupportedActorOption(&'static str),
+    UnsupportedRuntimeInformation,
     // erlang:error/1 with a reason Elixir does not convert: the inspected
     // term, or the term itself when a catch site needs it.
     Erlang(String),
@@ -263,6 +269,7 @@ impl RuntimeError {
             | Self::TypedFunctionClause { .. } => "FunctionClauseError",
             Self::BadFunction(_) => "BadFunctionError",
             Self::BadArity(_) => "BadArityError",
+            Self::UndefinedMfa { .. } => "UndefinedFunctionError",
             Self::Key(_) | Self::MapKey { .. } | Self::KeyStruct(_) => "KeyError",
             Self::Exception(exception) => exception.module,
             Self::BadMap(_) => "BadMapError",
@@ -278,6 +285,7 @@ impl RuntimeError {
             Self::Io(_)
             | Self::UnsupportedEtsMatchExpression
             | Self::UnsupportedActorOption(_)
+            | Self::UnsupportedRuntimeInformation
             | Self::IntegerInvariant
             | Self::AtomWordInvariant
             | Self::Thrown(_)
@@ -573,6 +581,11 @@ impl std::fmt::Display for RuntimeError {
             Self::ActorTerminated(reason) => write!(formatter, "** (exit) {reason}"),
             Self::ActorPanicked => formatter.write_str("actor application root panicked"),
             Self::BadFunction(value) => write!(formatter, "** (BadFunctionError) {}", bad_function_message(value)),
+            Self::UndefinedMfa { module, function, arity } => write!(
+                formatter,
+                "** (UndefinedFunctionError) function {}.{function}/{arity} is undefined or private",
+                inspect_atom(module),
+            ),
             Self::BadArity(error) => {
                 let BadArityFailure { function, arity, count, arguments, .. } = error.as_ref();
                 write!(formatter, "** (BadArityError) {function} with arity {arity} called with ")?;
@@ -593,6 +606,7 @@ impl std::fmt::Display for RuntimeError {
             Self::BifArgument(details) => write!(formatter, "** (ArgumentError) errors were found at the given arguments:\n\n{details}"),
             Self::UnsupportedEtsMatchExpression => formatter.write_str("error[EXN-UNSUPPORTED]: ETS match specification expression is outside the supported native subset"),
             Self::UnsupportedActorOption(detail) => write!(formatter, "error[EXN-ACTOR-UNSUPPORTED]: {detail}"),
+            Self::UnsupportedRuntimeInformation => formatter.write_str("error[EXN-ERTS-UNSUPPORTED]: system information item has no native adapter"),
             Self::Erlang(reason) => write!(formatter, "** (ErlangError) Erlang error: {reason}"),
             Self::TypedErlang(reason) => write!(formatter, "** (ErlangError) Erlang error: {reason:?}"),
             Self::IntegerInvariant => {

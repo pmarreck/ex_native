@@ -1,4 +1,4 @@
-{ pkgs, rustSpec, compilerSources, compilerVendor, unicodeCaseData, revision, arch ? "amd64" }:
+{ pkgs, rustSpec, compilerSources, compilerVendor, unicodeCaseData, otpRelease, revision, arch ? "amd64" }:
 let
   amd64 = pkgs.pkgsCross.mingw-msvcrt-x86_64;
   targets = {
@@ -40,6 +40,7 @@ pkgs.stdenv.mkDerivation {
   EXN_BUILD_VARIANT = "";
   EXN_BUILD_REVISION = revision;
   EXN_UNICODE_CASE_DATA = unicodeCaseData;
+  EXN_OTP_RELEASE = otpRelease;
   "CARGO_TARGET_${targetEnv}_LINKER" = linker;
   "CARGO_TARGET_${targetEnv}_RUSTFLAGS" =
     "-Ctarget-feature=+crt-static -Clink-arg=-static -Clink-arg=-Wl,--no-insert-timestamp ${flags} --remap-path-prefix=${compilerVendor}=/exnative-compiler-vendor";

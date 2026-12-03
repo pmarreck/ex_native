@@ -101,7 +101,22 @@ fn parse_worker_count(name: &str, value: &OsStr) -> io::Result<NonZeroUsize> {
         })
 }
 
-fn worker_count() -> io::Result<Option<NonZeroUsize>> {
+#[derive(Clone, Copy)]
+struct SchedulerCount {
+    total: NonZeroUsize,
+    online: NonZeroUsize,
+}
+
+impl SchedulerCount {
+    fn all_online(count: NonZeroUsize) -> Self {
+        Self {
+            total: count,
+            online: count,
+        }
+    }
+}
+
+fn worker_count() -> io::Result<Option<SchedulerCount>> {
     const ERLANG_OPTIONS: [&str; 4] = [
         "ERL_ZFLAGS",
         "ERL_FLAGS",
@@ -109,7 +124,9 @@ fn worker_count() -> io::Result<Option<NonZeroUsize>> {
         "ERL_AFLAGS",
     ];
     if let Some(value) = std::env::var_os("EXN_WORKER_THREADS") {
-        return parse_worker_count("EXN_WORKER_THREADS", &value).map(Some);
+        return parse_worker_count("EXN_WORKER_THREADS", &value)
+            .map(SchedulerCount::all_online)
+            .map(Some);
     }
     if let Some(count) = ERLANG_OPTIONS
         .iter()
@@ -118,14 +135,19 @@ fn worker_count() -> io::Result<Option<NonZeroUsize>> {
         return Ok(Some(count));
     }
     if let Some(value) = std::env::var_os("TOKIO_WORKER_THREADS") {
-        return parse_worker_count("TOKIO_WORKER_THREADS", &value).map(Some);
+        return parse_worker_count("TOKIO_WORKER_THREADS", &value)
+            .map(SchedulerCount::all_online)
+            .map(Some);
     }
     option_env!("EXN_ACTOR_DEFAULT_WORKERS")
-        .map(|value| parse_worker_count("built-in worker default", OsStr::new(value)))
+        .map(|value| {
+            parse_worker_count("built-in worker default", OsStr::new(value))
+                .map(SchedulerCount::all_online)
+        })
         .transpose()
 }
 
-fn erl_worker_count(flags: &str) -> Option<NonZeroUsize> {
+fn erl_worker_count(flags: &str) -> Option<SchedulerCount> {
     // Erlang accepts quoted arguments and backslash escapes outside quotes.
     let mut args = Vec::new();
     let mut argument = String::new();
@@ -154,13 +176,13 @@ fn erl_worker_count(flags: &str) -> Option<NonZeroUsize> {
         .windows(2)
         .rfind(|pair| pair[0] == "+S")?;
     match pair[1].split_once(':') {
-        Some(("", online)) => online.parse().ok(),
+        Some(("", online)) => online.parse().ok().map(SchedulerCount::all_online),
         Some((total, online)) => {
             let total = total.parse::<NonZeroUsize>().ok()?;
             let online = online.parse::<NonZeroUsize>().ok()?;
-            (online <= total).then_some(online)
+            (online <= total).then_some(SchedulerCount { total, online })
         }
-        None => pair[1].parse().ok(),
+        None => pair[1].parse().ok().map(SchedulerCount::all_online),
     }
 }
 
@@ -227,7 +249,10 @@ fn run_actor_runtime<M, R: ExitReason, D: Default, T>(
         bool,
     ) -> io::Result<(RootOutcome<T, R>, bool)>,
 ) -> io::Result<RootOutcome<T, R>> {
-    let workers = worker_count()?.or_else(|| std::thread::available_parallelism().ok());
+    let configured = worker_count()?;
+    let workers = configured
+        .map(|count| count.online)
+        .or_else(|| std::thread::available_parallelism().ok());
     let single_worker = workers.is_some_and(|workers| workers.get() == 1);
     let mut builder = if single_worker {
         // Run the root and its children on one scheduler. Moving every reply
@@ -243,10 +268,13 @@ fn run_actor_runtime<M, R: ExitReason, D: Default, T>(
     #[cfg(any(feature = "tcp", feature = "udp"))]
     builder.enable_io();
     let runtime = builder.enable_time().build()?;
+    let online = runtime.metrics().num_workers();
+    let schedulers = (configured.map_or(online, |count| count.total.get()), online);
     install_actor_panic_hook();
     static RUNTIMES: AtomicU64 = AtomicU64::new(1);
     let system = Arc::new(ActorSystem {
         identity: fresh_id(&RUNTIMES)?,
+        schedulers,
         next_process: AtomicU64::new(ROOT_PROCESS),
         next_reference: AtomicU64::new(1),
         #[cfg(feature = "actor-aliases")]
@@ -336,6 +364,7 @@ fn fresh_id(next: &AtomicU64) -> io::Result<u64> {
 
 struct ActorSystem<M, R: ExitReason> {
     identity: u64,
+    schedulers: (usize, usize),
     next_process: AtomicU64,
     next_reference: AtomicU64,
     #[cfg(feature = "actor-aliases")]
@@ -595,6 +624,36 @@ pub struct Actor<M, R: ExitReason = &'static str, D = ()> {
 }
 
 impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
+    pub fn scheduler_count(&self, online: bool) -> usize {
+        if online {
+            self.system.schedulers.1
+        } else {
+            self.system.schedulers.0
+        }
+    }
+
+    pub fn local_processes(&self) -> Vec<ActorId> {
+        self.system
+            .tasks
+            .lock()
+            .unwrap()
+            .endpoints
+            .values()
+            .map(|process| process.endpoint.id())
+            .collect()
+    }
+
+    pub fn registered_names(&self) -> Vec<&'static str> {
+        self.system
+            .tasks
+            .lock()
+            .unwrap()
+            .names
+            .keys()
+            .copied()
+            .collect()
+    }
+
     fn new(system: Arc<ActorSystem<M, R>>) -> io::Result<Self> {
         let id = ActorId {
             runtime: system.identity,

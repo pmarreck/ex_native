@@ -17,16 +17,20 @@ mod map_keys;
 mod maps;
 mod moves;
 mod order;
+mod process_info;
 mod process_monitor;
 mod process_spawn;
 mod process_timer;
 mod references;
 mod resource;
+mod split_keyword;
 mod supervisor;
+mod system_info;
 mod tail;
 mod tcp;
 mod tuple_set;
 mod udp;
+mod unicode_conversion;
 mod unique_integer;
 mod view;
 mod window;
@@ -278,6 +282,10 @@ pub fn package(
         .capabilities
         .contains_key("trim-pattern");
     let capabilities = &program.reachability.capabilities;
+    if capabilities.contains_key("split-keyword-options") {
+        rust.push_str(include_str!("runtime/split_keyword.rs"));
+        rust.push('\n');
+    }
     if capabilities.contains_key("unique-integer") {
         rust.push_str(include_str!("runtime/unique_integer.rs"));
         rust.push('\n');
@@ -437,6 +445,7 @@ pub fn package(
             || integer_prefix
             || bit_runtime
             || regex_replace
+            || capabilities.contains_key("regex-version")
             || regex_split
             || regex_escape
             || binary_part
@@ -778,12 +787,18 @@ pub fn package(
         }
     }
     if chardata {
+        rust.push_str(include_str!("runtime/utf8_prefix.rs"));
+        rust.push('\n');
         rust.push_str(include_str!("runtime/chardata.rs"));
         rust.push('\n');
         if bigint {
             rust.push_str(include_str!("runtime/chardata_big.rs"));
             rust.push('\n');
         }
+    }
+    if capabilities.contains_key("unicode-character-conversion") {
+        rust.push_str(include_str!("runtime/unicode_conversion.rs"));
+        rust.push('\n');
     }
     if myers_difference {
         rust.push_str(include_str!("runtime/myers_difference.rs"));
@@ -1184,6 +1199,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         }
         rust.push_str("\nmod actor_runtime {\n");
         rust.push_str(include_str!("runtime/actor.rs"));
+        if capabilities.contains_key("actor-process-info") {
+            rust.push_str(include_str!("runtime/process_info.rs"));
+        }
         if capabilities.contains_key("ets") {
             rust.push_str("\ntype EtsValue = super::EtsValue;\nmod ets {\n");
             rust.push_str(include_str!("runtime/ets.rs"));
@@ -3376,6 +3394,20 @@ fn expression<'a>(
             let error = sourced_error(error, origin, &expr.span, representation);
             write!(rust, "; return Err({error}); }}").unwrap();
         }
+        ExprKind::UndefinedMfa {
+            module,
+            function,
+            arguments,
+        } => {
+            rust.push_str("{ let _actual_arguments = ");
+            expression(arguments, indices, rust, line, mappings, representation);
+            let arity = match representation.shapes.list_element(arguments.ty) {
+                Some(None) => "0",
+                Some(Some(_)) => "_actual_arguments.len()",
+                None => unreachable!("undefined MFA only receives a proper argument list"),
+            };
+            write!(rust, "; return Err(RuntimeError::UndefinedMfa {{ module: {module:?}, function: {function:?}, arity: {arity} }}); }}").unwrap();
+        }
         ExprKind::BadArity {
             function,
             arity,
@@ -3456,12 +3488,28 @@ fn expression<'a>(
                 ") { \"true\" } else { return Err(RuntimeError::ProcessArgument(\"not a pid\")); }",
             );
         }
+        ExprKind::ActorList { names } => {
+            let method = if *names {
+                "registered_names"
+            } else {
+                "local_processes"
+            };
+            write!(rust, "List::from_values(_actor.{method}().into_iter())").unwrap();
+        }
         ExprKind::ActorWhereis(name, pid) => {
             rust.push_str("match _actor.whereis(");
             expression(name, indices, rust, line, mappings, representation);
             let found = coerce("_pid", *pid, expr.ty, representation.shapes);
             let missing = coerce("\"nil\"", Type::Atom, expr.ty, representation.shapes);
             write!(rust, ") {{ Some(_pid) => {found}, None => {missing} }}").unwrap();
+        }
+        ExprKind::ProcessInfo(call) => {
+            rust.push_str("{ let _pid = ");
+            expression(&call.pid, indices, rust, line, mappings, representation);
+            rust.push_str("; let _item = ");
+            expression(&call.item, indices, rust, line, mappings, representation);
+            let info = process_info::process_info(call, expr.ty, representation);
+            write!(rust, "; {info} }}").unwrap();
         }
         ExprKind::ActorMonitor {
             target,
@@ -3874,6 +3922,17 @@ fn expression<'a>(
                 "; let (Some(_tag), Some(_reference)) = ({tag}, {reference}) else {{ return Err(invalid_binary_pattern(2)); }};
                  _reference.needles(_tag)? }}").unwrap();
         }
+        ExprKind::UnicodeConversion(call) => {
+            rust.push_str("{ let _unicode_input = ");
+            expression(&call.value, indices, rust, line, mappings, representation);
+            rust.push_str("; ");
+            rust.push_str(&unicode_conversion::conversion(
+                call,
+                expr.ty,
+                representation,
+            ));
+            rust.push_str(" }");
+        }
         ExprKind::UnicodeNormalization {
             form,
             value,
@@ -4164,6 +4223,23 @@ fn expression<'a>(
             rust.push_str("{ let _float = ");
             expression(value, indices, rust, line, mappings, representation);
             rust.push_str("; format_float_scientific(f64::from_bits(_float.0)) }");
+        }
+        ExprKind::RegexVersion { elixir } => {
+            if *elixir {
+                rust.push_str(r#"crate::ExnShared::new((Binary::from_buffer(regex_runtime::regex_version()?), if cfg!(target_endian = "little") { "little" } else { "big" }))"#);
+            } else {
+                rust.push_str("Binary::from_buffer(regex_runtime::regex_version()?)");
+            }
+        }
+        ExprKind::SystemInfo(call) => {
+            rust.push_str("{ ");
+            if let Some(item) = &call.item {
+                rust.push_str("let _system_info_item = ");
+                expression(item, indices, rust, line, mappings, representation);
+                rust.push_str("; ");
+            }
+            rust.push_str(&system_info::information(call, expr.ty, representation));
+            rust.push_str(" }");
         }
         ExprKind::UniqueInteger(options) => {
             rust.push_str("{ ");
@@ -4590,34 +4666,28 @@ fn expression<'a>(
         ExprKind::SplitPattern {
             text,
             pattern,
-            parts,
-            trim,
+            options,
             empty_pattern,
-            alternatives,
         } => {
-            if *alternatives {
-                rust.push_str("{ let _text = ");
-                expression(text, indices, rust, line, mappings, representation);
-                rust.push_str("; let _pattern = ");
-                expression(pattern, indices, rust, line, mappings, representation);
-                let needles = binary_pattern::split_needles("_pattern", pattern.ty, representation);
-                write!(
-                    rust,
-                    "; split_pattern_list(&_text, &({needles}), {parts:?}, {trim})? }}"
-                )
-                .unwrap();
-            } else {
-                let function = if *empty_pattern {
-                    "split_grapheme_pattern"
-                } else {
-                    "split_pattern"
-                };
-                write!(rust, "{function}(&(").unwrap();
-                expression(text, indices, rust, line, mappings, representation);
-                rust.push_str("), &(");
-                expression(pattern, indices, rust, line, mappings, representation);
-                write!(rust, "), {parts:?}, {trim})").unwrap();
-            }
+            rust.push_str("{ let _text = ");
+            expression(text, indices, rust, line, mappings, representation);
+            rust.push_str("; let _pattern = ");
+            expression(pattern, indices, rust, line, mappings, representation);
+            rust.push_str("; ");
+            let literal = match options {
+                crate::analysis::StringSplitSettings::Static { parts, trim } => {
+                    Some((*parts, *trim))
+                }
+                crate::analysis::StringSplitSettings::Keyword(options) => {
+                    rust.push_str("let _keyword = ");
+                    expression(options, indices, rust, line, mappings, representation);
+                    let settings = split_keyword::options(options.ty, representation);
+                    write!(rust, "; let _options: SplitKeywordOptions = {settings}; ").unwrap();
+                    None
+                }
+            };
+            let split = split_keyword::split(pattern.ty, *empty_pattern, literal, representation);
+            write!(rust, "{split} }}").unwrap();
         }
         ExprKind::StringCase {
             value,

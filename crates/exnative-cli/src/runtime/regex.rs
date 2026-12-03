@@ -15,6 +15,7 @@ pub(super) fn regex_offset(offset: i64) -> Result<usize, RuntimeError> {
 
 #[link(name = "pcre2-8", kind = "static")]
 unsafe extern "C" {
+    fn pcre2_config_8(setting: u32, output: *mut c_void) -> c_int;
     fn pcre2_compile_8(
         pattern: *const u8,
         length: usize,
@@ -44,6 +45,26 @@ unsafe extern "C" {
     fn pcre2_get_ovector_pointer_8(data: *mut c_void) -> *const usize;
     fn pcre2_pattern_info_8(pattern: *const c_void, info: u32, output: *mut c_void) -> c_int;
     fn pcre2_get_error_message_8(error: c_int, buffer: *mut u8, length: usize) -> c_int;
+}
+
+pub(super) fn regex_version() -> Result<Vec<u8>, RuntimeError> {
+    const VERSION: u32 = 11;
+    // SAFETY: A null output requests the version buffer length in 8-bit code units.
+    let needed = unsafe { pcre2_config_8(VERSION, null_mut()) };
+    let capacity = usize::try_from(needed)
+        .ok()
+        .and_then(|length| length.checked_add(1))
+        .ok_or(RuntimeError::RegexOptions)?;
+    let mut bytes = vec![0; capacity];
+    // SAFETY: The buffer holds the queried number of code units plus a terminator.
+    let written = unsafe { pcre2_config_8(VERSION, bytes.as_mut_ptr().cast()) };
+    let length = usize::try_from(written)
+        .ok()
+        .and_then(|length| length.checked_sub(1))
+        .filter(|&end| bytes.get(end) == Some(&0))
+        .ok_or(RuntimeError::RegexOptions)?;
+    bytes.truncate(length);
+    Ok(bytes)
 }
 
 struct RegexCompileContext(NonNull<c_void>);

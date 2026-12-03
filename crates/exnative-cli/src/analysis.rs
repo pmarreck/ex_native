@@ -17,6 +17,8 @@ pub use ets::{EtsCall, EtsOperation};
 pub use tuple_set::DynamicTupleSet;
 mod ets;
 mod ets_projection;
+mod process_info;
+pub use process_info::{ProcessInfoCall, ProcessInfoItem};
 mod exception;
 mod filename;
 mod gen_server;
@@ -28,14 +30,19 @@ mod list_sort;
 pub(crate) mod map_update;
 mod maps;
 mod math;
+mod mfa_apply;
 mod pattern;
 mod stream;
 mod supervisor;
+mod system_info;
+pub use system_info::{SystemInfoCall, SystemInfoItem, SystemInfoQuery};
 mod tail;
 mod tcp;
 mod tuple_set;
 mod udp;
 mod unicode_adapter;
+mod unicode_conversion;
+pub use unicode_conversion::{UnicodeConversion, UnicodeConversionCall};
 
 use crate::compare::Comparison;
 use crate::contracts::Contract;
@@ -217,6 +224,13 @@ pub enum Adapter {
     ActorRegister,
     ActorUnregister,
     ActorWhereis,
+    ActorList {
+        names: bool,
+        elixir: bool,
+    },
+    ActorInfo {
+        elixir: bool,
+    },
     ActorMonitor {
         direct: bool,
         options: bool,
@@ -320,6 +334,7 @@ pub enum Adapter {
     CompileBinaryPattern,
     BinaryPatternNeedles,
     UnicodeNormalization(unicode_normalization::Form),
+    UnicodeConversion(UnicodeConversion),
     StringMyersDifference,
     GraphemeRange(GraphemeRange),
     Regex(RegexCall),
@@ -327,6 +342,9 @@ pub enum Adapter {
         options: bool,
     },
     RegexNames,
+    RegexVersion {
+        elixir: bool,
+    },
     RegexEscape,
     RegexReplace {
         options: bool,
@@ -359,6 +377,7 @@ pub enum Adapter {
     FunctionArity,
     HasFunctionArity,
     FunctionApply,
+    MfaApply,
     ListPredicate(ListPredicate),
     ListMember,
     ListMyers {
@@ -397,6 +416,7 @@ pub enum Adapter {
         unit: bool,
     },
     ConvertTimeUnit,
+    SystemInfo(SystemInfoQuery),
     UniqueInteger(bool),
     // erlang:integer_to_list/1,2, to which Elixir's compiler inlines
     // Integer.to_charlist/1,2: the formatted digits as a charlist.
@@ -644,6 +664,24 @@ impl Adapter {
             ("Process", "register", 2) => Some(Self::ActorRegister),
             ("Process" | "erlang", "unregister", 1) => Some(Self::ActorUnregister),
             ("Process", "whereis", 1) => Some(Self::ActorWhereis),
+            ("erlang", "processes", 0) => Some(Self::ActorList {
+                names: false,
+                elixir: false,
+            }),
+            ("erlang", "registered", 0) => Some(Self::ActorList {
+                names: true,
+                elixir: false,
+            }),
+            ("Process", "list", 0) => Some(Self::ActorList {
+                names: false,
+                elixir: true,
+            }),
+            ("Process", "registered", 0) => Some(Self::ActorList {
+                names: true,
+                elixir: true,
+            }),
+            ("erlang", "process_info", 2) => Some(Self::ActorInfo { elixir: false }),
+            ("Process", "info", 2) => Some(Self::ActorInfo { elixir: true }),
             ("Process", "monitor", arity @ (1 | 2)) => Some(Self::ActorMonitor {
                 direct: false,
                 options: arity == 2,
@@ -710,8 +748,11 @@ impl Adapter {
                 Some(Self::StringUnicodeFunction("String.equivalent?/2"))
             }
             ("String", "normalize", 2) => Some(Self::StringUnicodeFunction("String.normalize/2")),
-            ("unicode", function, 1) => {
-                unicode_normalization::Form::for_erlang(function).map(Self::UnicodeNormalization)
+            ("unicode", function, 1) => unicode_normalization::Form::for_erlang(function)
+                .map(Self::UnicodeNormalization)
+                .or_else(|| UnicodeConversion::resolve(function, 1).map(Self::UnicodeConversion)),
+            ("unicode", function, 3) => {
+                UnicodeConversion::resolve(function, 3).map(Self::UnicodeConversion)
             }
             ("binary", "compile_pattern", 1) => Some(Self::CompileBinaryPattern),
             ("exnative_bif", "binary_pattern_needles", 2) => Some(Self::BinaryPatternNeedles),
@@ -728,6 +769,8 @@ impl Adapter {
             ("Regex", "source", 1) => Some(Self::RegexField { options: false }),
             ("Regex", "opts", 1) => Some(Self::RegexField { options: true }),
             ("Regex", "names", 1) => Some(Self::RegexNames),
+            ("Regex", "version", 0) => Some(Self::RegexVersion { elixir: true }),
+            ("re", "version", 0) => Some(Self::RegexVersion { elixir: false }),
             ("Regex", "escape", 1) => Some(Self::RegexEscape),
             ("Regex", "run", 2) => Some(Self::Regex(RegexCall::Run)),
             ("Regex", "replace", 3) => Some(Self::RegexReplace { options: false }),
@@ -900,6 +943,7 @@ impl Adapter {
             ("erlang", "fun_info", 2) => Some(Self::FunctionArity),
             ("erlang" | "Kernel", "is_function", 2) => Some(Self::HasFunctionArity),
             ("erlang" | "Kernel", "apply", 2) => Some(Self::FunctionApply),
+            ("erlang" | "Kernel", "apply", 3) => Some(Self::MfaApply),
             ("erlang" | "Kernel", "throw", 1) => Some(Self::Transfer(TransferKind::Throw)),
             ("erlang" | "Kernel", "exit", 1) => Some(Self::Transfer(TransferKind::Exit)),
             ("Integer", "parse", arity @ (1 | 2)) => Some(Self::ParseIntegerPrefix {
@@ -939,6 +983,11 @@ impl Adapter {
                 unit: true,
             }),
             ("erlang", "convert_time_unit", 3) => Some(Self::ConvertTimeUnit),
+            (module @ ("erlang" | "System"), name, arity)
+                if SystemInfoQuery::resolve(module, name, arity).is_some() =>
+            {
+                SystemInfoQuery::resolve(module, name, arity).map(Self::SystemInfo)
+            }
             ("erlang" | "System", "unique_integer", 0 | 1) => {
                 Some(Self::UniqueInteger(id.arity == 1))
             }
@@ -1181,12 +1230,15 @@ impl Adapter {
             Self::CompileBinaryPattern => "binary.compile_pattern/1",
             Self::BinaryPatternNeedles => "exnative_bif.binary_pattern_needles/2",
             Self::UnicodeNormalization(form) => form.name(),
+            Self::UnicodeConversion(conversion) => conversion.name(),
             Self::StringMyersDifference => "String.myers_difference/2",
             Self::GraphemeRange(operation) => operation.name(),
             Self::Regex(RegexCall::RegexFirst) => "Regex.match?/2",
             Self::RegexField { options: false } => "Regex.source/1",
             Self::RegexField { options: true } => "Regex.opts/1",
             Self::RegexNames => "Regex.names/1",
+            Self::RegexVersion { elixir: true } => "Regex.version/0",
+            Self::RegexVersion { elixir: false } => "re.version/0",
             Self::RegexEscape => "Regex.escape/1",
             Self::Regex(RegexCall::Run) => "Regex.run/2",
             Self::RegexReplace { options: false } => "Regex.replace/3",
@@ -1282,6 +1334,7 @@ impl Adapter {
             Self::FunctionArity => "erlang.fun_info/2",
             Self::HasFunctionArity => "Kernel.is_function/2",
             Self::FunctionApply => "Kernel.apply/2",
+            Self::MfaApply => "erlang.apply/3",
             Self::ListPredicate(ListPredicate::FindIndex) => "Enum.find_index/2",
             Self::ListMember => "lists.member/2",
             Self::ListMyers { nested: false } => "List.myers_difference/2",
@@ -1329,6 +1382,24 @@ impl Adapter {
             Self::ActorRegister => "Process.register/2",
             Self::ActorUnregister => "Process.unregister/1",
             Self::ActorWhereis => "Process.whereis/1",
+            Self::ActorList {
+                names: false,
+                elixir: false,
+            } => "erlang.processes/0",
+            Self::ActorList {
+                names: true,
+                elixir: false,
+            } => "erlang.registered/0",
+            Self::ActorList {
+                names: false,
+                elixir: true,
+            } => "Process.list/0",
+            Self::ActorList {
+                names: true,
+                elixir: true,
+            } => "Process.registered/0",
+            Self::ActorInfo { elixir: false } => "erlang.process_info/2",
+            Self::ActorInfo { elixir: true } => "Process.info/2",
             Self::ActorMonitor {
                 direct: false,
                 options: false,
@@ -1447,6 +1518,7 @@ impl Adapter {
                 unit: true,
             } => "erlang.system_time/1",
             Self::ConvertTimeUnit => "erlang.convert_time_unit/3",
+            Self::SystemInfo(query) => query.name(),
             Self::UniqueInteger(false) => "erlang.unique_integer/0",
             Self::UniqueInteger(true) => "erlang.unique_integer/1",
             Self::FormatIntegerCharlist => "Integer.to_charlist/1",
@@ -1576,12 +1648,14 @@ impl Adapter {
             Self::Grapheme(GraphemeOp::Codepoints | GraphemeOp::NextCodepoint) => "utf8-codepoints",
             Self::Grapheme(_) | Self::GraphemeRange(_) => "unicode-grapheme",
             Self::UnicodeNormalization(_) => "unicode-normalization",
+            Self::UnicodeConversion(_) => "unicode-character-conversion",
             Self::BinaryFunction(_) => "binary-library-function",
             Self::Filename { .. } => "filename",
             Self::StringUnicodeFunction(_) => "string-unicode-function",
             Self::CompileBinaryPattern | Self::BinaryPatternNeedles => "compiled-binary-pattern",
             Self::StringMyersDifference => "unicode-grapheme",
             Self::Regex(_) | Self::RegexNames | Self::RegexReplace { .. } => "regex",
+            Self::RegexVersion { .. } => "regex-version",
             Self::RegexField { .. } => "regex-metadata",
             Self::RegexEscape => "regex-escape",
             Self::CompileRegex { .. } => "regex-compile",
@@ -1640,6 +1714,8 @@ impl Adapter {
             | Self::ActorRegister
             | Self::ActorUnregister
             | Self::ActorWhereis
+            | Self::ActorList { .. }
+            | Self::ActorInfo { .. }
             | Self::ActorMonitor { .. }
             | Self::ActorDemonitor { .. }
             | Self::ActorTimer(_)
@@ -1669,6 +1745,7 @@ impl Adapter {
             | Self::FormatIntegerCharlist
             | Self::FormatIntegerCharlistRadix => "integer-formatting",
             Self::ClockTime { .. } | Self::ConvertTimeUnit => "time",
+            Self::SystemInfo(_) => "system-information",
             Self::UniqueInteger(_) => "unique-integer",
             Self::Compare(_) => "comparison",
             Self::TypePredicate(_) => "type-predicates",
@@ -1677,7 +1754,7 @@ impl Adapter {
             Self::ArgumentException => "typed-struct",
             Self::FunctionArity => "function-introspection",
             Self::HasFunctionArity => "function-arity-test",
-            Self::FunctionApply => "function-apply",
+            Self::FunctionApply | Self::MfaApply => "function-apply",
             Self::ListPredicate(ListPredicate::FindIndex) => "enum-find-index",
             Self::ListMember => "list-membership",
             Self::ListMyers { nested: false } => "list-myers",
@@ -1930,6 +2007,11 @@ pub struct RegexSplitOptions {
     pub on: RegexCapture,
 }
 
+pub enum StringSplitSettings {
+    Static { parts: Option<usize>, trim: bool },
+    Keyword(Box<TypedExpr>),
+}
+
 #[derive(Default)]
 pub struct RegexRun {
     pub capture: RegexCapture,
@@ -2085,7 +2167,8 @@ impl Program {
     }
 
     pub fn uses_regex(&self) -> bool {
-        self.reachability.capabilities.contains_key("regex")
+        let capabilities = &self.reachability.capabilities;
+        capabilities.contains_key("regex") || capabilities.contains_key("regex-version")
     }
 
     pub fn uses_float_text(&self) -> bool {
@@ -2348,6 +2431,7 @@ impl TypedExpr {
             | ExprKind::Grapheme(_, value)
             | ExprKind::CompileBinaryPattern(value)
             | ExprKind::UnicodeNormalization { value, .. }
+            | ExprKind::UnicodeConversion(UnicodeConversionCall { value, .. })
             | ExprKind::LegacyRandomSeed(value, _)
             | ExprKind::LegacyRandomUniform(value)
             | ExprKind::BoundedRandom(value)
@@ -2357,6 +2441,9 @@ impl TypedExpr {
             | ExprKind::BooleanNot(value)
             | ExprKind::FunctionArity(value, _)
             | ExprKind::BadArity {
+                arguments: value, ..
+            }
+            | ExprKind::UndefinedMfa {
                 arguments: value, ..
             }
             | ExprKind::BadFunction(value)
@@ -2584,11 +2671,6 @@ impl TypedExpr {
                 predicate: right,
                 ..
             }
-            | ExprKind::SplitPattern {
-                text: left,
-                pattern: right,
-                ..
-            }
             | ExprKind::RegexSplit {
                 text: left,
                 regex: right,
@@ -2608,6 +2690,19 @@ impl TypedExpr {
                 from_ref(value.as_ref()),
                 options.as_deref(),
             ),
+            ExprKind::SplitPattern {
+                text,
+                pattern,
+                options,
+                ..
+            } => (
+                from_ref(text.as_ref()),
+                from_ref(pattern.as_ref()),
+                match options {
+                    StringSplitSettings::Static { .. } => None,
+                    StringSplitSettings::Keyword(value) => Some(value.as_ref()),
+                },
+            ),
             ExprKind::ActorSpawn {
                 callback,
                 body,
@@ -2617,6 +2712,11 @@ impl TypedExpr {
                 from_ref(callback.as_ref()),
                 from_ref(body.as_ref()),
                 settings.as_ref().map(|settings| &settings.option_list),
+            ),
+            ExprKind::ProcessInfo(call) => (
+                from_ref(call.pid.as_ref()),
+                from_ref(call.item.as_ref()),
+                None,
             ),
             ExprKind::RangeNew {
                 first: left,
@@ -2694,7 +2794,9 @@ impl TypedExpr {
             ExprKind::KeywordGet {
                 list, key, default, ..
             } => (from_ref(list), from_ref(key), default.as_deref()),
+            ExprKind::SystemInfo(call) => (&[], &[], call.item.as_deref()),
             ExprKind::Binary(_)
+            | ExprKind::RegexVersion { .. }
             | ExprKind::RegexProgram { .. }
             | ExprKind::Bitstring { .. }
             | ExprKind::BitBuild(_)
@@ -2708,6 +2810,7 @@ impl TypedExpr {
             | ExprKind::TryReason
             | ExprKind::CaseValue { .. }
             | ExprKind::ActorSelf
+            | ExprKind::ActorList { .. }
             | ExprKind::ActorMakeRef
             | ExprKind::ActorAlias(None)
             | ExprKind::UniqueInteger(None)
@@ -2886,6 +2989,7 @@ impl TypedExpr {
             | ExprKind::EmptyEnumeration
             | ExprKind::BadMap { .. }
             | ExprKind::BadArity { .. }
+            | ExprKind::UndefinedMfa { .. }
             | ExprKind::BadFunction(_)
             | ExprKind::TailCall { .. }
             | ExprKind::Raise(..)
@@ -3163,8 +3267,18 @@ fn has_iso_calendar_inspection(module: &str, values: &[(&String, TypedExpr)]) ->
 }
 
 pub enum ExprKind {
+    RegexVersion {
+        elixir: bool,
+    },
     Ets(EtsCall),
+    UndefinedMfa {
+        module: String,
+        function: String,
+        arguments: Box<TypedExpr>,
+    },
+    ProcessInfo(ProcessInfoCall),
     UniqueInteger(Option<Box<TypedExpr>>),
+    SystemInfo(SystemInfoCall),
     ForeignCall {
         prototype: Prototype,
         library: Option<Box<TypedExpr>>,
@@ -3206,6 +3320,9 @@ pub enum ExprKind {
     },
     ActorUnregister(Box<TypedExpr>),
     ActorWhereis(Box<TypedExpr>, Type),
+    ActorList {
+        names: bool,
+    },
     ActorMonitor {
         target: Box<TypedExpr>,
         options: Option<Box<TypedExpr>>,
@@ -3399,10 +3516,8 @@ pub enum ExprKind {
     SplitPattern {
         text: Box<TypedExpr>,
         pattern: Box<TypedExpr>,
-        parts: Option<usize>,
-        trim: bool,
+        options: StringSplitSettings,
         empty_pattern: bool,
-        alternatives: bool,
     },
     RegexSplit {
         text: Box<TypedExpr>,
@@ -3440,6 +3555,7 @@ pub enum ExprKind {
         value: Box<TypedExpr>,
         error_tuple: Type,
     },
+    UnicodeConversion(UnicodeConversionCall),
     StringMyersDifference(Box<TypedExpr>, Box<TypedExpr>),
     GraphemeRange {
         operation: GraphemeRange,
@@ -8145,6 +8261,7 @@ impl Analyzer<'_> {
                     },
                 )
             }
+            Adapter::UnicodeConversion(conversion) => self.unicode_conversion(conversion, args)?,
             Adapter::UnicodeNormalization(form) => {
                 let value = args.next().expect("resolved Unicode normalization arity");
                 if value.ty != Type::Binary {
@@ -8602,16 +8719,17 @@ impl Analyzer<'_> {
                         &text.span,
                     ));
                 }
-                let alternatives = !regex_first
-                    && self
-                        .shapes
-                        .alternatives(&pattern.ty)
+                let patterns = self.shapes.alternatives(&pattern.ty);
+                let uses_list = patterns.iter().any(|&ty| self.is_split_pattern_list(ty));
+                let uses_binary = patterns.contains(&Type::Binary);
+                let regex = regex_first
+                    || patterns
                         .iter()
-                        .all(|&ty| self.is_split_pattern_list(ty));
-                let regex = regex_first || (pattern.ty != Type::Binary && !alternatives);
-                let options = self.split_options(args.next().as_ref(), regex, adapter.name())?;
+                        .any(|&ty| ty != Type::Binary && !self.is_split_pattern_list(ty));
+                let option_list = args.next();
                 let result = self.shapes.list(Some(Type::Binary));
                 if regex {
+                    let options = self.split_options(option_list.as_ref(), true, adapter.name())?;
                     let regex = self.regex_program_input(pattern)?;
                     self.record_capability("regex", adapter.name());
                     self.record_capability("regex-split", adapter.name());
@@ -8625,10 +8743,24 @@ impl Analyzer<'_> {
                         },
                     ));
                 }
+                let options = match self.split_options(option_list.as_ref(), false, adapter.name())
+                {
+                    Ok(options) => StringSplitSettings::Static {
+                        parts: options.parts,
+                        trim: options.trim,
+                    },
+                    Err(error) => {
+                        let Some(option_list) = option_list else {
+                            return Err(error);
+                        };
+                        self.record_capability("split-keyword-options", adapter.name());
+                        StringSplitSettings::Keyword(Box::new(option_list))
+                    }
+                };
                 self.record_capability("split-binary-pattern", adapter.name());
-                let empty_pattern = !alternatives
+                let empty_pattern = uses_binary
                     && !matches!(&pattern.kind, ExprKind::Binary(bytes) if !bytes.is_empty());
-                if alternatives {
+                if uses_list {
                     self.record_capability("split-pattern-list", adapter.name());
                 }
                 if empty_pattern {
@@ -8640,10 +8772,8 @@ impl Analyzer<'_> {
                     ExprKind::SplitPattern {
                         text: Box::new(text),
                         pattern: Box::new(pattern),
-                        parts: options.parts,
-                        trim: options.trim,
+                        options,
                         empty_pattern,
-                        alternatives,
                     },
                 )
             }
@@ -9021,6 +9151,12 @@ impl Analyzer<'_> {
                 let function = args.next().expect("resolved apply function");
                 let arguments = args.next().expect("resolved apply list");
                 self.apply_values(function, arguments, span)?
+            }
+            Adapter::MfaApply => {
+                let module = args.next().expect("resolved apply module");
+                let function = args.next().expect("resolved apply function");
+                let arguments = args.next().expect("resolved apply argument list");
+                self.apply_mfa(module, function, arguments, span)?
             }
             Adapter::ArgumentException => {
                 let options = args.next().expect("resolved ArgumentError.exception arity");
@@ -9457,6 +9593,18 @@ impl Analyzer<'_> {
                 let reference = Box::new(args.next().expect("resolved unalias reference"));
                 (Type::Atom, ExprKind::ActorUnalias { reference })
             }
+            Adapter::ActorList { names, .. } => {
+                let element = if names {
+                    Type::Atom
+                } else {
+                    self.shapes.actor_pid()
+                };
+                self.record_capability("typed-list", adapter.name());
+                (
+                    self.shapes.list(Some(element)),
+                    ExprKind::ActorList { names },
+                )
+            }
             Adapter::ActorAlive => {
                 let pid = args.next().expect("resolved process liveness arity");
                 if !matches!(self.shapes.get(pid.ty), Some(Shape::ActorPid)) {
@@ -9679,6 +9827,12 @@ impl Analyzer<'_> {
                     },
                 )
             }
+            Adapter::ActorInfo { elixir } => {
+                let pid = args.next().expect("resolved process info PID");
+                let item = args.next().expect("resolved process info item");
+                self.record_capability("actor-process-info", adapter.name());
+                self.process_information(pid, item, elixir)?
+            }
             Adapter::ActorSpawn {
                 mode,
                 mfa: false,
@@ -9805,6 +9959,15 @@ impl Analyzer<'_> {
                     },
                 )
             }
+            Adapter::RegexVersion { elixir } => {
+                let result = if elixir {
+                    self.shapes.tuple(vec![Type::Binary, Type::Atom])
+                } else {
+                    Type::Binary
+                };
+                (result, ExprKind::RegexVersion { elixir })
+            }
+            Adapter::SystemInfo(query) => self.system_information(query, args.next())?,
             Adapter::UniqueInteger(options) => (
                 Type::Integer,
                 ExprKind::UniqueInteger(options.then(|| Box::new(args.next().unwrap()))),

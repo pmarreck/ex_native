@@ -15,9 +15,6 @@
   "Process.group_leader/2" => "Process.group_leader(self(), Process.group_leader())",
   "Process.hibernate/3" => "Process.hibernate(IO, :puts, [\"woke\"])",
   "Process.info/1" => "Process.info(self())",
-  "Process.info/2" => "Process.info(self(), :message_queue_len)",
-  "Process.list/0" => "Process.list()",
-  "Process.registered/0" => "Process.registered()",
   "lists.keymap/3" => ":lists.keymap(fn value -> value + 1 end, 2, [{:a, 1}, {:b, 2}])",
   "timer.apply_after/2" => ":timer.apply_after(10, fn -> :ok end)",
   "timer.apply_after/3" => ":timer.apply_after(10, fn value -> value end, [:ok])",
@@ -37,5 +34,4 @@
   "timer.send_after/3" => ":timer.send_after(10, self(), :tick)",
   "timer.send_interval/2" => ":timer.send_interval(10, :tick)",
   "timer.send_interval/3" => ":timer.send_interval(10, self(), :tick)",
-  "timer.tc/4" => ":timer.tc(IO, :puts, [\"timed\"], :microsecond)",
 }

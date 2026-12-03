@@ -1,0 +1,177 @@
+use super::{
+    Adapter, Analyzer, CaseClause, ExprKind, FunctionId, MatchCheck, MatchFailure, MatchStep,
+    Shape, Type, TypedExpr,
+};
+use crate::diagnostic::{Diagnostic, Span};
+
+impl Analyzer<'_> {
+    pub(super) fn apply_mfa(
+        &mut self,
+        module: TypedExpr,
+        function: TypedExpr,
+        arguments: TypedExpr,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let unavailable = |part, span| {
+            self.reject(
+                "EXN-TYPE-UNRESOLVED",
+                format!("apply/3 needs a statically resolved {part}"),
+                span,
+            )
+        };
+        let public_module = self
+            .literal_module(&module)
+            .ok_or_else(|| unavailable("module", &module.span))?;
+        let name = self
+            .literal_module(&function)
+            .ok_or_else(|| unavailable("function", &function.span))?;
+        let module_name = public_module
+            .strip_prefix("Elixir.")
+            .unwrap_or(&public_module);
+
+        if let ExprKind::List { items, tail: None } = arguments.kind {
+            let target = FunctionId::new(module_name, &name, items.len());
+            let adapter = self.resolve_call(&target, true, span)?;
+            let (ty, kind) = self.lower_call(target, adapter, items, span)?;
+            return Ok((
+                ty,
+                ExprKind::Block(vec![
+                    module,
+                    function,
+                    TypedExpr {
+                        id: arguments.id,
+                        span: arguments.span,
+                        ty,
+                        kind,
+                    },
+                ]),
+            ));
+        }
+
+        let arities: Vec<_> = (0..=255)
+            .filter(|&arity| {
+                let id = FunctionId::new(module_name, &name, arity);
+                self.definitions
+                    .get(&id)
+                    .is_some_and(|function| function.public)
+                    || Adapter::from_call(&id).is_some()
+            })
+            .collect();
+        if arities.is_empty() {
+            return Err(self.reject(
+                "EXN-CALL",
+                format!("no native definition for statically resolved {module_name}.{name}"),
+                span,
+            ));
+        }
+
+        let lists = self.shapes.alternatives(&arguments.ty).to_vec();
+        let input = |ty, steps: Vec<MatchStep>| TypedExpr {
+            id: format!("{}.mfa", arguments.id),
+            span: arguments.span.clone(),
+            ty,
+            kind: ExprKind::CaseValue { subject: 2, steps },
+        };
+        let mut clauses = Vec::new();
+        for (index, list) in lists.iter().copied().enumerate() {
+            let variant = || {
+                if lists.len() == 1 {
+                    Vec::new()
+                } else {
+                    vec![MatchCheck::Variant {
+                        value: input(arguments.ty, Vec::new()),
+                        member: index,
+                        id: index,
+                    }]
+                }
+            };
+            let list_steps: Vec<_> = (lists.len() != 1)
+                .then_some(MatchStep::Variant(index))
+                .into_iter()
+                .collect();
+            let fallback = if let Some(element) = self.shapes.list_element(list) {
+                let facts = match self.shapes.get(list) {
+                    Some(Shape::ListPrefix { facts, .. }) => Some(facts.clone()),
+                    _ => None,
+                };
+                for &arity in &arities {
+                    if (arity != 0 && element.is_none())
+                        || facts.as_ref().is_some_and(|facts| {
+                            arity < facts.head.len()
+                                || (facts.rest.is_none() && arity != facts.head.len())
+                        })
+                    {
+                        continue;
+                    }
+                    let prefix = lists.len();
+                    let args = (0..arity)
+                        .map(|index| {
+                            let ty = facts
+                                .as_ref()
+                                .and_then(|facts| facts.field(index))
+                                .or(element)
+                                .expect("nonempty argument list");
+                            input(ty, vec![MatchStep::ListItem { prefix, index }])
+                        })
+                        .collect();
+                    let target = FunctionId::new(module_name, &name, arity);
+                    let adapter = self.resolve_call(&target, true, span)?;
+                    let (ty, kind) = self.lower_call(target, adapter, args, span)?;
+                    let mut checks = variant();
+                    checks.push(MatchCheck::ListPrefix {
+                        value: input(list, list_steps.clone()),
+                        id: prefix,
+                        len: arity,
+                        exact: true,
+                    });
+                    clauses.push(CaseClause {
+                        checks,
+                        bindings: Vec::new(),
+                        guards: Vec::new(),
+                        body: TypedExpr {
+                            id: format!("{}.mfa.{index}.{arity}", arguments.id),
+                            span: span.clone(),
+                            ty,
+                            kind,
+                        },
+                    });
+                }
+                ExprKind::UndefinedMfa {
+                    module: public_module.clone(),
+                    function: name.clone(),
+                    arguments: Box::new(input(list, list_steps)),
+                }
+            } else {
+                let details = if matches!(
+                    self.shapes.get(list),
+                    Some(Shape::ImproperCons { .. } | Shape::ImproperList { .. })
+                ) {
+                    "  * 3rd argument: not a proper list\n"
+                } else {
+                    "  * 3rd argument: not a list\n"
+                };
+                ExprKind::BifArgumentError {
+                    details: details.into(),
+                    origin: self.source_origin(),
+                }
+            };
+            clauses.push(CaseClause {
+                checks: variant(),
+                bindings: Vec::new(),
+                guards: Vec::new(),
+                body: TypedExpr {
+                    id: format!("{}.mfa.invalid.{index}", arguments.id),
+                    span: span.clone(),
+                    ty: Type::Atom,
+                    kind: fallback,
+                },
+            });
+        }
+        Ok(self.case_expression(
+            vec![module, function, arguments],
+            clauses,
+            false,
+            MatchFailure::Unreachable,
+        ))
+    }
+}

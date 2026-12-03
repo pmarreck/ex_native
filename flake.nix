@@ -55,6 +55,7 @@
         fi
       '';
       beam = pkgs.beam28Packages;
+      otpRelease = pkgs.lib.versions.major beam.erlang.version;
       elixir = beam.elixir_1_20;
       mathLibcExample = pkgs.runCommand "exnative-math-libc-example" {
         nativeBuildInputs = [ pkgs.binutils pkgs.gawk ];
@@ -202,6 +203,7 @@
         EXN_ELIXIR = if portable then null else "${elixir}/bin/elixir";
         EXN_UNICODE_CASE_DATA = unicodeCaseData;
         EXN_ERLANG_BIN = if portable then null else "${beam.erlang}/bin";
+        EXN_OTP_RELEASE = otpRelease;
         EXN_APP_BUILDER = if portable then null else appBuilder;
         EXN_OTP_RYU = if portable then null else "${floatShort}/lib/libexnative_float_short.a";
         EXN_BUILD_TARGET = triple;
@@ -291,6 +293,49 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
+      unicodeConversionApp = applicationFor ./tests/stdlib/native "unicode_conversion"
+        "NativeUnicodeConversionContract.main/0" bigintVendor;
+      unicodeConversionErrors = applicationFor ./tests/stdlib/native "unicode_conversion"
+        "NativeUnicodeConversionContract.errors/0" bigintVendor;
+      unicodeConversionEvidence = pkgs.runCommand "exnative-unicode-conversion-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/native/unicode_conversion.ex} \
+          -e 'NativeUnicodeConversionContract.main()' > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${unicodeConversionApp} > "$out/native.out"
+        diff -u "$out/beam.out" "$out/native.out"
+        for kind in incomplete invalid; do
+          beam_status=0
+          native_status=0
+          timeout 120 elixir -r ${./tests/stdlib/native/unicode_conversion.ex} \
+            -e 'NativeUnicodeConversionContract.errors()' -- "$kind" \
+            > "$out/beam-$kind.stdout" 2> "$out/beam-$kind.stderr" || beam_status=$?
+          timeout 120 env -i PATH=/unavailable ${unicodeConversionErrors} "$kind" \
+            > "$out/native-$kind.stdout" 2> "$out/native-$kind.stderr" || native_status=$?
+          test "$beam_status" = 1
+          test "$native_status" = 1
+          test ! -s "$out/beam-$kind.stdout"
+          test ! -s "$out/native-$kind.stdout"
+          head -n 1 "$out/beam-$kind.stderr" > "$out/beam-$kind.message"
+          head -n 1 "$out/native-$kind.stderr" > "$out/native-$kind.message"
+          grep -F "** (UnicodeConversionError) $kind encoding" "$out/beam-$kind.message"
+          diff -u "$out/beam-$kind.message" "$out/native-$kind.message"
+        done
+        report=${unicodeConversionApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("unicode.characters_to_binary/1") and has("unicode.characters_to_binary/3") and
+            has("unicode.characters_to_list/1") and has("String.to_charlist/1"))
+        ' "$report"
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("String.to_charlist/1"))
+        ' ${unicodeConversionErrors.src}/reachability.json
+        cp "$report" "$out/reachability.json"
+      '';
       stringUnicodeEvidence = pkgs.runCommand "exnative-string-unicode-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -372,6 +417,78 @@
       '';
       processMonitorApp = applicationTargetWith "actor" ./tests/stdlib/native "process_monitor"
         "NativeProcessMonitorContract.main/0" { actorVendor = actorBigintVendor; };
+      staticApplyApp = applicationFor ./tests/stdlib/native "static_apply"
+        "NativeStaticApplyContract.main/0" bigintVendor;
+      staticApplyEvidence = pkgs.runCommand "exnative-static-apply-evidence" {
+        nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/native/static_apply.ex} \
+          -e 'NativeStaticApplyContract.main()' > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${staticApplyApp} > "$out/native.out"
+        diff -u "$out/beam.out" "$out/native.out"
+        status=0
+        exn check ${./tests/stdlib/native/static_apply.ex} --entry NativeStaticApplyContract.unresolved/0 \
+          --native --diagnostics json > "$out/unresolved.stdout" 2> "$out/unresolved.json" || status=$?
+        test "$status" = 1
+        jq -e '.code == "EXN-TYPE-UNRESOLVED" and .message == "apply/3 needs a statically resolved module"' "$out/unresolved.json"
+        report=${staticApplyApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("erlang.apply/3"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
+      stringSplitOptionsApp = applicationFor ./tests/stdlib/prerequisites "string_split_options"
+        "NativeStringSplitOptionsContract.main/0" bigintGraphemeVendor;
+      stringSplitOptionsEvidence = pkgs.runCommand "exnative-string-split-options-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_split_options.ex} \
+          -e 'NativeStringSplitOptionsContract.main()' > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${stringSplitOptionsApp} > "$out/native.out"
+        diff -u "$out/beam.out" "$out/native.out"
+        report=${stringSplitOptionsApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("String.split/3") and has("binary.compile_pattern/1"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
+      processInfoApp = applicationTargetWith "actor" ./tests/stdlib/native "process_info"
+        "NativeProcessInfoContract.main/0" { actorVendor = actorBigintVendor; };
+      processInfoAliases = applicationTargetWith "actor" ./tests/stdlib/native "process_info"
+        "NativeProcessInfoContract.aliases/0" { actorVendor = actorBigintVendor; };
+      processInfoEvidence = pkgs.runCommand "exnative-process-info-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/native/process_info.ex} \
+          -e 'NativeProcessInfoContract.main()' > "$out/beam.out"
+        timeout 120 elixir -r ${./tests/stdlib/native/process_info.ex} \
+          -e 'NativeProcessInfoContract.aliases()' > "$out/beam-aliases.out"
+        for workers in 1 2 4; do
+          timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processInfoApp} > "$out/native-$workers.out"
+          timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processInfoAliases} > "$out/native-aliases-$workers.out"
+          diff -u "$out/beam.out" "$out/native-$workers.out"
+          diff -u "$out/beam-aliases.out" "$out/native-aliases-$workers.out"
+        done
+        for report in ${processInfoApp.src}/reachability.json ${processInfoAliases.src}/reachability.json; do
+          jq -e '
+            .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.adapters | has("erlang.process_info/2") and has("Process.info/2") and
+              has("erlang.processes/0") and has("erlang.registered/0"))
+          ' "$report"
+        done
+        cp ${processInfoApp.src}/reachability.json "$out/reachability.json"
+      '';
       processSpawnApp = applicationTargetWith "actor" ./tests/stdlib/native "spawn_options"
         "NativeSpawnOptionsContract.main/0" { actorVendor = actorBigintVendor; };
       processSpawnEvidence = pkgs.runCommand "exnative-process-spawn-evidence" {
@@ -439,6 +556,35 @@
           (.adapters | has("erlang.setelement/3") and has("Kernel.put_elem/3"))
         ' "$report"
         cp "$report" "$out/reachability.json"
+      '';
+      systemInformationApp = applicationWith ./tests/stdlib/native "system_information"
+        "NativeSystemInformationContract.main/0" { cargoVendor = bigintVendor; pcre2 = regexPcre2.out; };
+      systemInformationActor = applicationTargetWith "actor" ./tests/stdlib/native "system_information"
+        "NativeSystemInformationContract.actor/0" { actorVendor = actorBigintVendor; pcre2 = regexPcre2.out; };
+      systemInformationEvidence = pkgs.runCommand "exnative-system-information-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+      } ''
+        mkdir "$out"
+        ERL_FLAGS="+S 1:1" timeout 120 elixir -r ${./tests/stdlib/native/system_information.ex} \
+          -e 'NativeSystemInformationContract.main()' > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${systemInformationApp} > "$out/native.out"
+        diff -u "$out/beam.out" "$out/native.out"
+        for counts in 1:1 2:1 4:2 4:4; do
+          ERL_FLAGS="+S $counts" timeout 120 elixir -r ${./tests/stdlib/native/system_information.ex} \
+            -e 'NativeSystemInformationContract.actor()' > "$out/beam-$counts.out"
+          timeout 120 env -i PATH=/unavailable ERL_FLAGS="+S $counts" ${systemInformationActor} > "$out/actor-$counts.out"
+          diff -u "$out/beam-$counts.out" "$out/actor-$counts.out"
+        done
+        for report in ${systemInformationApp.src}/reachability.json ${systemInformationActor.src}/reachability.json; do
+          jq -e '
+            .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.adapters | has("erlang.system_info/1") and has("System.endianness/0") and
+              has("System.otp_release/0") and has("System.schedulers/0") and has("System.schedulers_online/0") and
+              has("re.version/0") and has("Regex.version/0"))
+          ' "$report"
+        done
+        cp ${systemInformationApp.src}/reachability.json "$out/reachability.json"
       '';
       etsTablesApp = applicationTargetWith "actor" ./tests/stdlib/native "ets_tables"
         "NativeEtsTablesContract.main/0" { actorVendor = actorBigintVendor; };
@@ -1105,7 +1251,8 @@
           ${processTimerEvidence}/reachability.json ${stringUnicodeEvidence}/reachability.json \
           ${filenameEvidence}/reachability.json ${etsTablesEvidence}/reachability.json \
           ${processSpawnEvidence}/reachability.json ${uniqueIntegerEvidence}/reachability.json \
-          ${tupleUpdateEvidence}/reachability.json
+          ${tupleUpdateEvidence}/reachability.json ${staticApplyEvidence}/reachability.json \
+          ${stringSplitOptionsEvidence}/reachability.json ${processInfoEvidence}/reachability.json
         bash ${./tests/stdlib/native/collection-provenance-controls.sh} \
           ${./tests/stdlib/native}/coverage.exs \
           ${stdlibNativeApplications.map_path.src}/reachability.json \
@@ -1277,7 +1424,7 @@
           sed -E 's@/nix/store/[a-z0-9]+-@<nix>:@g' >"$out/elixir-shebang.txt"
       '';
       windowsHostCompiler = arch: import ./nix/windows-compiler-host.nix {
-        inherit pkgs rustSpec compilerSources compilerVendor unicodeCaseData arch;
+        inherit pkgs rustSpec compilerSources compilerVendor unicodeCaseData otpRelease arch;
         revision = if self ? revCount && self ? shortRev
           then "r${toString self.revCount}-${builtins.substring 0 6 self.shortRev}"
           else "revision unavailable";
@@ -3348,13 +3495,18 @@
       checks.${system} = {
         inherit binaryBasicsEvidence binaryStringEvidence compiledBinaryPatternEvidence unicodeNormalizationEvidence;
         inherit stringUnicodeEvidence;
+        inherit unicodeConversionEvidence;
         inherit filenameEvidence;
         inherit stdlibInventory elixirStdlibInventory;
         inherit processAliasEvidence;
         inherit processMonitorEvidence;
+        inherit staticApplyEvidence;
+        inherit stringSplitOptionsEvidence;
+        inherit processInfoEvidence;
         inherit processSpawnEvidence;
         inherit uniqueIntegerEvidence;
         inherit tupleUpdateEvidence;
+        inherit systemInformationEvidence;
         inherit etsTablesEvidence;
         inherit processTimerEvidence;
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;

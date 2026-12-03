@@ -278,8 +278,8 @@ defmodule ExNative.Frontend.Exchange do
 
   # Argument positions whose variable a function calls as a module, as in
   # `module.function(...)`, directly or by passing it on to such a position
-  # of another function. The compiler resolves those calls when the argument
-  # is a literal module.
+  # of another function. This also includes the module and function atoms
+  # passed to apply/3. Known atoms specialize the resulting calls.
   defp module_params_table(modules) do
     facts =
       for {module, info} <- modules,
@@ -319,6 +319,10 @@ defmodule ExNative.Frontend.Exchange do
 
       {_, {receivers, calls}} =
         Macro.prewalk(body, {[], []}, fn
+          {{:., _, [target, :apply]}, _, [receiver, function, _arguments]} = node, {receivers, calls}
+          when target in [:erlang, Kernel] ->
+            {node, {root_versions(receiver) ++ root_versions(function) ++ receivers, calls}}
+
           {{:., _, [{name, meta, context}, function]}, _, call_args} = node, {receivers, calls}
           when is_atom(name) and is_list(meta) and is_atom(context) and is_atom(function) and is_list(call_args) ->
             {node, {List.wrap(meta[:version]) ++ receivers, calls}}
