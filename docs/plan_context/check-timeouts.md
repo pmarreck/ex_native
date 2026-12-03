@@ -619,6 +619,24 @@ original cold fixture had its own fresh lock directory, and its cause
 remains open.
 [Cross-key lock control](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-lock-key-alias-checked.output/)
 
+An isolated group leader forwarded the original compiler's Erlang compile
+notice to the real I/O device and received its acknowledgment. Passing the
+reply back let the compiler finish in 3.174 seconds, with the same Rust,
+Cargo files, and diagnostics as the 3.247-second unmodified run. Holding
+that one reply produced exit 124 at the 90-second deadline. The complete
+dump linked the recorded compiler process to the group leader by monitor
+and showed `io:execute_request/3` in `Mix.Compilers.Erlang.compile_entries/6`.
+Removing its I/O frame made the snapshot check fail.
+
+Both schedulers were asleep at 148 CPU ticks, close to the original 158.
+The lock record named the waiting VM as the owner because it was inside
+the protected compile operation. Both this control and the historical
+snapshot also had two allocated PIDs beyond the last BEAM poll thread.
+The controlled I/O wait and the held-lock control can both produce that
+coarse signature. The original snapshot lacks the BEAM stack needed to
+distinguish them.
+[I/O reply controls](../local/elixir-stdlib-prerequisites/raising-build-watchdog/compiler-io-reply-gate-paired.output/) [Snapshot mutation](../local/elixir-stdlib-prerequisites/raising-build-watchdog/compiler-io-reply-gate-paired.mutation.log)
+
 On recurrence, save the failing Nix derivation and its log before
 rerunning. The watchdog identifies the frontend's OS PID and records
 the locked port, BEAM process stacks, and monitor links. Start with the
