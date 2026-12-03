@@ -15,13 +15,48 @@ run 0 exnative check "$erlangdep" --native --entry UsesMacros.run/0 --diagnostic
 check_json 'all(.[]; .code != "EXN-MACROS")'
 # The inferred main reaches the Erlang dependency. GenServer is reachable
 # only from other project functions, so capturing it detects an unpruned walk.
-run 0 env "EXN_ADAPTER_QUERY=$(command -v exnative)" \
+query_probe=$work/adapter-query
+{
+    printf '#!%s\n' "$BASH"
+    cat <<'SHIM'
+set -u
+if [[ $1 != adapted || $2 != "$TMPDIR/exnative-adapted-$EXN_QUERY_OWNER-"* || ! -f $2 ]]; then
+    printf 'adapter query path did not identify its owning VM\n' >&2
+    exit 23
+fi
+printf '%s\n' "$2" >> "$EXN_QUERY_LOG" || exit
+if [[ ${EXN_QUERY_REJECT:-0} == 1 ]]; then
+    exit 17
+fi
+exec "$EXN_QUERY_COMPILER" "$@"
+SHIM
+} > "$query_probe" || exit
+stat -c '%n mode %a owner %U' "$query_probe" > "$work/adapter-operations.log" || exit
+chmod u+x "$query_probe" || exit
+query_env=("EXN_ADAPTER_QUERY=$query_probe" "EXN_QUERY_COMPILER=$(command -v exnative)"
+           "EXN_QUERY_LOG=$work/adapter-requests")
+
+run 0 env "${query_env[@]}" \
     elixir -r "$frontend/capture.exs" -r "$frontend/project.exs" -e '
     [project] = System.argv()
+    System.put_env("EXN_QUERY_OWNER", System.pid())
     {{:ok, %{modules: modules}}, _diagnostics} = ExNative.Frontend.Project.compile(project)
     true = Map.has_key?(modules, :erl_helper)
     false = Map.has_key?(modules, GenServer)
 ' -- "$erlangdep"
+# Query files have an OS-process namespace and disappear even if the adapter fails.
+run 0 env "${query_env[@]}" EXN_QUERY_REJECT=1 \
+    elixir -r "$frontend/capture.exs" -r "$frontend/project.exs" -e '
+    [project] = System.argv()
+    System.put_env("EXN_QUERY_OWNER", System.pid())
+    {{:error, %MatchError{term: {"", 17}}}, _diagnostics} =
+      ExNative.Frontend.Project.compile(project, "Raising.built/0")
+' -- "$erlangdep"
+[[ -s $work/adapter-requests ]] || die 'project capture sent no adapter queries'
+while IFS= read -r request; do
+    [[ ! -e $request ]] || die "project capture retained an adapter query: $request"
+done < "$work/adapter-requests"
+
 erl_build erl-native
 run 0 env -i PATH=/unavailable "$work/erl-native/target/x86_64-unknown-linux-musl/release/exnative-application"
 expect_bytes "$stdout" "$erl_expected"

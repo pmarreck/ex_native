@@ -365,11 +365,43 @@ defmodule ExNative.Frontend.Project do
     lines = Map.new(mfas, fn {module, name, arity} ->
       {Enum.join([module |> Atom.to_string() |> String.replace_prefix("Elixir.", ""), name, arity], "\t"), {module, name, arity}}
     end)
-    path = Path.join(System.tmp_dir!(), "exnative-adapted-#{System.unique_integer([:positive])}.tsv")
-    File.write!(path, Enum.map(Map.keys(lines), &[&1, ?\n]))
-    {output, 0} = System.cmd(query, ["adapted", path])
-    File.rm(path)
+    output = query_adapters(query, Enum.map(Map.keys(lines), &[&1, ?\n]))
     for line <- String.split(output, "\n", trim: true), into: MapSet.new(), do: Map.fetch!(lines, line)
+  end
+
+  defp query_adapters(query, contents) do
+    name = "exnative-adapted-#{System.pid()}-#{System.unique_integer([:positive])}.tsv"
+    path = Path.join(System.tmp_dir!(), name)
+
+    case File.open(path, [:write, :binary, :raw, :exclusive]) do
+      {:ok, file} ->
+        try do
+          result =
+            try do
+              :file.write(file, contents)
+            after
+              :ok = File.close(file)
+            end
+
+          case result do
+            :ok ->
+              {output, 0} = System.cmd(query, ["adapted", path])
+              output
+
+            {:error, reason} ->
+              raise File.Error, reason: reason, action: "write to file", path: path
+          end
+        after
+          File.rm(path)
+        end
+
+      {:error, :eexist} ->
+        # A shared temporary directory may span more than one PID namespace.
+        query_adapters(query, contents)
+
+      {:error, reason} ->
+        raise File.Error, reason: reason, action: "open file", path: path
+    end
   end
 
   # A standard library or OTP module with debug information. Preloaded

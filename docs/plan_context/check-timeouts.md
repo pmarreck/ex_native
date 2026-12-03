@@ -234,3 +234,12 @@ finishes. The M1 control triggers the watchdog only after BEAM announces
 that its stack is waiting. It requires exit 124 and the waiting stack
 in the report. This preserves evidence for diagnosing a recurrence.
 [Local evidence](../local/elixir-stdlib-prerequisites/raising-build-watchdog/)
+
+Two concurrent frontend VMs sharing a temporary directory reproduced
+an adapter-query file collision. Their VM-local counters gave them the
+same pathname. After the first compiler finished, the second got a
+source error because its query file was gone. The frontend now includes
+the OS process ID, acquires files exclusively, and removes them after
+both successful and failed queries. The project check verifies query
+ownership and cleanup on both outcomes. The timed-out Nix fixture used
+its own temporary directory, and its timeout remains unexplained.
