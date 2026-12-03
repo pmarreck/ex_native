@@ -1,13 +1,5 @@
 fn working_directory() -> Result<Option<String>, &'static str> {
-    use std::io::ErrorKind;
-    let cwd = std::env::current_dir().map_err(|error| match error.kind() {
-        ErrorKind::NotFound => "enoent",
-        ErrorKind::PermissionDenied => "eacces",
-        ErrorKind::NotADirectory => "enotdir",
-        ErrorKind::InvalidInput => "einval",
-        ErrorKind::OutOfMemory => "enomem",
-        _ => "eio",
-    })?;
+    let cwd = std::env::current_dir().map_err(filesystem_error)?;
     let Some(path) = cwd.into_os_string().into_string().ok() else {
         return Ok(None);
     };

@@ -270,6 +270,69 @@
         };
       filenameApp = applicationFor ./tests/stdlib/prerequisites "filename"
         "NativeFilenameContract.main/0" bigintVendor;
+      readFileApp = applicationFor ./tests/stdlib/prerequisites "read_file"
+        "NativeReadFileContract.main/0" bigintVendor;
+      readFileEvidence = pkgs.runCommand "exnative-read-file-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir -p "$out" empty-dir 'café' loop
+        printf 'native\000binary\377\n' > bytes
+        printf 'accent café\n' > 'café/fixture'
+        ln -s bytes link
+        ln -s missing broken
+        ln -s self loop/self
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/read_file.ex} \
+          -e 'NativeReadFileContract.main()' > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${readFileApp} \
+          > "$out/native.out" 2> "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        if [[ -s "$out/native.stderr" ]]; then
+          cat "$out/native.stderr"
+          exit 1
+        fi
+        report=${readFileApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("file.read_file/1") and has("file.read_file/2") and has("File.read/1") and has("File.read/2"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
+      osEnvironmentApp = applicationFor ./tests/stdlib/prerequisites "os_environment"
+        "NativeOsEnvironmentContract.main/0" bigintVendor;
+      osEnvironmentEvidence = pkgs.runCommand "exnative-os-environment-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+      } ''
+        mkdir "$out"
+        for mode in empty populated; do
+          values=()
+          if [[ "$mode" == populated ]]; then
+            values=('EXN_EMPTY=' 'EXN_é=val=ξ' $'EXN_INVALID=abc\377' $'EXN_\377=opaque')
+          fi
+          timeout 120 env -i "PATH=$PATH" "HOME=$TMPDIR" LC_ALL=C.UTF-8 'ERL_FLAGS=+S 2:2' \
+            ERL_CRASH_DUMP_SECONDS=0 "''${values[@]}" ${elixir}/bin/elixir \
+            -r ${./tests/stdlib/prerequisites/os_environment.ex} -e '
+              for {name, _} <- :os.env(), not List.starts_with?(name, ~c"EXN_") do
+                :os.unsetenv(name)
+              end
+              NativeOsEnvironmentContract.main()
+            ' > "$out/$mode.beam.out"
+          timeout 120 env -i "''${values[@]}" ${osEnvironmentApp} \
+            > "$out/$mode.native.out" 2> "$out/$mode.stderr"
+          diff -u "$out/$mode.beam.out" "$out/$mode.native.out"
+          if [[ -s "$out/$mode.stderr" ]]; then
+            cat "$out/$mode.stderr"
+            exit 1
+          fi
+        done
+        report=${osEnvironmentApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("os.env/0") and has("os.getenv/0") and has("os.getenv/2") and has("System.get_env/0"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       workingDirectoryApp = applicationFor ./tests/stdlib/prerequisites "working_directory"
         "NativeWorkingDirectoryContract.main/0" bigintVendor;
       workingDirectoryEvidence = pkgs.runCommand "exnative-working-directory-evidence" {
@@ -3770,6 +3833,7 @@
         inherit stringUnicodeEvidence;
         inherit unicodeConversionEvidence;
         inherit filenameEvidence findExecutableEvidence workingDirectoryEvidence;
+        inherit readFileEvidence osEnvironmentEvidence;
         inherit stdlibInventory elixirStdlibInventory;
         inherit processAliasEvidence;
         inherit processMonitorEvidence;

@@ -299,6 +299,7 @@ pub enum Adapter {
     },
     IodataToBinary,
     IodataLength,
+    IoChardataToString,
     RangeNew {
         step: bool,
     },
@@ -329,10 +330,16 @@ pub enum Adapter {
     MapSetFromSource(&'static str),
     ListAccess(ListAccess),
     StringToCharlist,
-    OsGetenv,
+    OsGetenv(bool),
+    OsEnvironmentList(bool),
+    SystemEnvironmentList,
     OsFindExecutable(bool),
     SystemFindExecutable,
     WorkingDirectory(bool),
+    ReadFile {
+        public: bool,
+        options: bool,
+    },
     SystemEnv(SystemEnvOp),
     Grapheme(GraphemeOp),
     BinaryFunction(&'static str),
@@ -751,15 +758,27 @@ impl Adapter {
                 Some(Self::IodataToBinary)
             }
             ("erlang", "iolist_size", 1) | ("IO", "iodata_length", 1) => Some(Self::IodataLength),
+            ("IO", "chardata_to_string", 1) => Some(Self::IoChardataToString),
             ("Range", "new", 2) => Some(Self::RangeNew { step: false }),
             ("Range", "new", 3) => Some(Self::RangeNew { step: true }),
             ("String", "to_charlist", 1) => Some(Self::StringToCharlist),
-            ("os", "getenv", 1) => Some(Self::OsGetenv),
+            ("os", "getenv", arity @ (1 | 2)) => Some(Self::OsGetenv(arity == 2)),
+            ("os", "getenv", 0) => Some(Self::OsEnvironmentList(false)),
+            ("os", "env", 0) => Some(Self::OsEnvironmentList(true)),
+            ("System", "get_env", 0) => Some(Self::SystemEnvironmentList),
             ("os", "find_executable", 1) => Some(Self::OsFindExecutable(false)),
             ("os", "find_executable", 2) => Some(Self::OsFindExecutable(true)),
             ("System", "find_executable", 1) => Some(Self::SystemFindExecutable),
             ("file", "get_cwd", 0) => Some(Self::WorkingDirectory(false)),
             ("File", "cwd", 0) => Some(Self::WorkingDirectory(true)),
+            ("file", "read_file", arity @ (1 | 2)) => Some(Self::ReadFile {
+                public: false,
+                options: arity == 2,
+            }),
+            ("File", "read", arity @ (1 | 2)) => Some(Self::ReadFile {
+                public: true,
+                options: arity == 2,
+            }),
             ("System", "get_env", 1) => Some(Self::SystemEnv(SystemEnvOp::Get)),
             ("System", "get_env", 2) => Some(Self::SystemEnv(SystemEnvOp::GetDefault)),
             ("System", "fetch_env", 1) => Some(Self::SystemEnv(SystemEnvOp::Fetch)),
@@ -1288,12 +1307,32 @@ impl Adapter {
             } => "Inspect.Algebra.nest/3",
             Self::ExceptionMessage => "Exception.message/1",
             Self::StringToCharlist => "String.to_charlist/1",
-            Self::OsGetenv => "os.getenv/1",
+            Self::OsGetenv(false) => "os.getenv/1",
+            Self::OsGetenv(true) => "os.getenv/2",
+            Self::OsEnvironmentList(false) => "os.getenv/0",
+            Self::OsEnvironmentList(true) => "os.env/0",
+            Self::SystemEnvironmentList => "System.get_env/0",
             Self::OsFindExecutable(false) => "os.find_executable/1",
             Self::OsFindExecutable(true) => "os.find_executable/2",
             Self::SystemFindExecutable => "System.find_executable/1",
             Self::WorkingDirectory(false) => "file.get_cwd/0",
             Self::WorkingDirectory(true) => "File.cwd/0",
+            Self::ReadFile {
+                public: false,
+                options: false,
+            } => "file.read_file/1",
+            Self::ReadFile {
+                public: false,
+                options: true,
+            } => "file.read_file/2",
+            Self::ReadFile {
+                public: true,
+                options: false,
+            } => "File.read/1",
+            Self::ReadFile {
+                public: true,
+                options: true,
+            } => "File.read/2",
             Self::SystemEnv(SystemEnvOp::Get) => "System.get_env/1",
             Self::SystemEnv(SystemEnvOp::GetDefault) => "System.get_env/2",
             Self::SystemEnv(SystemEnvOp::Fetch) => "System.fetch_env/1",
@@ -1568,6 +1607,7 @@ impl Adapter {
             Self::Join { separator: true } => "Enum.join/2",
             Self::IodataToBinary => "IO.iodata_to_binary/1",
             Self::IodataLength => "erlang.iolist_size/1",
+            Self::IoChardataToString => "IO.chardata_to_string/1",
             Self::RangeNew { step: false } => "Range.new/2",
             Self::RangeNew { step: true } => "Range.new/3",
             Self::ParseInteger => "String.to_integer/1",
@@ -1737,10 +1777,14 @@ impl Adapter {
             Self::ApplicationEnv(_) => "application-env",
             Self::Dictionary(_) => "process-dictionary",
             Self::StringToCharlist | Self::ListToString | Self::ListToCharlist => "utf8-chardata",
-            Self::OsGetenv | Self::SystemEnv(_) => "os-environment",
+            Self::OsGetenv(_) | Self::SystemEnv(_) => "os-environment",
+            Self::OsEnvironmentList(_) => "os-environment-list",
+            Self::SystemEnvironmentList => "system-environment-list",
             Self::OsFindExecutable(_) => "os-find-executable",
             Self::SystemFindExecutable => "system-find-executable",
             Self::WorkingDirectory(_) => "working-directory",
+            Self::ReadFile { .. } => "read-file",
+            Self::IoChardataToString => "io-chardata-to-string",
             Self::Grapheme(GraphemeOp::Codepoints | GraphemeOp::NextCodepoint) => "utf8-codepoints",
             Self::Grapheme(_) | Self::GraphemeRange(_) => "unicode-grapheme",
             Self::UnicodeNormalization(_) => "unicode-normalization",
@@ -2467,9 +2511,15 @@ impl TypedExpr {
             } => (arguments, from_ref(callback.as_ref()), Some(body.as_ref())),
             ExprKind::List { items, tail } => (items, &[], tail.as_deref()),
             ExprKind::SystemEnv { name, default, .. }
+            | ExprKind::OsGetenv { name, default, .. }
             | ExprKind::FindExecutable {
                 name,
                 path: default,
+                ..
+            }
+            | ExprKind::ReadFile {
+                path: name,
+                options: default,
                 ..
             } => (from_ref(name.as_ref()), &[], default.as_deref()),
             ExprKind::InspectValue { value, custom, .. } => (
@@ -2515,7 +2565,6 @@ impl TypedExpr {
             | ExprKind::ForYield { value, .. }
             | ExprKind::StringToCharlist(value)
             | ExprKind::FloatScientific(value)
-            | ExprKind::OsGetenv { name: value, .. }
             | ExprKind::RegexNames(value)
             | ExprKind::RegexEscape(value)
             | ExprKind::SplitWords(value)
@@ -2903,6 +2952,7 @@ impl TypedExpr {
             } => (from_ref(list), from_ref(key), default.as_deref()),
             ExprKind::SystemInfo(call) => (&[], &[], call.item.as_deref()),
             ExprKind::WorkingDirectory(_) => (&[], &[], None),
+            ExprKind::OsEnvironmentList(_) => (&[], &[], None),
             ExprKind::LocalNodes(item) => (from_ref(item), &[], None),
             ExprKind::PortableTermHash { term, range } => {
                 (from_ref(term.as_ref()), &[], range.as_deref())
@@ -3603,6 +3653,7 @@ pub enum ExprKind {
     /// os:getenv/1: the value as a charlist of this list type, or false.
     OsGetenv {
         name: Box<TypedExpr>,
+        default: Option<Box<TypedExpr>>,
         value: Type,
     },
     FindExecutable {
@@ -3611,6 +3662,13 @@ pub enum ExprKind {
         characters: Type,
     },
     WorkingDirectory(WorkingDirectory),
+    ReadFile {
+        path: Box<TypedExpr>,
+        options: Option<Box<TypedExpr>>,
+        ok: Type,
+        error: Type,
+    },
+    OsEnvironmentList(bool),
     /// erlang:float_to_binary/1's text of a float: 20 digits after the
     /// point in scientific notation.
     FloatScientific(Box<TypedExpr>),
@@ -8262,8 +8320,9 @@ impl Analyzer<'_> {
                     ExprKind::StringToCharlist(Box::new(value)),
                 )
             }
-            Adapter::OsGetenv => {
+            Adapter::OsGetenv(_) => {
                 let name = args.next().expect("resolved os.getenv/1 arity");
+                let default = args.next();
                 let charlist = self.shapes.list(Some(Type::Integer));
                 if name.ty != charlist {
                     return Err(self.reject(
@@ -8273,9 +8332,13 @@ impl Analyzer<'_> {
                     ));
                 }
                 (
-                    self.shapes.union([Type::Atom, charlist]),
+                    self.shapes.union([
+                        default.as_ref().map_or(Type::Atom, |value| value.ty),
+                        charlist,
+                    ]),
                     ExprKind::OsGetenv {
                         name: Box::new(name),
+                        default: default.map(Box::new),
                         value: charlist,
                     },
                 )
@@ -8320,6 +8383,72 @@ impl Analyzer<'_> {
                 return self.lower_call(helper, None, args.collect(), span);
             }
             Adapter::WorkingDirectory(binary) => self.working_directory(binary, adapter.name()),
+            Adapter::IoChardataToString => {
+                let helper = FunctionId::new("ExNative.Native.IO", "chardata_to_string", 1);
+                return self.lower_call(helper, None, args.collect(), span);
+            }
+            Adapter::ReadFile { public, .. } => {
+                if public {
+                    let helper = FunctionId::new("ExNative.Native.File", "read", args.len());
+                    return self.lower_call(helper, None, args.collect(), span);
+                }
+                let path = args.next().expect("resolved file read arity");
+                if path.ty != Type::Binary {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "native file:read_file requires a binary path",
+                        &path.span,
+                    ));
+                }
+                let options = args.next();
+                if let Some(options) = &options
+                    && !self.shapes.alternatives(&options.ty).iter().all(|&member| {
+                        matches!(
+                            self.shapes.list_element(member),
+                            Some(None | Some(Type::Atom))
+                        )
+                    })
+                {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "native file read options require a proper list of atoms",
+                        &options.span,
+                    ));
+                }
+                let ok = self
+                    .shapes
+                    .tagged_tuple(vec![Type::Atom, Type::Binary], "ok");
+                let error = self
+                    .shapes
+                    .tagged_tuple(vec![Type::Atom, Type::Atom], "error");
+                (
+                    self.shapes.union([ok, error]),
+                    ExprKind::ReadFile {
+                        path: Box::new(path),
+                        options: options.map(Box::new),
+                        ok,
+                        error,
+                    },
+                )
+            }
+            Adapter::OsEnvironmentList(pairs) => {
+                self.record_capability("os-environment", adapter.name());
+                self.record_capability("typed-list", adapter.name());
+                let characters = self.shapes.list(Some(Type::Integer));
+                let entry = if pairs {
+                    self.shapes.tuple(vec![characters, characters])
+                } else {
+                    characters
+                };
+                (
+                    self.shapes.list(Some(entry)),
+                    ExprKind::OsEnvironmentList(pairs),
+                )
+            }
+            Adapter::SystemEnvironmentList => {
+                let helper = FunctionId::new("ExNative.Native.System", "get_env", 0);
+                return self.lower_call(helper, None, args.collect(), span);
+            }
             Adapter::SystemEnv(op) => {
                 let name = args.next().expect("resolved System environment name");
                 if name.ty != Type::Binary {

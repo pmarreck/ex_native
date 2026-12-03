@@ -436,6 +436,7 @@ pub fn package(
             || split_words
             || filenames
             || capabilities.contains_key("working-directory-binary")
+            || capabilities.contains_key("read-file")
             || replace_prefix
             || split_pattern
             || trim_whitespace
@@ -631,6 +632,14 @@ pub fn package(
         rust.push_str(include_str!("runtime/working_directory.rs"));
         rust.push('\n');
     }
+    if capabilities.contains_key("working-directory") || capabilities.contains_key("read-file") {
+        rust.push_str(include_str!("runtime/filesystem_error.rs"));
+        rust.push('\n');
+    }
+    if capabilities.contains_key("read-file") {
+        rust.push_str(include_str!("runtime/read_file.rs"));
+        rust.push('\n');
+    }
     if capabilities.contains_key("split-pattern-list") {
         rust.push_str(include_str!("runtime/split_pattern_list.rs"));
         rust.push('\n');
@@ -755,10 +764,13 @@ pub fn package(
     {
         rust.push_str(include_str!("runtime/os_env.rs"));
         rust.push('\n');
-        if program
-            .reachability
-            .adapters
-            .contains_key(Adapter::OsGetenv.name())
+        if capabilities.contains_key("os-environment-list") {
+            rust.push_str(include_str!("runtime/os_environment_list.rs"));
+            rust.push('\n');
+        }
+        if [Adapter::OsGetenv(false), Adapter::OsGetenv(true)]
+            .into_iter()
+            .any(|adapter| program.reachability.adapters.contains_key(adapter.name()))
         {
             rust.push_str(include_str!("runtime/os_getenv.rs"));
             rust.push('\n');
@@ -4334,6 +4346,49 @@ fn expression<'a>(
                 representation,
             ));
         }
+        ExprKind::ReadFile {
+            path,
+            options,
+            ok,
+            error,
+        } => {
+            rust.push_str("{ let _path = ");
+            expression(path, indices, rust, line, mappings, representation);
+            if let Some(options) = options {
+                rust.push_str("; let _options = ");
+                expression(options, indices, rust, line, mappings, representation);
+            }
+            let success = coerce(
+                r#"crate::ExnShared::new(("ok", binary))"#,
+                *ok,
+                expr.ty,
+                representation.shapes,
+            );
+            let failure = coerce(
+                r#"crate::ExnShared::new(("error", reason))"#,
+                *error,
+                expr.ty,
+                representation.shapes,
+            );
+            write!(
+                rust,
+                "; match read_local_file(_path.as_bytes()) {{ Ok(binary) => {success}, Err(reason) => {failure} }} }}"
+            )
+            .unwrap();
+        }
+        ExprKind::OsEnvironmentList(pairs) => {
+            let function = if *pairs {
+                "os_environment_pairs"
+            } else {
+                "os_environment_assignments"
+            };
+            let point = if representation.bigint {
+                "Integer::Small(i64::from(point))"
+            } else {
+                "i64::from(point)"
+            };
+            write!(rust, "{function}(|point| {point})").unwrap();
+        }
         ExprKind::LocalNodes(selector) => {
             rust.push_str("{ let _node_selector = ");
             expression(selector, indices, rust, line, mappings, representation);
@@ -4487,7 +4542,11 @@ fn expression<'a>(
                 .unwrap();
             }
         }
-        ExprKind::OsGetenv { name, value } => {
+        ExprKind::OsGetenv {
+            name,
+            default,
+            value,
+        } => {
             rust.push_str("{ let _name = ");
             expression(name, indices, rust, line, mappings, representation);
             let (point, codepoint) = if representation.bigint {
@@ -4499,7 +4558,13 @@ fn expression<'a>(
                 ("u32::try_from(*point).ok()", "|point| i64::from(point)")
             };
             let found = coerce("_value", *value, expr.ty, representation.shapes);
-            let missing = coerce("\"false\"", Type::Atom, expr.ty, representation.shapes);
+            let missing = if let Some(default) = default {
+                rust.push_str("; let _default = ");
+                expression(default, indices, rust, line, mappings, representation);
+                coerce("_default", default.ty, expr.ty, representation.shapes)
+            } else {
+                coerce("\"false\"", Type::Atom, expr.ty, representation.shapes)
+            };
             write!(
                 rust,
                 "; match os_getenv(_name.iter().map(|point| {point}), {codepoint})? {{ Some(_value) => {found}, None => {missing} }} }}"
