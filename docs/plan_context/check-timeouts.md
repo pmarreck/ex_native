@@ -310,3 +310,11 @@ eleven BEAM modules and made seven Mix lock calls from the main process
 against one build path. Each completed without entering the lock wait.
 The actual waiting process in the original run is still unknown.
 [Mix trace summary](../local/elixir-stdlib-prerequisites/raising-build-watchdog/startup-verifier-trace-mix.summary.tsv)
+
+The Erlang path dependency trace distinguished source scanning from
+bytecode generation. Each used a separate BEAM worker, and both
+returned before the fixture proceeded. Four cold runs with normal Mix
+locking and four with the lock disabled for diagnosis produced the
+same Rust and Cargo files as the unmodified control. All retained the
+90-second watchdog. None entered a lock wait or reproduced the
+original stall. [Path dependency trace](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-dependency-lock-probe.summary.tsv)
