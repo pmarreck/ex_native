@@ -1,53 +1,39 @@
-fn split_graphemes(input: &Binary) -> Vec<Binary> {
+fn split_graphemes(input: &Binary) -> Result<Vec<Binary>, RuntimeError> {
     let mut offset = 0;
-    graphemes(input.as_bytes())
+    checked_graphemes(input.as_bytes())
         .map(|grapheme| {
+            let grapheme = grapheme?;
             let piece = input.byte_slice(offset, grapheme.len());
             offset += grapheme.len();
-            piece
+            Ok(piece)
         })
         .collect()
 }
 
-fn first_grapheme_length(bytes: &[u8]) -> Option<usize> {
-    use unicode_segmentation::UnicodeSegmentation;
-
-    if bytes.is_empty() {
-        return None;
-    }
-    // Expand the prefix only while the first cluster could still continue.
-    let mut limit = bytes.len().min(64);
-    loop {
-        let prefix = &bytes[..limit];
-        let (text, complete) = match std::str::from_utf8(prefix) {
-            Ok(text) => (text, limit == bytes.len()),
-            Err(error) => {
-                let text =
-                    std::str::from_utf8(&prefix[..error.valid_up_to()]).expect("validated prefix");
-                (text, error.error_len().is_some() || limit == bytes.len())
-            }
-        };
-        let Some(first) = text.graphemes(true).next() else {
-            return Some(1);
-        };
-        if first.len() < text.len() || complete {
-            return Some(first.len());
-        }
-        limit = limit.saturating_mul(2).min(bytes.len());
-    }
+fn first_grapheme_length(bytes: &[u8]) -> Result<Option<usize>, RuntimeError> {
+    checked_graphemes(bytes)
+        .next()
+        .transpose()
+        .map(|part| part.map(<[u8]>::len))
 }
 
-fn reverse_graphemes(input: &Binary) -> Binary {
-    use unicode_segmentation::UnicodeSegmentation;
-
+fn reverse_graphemes(input: &Binary) -> Result<Binary, RuntimeError> {
     let bytes = input.as_bytes();
     let mut result = Vec::with_capacity(bytes.len());
-    for chunk in bytes.utf8_chunks() {
-        for cluster in chunk.valid().graphemes(true).rev() {
-            result.extend_from_slice(cluster.as_bytes());
+    let mut run = 0;
+    for cluster in checked_graphemes(bytes) {
+        let cluster = cluster?;
+        if let [byte] = cluster
+            && !byte.is_ascii()
+        {
+            // An invalid byte stays in place between the two reversed runs.
+            result[run..].reverse();
+            result.push(*byte);
+            run = result.len();
+        } else {
+            result.extend(cluster.iter().rev());
         }
-        // Elixir restarts reversal at each malformed byte.
-        result.extend_from_slice(chunk.invalid());
     }
-    Binary::from_buffer(result)
+    result[run..].reverse();
+    Ok(Binary::from_buffer(result))
 }

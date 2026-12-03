@@ -479,7 +479,7 @@ impl Proof<'_> {
                 }
                 Ok(None)
             }
-            ExprKind::Puts(value, _)
+            ExprKind::Puts(value, _, _)
             | ExprKind::InspectScalar(value)
             | ExprKind::FlattenInspectionDocument { value, .. }
             | ExprKind::InspectValue { value, .. }
@@ -570,10 +570,16 @@ impl Proof<'_> {
             | ExprKind::StringChars(_)
             | ExprKind::AtomToBinary { .. }
             | ExprKind::Grapheme(..)
+            | ExprKind::UnicodeCodepoint { .. }
+            | ExprKind::FlatUnicodeCodepoint(..)
+            | ExprKind::UnicodeTitlecase { .. }
+            | ExprKind::UnicodeListTitlecase(..)
+            | ExprKind::UnicodeGrapheme { .. }
             | ExprKind::UnicodeNormalization { .. }
             | ExprKind::CompileBinaryPattern(..)
             | ExprKind::BinaryPatternNeedles { .. }
             | ExprKind::StringMyersDifference(..)
+            | ExprKind::JaroSimilarity { .. }
             | ExprKind::GraphemeRange { .. }
             | ExprKind::LegacyRandomSeed(..)
             | ExprKind::LegacyRandomUniform(..)

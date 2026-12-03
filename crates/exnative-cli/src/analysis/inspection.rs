@@ -356,7 +356,7 @@ impl Analyzer<'_> {
             id: format!("{}.print", value.id),
             span: value.span.clone(),
             ty: Type::Atom,
-            kind: ExprKind::Puts(Box::new(rendered), OutputChannel::Stdout),
+            kind: ExprKind::Puts(Box::new(rendered), OutputChannel::Stdout, true),
         };
         let clause = CaseClause {
             checks: Vec::new(),

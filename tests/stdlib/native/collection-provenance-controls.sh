@@ -3,9 +3,8 @@ set -euo pipefail
 
 coverage=$1
 stock_macros=$2
-adapted=$3
-clean=$4
-shift 4
+clean=$3
+shift 3
 reports=("$@")
 
 check() {
@@ -39,7 +38,9 @@ replace_clean_with() {
 
 check "${reports[@]}"
 must_reject 'reaches original macro Kernel.update_in/2' "${reports[@]}" "$stock_macros"
-must_reject 'reaches original definition adapted:List' "${reports[@]}" "$adapted"
+jq '.original["adapted:List"] = ["CoverageControl.diff/2"]' "$clean" > adapted.json
+replace_clean_with adapted.json
+must_reject 'reaches original definition adapted:List CoverageControl.diff/2' "${modified[@]}"
 
 jq '.original["injected:Kernel"] = ["CoverageControl.__struct__/0"]' "$clean" > injected.json
 replace_clean_with injected.json

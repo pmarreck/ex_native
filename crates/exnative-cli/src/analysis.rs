@@ -48,7 +48,9 @@ mod tcp;
 mod tuple_set;
 mod udp;
 mod unicode_adapter;
+mod unicode_codepoint;
 mod unicode_conversion;
+pub use unicode_codepoint::FlatCodepointCall;
 pub use unicode_conversion::{UnicodeConversion, UnicodeConversionCall};
 
 use crate::compare::Comparison;
@@ -277,6 +279,10 @@ pub enum Adapter {
     Puts {
         device: bool,
     },
+    WriteChars {
+        device: bool,
+        string_chars: bool,
+    },
     IoInspect {
         options: bool,
     },
@@ -331,7 +337,7 @@ pub enum Adapter {
     },
     TrimWhitespace(TrimOp),
     StringCase {
-        uppercase: bool,
+        transform: StringCaseTransform,
         has_mode: bool,
     },
     TrimPattern(TrimOp),
@@ -362,6 +368,8 @@ pub enum Adapter {
     },
     SystemEnv(SystemEnvOp),
     Grapheme(GraphemeOp),
+    UnicodeCodepoint,
+    UnicodeGrapheme,
     BinaryFunction(&'static str),
     Filename {
         operation: Filename,
@@ -375,6 +383,10 @@ pub enum Adapter {
     UnicodeNormalization(unicode_normalization::Form),
     UnicodeConversion(UnicodeConversion),
     StringMyersDifference,
+    UnicodeTitlecase,
+    JaroSimilarity {
+        public: bool,
+    },
     GraphemeRange(GraphemeRange),
     Regex(RegexCall),
     RegexField {
@@ -662,6 +674,14 @@ impl Adapter {
             ("ExNative.FFI", "with_handle", 4) => Some(Self::ForeignWithHandle),
             ("IO", "puts", 1) => Some(Self::Puts { device: false }),
             ("IO", "puts", 2) => Some(Self::Puts { device: true }),
+            ("IO", "write", arity @ (1 | 2)) => Some(Self::WriteChars {
+                device: arity == 2,
+                string_chars: true,
+            }),
+            ("io", "put_chars", arity @ (1 | 2)) => Some(Self::WriteChars {
+                device: arity == 2,
+                string_chars: false,
+            }),
             ("IO", "inspect", 1) => Some(Self::IoInspect { options: false }),
             ("IO", "inspect", 2) => Some(Self::IoInspect { options: true }),
             ("Kernel", "inspect", arity @ (1 | 2)) => Some(Self::Inspect {
@@ -879,6 +899,8 @@ impl Adapter {
             ("String", "reverse", 1) => Some(Self::Grapheme(GraphemeOp::Reverse)),
             ("String", "codepoints", 1) => Some(Self::Grapheme(GraphemeOp::Codepoints)),
             ("String", "next_codepoint", 1) => Some(Self::Grapheme(GraphemeOp::NextCodepoint)),
+            ("unicode_util", "cp", 1) => Some(Self::UnicodeCodepoint),
+            ("unicode_util", "gc", 1) => Some(Self::UnicodeGrapheme),
             ("String", "length", 1) => Some(Self::Grapheme(GraphemeOp::Length)),
             (module @ ("Path" | "filename"), function, arity) => {
                 let path = module == "Path";
@@ -936,6 +958,9 @@ impl Adapter {
             ("exnative_bif", "binary_pattern_needles", 2) => Some(Self::BinaryPatternNeedles),
             ("String", "graphemes", 1) => Some(Self::Grapheme(GraphemeOp::Split)),
             ("String", "myers_difference", 2) => Some(Self::StringMyersDifference),
+            ("string", "titlecase", 1) => Some(Self::UnicodeTitlecase),
+            ("String", "jaro_distance", 2) => Some(Self::JaroSimilarity { public: true }),
+            ("string", "jaro_similarity", 2) => Some(Self::JaroSimilarity { public: false }),
             ("String", "first", 1) => Some(Self::Grapheme(GraphemeOp::First)),
             ("String", "last", 1) => Some(Self::Grapheme(GraphemeOp::Last)),
             ("String", "next_grapheme", 1) => Some(Self::Grapheme(GraphemeOp::Next)),
@@ -975,11 +1000,15 @@ impl Adapter {
                 regex_first: module == "Regex",
             }),
             ("String", "upcase", arity @ (1 | 2)) => Some(Self::StringCase {
-                uppercase: true,
+                transform: StringCaseTransform::Upper,
                 has_mode: arity == 2,
             }),
             ("String", "downcase", arity @ (1 | 2)) => Some(Self::StringCase {
-                uppercase: false,
+                transform: StringCaseTransform::Lower,
+                has_mode: arity == 2,
+            }),
+            ("String", "capitalize", arity @ (1 | 2)) => Some(Self::StringCase {
+                transform: StringCaseTransform::Capitalize,
                 has_mode: arity == 2,
             }),
             ("String", "trim", 1) => Some(Self::TrimWhitespace(TrimOp::Both)),
@@ -1390,6 +1419,15 @@ impl Adapter {
         match self {
             Self::Puts { device: false } => "IO.puts/1",
             Self::Puts { device: true } => "IO.puts/2",
+            Self::WriteChars {
+                device,
+                string_chars,
+            } => match (device, string_chars) {
+                (false, true) => "IO.write/1",
+                (true, true) => "IO.write/2",
+                (false, false) => "io.put_chars/1",
+                (true, false) => "io.put_chars/2",
+            },
             Self::IoInspect { options: false } => "IO.inspect/1",
             Self::IoInspect { options: true } => "IO.inspect/2",
             Self::Inspect { options: false } => "Kernel.inspect/1",
@@ -1437,6 +1475,8 @@ impl Adapter {
             Self::SystemEnv(SystemEnvOp::GetDefault) => "System.get_env/2",
             Self::SystemEnv(SystemEnvOp::Fetch) => "System.fetch_env/1",
             Self::Grapheme(operation) => operation.name(),
+            Self::UnicodeCodepoint => "unicode_util.cp/1",
+            Self::UnicodeGrapheme => "unicode_util.gc/1",
             Self::BinaryFunction(label) => label,
             Self::Filename { operation, path } => operation.name(path),
             Self::Ets(operation) => operation.name(),
@@ -1447,6 +1487,9 @@ impl Adapter {
             Self::UnicodeNormalization(form) => form.name(),
             Self::UnicodeConversion(conversion) => conversion.name(),
             Self::StringMyersDifference => "String.myers_difference/2",
+            Self::UnicodeTitlecase => "string.titlecase/1",
+            Self::JaroSimilarity { public: true } => "String.jaro_distance/2",
+            Self::JaroSimilarity { public: false } => "string.jaro_similarity/2",
             Self::GraphemeRange(operation) => operation.name(),
             Self::Regex(RegexCall::RegexFirst) => "Regex.match?/2",
             Self::RegexField { options: false } => "Regex.source/1",
@@ -1500,13 +1543,15 @@ impl Adapter {
                 regex_first: true,
             } => "Regex.split/3",
             Self::StringCase {
-                uppercase,
+                transform,
                 has_mode,
-            } => match (uppercase, has_mode) {
-                (true, false) => "String.upcase/1",
-                (true, true) => "String.upcase/2",
-                (false, false) => "String.downcase/1",
-                (false, true) => "String.downcase/2",
+            } => match (transform, has_mode) {
+                (StringCaseTransform::Upper, false) => "String.upcase/1",
+                (StringCaseTransform::Upper, true) => "String.upcase/2",
+                (StringCaseTransform::Lower, false) => "String.downcase/1",
+                (StringCaseTransform::Lower, true) => "String.downcase/2",
+                (StringCaseTransform::Capitalize, false) => "String.capitalize/1",
+                (StringCaseTransform::Capitalize, true) => "String.capitalize/2",
             },
             Self::TrimWhitespace(operation) => match operation {
                 TrimOp::Both => "String.trim/1",
@@ -1891,8 +1936,10 @@ impl Adapter {
 
     pub fn capability(self) -> &'static str {
         match self {
-            Self::Puts { device: false } => "stdout",
-            Self::Puts { device: true } => "explicit-io-device",
+            Self::Puts { device: false } | Self::WriteChars { device: false, .. } => "stdout",
+            Self::Puts { device: true } | Self::WriteChars { device: true, .. } => {
+                "explicit-io-device"
+            }
             Self::IoInspect { .. } => "io-inspection",
             Self::KeywordGet { .. } => "keyword-lookup",
             Self::Inspect { .. } => "scalar-inspection",
@@ -1923,6 +1970,7 @@ impl Adapter {
             Self::FilesystemPairOperation(_) => "filesystem-create-link",
             Self::ListDirectory { .. } => "list-directory",
             Self::Grapheme(GraphemeOp::Codepoints | GraphemeOp::NextCodepoint) => "utf8-codepoints",
+            Self::UnicodeCodepoint | Self::UnicodeGrapheme => "utf8-codepoints",
             Self::Grapheme(_) | Self::GraphemeRange(_) => "unicode-grapheme",
             Self::UnicodeNormalization(_) => "unicode-normalization",
             Self::UnicodeConversion(_) => "unicode-character-conversion",
@@ -1930,7 +1978,7 @@ impl Adapter {
             Self::Filename { .. } => "filename",
             Self::StringUnicodeFunction(_) => "string-unicode-function",
             Self::CompileBinaryPattern | Self::BinaryPatternNeedles => "compiled-binary-pattern",
-            Self::StringMyersDifference => "unicode-grapheme",
+            Self::StringMyersDifference | Self::JaroSimilarity { .. } => "unicode-grapheme",
             Self::Regex(_) | Self::RegexNames | Self::RegexReplace { .. } => "regex",
             Self::RegexVersion { .. } => "regex-version",
             Self::RegexField { .. } => "regex-metadata",
@@ -1949,7 +1997,7 @@ impl Adapter {
             Self::ReplacePrefix => "binary-replace-prefix",
             Self::SplitPattern { .. } => "split-pattern",
             Self::TrimWhitespace(_) => "trim-whitespace",
-            Self::StringCase { .. } => "string-case-conversion",
+            Self::StringCase { .. } | Self::UnicodeTitlecase => "string-case-conversion",
             Self::TrimPattern(_) => "trim-pattern",
             Self::Iterate(Iteration::ListMap) => "map-list",
             Self::Iterate(Iteration::EnumMap) => "enum-map",
@@ -2099,6 +2147,13 @@ pub enum StringCaseMode {
     Ascii,
     Greek,
     Turkic,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum StringCaseTransform {
+    Lower,
+    Upper,
+    Capitalize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -2675,7 +2730,7 @@ impl TypedExpr {
                 None,
             ),
             ExprKind::ConsVariants { items, tail, .. } => (items, &[], Some(tail.as_ref())),
-            ExprKind::Puts(value, _)
+            ExprKind::Puts(value, _, _)
             | ExprKind::ActorAlive(value)
             | ExprKind::ActorUnregister(value)
             | ExprKind::ActorWhereis { name: value, .. }
@@ -2725,6 +2780,8 @@ impl TypedExpr {
             | ExprKind::AtomWords(value)
             | ExprKind::TrimWhitespace(_, value)
             | ExprKind::StringCase { value, .. }
+            | ExprKind::UnicodeTitlecase { value, .. }
+            | ExprKind::UnicodeListTitlecase(value)
             | ExprKind::ListAccess(_, value)
             | ExprKind::Iodata { value, .. }
             | ExprKind::StringChars(value)
@@ -2732,6 +2789,8 @@ impl TypedExpr {
             | ExprKind::FloatParse { value, .. }
             | ExprKind::RoundFloat(value)
             | ExprKind::Grapheme(_, value)
+            | ExprKind::UnicodeCodepoint { value, .. }
+            | ExprKind::FlatUnicodeCodepoint(FlatCodepointCall { value, .. })
             | ExprKind::CompileBinaryPattern(value)
             | ExprKind::UnicodeNormalization { value, .. }
             | ExprKind::UnicodeConversion(UnicodeConversionCall { value, .. })
@@ -2754,6 +2813,7 @@ impl TypedExpr {
             | ExprKind::Raise(_, value, _)
             | ExprKind::EnvWrite { value, .. }
             | ExprKind::ErlangRaise { reason: value, .. }
+            | ExprKind::UnicodeGrapheme { value, .. }
             | ExprKind::RaiseKeyError {
                 exception: value, ..
             }
@@ -2925,6 +2985,7 @@ impl TypedExpr {
             | ExprKind::Compare(_, left, right)
             | ExprKind::Extremum(_, left, right)
             | ExprKind::StringMyersDifference(left, right)
+            | ExprKind::JaroSimilarity { left, right, .. }
             | ExprKind::BinaryPatternNeedles {
                 tag: left,
                 reference: right,
@@ -3909,7 +3970,7 @@ pub enum ExprKind {
     TrimWhitespace(TrimOp, Box<TypedExpr>),
     StringCase {
         value: Box<TypedExpr>,
-        uppercase: bool,
+        transform: StringCaseTransform,
         mode: StringCaseMode,
     },
     TrimPattern(TrimOp, Box<TypedExpr>, Box<TypedExpr>),
@@ -3925,6 +3986,25 @@ pub enum ExprKind {
     },
     RoundFloat(Box<TypedExpr>),
     Grapheme(GraphemeOp, Box<TypedExpr>),
+    UnicodeCodepoint {
+        value: Box<TypedExpr>,
+        empty: Type,
+        found: Type,
+        error: Type,
+    },
+    FlatUnicodeCodepoint(FlatCodepointCall),
+    UnicodeTitlecase {
+        value: Box<TypedExpr>,
+        error: Type,
+    },
+    UnicodeListTitlecase(Box<TypedExpr>),
+    UnicodeGrapheme {
+        value: Box<TypedExpr>,
+        charlist: Type,
+        pair: Type,
+        list: Type,
+        error: Type,
+    },
     CompileBinaryPattern(Box<TypedExpr>),
     BinaryPatternNeedles {
         tag: Box<TypedExpr>,
@@ -3938,6 +4018,12 @@ pub enum ExprKind {
     },
     UnicodeConversion(UnicodeConversionCall),
     StringMyersDifference(Box<TypedExpr>, Box<TypedExpr>),
+    JaroSimilarity {
+        left: Box<TypedExpr>,
+        right: Box<TypedExpr>,
+        public: bool,
+        error: Type,
+    },
     GraphemeRange {
         operation: GraphemeRange,
         text: Box<TypedExpr>,
@@ -4266,7 +4352,7 @@ pub enum ExprKind {
     },
     Block(Vec<TypedExpr>),
     Call(FunctionId, Vec<TypedExpr>),
-    Puts(Box<TypedExpr>, OutputChannel),
+    Puts(Box<TypedExpr>, OutputChannel, bool),
     ConsVariants {
         items: Vec<TypedExpr>,
         tail: Box<TypedExpr>,
@@ -4557,7 +4643,7 @@ pub fn analyze(
             let mut invalid = None;
             function.body.walk(&mut |expr| {
                 let error = match &expr.kind {
-                    ExprKind::Puts(_, OutputChannel::Stdout) => {
+                    ExprKind::Puts(_, OutputChannel::Stdout, _) => {
                         Some("the ETF worker reserves stdout for framed replies")
                     }
                     ExprKind::EtfServe { body, .. } if body.suspends(&program.suspending) => {
@@ -8226,18 +8312,37 @@ impl Analyzer<'_> {
             Adapter::Math(MathFunction::Libm { function, .. }) => {
                 (Type::Float, ExprKind::Math(function, args.collect()))
             }
-            Adapter::Puts { device } => {
+            Adapter::Puts { device } | Adapter::WriteChars { device, .. } => {
+                let newline = matches!(adapter, Adapter::Puts { .. });
+                let raw = matches!(
+                    adapter,
+                    Adapter::WriteChars {
+                        string_chars: false,
+                        ..
+                    }
+                );
                 let channel = if device {
-                    let value = args.next().expect("resolved IO.puts device");
+                    let value = args.next().expect("resolved output device");
                     match value.kind {
-                        ExprKind::Atom(name) if name == "stdio" => OutputChannel::Stdout,
-                        ExprKind::Atom(name) if name == "stderr" => OutputChannel::Stderr,
+                        ExprKind::Atom(name) if !raw && name == "stdio" => OutputChannel::Stdout,
+                        ExprKind::Atom(name) if !raw && name == "stderr" => OutputChannel::Stderr,
+                        ExprKind::Atom(name) if !newline && name == "standard_io" => {
+                            OutputChannel::Stdout
+                        }
+                        ExprKind::Atom(name) if !newline && name == "standard_error" => {
+                            OutputChannel::Stderr
+                        }
                         _ => {
-                            return Err(self.reject(
-                                "EXN-UNSUPPORTED",
-                                "native IO.puts/2 requires a literal :stdio or :stderr device",
-                                &value.span,
-                            ));
+                            let message = if newline {
+                                "native IO.puts/2 requires a literal :stdio or :stderr device"
+                                    .to_owned()
+                            } else {
+                                format!(
+                                    "{} requires a literal standard output or error device",
+                                    adapter.name()
+                                )
+                            };
+                            return Err(self.reject("EXN-UNSUPPORTED", message, &value.span));
                         }
                     }
                 } else {
@@ -8246,12 +8351,36 @@ impl Analyzer<'_> {
                 if device {
                     self.record_capability(channel.name(), adapter.name());
                 }
-                let argument = args.next().expect("resolved IO.puts arity");
+                let argument = args.next().expect("resolved output arity");
                 let argument = if self.shapes.is_list_domain(argument.ty) {
                     self.chardata_value(argument, true)?
                 } else {
                     argument
                 };
+                if raw && argument.ty != Type::Binary {
+                    if self
+                        .shapes
+                        .alternatives(&argument.ty)
+                        .contains(&Type::Binary)
+                    {
+                        return Err(self.reject(
+                            "EXN-TYPE",
+                            "native io:put_chars requires typed chardata",
+                            &argument.span,
+                        ));
+                    }
+                    self.record_capability("raise", adapter.name());
+                    let error = TypedExpr {
+                        id: format!("{}.badarg", argument.id),
+                        span: argument.span.clone(),
+                        ty: Type::Atom,
+                        kind: ExprKind::BifArgumentError {
+                            details: String::new(),
+                            origin: None,
+                        },
+                    };
+                    return Ok((Type::Atom, ExprKind::Block(vec![argument, error])));
+                }
                 if !self
                     .shapes
                     .alternatives(&argument.ty)
@@ -8274,7 +8403,10 @@ impl Analyzer<'_> {
                 {
                     self.record_capability("float-formatting", adapter.name());
                 }
-                (Type::Atom, ExprKind::Puts(Box::new(argument), channel))
+                (
+                    Type::Atom,
+                    ExprKind::Puts(Box::new(argument), channel, newline),
+                )
             }
             Adapter::IoInspect { .. } => {
                 let value = args.next().expect("resolved IO.inspect arity");
@@ -8749,7 +8881,66 @@ impl Analyzer<'_> {
                     },
                 )
             }
+            Adapter::UnicodeTitlecase => {
+                let value = args.next().expect("resolved Unicode titlecase input");
+                if let Some(item) = self.shapes.list_element(value.ty) {
+                    if item.is_none() {
+                        return Ok((value.ty, value.kind));
+                    }
+                    if item == Some(Type::Integer) {
+                        self.record_capability("typed-list", adapter.name());
+                        self.record_capability("list-titlecase", adapter.name());
+                        return Ok((value.ty, ExprKind::UnicodeListTitlecase(Box::new(value))));
+                    }
+                }
+                if value.ty != Type::Binary {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "native string:titlecase requires a binary or a typed charlist",
+                        &value.span,
+                    ));
+                }
+                self.record_capability("binary-titlecase", adapter.name());
+                let error = self
+                    .shapes
+                    .tagged_tuple(vec![Type::Atom, Type::Binary], "badarg");
+                (
+                    Type::Binary,
+                    ExprKind::UnicodeTitlecase {
+                        value: Box::new(value),
+                        error,
+                    },
+                )
+            }
+            Adapter::JaroSimilarity { public } => {
+                let left = args.next().expect("left Jaro argument");
+                let right = args.next().expect("right Jaro argument");
+                for argument in [&left, &right] {
+                    if argument.ty != Type::Binary {
+                        return Err(self.reject(
+                            "EXN-TYPE",
+                            format!("{} requires binary arguments", adapter.name()),
+                            &argument.span,
+                        ));
+                    }
+                }
+                self.record_capability("checked-graphemes", adapter.name());
+                self.record_capability("binary-jaro", adapter.name());
+                let error = self
+                    .shapes
+                    .tagged_tuple(vec![Type::Atom, Type::Binary], "badarg");
+                (
+                    Type::Float,
+                    ExprKind::JaroSimilarity {
+                        left: Box::new(left),
+                        right: Box::new(right),
+                        public,
+                        error,
+                    },
+                )
+            }
             Adapter::StringMyersDifference => {
+                self.record_capability("checked-graphemes", adapter.name());
                 let left = args.next().expect("left Myers diff argument");
                 let right = args.next().expect("right Myers diff argument");
                 for argument in [&left, &right] {
@@ -8763,11 +8954,6 @@ impl Analyzer<'_> {
                 }
                 self.record_capability("typed-list", "Myers edit script");
                 self.record_capability("string-myers-difference", adapter.name());
-                self.reachability
-                    .original
-                    .entry("adapted:List".to_owned())
-                    .or_default()
-                    .insert(adapter.name().to_owned());
                 let item = self.shapes.tuple(vec![Type::Atom, Type::Binary]);
                 (
                     self.shapes.list(Some(item)),
@@ -8939,7 +9125,64 @@ impl Analyzer<'_> {
                 ) {
                     self.record_capability("grapheme-slices", operation.name());
                 }
+                if !matches!(
+                    operation,
+                    GraphemeOp::Codepoints | GraphemeOp::NextCodepoint
+                ) {
+                    self.record_capability("checked-graphemes", operation.name());
+                }
                 (ty, ExprKind::Grapheme(operation, Box::new(value)))
+            }
+            Adapter::UnicodeGrapheme => {
+                let value = args.next().expect("resolved Unicode grapheme source");
+                if value.ty != Type::Binary {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "native unicode_util:gc requires binary input",
+                        &value.span,
+                    ));
+                }
+                self.record_capability("typed-list", adapter.name());
+                self.record_capability("raw-grapheme", adapter.name());
+                let charlist = self.shapes.list(Some(Type::Integer));
+                let cluster = self.shapes.union([Type::Integer, charlist]);
+                let pair = self.shapes.improper_cons(cluster, Type::Binary);
+                let item = self.shapes.union([Type::Integer, charlist, Type::Binary]);
+                let list = self.shapes.list(Some(item));
+                let error = self
+                    .shapes
+                    .tagged_tuple(vec![Type::Atom, Type::Binary], "error");
+                (
+                    self.shapes.union([pair, list, error]),
+                    ExprKind::UnicodeGrapheme {
+                        value: Box::new(value),
+                        charlist,
+                        pair,
+                        list,
+                        error,
+                    },
+                )
+            }
+            Adapter::UnicodeCodepoint => {
+                let value = args.next().expect("resolved Unicode codepoint source");
+                if value.ty != Type::Binary {
+                    return self.flat_unicode_codepoint(value);
+                }
+                self.record_capability("typed-list", adapter.name());
+                let empty = self.shapes.list(None);
+                let found = self.shapes.improper_cons(Type::Integer, Type::Binary);
+                let error = self
+                    .shapes
+                    .tagged_tuple(vec![Type::Atom, Type::Binary], "error");
+                (
+                    self.shapes.union([empty, found, error]),
+                    ExprKind::UnicodeCodepoint {
+                        value: Box::new(value),
+                        empty,
+                        found,
+                        error,
+                    },
+                )
             }
             Adapter::GraphemeRange(operation) => {
                 let text = args.next().expect("resolved grapheme source");
@@ -8952,6 +9195,7 @@ impl Analyzer<'_> {
                 };
                 self.record_capability("grapheme-range", operation.name());
                 self.record_capability("grapheme-slices", operation.name());
+                self.record_capability("checked-graphemes", operation.name());
                 (
                     ty,
                     ExprKind::GraphemeRange {
@@ -9385,6 +9629,7 @@ impl Analyzer<'_> {
                 if empty_pattern {
                     self.record_capability("unicode-grapheme", adapter.name());
                     self.record_capability("split-grapheme-pattern", adapter.name());
+                    self.record_capability("checked-graphemes", adapter.name());
                 }
                 (
                     result,
@@ -9427,7 +9672,7 @@ impl Analyzer<'_> {
                     (value.ty, value.kind)
                 }
             }
-            Adapter::StringCase { uppercase, .. } => {
+            Adapter::StringCase { transform, .. } => {
                 let value = args.next().expect("resolved string case arity");
                 if value.ty != Type::Binary {
                     return Err(self.reject(
@@ -9450,6 +9695,7 @@ impl Analyzer<'_> {
                         )),
                     }
                 };
+                let uppercase = transform == StringCaseTransform::Upper;
                 if mode != StringCaseMode::Ascii {
                     let tables = if uppercase {
                         "unicode-upcase"
@@ -9461,11 +9707,20 @@ impl Analyzer<'_> {
                         self.record_capability("greek-final-sigma", adapter.name());
                     }
                 }
+                if transform == StringCaseTransform::Capitalize {
+                    if mode == StringCaseMode::Ascii {
+                        self.record_capability("ascii-capitalize", adapter.name());
+                    } else {
+                        self.record_capability("binary-capitalize", adapter.name());
+                        self.record_capability("binary-titlecase", adapter.name());
+                        self.record_capability("checked-graphemes", adapter.name());
+                    }
+                }
                 (
                     Type::Binary,
                     ExprKind::StringCase {
                         value: Box::new(value),
-                        uppercase,
+                        transform,
                         mode,
                     },
                 )
@@ -13275,6 +13530,9 @@ fn bad_boolean_term(kind: &ExprKind) -> Option<Type> {
 fn erlang_error_term(kind: &ExprKind) -> Option<Type> {
     match kind {
         ExprKind::ErlangRaise { reason, .. } => Some(reason.ty),
+        ExprKind::JaroSimilarity { error, .. } | ExprKind::UnicodeTitlecase { error, .. } => {
+            Some(*error)
+        }
         _ => None,
     }
 }
@@ -13547,17 +13805,17 @@ fn decode_hex(encoded: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-pub fn puts_types(program: &Program) -> BTreeSet<(OutputChannel, Type)> {
+pub fn puts_types(program: &Program) -> BTreeSet<(OutputChannel, Type, bool)> {
     let mut types = BTreeSet::new();
     for function in program.functions.values() {
         function.body.walk(&mut |expr| {
-            if let ExprKind::Puts(value, channel) = &expr.kind {
+            if let ExprKind::Puts(value, channel, newline) = &expr.kind {
                 types.extend(
                     program
                         .shapes
                         .alternatives(&value.ty)
                         .iter()
-                        .map(|ty| (*channel, *ty)),
+                        .map(|ty| (*channel, *ty, *newline)),
                 );
             }
         });

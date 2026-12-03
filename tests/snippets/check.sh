@@ -569,7 +569,7 @@ check $'match error\n' short-input
 check $'function clause error\n' short-script
 
 fixture string_myers myers-diff-apply NativeStringMyers.main
-graph string_myers '.original["adapted:List"] == ["String.myers_difference/2"]'
+graph string_myers '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []'
 words=('')
 previous=('')
 for length in 1 2 3 4; do

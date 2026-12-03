@@ -27,6 +27,18 @@ impl GreekCase {
     fn is_ignorable(&self, character: char) -> bool {
         Self::in_ranges(character, self.ignorable)
     }
+
+    fn cased_prefix(&self, prefix: &[u8]) -> bool {
+        std::str::from_utf8(prefix)
+            .ok()
+            .and_then(|prefix| {
+                prefix
+                    .chars()
+                    .rev()
+                    .find(|&point| !self.is_ignorable(point))
+            })
+            .is_some_and(|point| self.is_cased(point))
+    }
 }
 
 fn unicode_case<const UPPERCASE: bool, const TURKIC: bool>(
@@ -34,14 +46,17 @@ fn unicode_case<const UPPERCASE: bool, const TURKIC: bool>(
     scalars: &[(char, char)],
     expansions: &[(char, &str)],
     greek: Option<GreekCase>,
+    prefix: &[u8],
 ) -> Binary {
     let bytes = text.as_bytes();
     if !TURKIC && bytes.is_ascii() {
         return ascii_case(text, UPPERCASE);
     }
     let mut output = Vec::with_capacity(bytes.len());
+    let mut preceded_by_cased = greek
+        .as_ref()
+        .is_some_and(|greek| greek.cased_prefix(prefix));
     for chunk in bytes.utf8_chunks() {
-        let mut preceded_by_cased = false;
         let mut chars = chunk.valid().chars().peekable();
         while let Some(character) = chars.next() {
             if let Some(greek) = &greek {
@@ -96,6 +111,7 @@ fn unicode_case<const UPPERCASE: bool, const TURKIC: bool>(
             }
         }
         output.extend_from_slice(chunk.invalid());
+        preceded_by_cased = false;
     }
     Binary::from_buffer(output)
 }

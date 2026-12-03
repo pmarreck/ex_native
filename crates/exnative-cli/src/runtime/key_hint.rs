@@ -65,63 +65,6 @@ fn jaro_distance(left: &str, right: &str) -> f64 {
     }
 }
 
-// string:jaro_similarity/2 over grapheme clusters. Each cluster of the left
-// string looks for an unused equal cluster of the right string strictly
-// inside a window that starts at (-distance, distance) and moves one place
-// per left cluster; OTP drops indices it skips, which the window has
-// already passed.
-fn jaro_similarity(left: &[&[u8]], right: &[&[u8]]) -> f64 {
-    let (left_len, right_len) = (left.len(), right.len());
-    if left_len == 0 || right_len == 0 {
-        return if left_len == right_len { 1.0 } else { 0.0 };
-    }
-    let mut positions: Vec<(&[u8], std::collections::VecDeque<usize>)> = Vec::new();
-    for (index, &cluster) in right.iter().enumerate() {
-        match positions.iter_mut().find(|(known, _)| *known == cluster) {
-            Some((_, indices)) => indices.push_back(index),
-            None => positions.push((cluster, std::collections::VecDeque::from([index]))),
-        }
-    }
-    let distance = std::cmp::max(1, std::cmp::max(left_len, right_len) / 2) as isize;
-    let (mut min, mut max) = (-distance, distance);
-    let mut left_matches = Vec::new();
-    let mut right_matches: Vec<Option<&[u8]>> = vec![None; right_len];
-    for &cluster in left {
-        if let Some((_, indices)) = positions.iter_mut().find(|(known, _)| *known == cluster) {
-            let mut found = None;
-            for (offset, &index) in indices.iter().enumerate() {
-                let signed = index as isize;
-                if min < signed && signed < max {
-                    found = Some(offset);
-                    break;
-                }
-                if signed >= max {
-                    break;
-                }
-            }
-            if let Some(offset) = found {
-                let index = indices[offset];
-                indices.drain(..=offset);
-                left_matches.push(cluster);
-                right_matches[index] = Some(cluster);
-            }
-        }
-        min += 1;
-        max += 1;
-    }
-    if left_matches.is_empty() {
-        return 0.0;
-    }
-    // OTP pairs the matches of each side in position order.
-    let transpositions = left_matches
-        .iter()
-        .zip(right_matches.iter().flatten())
-        .filter(|(left, right)| left != right)
-        .count();
-    let (matches, transpositions) = (left_matches.len() as f64, transpositions as f64);
-    (matches / left_len as f64 + matches / right_len as f64 + (matches - transpositions / 2.0) / matches) / 3.0
-}
-
 // Grapheme clusters of an atom name. An ASCII name's clusters are its bytes,
 // except that "\r\n" is one cluster.
 fn hint_graphemes(name: &str) -> Vec<&[u8]> {

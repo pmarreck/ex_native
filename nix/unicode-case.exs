@@ -7,6 +7,7 @@ defmodule NativeCaseData do
     points = Stream.concat(0..0xD7FF, 0xE000..0x10FFFF)
     uppercase = mappings(points, &String.upcase/1)
     lowercase = mappings(points, &String.downcase/1)
+    titlecase = mappings(points, &:string.titlecase/1)
 
     {cased, ignorable} =
       Enum.reduce(points, {[], []}, fn point, {cased, ignorable} = acc ->
@@ -21,6 +22,7 @@ defmodule NativeCaseData do
 
     write_mappings(output, "UPPERCASE", uppercase)
     write_mappings(output, "LOWERCASE", lowercase)
+    write_mappings(output, "TITLECASE", titlecase)
     File.write!(Path.join(output, "greek.rs"), [intervals("CASED", cased), intervals("IGNORABLE", ignorable)])
   end
 

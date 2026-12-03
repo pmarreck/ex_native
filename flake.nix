@@ -172,6 +172,7 @@
       } ''
         elixir ${./nix/unicode-case.exs} "$out"
         elixir ${./nix/unicode-normalization.exs} ${beam.erlang.src}/lib/stdlib/uc_spec "$out/normalization.rs"
+        elixir ${./nix/grapheme-break-data.exs} ${beam.erlang.src}/lib/stdlib/uc_spec "$out/grapheme_break.rs"
       '';
       compiledFrontend = pkgs.runCommand "exnative-compiled-frontend" {
         nativeBuildInputs = [ elixir beam.erlang ];
@@ -565,6 +566,267 @@
         jq -e '
           .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
           (.adapters | has("file.rename/2") and has("File.rename/2") and has("File.rename!/2"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
+      malformedGraphemeApp = applicationFor ./tests/stdlib/prerequisites "malformed_grapheme"
+        "NativeMalformedGraphemeContract.main/0" bigintGraphemeVendor;
+      bareMalformedGraphemeApp = applicationFor ./tests/stdlib/prerequisites "malformed_grapheme"
+        "NativeMalformedGraphemeContract.bare/0" bigintGraphemeVendor;
+      malformedGraphemeEvidence = pkgs.runCommand "exnative-malformed-grapheme-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/malformed_grapheme.ex} \
+          -e 'NativeMalformedGraphemeContract.main()' > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${malformedGraphemeApp} \
+          > "$out/native.out" 2> "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        test ! -s "$out/native.stderr"
+        status=0
+        timeout 120 env -i PATH=/unavailable ${bareMalformedGraphemeApp} \
+          > "$out/bare.stdout" 2> "$out/bare.stderr" || status=$?
+        test "$status" = 1
+        test ! -s "$out/bare.stdout"
+        grep -F '** (ArgumentError) argument error' "$out/bare.stderr"
+        report=${malformedGraphemeApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("String.length/1") and has("String.graphemes/1") and has("String.first/1") and
+           has("String.last/1") and has("String.next_grapheme/1") and has("String.next_grapheme_size/1") and
+           has("String.reverse/1") and has("String.at/2") and has("String.slice/3") and has("String.split_at/2") and
+           has("String.split/2") and has("String.split/3") and has("String.myers_difference/2"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
+      jaroSimilarityApp = applicationWith ./tests/stdlib/prerequisites "jaro_similarity"
+        "NativeJaroSimilarityContract.main/0" { cargoVendor = bigintGraphemeVendor; ryu = floatShort; };
+      bareJaroSimilarityApp = applicationFor ./tests/stdlib/prerequisites "jaro_similarity"
+        "NativeJaroSimilarityContract.bare/0" bigintGraphemeVendor;
+      jaroSimilarityEvidence = pkgs.runCommand "exnative-jaro-similarity-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        words=("")
+        last=("")
+        for length in 1 2 3 4 5 6; do
+          next=()
+          for word in "''${last[@]}"; do next+=("$word"a "$word"b); done
+          words+=("''${next[@]}")
+          last=("''${next[@]}")
+        done
+        arguments=()
+        for left in "''${words[@]}"; do
+          for right in "''${words[@]}"; do arguments+=("$left" "$right"); done
+        done
+        test "''${#arguments[@]}" = 32258
+        printf '%s\n' "''${arguments[@]}" > inputs
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/jaro_similarity.ex} \
+          -e 'NativeJaroSimilarityContract.main(File.read!("inputs") |> String.split("\n") |> Enum.drop(-1))' \
+          > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${jaroSimilarityApp} "''${arguments[@]}" \
+          > "$out/native.out" 2> "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        test "$(wc -l < "$out/beam.out")" = 32319
+        test ! -s "$out/native.stderr"
+        status=0
+        timeout 120 env -i PATH=/unavailable ${bareJaroSimilarityApp} \
+          > "$out/bare.stdout" 2> "$out/bare.stderr" || status=$?
+        test "$status" = 1
+        test ! -s "$out/bare.stdout"
+        grep -Fx '** (ArgumentError) argument error: <<255, 121>>' "$out/bare.stderr"
+        report=${jaroSimilarityApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("string.jaro_similarity/2") and has("String.jaro_distance/2"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
+      unicodeCodepointApp = applicationFor ./tests/stdlib/prerequisites "unicode_codepoint"
+        "NativeUnicodeCodepointContract.main/0" bigintVendor;
+      bareUnicodeCodepointApp = applicationFor ./tests/stdlib/prerequisites "unicode_codepoint"
+        "NativeUnicodeCodepointContract.bare/0" bigintVendor;
+      unicodeCodepointEvidence = pkgs.runCommand "exnative-unicode-codepoint-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/unicode_codepoint.ex} \
+          -e 'NativeUnicodeCodepointContract.main()' > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${unicodeCodepointApp} \
+          > "$out/native.out" 2> "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        test ! -s "$out/native.stderr"
+        timeout 120 env -i PATH=/unavailable ${bareUnicodeCodepointApp} \
+          > "$out/bare.stdout" 2> "$out/bare.stderr"
+        test ! -s "$out/bare.stdout" && test ! -s "$out/bare.stderr"
+        report=${unicodeCodepointApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("unicode_util.cp/1") and has("String.next_codepoint/1"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
+      unicodeFlatCodepointApp = applicationFor ./tests/stdlib/prerequisites "unicode_flat_codepoint"
+        "NativeUnicodeFlatCodepointContract.main/0" bigintVendor;
+      bareUnicodeFlatCodepointApp = applicationFor ./tests/stdlib/prerequisites "unicode_flat_codepoint"
+        "NativeUnicodeFlatCodepointContract.bare/0" bigintVendor;
+      unicodeFlatCodepointEvidence = pkgs.runCommand "exnative-unicode-flat-codepoint-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/unicode_flat_codepoint.ex} \
+          -e 'NativeUnicodeFlatCodepointContract.main()' -- "" "é" "" > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${unicodeFlatCodepointApp} "" "é" "" \
+          > "$out/native.out" 2> "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        test ! -s "$out/native.stderr"
+        status=0
+        timeout 120 env -i PATH=/unavailable ${bareUnicodeFlatCodepointApp} \
+          > "$out/bare.stdout" 2> "$out/bare.stderr" || status=$?
+        test "$status" = 1
+        test ! -s "$out/bare.stdout"
+        grep -Fx '** (FunctionClauseError) no function clause matching in :unicode_util.cp/1' "$out/bare.stderr"
+        report=${unicodeFlatCodepointApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("unicode_util.cp/1"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
+      unicodeGraphemeApp = applicationFor ./tests/stdlib/prerequisites "unicode_grapheme"
+        "NativeUnicodeGraphemeContract.main/0" bigintVendor;
+      bareUnicodeGraphemeApp = applicationFor ./tests/stdlib/prerequisites "unicode_grapheme"
+        "NativeUnicodeGraphemeContract.bare/0" bigintVendor;
+      unicodeGraphemeEvidence = pkgs.runCommand "exnative-unicode-grapheme-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        timeout 120 elixir ${./tests/stdlib/prerequisites/verify_grapheme_data.exs} \
+          ${beam.erlang.src}/lib/stdlib/test/unicode_util_SUITE_data/GraphemeBreakTest.txt \
+          > "$out/corpus.hex"
+        mapfile -t inputs < "$out/corpus.hex"
+        test "''${#inputs[@]}" = 1914
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/unicode_grapheme.ex} \
+          -e 'NativeUnicodeGraphemeContract.main()' -- "''${inputs[@]}" > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${unicodeGraphemeApp} "''${inputs[@]}" \
+          > "$out/native.out" 2> "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        test ! -s "$out/native.stderr"
+        status=0
+        timeout 120 env -i PATH=/unavailable ${bareUnicodeGraphemeApp} \
+          > "$out/bare.stdout" 2> "$out/bare.stderr" || status=$?
+        test "$status" = 1
+        test ! -s "$out/bare.stdout"
+        grep -Fx '** (ArgumentError) argument error' "$out/bare.stderr"
+        report=${unicodeGraphemeApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("unicode_util.gc/1"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
+      unicodeTitlecaseApp = applicationFor ./tests/stdlib/prerequisites "unicode_titlecase"
+        "NativeUnicodeTitlecaseContract.main/0" bigintVendor;
+      bareUnicodeTitlecaseApp = applicationFor ./tests/stdlib/prerequisites "unicode_titlecase"
+        "NativeUnicodeTitlecaseContract.bare/0" bigintVendor;
+      unicodeTitlecaseEvidence = pkgs.runCommand "exnative-unicode-titlecase-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/unicode_titlecase.ex} \
+          -e 'NativeUnicodeTitlecaseContract.main()' > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${unicodeTitlecaseApp} \
+          > "$out/native.out" 2> "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        test ! -s "$out/native.stderr"
+        status=0
+        timeout 120 env -i PATH=/unavailable ${bareUnicodeTitlecaseApp} \
+          > "$out/bare.stdout" 2> "$out/bare.stderr" || status=$?
+        test "$status" = 1
+        test ! -s "$out/bare.stdout"
+        grep -Fx '** (ArgumentError) argument error: <<255, 65, 66, 67>>' "$out/bare.stderr"
+        report=${unicodeTitlecaseApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("string.titlecase/1"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
+      stringCapitalizeApp = applicationFor ./tests/stdlib/prerequisites "string_capitalize"
+        "NativeStringCapitalizeContract.main/0" bigintVendor;
+      bareStringCapitalizeApp = applicationFor ./tests/stdlib/prerequisites "string_capitalize"
+        "NativeStringCapitalizeContract.bare/0" bigintVendor;
+      stringCapitalizeEvidence = pkgs.runCommand "exnative-string-capitalize-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_capitalize.ex} \
+          -e 'NativeStringCapitalizeContract.main()' > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${stringCapitalizeApp} \
+          > "$out/native.out" 2> "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        test ! -s "$out/native.stderr"
+        status=0
+        timeout 120 env -i PATH=/unavailable ${bareStringCapitalizeApp} \
+          > "$out/bare.stdout" 2> "$out/bare.stderr" || status=$?
+        test "$status" = 1
+        test ! -s "$out/bare.stdout"
+        grep -Fx '** (ArgumentError) argument error' "$out/bare.stderr"
+        report=${stringCapitalizeApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("String.capitalize/1") and has("String.capitalize/2"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
+      ioWriteApp = applicationWith ./tests/stdlib/prerequisites "io_write"
+        "NativeIoWriteContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+      bareIoWriteApp = applicationFor ./tests/stdlib/prerequisites "io_write"
+        "NativeIoWriteContract.bare/0" bigintVendor;
+      ioWriteEvidence = pkgs.runCommand "exnative-io-write-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/io_write.ex} \
+          -e 'NativeIoWriteContract.main()' > "$out/beam.out" 2> "$out/beam.stderr"
+        timeout 120 env -i PATH=/unavailable ${ioWriteApp} \
+          > "$out/native.out" 2> "$out/native.stderr"
+        cmp "$out/beam.out" "$out/native.out"
+        cmp "$out/beam.stderr" "$out/native.stderr"
+        printf '%s' 'error😀stderralias' | cmp - "$out/native.stderr"
+        timeout 120 env -i PATH=/unavailable ${bareIoWriteApp} \
+          > "$out/bare.stdout" 2> "$out/bare.stderr"
+        printf '%s' '→' | cmp - "$out/bare.stdout"
+        test ! -s "$out/bare.stderr"
+        report=${ioWriteApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("io.put_chars/1") and has("io.put_chars/2") and
+           has("IO.write/1") and has("IO.write/2"))
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
@@ -2058,7 +2320,6 @@
         bash ${./tests/stdlib/native/collection-provenance-controls.sh} \
           ${./tests/stdlib/native}/coverage.exs \
           ${stdlibNativeApplications.map_path.src}/reachability.json \
-          ${snippetApplications.string_myers.src}/reachability.json \
           ${stdlibNativeApplications.map.src}/reachability.json \
           ${reachabilityReports collectionApplications}
         touch "$out"
@@ -4308,6 +4569,14 @@
         inherit copyFileEvidence;
         inherit renameFileEvidence;
         inherit systemHomeEvidence;
+        inherit malformedGraphemeEvidence;
+        inherit jaroSimilarityEvidence;
+        inherit unicodeCodepointEvidence;
+        inherit unicodeFlatCodepointEvidence;
+        inherit unicodeGraphemeEvidence;
+        inherit unicodeTitlecaseEvidence;
+        inherit stringCapitalizeEvidence;
+        inherit ioWriteEvidence;
         inherit stdlibInventory elixirStdlibInventory;
         inherit processAliasEvidence;
         inherit processMonitorEvidence;

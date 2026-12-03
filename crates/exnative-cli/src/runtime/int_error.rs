@@ -91,6 +91,7 @@ enum RuntimeError {
     TypedBadBoolean(&'static str, Box<MatchExceptionTerm>),
     // A built-in function's badarg with Elixir's argument lines, or none.
     BifArgument(&'static str),
+    BadArgumentValue(String, Option<Box<MatchExceptionTerm>>),
     UnsupportedEtsMatchExpression,
     UnsupportedActorOption(&'static str),
     UnsupportedRuntimeInformation,
@@ -235,6 +236,7 @@ impl RuntimeError {
             | Self::NonemptyList
             | Self::InvalidListLength
             | Self::BifArgument(_)
+            | Self::BadArgumentValue(..)
             | Self::InvalidBinaryPart
             | Self::SocketArgument
             | Self::BinaryCopyCount
@@ -603,6 +605,9 @@ impl std::fmt::Display for RuntimeError {
             Self::BadBoolean(operation, value) => write!(formatter, "** (BadBooleanError) expected a boolean on left-side of {operation:?}, got:\n\n    {value}\n"),
             Self::TypedBadBoolean(operation, value) => write!(formatter, "** (BadBooleanError) expected a boolean on left-side of {operation:?}, got:\n\n    {value:?}\n"),
             Self::BifArgument("") => formatter.write_str("** (ArgumentError) argument error"),
+            Self::BadArgumentValue(value, _) => {
+                write!(formatter, "** (ArgumentError) argument error: {value}")
+            }
             Self::BifArgument(details) => write!(formatter, "** (ArgumentError) errors were found at the given arguments:\n\n{details}"),
             Self::UnsupportedEtsMatchExpression => formatter.write_str("error[EXN-UNSUPPORTED]: ETS match specification expression is outside the supported native subset"),
             Self::UnsupportedActorOption(detail) => write!(formatter, "error[EXN-ACTOR-UNSUPPORTED]: {detail}"),

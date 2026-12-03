@@ -10,6 +10,7 @@ mod etf;
 mod ets;
 mod ets_projection;
 mod exception;
+mod flat_codepoint;
 mod gen_server;
 mod inspect;
 mod iodata;
@@ -25,6 +26,7 @@ mod process_monitor;
 mod process_names;
 mod process_spawn;
 mod process_timer;
+mod raw_grapheme;
 mod references;
 mod resource;
 mod split_keyword;
@@ -48,8 +50,9 @@ use crate::analysis::{
     FunctionTail, GraphemeOp, GraphemeRange, ListAccess, ListDomain, ListEnd, ListFallback,
     ListOperation, ListPredicate, MatchException, MatchStep, NATIVE_TIME_PARTS, OutputChannel,
     Program, Projection, RadixOp, RaiseKind, RandomAlgorithm, RegexCapture, RegexRun,
-    RescueMessage, SpawnSignal, StringCaseMode, StringMatch, Target, TcpCall, TcpOperation,
-    TransferKind, TrimOp, Type, TypedExpr, actor_division_name, cond_failure_span, puts_types,
+    RescueMessage, SpawnSignal, StringCaseMode, StringCaseTransform, StringMatch, Target, TcpCall,
+    TcpOperation, TransferKind, TrimOp, Type, TypedExpr, actor_division_name, cond_failure_span,
+    puts_types,
 };
 use crate::analysis::{
     CatchErrorLayout, CatchReason, FailureLayout, RawErrorKind, SystemEnvOp, UdpCall, UdpOperation,
@@ -286,6 +289,9 @@ pub fn package(
         .capabilities
         .contains_key("trim-pattern");
     let capabilities = &program.reachability.capabilities;
+    let binary_jaro = capabilities.contains_key("binary-jaro");
+    let binary_titlecase = capabilities.contains_key("binary-titlecase");
+    let list_titlecase = capabilities.contains_key("list-titlecase");
     if capabilities.contains_key("split-keyword-options") {
         rust.push_str(include_str!("runtime/split_keyword.rs"));
         rust.push('\n');
@@ -492,6 +498,7 @@ pub fn package(
                 .contains_key("rescue-regex-compile-error")
             || grapheme_slices
             || myers_difference
+            || binary_jaro
             || codepoints
             || program
                 .reachability
@@ -574,10 +581,14 @@ pub fn package(
     .any(|capability| program.reachability.capabilities.contains_key(*capability));
     let mut output_types = puts_types(program);
     for channel in [OutputChannel::Stdout, OutputChannel::Stderr] {
-        if output_types.contains(&(channel, Type::Float)) {
-            output_types.insert((channel, Type::Binary));
+        for newline in [false, true] {
+            if output_types.contains(&(channel, Type::Float, newline)) {
+                output_types.insert((channel, Type::Binary, newline));
+            }
         }
     }
+    let checked_graphemes = capabilities.contains_key("checked-graphemes");
+    let binary_graphemes = checked_graphemes || capabilities.contains_key("raw-grapheme");
     let runtime_errors = regex
         || etf_worker
         || !program.foreign.is_empty()
@@ -600,8 +611,12 @@ pub fn package(
         || capabilities.contains_key("working-directory-binary")
         || capabilities.contains_key("filename-join-list")
         || capabilities.contains_key("native-wait")
+        || binary_graphemes
+        || binary_titlecase
+        || list_titlecase
+        || capabilities.contains_key("flat-unicode-codepoint")
         || chardata
-        || output_types.iter().any(|(_, ty)| *ty == Type::Binary);
+        || output_types.iter().any(|(_, ty, _)| *ty == Type::Binary);
     if representation.owned_binary {
         rust.push_str(include_str!("runtime/binary.rs"));
         rust.push('\n');
@@ -917,7 +932,7 @@ pub fn package(
         .reachability
         .capabilities
         .contains_key("list-myers-nested");
-    if nested_myers || program.reachability.capabilities.contains_key("list-myers") {
+    if myers_difference || nested_myers || capabilities.contains_key("list-myers") {
         rust.push_str(include_str!("runtime/list_myers.rs"));
         rust.push('\n');
     }
@@ -929,12 +944,64 @@ pub fn package(
         rust.push_str(include_str!("runtime/graphemes.rs"));
         rust.push('\n');
     }
+    if checked_graphemes {
+        rust.push_str(include_str!("runtime/grapheme_errors.rs"));
+        rust.push('\n');
+    }
+    if binary_jaro || (runtime_errors && program.uses_key_hints()) {
+        rust.push_str(include_str!("runtime/jaro_similarity.rs"));
+        rust.push('\n');
+    }
+    if binary_jaro {
+        rust.push_str(include_str!("runtime/binary_jaro.rs"));
+        rust.push('\n');
+    }
     if grapheme_slices {
         rust.push_str(include_str!("runtime/grapheme_slices.rs"));
         rust.push('\n');
     }
     if codepoints {
         rust.push_str(include_str!("runtime/codepoints.rs"));
+        rust.push('\n');
+    }
+    if codepoints || binary_graphemes || binary_titlecase {
+        rust.push_str(include_str!("runtime/first_codepoint.rs"));
+        rust.push('\n');
+    }
+    if capabilities.contains_key("flat-unicode-binary-codepoint") {
+        rust.push_str(include_str!("runtime/flat_codepoint.rs"));
+        rust.push('\n');
+    }
+    if binary_graphemes {
+        rust.push_str(include_str!("runtime/raw_grapheme.rs"));
+        rust.push_str(include_str!(concat!(
+            env!("EXN_UNICODE_CASE_DATA"),
+            "/grapheme_break.rs"
+        )));
+        rust.push('\n');
+    }
+    if binary_titlecase || list_titlecase {
+        rust.push_str(include_str!("runtime/titlecase_mapping.rs"));
+        rust.push_str(include_str!(concat!(
+            env!("EXN_UNICODE_CASE_DATA"),
+            "/titlecase.rs"
+        )));
+        rust.push('\n');
+    }
+    if binary_titlecase {
+        rust.push_str(include_str!("runtime/binary_titlecase.rs"));
+        rust.push('\n');
+    }
+    if list_titlecase {
+        rust.push_str(include_str!("runtime/list_titlecase.rs"));
+        rust.push('\n');
+    }
+    if capabilities.contains_key("binary-capitalize") {
+        rust.push_str(include_str!("runtime/binary_capitalize.rs"));
+        rust.push('\n');
+    }
+    if capabilities.contains_key("ascii-capitalize") {
+        rust.push_str(include_str!("runtime/ascii_capitalize.rs"));
         rust.push('\n');
     }
     if join {
@@ -1181,8 +1248,8 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         };
         writeln!(rust, "type PutsResult = {result};\n").unwrap();
     }
-    for (channel, ty) in output_types {
-        emit_puts(&mut rust, channel, ty, representation);
+    for (channel, ty, newline) in output_types {
+        emit_puts(&mut rust, channel, ty, newline, representation);
     }
     tail::dispatchers(
         program,
@@ -2673,10 +2740,12 @@ fn tuple_element_at(
     }
 }
 
-fn puts_function(channel: OutputChannel, ty: Type) -> String {
-    let prefix = match channel {
-        OutputChannel::Stdout => "puts",
-        OutputChannel::Stderr => "puts_stderr",
+fn puts_function(channel: OutputChannel, ty: Type, newline: bool) -> String {
+    let prefix = match (channel, newline) {
+        (OutputChannel::Stdout, true) => "puts",
+        (OutputChannel::Stderr, true) => "puts_stderr",
+        (OutputChannel::Stdout, false) => "write",
+        (OutputChannel::Stderr, false) => "write_stderr",
     };
     let name = match ty {
         Type::Binary => "binary",
@@ -2692,9 +2761,10 @@ fn emit_puts(
     rust: &mut String,
     channel: OutputChannel,
     ty: Type,
+    newline: bool,
     representation: Representation<'_>,
 ) {
-    let name = puts_function(channel, ty);
+    let name = puts_function(channel, ty, newline);
     let stream = channel.name();
     let value_type = match ty {
         Type::Binary => "&[u8]",
@@ -2705,6 +2775,11 @@ fn emit_puts(
         _ => unreachable!("unsupported output type rejected during analysis"),
     };
     writeln!(rust, "fn {name}(value: {value_type}) -> PutsResult {{").unwrap();
+    let finish = if newline {
+        r#"output.write_all(b"\n")?;"#
+    } else {
+        "output.flush()?;"
+    };
     match ty {
         Type::Binary => writeln!(
             rust,
@@ -2714,11 +2789,11 @@ fn emit_puts(
     }}
     let mut output = std::io::{stream}().lock();
     output.write_all(value)?;
-    output.write_all(b"\n")?;
+    {finish}
     Ok("ok")"#
         )
         .unwrap(),
-        Type::Atom => writeln!(
+        Type::Atom if newline => writeln!(
             rust,
             r#"    use std::io::Write;
     let text = if value == "nil" {{ "" }} else {{ value }};
@@ -2726,15 +2801,31 @@ fn emit_puts(
     Ok("ok")"#
         )
         .unwrap(),
-        Type::Integer => writeln!(
+        Type::Integer if newline => writeln!(
             rust,
             r#"    use std::io::Write;
     writeln!(std::io::{stream}().lock(), "{{value}}")?;
     Ok("ok")"#
         )
         .unwrap(),
+        Type::Atom | Type::Integer => {
+            let text = if ty == Type::Atom {
+                r#"if value == "nil" { "" } else { value }"#
+            } else {
+                "value"
+            };
+            writeln!(
+                rust,
+                r#"    use std::io::Write;
+    let mut output = std::io::{stream}().lock();
+    write!(output, "{{}}", {text})?;
+    output.flush()?;
+    Ok("ok")"#
+            )
+            .unwrap();
+        }
         Type::Float => {
-            let binary = puts_function(channel, Type::Binary);
+            let binary = puts_function(channel, Type::Binary, newline);
             writeln!(
                 rust,
                 "    with_float_text(f64::from_bits(value.0), {binary})"
@@ -4037,7 +4128,124 @@ fn expression<'a>(
             expression(left, indices, rust, line, mappings, representation);
             rust.push_str(", ");
             expression(right, indices, rust, line, mappings, representation);
-            rust.push(')');
+            rust.push_str(")?");
+        }
+        ExprKind::UnicodeGrapheme {
+            value,
+            charlist,
+            pair,
+            list,
+            error,
+        } => {
+            rust.push_str("{ let _text = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let outcome = raw_grapheme::result(
+                expr.ty,
+                raw_grapheme::Layout {
+                    charlist: *charlist,
+                    pair: *pair,
+                    list: *list,
+                    error: *error,
+                },
+                representation,
+            );
+            write!(rust, "; {outcome} }}").unwrap();
+        }
+        ExprKind::JaroSimilarity {
+            left,
+            right,
+            public,
+            error,
+        } => {
+            rust.push_str("match binary_jaro_similarity(&(");
+            expression(left, indices, rust, line, mappings, representation);
+            rust.push_str("), &(");
+            expression(right, indices, rust, line, mappings, representation);
+            let error = bad_argument_binary("remainder", *error, representation);
+            write!(
+                rust,
+                r#"), {public}) {{
+                Ok(score) => Float(score.to_bits()),
+                Err(JaroError::Grapheme) => return Err(RuntimeError::BifArgument("")),
+                Err(JaroError::Malformed(remainder)) => return Err({error}),
+            }}"#
+            )
+            .unwrap();
+        }
+        ExprKind::UnicodeTitlecase { value, error } => {
+            rust.push_str("{ let _text = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let error = bad_argument_binary("_text", *error, representation);
+            write!(rust, "; match binary_titlecase(&_text) {{ Some(value) => value, None => return Err({error}), }} }}").unwrap();
+        }
+        ExprKind::UnicodeListTitlecase(value) => {
+            rust.push_str("{ let _text = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let decode = if representation.bigint {
+                "|point| match point { Integer::Small(value) => u32::try_from(*value).ok(), Integer::Big(_) => None }"
+            } else {
+                "|point| u32::try_from(*point).ok()"
+            };
+            let encode = if representation.bigint {
+                "|point: char| Integer::Small(i64::from(u32::from(point)))"
+            } else {
+                "|point: char| i64::from(u32::from(point))"
+            };
+            let one = builtin_function_clause(":unicode_util.cp/1");
+            let many = builtin_function_clause(":unicode_util.cpl/2");
+            write!(
+                rust,
+                "; match list_titlecase(&_text, {decode}, {encode}) {{
+                    Some(value) => value,
+                    None => return Err(if _text.len() == 1 {{ {one} }} else {{ {many} }}),
+                }} }}"
+            )
+            .unwrap();
+        }
+        ExprKind::FlatUnicodeCodepoint(call) => {
+            rust.push_str("{ let _input = ");
+            expression(&call.value, indices, rust, line, mappings, representation);
+            let outcome = flat_codepoint::outcome(call, expr.ty, representation);
+            write!(rust, "; {outcome} }}").unwrap();
+        }
+        ExprKind::UnicodeCodepoint {
+            value,
+            empty,
+            found,
+            error,
+        } => {
+            rust.push_str("{ let _text = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let point = if representation.bigint {
+                "Integer::Small(i64::from(point))"
+            } else {
+                "i64::from(point)"
+            };
+            let found = coerce(
+                &format!(
+                    "crate::ExnShared::new(({point}, _text.byte_slice(width, bytes.len() - width)))"
+                ),
+                *found,
+                expr.ty,
+                representation.shapes,
+            );
+            let empty = coerce(
+                "List::from_array([])",
+                *empty,
+                expr.ty,
+                representation.shapes,
+            );
+            let error = coerce(
+                r#"crate::ExnShared::new(("error", _text))"#,
+                *error,
+                expr.ty,
+                representation.shapes,
+            );
+            write!(
+                rust,
+                "; let bytes = _text.as_bytes(); match first_utf8_codepoint(bytes) {{ Some((point, width)) => {found}, None if bytes.is_empty() => {empty}, None => {error} }} }}"
+            )
+            .unwrap();
         }
         ExprKind::Grapheme(operation, value) => {
             rust.push_str("{ let _text = ");
@@ -5227,24 +5435,42 @@ fn expression<'a>(
         }
         ExprKind::StringCase {
             value,
-            uppercase,
+            transform,
             mode,
         } => {
+            let uppercase = *transform == StringCaseTransform::Upper;
+            let capitalize = *transform == StringCaseTransform::Capitalize;
             if *mode == StringCaseMode::Ascii {
-                rust.push_str("ascii_case(&(");
-                expression(value, indices, rust, line, mappings, representation);
-                write!(rust, "), {uppercase})").unwrap();
+                if capitalize {
+                    rust.push_str("ascii_capitalize(&(");
+                    expression(value, indices, rust, line, mappings, representation);
+                    rust.push_str("))");
+                } else {
+                    rust.push_str("ascii_case(&(");
+                    expression(value, indices, rust, line, mappings, representation);
+                    write!(rust, "), {uppercase})").unwrap();
+                }
             } else {
                 let turkic = *mode == StringCaseMode::Turkic;
-                write!(rust, "unicode_case::<{uppercase}, {turkic}>(&(").unwrap();
-                expression(value, indices, rust, line, mappings, representation);
-                let table = if *uppercase { "UPPERCASE" } else { "LOWERCASE" };
+                let table = if uppercase { "UPPERCASE" } else { "LOWERCASE" };
                 let greek = if *mode == StringCaseMode::Greek && !uppercase {
                     "Some(GreekCase { cased: CASED, ignorable: IGNORABLE })"
                 } else {
                     "None"
                 };
-                write!(rust, "), {table}_SCALARS, {table}_EXPANSIONS, {greek})").unwrap();
+                if capitalize {
+                    rust.push_str("binary_capitalize(&(");
+                    expression(value, indices, rust, line, mappings, representation);
+                    write!(rust, "), {turkic}, |tail, prefix| unicode_case::<false, {turkic}>(tail, {table}_SCALARS, {table}_EXPANSIONS, {greek}, prefix))?").unwrap();
+                } else {
+                    write!(rust, "unicode_case::<{uppercase}, {turkic}>(&(").unwrap();
+                    expression(value, indices, rust, line, mappings, representation);
+                    write!(
+                        rust,
+                        "), {table}_SCALARS, {table}_EXPANSIONS, {greek}, &[])"
+                    )
+                    .unwrap();
+                }
             }
         }
         ExprKind::TrimWhitespace(operation, value) => {
@@ -7509,7 +7735,7 @@ fn expression<'a>(
             Binary::from_buffer(function_clause_message(_exception.{module}, _exception.{name},
                 &_exception.{arity}.to_string()).into_bytes()) }}"#).unwrap();
         }
-        ExprKind::Puts(value, channel) => {
+        ExprKind::Puts(value, channel, newline) => {
             if let (Type::Shape(id), Some(Shape::Union(members))) =
                 (value.ty, representation.shapes.get(value.ty))
             {
@@ -7517,7 +7743,7 @@ fn expression<'a>(
                 expression(value, indices, rust, line, mappings, representation);
                 rust.push_str(" { ");
                 for (index, ty) in members.iter().enumerate() {
-                    let function = puts_function(*channel, *ty);
+                    let function = puts_function(*channel, *ty, *newline);
                     let suffix = if representation.owned_binary && *ty == Type::Binary {
                         ".as_bytes()"
                     } else {
@@ -7531,7 +7757,7 @@ fn expression<'a>(
                 }
                 rust.push_str("})?");
             } else {
-                write!(rust, "{}(", puts_function(*channel, value.ty)).unwrap();
+                write!(rust, "{}(", puts_function(*channel, value.ty, *newline)).unwrap();
                 expression(value, indices, rust, line, mappings, representation);
                 if representation.owned_binary && value.ty == Type::Binary {
                     rust.push_str(".as_bytes()");
@@ -8626,13 +8852,13 @@ fn grapheme_outcome(
         }
     };
     match operation {
-        GraphemeOp::Reverse => return "reverse_graphemes(&_text)".into(),
+        GraphemeOp::Reverse => return "reverse_graphemes(&_text)?".into(),
         GraphemeOp::Codepoints => {
             return "List::from_values(split_codepoints(&_text).into_iter())".into();
         }
-        GraphemeOp::Length => return count(&format!("grapheme_length({bytes})")),
+        GraphemeOp::Length => return count(&format!("checked_grapheme_length({bytes})?")),
         GraphemeOp::Split => {
-            return "List::from_values(split_graphemes(&_text).into_iter())".into();
+            return "List::from_values(split_graphemes(&_text)?.into_iter())".into();
         }
         GraphemeOp::Next
         | GraphemeOp::NextSize
@@ -8647,11 +8873,13 @@ fn grapheme_outcome(
         .copied()
         .find(|ty| *ty != Type::Atom)
         .expect("nonempty grapheme result type");
-    let starting_width = format!("first_grapheme_length({bytes})");
+    let starting_width = format!("first_grapheme_length({bytes})?");
     let (width, found) = match operation {
         GraphemeOp::First => (starting_width, "_text.byte_slice(0, width)".into()),
         GraphemeOp::Last => (
-            format!("graphemes({bytes}).last().map(|part| part.len())"),
+            format!(
+                "checked_graphemes({bytes}).try_fold(None, |_, part| part.map(|part| Some(part.len())))?"
+            ),
             format!("_text.byte_slice({bytes}.len() - width, width)"),
         ),
         GraphemeOp::Next | GraphemeOp::NextSize | GraphemeOp::NextCodepoint => {
@@ -8730,7 +8958,7 @@ fn grapheme_range(
         GraphemeRange::SplitAt => ("0", true),
         GraphemeRange::Slice => ("_count", true),
     };
-    write!(result_code, "let _text = ({text}).ok_or({error})?; let _start = ({index}).ok_or({error})?; let _position = {position}; let _view = grapheme_window(_text.as_bytes(), _position, {width}, {clamp}); ").unwrap();
+    write!(result_code, "let _text = ({text}).ok_or({error})?; let _start = ({index}).ok_or({error})?; let _position = {position}; let _view = checked_grapheme_window(_text.as_bytes(), _position, {width}, {clamp})?; ").unwrap();
     match operation {
         GraphemeRange::At => {
             let shapes = representation.shapes;
@@ -9131,6 +9359,16 @@ fn located_bif_error(
     }
 }
 
+fn bad_argument_binary(value: &str, ty: Type, representation: Representation<'_>) -> String {
+    let reason = match representation.match_exception_terms.binary_search(&ty) {
+        Ok(member) => format!(
+            r#"Some(Box::new(MatchExceptionTerm::V{member}(crate::ExnShared::new(("badarg", {value})))))"#
+        ),
+        Err(_) => "None".to_owned(),
+    };
+    format!("RuntimeError::BadArgumentValue(inspect_binary({value}.as_bytes()), {reason})")
+}
+
 fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<'_>) -> String {
     let shapes = representation.shapes;
     let coerce_reason = |value: &str, ty| coerce(value, ty, layout.reason, shapes);
@@ -9153,7 +9391,7 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
         (arithmetic.as_str(), "badarith"),
         ("CondClause", "cond_clause"),
         (
-            "NonAtomArgument | RuntimeError::MathArgument(..) | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..) | RuntimeError::BifArgument(_)",
+            "NonAtomArgument | RuntimeError::MathArgument(..) | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..) | RuntimeError::BifArgument(_) | RuntimeError::InvalidChardata",
             "badarg",
         ),
         (
@@ -9254,7 +9492,7 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
     if !terms.is_empty() {
         write!(
             reason,
-            "RuntimeError::TypedErlang(term) => match term.as_ref() {{ {terms} _ => None, }}, "
+            "RuntimeError::TypedErlang(term) | RuntimeError::BadArgumentValue(_, Some(term)) => match term.as_ref() {{ {terms} _ => None, }}, "
         )
         .unwrap();
     }
