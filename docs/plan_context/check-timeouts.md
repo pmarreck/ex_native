@@ -587,17 +587,24 @@ watchdog and four used the current snapshot settings. All eight finished
 in 3.23–3.43 seconds and emitted identical Rust and Cargo files.
 [Historical elapsed time](../local/elixir-stdlib-prerequisites/raising-build-watchdog/original-elapsed.summary.tsv) [Exact fixture replays](../local/elixir-stdlib-prerequisites/raising-build-watchdog/exact-cold-fixture-replay.summary.tsv)
 
-Elixir 1.21.0-rc.0 includes a fix for releasing `Code.ensure_compiled/1`
-deadlocks at low compile concurrency. In a successful trace of the
-original fixture, the compiler ran the eight root source files at
-concurrency two. Two soft struct waits and one hard module wait all
-resolved as `:found` without invoking the deadlock resolver. Adding two
-files that explicitly wait for unavailable modules made the same tracer
-record the resolver and two `:deadlock` replies. The unmodified traced
-fixture emitted byte-identical Rust and Cargo files. The sampled wait
-paths supply no evidence that the upstream fix explains the original
-stall.
-[Elixir release notes](https://github.com/elixir-lang/elixir/releases/tag/v1.21.0-rc.0) [Original fixture trace](../local/elixir-stdlib-prerequisites/raising-build-watchdog/parallel-compiler-resolver.events.summary.tsv) [Resolver control](../local/elixir-stdlib-prerequisites/raising-build-watchdog/parallel-compiler-resolver.calibration.summary.tsv)
+Elixir 1.21.0-rc.0 fixes two incorrect `Code.ensure_compiled/1` replies
+after releasing a compile-time deadlock. On the pinned OTP, the two
+published cases compiled successfully with both Elixir versions. Elixir
+1.20.5 gave the mutual-wait case different answers at concurrency one
+and two, and reported a missing module as available in the later-wait
+case at both concurrency two and three. The release candidate returned
+`{:error, :unavailable}` for those waits. The published bugs reproduced
+as incorrect replies and completed within the 90-second deadline.
+[Elixir issue 16220](https://github.com/elixir-lang/elixir/issues/16220) [Elixir issue 16169](https://github.com/elixir-lang/elixir/issues/16169) [Pinned and release candidate results](../local/elixir-stdlib-prerequisites/raising-build-watchdog/upstream-parallel-compiler-cases-checked.output/)
+
+In a successful trace of the original fixture, the compiler ran the
+eight root source files at concurrency two. Two soft struct waits and
+one hard module wait all resolved as `:found` without invoking the
+deadlock resolver. Adding two files that explicitly wait for unavailable
+modules made the same tracer record the resolver and two `:deadlock`
+replies. The unmodified traced fixture emitted byte-identical Rust and
+Cargo files.
+[Original fixture trace](../local/elixir-stdlib-prerequisites/raising-build-watchdog/parallel-compiler-resolver.events.summary.tsv) [Resolver control](../local/elixir-stdlib-prerequisites/raising-build-watchdog/parallel-compiler-resolver.calibration.summary.tsv)
 
 The original compiler and project setup also completed two fresh runs
 at each of OTP's ten modified-timing levels. The VM used two schedulers
@@ -637,11 +644,31 @@ coarse signature. The original snapshot lacks the BEAM stack needed to
 distinguish them.
 [I/O reply controls](../local/elixir-stdlib-prerequisites/raising-build-watchdog/compiler-io-reply-gate-paired.output/) [Snapshot mutation](../local/elixir-stdlib-prerequisites/raising-build-watchdog/compiler-io-reply-gate-paired.mutation.log)
 
+A trace of the same notice in a successful cold compilation followed the
+compiler caller, `:user`, `:user_drv`, and `:user_drv_writer`. The writer
+acknowledged its request in 32.362 microseconds. The caller received the
+original I/O reference after 71.096 microseconds. Removing just the
+writer acknowledgment from the trace made the checker fail. The sampled
+compiler emitted the same Rust, Cargo files, and diagnostics as the
+untraced control.
+[Terminal trace](../local/elixir-stdlib-prerequisites/raising-build-watchdog/compiler-tty-handoff-run.output/events.tsv) [Timing](../local/elixir-stdlib-prerequisites/raising-build-watchdog/compiler-tty-handoff-checked.summary.tsv) [Trace mutation](../local/elixir-stdlib-prerequisites/raising-build-watchdog/compiler-tty-handoff-checked.mutation.log)
+
+Redirecting the original compiler's frontend stdout to a deliberately
+full pipe triggered exit 124 in 90.339 seconds. Both ordinary schedulers
+were asleep at 146 BEAM CPU ticks. The snapshot showed a dirty I/O
+scheduler blocked in `anon_pipe_write`, consistent with the pinned
+terminal writer calling `writev` on a dirty I/O scheduler. All ten dirty
+I/O schedulers were in futex waits in the original timeout. A pipe that
+remained full at the deadline would have left a different snapshot.
+[Full-pipe control](../local/elixir-stdlib-prerequisites/raising-build-watchdog/compiler-stdout-backpressure-run.output/) [Pinned terminal writer NIF](https://github.com/erlang/otp/blob/OTP-28.5.0.8/erts/emulator/nifs/common/prim_tty_nif.c)
+
 On recurrence, save the failing Nix derivation and its log before
 rerunning. The watchdog identifies the frontend's OS PID and records
 the locked port, BEAM process stacks, and monitor links. Start with the
 frontend's waiting stack and follow its monitor links to the worker.
 Use a lock record to attribute ownership if the stack shows a lock
 wait. The record can also describe a lock held during ordinary
-compilation. Preserve whether the dump was complete when comparing the
-result with the saved controls.
+compilation. An I/O wait calls for inspecting the caller's device monitor,
+the `:user_drv_writer` stack, and the dirty I/O wait channels. Preserve
+whether the dump was complete when comparing the result with the saved
+controls.
