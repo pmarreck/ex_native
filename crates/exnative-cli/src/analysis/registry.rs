@@ -1,7 +1,137 @@
-use super::{Analyzer, ExprKind, TypedExpr};
-use crate::diagnostic::Diagnostic;
+use super::{
+    Adapter, Analyzer, CaseClause, EtsCall, EtsOperation, ExprKind, FunctionId, MatchFailure,
+    Shape, Type, TypedExpr,
+};
+use crate::diagnostic::{Diagnostic, Span};
+use crate::shapes::Shapes;
 
 impl Analyzer<'_> {
+    pub(super) fn registry_select(
+        &mut self,
+        registry: TypedExpr,
+        specification: TypedExpr,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let specification = self.group_registry_spec(specification)?;
+        let registry_value = case_subject(&registry, 0);
+        let spec_value = case_subject(&specification, 1);
+        let helper = FunctionId::new("ExNative.Native.Registry", "projection_tables", 1);
+        let (tables_type, tables_kind) =
+            self.lower_call(helper, None, vec![registry_value], span)?;
+        let tables = TypedExpr {
+            id: format!("{}.registry-tables", registry.id),
+            span: span.clone(),
+            ty: tables_type,
+            kind: tables_kind,
+        };
+        let projection = self.ets_row.and_then(|rows| {
+            let registration_rows: Vec<_> = self
+                .shapes
+                .alternatives(&rows)
+                .iter()
+                .copied()
+                .filter(|&row| registry_key_row(&self.shapes, row))
+                .collect();
+            if registration_rows.is_empty() {
+                return None;
+            }
+            let rows = self.shapes.union(registration_rows);
+            self.ets_projection_for(&specification, rows, true)
+        });
+        self.record_adapter(Adapter::Ets(EtsOperation::Select));
+        for capability in [
+            "ets",
+            "ets-pattern",
+            "ets-match-spec",
+            "ets-select-projection",
+        ] {
+            self.record_capability(capability, "Registry.select/2");
+        }
+        let ty = self.shapes.list(projection);
+        let body = TypedExpr {
+            id: format!("{}.registry-select", registry.id),
+            span: span.clone(),
+            ty,
+            kind: ExprKind::Ets(EtsCall {
+                operation: EtsOperation::SelectMany,
+                args: vec![tables, spec_value],
+                rows: Vec::new(),
+                reference: self.shapes.actor_reference(),
+                element: None,
+                projection,
+            }),
+        };
+        Ok((
+            ty,
+            ExprKind::Case {
+                subjects: vec![registry, specification],
+                clauses: vec![CaseClause {
+                    checks: Vec::new(),
+                    bindings: Vec::new(),
+                    guards: Vec::new(),
+                    body,
+                }],
+                exhaustive: true,
+                failure: MatchFailure::Case,
+            },
+        ))
+    }
+
+    fn group_registry_spec(&mut self, specification: TypedExpr) -> Result<TypedExpr, Diagnostic> {
+        let ExprKind::List { items, tail: None } = specification.kind else {
+            return Err(self.reject(
+                "EXN-REGISTRY-UNSUPPORTED",
+                "native Registry.select requires a statically visible match specification",
+                &specification.span,
+            ));
+        };
+        let mut grouped = Vec::with_capacity(items.len());
+        for clause in items {
+            let ExprKind::Tuple(fields) = clause.kind else {
+                return Err(invalid_registry_projection(self, &clause.span));
+            };
+            let Ok([head, guards, body]) = <[TypedExpr; 3]>::try_from(fields) else {
+                return Err(invalid_registry_projection(self, &clause.span));
+            };
+            let ExprKind::Tuple(pattern) = head.kind else {
+                return Err(invalid_registry_projection(self, &head.span));
+            };
+            let Ok([key, owner, value]) = <[TypedExpr; 3]>::try_from(pattern) else {
+                return Err(invalid_registry_projection(self, &head.span));
+            };
+            let pair = self.registry_tuple(
+                format!("{}.owner-value", head.id),
+                head.span.clone(),
+                vec![owner, value],
+            );
+            let head =
+                self.registry_tuple(format!("{}.grouped", head.id), head.span, vec![key, pair]);
+            grouped.push(self.registry_tuple(
+                format!("{}.grouped", clause.id),
+                clause.span,
+                vec![head, guards, body],
+            ));
+        }
+        let (ty, kind) = self.list_literal(grouped, None)?;
+        Ok(TypedExpr {
+            id: specification.id,
+            span: specification.span,
+            ty,
+            kind,
+        })
+    }
+
+    fn registry_tuple(&mut self, id: String, span: Span, fields: Vec<TypedExpr>) -> TypedExpr {
+        let ty = self
+            .shapes
+            .tuple(fields.iter().map(|field| field.ty).collect());
+        TypedExpr {
+            id,
+            span,
+            ty,
+            kind: ExprKind::Tuple(fields),
+        }
+    }
     pub(super) fn registry_dispatcher(&self, dispatcher: &TypedExpr) -> Result<(), Diagnostic> {
         if self
             .shapes
@@ -22,14 +152,14 @@ impl Analyzer<'_> {
         let unsupported = || {
             self.reject(
                 "EXN-REGISTRY-UNSUPPORTED",
-                "native Registry startup needs literal options with unique keys, a name, and optional partitions or metadata",
+                "native Registry startup needs literal options with unique or PID-partitioned duplicate keys, a name, and optional partitions or metadata",
                 &options.span,
             )
         };
         let ExprKind::List { items, tail: None } = &options.kind else {
             return Err(unsupported());
         };
-        let mut unique = None;
+        let mut supported_kind = None;
         for item in items {
             let ExprKind::Tuple(fields) = &item.kind else {
                 return Err(unsupported());
@@ -42,17 +172,64 @@ impl Analyzer<'_> {
             };
             match key.as_str() {
                 "keys" => {
-                    unique.get_or_insert_with(
-                        || matches!(&value.kind, ExprKind::Atom(kind) if kind == "unique"),
-                    );
+                    supported_kind.get_or_insert_with(|| registry_key_kind(value));
                 }
                 "name" | "partitions" => (),
                 "meta" if registry_metadata(value) => (),
                 _ => return Err(unsupported()),
             }
         }
-        (unique == Some(true)).then_some(()).ok_or_else(unsupported)
+        (supported_kind == Some(true))
+            .then_some(())
+            .ok_or_else(unsupported)
     }
+}
+
+fn registry_key_kind(value: &TypedExpr) -> bool {
+    match &value.kind {
+        ExprKind::Atom(kind) => matches!(kind.as_str(), "unique" | "duplicate"),
+        ExprKind::Tuple(fields) => matches!(
+            fields.as_slice(),
+            [kind, partition]
+                if matches!(&kind.kind, ExprKind::Atom(name) if name == "duplicate")
+                    && matches!(&partition.kind, ExprKind::Atom(name) if name == "pid")
+        ),
+        _ => false,
+    }
+}
+
+fn case_subject(expression: &TypedExpr, subject: usize) -> TypedExpr {
+    TypedExpr {
+        id: format!("{}.selector", expression.id),
+        span: expression.span.clone(),
+        ty: expression.ty,
+        kind: ExprKind::CaseValue {
+            subject,
+            steps: Vec::new(),
+        },
+    }
+}
+
+fn registry_key_row(shapes: &Shapes, row: Type) -> bool {
+    let Some(Shape::Tuple(fields)) = shapes.get(row) else {
+        return false;
+    };
+    let [_, pair] = fields.as_slice() else {
+        return false;
+    };
+    matches!(
+        shapes.get(*pair),
+        Some(Shape::Tuple(fields))
+            if matches!(fields.as_slice(), [owner, _] if matches!(shapes.get(*owner), Some(Shape::ActorPid)))
+    )
+}
+
+fn invalid_registry_projection(analyzer: &Analyzer<'_>, span: &Span) -> Diagnostic {
+    analyzer.reject(
+        "EXN-REGISTRY-UNSUPPORTED",
+        "native Registry.select expects match clauses with a three-field tuple head",
+        span,
+    )
 }
 
 fn registry_metadata(value: &TypedExpr) -> bool {

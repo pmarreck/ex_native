@@ -1001,6 +1001,36 @@
       '';
       registryUniqueApp = applicationTargetWith "actor" ./tests/stdlib/native "registry_unique"
         "NativeUniqueRegistryContract.main/0" { actorVendor = actorBigintVendor; };
+      registryDuplicateApp = applicationTargetWith "actor" ./tests/stdlib/native "registry_duplicate"
+        "NativeDuplicateRegistryContract.main/0" { actorVendor = actorBigintVendor; };
+      registryDuplicateEvidence = pkgs.runCommand "exnative-registry-duplicate-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/native/registry_duplicate.ex} \
+          -e 'NativeDuplicateRegistryContract.main()' > "$out/beam.out"
+        for workers in 1 2 4; do
+          if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${registryDuplicateApp} \
+            > "$out/native-$workers.out" 2> "$out/native-$workers.stderr" ||
+            [[ -s "$out/native-$workers.stderr" ]]; then
+            cat "$out/native-$workers.stderr" >&2
+            exit 1
+          fi
+          diff -u "$out/beam.out" "$out/native-$workers.out"
+        done
+        report=${registryDuplicateApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("Registry.start_link/1") and has("Registry.register/3") and
+           has("Registry.keys/2") and has("Registry.lookup/2") and has("Registry.values/3") and
+           has("Registry.unregister/2") and has("Registry.unregister_match/3") and
+           has("Registry.count_match/3") and has("Registry.count_select/2") and has("Registry.select/2"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       registryCleanupApp = applicationTargetWith "actor" ./tests/stdlib/native "registry_cleanup"
         "NativeRegistryCleanupContract.main/0" { actorVendor = actorBigintVendor; };
       registryLockApp = applicationTargetWith "actor" ./tests/stdlib/native "registry_lock"
@@ -1050,7 +1080,7 @@
           run_registry "$workers" ${registryUniqueApp} "$out/native-$workers"
           diff -u "$out/beam.out" "$out/native-$workers.out"
           run_registry "$workers" ${registryCleanupApp} "$out/shutdown-$workers"
-          printf '%s\n' true true true | diff -u - "$out/shutdown-$workers.out"
+          printf '%s\n' true true true true true | diff -u - "$out/shutdown-$workers.out"
         done
         report=${registryUniqueApp.src}/reachability.json
         jq -e '
@@ -1060,7 +1090,7 @@
             has("Registry.keys/2") and has("Registry.values/3") and has("Registry.count/1") and
             has("Registry.match/3") and has("Registry.match/4") and
             has("Registry.count_match/3") and has("Registry.count_match/4") and
-            has("Registry.count_select/2") and
+            has("Registry.count_select/2") and has("Registry.select/2") and
             has("Registry.unregister_match/3") and has("Registry.unregister_match/4") and
             has("Registry.update_value/3") and
             has("Registry.meta/2") and has("Registry.put_meta/3") and has("Registry.delete_meta/2") and
@@ -4005,6 +4035,7 @@
         inherit portableTermHashEvidence;
         inherit etsTablesEvidence;
         inherit registryUniqueEvidence;
+        inherit registryDuplicateEvidence;
         inherit registryLockEvidence;
         inherit processTimerEvidence;
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;

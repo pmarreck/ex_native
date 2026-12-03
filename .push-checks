@@ -58,6 +58,7 @@ checks.x86_64-linux.osEnvironmentEvidence
 checks.x86_64-linux.systemHomeEvidence
 checks.x86_64-linux.etsTablesEvidence
 checks.x86_64-linux.registryUniqueEvidence
+checks.x86_64-linux.registryDuplicateEvidence
 checks.x86_64-linux.registryLockEvidence
 checks.x86_64-linux.portableTermHashEvidence
 checks.x86_64-linux.processSpawnEvidence
@@ -128,6 +129,7 @@ checks.x86_64-linux.preferSafe-osEnvironmentEvidence
 checks.x86_64-linux.preferSafe-systemHomeEvidence
 checks.x86_64-linux.preferSafe-etsTablesEvidence
 checks.x86_64-linux.preferSafe-registryUniqueEvidence
+checks.x86_64-linux.preferSafe-registryDuplicateEvidence
 checks.x86_64-linux.preferSafe-registryLockEvidence
 checks.x86_64-linux.preferSafe-portableTermHashEvidence
 checks.x86_64-linux.preferSafe-processSpawnEvidence

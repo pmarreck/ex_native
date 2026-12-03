@@ -27,6 +27,7 @@ defmodule NativeUniqueRegistryContract do
     IO.inspect(Registry.values(registry, :a, :not_a_pid) === [])
     IO.inspect(Registry.count(registry) === 2)
     count_selected(registry)
+    select_rows(registry)
     IO.inspect(length(Registry.keys(registry, self())) === 2)
     IO.inspect(:lists.member(:a, Registry.keys(registry, self())))
     IO.inspect(:lists.member(:b, Registry.keys(registry, self())))
@@ -56,6 +57,24 @@ defmodule NativeUniqueRegistryContract do
       ]) === 2
     )
     print_invalid_projection(registry)
+  end
+
+  defp select_rows(registry) do
+    IO.inspect(Registry.select(registry, []) === [])
+    IO.inspect(
+      Registry.select(registry, [{{:a, :_, :_}, [], [:"$_"]}]) ===
+        [{:a, {self(), {:ready, 7}}}]
+    )
+    IO.inspect(
+      Registry.select(registry, [
+        {{:"$1", :"$2", :"$3"}, [{:"=:=", :"$1", :b}], [
+          %{key: :"$1", owner: :"$2", value: :"$3"}
+        ]}
+      ]) === [%{key: :b, owner: self(), value: {:ready, 8}}]
+    )
+    IO.inspect(
+      Enum.sort(Registry.select(registry, [{{:"$1", :_, :_}, [], [:"$1"]}])) === [:a, :b]
+    )
   end
 
   defp print_invalid_projection(registry) do

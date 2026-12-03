@@ -8,9 +8,18 @@ defmodule ExNative.Native.Registry do
   def start_link(options) do
     case :lists.keyfind(:name, 1, options) do
       {:name, name} ->
-        start_named(name, Keyword.get(options, :partitions, 1), initial_metadata(options))
+        start_named(name, Keyword.get(options, :partitions, 1), initial_metadata(options),
+          duplicate_option?(options))
 
       false -> :erlang.error(ArgumentError.exception("expected :name option to be present"))
+    end
+  end
+
+  defp duplicate_option?(options) do
+    case :lists.keyfind(:keys, 1, options) do
+      {:keys, :duplicate} -> true
+      {:keys, {:duplicate, :pid}} -> true
+      _ -> false
     end
   end
 
@@ -21,16 +30,16 @@ defmodule ExNative.Native.Registry do
     end
   end
 
-  defp start_named(name, partitions, entries)
+  defp start_named(name, partitions, entries, duplicate)
        when is_atom(name) and is_integer(partitions) and partitions > 0 do
-    GenServer.start_link(ExNative.Native.RegistryOwner, {name, partitions, entries}, name: name)
+    GenServer.start_link(ExNative.Native.RegistryOwner, {name, partitions, entries, duplicate}, name: name)
   end
 
-  defp start_named(name, _, _) when not is_atom(name) do
+  defp start_named(name, _, _, _) when not is_atom(name) do
     :erlang.error(ArgumentError.exception(:erlang.iolist_to_binary(["expected :name to be an atom, got: ", inspect(name)])))
   end
 
-  defp start_named(_, partitions, _) do
+  defp start_named(_, partitions, _, _) do
     :erlang.error(ArgumentError.exception(:erlang.iolist_to_binary([
       "expected :partitions to be a positive integer, got: ", inspect(partitions)
     ])))
@@ -39,9 +48,19 @@ defmodule ExNative.Native.Registry do
   def register(registry, key, value) when is_atom(registry) do
     partitions = partition_count(registry)
     owner = self()
-    {_, table, _} = route(registry, :erlang.phash2(key, partitions))
-    {partition, _, registrations} = route(registry, :erlang.phash2(owner, partitions))
-    register_unique(partition, registrations, table, key, value, owner)
+    {partition, owner_table, registrations} = route(registry, :erlang.phash2(owner, partitions))
+
+    case duplicate?(registry) do
+      true ->
+        Process.link(partition)
+        :ets.insert(registrations, {owner, {owner_table, key}})
+        :ets.insert(owner_table, {key, {owner, value}})
+        {:ok, partition}
+
+      false ->
+        {_, table, _} = route(registry, :erlang.phash2(key, partitions))
+        register_unique(partition, registrations, table, key, value, owner)
+    end
   end
 
   defp register_unique(partition, registrations, table, key, value, owner) do
@@ -79,28 +98,16 @@ defmodule ExNative.Native.Registry do
   end
 
   def lookup(registry, key) when is_atom(registry) do
-    partitions = partition_count(registry)
-    {_, table, _} = route(registry, :erlang.phash2(key, partitions))
-    case :ets.lookup(table, key) do
-      [{_, {owner, value}}] when is_pid(owner) -> [{owner, value}]
-      [] -> []
-    end
+    for table <- key_tables(registry, key), is_reference(table),
+        entry <- lookup_table(table, key), do: entry
+  end
+
+  defp lookup_table(table, key) do
+    for {_, {owner, value}} <- :ets.lookup(table, key), is_pid(owner), do: {owner, value}
   end
 
   def unregister(registry, key) when is_atom(registry) do
-    partitions = partition_count(registry)
-    owner = self()
-    {_, table, _} = route(registry, :erlang.phash2(key, partitions))
-    {partition, _, registrations} = route(registry, :erlang.phash2(owner, partitions))
-    case :ets.lookup(table, key) do
-      [{_, {^owner, _}} = record] ->
-        :ets.delete_object(table, record)
-        release_registration(partition, registrations, table, key, owner)
-
-      _ ->
-        :ok
-    end
-    :ok
+    unregister_match(registry, key, :_, [])
   end
 
   defp release_registration(partition, registrations, table, key, owner) do
@@ -116,31 +123,60 @@ defmodule ExNative.Native.Registry do
     partitions = partition_count(registry)
     {_, _, registrations} = route(registry, :erlang.phash2(owner, partitions))
 
-    for {^owner, {table, key}} <- :ets.lookup(registrations, owner),
-        is_reference(table),
-        owned_registration?(table, key, owner),
-        do: key
+    for {^owner, {table, key}} <- :ets.lookup(registrations, owner), is_reference(table),
+        _ <- owned_rows(table, key, owner), do: key
   end
 
-  defp owned_registration?(table, key, owner) do
-    case :ets.lookup(table, key) do
-      [{_, {^owner, _}}] -> true
-      _ -> false
-    end
+  defp owned_rows(table, key, owner) do
+    for {_, {^owner, value}} <- :ets.lookup(table, key), do: value
+  rescue
+    ArgumentError -> []
   end
 
   def values(registry, key, owner) when is_atom(registry) do
-    case lookup(registry, key) do
-      [{^owner, value}] -> [value]
-      _ -> []
+    partitions = partition_count(registry)
+    case duplicate?(registry) do
+      true ->
+        {_, table, _} = route(registry, :erlang.phash2(owner, partitions))
+        owned_rows(table, key, owner)
+
+      false ->
+        {_, table, _} = route(registry, :erlang.phash2(key, partitions))
+        owned_rows(table, key, owner)
     end
   end
 
   def dispatch(registry, key, function), do: dispatch(registry, key, function, [])
 
-  def dispatch(registry, key, function, _options)
+  def dispatch(registry, key, function, options)
       when is_atom(registry) and is_function(function, 1) do
-    case lookup(registry, key) do
+    partitions = partition_count(registry)
+    case duplicate?(registry) do
+      true ->
+        case Keyword.get(options, :parallel, false) do
+          true when partitions > 1 ->
+            :erlang.error(ArgumentError.exception("native parallel Registry dispatch is unsupported"))
+          _ ->
+            dispatch_partitions(registry, key, function, partitions)
+        end
+
+      false ->
+        {_, table, _} = route(registry, :erlang.phash2(key, partitions))
+        dispatch_table(table, key, function)
+    end
+    :ok
+  end
+
+  defp dispatch_partitions(_, _, _, 0), do: :ok
+  defp dispatch_partitions(registry, key, function, remaining) when is_integer(remaining) do
+    index = remaining - 1
+    {_, table, _} = route(registry, index)
+    dispatch_table(table, key, function)
+    dispatch_partitions(registry, key, function, index)
+  end
+
+  defp dispatch_table(table, key, function) do
+    case lookup_table(table, key) do
       [] -> :ok
       entries -> function.(entries)
     end
@@ -178,12 +214,11 @@ defmodule ExNative.Native.Registry do
 
   def match(registry, key, pattern, guards)
       when is_atom(registry) and is_list(guards) do
-    partitions = partition_count(registry)
-    {_, table, _} = route(registry, :erlang.phash2(key, partitions))
     key_guard = {:"=:=", {:element, 1, :"$_"}, {:const, key}}
-    :ets.select(table, [
-      {{:_, {:_, pattern}}, [key_guard | guards], [{:element, 2, :"$_"}]}
-    ])
+    for table <- key_tables(registry, key), is_reference(table),
+        pair <- :ets.select(table,
+          [{{:_, {:_, pattern}}, [key_guard | guards], [{:element, 2, :"$_"}]}]),
+        do: pair
   end
 
   def count_match(registry, key, pattern), do: count_match(registry, key, pattern, [])
@@ -191,9 +226,15 @@ defmodule ExNative.Native.Registry do
   def count_match(registry, key, pattern, guards)
       when is_atom(registry) and is_list(guards) do
     partitions = partition_count(registry)
-    {_, table, _} = route(registry, :erlang.phash2(key, partitions))
     key_guard = {:"=:=", {:element, 1, :"$_"}, {:const, key}}
-    :ets.select_count(table, [{{:_, {:_, pattern}}, [key_guard | guards], [true]}])
+    specification = [{{:_, {:_, pattern}}, [key_guard | guards], [true]}]
+    case duplicate?(registry) do
+      true ->
+        count_selected(registry, partitions, 0, specification, 0)
+      false ->
+        {_, table, _} = route(registry, :erlang.phash2(key, partitions))
+        :ets.select_count(table, specification)
+    end
   end
 
   def unregister_match(registry, key, pattern), do: unregister_match(registry, key, pattern, [])
@@ -202,25 +243,39 @@ defmodule ExNative.Native.Registry do
       when is_atom(registry) and is_list(guards) do
     partitions = partition_count(registry)
     owner = self()
-    {_, table, _} = route(registry, :erlang.phash2(key, partitions))
+    owner_index = :erlang.phash2(owner, partitions)
+    {partition, owner_table, registrations} = route(registry, owner_index)
+    table =
+      case duplicate?(registry) do
+        true -> owner_table
+        false ->
+          {_, table, _} = route(registry, :erlang.phash2(key, partitions))
+          table
+      end
     key_guard = {:"=:=", {:element, 1, :"$_"}, {:const, key}}
 
-    case :ets.select_delete(table, [{{:_, {owner, pattern}}, [key_guard | guards], [true]}]) do
-      0 ->
-        :ok
-
-      1 ->
-        {partition, _, registrations} = route(registry, :erlang.phash2(owner, partitions))
-        release_registration(partition, registrations, table, key, owner)
-        :ok
+    :ets.select_delete(table, [{{:_, {owner, pattern}}, [key_guard | guards], [true]}])
+    case owned_rows(table, key, owner) do
+      [] -> release_registration(partition, registrations, table, key, owner)
+      _ -> :ok
     end
+    :ok
   end
 
   def update_value(registry, key, update) when is_atom(registry) and is_function(update, 1) do
-    owner = self()
     partitions = partition_count(registry)
-    {_, table, _} = route(registry, :erlang.phash2(key, partitions))
+    case duplicate?(registry) do
+      true ->
+        :erlang.error(ArgumentError.exception(
+          "Registry.update_value/3 is not supported for {:duplicate, :pid} registries"))
+      false ->
+        {_, table, _} = route(registry, :erlang.phash2(key, partitions))
+        update_unique(table, key, update)
+    end
+  end
 
+  defp update_unique(table, key, update) do
+    owner = self()
     case :ets.lookup(table, key) do
       [{_, {^owner, previous}}] ->
         next = update.(previous)
@@ -254,6 +309,29 @@ defmodule ExNative.Native.Registry do
       end
 
     count_selected(registry, partitions, 0, grouped, 0)
+  end
+
+  def projection_tables(registry) when is_atom(registry) do
+    collect_projection_tables(registry, partition_count(registry), 0)
+  end
+
+  defp key_tables(registry, key) do
+    partitions = partition_count(registry)
+    case duplicate?(registry) do
+      true -> collect_projection_tables(registry, partitions, 0)
+      false ->
+        {_, table, _} = route(registry, :erlang.phash2(key, partitions))
+        [table]
+    end
+  end
+
+  defp collect_projection_tables(_, partitions, index) when index >= partitions, do: []
+
+  defp collect_projection_tables(registry, partitions, index) do
+    case route(registry, index) do
+      {_, table, _} when is_reference(table) ->
+        [table | collect_projection_tables(registry, partitions, index + 1)]
+    end
   end
 
   defp count_selected(_, partitions, index, _, total) when index >= partitions, do: total
@@ -314,6 +392,13 @@ defmodule ExNative.Native.Registry do
     ArgumentError -> unknown_registry(registry)
   end
 
+  defp duplicate?(registry) do
+    case :ets.lookup(registry, -2) do
+      [{-2, true}] -> true
+      _ -> false
+    end
+  end
+
   defp unknown_registry(registry) do
     :erlang.error(ArgumentError.exception(:erlang.iolist_to_binary(["unknown registry: ", inspect(registry)])))
   end
@@ -332,30 +417,35 @@ defmodule ExNative.Native.RegistryOwner do
   import Kernel, except: [and: 2]
   import ExNative.Frontend.KernelConditionals, only: [and: 2]
 
-  def init({name, partitions, entries}) do
+  def init({name, partitions, entries, duplicate}) do
     directory = :ets.new(name, [:named_table, :set, :public])
     :ets.insert(directory, {-1, partitions})
+    :ets.insert(directory, {-2, duplicate})
     :ets.insert(directory, entries)
-    start_partitions(directory, partitions, 0)
+    start_partitions(directory, partitions, 0, duplicate)
     {:ok, directory}
   end
 
-  defp start_partitions(_, count, index) when index >= count, do: :ok
+  defp start_partitions(_, count, index, _) when index >= count, do: :ok
 
-  defp start_partitions(directory, count, index) do
+  defp start_partitions(directory, count, index, duplicate) do
     owner = self()
-    partition = spawn_link(fn -> partition(owner) end)
+    partition = spawn_link(fn -> partition(owner, duplicate) end)
     receive do
       {:registry_partition_ready, ^partition, table, registrations}
       when is_reference(table) and is_reference(registrations) ->
         :ets.insert(directory, {index, {partition, table, registrations}})
     end
-    start_partitions(directory, count, index + 1)
+    start_partitions(directory, count, index + 1, duplicate)
   end
 
-  defp partition(owner) do
+  defp partition(owner, duplicate) do
     Process.flag(:trap_exit, true)
-    table = :ets.new(:native_registry_partition, [:set, :public])
+    table =
+      case duplicate do
+        true -> :ets.new(:native_registry_partition, [:duplicate_bag, :public])
+        false -> :ets.new(:native_registry_partition, [:set, :public])
+      end
     registrations = :ets.new(:native_registry_owners, [:bag, :public])
     send(owner, {:registry_partition_ready, self(), table, registrations})
     partition_loop(owner, registrations, nil)
@@ -396,10 +486,9 @@ defmodule ExNative.Native.RegistryOwner do
   end
 
   defp delete_exited_row(table, key, registered) do
-    case :ets.lookup(table, key) do
-      [{_, {^registered, _}} = record] -> :ets.delete_object(table, record)
-      _ -> :ok
-    end
+    key_guard = {:"=:=", {:element, 1, :"$_"}, {:const, key}}
+    :ets.select_delete(table, [{{:_, {registered, :_}}, [key_guard], [true]}])
+    :ok
   rescue
     # A partition may have already closed this table during registry shutdown.
     ArgumentError -> :ok

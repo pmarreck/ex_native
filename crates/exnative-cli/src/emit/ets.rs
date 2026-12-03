@@ -6,6 +6,38 @@ const BAD_OPTION: &str =
     r#"return Err(RuntimeError::BifArgument("  * 2nd argument: invalid options\n"))"#;
 
 pub(super) fn operation(call: &EtsCall, result: Type, rep: Representation<'_>) -> String {
+    if call.operation == EtsOperation::SelectMany {
+        let Some(projection) = call.projection else {
+            return if rep.shapes.list_element(call.args[1].ty) == Some(None) {
+                "List::from_array([])".to_owned()
+            } else {
+                "return Err(RuntimeError::UnsupportedEtsMatchExpression)".to_owned()
+            };
+        };
+        let specification = map_keys::identity("&_ets_arg1", call.args[1].ty, rep);
+        let selected = projected_table(projection, rep);
+        let collect = dispatch(
+            "_ets_arg0",
+            call.args[0].ty,
+            rep,
+            |references, ty| match rep.shapes.list_element(ty) {
+                Some(None) => "()".to_owned(),
+                Some(Some(reference)) if reference == call.reference => format!(
+                    "{{ for reference in {references}.iter() {{
+                         let table = actor_runtime::TableIdentifier::Reference(*reference);
+                         for value in {selected}? {{ values.push(value?); }}
+                     }} }}"
+                ),
+                _ => "return Err(RuntimeError::UnsupportedEtsMatchExpression)".to_owned(),
+            },
+        );
+        return format!(
+            "let input = {specification};
+             let mut values = Vec::new();
+             {collect};
+             List::from_values(values.into_iter())"
+        );
+    }
     if call.operation == EtsOperation::New {
         let settings = options("_ets_arg1", call.args[1].ty, rep);
         let table = |value: &str, ty| {
@@ -78,12 +110,7 @@ pub(super) fn operation(call: &EtsCall, result: Type, rep: Representation<'_>) -
         EtsOperation::Select => {
             let specification = map_keys::identity("&_ets_arg1", call.args[1].ty, rep);
             if let Some(projection) = call.projection {
-                let value = super::ets_projection::decode("term.as_ref()", projection, rep);
-                let selected = table_result(&format!(
-                    "_actor.select_table(table, || EtsMatchSpec::parse(&input.0),
-                         |specification, object, _row| specification.evaluate(object)
-                         .map(|term| {value}.ok_or(RuntimeError::UnsupportedEtsMatchExpression)))"
-                ));
+                let selected = projected_table(projection, rep);
                 return format!(
                     "let table = {table};
                      let input = {specification};
@@ -139,9 +166,18 @@ pub(super) fn operation(call: &EtsCall, result: Type, rep: Representation<'_>) -
             ));
             format!("if {insert} {{ \"true\" }} else {{ \"false\" }}")
         }
-        EtsOperation::New => unreachable!("handled separately"),
+        EtsOperation::New | EtsOperation::SelectMany => unreachable!("handled separately"),
     };
     format!("let table = {table}; {operation}")
+}
+
+fn projected_table(projection: Type, rep: Representation<'_>) -> String {
+    let value = super::ets_projection::decode("term.as_ref()", projection, rep);
+    table_result(&format!(
+        "_actor.select_table(table, || EtsMatchSpec::parse(&input.0),
+             |specification, object, _row| specification.evaluate(object)
+             .map(|term| {value}.ok_or(RuntimeError::UnsupportedEtsMatchExpression)))"
+    ))
 }
 
 fn keyed(function: &str, ty: Type, rep: Representation<'_>) -> String {

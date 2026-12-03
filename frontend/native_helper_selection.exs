@@ -31,7 +31,7 @@ defmodule ExNative.Frontend.NativeHelperSelection do
       {"keys", 2}, {"values", 3}, {"count", 1}, {"match", 3}, {"match", 4},
       {"count_match", 3}, {"count_match", 4}, {"unregister_match", 3}, {"unregister_match", 4},
       {"update_value", 3}, {"meta", 2}, {"put_meta", 3}, {"delete_meta", 2},
-      {"dispatch", 3}, {"dispatch", 4}, {"count_select", 2}, {"lock", 3}]},
+      {"dispatch", 3}, {"dispatch", 4}, {"count_select", 2}, {"select", 2}, {"lock", 3}]},
     {"registry_lock.ex", "Registry", [{"lock", 3}]},
     {"enum_take.ex", "Enum", [{"take", 2}]},
     {"enum_consumers.ex", "Enum", :any},

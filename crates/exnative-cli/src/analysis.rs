@@ -828,6 +828,7 @@ impl Adapter {
             ("Registry", "count_select", 2) => {
                 Some(Self::RegistryFunction("Registry.count_select/2"))
             }
+            ("Registry", "select", 2) => Some(Self::RegistryFunction("Registry.select/2")),
             ("Registry", "meta", 2) => Some(Self::RegistryFunction("Registry.meta/2")),
             ("Registry", "dispatch", 3) => Some(Self::RegistryFunction("Registry.dispatch/3")),
             ("Registry", "dispatch", 4) => Some(Self::RegistryFunction("Registry.dispatch/4")),
@@ -8678,6 +8679,12 @@ impl Analyzer<'_> {
                         "native Registry.lock requires an atom key",
                         &args[1].span,
                     ));
+                }
+                if name == "select" {
+                    let Ok([registry, specification]) = <[TypedExpr; 2]>::try_from(args) else {
+                        unreachable!("resolved Registry.select arity");
+                    };
+                    return self.registry_select(registry, specification, span);
                 }
                 if name == "dispatch" {
                     self.registry_dispatcher(&args[2])?;

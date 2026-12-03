@@ -6,7 +6,15 @@ include!("../runtime/ets_variable.rs");
 
 impl Analyzer<'_> {
     pub(super) fn ets_projection_type(&mut self, spec: &TypedExpr) -> Option<Type> {
-        let row = self.ets_row?;
+        self.ets_projection_for(spec, self.ets_row?, false)
+    }
+
+    pub(super) fn ets_projection_for(
+        &mut self,
+        spec: &TypedExpr,
+        row: Type,
+        allow_complete_objects: bool,
+    ) -> Option<Type> {
         let mut specifications = Vec::new();
         collect_specs(
             spec,
@@ -42,7 +50,7 @@ impl Analyzer<'_> {
                 &bindings,
             )?);
         }
-        if !projects {
+        if inferred.is_empty() || (!projects && !allow_complete_objects) {
             return None;
         }
         let result = self.shapes.union(inferred);

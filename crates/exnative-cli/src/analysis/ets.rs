@@ -14,6 +14,7 @@ pub enum EtsOperation {
     DeleteObject,
     MatchDelete,
     Select,
+    SelectMany,
     SelectCount,
     SelectDelete,
     Info,
@@ -52,7 +53,7 @@ impl EtsOperation {
             Self::Delete => "ets.delete/2",
             Self::DeleteObject => "ets.delete_object/2",
             Self::MatchDelete => "ets.match_delete/2",
-            Self::Select => "ets.select/2",
+            Self::Select | Self::SelectMany => "ets.select/2",
             Self::SelectCount => "ets.select_count/2",
             Self::SelectDelete => "ets.select_delete/2",
             Self::Info => "ets.info/2",
@@ -82,6 +83,7 @@ impl Analyzer<'_> {
         let mut element = None;
         let mut projection = None;
         let result = match operation {
+            EtsOperation::SelectMany => unreachable!("multi-table selects have an inferred result"),
             EtsOperation::New => {
                 if args[0].ty != Type::Atom {
                     return Err(self.reject("EXN-TYPE", "ETS table name must be an atom", span));
