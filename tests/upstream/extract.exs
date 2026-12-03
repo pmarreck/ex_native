@@ -1,6 +1,7 @@
 defmodule NativeUpstreamExtract do
   def generate(test_root, output) do
     File.mkdir_p!(output)
+    verify_binary_literal_rendering!()
     ExUnit.start(autorun: false, seed: 0)
 
     for {file, module, cases} <- selection() do
@@ -150,19 +151,21 @@ defmodule NativeUpstreamExtract do
             end
 
             defmacro assert_raise(type, message, assertion) do
-              match_message =
-                case message do
-                  {:sigil_r, _, _} -> quote(do: Exception.message(error) =~ unquote(message))
-                  _ -> quote(do: Exception.message(error) == unquote(message))
-                end
-
               quote do
+                expected_message = unquote(message)
+
                 result =
                   try do
                     unquote(assertion).()
                     false
                   rescue
-                    error in [unquote(type)] -> unquote(match_message)
+                    error in [unquote(type)] ->
+                      actual_message = Exception.message(error)
+
+                      case is_binary(expected_message) do
+                        true -> actual_message == expected_message
+                        false -> actual_message =~ expected_message
+                      end
                   end
 
                 assert(result)
@@ -184,10 +187,10 @@ defmodule NativeUpstreamExtract do
 
       program = independent_map_fixture(program, file, forms)
       header = source |> String.split("\n\n", parts: 2) |> hd()
-      File.write!(
-        Path.join(output, output_name <> ".ex"),
-        header <> "\n\n" <> Macro.to_string(program) <> "\n"
-      )
+      generated = header <> "\n\n" <> render_fixture(program) <> "\n"
+      file_path = Path.join(output, output_name <> ".ex")
+      Code.string_to_quoted!(generated, file: file_path)
+      File.write!(file_path, generated)
 
       File.write!(
         Path.join(output, output_name <> ".cases"),
@@ -196,6 +199,64 @@ defmodule NativeUpstreamExtract do
     end
 
     %{failures: 0} = ExUnit.run()
+  end
+
+  defp render_fixture(program) do
+    # On the pinned Elixir, the printer inspects U+FFFE and U+FFFF in
+    # ordinary binary literals as hex escapes the parser does not accept.
+    # Use byte literals for those strings. Sigil payloads are source text
+    # and the printer already renders their binary fragments correctly.
+    {program, []} =
+      Macro.traverse(
+        program,
+        [],
+        fn node, path -> {node, [literal_context(node) | path]} end,
+        fn
+          binary, [_current, :bitstring, :sigil | path] when is_binary(binary) ->
+            {binary, [:bitstring, :sigil | path]}
+
+          binary, [_current | path] when is_binary(binary) ->
+            literal =
+              if String.contains?(binary, [<<0xFFFE::utf8>>, <<0xFFFF::utf8>>]) do
+                {:<<>>, [], :binary.bin_to_list(binary)}
+              else
+                binary
+              end
+
+            {literal, path}
+
+          node, [_current | path] ->
+            {node, path}
+        end
+      )
+
+    Macro.to_string(program)
+  end
+
+  defp literal_context({:<<>>, _, _}), do: :bitstring
+
+  defp literal_context({name, _, [{:<<>>, _, _}, modifiers]})
+       when is_atom(name) and is_list(modifiers) do
+    if String.starts_with?(Atom.to_string(name), "sigil_"), do: :sigil, else: :expression
+  end
+
+  defp literal_context(_), do: :expression
+
+  defp verify_binary_literal_rendering! do
+    expressions = [
+      ~S["abc\u{FFFE}\u{FFFF}def"],
+      ~S["abc\\x{FFFF}def"],
+      "~S(abc" <> <<0xFFFF::utf8>> <> "def)",
+      ~S["a#{"x\u{FFFF}"}b"],
+      ~S[<<"abc\u{FFFF}def">>],
+      ~S[case "abc\u{FFFF}" do "abc\u{FFFF}" -> :matches end]
+    ]
+
+    Enum.each(expressions, fn expression ->
+      quoted = Code.string_to_quoted!(expression)
+      {expected, _} = Code.eval_quoted(quoted)
+      {^expected, _} = Code.eval_string(render_fixture(quoted))
+    end)
   end
 
   # Every held-back name must still name a doctest, so the list cannot go stale.

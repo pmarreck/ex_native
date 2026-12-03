@@ -607,6 +607,18 @@ runs took 3.109–6.267 seconds and emitted byte-identical Rust and Cargo
 files. The original stall did not recur under those scheduling changes.
 [Modified-timing samples](../local/elixir-stdlib-prerequisites/raising-build-watchdog/cold-fixture-modified-timing.summary.tsv)
 
+The original compiler completed in 3.204 seconds while another Mix VM
+held a genuine lock under an unrelated key. A separate control copied
+that VM's live lock record to the compiler's expected key to model an
+abandoned record whose port was reused by another project. The compiler
+then reached the same 90-second watchdog. The snapshot showed two keys
+with the same port and owner PID and a wait in `Mix.Sync.Lock.await_close/1`.
+A valid Mix handshake plus a recorded PID can therefore identify a live
+listener even when the record points at another project's lock. The
+original cold fixture had its own fresh lock directory, and its cause
+remains open.
+[Cross-key lock control](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-lock-key-alias-checked.output/)
+
 On recurrence, save the failing Nix derivation and its log before
 rerunning. The watchdog identifies the frontend's OS PID and records
 the locked port, BEAM process stacks, and monitor links. Start with the
