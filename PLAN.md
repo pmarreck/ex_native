@@ -12,7 +12,7 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 
 ## Reliability
 
-- [ ] Diagnose the 90-second prefer-safe compiler stall in the cold `Raising.built/0` project-loading exception check and qualify the staged file metadata increment after correcting its cause (2026-12-03, context: docs/plan_context/check-timeouts.md).
+- [ ] Diagnose the 90-second prefer-safe compiler stall in the cold `Raising.built/0` project-loading exception check and qualify the staged file metadata increment after correcting its cause (failure-time stack capture verified at `5906f34`, context: docs/plan_context/check-timeouts.md).
 - [ ] Owner decision: enable Nix's ca-derivations here and on CI for early cutoff, so a program whose generated Rust is unchanged reuses its build after a compiler change (context: docs/plan_context/suite-time.md).
 - [ ] Explain the 90 s timeout of exnative check env-unknown-app in the prefer-safe project check on 2026-11-28 under heavy IO pressure; the cause remains unknown and per-thread deadline diagnostics are verified (on hold at owner request, 2026-11-30; context: docs/plan_context/check-timeouts.md).
 
