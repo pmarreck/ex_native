@@ -51,8 +51,11 @@ checks.x86_64-linux.stringUnicodeEvidence
 checks.x86_64-linux.filenameEvidence
 checks.x86_64-linux.findExecutableEvidence
 checks.x86_64-linux.workingDirectoryEvidence
+checks.x86_64-linux.listDirectoryEvidence
+checks.x86_64-linux.fileErrorsEvidence
 checks.x86_64-linux.readFileEvidence
 checks.x86_64-linux.osEnvironmentEvidence
+checks.x86_64-linux.systemHomeEvidence
 checks.x86_64-linux.etsTablesEvidence
 checks.x86_64-linux.registryUniqueEvidence
 checks.x86_64-linux.portableTermHashEvidence
@@ -117,8 +120,11 @@ checks.x86_64-linux.preferSafe-stringUnicodeEvidence
 checks.x86_64-linux.preferSafe-filenameEvidence
 checks.x86_64-linux.preferSafe-findExecutableEvidence
 checks.x86_64-linux.preferSafe-workingDirectoryEvidence
+checks.x86_64-linux.preferSafe-listDirectoryEvidence
+checks.x86_64-linux.preferSafe-fileErrorsEvidence
 checks.x86_64-linux.preferSafe-readFileEvidence
 checks.x86_64-linux.preferSafe-osEnvironmentEvidence
+checks.x86_64-linux.preferSafe-systemHomeEvidence
 checks.x86_64-linux.preferSafe-etsTablesEvidence
 checks.x86_64-linux.preferSafe-registryUniqueEvidence
 checks.x86_64-linux.preferSafe-portableTermHashEvidence

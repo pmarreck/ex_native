@@ -1,4 +1,6 @@
 defmodule NativeWorkingDirectoryContract do
+  def cwd_only, do: File.cwd()
+
   def main do
     IO.inspect(:file.get_cwd())
     print_directory()

@@ -1,6 +1,17 @@
 fn filesystem_error(error: std::io::Error) -> &'static str {
     use std::io::ErrorKind;
 
+    #[cfg(windows)]
+    {
+        const ERROR_INVALID_NAME: i32 = 123;
+        const ERROR_DIRECTORY: i32 = 267;
+        match error.raw_os_error() {
+            Some(ERROR_INVALID_NAME) => return "enoent",
+            Some(ERROR_DIRECTORY) => return "eio",
+            _ => {}
+        }
+    }
+
     #[cfg(target_os = "linux")]
     const ELOOP: i32 = 40;
     #[cfg(target_os = "linux")]

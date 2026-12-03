@@ -629,8 +629,10 @@ impl Proof<'_> {
             | ExprKind::ProcessInfo(_)
             | ExprKind::SystemInfo(_)
             | ExprKind::WorkingDirectory(_)
+            | ExprKind::HomeDirectory { .. }
             | ExprKind::ReadFile { .. }
             | ExprKind::OsEnvironmentList(_)
+            | ExprKind::ListDirectory { .. }
             | ExprKind::LocalNodes(_)
             | ExprKind::Iodata { .. }
             | ExprKind::PortableTermHash { .. }

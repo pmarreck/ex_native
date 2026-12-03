@@ -38,7 +38,9 @@ mod runtime_code;
 mod stream;
 mod supervisor;
 mod system_info;
-pub use system_info::{SystemInfoCall, SystemInfoItem, SystemInfoQuery, WorkingDirectory};
+pub use system_info::{
+    HomeDirectory, SystemInfoCall, SystemInfoItem, SystemInfoQuery, WorkingDirectory,
+};
 mod tail;
 mod tcp;
 mod tuple_set;
@@ -300,6 +302,11 @@ pub enum Adapter {
     IodataToBinary,
     IodataLength,
     IoChardataToString,
+    FileErrorFunction(&'static str),
+    ListDirectory {
+        public: bool,
+        with_path: bool,
+    },
     RangeNew {
         step: bool,
     },
@@ -336,6 +343,7 @@ pub enum Adapter {
     OsFindExecutable(bool),
     SystemFindExecutable,
     WorkingDirectory(bool),
+    HomeDirectory(HomeDirectory),
     ReadFile {
         public: bool,
         options: bool,
@@ -769,8 +777,25 @@ impl Adapter {
             ("os", "find_executable", 1) => Some(Self::OsFindExecutable(false)),
             ("os", "find_executable", 2) => Some(Self::OsFindExecutable(true)),
             ("System", "find_executable", 1) => Some(Self::SystemFindExecutable),
+            ("init", "get_argument", 1) => Some(Self::HomeDirectory(HomeDirectory::Startup)),
+            ("System", "user_home", 0) => Some(Self::HomeDirectory(HomeDirectory::Optional)),
+            ("System", "user_home!", 0) => Some(Self::HomeDirectory(HomeDirectory::Required)),
             ("file", "get_cwd", 0) => Some(Self::WorkingDirectory(false)),
             ("File", "cwd", 0) => Some(Self::WorkingDirectory(true)),
+            ("file", "format_error", 1) => Some(Self::FileErrorFunction("file.format_error/1")),
+            ("File", "cwd!", 0) => Some(Self::FileErrorFunction("File.cwd!/0")),
+            ("File", "read!", 1) => Some(Self::FileErrorFunction("File.read!/1")),
+            ("File", "read!", 2) => Some(Self::FileErrorFunction("File.read!/2")),
+            ("File", "ls!", 0) => Some(Self::FileErrorFunction("File.ls!/0")),
+            ("File", "ls!", 1) => Some(Self::FileErrorFunction("File.ls!/1")),
+            ("file", "list_dir", 1) => Some(Self::ListDirectory {
+                public: false,
+                with_path: true,
+            }),
+            ("File", "ls", arity @ (0 | 1)) => Some(Self::ListDirectory {
+                public: true,
+                with_path: arity == 1,
+            }),
             ("file", "read_file", arity @ (1 | 2)) => Some(Self::ReadFile {
                 public: false,
                 options: arity == 2,
@@ -1317,6 +1342,7 @@ impl Adapter {
             Self::SystemFindExecutable => "System.find_executable/1",
             Self::WorkingDirectory(false) => "file.get_cwd/0",
             Self::WorkingDirectory(true) => "File.cwd/0",
+            Self::HomeDirectory(query) => query.name(),
             Self::ReadFile {
                 public: false,
                 options: false,
@@ -1608,6 +1634,16 @@ impl Adapter {
             Self::IodataToBinary => "IO.iodata_to_binary/1",
             Self::IodataLength => "erlang.iolist_size/1",
             Self::IoChardataToString => "IO.chardata_to_string/1",
+            Self::FileErrorFunction(label) => label,
+            Self::ListDirectory { public: false, .. } => "file.list_dir/1",
+            Self::ListDirectory {
+                public: true,
+                with_path: false,
+            } => "File.ls/0",
+            Self::ListDirectory {
+                public: true,
+                with_path: true,
+            } => "File.ls/1",
             Self::RangeNew { step: false } => "Range.new/2",
             Self::RangeNew { step: true } => "Range.new/3",
             Self::ParseInteger => "String.to_integer/1",
@@ -1783,8 +1819,11 @@ impl Adapter {
             Self::OsFindExecutable(_) => "os-find-executable",
             Self::SystemFindExecutable => "system-find-executable",
             Self::WorkingDirectory(_) => "working-directory",
+            Self::HomeDirectory(_) => "home-directory",
             Self::ReadFile { .. } => "read-file",
             Self::IoChardataToString => "io-chardata-to-string",
+            Self::FileErrorFunction(_) => "file-error-function",
+            Self::ListDirectory { .. } => "list-directory",
             Self::Grapheme(GraphemeOp::Codepoints | GraphemeOp::NextCodepoint) => "utf8-codepoints",
             Self::Grapheme(_) | Self::GraphemeRange(_) => "unicode-grapheme",
             Self::UnicodeNormalization(_) => "unicode-normalization",
@@ -2565,6 +2604,7 @@ impl TypedExpr {
             | ExprKind::ForYield { value, .. }
             | ExprKind::StringToCharlist(value)
             | ExprKind::FloatScientific(value)
+            | ExprKind::ListDirectory { path: value, .. }
             | ExprKind::RegexNames(value)
             | ExprKind::RegexEscape(value)
             | ExprKind::SplitWords(value)
@@ -2952,6 +2992,7 @@ impl TypedExpr {
             } => (from_ref(list), from_ref(key), default.as_deref()),
             ExprKind::SystemInfo(call) => (&[], &[], call.item.as_deref()),
             ExprKind::WorkingDirectory(_) => (&[], &[], None),
+            ExprKind::HomeDirectory { .. } => (&[], &[], None),
             ExprKind::OsEnvironmentList(_) => (&[], &[], None),
             ExprKind::LocalNodes(item) => (from_ref(item), &[], None),
             ExprKind::PortableTermHash { term, range } => {
@@ -3662,6 +3703,15 @@ pub enum ExprKind {
         characters: Type,
     },
     WorkingDirectory(WorkingDirectory),
+    ListDirectory {
+        path: Box<TypedExpr>,
+        ok: Type,
+        error: Type,
+    },
+    HomeDirectory {
+        query: HomeDirectory,
+        found: Type,
+    },
     ReadFile {
         path: Box<TypedExpr>,
         options: Option<Box<TypedExpr>>,
@@ -8383,9 +8433,50 @@ impl Analyzer<'_> {
                 return self.lower_call(helper, None, args.collect(), span);
             }
             Adapter::WorkingDirectory(binary) => self.working_directory(binary, adapter.name()),
+            Adapter::FileErrorFunction(label) => {
+                let (module, function) = label.split_once('.').expect("file adapter module");
+                let (function, _) = function.split_once('/').expect("file adapter arity");
+                let helper = if module == "file" {
+                    "ExNative.Native.FileError"
+                } else {
+                    "ExNative.Native.File"
+                };
+                let helper = FunctionId::new(helper, function, args.len());
+                return self.lower_call(helper, None, args.collect(), span);
+            }
+            Adapter::HomeDirectory(query) => self.home_directory(query, args.next())?,
             Adapter::IoChardataToString => {
                 let helper = FunctionId::new("ExNative.Native.IO", "chardata_to_string", 1);
                 return self.lower_call(helper, None, args.collect(), span);
+            }
+            Adapter::ListDirectory { public, .. } => {
+                if public {
+                    let helper = FunctionId::new("ExNative.Native.File", "ls", args.len());
+                    return self.lower_call(helper, None, args.collect(), span);
+                }
+                let path = args.next().expect("resolved file list directory arity");
+                if path.ty != Type::Binary {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "native file:list_dir requires a binary path",
+                        &path.span,
+                    ));
+                }
+                self.record_capability("typed-list", adapter.name());
+                let characters = self.shapes.list(Some(Type::Integer));
+                let names = self.shapes.list(Some(characters));
+                let ok = self.shapes.tagged_tuple(vec![Type::Atom, names], "ok");
+                let error = self
+                    .shapes
+                    .tagged_tuple(vec![Type::Atom, Type::Atom], "error");
+                (
+                    self.shapes.union([ok, error]),
+                    ExprKind::ListDirectory {
+                        path: Box::new(path),
+                        ok,
+                        error,
+                    },
+                )
             }
             Adapter::ReadFile { public, .. } => {
                 if public {
@@ -8533,6 +8624,7 @@ impl Analyzer<'_> {
                         }
                     }
                     self.record_capability("typed-list", adapter.name());
+                    self.record_capability("filename-join-list", adapter.name());
                     return Ok((Type::Binary, ExprKind::Filename(operation, vec![parts])));
                 }
                 let arguments = args

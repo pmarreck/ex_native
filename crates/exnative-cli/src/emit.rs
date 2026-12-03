@@ -436,7 +436,9 @@ pub fn package(
             || split_words
             || filenames
             || capabilities.contains_key("working-directory-binary")
+            || capabilities.contains_key("home-directory-binary")
             || capabilities.contains_key("read-file")
+            || capabilities.contains_key("list-directory")
             || replace_prefix
             || split_pattern
             || trim_whitespace
@@ -588,6 +590,8 @@ pub fn package(
         || pattern_runtime
         || capabilities.contains_key("dot-field-errors")
         || capabilities.contains_key("os-environment")
+        || capabilities.contains_key("working-directory-binary")
+        || capabilities.contains_key("filename-join-list")
         || capabilities.contains_key("native-wait")
         || chardata
         || output_types.iter().any(|(_, ty)| *ty == Type::Binary);
@@ -632,12 +636,26 @@ pub fn package(
         rust.push_str(include_str!("runtime/working_directory.rs"));
         rust.push('\n');
     }
-    if capabilities.contains_key("working-directory") || capabilities.contains_key("read-file") {
+    if capabilities.contains_key("home-directory") {
+        rust.push_str(include_str!("runtime/home_directory.rs"));
+        rust.push('\n');
+    }
+    let reads_filesystem =
+        capabilities.contains_key("read-file") || capabilities.contains_key("list-directory");
+    if capabilities.contains_key("working-directory") || reads_filesystem {
         rust.push_str(include_str!("runtime/filesystem_error.rs"));
+        rust.push('\n');
+    }
+    if reads_filesystem {
+        rust.push_str(include_str!("runtime/filesystem_path.rs"));
         rust.push('\n');
     }
     if capabilities.contains_key("read-file") {
         rust.push_str(include_str!("runtime/read_file.rs"));
+        rust.push('\n');
+    }
+    if capabilities.contains_key("list-directory") {
+        rust.push_str(include_str!("runtime/list_directory.rs"));
         rust.push('\n');
     }
     if capabilities.contains_key("split-pattern-list") {
@@ -1325,16 +1343,21 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     } else {
         format!("exn_{entry}()")
     };
+    let startup = if capabilities.contains_key("home-directory") {
+        "    initialize_home_directory();\n"
+    } else {
+        ""
+    };
     if runtime_errors {
         writeln!(
             rust,
-            "fn main() -> std::process::ExitCode {{\n    match {entry_call} {{\n        Ok(_) => std::process::ExitCode::SUCCESS,\n        Err(error) => error.report({}, true),\n    }}\n}}",
+            "fn main() -> std::process::ExitCode {{\n{startup}    match {entry_call} {{\n        Ok(_) => std::process::ExitCode::SUCCESS,\n        Err(error) => error.report({}, true),\n    }}\n}}",
             !actors,
         ).unwrap();
     } else {
         writeln!(
             rust,
-            "fn main() -> std::io::Result<()> {{\n    let _ = {entry_call}?;\n    Ok(())\n}}"
+            "fn main() -> std::io::Result<()> {{\n{startup}    let _ = {entry_call}?;\n    Ok(())\n}}"
         )
         .unwrap();
     }
@@ -4346,6 +4369,14 @@ fn expression<'a>(
                 representation,
             ));
         }
+        ExprKind::HomeDirectory { query, found } => {
+            rust.push_str(&system_info::home_directory(
+                *query,
+                *found,
+                expr.ty,
+                representation,
+            ));
+        }
         ExprKind::ReadFile {
             path,
             options,
@@ -4388,6 +4419,32 @@ fn expression<'a>(
                 "i64::from(point)"
             };
             write!(rust, "{function}(|point| {point})").unwrap();
+        }
+        ExprKind::ListDirectory { path, ok, error } => {
+            rust.push_str("{ let _path = ");
+            expression(path, indices, rust, line, mappings, representation);
+            let point = if representation.bigint {
+                "Integer::Small(i64::from(point))"
+            } else {
+                "i64::from(point)"
+            };
+            let success = coerce(
+                r#"crate::ExnShared::new(("ok", names))"#,
+                *ok,
+                expr.ty,
+                representation.shapes,
+            );
+            let failure = coerce(
+                r#"crate::ExnShared::new(("error", reason))"#,
+                *error,
+                expr.ty,
+                representation.shapes,
+            );
+            write!(
+                rust,
+                "; match list_local_directory(_path.as_bytes(), |point| {point}) {{ Ok(names) => {success}, Err(reason) => {failure} }} }}"
+            )
+            .unwrap();
         }
         ExprKind::LocalNodes(selector) => {
             rust.push_str("{ let _node_selector = ");

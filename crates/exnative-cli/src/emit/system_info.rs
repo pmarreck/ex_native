@@ -1,5 +1,5 @@
 use super::{Representation, Shape, Type, builtin_function_clause, coerce, typed_operand};
-use crate::analysis::{SystemInfoCall, SystemInfoItem, WorkingDirectory};
+use crate::analysis::{HomeDirectory, SystemInfoCall, SystemInfoItem, WorkingDirectory};
 use std::fmt::Write;
 
 pub(super) fn information(call: &SystemInfoCall, result: Type, rep: Representation<'_>) -> String {
@@ -75,6 +75,34 @@ fn integer(value: &str, rep: Representation<'_>) -> String {
     } else {
         value.to_owned()
     }
+}
+
+pub(super) fn home_directory(
+    query: HomeDirectory,
+    found: Type,
+    result: Type,
+    rep: Representation<'_>,
+) -> String {
+    let (present, absent) = match query {
+        HomeDirectory::Startup => {
+            let point = integer("i64::from(point)", rep);
+            let characters = format!("List::from_values(os_environment_characters(bytes).into_iter().map(|point| {point}))");
+            (
+                format!("crate::ExnShared::new((\"ok\", List::from_array([List::from_array([{characters}])])))"),
+                coerce("\"error\"", Type::Atom, result, rep.shapes),
+            )
+        }
+        HomeDirectory::Optional => (
+            "Binary::Literal(bytes)".into(),
+            coerce("\"nil\"", Type::Atom, result, rep.shapes),
+        ),
+        HomeDirectory::Required => (
+            "Binary::Literal(bytes)".into(),
+            r#"return Err(RuntimeError::Raised(b"could not find the user home, please set the HOME environment variable".to_vec()))"#.into(),
+        ),
+    };
+    let present = coerce(&present, found, result, rep.shapes);
+    format!("match startup_home_directory() {{ Some(bytes) => {present}, None => {absent} }}")
 }
 
 pub(super) fn charlist_points(value: &str, ty: Type, rep: Representation<'_>) -> String {

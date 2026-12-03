@@ -270,6 +270,117 @@
         };
       filenameApp = applicationFor ./tests/stdlib/prerequisites "filename"
         "NativeFilenameContract.main/0" bigintVendor;
+      filenameJoinOnlyApp = applicationFor ./tests/stdlib/prerequisites "filename"
+        "NativeFilenameContract.join_only/0" bigintVendor;
+      fileErrorsApp = applicationFor ./tests/stdlib/prerequisites "file_errors"
+        "NativeFileErrorsContract.main/0" bigintVendor;
+      cwdErrorApp = applicationFor ./tests/stdlib/prerequisites "file_errors"
+        "NativeFileErrorsContract.cwd_error/0" bigintVendor;
+      fileErrorsEvidence = pkgs.runCommand "exnative-file-errors-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir -p "$out" normal/fixture unlinked-beam unlinked-native
+        printf 'file bytes' > normal/fixture/data
+        (
+          cd normal
+          timeout 120 elixir -r ${./tests/stdlib/prerequisites/file_errors.ex} \
+            -e 'NativeFileErrorsContract.main()' > "$out/normal.beam.out"
+          timeout 120 env -i PATH=/unavailable ${fileErrorsApp} \
+            > "$out/normal.native.out" 2> "$out/normal.stderr"
+        )
+        (
+          cd unlinked-beam
+          timeout 120 elixir -r ${./tests/stdlib/prerequisites/file_errors.ex} \
+            -e 'File.rmdir!(File.cwd!()); NativeFileErrorsContract.cwd_error()' > "$out/unlinked.beam.out"
+        )
+        (
+          parent=$PWD
+          cd unlinked-native
+          rmdir "$parent/unlinked-native"
+          timeout 120 env -i PATH=/unavailable ${cwdErrorApp} \
+            > "$out/unlinked.native.out" 2> "$out/unlinked.stderr"
+        )
+        for mode in normal unlinked; do
+          diff -u "$out/$mode.beam.out" "$out/$mode.native.out"
+          if [[ -s "$out/$mode.stderr" ]]; then
+            cat "$out/$mode.stderr"
+            exit 1
+          fi
+        done
+        report=${fileErrorsApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("file.format_error/1") and has("File.cwd!/0") and
+          has("File.read!/1") and has("File.read!/2") and has("File.ls!/0") and has("File.ls!/1"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
+      listDirectoryApp = applicationFor ./tests/stdlib/prerequisites "list_directory"
+        "NativeListDirectoryContract.main/0" bigintVendor;
+      listDirectoryEvidence = pkgs.runCommand "exnative-list-directory-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir -p "$out" fixture/with-entries fixture/empty
+        cd fixture
+        touch with-entries/leaf 'with-entries/café'
+        ln -s with-entries link
+        ln -s missing broken
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/list_directory.ex} \
+          -e 'NativeListDirectoryContract.main()' > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${listDirectoryApp} \
+          > "$out/native.out" 2> "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        if [[ -s "$out/native.stderr" ]]; then
+          cat "$out/native.stderr"
+          exit 1
+        fi
+        report=${listDirectoryApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("file.list_dir/1") and has("File.ls/0") and has("File.ls/1"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
+      systemHomeApp = applicationFor ./tests/stdlib/prerequisites "system_home"
+        "NativeSystemHomeContract.main/0" bigintVendor;
+      requiredHomeApp = applicationFor ./tests/stdlib/prerequisites "system_home"
+        "NativeSystemHomeContract.required/0" bigintVendor;
+      systemHomeEvidence = pkgs.runCommand "exnative-system-home-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+      } ''
+        mkdir "$out"
+        for mode in empty set absent; do
+          case "$mode" in
+            empty) home_argument=('HOME=') ;;
+            set) home_argument=('HOME=/fixture/café') ;;
+            absent) home_argument=() ;;
+          esac
+          timeout 120 env -i "PATH=$PATH" "''${home_argument[@]}" LC_ALL=C.UTF-8 \
+            'ERL_FLAGS=+S 2:2 -no_dot_erlang' ERL_CRASH_DUMP_SECONDS=0 ${elixir}/bin/elixir \
+            -r ${./tests/stdlib/prerequisites/system_home.ex} \
+            -e 'NativeSystemHomeContract.main()' > "$out/$mode.beam.out"
+          timeout 120 env -i "''${home_argument[@]}" ${systemHomeApp} \
+            > "$out/$mode.native.out" 2> "$out/$mode.stderr"
+          diff -u "$out/$mode.beam.out" "$out/$mode.native.out"
+          if [[ -s "$out/$mode.stderr" ]]; then
+            cat "$out/$mode.stderr"
+            exit 1
+          fi
+        done
+        timeout 120 env -i HOME=/fixture/required ${requiredHomeApp} > "$out/required.stdout" 2> "$out/required.stderr"
+        test ! -s "$out/required.stdout"
+        test ! -s "$out/required.stderr"
+        report=${systemHomeApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("init.get_argument/1") and has("System.user_home/0") and has("System.user_home!/0"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       readFileApp = applicationFor ./tests/stdlib/prerequisites "read_file"
         "NativeReadFileContract.main/0" bigintVendor;
       readFileEvidence = pkgs.runCommand "exnative-read-file-evidence" {
@@ -335,12 +446,18 @@
       '';
       workingDirectoryApp = applicationFor ./tests/stdlib/prerequisites "working_directory"
         "NativeWorkingDirectoryContract.main/0" bigintVendor;
+      workingDirectoryOnlyApp = applicationFor ./tests/stdlib/prerequisites "working_directory"
+        "NativeWorkingDirectoryContract.cwd_only/0" bigintVendor;
       workingDirectoryEvidence = pkgs.runCommand "exnative-working-directory-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
         ERL_FLAGS = "+S 2:2";
       } ''
         mkdir -p "$out" 'working-café' unlinked-beam unlinked-native
+        timeout 120 env -i PATH=/unavailable ${workingDirectoryOnlyApp} \
+          > "$out/cwd-only.out" 2> "$out/cwd-only.stderr"
+        test ! -s "$out/cwd-only.out"
+        test ! -s "$out/cwd-only.stderr"
         (
           cd 'working-café'
           timeout 120 elixir -r ${./tests/stdlib/prerequisites/working_directory.ex} \
@@ -428,6 +545,10 @@
         ERL_FLAGS = "+S 2:2";
       } ''
         mkdir "$out"
+        timeout 120 env -i PATH=/unavailable ${filenameJoinOnlyApp} \
+          > "$out/join-only.out" 2> "$out/join-only.stderr"
+        test ! -s "$out/join-only.out"
+        test ! -s "$out/join-only.stderr"
         timeout 120 elixir -r ${./tests/stdlib/prerequisites/filename.ex} \
           -e 'NativeFilenameContract.main()' > "$out/beam.out"
         timeout 120 env -i PATH=/unavailable ${filenameApp} > "$out/native.out"
@@ -3833,7 +3954,8 @@
         inherit stringUnicodeEvidence;
         inherit unicodeConversionEvidence;
         inherit filenameEvidence findExecutableEvidence workingDirectoryEvidence;
-        inherit readFileEvidence osEnvironmentEvidence;
+        inherit readFileEvidence listDirectoryEvidence osEnvironmentEvidence fileErrorsEvidence;
+        inherit systemHomeEvidence;
         inherit stdlibInventory elixirStdlibInventory;
         inherit processAliasEvidence;
         inherit processMonitorEvidence;

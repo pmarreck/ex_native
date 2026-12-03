@@ -93,7 +93,58 @@ pub struct WorkingDirectory {
     pub warning: Option<Type>,
 }
 
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+pub enum HomeDirectory {
+    Startup,
+    Optional,
+    Required,
+}
+
+impl HomeDirectory {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Startup => "init.get_argument/1",
+            Self::Optional => "System.user_home/0",
+            Self::Required => "System.user_home!/0",
+        }
+    }
+}
+
 impl Analyzer<'_> {
+    pub(super) fn home_directory(
+        &mut self,
+        query: HomeDirectory,
+        argument: Option<TypedExpr>,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let found = if query == HomeDirectory::Startup {
+            let argument = argument.expect("resolved init.get_argument/1 arity");
+            if !matches!(&argument.kind, ExprKind::Atom(option) if option == "home") {
+                return Err(self.reject(
+                    "EXN-ERTS-UNSUPPORTED",
+                    "native init.get_argument/1 supports the literal :home argument",
+                    &argument.span,
+                ));
+            }
+            self.record_capability("os-environment", query.name());
+            self.record_capability("typed-list", query.name());
+            let characters = self.shapes.list(Some(Type::Integer));
+            let arguments = self.shapes.list(Some(characters));
+            let occurrences = self.shapes.list(Some(arguments));
+            self.shapes
+                .tagged_tuple(vec![Type::Atom, occurrences], "ok")
+        } else {
+            self.record_capability("home-directory-binary", query.name());
+            Type::Binary
+        };
+        let ty = if query == HomeDirectory::Required {
+            self.record_capability("raise", query.name());
+            found
+        } else {
+            self.shapes.union([found, Type::Atom])
+        };
+        Ok((ty, ExprKind::HomeDirectory { query, found }))
+    }
+
     pub(super) fn working_directory(&mut self, binary: bool, adapter: &str) -> (Type, ExprKind) {
         let (path, warning) = if binary {
             self.record_capability("working-directory-binary", adapter);

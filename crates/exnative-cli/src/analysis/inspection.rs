@@ -889,6 +889,7 @@ impl Analyzer<'_> {
                 value,
                 radix: None,
             } => value.ty == Type::Integer,
+            ExprKind::AtomToBinary { value, .. } => value.ty == Type::Atom,
             ExprKind::BitBuild(parts) => parts.iter().all(|part| {
                 matches!(
                     part.kind,

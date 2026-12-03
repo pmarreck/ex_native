@@ -1,4 +1,6 @@
 defmodule NativeFilenameContract do
+  def join_only, do: Path.join(["first", "second"])
+
   def main do
     IO.inspect(:os.type())
     fragments = ["", "/", "//", ".", "..", ".git", "a", "b.ex", "\\", "C:"]
