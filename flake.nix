@@ -1035,6 +1035,34 @@
         "NativeRegistryCleanupContract.main/0" { actorVendor = actorBigintVendor; };
       registryLockApp = applicationTargetWith "actor" ./tests/stdlib/native "registry_lock"
         "NativeRegistryLockContract.main/0" { actorVendor = actorBigintVendor; };
+      registryListenersApp = applicationTargetWith "actor" ./tests/stdlib/native "registry_listeners"
+        "NativeRegistryListenersContract.main/0" { actorVendor = actorBigintVendor; };
+      registryListenersEvidence = pkgs.runCommand "exnative-registry-listeners-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/native/registry_listeners.ex} \
+          -e 'NativeRegistryListenersContract.main()' > "$out/beam.out"
+        for workers in 1 2 4; do
+          if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${registryListenersApp} \
+            > "$out/native-$workers.out" 2> "$out/native-$workers.stderr" ||
+            [[ -s "$out/native-$workers.stderr" ]]; then
+            cat "$out/native-$workers.stderr" >&2
+            exit 1
+          fi
+          diff -u "$out/beam.out" "$out/native-$workers.out"
+        done
+        report=${registryListenersApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("Registry.start_link/1") and has("Registry.register/3") and
+           has("Registry.unregister/2") and has("Registry.unregister_match/3") and has("Process.register/2"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       registryLockEvidence = pkgs.runCommand "exnative-registry-lock-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -4036,6 +4064,7 @@
         inherit etsTablesEvidence;
         inherit registryUniqueEvidence;
         inherit registryDuplicateEvidence;
+        inherit registryListenersEvidence;
         inherit registryLockEvidence;
         inherit processTimerEvidence;
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;

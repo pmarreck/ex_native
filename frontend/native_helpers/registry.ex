@@ -9,7 +9,7 @@ defmodule ExNative.Native.Registry do
     case :lists.keyfind(:name, 1, options) do
       {:name, name} ->
         start_named(name, Keyword.get(options, :partitions, 1), initial_metadata(options),
-          duplicate_option?(options))
+          duplicate_option?(options), initial_listeners(options))
 
       false -> :erlang.error(ArgumentError.exception("expected :name option to be present"))
     end
@@ -30,16 +30,24 @@ defmodule ExNative.Native.Registry do
     end
   end
 
-  defp start_named(name, partitions, entries, duplicate)
-       when is_atom(name) and is_integer(partitions) and partitions > 0 do
-    GenServer.start_link(ExNative.Native.RegistryOwner, {name, partitions, entries, duplicate}, name: name)
+  defp initial_listeners(options) do
+    case :lists.keyfind(:listeners, 1, options) do
+      {:listeners, entries} when is_list(entries) ->
+        Enum.map(entries, fn listener when is_atom(listener) -> listener end)
+      _ -> []
+    end
   end
 
-  defp start_named(name, _, _, _) when not is_atom(name) do
+  defp start_named(name, partitions, entries, duplicate, listeners)
+       when is_atom(name) and is_integer(partitions) and partitions > 0 do
+    GenServer.start_link(ExNative.Native.RegistryOwner, {name, partitions, entries, duplicate, listeners}, name: name)
+  end
+
+  defp start_named(name, _, _, _, _) when not is_atom(name) do
     :erlang.error(ArgumentError.exception(:erlang.iolist_to_binary(["expected :name to be an atom, got: ", inspect(name)])))
   end
 
-  defp start_named(_, partitions, _, _) do
+  defp start_named(_, partitions, _, _, _) do
     :erlang.error(ArgumentError.exception(:erlang.iolist_to_binary([
       "expected :partitions to be a positive integer, got: ", inspect(partitions)
     ])))
@@ -50,17 +58,25 @@ defmodule ExNative.Native.Registry do
     owner = self()
     {partition, owner_table, registrations} = route(registry, :erlang.phash2(owner, partitions))
 
-    case duplicate?(registry) do
-      true ->
-        Process.link(partition)
-        :ets.insert(registrations, {owner, {owner_table, key}})
-        :ets.insert(owner_table, {key, {owner, value}})
-        {:ok, partition}
+    result =
+      case duplicate?(registry) do
+        true ->
+          Process.link(partition)
+          :ets.insert(registrations, {owner, {owner_table, key}})
+          :ets.insert(owner_table, {key, {owner, value}})
+          {:ok, partition}
 
-      false ->
-        {_, table, _} = route(registry, :erlang.phash2(key, partitions))
-        register_unique(partition, registrations, table, key, value, owner)
+        false ->
+          {_, table, _} = route(registry, :erlang.phash2(key, partitions))
+          register_unique(partition, registrations, table, key, value, owner)
+      end
+
+    case result do
+      {:ok, _} ->
+        notify_listeners(registry, {:register, registry, key, owner, value})
+      _ -> :ok
     end
+    result
   end
 
   defp register_unique(partition, registrations, table, key, value, owner) do
@@ -256,7 +272,9 @@ defmodule ExNative.Native.Registry do
 
     :ets.select_delete(table, [{{:_, {owner, pattern}}, [key_guard | guards], [true]}])
     case owned_rows(table, key, owner) do
-      [] -> release_registration(partition, registrations, table, key, owner)
+      [] ->
+        release_registration(partition, registrations, table, key, owner)
+        notify_listeners(registry, {:unregister, registry, key, owner})
       _ -> :ok
     end
     :ok
@@ -399,6 +417,17 @@ defmodule ExNative.Native.Registry do
     end
   end
 
+  defp notify_listeners(registry, message), do: notify_listeners(registry, message, -3)
+
+  defp notify_listeners(registry, message, slot) do
+    case :ets.lookup(registry, slot) do
+      [{^slot, listener}] when is_atom(listener) ->
+        send(listener, message)
+        notify_listeners(registry, message, slot - 1)
+      _ -> :ok
+    end
+  end
+
   defp unknown_registry(registry) do
     :erlang.error(ArgumentError.exception(:erlang.iolist_to_binary(["unknown registry: ", inspect(registry)])))
   end
@@ -417,13 +446,27 @@ defmodule ExNative.Native.RegistryOwner do
   import Kernel, except: [and: 2]
   import ExNative.Frontend.KernelConditionals, only: [and: 2]
 
-  def init({name, partitions, entries, duplicate}) do
+  def init({name, partitions, entries, duplicate, listeners}) do
     directory = :ets.new(name, [:named_table, :set, :public])
     :ets.insert(directory, {-1, partitions})
     :ets.insert(directory, {-2, duplicate})
-    :ets.insert(directory, entries)
+    store_listeners(directory, listeners, -3)
+    store_metadata(directory, entries)
     start_partitions(directory, partitions, 0, duplicate)
     {:ok, directory}
+  end
+
+  # Negative directory keys are reserved for the internal registry settings.
+  defp store_listeners(_, [], _), do: :ok
+  defp store_listeners(directory, [listener | rest], slot) when is_atom(listener) do
+    :ets.insert(directory, {slot, listener})
+    store_listeners(directory, rest, slot - 1)
+  end
+
+  defp store_metadata(_, []), do: :ok
+  defp store_metadata(directory, [{key, value} | rest]) do
+    :ets.insert(directory, {key, value})
+    store_metadata(directory, rest)
   end
 
   defp start_partitions(_, count, index, _) when index >= count, do: :ok
