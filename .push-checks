@@ -47,6 +47,9 @@ checks.x86_64-linux.processTimerEvidence
 checks.x86_64-linux.stringUnicodeEvidence
 checks.x86_64-linux.filenameEvidence
 checks.x86_64-linux.etsTablesEvidence
+checks.x86_64-linux.processSpawnEvidence
+checks.x86_64-linux.uniqueIntegerEvidence
+checks.x86_64-linux.tupleUpdateEvidence
 checks.x86_64-linux.preferSafe-cliPreference
 checks.x86_64-linux.preferSafe-suiteOrchestration
 checks.x86_64-linux.preferSafe-m0
@@ -94,3 +97,6 @@ checks.x86_64-linux.preferSafe-processTimerEvidence
 checks.x86_64-linux.preferSafe-stringUnicodeEvidence
 checks.x86_64-linux.preferSafe-filenameEvidence
 checks.x86_64-linux.preferSafe-etsTablesEvidence
+checks.x86_64-linux.preferSafe-processSpawnEvidence
+checks.x86_64-linux.preferSafe-uniqueIntegerEvidence
+checks.x86_64-linux.preferSafe-tupleUpdateEvidence

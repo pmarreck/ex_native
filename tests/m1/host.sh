@@ -296,12 +296,14 @@ defmodule Actors do
   def main, do: Process.monitor(self(), alias: :explicit_unalias)
   def time_offset, do: :erlang.monitor(:time_offset, :clock_service, [])
   def spawn_options, do: :erlang.spawn_opt(fn -> :ok end, [])
+  def remote_spawn_options, do: :erlang.spawn_opt(:native_remote, fn -> :ok end, [])
 end
 ELIXIR
 run 0 exn check actors.ex --entry Actors.main/0 --actor --diagnostics json
 run 1 exn check actors.ex --entry Actors.time_offset/0 --actor --diagnostics json
 graph '.code == "EXN-ACTOR-UNSUPPORTED" and .message == "monitor kind must be :process" and .path[-1] == "Actors.time_offset/0"' "$stderr"
-run 1 exn check actors.ex --entry Actors.spawn_options/0 --actor --diagnostics json
+run 0 exn check actors.ex --entry Actors.spawn_options/0 --actor --diagnostics json
+run 1 exn check actors.ex --entry Actors.remote_spawn_options/0 --actor --diagnostics json
 graph '.code == "EXN-ACTOR-UNSUPPORTED" and .path[-1] == "actors"' "$stderr"
 run 2 exn check hello.ex --entry Hello.main/0 --native --actor --diagnostics json
 graph '.code == "EXN-INVOCATION"' "$stderr"

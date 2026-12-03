@@ -1,8 +1,24 @@
 use super::{Representation, Shape, Type, coerce, down_message_value, references, typed_operand};
 use std::fmt::Write;
 
-const INVALID_OPTION: &str =
-    "return Err(RuntimeError::BifArgument(\"  * 3rd argument: invalid option in list\\n\"))";
+#[derive(Clone, Copy)]
+pub(super) enum OptionContext {
+    Monitor,
+    Spawn(usize),
+}
+
+impl OptionContext {
+    fn error(self, reason: &str) -> String {
+        let details = match self {
+            Self::Monitor => format!("  * 3rd argument: {reason}\n"),
+            Self::Spawn(position) => {
+                let argument = if position == 2 { "2nd" } else { "4th" };
+                format!("  * {argument} argument: invalid spawn option\n")
+            }
+        };
+        format!("return Err(RuntimeError::BifArgument({details:?}))")
+    }
+}
 
 pub(super) fn configured(
     target: &str,
@@ -42,11 +58,21 @@ pub(super) fn configured(
 }
 
 pub(super) fn options(source: &str, ty: Type, tag: Type, rep: Representation<'_>) -> String {
+    options_in(source, ty, tag, OptionContext::Monitor, rep)
+}
+
+pub(super) fn options_in(
+    source: &str,
+    ty: Type,
+    tag: Type,
+    context: OptionContext,
+    rep: Representation<'_>,
+) -> String {
     match (ty, rep.shapes.get(ty)) {
         (Type::Shape(id), Some(Shape::Union(members))) => {
             let mut code = format!("match {source} {{ ");
             for (index, &member) in members.iter().enumerate() {
-                let settings = options("_member", member, tag, rep);
+                let settings = options_in("_member", member, tag, context, rep);
                 write!(code, "Shape{id}::V{index}(_member) => {settings}, ").unwrap();
             }
             code.push('}');
@@ -58,7 +84,7 @@ pub(super) fn options(source: &str, ty: Type, tag: Type, rep: Representation<'_>
                 let default =
                     format!("(None::<actor_runtime::MonitorAliasMode>, false, {default_tag})");
                 if let Some(element) = element {
-                    let setting = option("_option", element, tag, rep);
+                    let setting = option("_option", element, tag, context, rep);
                     format!(
                         "{{ let mut settings = {default};
                             for _option in {source}.iter() {{ {setting} }}
@@ -78,25 +104,31 @@ pub(super) fn options(source: &str, ty: Type, tag: Type, rep: Representation<'_>
                 } else {
                     "not a list"
                 };
-                let error = format!("  * 3rd argument: {reason}\n");
-                format!("return Err(RuntimeError::BifArgument({error:?}))")
+                context.error(reason)
             }
         },
     }
 }
 
-fn option(value: &str, ty: Type, tag: Type, rep: Representation<'_>) -> String {
+fn option(
+    value: &str,
+    ty: Type,
+    tag: Type,
+    context: OptionContext,
+    rep: Representation<'_>,
+) -> String {
+    let invalid_option = context.error("invalid option in list");
     match (ty, rep.shapes.get(ty)) {
         (Type::Atom, _) => format!(
             "match *{value} {{
                 \"priority\" => settings.1 = true,
-                _ => {INVALID_OPTION},
+                _ => {invalid_option},
             }}"
         ),
         (Type::Shape(id), Some(Shape::Union(members))) => {
             let mut code = format!("match {value} {{ ");
             for (index, &member) in members.iter().enumerate() {
-                let update = option("_member", member, tag, rep);
+                let update = option("_member", member, tag, context, rep);
                 write!(code, "Shape{id}::V{index}(_member) => {update}, ").unwrap();
             }
             code.push('}');
@@ -116,13 +148,13 @@ fn option(value: &str, ty: Type, tag: Type, rep: Representation<'_>) -> String {
                         Some(\"explicit_unalias\") => actor_runtime::MonitorAliasMode::Explicit,
                         Some(\"demonitor\") => actor_runtime::MonitorAliasMode::Demonitor,
                         Some(\"reply_demonitor\") => actor_runtime::MonitorAliasMode::ReplyDemonitor,
-                        _ => {INVALID_OPTION},
+                        _ => {invalid_option},
                     }}),
                     Some(\"tag\") => settings.2 = {tag_value},
-                    _ => {INVALID_OPTION},
+                    _ => {invalid_option},
                 }}"
             )
         }
-        _ => INVALID_OPTION.into(),
+        _ => invalid_option,
     }
 }

@@ -217,8 +217,16 @@ impl Proof<'_> {
                     Ok(sent)
                 }
             }
-            ExprKind::ActorSpawn { callback, body, .. } => {
+            ExprKind::ActorSpawn {
+                callback,
+                body,
+                settings,
+                ..
+            } => {
                 self.expression(callback, bindings)?;
+                if let Some(settings) = settings {
+                    self.expression(&settings.option_list, bindings)?;
+                }
                 self.expression(body, bindings)?;
                 Ok(None)
             }
@@ -616,6 +624,7 @@ impl Proof<'_> {
             | ExprKind::EnvWrite { .. }
             | ExprKind::Dictionary { .. }
             | ExprKind::TupleSet { .. }
+            | ExprKind::DynamicTupleSet(_)
             | ExprKind::ErlangRaise { .. }
             | ExprKind::RaiseKeyError { .. }
             | ExprKind::RaiseException { .. }
@@ -659,6 +668,7 @@ impl Proof<'_> {
             | ExprKind::ActorLink { pid: value, .. }
             | ExprKind::ActorTrapExit(value)
             | ExprKind::ActorAlias(Some(value))
+            | ExprKind::UniqueInteger(Some(value))
             | ExprKind::ActorUnalias {
                 reference: value, ..
             }
@@ -708,6 +718,7 @@ impl Proof<'_> {
             ExprKind::ActorSelf
             | ExprKind::ActorMakeRef
             | ExprKind::ActorAlias(None)
+            | ExprKind::UniqueInteger(None)
             | ExprKind::ActorCallback
             | ExprKind::GenServerInput(_)
             | ExprKind::GenServerFailure

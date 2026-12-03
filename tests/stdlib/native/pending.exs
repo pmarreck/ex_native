@@ -22,8 +22,6 @@
   "Process.info/2" => "actor: no native definition or adapter for erlang.process_info/2",
   "Process.list/0" => "no native definition or adapter for erlang.processes/0",
   "Process.registered/0" => "no native definition or adapter for erlang.registered/0",
-  "Process.spawn/2" => "actor: erlang.spawn_opt/2 is not available in the actor backend yet",
-  "Process.spawn/4" => "actor: erlang.spawn_opt/4 is not available in the actor backend yet",
   "lists.keymap/3" => "native: the function's argument, a tuple element, has no precise type, so the probe's arithmetic on it is rejected",
   "timer.apply_after/2" => "actor: no native definition or adapter for erlang.alias/0",
   "timer.apply_after/3" => "actor: no native definition or adapter for erlang.alias/0",

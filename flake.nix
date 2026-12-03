@@ -372,6 +372,74 @@
       '';
       processMonitorApp = applicationTargetWith "actor" ./tests/stdlib/native "process_monitor"
         "NativeProcessMonitorContract.main/0" { actorVendor = actorBigintVendor; };
+      processSpawnApp = applicationTargetWith "actor" ./tests/stdlib/native "spawn_options"
+        "NativeSpawnOptionsContract.main/0" { actorVendor = actorBigintVendor; };
+      processSpawnEvidence = pkgs.runCommand "exnative-process-spawn-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/native/spawn_options.ex} \
+          -e 'NativeSpawnOptionsContract.main()' > "$out/beam.out"
+        for workers in 1 2 4; do
+          timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processSpawnApp} > "$out/native-$workers.out"
+          diff -u "$out/beam.out" "$out/native-$workers.out"
+        done
+        report=${processSpawnApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("erlang.spawn_opt/2") and has("erlang.spawn_opt/4"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
+      uniqueIntegerNative = applicationTargetWith "native" ./tests/stdlib/native "unique_integer"
+        "NativeUniqueIntegerContract.sequential/0" { };
+      uniqueIntegerActors = applicationTargetWith "actor" ./tests/stdlib/native "unique_integer"
+        "NativeUniqueIntegerContract.actors/0" { actorVendor = actorBigintVendor; };
+      uniqueIntegerEvidence = pkgs.runCommand "exnative-unique-integer-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/native/unique_integer.ex} \
+          -e 'NativeUniqueIntegerContract.sequential()' > "$out/beam-native.out"
+        timeout 120 env -i PATH=/unavailable ${uniqueIntegerNative} > "$out/native.out"
+        diff -u "$out/beam-native.out" "$out/native.out"
+        timeout 120 elixir -r ${./tests/stdlib/native/unique_integer.ex} \
+          -e 'NativeUniqueIntegerContract.actors()' > "$out/beam-actor.out"
+        for workers in 1 2 4; do
+          timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${uniqueIntegerActors} > "$out/actor-$workers.out"
+          diff -u "$out/beam-actor.out" "$out/actor-$workers.out"
+        done
+        for report in ${uniqueIntegerNative.src}/reachability.json ${uniqueIntegerActors.src}/reachability.json; do
+          jq -e '
+            .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.adapters | has("erlang.unique_integer/0") and has("erlang.unique_integer/1"))
+          ' "$report"
+        done
+        cp ${uniqueIntegerNative.src}/reachability.json "$out/reachability.json"
+      '';
+      tupleUpdateApp = applicationFor ./tests/stdlib/native "dynamic_setelement"
+        "NativeTupleUpdateContract.main/0" bigintVendor;
+      tupleUpdateEvidence = pkgs.runCommand "exnative-tuple-update-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/native/dynamic_setelement.ex} \
+          -e 'NativeTupleUpdateContract.main()' > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${tupleUpdateApp} > "$out/native.out"
+        diff -u "$out/beam.out" "$out/native.out"
+        report=${tupleUpdateApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("erlang.setelement/3") and has("Kernel.put_elem/3"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       etsTablesApp = applicationTargetWith "actor" ./tests/stdlib/native "ets_tables"
         "NativeEtsTablesContract.main/0" { actorVendor = actorBigintVendor; };
       etsTablesEvidence = pkgs.runCommand "exnative-ets-tables-evidence" {
@@ -1035,7 +1103,9 @@
           ${unicodeNormalizationEvidence}/reachability.json \
           ${processAliasEvidence}/reachability.json ${processMonitorEvidence}/reachability.json \
           ${processTimerEvidence}/reachability.json ${stringUnicodeEvidence}/reachability.json \
-          ${filenameEvidence}/reachability.json ${etsTablesEvidence}/reachability.json
+          ${filenameEvidence}/reachability.json ${etsTablesEvidence}/reachability.json \
+          ${processSpawnEvidence}/reachability.json ${uniqueIntegerEvidence}/reachability.json \
+          ${tupleUpdateEvidence}/reachability.json
         bash ${./tests/stdlib/native/collection-provenance-controls.sh} \
           ${./tests/stdlib/native}/coverage.exs \
           ${stdlibNativeApplications.map_path.src}/reachability.json \
@@ -3282,6 +3352,9 @@
         inherit stdlibInventory elixirStdlibInventory;
         inherit processAliasEvidence;
         inherit processMonitorEvidence;
+        inherit processSpawnEvidence;
+        inherit uniqueIntegerEvidence;
+        inherit tupleUpdateEvidence;
         inherit etsTablesEvidence;
         inherit processTimerEvidence;
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;

@@ -776,11 +776,20 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         self.monitor_with_kind(pid, message, MonitorKind::Process)
     }
 
-    pub(super) fn monitor_call(&self, pid: ActorId, message: DownMessage<M, R>) -> io::Result<ActorReference> {
+    pub(super) fn monitor_call(
+        &self,
+        pid: ActorId,
+        message: DownMessage<M, R>,
+    ) -> io::Result<ActorReference> {
         self.monitor_with_kind(pid, message, MonitorKind::Call)
     }
 
-    fn monitor_with_kind(&self, pid: ActorId, message: DownMessage<M, R>, kind: MonitorKind) -> io::Result<ActorReference> {
+    fn monitor_with_kind(
+        &self,
+        pid: ActorId,
+        message: DownMessage<M, R>,
+        kind: MonitorKind,
+    ) -> io::Result<ActorReference> {
         let reference = self.make_ref()?;
         let mut tasks = self.system.tasks.lock().unwrap();
         if pid.runtime == self.system.identity && tasks.endpoints.contains_key(&pid.process) {
@@ -810,10 +819,14 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
             .get(&reference.value)
             .is_some_and(|monitor| monitor.observer == self.pid())
         {
-            let monitor = tasks.remove_monitor(reference.value).expect("owned monitor");
+            let monitor = tasks
+                .remove_monitor(reference.value)
+                .expect("owned monitor");
             #[cfg(feature = "actor-aliases")]
             if let MonitorNotification::Configured(configured) = monitor.notification {
-                configured.delivery.cancel(&mut self.system.aliases.lock().unwrap());
+                configured
+                    .delivery
+                    .cancel(&mut self.system.aliases.lock().unwrap());
             }
             #[cfg(not(feature = "actor-aliases"))]
             drop(monitor);
@@ -838,7 +851,11 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
             return;
         }
         let mut tasks = self.system.tasks.lock().unwrap();
-        if tasks.monitors.get(&reference.value).is_some_and(|monitor| monitor.observer == caller && monitor.kind == MonitorKind::Call) {
+        if tasks
+            .monitors
+            .get(&reference.value)
+            .is_some_and(|monitor| monitor.observer == caller && monitor.kind == MonitorKind::Call)
+        {
             tasks.remove_monitor(reference.value);
             tasks.endpoints[&caller.process].endpoint.post(reply);
         }
@@ -919,7 +936,11 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
     {
         let mut inbox = self.inbox.lock().await;
         #[cfg(feature = "actor-aliases")]
-        return inbox.receive_following_signals(deadline, select, |references| self.retire_reply_monitors(references)).await;
+        return inbox
+            .receive_following_signals(deadline, select, |references| {
+                self.retire_reply_monitors(references)
+            })
+            .await;
         #[cfg(not(feature = "actor-aliases"))]
         inbox.receive(deadline, select).await
     }
@@ -1070,16 +1091,27 @@ impl<M: Send + 'static, R: ExitReason, D: Default + Send + Sync + 'static> Actor
         let mut completion = child.completion(true);
         completion.confirm_exit = confirm_exit;
         tasks.endpoints.insert(pid.process, child.record());
-        match mode {
-            SpawnMode::Unlinked => {}
-            SpawnMode::Linked(message) => tasks.add_link(self.pid(), pid, message),
-            SpawnMode::Monitored(reference, message) => tasks.add_monitor(Monitor {
+        let (link, monitor) = match mode {
+            SpawnMode::Unlinked => (None, None),
+            SpawnMode::Linked(message) => (Some(message), None),
+            SpawnMode::Monitored(reference, message) => (
+                None,
+                Some((reference, MonitorNotification::Standard(message))),
+            ),
+            #[cfg(feature = "actor-aliases")]
+            SpawnMode::Configured { link, monitor } => (link, monitor),
+        };
+        if let Some(message) = link {
+            tasks.add_link(self.pid(), pid, message);
+        }
+        if let Some((reference, notification)) = monitor {
+            tasks.add_monitor(Monitor {
                 reference,
                 observer: self.pid(),
                 subject: pid,
-                notification: MonitorNotification::Standard(message),
+                notification,
                 kind: MonitorKind::Process,
-            }),
+            });
         }
         let task = tokio::spawn(async move {
             if ready.await.is_ok() {
@@ -1100,6 +1132,11 @@ enum SpawnMode<M, R> {
     Unlinked,
     Linked(ExitMessage<M, R>),
     Monitored(ActorReference, DownMessage<M, R>),
+    #[cfg(feature = "actor-aliases")]
+    Configured {
+        link: Option<ExitMessage<M, R>>,
+        monitor: Option<(ActorReference, MonitorNotification<M, R>)>,
+    },
 }
 
 pub async fn wait(milliseconds: Option<u64>) {

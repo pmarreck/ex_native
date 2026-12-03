@@ -14,6 +14,7 @@ pub mod dictionary;
 mod enumerable;
 mod etf;
 pub use ets::{EtsCall, EtsOperation};
+pub use tuple_set::DynamicTupleSet;
 mod ets;
 mod ets_projection;
 mod exception;
@@ -32,6 +33,7 @@ mod stream;
 mod supervisor;
 mod tail;
 mod tcp;
+mod tuple_set;
 mod udp;
 mod unicode_adapter;
 
@@ -226,6 +228,7 @@ pub enum Adapter {
     ActorSpawn {
         mode: ActorSpawnMode,
         mfa: bool,
+        options: bool,
     },
     ActorLink {
         unlink: bool,
@@ -394,6 +397,7 @@ pub enum Adapter {
         unit: bool,
     },
     ConvertTimeUnit,
+    UniqueInteger(bool),
     // erlang:integer_to_list/1,2, to which Elixir's compiler inlines
     // Integer.to_charlist/1,2: the formatted digits as a charlist.
     FormatIntegerCharlist,
@@ -444,7 +448,9 @@ pub enum Adapter {
     TupleSize,
     TupleElement,
     ErlangElement,
-    TupleSetElement,
+    TupleSetElement {
+        zero_based: bool,
+    },
     BifArgumentError,
     BifEmptyEnumeration,
     BifInspectEnumerable,
@@ -662,6 +668,14 @@ impl Adapter {
                 Some(Self::ActorSpawn {
                     mode,
                     mfa: id.arity == 3,
+                    options: false,
+                })
+            }
+            ("erlang", "spawn_opt", 2 | 4) | ("Process", "spawn", 2 | 4) => {
+                Some(Self::ActorSpawn {
+                    mode: ActorSpawnMode::Plain,
+                    mfa: id.arity == 4,
+                    options: true,
                 })
             }
             ("Process" | "erlang", "link", 1) => Some(Self::ActorLink { unlink: false }),
@@ -925,6 +939,9 @@ impl Adapter {
                 unit: true,
             }),
             ("erlang", "convert_time_unit", 3) => Some(Self::ConvertTimeUnit),
+            ("erlang" | "System", "unique_integer", 0 | 1) => {
+                Some(Self::UniqueInteger(id.arity == 1))
+            }
             ("Integer", "to_string", 1) | ("erlang", "integer_to_binary", 1) => {
                 Some(Self::FormatInteger)
             }
@@ -1071,7 +1088,8 @@ impl Adapter {
             }
             ("erlang" | "Kernel", "tuple_size", 1) => Some(Self::TupleSize),
             ("Kernel", "elem", 2) => Some(Self::TupleElement),
-            ("erlang", "setelement", 3) => Some(Self::TupleSetElement),
+            ("erlang", "setelement", 3) => Some(Self::TupleSetElement { zero_based: false }),
+            ("Kernel", "put_elem", 3) => Some(Self::TupleSetElement { zero_based: true }),
             ("erlang", "element", 2) => Some(Self::ErlangElement),
             // The intrinsic that Erlang definitions of built-in functions use
             // to report argument errors (frontend/stdlib).
@@ -1330,7 +1348,21 @@ impl Adapter {
             Self::ActorDemonitor { options: false } => "Process.demonitor/1",
             Self::ActorDemonitor { options: true } => "erlang.demonitor/2",
             Self::ActorTimer(operation) => operation.name(),
-            Self::ActorSpawn { mode, mfa } => match (mode, mfa) {
+            Self::ActorSpawn {
+                options: true,
+                mfa: false,
+                ..
+            } => "erlang.spawn_opt/2",
+            Self::ActorSpawn {
+                options: true,
+                mfa: true,
+                ..
+            } => "erlang.spawn_opt/4",
+            Self::ActorSpawn {
+                mode,
+                mfa,
+                options: false,
+            } => match (mode, mfa) {
                 (ActorSpawnMode::Plain, false) => "erlang.spawn/1",
                 (ActorSpawnMode::Plain, true) => "erlang.spawn/3",
                 (ActorSpawnMode::Monitor, false) => "erlang.spawn_monitor/1",
@@ -1415,6 +1447,8 @@ impl Adapter {
                 unit: true,
             } => "erlang.system_time/1",
             Self::ConvertTimeUnit => "erlang.convert_time_unit/3",
+            Self::UniqueInteger(false) => "erlang.unique_integer/0",
+            Self::UniqueInteger(true) => "erlang.unique_integer/1",
             Self::FormatIntegerCharlist => "Integer.to_charlist/1",
             Self::FormatIntegerCharlistRadix => "Integer.to_charlist/2",
             Self::IntegerUnary(Unary::Plus) => "Kernel.+/1",
@@ -1495,7 +1529,8 @@ impl Adapter {
             Self::BinaryCopy => "binary.copy/2",
             Self::TupleSize => "Kernel.tuple_size/1",
             Self::TupleElement => "Kernel.elem/2",
-            Self::TupleSetElement => "erlang.setelement/3",
+            Self::TupleSetElement { zero_based: false } => "erlang.setelement/3",
+            Self::TupleSetElement { zero_based: true } => "Kernel.put_elem/3",
             Self::ErlangElement => "erlang.element/2",
             Self::BifArgumentError => "exnative_bif.argument_error/1",
             Self::BifEmptyEnumeration => "exnative_bif.empty_enumeration/0",
@@ -1634,6 +1669,7 @@ impl Adapter {
             | Self::FormatIntegerCharlist
             | Self::FormatIntegerCharlistRadix => "integer-formatting",
             Self::ClockTime { .. } | Self::ConvertTimeUnit => "time",
+            Self::UniqueInteger(_) => "unique-integer",
             Self::Compare(_) => "comparison",
             Self::TypePredicate(_) => "type-predicates",
             Self::ShortBoolean(_) | Self::BooleanNot | Self::ErlangError => "boolean-short-circuit",
@@ -1677,9 +1713,10 @@ impl Adapter {
             Self::StreamFromSource(_) => "stream-source-helper",
             Self::StreamComposition(_) => "stream-composition",
             Self::BinaryCopy => "binary-copy",
-            Self::TupleSize | Self::TupleElement | Self::ErlangElement | Self::TupleSetElement => {
-                "typed-tuple"
-            }
+            Self::TupleSize
+            | Self::TupleElement
+            | Self::ErlangElement
+            | Self::TupleSetElement { .. } => "typed-tuple",
             Self::BifArgumentError | Self::BifEmptyEnumeration => "raise",
             Self::BifInspectEnumerable => "inspect",
             Self::BifKeysortFirst => "stable-integer-keysort",
@@ -2187,7 +2224,14 @@ impl TypedExpr {
             ExprKind::GenServerRequest(request) if request.call.is_some() => true,
             ExprKind::Tcp(call) if call.operation.suspends() => true,
             ExprKind::Udp(call) if call.operation.suspends() => true,
-            ExprKind::ActorSpawn { callback, .. } => callback.suspends(functions),
+            ExprKind::ActorSpawn {
+                callback, settings, ..
+            } => {
+                callback.suspends(functions)
+                    || settings
+                        .as_ref()
+                        .is_some_and(|settings| settings.option_list.suspends(functions))
+            }
             ExprKind::EtfServe { callback, .. } => callback.suspends(functions),
             ExprKind::Call(id, _) if functions.contains(id) => true,
             _ => self.children().any(|child| child.suspends(functions)),
@@ -2258,6 +2302,7 @@ impl TypedExpr {
             | ExprKind::ActorLink { pid: value, .. }
             | ExprKind::ActorTrapExit(value)
             | ExprKind::ActorAlias(Some(value))
+            | ExprKind::UniqueInteger(Some(value))
             | ExprKind::ActorDemonitor {
                 reference: value, ..
             }
@@ -2423,6 +2468,18 @@ impl TypedExpr {
             ExprKind::TrimPattern(_, value, pattern) => (from_ref(value), from_ref(pattern), None),
             ExprKind::BinaryCopy(text, count) => (from_ref(text), from_ref(count), None),
             ExprKind::TupleSet { tuple, value, .. } => (from_ref(tuple), from_ref(value), None),
+            ExprKind::DynamicTupleSet(operation) => {
+                let (first, second) = if operation.zero_based {
+                    (&operation.tuple, &operation.index)
+                } else {
+                    (&operation.index, &operation.tuple)
+                };
+                (
+                    from_ref(first.as_ref()),
+                    from_ref(second.as_ref()),
+                    Some(&operation.value),
+                )
+            }
             ExprKind::BadMap { value, arguments } => (from_ref(value), from_ref(arguments), None),
             ExprKind::ListFlatten { list, tail } => (from_ref(list), &[], tail.as_deref()),
             ExprKind::MapUpdateSame {
@@ -2504,11 +2561,6 @@ impl TypedExpr {
                 timeout: left,
                 after: right,
             }
-            | ExprKind::ActorSpawn {
-                callback: left,
-                body: right,
-                ..
-            }
             | ExprKind::ActorExitSignal {
                 pid: left,
                 reason: right,
@@ -2555,6 +2607,16 @@ impl TypedExpr {
                 from_ref(pid.as_ref()),
                 from_ref(value.as_ref()),
                 options.as_deref(),
+            ),
+            ExprKind::ActorSpawn {
+                callback,
+                body,
+                settings,
+                ..
+            } => (
+                from_ref(callback.as_ref()),
+                from_ref(body.as_ref()),
+                settings.as_ref().map(|settings| &settings.option_list),
             ),
             ExprKind::RangeNew {
                 first: left,
@@ -2648,6 +2710,7 @@ impl TypedExpr {
             | ExprKind::ActorSelf
             | ExprKind::ActorMakeRef
             | ExprKind::ActorAlias(None)
+            | ExprKind::UniqueInteger(None)
             | ExprKind::ActorCallback
             | ExprKind::GenServerInput(_)
             | ExprKind::GenServerFailure
@@ -3016,6 +3079,16 @@ pub enum SpawnSignal {
     Exit(Type),
 }
 
+pub struct ActorSpawnSettings {
+    pub option_list: TypedExpr,
+    pub pid: Type,
+    pub monitored: Type,
+    pub down: Type,
+    pub exit: Type,
+    pub monitor: Option<bool>,
+    pub options_position: usize,
+}
+
 pub struct ForeignInvocation {
     pub index: usize,
     pub body: TypedExpr,
@@ -3091,6 +3164,7 @@ fn has_iso_calendar_inspection(module: &str, values: &[(&String, TypedExpr)]) ->
 
 pub enum ExprKind {
     Ets(EtsCall),
+    UniqueInteger(Option<Box<TypedExpr>>),
     ForeignCall {
         prototype: Prototype,
         library: Option<Box<TypedExpr>>,
@@ -3176,6 +3250,7 @@ pub enum ExprKind {
         callback: Box<TypedExpr>,
         body: Box<TypedExpr>,
         signal: Option<SpawnSignal>,
+        settings: Option<Box<ActorSpawnSettings>>,
     },
     ActorSend {
         pid: Box<TypedExpr>,
@@ -3599,6 +3674,7 @@ pub enum ExprKind {
         index: usize,
         value: Box<TypedExpr>,
     },
+    DynamicTupleSet(tuple_set::DynamicTupleSet),
     DynamicTupleElement {
         tuple: Box<TypedExpr>,
         index: Box<TypedExpr>,
@@ -4296,6 +4372,12 @@ fn lower_functions<'a>(
                         ..
                     }) => {
                         messages.insert((*message, None));
+                    }
+                    ExprKind::ActorSpawn {
+                        settings: Some(settings),
+                        ..
+                    } => {
+                        messages.extend([(settings.down, None), (settings.exit, None)]);
                     }
                     ExprKind::ActorMonitor { message, .. }
                     | ExprKind::ActorLink {
@@ -9597,11 +9679,24 @@ impl Analyzer<'_> {
                     },
                 )
             }
-            Adapter::ActorSpawn { mode, mfa: false } => {
+            Adapter::ActorSpawn {
+                mode,
+                mfa: false,
+                options,
+            } => {
                 let callback = args.next().expect("resolved spawn arity");
-                self.spawn_actor_callback(callback, mode, span)?
+                self.spawn_actor_callback(
+                    callback,
+                    mode,
+                    options.then(|| (args.next().unwrap(), 2)),
+                    span,
+                )?
             }
-            Adapter::ActorSpawn { mode, mfa: true } => {
+            Adapter::ActorSpawn {
+                mode,
+                mfa: true,
+                options,
+            } => {
                 let module = args.next().expect("resolved spawn module");
                 let function = args.next().expect("resolved spawn function");
                 let inputs = args.next().expect("resolved spawn arguments");
@@ -9613,7 +9708,7 @@ impl Analyzer<'_> {
                 else {
                     return Err(self.reject(
                         "EXN-CALL",
-                        "spawn/3 requires a literal module, function, and proper argument list",
+                        "native module/function spawning requires a literal module, function, and proper argument list",
                         span,
                     ));
                 };
@@ -9637,6 +9732,7 @@ impl Analyzer<'_> {
                         kind,
                     },
                     mode,
+                    options.then(|| (args.next().unwrap(), 4)),
                     span,
                 )?
             }
@@ -9709,6 +9805,10 @@ impl Analyzer<'_> {
                     },
                 )
             }
+            Adapter::UniqueInteger(options) => (
+                Type::Integer,
+                ExprKind::UniqueInteger(options.then(|| Box::new(args.next().unwrap()))),
+            ),
             Adapter::ClockTime { clock, unit } => {
                 let mut operands = Vec::new();
                 let unit = if unit {
@@ -10905,58 +11005,16 @@ impl Analyzer<'_> {
                     },
                 )
             }
-            // Erlang record updates. The index must be a literal and the
-            // tuple must have one fixed layout; the replaced field takes the
-            // value's type.
-            Adapter::TupleSetElement => {
-                let index = args.next().expect("resolved setelement index");
-                let tuple = args.next().expect("resolved setelement tuple");
+            Adapter::TupleSetElement { zero_based } => {
+                let first = args.next().expect("resolved tuple update argument");
+                let second = args.next().expect("resolved tuple update argument");
+                let (index, tuple) = if zero_based {
+                    (second, first)
+                } else {
+                    (first, second)
+                };
                 let value = args.next().expect("resolved setelement value");
-                let position = match index.kind {
-                    ExprKind::Integer(position) if position >= 1 => usize::try_from(position - 1)
-                        .map_err(|_| {
-                        self.reject(
-                            "EXN-TYPE",
-                            "tuple index exceeds the native index range",
-                            &index.span,
-                        )
-                    })?,
-                    _ => {
-                        return Err(self.reject(
-                            "EXN-UNSUPPORTED",
-                            "erlang.setelement/3 requires a literal positive index",
-                            &index.span,
-                        ));
-                    }
-                };
-                let Some(Shape::Tuple(fields)) = self.shapes.get(tuple.ty) else {
-                    return Err(self.reject(
-                        "EXN-UNSUPPORTED",
-                        "erlang.setelement/3 requires a value with one fixed tuple layout",
-                        &tuple.span,
-                    ));
-                };
-                let mut fields = fields.clone();
-                if position >= fields.len() {
-                    return Err(self.reject(
-                        "EXN-TYPE",
-                        format!(
-                            "tuple index {} is out of bounds for a tuple of arity {}",
-                            position + 1,
-                            fields.len()
-                        ),
-                        span,
-                    ));
-                }
-                fields[position] = value.ty;
-                (
-                    self.shapes.tuple(fields),
-                    ExprKind::TupleSet {
-                        tuple: Box::new(tuple),
-                        index: position,
-                        value: Box::new(value),
-                    },
-                )
+                self.set_tuple_element(index, tuple, value, zero_based)
             }
         };
         Ok(kind)
@@ -12167,6 +12225,7 @@ impl Analyzer<'_> {
         &mut self,
         callback: TypedExpr,
         mode: ActorSpawnMode,
+        options: Option<(TypedExpr, usize)>,
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         self.require_sendable(&callback)?;
@@ -12184,6 +12243,44 @@ impl Analyzer<'_> {
             kind,
         };
         let pid = self.shapes.actor_pid();
+        if let Some((option_list, options_position)) = options {
+            let monitor = known_spawn_monitor(&option_list);
+            let reference = self.shapes.actor_reference();
+            let monitored = self.shapes.tuple(vec![pid, reference]);
+            let tag = self.spawn_monitor_tag_type(option_list.ty);
+            let down = self.observe_tagged_monitor_message(pid, reference, tag);
+            let exit = self.observe_exit_message(pid);
+            let result = match monitor {
+                Some(false) => pid,
+                Some(true) => monitored,
+                None => self.shapes.union([pid, monitored]),
+            };
+            self.record_capability(
+                "process-aliases",
+                if options_position == 2 {
+                    "erlang.spawn_opt/2"
+                } else {
+                    "erlang.spawn_opt/4"
+                },
+            );
+            return Ok((
+                result,
+                ExprKind::ActorSpawn {
+                    callback: Box::new(callback),
+                    body: Box::new(body),
+                    signal: None,
+                    settings: Some(Box::new(ActorSpawnSettings {
+                        option_list,
+                        pid,
+                        monitored,
+                        down,
+                        exit,
+                        monitor,
+                        options_position,
+                    })),
+                },
+            ));
+        }
         let (result, signal) = match mode {
             ActorSpawnMode::Plain => (pid, None),
             ActorSpawnMode::Link => (pid, Some(SpawnSignal::Exit(self.observe_exit_message(pid)))),
@@ -12203,9 +12300,54 @@ impl Analyzer<'_> {
                 callback: Box::new(callback),
                 body: Box::new(body),
                 signal,
+                settings: None,
             },
         ))
     }
+
+    fn spawn_monitor_tag_type(&mut self, options: Type) -> Type {
+        let mut monitor_lists = Vec::new();
+        for &list in self.shapes.alternatives(&options) {
+            if let Some(Some(element)) = self.shapes.list_element(list) {
+                for &option in self.shapes.alternatives(&element) {
+                    if let Some(Shape::Tuple(fields)) = self.shapes.get(option)
+                        && let [key, monitor_options] = fields.as_slice()
+                        && self.shapes.alternatives(key).contains(&Type::Atom)
+                    {
+                        monitor_lists.push(*monitor_options);
+                    }
+                }
+            }
+        }
+        if monitor_lists.is_empty() {
+            Type::Atom
+        } else {
+            let monitor_lists = self.shapes.union(monitor_lists);
+            self.monitor_tag_type(monitor_lists)
+        }
+    }
+}
+
+fn known_spawn_monitor(options: &TypedExpr) -> Option<bool> {
+    let ExprKind::List { items, tail: None } = &options.kind else {
+        return None;
+    };
+    let mut known = Some(false);
+    for item in items {
+        match &item.kind {
+            ExprKind::Atom(name) if name == "monitor" => return Some(true),
+            ExprKind::Atom(_) => {}
+            ExprKind::Tuple(fields) => match fields.first().map(|field| &field.kind) {
+                Some(ExprKind::Atom(name)) if name == "monitor" && fields.len() == 2 => {
+                    return Some(true);
+                }
+                Some(ExprKind::Atom(_)) => {}
+                _ => known = None,
+            },
+            _ => known = None,
+        }
+    }
+    known
 }
 
 pub fn actor_division_name(kind: &ExprKind) -> Option<&'static str> {

@@ -18,13 +18,16 @@ mod maps;
 mod moves;
 mod order;
 mod process_monitor;
+mod process_spawn;
 mod process_timer;
 mod references;
 mod resource;
 mod supervisor;
 mod tail;
 mod tcp;
+mod tuple_set;
 mod udp;
+mod unique_integer;
 mod view;
 mod window;
 
@@ -275,6 +278,14 @@ pub fn package(
         .capabilities
         .contains_key("trim-pattern");
     let capabilities = &program.reachability.capabilities;
+    if capabilities.contains_key("unique-integer") {
+        rust.push_str(include_str!("runtime/unique_integer.rs"));
+        rust.push('\n');
+    }
+    if capabilities.contains_key("dynamic-tuple-set") {
+        rust.push_str(include_str!("runtime/tuple_update.rs"));
+        rust.push('\n');
+    }
     let filenames = capabilities.contains_key("filename");
     let ets_ordered = capabilities.contains_key("ets-ordered-keys");
     if ets_ordered || capabilities.contains_key("ets-pattern") {
@@ -3596,29 +3607,49 @@ fn expression<'a>(
             callback,
             body,
             signal,
+            settings,
         } => {
             rust.push_str("{ let _actor_callback = ");
             expression(callback, indices, rust, line, mappings, representation);
             let result = type_name(body.ty, representation);
-            let spawn = match signal {
-                Some(SpawnSignal::Down(_)) => "crate::ExnShared::new(_actor.spawn_monitor",
-                Some(SpawnSignal::Exit(_)) => "_actor.spawn_link",
-                None => "_actor.spawn",
+            let spawn = if let Some(settings) = settings {
+                rust.push_str("; let _options = ");
+                expression(
+                    &settings.option_list,
+                    indices,
+                    rust,
+                    line,
+                    mappings,
+                    representation,
+                );
+                let options = process_spawn::options(settings, representation);
+                write!(rust, "; let (_link_enabled, _monitor_settings) = {options}; let (_child, _reference) = ").unwrap();
+                "_actor.spawn_configured"
+            } else {
+                match signal {
+                    Some(SpawnSignal::Down(_)) => "crate::ExnShared::new(_actor.spawn_monitor",
+                    Some(SpawnSignal::Exit(_)) => "_actor.spawn_link",
+                    None => "_actor.spawn",
+                }
             };
-            write!(rust, "; {spawn}(move |child| async move {{ let _actor = &child; let _result = (async {{ Ok::<{result}, RuntimeError>(").unwrap();
+            let separator = if settings.is_some() { "" } else { "; " };
+            write!(rust, "{separator}{spawn}(move |child| async move {{ let _actor = &child; let _result = (async {{ Ok::<{result}, RuntimeError>(").unwrap();
             expression(body, indices, rust, line, mappings, representation);
             let reason = actor_exit_reason("error", representation);
             write!(rust, ") }}).await; if let Err(error) = _result {{ _actor.mark_exit({reason}); if !matches!(&error, RuntimeError::Exited(_)) {{ error.report(false, false); }} }} }}").unwrap();
-            match signal {
-                Some(SpawnSignal::Down(message)) => {
+            match (settings, signal) {
+                (Some(settings), _) => {
+                    rust.push_str(&process_spawn::finish(settings, expr.ty, representation));
+                }
+                (None, Some(SpawnSignal::Down(message))) => {
                     let notification = down_message(*message, representation);
                     write!(rust, ", {notification})?) }}").unwrap();
                 }
-                Some(SpawnSignal::Exit(message)) => {
+                (None, Some(SpawnSignal::Exit(message))) => {
                     let notification = exit_message(*message, representation);
                     write!(rust, ", {notification})? }}").unwrap();
                 }
-                None => rust.push_str(")? }"),
+                (None, None) => rust.push_str(")? }"),
             }
         }
         ExprKind::ActorSend {
@@ -4133,6 +4164,26 @@ fn expression<'a>(
             rust.push_str("{ let _float = ");
             expression(value, indices, rust, line, mappings, representation);
             rust.push_str("; format_float_scientific(f64::from_bits(_float.0)) }");
+        }
+        ExprKind::UniqueInteger(options) => {
+            rust.push_str("{ ");
+            if let Some(options) = options {
+                rust.push_str("let _modifiers = ");
+                expression(options, indices, rust, line, mappings, representation);
+                let flags = unique_integer::options(options.ty, representation);
+                write!(
+                    rust,
+                    "; let (_positive, _monotonic): (bool, bool) = {flags}; "
+                )
+                .unwrap();
+            } else {
+                rust.push_str("let (_positive, _monotonic) = (false, false); ");
+            }
+            if representation.bigint {
+                rust.push_str("Integer::Small(unique_integer(_positive, _monotonic)?) }");
+            } else {
+                rust.push_str("unique_integer(_positive, _monotonic)? }");
+            }
         }
         ExprKind::ClockTime {
             clock,
@@ -6043,6 +6094,23 @@ fn expression<'a>(
                 }
             }
             rust.push_str(")) }");
+        }
+        ExprKind::DynamicTupleSet(call) => {
+            let (first, second) = if call.zero_based {
+                (("_tuple", &call.tuple), ("_index", &call.index))
+            } else {
+                (("_index", &call.index), ("_tuple", &call.tuple))
+            };
+            rust.push_str("{ ");
+            for (name, operand) in [first, second] {
+                write!(rust, "let {name} = ").unwrap();
+                expression(operand, indices, rust, line, mappings, representation);
+                rust.push_str("; ");
+            }
+            rust.push_str("let _value = ");
+            expression(&call.value, indices, rust, line, mappings, representation);
+            let update = tuple_set::dynamic(call, expr.ty, representation);
+            write!(rust, "; {update} }}").unwrap();
         }
         ExprKind::DynamicTupleElement {
             tuple,

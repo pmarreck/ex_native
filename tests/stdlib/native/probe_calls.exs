@@ -18,8 +18,6 @@
   "Process.info/2" => "Process.info(self(), :message_queue_len)",
   "Process.list/0" => "Process.list()",
   "Process.registered/0" => "Process.registered()",
-  "Process.spawn/2" => "Process.spawn(fn -> :ok end, [])",
-  "Process.spawn/4" => "Process.spawn(IO, :puts, [\"spawned\"], [])",
   "lists.keymap/3" => ":lists.keymap(fn value -> value + 1 end, 2, [{:a, 1}, {:b, 2}])",
   "timer.apply_after/2" => ":timer.apply_after(10, fn -> :ok end)",
   "timer.apply_after/3" => ":timer.apply_after(10, fn value -> value end, [:ok])",
