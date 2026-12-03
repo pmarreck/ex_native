@@ -301,6 +301,45 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
+      processAliasApp = applicationTargetWith "actor" ./tests/stdlib/native "process_alias"
+        "NativeProcessAliasContract.main/0" { actorVendor = actorBigintVendor; };
+      processAliasEvidence = pkgs.runCommand "exnative-process-alias-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/native/process_alias.ex} \
+          -e 'NativeProcessAliasContract.main()' > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${processAliasApp} > "$out/native.out"
+        diff -u "$out/beam.out" "$out/native.out"
+        report=${processAliasApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("erlang.alias/0") and has("erlang.alias/1") and
+            has("erlang.unalias/1") and has("erlang.send/3"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
+      processMonitorApp = applicationTargetWith "actor" ./tests/stdlib/native "process_monitor"
+        "NativeProcessMonitorContract.main/0" { actorVendor = actorBigintVendor; };
+      processMonitorEvidence = pkgs.runCommand "exnative-process-monitor-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/native/process_monitor.ex} \
+          -e 'NativeProcessMonitorContract.main()' > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${processMonitorApp} > "$out/native.out"
+        diff -u "$out/beam.out" "$out/native.out"
+        report=${processMonitorApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("erlang.monitor/3"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       cliPreference = pkgs.runCommand "exnative-cli-preference-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
@@ -898,7 +937,8 @@
           ${stdlibNativeApplications.stream_cycle_timers.src}/reachability.json \
           ${reachabilityReports stdlibNativeApplications} ${reachabilityReports upstreamApplications} \
           ${binaryBasicsEvidence}/reachability.json ${binaryStringEvidence}/reachability.json \
-          ${unicodeNormalizationEvidence}/reachability.json
+          ${unicodeNormalizationEvidence}/reachability.json \
+          ${processAliasEvidence}/reachability.json ${processMonitorEvidence}/reachability.json
         bash ${./tests/stdlib/native/collection-provenance-controls.sh} \
           ${./tests/stdlib/native}/coverage.exs \
           ${stdlibNativeApplications.map_path.src}/reachability.json \
@@ -1909,9 +1949,35 @@
         cat ${./crates/exnative-cli/src/runtime/actor.rs} > actor.rs
         cp ${./crates/exnative-cli/src/runtime/supervisor.rs} supervisor.rs
         cat >> actor.rs <<'EOF'
+        #[cfg(feature = "actor-aliases")]
+        include!("${./crates/exnative-cli/src/runtime/process_alias.rs}");
+        #[cfg(feature = "actor-aliases")]
+        include!("${./crates/exnative-cli/src/runtime/process_monitor.rs}");
+        EOF
+        cat >> actor.rs <<'EOF'
         #[cfg(test)]
         #[path = "supervisor.rs"]
         mod supervisor;
+
+        #[cfg(test)]
+        impl<M> Inbox<M> {
+            pub(super) fn for_test(id: ActorId) -> (Self, Pid<M>) {
+                Self::new(id, #[cfg(feature = "actor-aliases")] Arc::new(Mutex::new(AliasRegistry::new())))
+            }
+        }
+
+        #[cfg(all(test, feature = "actor-aliases"))]
+        impl<M: Clone> Inbox<M> {
+            pub(super) async fn receive<T>(
+                &mut self,
+                deadline: Deadline,
+                select: impl FnMut(&M) -> Option<T>,
+            ) -> Option<T> {
+                self.receive_following_signals(deadline, select, |references| {
+                    assert!(references.is_empty());
+                }).await
+            }
+        }
         EOF
         export CARGO_HOME="$TMPDIR/cargo"
         mkdir "$CARGO_HOME"
@@ -1923,6 +1989,7 @@
         EOF
         export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes"
         timeout 60s cargo test --frozen --target ${target}
+        timeout 60s cargo test --frozen --target ${target} --features actor-aliases
         touch "$out"
       '';
       actorPanicSource = pkgs.runCommand "exnative-generated-actor-panic-probe" {
@@ -3096,6 +3163,8 @@
       checks.${system} = {
         inherit binaryBasicsEvidence binaryStringEvidence compiledBinaryPatternEvidence unicodeNormalizationEvidence;
         inherit stdlibInventory elixirStdlibInventory;
+        inherit processAliasEvidence;
+        inherit processMonitorEvidence;
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference;
         phoenixBeam = phoenixAcceptance.beamCheck;

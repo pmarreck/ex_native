@@ -203,9 +203,19 @@ impl Proof<'_> {
                 }
                 Ok(matched)
             }
-            ExprKind::ActorSend { pid, value } => {
+            ExprKind::ActorSend {
+                pid,
+                value,
+                options,
+            } => {
                 self.expression(pid, bindings)?;
-                self.expression(value, bindings)
+                let sent = self.expression(value, bindings)?;
+                if let Some(options) = options {
+                    self.expression(options, bindings)?;
+                    Ok(None)
+                } else {
+                    Ok(sent)
+                }
             }
             ExprKind::ActorSpawn { callback, body, .. } => {
                 self.expression(callback, bindings)?;
@@ -646,9 +656,12 @@ impl Proof<'_> {
             | ExprKind::ActorAlive(value)
             | ExprKind::ActorUnregister(value)
             | ExprKind::ActorWhereis(value, _)
-            | ExprKind::ActorMonitor { pid: value, .. }
             | ExprKind::ActorLink { pid: value, .. }
             | ExprKind::ActorTrapExit(value)
+            | ExprKind::ActorAlias(Some(value))
+            | ExprKind::ActorUnalias {
+                reference: value, ..
+            }
             | ExprKind::ActorDemonitor {
                 reference: value, ..
             } => {
@@ -660,6 +673,13 @@ impl Proof<'_> {
                 self.expression(name, bindings)?;
                 Ok(None)
             }
+            ExprKind::ActorMonitor { pid, options, .. } => {
+                self.expression(pid, bindings)?;
+                if let Some(options) = options {
+                    self.expression(options, bindings)?;
+                }
+                Ok(None)
+            }
             ExprKind::ActorExitSignal { pid, reason, .. } => {
                 self.expression(pid, bindings)?;
                 self.expression(reason, bindings)?;
@@ -667,6 +687,7 @@ impl Proof<'_> {
             }
             ExprKind::ActorSelf
             | ExprKind::ActorMakeRef
+            | ExprKind::ActorAlias(None)
             | ExprKind::ActorCallback
             | ExprKind::GenServerInput(_)
             | ExprKind::GenServerFailure

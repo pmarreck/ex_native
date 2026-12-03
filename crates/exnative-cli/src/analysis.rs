@@ -200,12 +200,17 @@ pub enum Adapter {
     },
     ActorSelf,
     ActorMakeRef,
+    ActorAlias {
+        options: bool,
+    },
+    ActorUnalias,
     ActorAlive,
     ActorRegister,
     ActorUnregister,
     ActorWhereis,
     ActorMonitor {
         direct: bool,
+        options: bool,
     },
     ActorDemonitor {
         options: bool,
@@ -219,7 +224,9 @@ pub enum Adapter {
     },
     ActorTrapExit,
     ActorExitSignal,
-    ActorSend,
+    ActorSend {
+        options: bool,
+    },
     SupervisorStart,
     GenServerReply,
     GenServerStop(usize),
@@ -601,6 +608,10 @@ impl Adapter {
             ("erlang" | "Kernel", "node", 0) => Some(Self::Node { argument: false }),
             ("erlang" | "Kernel", "node", 1) => Some(Self::Node { argument: true }),
             ("erlang" | "Kernel", "make_ref", 0) => Some(Self::ActorMakeRef),
+            ("erlang", "alias", arity @ (0 | 1)) => Some(Self::ActorAlias {
+                options: arity == 1,
+            }),
+            ("erlang", "unalias", 1) => Some(Self::ActorUnalias),
             (
                 module @ ("erlang" | "Process"),
                 name @ ("put" | "get" | "erase" | "delete"),
@@ -612,8 +623,14 @@ impl Adapter {
             ("Process", "register", 2) => Some(Self::ActorRegister),
             ("Process" | "erlang", "unregister", 1) => Some(Self::ActorUnregister),
             ("Process", "whereis", 1) => Some(Self::ActorWhereis),
-            ("Process", "monitor", 1) => Some(Self::ActorMonitor { direct: false }),
-            ("erlang", "monitor", 2) => Some(Self::ActorMonitor { direct: true }),
+            ("Process", "monitor", arity @ (1 | 2)) => Some(Self::ActorMonitor {
+                direct: false,
+                options: arity == 2,
+            }),
+            ("erlang", "monitor", arity @ (2 | 3)) => Some(Self::ActorMonitor {
+                direct: true,
+                options: arity == 3,
+            }),
             ("Process" | "erlang", "demonitor", 1) => Some(Self::ActorDemonitor { options: false }),
             ("Process" | "erlang", "demonitor", 2) => Some(Self::ActorDemonitor { options: true }),
             ("erlang" | "Kernel", "spawn" | "spawn_monitor" | "spawn_link", 1 | 3) => {
@@ -631,7 +648,8 @@ impl Adapter {
             ("Process" | "erlang", "unlink", 1) => Some(Self::ActorLink { unlink: true }),
             ("Process", "flag", 2) | ("erlang", "process_flag", 2) => Some(Self::ActorTrapExit),
             ("Process" | "erlang", "exit", 2) => Some(Self::ActorExitSignal),
-            ("erlang" | "Kernel", "send", 2) => Some(Self::ActorSend),
+            ("erlang" | "Kernel", "send", 2) => Some(Self::ActorSend { options: false }),
+            ("erlang", "send", 3) => Some(Self::ActorSend { options: true }),
             ("Enum", "join", 1) => Some(Self::Join { separator: false }),
             ("Enum", "join", 2) => Some(Self::Join { separator: true }),
             ("erlang", "iolist_to_binary", 1) | ("IO", "iodata_to_binary", 1) => {
@@ -1253,12 +1271,29 @@ impl Adapter {
             Self::Tcp(adapter) => adapter.name,
             Self::Udp(adapter) => adapter.name,
             Self::ActorMakeRef => "erlang.make_ref/0",
+            Self::ActorAlias { options: false } => "erlang.alias/0",
+            Self::ActorAlias { options: true } => "erlang.alias/1",
+            Self::ActorUnalias => "erlang.unalias/1",
             Self::ActorAlive => "Process.alive?/1",
             Self::ActorRegister => "Process.register/2",
             Self::ActorUnregister => "Process.unregister/1",
             Self::ActorWhereis => "Process.whereis/1",
-            Self::ActorMonitor { direct: false } => "Process.monitor/1",
-            Self::ActorMonitor { direct: true } => "erlang.monitor/2",
+            Self::ActorMonitor {
+                direct: false,
+                options: false,
+            } => "Process.monitor/1",
+            Self::ActorMonitor {
+                direct: false,
+                options: true,
+            } => "Process.monitor/2",
+            Self::ActorMonitor {
+                direct: true,
+                options: false,
+            } => "erlang.monitor/2",
+            Self::ActorMonitor {
+                direct: true,
+                options: true,
+            } => "erlang.monitor/3",
             Self::ActorDemonitor { options: false } => "Process.demonitor/1",
             Self::ActorDemonitor { options: true } => "erlang.demonitor/2",
             Self::ActorSpawn { mode, mfa } => match (mode, mfa) {
@@ -1273,7 +1308,8 @@ impl Adapter {
             Self::ActorLink { unlink: true } => "erlang.unlink/1",
             Self::ActorTrapExit => "erlang.process_flag/2",
             Self::ActorExitSignal => "erlang.exit/2",
-            Self::ActorSend => "erlang.send/2",
+            Self::ActorSend { options: false } => "erlang.send/2",
+            Self::ActorSend { options: true } => "erlang.send/3",
             Self::SupervisorStart => "Supervisor.start_link/2",
             Self::GenServerReply => "GenServer.reply/2",
             Self::GenServerStop(1) => "GenServer.stop/1",
@@ -1524,8 +1560,10 @@ impl Adapter {
             | Self::ActorLink { .. }
             | Self::ActorTrapExit
             | Self::ActorExitSignal
-            | Self::ActorSend
+            | Self::ActorSend { .. }
             | Self::ActorMakeRef
+            | Self::ActorAlias { .. }
+            | Self::ActorUnalias
             | Self::ActorAlive
             | Self::ActorRegister
             | Self::ActorUnregister
@@ -2172,9 +2210,12 @@ impl TypedExpr {
             | ExprKind::ActorAlive(value)
             | ExprKind::ActorUnregister(value)
             | ExprKind::ActorWhereis(value, _)
-            | ExprKind::ActorMonitor { pid: value, .. }
+            | ExprKind::ActorUnalias {
+                reference: value, ..
+            }
             | ExprKind::ActorLink { pid: value, .. }
             | ExprKind::ActorTrapExit(value)
+            | ExprKind::ActorAlias(Some(value))
             | ExprKind::ActorDemonitor {
                 reference: value, ..
             }
@@ -2293,6 +2334,11 @@ impl TypedExpr {
                     });
                 (from_ref(matcher.as_ref()), duration, body)
             }
+            ExprKind::ActorMonitor { pid, options, .. } => (
+                from_ref(pid),
+                options.as_deref().map_or(&[], from_ref),
+                None,
+            ),
             ExprKind::TryHandle { body, success, .. } => {
                 (from_ref(body.as_ref()), &[], success.as_deref())
             }
@@ -2429,10 +2475,6 @@ impl TypedExpr {
                 body: right,
                 ..
             }
-            | ExprKind::ActorSend {
-                pid: left,
-                value: right,
-            }
             | ExprKind::ActorRegister {
                 pid: left,
                 name: right,
@@ -2461,6 +2503,15 @@ impl TypedExpr {
             | ExprKind::StringMatch(_, left, right) => {
                 (from_ref(left.as_ref()), from_ref(right.as_ref()), None)
             }
+            ExprKind::ActorSend {
+                pid,
+                value,
+                options,
+            } => (
+                from_ref(pid.as_ref()),
+                from_ref(value.as_ref()),
+                options.as_deref(),
+            ),
             ExprKind::RangeNew {
                 first: left,
                 last: right,
@@ -2552,6 +2603,7 @@ impl TypedExpr {
             | ExprKind::CaseValue { .. }
             | ExprKind::ActorSelf
             | ExprKind::ActorMakeRef
+            | ExprKind::ActorAlias(None)
             | ExprKind::ActorCallback
             | ExprKind::GenServerInput(_)
             | ExprKind::GenServerFailure
@@ -3023,6 +3075,11 @@ pub enum ExprKind {
     Tcp(TcpCall),
     Udp(UdpCall),
     ActorMakeRef,
+    ActorAlias(Option<Box<TypedExpr>>),
+    ActorUnalias {
+        reference: Box<TypedExpr>,
+        reference_type: Type,
+    },
     ActorAlive(Box<TypedExpr>),
     ActorRegister {
         pid: Box<TypedExpr>,
@@ -3032,6 +3089,7 @@ pub enum ExprKind {
     ActorWhereis(Box<TypedExpr>, Type),
     ActorMonitor {
         pid: Box<TypedExpr>,
+        options: Option<Box<TypedExpr>>,
         message: Type,
     },
     ActorDemonitor {
@@ -3075,6 +3133,7 @@ pub enum ExprKind {
     ActorSend {
         pid: Box<TypedExpr>,
         value: Box<TypedExpr>,
+        options: Option<Box<TypedExpr>>,
     },
     ActorWait {
         timeout: Box<TypedExpr>,
@@ -9181,6 +9240,24 @@ impl Analyzer<'_> {
                 return self.gen_server_start(module, argument, options, linked, span);
             }
             Adapter::ActorMakeRef => (self.shapes.actor_reference(), ExprKind::ActorMakeRef),
+            Adapter::ActorAlias { options } => {
+                self.record_capability("process-aliases", adapter.name());
+                let options =
+                    options.then(|| Box::new(args.next().expect("resolved alias options")));
+                (self.shapes.actor_reference(), ExprKind::ActorAlias(options))
+            }
+            Adapter::ActorUnalias => {
+                self.record_capability("process-aliases", adapter.name());
+                let reference = Box::new(args.next().expect("resolved unalias reference"));
+                let reference_type = self.shapes.actor_reference();
+                (
+                    Type::Atom,
+                    ExprKind::ActorUnalias {
+                        reference,
+                        reference_type,
+                    },
+                )
+            }
             Adapter::ActorAlive => {
                 let pid = args.next().expect("resolved process liveness arity");
                 if !matches!(self.shapes.get(pid.ty), Some(Shape::ActorPid)) {
@@ -9222,7 +9299,7 @@ impl Analyzer<'_> {
                     (result, ExprKind::ActorWhereis(Box::new(name), pid))
                 }
             }
-            Adapter::ActorMonitor { direct } => {
+            Adapter::ActorMonitor { direct, options } => {
                 if direct {
                     let kind = args.next().expect("resolved monitor kind");
                     if !matches!(&kind.kind, ExprKind::Atom(value) if value == "process") {
@@ -9238,11 +9315,19 @@ impl Analyzer<'_> {
                     return Err(self.reject("EXN-TYPE", "monitor requires a local PID", &pid.span));
                 }
                 let reference = self.shapes.actor_reference();
-                let message = self.observe_monitor_message(pid.ty, reference);
+                let options = options.then(|| Box::new(args.next().expect("monitor options")));
+                let tag = if let Some(options) = &options {
+                    self.record_capability("process-aliases", adapter.name());
+                    self.monitor_tag_type(options.ty)
+                } else {
+                    Type::Atom
+                };
+                let message = self.observe_tagged_monitor_message(pid.ty, reference, tag);
                 (
                     reference,
                     ExprKind::ActorMonitor {
                         pid: Box::new(pid),
+                        options,
                         message,
                     },
                 )
@@ -9377,26 +9462,47 @@ impl Analyzer<'_> {
                     span,
                 )?
             }
-            Adapter::ActorSend => {
+            Adapter::ActorSend { options } => {
                 let pid = args.next().expect("resolved send destination");
                 let value = args.next().expect("resolved send message");
-                if !self.shapes.alternatives(&pid.ty).iter().all(|&ty| {
-                    ty == Type::Atom || matches!(self.shapes.get(ty), Some(Shape::ActorPid))
-                }) {
+                if !options
+                    && !self.shapes.alternatives(&pid.ty).iter().all(|&ty| {
+                        ty == Type::Atom
+                            || matches!(
+                                self.shapes.get(ty),
+                                Some(Shape::ActorPid | Shape::ActorReference)
+                            )
+                    })
+                {
                     return Err(self.reject(
                         "EXN-TYPE",
-                        "send destination must be a local actor PID or registered name",
+                        "send destination must be a local actor PID, registered name, or alias reference",
                         &pid.span,
                     ));
+                }
+                if self
+                    .shapes
+                    .alternatives(&pid.ty)
+                    .iter()
+                    .any(|&ty| matches!(self.shapes.get(ty), Some(Shape::ActorReference)))
+                {
+                    self.record_capability("process-aliases", adapter.name());
                 }
                 self.require_sendable(&value)?;
                 self.observed_messages
                     .insert((value.ty, value.first_tuple_atom().map(str::to_owned)));
+                let options =
+                    options.then(|| Box::new(args.next().expect("resolved send options")));
                 (
-                    value.ty,
+                    if options.is_some() {
+                        Type::Atom
+                    } else {
+                        value.ty
+                    },
                     ExprKind::ActorSend {
                         pid: Box::new(pid),
                         value: Box::new(value),
+                        options,
                     },
                 )
             }
@@ -11485,12 +11591,33 @@ impl Analyzer<'_> {
         }
     }
     fn observe_monitor_message(&mut self, pid: Type, reference: Type) -> Type {
+        self.observe_tagged_monitor_message(pid, reference, Type::Atom)
+    }
+
+    fn observe_tagged_monitor_message(&mut self, pid: Type, reference: Type, tag: Type) -> Type {
         let reason = self.provisional_actor_exit();
         let message = self
             .shapes
-            .tuple(vec![Type::Atom, reference, Type::Atom, pid, reason]);
+            .tuple(vec![tag, reference, Type::Atom, pid, reason]);
         self.observed_messages.insert((message, None));
         message
+    }
+
+    fn monitor_tag_type(&mut self, options: Type) -> Type {
+        let mut tags = vec![Type::Atom];
+        for &list in self.shapes.alternatives(&options) {
+            if let Some(Some(item)) = self.shapes.list_element(list) {
+                for &member in self.shapes.alternatives(&item) {
+                    if let Some(Shape::Tuple(fields)) = self.shapes.get(member)
+                        && let [key, tag] = fields.as_slice()
+                        && self.shapes.alternatives(key).contains(&Type::Atom)
+                    {
+                        tags.push(*tag);
+                    }
+                }
+            }
+        }
+        self.shapes.union(tags)
     }
 
     fn foreign_call(

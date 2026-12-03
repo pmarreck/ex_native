@@ -8,6 +8,7 @@ publish = false
 path = "mailbox.rs"
 
 [features]
+actor-aliases = []
 tcp = []
 udp = []
 

@@ -370,7 +370,7 @@ mod tests {
     #[test]
     fn earliest_matching_message_wins_and_other_messages_keep_order() {
         run(async {
-            let (mut inbox, pid) = Inbox::new(ActorId {
+            let (mut inbox, pid) = Inbox::for_test(ActorId {
                 runtime: 1,
                 process: 1,
             });
@@ -407,7 +407,7 @@ mod tests {
     #[test]
     fn zero_timeout_has_a_fixed_snapshot() {
         run(async {
-            let (mut inbox, pid) = Inbox::new(ActorId {
+            let (mut inbox, pid) = Inbox::for_test(ActorId {
                 runtime: 1,
                 process: 1,
             });
@@ -439,7 +439,7 @@ mod tests {
     #[test]
     fn unmatched_arrivals_preserve_the_deadline_and_are_retained() {
         run(async {
-            let (mut inbox, pid) = Inbox::new(ActorId {
+            let (mut inbox, pid) = Inbox::for_test(ActorId {
                 runtime: 1,
                 process: 1,
             });
@@ -477,7 +477,7 @@ mod tests {
     #[test]
     fn eligible_send_wakes_a_suspended_receiver_even_if_polled_after_deadline() {
         run(async {
-            let (mut inbox, pid) = Inbox::new(ActorId {
+            let (mut inbox, pid) = Inbox::for_test(ActorId {
                 runtime: 1,
                 process: 1,
             });
@@ -498,7 +498,7 @@ mod tests {
     #[test]
     fn infinite_receive_resumes_at_the_first_unscanned_message() {
         run(async {
-            let (mut inbox, pid) = Inbox::new(ActorId {
+            let (mut inbox, pid) = Inbox::for_test(ActorId {
                 runtime: 1,
                 process: 1,
             });
@@ -524,11 +524,11 @@ mod tests {
 
     #[test]
     fn stale_pid_preserves_result_and_does_not_keep_queued_values_alive() {
-        let (inbox, old) = Inbox::new(ActorId {
+        let (inbox, old) = Inbox::for_test(ActorId {
             runtime: 1,
             process: 1,
         });
-        let (_other_inbox, other) = Inbox::new(ActorId {
+        let (_other_inbox, other) = Inbox::for_test(ActorId {
             runtime: 2,
             process: 1,
         });

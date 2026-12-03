@@ -15,6 +15,7 @@ mod map_keys;
 mod maps;
 mod moves;
 mod order;
+mod process_monitor;
 mod resource;
 mod supervisor;
 mod tail;
@@ -87,6 +88,7 @@ const TOKIO_DEPENDENCY: &str = "tokio = { version = \"=1.48.0\", default-feature
 const TOKIO_NET_DEPENDENCY: &str = "tokio = { version = \"=1.48.0\", default-features = false, features = [\"net\", \"rt-multi-thread\", \"sync\", \"time\"] }";
 const SOCKET2_DEPENDENCY: &str = "socket2 = { version = \"=0.6.5\", default-features = false }";
 const LIBC_DEPENDENCY: &str = "libc = { version = \"=0.2.191\", default-features = false }";
+pub(crate) const ACTOR_CAPABILITY_FEATURES: &[&str] = &["tcp", "udp", "actor-aliases"];
 
 #[derive(Clone, Copy)]
 struct Representation<'a> {
@@ -1119,6 +1121,10 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         }
         rust.push_str("\nmod actor_runtime {\n");
         rust.push_str(include_str!("runtime/actor.rs"));
+        if capabilities.contains_key("process-aliases") {
+            rust.push_str(include_str!("runtime/process_alias.rs"));
+            rust.push_str(include_str!("runtime/process_monitor.rs"));
+        }
         let application_start = program
             .reachability
             .capabilities
@@ -1222,8 +1228,12 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
 
     fs::create_dir(directory.join("src"))?;
     fs::write(directory.join("src/main.rs"), rust)?;
+    let mut runtime_features = crate::runtime_alternatives::enabled_features(preference);
+    if capabilities.contains_key("process-aliases") {
+        runtime_features.push("actor-aliases");
+    }
     let (manifest, lock) = runtime_package(
-        &crate::runtime_alternatives::enabled_features(preference),
+        &runtime_features,
         bigint,
         graphemes,
         actors,
@@ -1446,7 +1456,9 @@ fn runtime_package(
         writeln!(manifest, "{feature} = []").unwrap();
     }
     if actors {
-        manifest.push_str("tcp = []\nudp = []\n");
+        for feature in ACTOR_CAPABILITY_FEATURES {
+            writeln!(manifest, "{feature} = []").unwrap();
+        }
     }
     let mut defaults: Vec<&str> = runtime_features.to_vec();
     if actors && network {
@@ -3315,6 +3327,36 @@ fn expression<'a>(
             write!(rust, "; return Err({error}); }}").unwrap();
         }
         ExprKind::ActorMakeRef => rust.push_str("_actor.make_ref()?"),
+        ExprKind::ActorAlias(None) => {
+            rust.push_str("_actor.alias(actor_runtime::AliasMode::Explicit, false)?")
+        }
+        ExprKind::ActorAlias(Some(options)) => {
+            rust.push_str("{ let _options = ");
+            expression(options, indices, rust, line, mappings, representation);
+            let settings =
+                actor_options("_options", options.ty, ActorOptions::Alias, representation);
+            write!(
+                rust,
+                "; let (mode, priority) = {settings}; _actor.alias(mode, priority)? }}"
+            )
+            .unwrap();
+        }
+        ExprKind::ActorUnalias {
+            reference,
+            reference_type,
+        } => {
+            rust.push_str("{ let _reference = ");
+            expression(reference, indices, rust, line, mappings, representation);
+            let reference =
+                typed_operand("_reference", reference.ty, *reference_type, representation);
+            write!(
+                rust,
+                "; let Some(_reference) = {reference} else {{
+                    return Err(RuntimeError::BifArgument(\"  * 1st argument: not a reference\\n\"));
+                }}; if _actor.unalias(_reference) {{ \"true\" }} else {{ \"false\" }} }}"
+            )
+            .unwrap();
+        }
         ExprKind::ActorAlive(pid) => {
             rust.push_str("if _actor.is_alive(");
             expression(pid, indices, rust, line, mappings, representation);
@@ -3342,11 +3384,30 @@ fn expression<'a>(
             let missing = coerce("\"nil\"", Type::Atom, expr.ty, representation.shapes);
             write!(rust, ") {{ Some(_pid) => {found}, None => {missing} }}").unwrap();
         }
-        ExprKind::ActorMonitor { pid, message } => {
-            rust.push_str("_actor.monitor(");
-            expression(pid, indices, rust, line, mappings, representation);
-            let notification = down_message(*message, representation);
-            write!(rust, ", {notification})?").unwrap();
+        ExprKind::ActorMonitor {
+            pid,
+            options,
+            message,
+        } => {
+            if let Some(options) = options {
+                rust.push_str("{ let _pid = ");
+                expression(pid, indices, rust, line, mappings, representation);
+                rust.push_str("; let _options = ");
+                expression(options, indices, rust, line, mappings, representation);
+                let Some(Shape::Tuple(fields)) = representation.shapes.get(*message) else {
+                    unreachable!("monitor notifications are tuples");
+                };
+                let settings =
+                    process_monitor::options("_options", options.ty, fields[0], representation);
+                let notification = down_message_value("tag", *message, representation);
+                write!(rust, "; let (alias, priority, tag) = {settings};
+                    _actor.monitor_configured(_pid, alias, priority, move |reference, pid, reason| {notification})? }}").unwrap();
+            } else {
+                rust.push_str("_actor.monitor(");
+                expression(pid, indices, rust, line, mappings, representation);
+                let notification = down_message(*message, representation);
+                write!(rust, ", {notification})?").unwrap();
+            }
         }
         ExprKind::ActorDemonitor {
             reference,
@@ -3444,7 +3505,11 @@ fn expression<'a>(
                 None => rust.push_str(")? }"),
             }
         }
-        ExprKind::ActorSend { pid, value } => {
+        ExprKind::ActorSend {
+            pid,
+            value,
+            options,
+        } => {
             rust.push_str("{ let _recipient = ");
             expression(pid, indices, rust, line, mappings, representation);
             rust.push_str("; let _message = ");
@@ -3457,12 +3522,29 @@ fn expression<'a>(
                     .expect("an emitted send contributes to the message layout"),
                 representation.shapes,
             );
-            let recipient = actor_recipient("_recipient", pid.ty, representation.shapes);
-            write!(
-                rust,
-                "; _actor.post({recipient}, ActorMessage({message})); _message }}"
-            )
-            .unwrap();
+            let (priority, result) = if let Some(options) = options {
+                rust.push_str("; let _options = ");
+                expression(options, indices, rust, line, mappings, representation);
+                let priority =
+                    actor_options("_options", options.ty, ActorOptions::Send, representation);
+                write!(rust, "; let _priority = {priority}").unwrap();
+                ("_priority", "\"ok\"")
+            } else {
+                ("false", "_message")
+            };
+            let post = actor_post(
+                "_recipient",
+                pid.ty,
+                &message,
+                priority,
+                if options.is_some() {
+                    r#"RuntimeError::BifArgument("  * 1st argument: invalid destination\n")"#
+                } else {
+                    r#"RuntimeError::ProcessArgument("invalid destination")"#
+                },
+                representation.shapes,
+            );
+            write!(rust, "; {post}; {result} }}").unwrap();
         }
         ExprKind::ActorWait { timeout, after, .. } => {
             rust.push_str("{ let _timeout = ");
@@ -7916,35 +7998,130 @@ fn actor_delay(value: &str, ty: Type, representation: Representation<'_>) -> Str
     }
 }
 
-fn actor_recipient(value: &str, ty: Type, shapes: &Shapes) -> String {
-    if ty == Type::Atom {
-        format!(
-            "_actor.whereis({value}).ok_or(RuntimeError::ProcessArgument(\"invalid destination\"))?"
-        )
-    } else if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, shapes.get(ty)) {
+fn actor_post(
+    value: &str,
+    ty: Type,
+    message: &str,
+    priority: &str,
+    invalid_destination: &str,
+    shapes: &Shapes,
+) -> String {
+    match (ty, shapes.get(ty)) {
+        (Type::Atom, _) => format!(
+            "_actor.post(_actor.whereis({value}).ok_or({invalid_destination})?, ActorMessage({message}))"
+        ),
+        (_, Some(Shape::ActorPid)) => format!("_actor.post({value}, ActorMessage({message}))"),
+        (_, Some(Shape::ActorReference)) => {
+            format!("_actor.post_alias({value}, ActorMessage({message}), {priority})")
+        }
+        (_, Some(Shape::BinaryPatternReference)) => "()".into(),
+        (Type::Shape(id), Some(Shape::Union(members))) => {
+            let mut code = format!("match {value} {{ ");
+            for (index, &member) in members.iter().enumerate() {
+                let post = actor_post(
+                    "_member",
+                    member,
+                    message,
+                    priority,
+                    invalid_destination,
+                    shapes,
+                );
+                write!(code, "Shape{id}::V{index}(_member) => {post}, ").unwrap();
+            }
+            code.push('}');
+            code
+        }
+        _ => format!("return Err({invalid_destination})"),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ActorOptions {
+    Alias,
+    Send,
+}
+
+fn actor_options(
+    value: &str,
+    ty: Type,
+    operation: ActorOptions,
+    representation: Representation<'_>,
+) -> String {
+    let shapes = representation.shapes;
+    if let (Type::Shape(id), Some(Shape::Union(members))) = (ty, shapes.get(ty)) {
         let mut code = format!("match {value} {{ ");
-        for (index, member) in members.iter().enumerate() {
-            let recipient = actor_recipient("_member", *member, shapes);
-            write!(code, "Shape{id}::V{index}(_member) => {recipient}, ").unwrap();
+        for (index, &member) in members.iter().enumerate() {
+            let mode = actor_options("_member", member, operation, representation);
+            write!(code, "Shape{id}::V{index}(_member) => {mode}, ").unwrap();
         }
         code.push('}');
-        code
-    } else {
-        value.into()
+        return code;
+    }
+
+    let (ordinal, default, choices) = match operation {
+        ActorOptions::Alias => (
+            "1st",
+            "(actor_runtime::AliasMode::Explicit, false)",
+            r#"Some("explicit_unalias") => settings.0 = actor_runtime::AliasMode::Explicit,
+               Some("reply") => settings.0 = actor_runtime::AliasMode::Reply,
+               Some("priority") => settings.1 = true,"#,
+        ),
+        ActorOptions::Send => (
+            "3rd",
+            "false",
+            r#"Some("nosuspend" | "noconnect") => (),
+               Some("priority") => settings = true,"#,
+        ),
+    };
+    let failure = |details| {
+        let details = format!("  * {ordinal} argument: {details}\n");
+        format!("return Err(RuntimeError::BifArgument({details:?}))")
+    };
+    match shapes.list_element(ty) {
+        Some(None) => default.into(),
+        Some(Some(member)) => {
+            let option = typed_operand("(*_option).clone()", member, Type::Atom, representation);
+            let invalid = failure("invalid option in list");
+            format!(
+                "{{ let mut settings = {default};
+                    for _option in {value}.iter() {{
+                        match {option} {{ {choices}
+                            _ => {invalid},
+                        }}
+                    }}
+                    settings
+                }}"
+            )
+        }
+        None => {
+            if matches!(
+                shapes.get(ty),
+                Some(Shape::ImproperCons { .. } | Shape::ImproperList { .. })
+            ) {
+                failure("not a proper list")
+            } else {
+                failure("not a list")
+            }
+        }
     }
 }
 
 fn down_message(message: Type, representation: Representation<'_>) -> String {
+    let value = down_message_value("\"DOWN\"", message, representation);
+    format!("|reference, pid, reason| {value}")
+}
+
+fn down_message_value(tag: &str, message: Type, representation: Representation<'_>) -> String {
     let reason = actor_message_reason(message, representation);
     let mail = coerce(
-        &format!("crate::ExnShared::new((\"DOWN\", reference, \"process\", pid, {reason}))"),
+        &format!("crate::ExnShared::new(({tag}, reference, \"process\", pid, {reason}))"),
         message,
         representation
             .actor_message
             .expect("monitor contributes the DOWN layout"),
         representation.shapes,
     );
-    format!("|reference, pid, reason| ActorMessage({mail})")
+    format!("ActorMessage({mail})")
 }
 
 fn exit_message(message: Type, representation: Representation<'_>) -> String {

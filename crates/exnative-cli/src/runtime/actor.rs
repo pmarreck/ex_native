@@ -249,6 +249,8 @@ fn run_actor_runtime<M, R: ExitReason, D: Default, T>(
         identity: fresh_id(&RUNTIMES)?,
         next_process: AtomicU64::new(ROOT_PROCESS),
         next_reference: AtomicU64::new(1),
+        #[cfg(feature = "actor-aliases")]
+        aliases: Arc::new(Mutex::new(AliasRegistry::new())),
         tasks: Mutex::new(ActorTasks {
             closing: false,
             active: BTreeMap::new(),
@@ -332,6 +334,8 @@ struct ActorSystem<M, R: ExitReason> {
     identity: u64,
     next_process: AtomicU64,
     next_reference: AtomicU64,
+    #[cfg(feature = "actor-aliases")]
+    aliases: Arc<Mutex<AliasRegistry<M>>>,
     tasks: Mutex<ActorTasks<M, R>>,
     completed: Notify,
 }
@@ -373,8 +377,35 @@ struct Monitor<M, R> {
     reference: ActorReference,
     observer: ActorId,
     subject: ActorId,
-    message: DownMessage<M, R>,
+    notification: MonitorNotification<M, R>,
     kind: MonitorKind,
+}
+
+enum MonitorNotification<M, R> {
+    Standard(DownMessage<M, R>),
+    #[cfg(feature = "actor-aliases")]
+    Configured(ConfiguredMonitor<M, R>),
+}
+
+impl<M, R> Monitor<M, R> {
+    fn post(self, endpoint: &Pid<M>, reason: R) {
+        match self.notification {
+            MonitorNotification::Standard(notify) => {
+                endpoint.post(notify(self.reference, self.subject, reason));
+            }
+            #[cfg(feature = "actor-aliases")]
+            MonitorNotification::Configured(configured) => {
+                let value = (configured.notify)(self.reference, self.subject, reason);
+                endpoint.enqueue(|accepted| Message {
+                    accepted,
+                    value,
+                    alias: None,
+                    priority: configured.delivery.priority,
+                    monitor: Some(configured.delivery),
+                });
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -568,7 +599,11 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
             runtime: system.identity,
             process: fresh_id(&system.next_process)?,
         };
-        let (inbox, endpoint) = Inbox::new(id);
+        let (inbox, endpoint) = Inbox::new(
+            id,
+            #[cfg(feature = "actor-aliases")]
+            system.aliases.clone(),
+        );
         Ok(Self {
             system,
             endpoint,
@@ -752,7 +787,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
                 reference,
                 observer: self.pid(),
                 subject: pid,
-                message,
+                notification: MonitorNotification::Standard(message),
                 kind,
             });
         } else {
@@ -766,13 +801,21 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         if reference.runtime != self.system.identity {
             return false;
         }
+        #[cfg(feature = "actor-aliases")]
+        self.retire_reply_monitors(self.endpoint.admit_pending());
         let mut tasks = self.system.tasks.lock().unwrap();
         if tasks
             .monitors
             .get(&reference.value)
             .is_some_and(|monitor| monitor.observer == self.pid())
         {
-            tasks.remove_monitor(reference.value);
+            let monitor = tasks.remove_monitor(reference.value).expect("owned monitor");
+            #[cfg(feature = "actor-aliases")]
+            if let MonitorNotification::Configured(configured) = monitor.notification {
+                configured.delivery.cancel(&mut self.system.aliases.lock().unwrap());
+            }
+            #[cfg(not(feature = "actor-aliases"))]
+            drop(monitor);
             true
         } else {
             false
@@ -780,6 +823,9 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
     }
 
     pub fn flush_monitor(&self, predicate: impl FnMut(&M) -> bool) {
+        #[cfg(feature = "actor-aliases")]
+        self.retire_reply_monitors(self.endpoint.remove_first(predicate));
+        #[cfg(not(feature = "actor-aliases"))]
         self.endpoint.remove_first(predicate);
     }
 
@@ -870,13 +916,19 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
     where
         M: Clone,
     {
-        self.inbox.lock().await.receive(deadline, select).await
+        let mut inbox = self.inbox.lock().await;
+        #[cfg(feature = "actor-aliases")]
+        return inbox.receive_following_signals(deadline, select, |references| self.retire_reply_monitors(references)).await;
+        #[cfg(not(feature = "actor-aliases"))]
+        inbox.receive(deadline, select).await
     }
 }
 
 impl<M, R: ExitReason> ProcessCompletion<M, R> {
     fn finish(&mut self) -> Option<R> {
         let pid = self.pid.take()?;
+        #[cfg(feature = "actor-aliases")]
+        self.system.aliases.lock().unwrap().remove_owner(pid);
         let mut tasks = self.system.tasks.lock().unwrap();
         let process = tasks
             .endpoints
@@ -918,9 +970,7 @@ impl<M, R: ExitReason> ProcessCompletion<M, R> {
             {
                 // A demonitor that follows this registry update can flush the
                 // notification that has just been posted.
-                observer
-                    .endpoint
-                    .post((monitor.message)(monitor.reference, pid, reason.clone()));
+                monitor.post(&observer.endpoint, reason.clone());
             }
         }
         if self.child {
@@ -1018,7 +1068,7 @@ impl<M: Send + 'static, R: ExitReason, D: Default + Send + Sync + 'static> Actor
                 reference,
                 observer: self.pid(),
                 subject: pid,
-                message,
+                notification: MonitorNotification::Standard(message),
                 kind: MonitorKind::Process,
             }),
         }
@@ -1082,12 +1132,40 @@ pub struct Pid<M> {
 
 struct Mailbox<M> {
     ready: Notify,
-    queue: Mutex<Option<VecDeque<Message<M>>>>,
+    queue: Mutex<Option<MailboxQueue<M>>>,
+    #[cfg(feature = "actor-aliases")]
+    aliases: Arc<Mutex<AliasRegistry<M>>>,
 }
+
+#[cfg(not(feature = "actor-aliases"))]
+type MailboxQueue<M> = VecDeque<Message<M>>;
+#[cfg(feature = "actor-aliases")]
+type MailboxQueue<M> = AliasMailbox<M>;
 
 struct Message<M> {
     accepted: Instant,
     value: M,
+    #[cfg(feature = "actor-aliases")]
+    alias: Option<NonZeroU64>,
+    #[cfg(feature = "actor-aliases")]
+    priority: bool,
+    #[cfg(feature = "actor-aliases")]
+    monitor: Option<MonitorDelivery>,
+}
+
+impl<M> Message<M> {
+    fn ordinary(accepted: Instant, value: M) -> Self {
+        Self {
+            accepted,
+            value,
+            #[cfg(feature = "actor-aliases")]
+            alias: None,
+            #[cfg(feature = "actor-aliases")]
+            priority: false,
+            #[cfg(feature = "actor-aliases")]
+            monitor: None,
+        }
+    }
 }
 
 pub struct Inbox<M> {
@@ -1120,27 +1198,25 @@ impl<M> Pid<M> {
     where
         M: Clone,
     {
-        self.enqueue(|| value.clone());
+        self.enqueue(|accepted| Message::ordinary(accepted, value.clone()));
         value
     }
 
     pub fn post(&self, value: M) {
-        self.enqueue(|| value);
+        self.enqueue(|accepted| Message::ordinary(accepted, value));
     }
 
-    fn enqueue(&self, value: impl FnOnce() -> M) {
+    fn enqueue(&self, message: impl FnOnce(Instant) -> Message<M>) {
         if let Some(mailbox) = self.mailbox.upgrade() {
             let mut queue = mailbox.queue.lock().unwrap();
             if let Some(queue) = queue.as_mut() {
-                queue.push_back(Message {
-                    accepted: Instant::now(),
-                    value: value(),
-                });
+                queue.push_back(message(Instant::now()));
                 mailbox.ready.notify_one();
             }
         }
     }
 
+    #[cfg(not(feature = "actor-aliases"))]
     fn remove_first(&self, mut predicate: impl FnMut(&M) -> bool) {
         if let Some(mailbox) = self.mailbox.upgrade() {
             let removed = {
@@ -1173,10 +1249,15 @@ impl<M> PartialEq for Pid<M> {
 impl<M> Eq for Pid<M> {}
 
 impl<M> Inbox<M> {
-    pub fn new(id: ActorId) -> (Self, Pid<M>) {
+    fn new(
+        id: ActorId,
+        #[cfg(feature = "actor-aliases")] aliases: Arc<Mutex<AliasRegistry<M>>>,
+    ) -> (Self, Pid<M>) {
         let mailbox = Arc::new(Mailbox {
             ready: Notify::new(),
-            queue: Mutex::new(Some(VecDeque::new())),
+            queue: Mutex::new(Some(MailboxQueue::new())),
+            #[cfg(feature = "actor-aliases")]
+            aliases,
         });
         let pid = Pid {
             id,
@@ -1185,6 +1266,7 @@ impl<M> Inbox<M> {
         (Self { mailbox }, pid)
     }
 
+    #[cfg(not(feature = "actor-aliases"))]
     pub async fn receive<T>(
         &mut self,
         deadline: Deadline,

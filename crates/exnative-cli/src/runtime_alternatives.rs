@@ -184,12 +184,10 @@ mod tests {
                 in_templates.extend(features_named(&std::fs::read_to_string(path).unwrap()));
             }
         }
-        // Features that belong to other templates (network support) are not
-        // safe or unsafe alternatives.
-        for other in ["tcp", "udp"] {
-            in_templates.remove(other);
-        }
-        let registered: BTreeSet<_> = all_features().map(str::to_owned).collect();
+        let registered: BTreeSet<_> = all_features()
+            .chain(crate::emit::ACTOR_CAPABILITY_FEATURES.iter().copied())
+            .map(str::to_owned)
+            .collect();
         assert_eq!(in_templates, registered);
     }
 
