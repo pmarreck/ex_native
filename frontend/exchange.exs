@@ -177,6 +177,8 @@ defmodule ExNative.Frontend.Exchange do
       |> stdlib_definitions(modules, [], true)
       |> Enum.reject(&MapSet.member?(captured, function_key(&1)))
     helpers = native_helper_definitions(source ++ stdlib)
+    helper_keys = MapSet.new(helpers, &function_key/1)
+    source = Enum.reject(source, &replaced_library_definition?(&1, helper_keys))
     loaded = Enum.uniq_by(stdlib, & &1.module_atom) |> Enum.map(&String.to_existing_atom(&1.module_atom))
     helper_stdlib = stdlib_definitions(helpers, modules, loaded)
     replays = for {module, %{origin_replay: replay}} <- modules, is_function(replay, 0),
@@ -190,6 +192,13 @@ defmodule ExNative.Frontend.Exchange do
   end
 
   defp function_key(definition), do: {definition.module_atom, definition.name, definition.arity}
+
+  # A helper may be selected after the Mix loader captured the same library
+  # arity. Keep the independent helper and the library's other definitions.
+  defp replaced_library_definition?(%{provenance: "library:" <> _} = definition, helper_keys),
+    do: MapSet.member?(helper_keys, function_key(definition))
+
+  defp replaced_library_definition?(_definition, _helper_keys), do: false
 
   defp native_helper_definitions(source) do
     source |> NativeHelperSelection.select() |> Enum.flat_map(&native_helper_module/1)

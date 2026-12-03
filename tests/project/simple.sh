@@ -75,4 +75,19 @@ grep -Fq '/packages/helper/lib/helper.ex:' "$stderr" || die 'dependency error lo
 run 0 elixir -r "$frontend/reach.exs" "$fixtures/reach-test.exs"
 grep -Fqx 'Result: 6 passed' "$stdout" || { cat "$stdout" "$stderr" >&2; die 'reachability tests failed'; }
 
+overlay=$work/file-helper-overlay
+cp -r --no-preserve=mode,ownership "$fixtures/file-helper-overlay" "$overlay" || exit
+run 0 exnative emit-rust "$overlay" --native --diagnostics json --out-dir "$work/file-helper-emission"
+check_json 'all(.[]; .severity != "error")'
+jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' \
+    "$work/file-helper-emission/reachability.json" >/dev/null || die 'file helper used original library code'
+build_generated file-helper-emission
+run 0 env -i PATH=/unavailable "$work/file-helper-emission/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" $'could not copy from "from" to "to": no such file or directory\n'
+cp "$stdout" "$work/file-helper-emission.native.out" || exit
+pushd "$overlay" >/dev/null || exit
+run 0 mix run --no-start --no-compile -e 'FileHelperOverlay.main()'
+cmp -s "$stdout" "$work/file-helper-emission.native.out" || die 'native file helper output differs from BEAM'
+popd >/dev/null || exit
+
 finish_part 'Mix project modules, transitive dependencies, invalidation, entries and diagnostics passed'

@@ -393,9 +393,8 @@ actor-target probe passes `Keyword.fetch!/2` and `Keyword.validate!/2` and
 stops at `gen_server:call/3`, which the application controller uses. Actor
 builds have no GenServer yet. By the owner's decisions, GenServer and the
 application controller become runtime implementations written from
-documentation and test suites, and nothing of OTP's is compiled
-(docs/plan_context/otp-behaviours.md and
-docs/decisions/0010-independent-implementation.md).
+documentation and test suites, and nothing of OTP's is compiled.
+[OTP behaviors](otp-behaviours.md) [Independent implementation](../decisions/0010-independent-implementation.md)
 
 On 2026-12-03, a fresh actor-target analysis at `a921aba` staged the
 same locked application and ran its production `exn check`. The
@@ -407,3 +406,49 @@ analysis diagnostic. Focused native GenServer, supervision, and
 application startup fixtures have advanced since r419. The generated
 application's native acceptance, including LiveView and PostgreSQL,
 remains open. [Current probe receipt](../local/elixir-stdlib-prerequisites/phoenix-current-actor-check.output/)
+
+A subsequent production actor check at `8d8c843` increased the diagnostic
+observation window to 15 minutes. The run returned after 342.659 seconds
+with `EXN-INTERNAL` for a duplicate `File.CopyError.message/1`. The build
+directory held 1,001 BEAM files by the 60-second sample. Analysis produced
+its diagnostic after that count had stabilized. As a cold control, the
+small Mix fixture with two path dependencies completed `exn check` in
+1.697 seconds and emitted Rust in 1.694 seconds in separate workspaces.
+[Extended Phoenix result](../local/elixir-stdlib-prerequisites/phoenix-actor-fifteen-minute.output/) [Small Mix control](../local/elixir-stdlib-prerequisites/simple-mix-observation.output/)
+
+A constant-returning entry added to the same Phoenix project reached a
+separately chosen four-minute observation limit. The captured BEAM stack
+was inside `beam_ssa_type` while `ExNative.Frontend.Capture.replay_origins/3`
+recompiled a module to establish closure origins. The supplied entry
+still included the project's application callbacks and runtime
+configuration in its reachability roots. The watchdog captured part of
+the stack before cleanup returned exit 137.
+[Constant-entry watchdog receipt](../local/elixir-stdlib-prerequisites/phoenix-actor-leaf-four-minute.output/)
+
+An instrumented full run entered project module loading at 39.0 seconds
+and reachability at 43.2 seconds. It began 65 capture batches between
+78.3 and 151.3 seconds and returned the same duplicate diagnostic after
+359.9 seconds. The trace recorded selected call entries and omitted
+their arguments. The uninstrumented check provides the elapsed time
+without that tracing overhead.
+[Frontend phase trace](../local/elixir-stdlib-prerequisites/phoenix-actor-phase-trace.output/)
+
+A one-module Mix fixture reproduced the duplicate with a direct call to
+`File.CopyError.message/1`. The project loader captured the stock
+definition, then exchange added the independent File error helper under
+the same arity. The exchange now keeps the helper in that case and
+retains the captured module's other definitions. The focused fixture
+emits Rust with zero original definitions, original macro expansions, or
+unmeasured macro functions. The native executable matches BEAM's error
+message byte for byte. The local `./test` run against the same candidate
+source reused completed Nix outputs after the host reboot and passed all
+175 Nix and five host checks in 17m25s.
+[Duplicate control](../local/elixir-stdlib-prerequisites/file-helper-overlay-original.output/) [Native differential](../local/elixir-stdlib-prerequisites/file-helper-overlay-native-differential.output/) [Full suite receipt](../local/elixir-stdlib-prerequisites/file-helper-overlay-suite-reboot-resume.log)
+
+Rechecking the same locked project with the updated packaged frontend
+returned after 415.274 seconds. The actor analyzer reached
+`Application.ensure_all_started/1` in `ExNativePhoenix.Reference.start/0`
+and reported `EXN-APP` for the missing `:logger` application
+specification. The Rust compiler binary and dependency lock were the
+same as in the earlier check.
+[Phoenix check with the helper fix](../local/elixir-stdlib-prerequisites/phoenix-actor-file-helper-overlay.output/)
