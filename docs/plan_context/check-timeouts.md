@@ -277,32 +277,36 @@ used the third ID after the thread. The original snapshot therefore
 points to a stall before the first adapter process started.
 [PID traces](../local/elixir-stdlib-prerequisites/raising-build-watchdog/pid-budget-probe.summary.tsv) [Linux PID allocator field](https://github.com/torvalds/linux/blob/master/fs/proc/loadavg.c)
 
-Four successful runs measured per-phase CPU use with the same compiler
-and fixture. They produced byte-identical Rust and Cargo files to an
-unmodified control. Loading `closures.exs` finished at 142–157 CPU
-ticks, loading `enumerable_delegates.exs` at 159–175, and starting Mix
-at 344–369. The stalled VM had accumulated 158 ticks. That puts the
-focus on frontend source loading around those two files. The measured
-ranges are observations from successful executions and do not locate the
-original waiting process.
-[Phase measurements](../local/elixir-stdlib-prerequisites/raising-build-watchdog/phase-cpu-granular-fixed.summary.tsv)
+The first CPU phase probe overrode `EXN_FRONTEND` with the source
+directory used by the test's direct Elixir commands. The failing compiler
+uses the Nix-built frontend in its embedded `EXN_FRONTEND` setting. Its
+first loader reads `load_bootstrap.exs` and loads eleven precompiled BEAM
+modules, including `Bindings`, `Closures`, and `EnumerableDelegates`.
+The exact compiler derivation and all four PID traces confirm this path.
+The prior timing that associated 158 ticks with those helper source
+files applies to the source frontend override. The original stall
+requires calibration against the packaged frontend.
+[Nix bootstrap builder](../../nix/compile-frontend.exs)
 
-An isolated launcher compiled `Bindings`, `Closures`, and
-`EnumerableDelegates` with the pinned toolchain and loaded those BEAM
-modules before Mix. This avoids compiling those three helper sources in
-the compiler command. The launcher must load them eagerly because the
-default Mix compilation prunes extra code paths. An experiment that
-only added the BEAM directory reached an undefined helper after Mix.
+The precompiled-helper experiment demonstrates an alternative for the
+source frontend. It bypassed a controlled source-loading wait and
+produced identical Rust and Cargo files. Its 110-second prefer-safe
+exception check still entered the packaged bootstrap on the first
+loader and therefore cannot establish that the test avoided packaged
+startup. The 90-second deadline applies throughout the investigation.
+[Source-mode controls](../local/elixir-stdlib-prerequisites/raising-build-watchdog/precompiled-startup-watchdog-control.summary.tsv)
 
-Three controls made the original launcher raise when it opened one of
-the source files. The launcher with compiled helpers emitted identical
-Rust and Cargo files for each case. A separate control held
-`enumerable_delegates.exs` at a stable wait. The watchdog reported its
-stack and returned 124, using the same deadline handler. BEAM had
-accumulated 155 ticks in that control. With the same waiting source,
-the launcher with compiled helpers returned 0 and emitted identical
-files. It also passed the complete original prefer-safe exception check
-in 110 seconds with its existing deadlines and assertions. The
-prototype demonstrates that this part of startup can be removed from
-the compiler command. The original wait remains unexplained.
-[Launcher and controls](../local/elixir-stdlib-prerequisites/raising-build-watchdog/precompiled-startup-watchdog-control.summary.tsv)
+In four corrected runs using the packaged frontend, `EnumerableDelegates`
+was loaded by 58 CPU ticks and the Mix compile call began at 131–146.
+The root Erlang compiler returned at 144–164 ticks and the root Elixir
+compiler returned at 181–210. The original 158-tick snapshot therefore
+points toward early Mix compilation. The four controls generated the
+same Rust and Cargo files as the unmodified compiler.
+[Packaged phase measurements](../local/elixir-stdlib-prerequisites/raising-build-watchdog/phase-cpu-packaged-mix.summary.tsv)
+
+Four separate packaged runs traced the bootstrap loader, verification,
+and Mix compile tasks under different scheduler policies. All loaded
+eleven BEAM modules and made seven Mix lock calls from the main process
+against one build path. Each completed without entering the lock wait.
+The actual waiting process in the original run is still unknown.
+[Mix trace summary](../local/elixir-stdlib-prerequisites/raising-build-watchdog/startup-verifier-trace-mix.summary.tsv)
