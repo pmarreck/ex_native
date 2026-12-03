@@ -80,7 +80,10 @@ pub(super) fn signals(
         .actor_message
         .expect("supervisor contributes exit messages");
     let take_exit = take_exit(message, exit_type, representation);
-    let matches_down = monitor_message_matches("&message.0", message, shapes);
+    let Some(Shape::Tuple(fields)) = shapes.get(down_type) else {
+        unreachable!("monitor notifications have tuple layouts");
+    };
+    let matches_down = monitor_message_matches("&message.0", message, fields[1], shapes);
     let is_shutdown = is_shutdown("&reason.0", representation.actor_exit, representation);
     format!(
         "supervisor::Signals::<ActorMessage, ActorExitReason> {{ exit: {exit}, down: {down}, take_exit: {take_exit}, matches_down: |message, _reference| {matches_down}, is_shutdown: |reason| {is_shutdown} }}"

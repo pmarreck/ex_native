@@ -46,3 +46,19 @@ pub(super) fn needles(value: &str, ty: Type, representation: Representation<'_>)
         _ => "{ return Err(invalid_binary_pattern(1)); }".into(),
     }
 }
+
+pub(super) fn split_needles(value: &str, ty: Type, representation: Representation<'_>) -> String {
+    match (ty, representation.shapes.get(ty)) {
+        (Type::Shape(id), Some(Shape::Union(members))) => {
+            let mut code = format!("match {value} {{ ");
+            for (index, &member) in members.iter().enumerate() {
+                let needles = split_needles("_member", member, representation);
+                write!(code, "Shape{id}::V{index}(_member) => {needles}, ").unwrap();
+            }
+            code.push('}');
+            code
+        }
+        (_, Some(Shape::Tuple(_))) => format!("{value}.1.needles({value}.0)?"),
+        _ => needles(value, ty, representation),
+    }
+}

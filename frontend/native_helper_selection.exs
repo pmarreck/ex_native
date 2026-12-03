@@ -13,6 +13,8 @@ defmodule ExNative.Frontend.NativeHelperSelection do
       {"matches", 2}, {"matches", 3}, {"part", 2},
       {"part", 3}, {"split", 2}, {"split", 3}
     ]},
+    {"erlang_binary.ex", "String", [{"count", 2}]},
+    {"string_unicode.ex", "String", [{"count", 2}, {"equivalent?", 2}, {"normalize", 2}]},
     {"enum_take.ex", "Enum", [{"take", 2}]},
     {"enum_consumers.ex", "Enum", :any},
     {"enum_consumers.ex", "OptionParser", [{"to_argv", 1}, {"to_argv", 2}]},

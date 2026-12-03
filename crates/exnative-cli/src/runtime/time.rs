@@ -3,9 +3,12 @@
 // counts from the program's first reading, which erlang allows: its origin
 // is unspecified, and only differences between readings mean anything.
 fn exn_monotonic_native() -> i64 {
+    i64::try_from(exn_monotonic_origin().elapsed().as_nanos()).unwrap_or(i64::MAX)
+}
+
+fn exn_monotonic_origin() -> std::time::Instant {
     static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    let origin = *ORIGIN.get_or_init(std::time::Instant::now);
-    i64::try_from(origin.elapsed().as_nanos()).unwrap_or(i64::MAX)
+    *ORIGIN.get_or_init(std::time::Instant::now)
 }
 
 fn exn_system_native() -> i64 {

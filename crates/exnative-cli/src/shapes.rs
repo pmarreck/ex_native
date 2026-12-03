@@ -1085,6 +1085,13 @@ impl Shapes {
         self.intern(Shape::BinaryPatternReference)
     }
 
+    pub fn is_reference(&self, ty: Type) -> bool {
+        matches!(
+            self.get(ty),
+            Some(Shape::ActorReference | Shape::BinaryPatternReference)
+        )
+    }
+
     pub fn actor_pid(&mut self) -> Type {
         self.intern(Shape::ActorPid)
     }

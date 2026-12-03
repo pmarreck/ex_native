@@ -7,9 +7,27 @@ pub enum MonitorAliasMode {
     ReplyDemonitor,
 }
 
+pub enum MonitorDestination {
+    Process(ActorId),
+    Registered(&'static str),
+}
+
 struct ConfiguredMonitor<M, R> {
-    notify: Box<dyn FnOnce(ActorReference, ActorId, R) -> M + Send>,
+    notify: Box<dyn FnOnce(ActorReference, Option<ActorId>, R) -> M + Send>,
     delivery: MonitorDelivery,
+}
+
+impl<M, R> ConfiguredMonitor<M, R> {
+    fn post(self, endpoint: &Pid<M>, reference: ActorReference, pid: Option<ActorId>, reason: R) {
+        let value = (self.notify)(reference, pid, reason);
+        endpoint.enqueue(|accepted| Message {
+            accepted,
+            value,
+            alias: None,
+            priority: self.delivery.priority,
+            monitor: Some(self.delivery),
+        });
+    }
 }
 
 struct MonitorDelivery {
@@ -41,10 +59,10 @@ impl MonitorDelivery {
 impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
     pub fn monitor_configured(
         &self,
-        pid: ActorId,
+        destination: MonitorDestination,
         alias: Option<MonitorAliasMode>,
         priority: bool,
-        notify: impl FnOnce(ActorReference, ActorId, R) -> M + Send + 'static,
+        notify: impl FnOnce(ActorReference, Option<ActorId>, R) -> M + Send + 'static,
     ) -> io::Result<ActorReference> {
         let reference = self.make_ref()?;
         let id = NonZeroU64::new(reference.value).expect("actor references are nonzero");
@@ -64,28 +82,35 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
                 reply.then(|| monitor_active.clone()),
             );
         }
-        let monitor = Monitor {
-            reference,
-            observer: self.pid(),
-            subject: pid,
-            notification: MonitorNotification::Configured(ConfiguredMonitor {
-                notify: Box::new(notify),
-                delivery: MonitorDelivery {
-                    id,
-                    active: monitor_active,
-                    revoke_alias: matches!(
-                        alias,
-                        Some(MonitorAliasMode::Demonitor | MonitorAliasMode::ReplyDemonitor)
-                    ),
-                    priority,
-                },
-            }),
-            kind: MonitorKind::Process,
+        let configured = ConfiguredMonitor {
+            notify: Box::new(notify),
+            delivery: MonitorDelivery {
+                id,
+                active: monitor_active,
+                revoke_alias: matches!(
+                    alias,
+                    Some(MonitorAliasMode::Demonitor | MonitorAliasMode::ReplyDemonitor)
+                ),
+                priority,
+            },
         };
-        if pid.runtime == self.system.identity && tasks.endpoints.contains_key(&pid.process) {
-            tasks.add_monitor(monitor);
+        let subject = match destination {
+            MonitorDestination::Process(pid) => Some(pid),
+            MonitorDestination::Registered(name) => tasks.names.get(name).copied(),
+        };
+        if let Some(pid) = subject
+            && pid.runtime == self.system.identity
+            && tasks.endpoints.contains_key(&pid.process)
+        {
+            tasks.add_monitor(Monitor {
+                reference,
+                observer: self.pid(),
+                subject: pid,
+                notification: MonitorNotification::Configured(configured),
+                kind: MonitorKind::Process,
+            });
         } else {
-            monitor.post(&self.endpoint, R::atom("noproc"));
+            configured.post(&self.endpoint, reference, subject, R::atom("noproc"));
         }
         Ok(reference)
     }

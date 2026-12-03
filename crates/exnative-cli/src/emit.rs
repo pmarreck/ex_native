@@ -16,6 +16,8 @@ mod maps;
 mod moves;
 mod order;
 mod process_monitor;
+mod process_timer;
+mod references;
 mod resource;
 mod supervisor;
 mod tail;
@@ -88,7 +90,8 @@ const TOKIO_DEPENDENCY: &str = "tokio = { version = \"=1.48.0\", default-feature
 const TOKIO_NET_DEPENDENCY: &str = "tokio = { version = \"=1.48.0\", default-features = false, features = [\"net\", \"rt-multi-thread\", \"sync\", \"time\"] }";
 const SOCKET2_DEPENDENCY: &str = "socket2 = { version = \"=0.6.5\", default-features = false }";
 const LIBC_DEPENDENCY: &str = "libc = { version = \"=0.2.191\", default-features = false }";
-pub(crate) const ACTOR_CAPABILITY_FEATURES: &[&str] = &["tcp", "udp", "actor-aliases"];
+pub(crate) const ACTOR_CAPABILITY_FEATURES: &[&str] =
+    &["tcp", "udp", "actor-aliases", "actor-timers"];
 
 #[derive(Clone, Copy)]
 struct Representation<'a> {
@@ -555,6 +558,10 @@ pub fn package(
     }
     if split_pattern {
         rust.push_str(include_str!("runtime/split_pattern.rs"));
+        rust.push('\n');
+    }
+    if capabilities.contains_key("split-pattern-list") {
+        rust.push_str(include_str!("runtime/split_pattern_list.rs"));
         rust.push('\n');
     }
     if split_grapheme_pattern {
@@ -1125,6 +1132,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             rust.push_str(include_str!("runtime/process_alias.rs"));
             rust.push_str(include_str!("runtime/process_monitor.rs"));
         }
+        if capabilities.contains_key("process-timers") {
+            rust.push_str(include_str!("runtime/process_timer.rs"));
+        }
         let application_start = program
             .reachability
             .capabilities
@@ -1231,6 +1241,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     let mut runtime_features = crate::runtime_alternatives::enabled_features(preference);
     if capabilities.contains_key("process-aliases") {
         runtime_features.push("actor-aliases");
+    }
+    if capabilities.contains_key("process-timers") {
+        runtime_features.push("actor-timers");
     }
     let (manifest, lock) = runtime_package(
         &runtime_features,
@@ -3341,21 +3354,21 @@ fn expression<'a>(
             )
             .unwrap();
         }
-        ExprKind::ActorUnalias {
-            reference,
-            reference_type,
-        } => {
+        ExprKind::ActorUnalias { reference } => {
             rust.push_str("{ let _reference = ");
             expression(reference, indices, rust, line, mappings, representation);
-            let reference =
-                typed_operand("_reference", reference.ty, *reference_type, representation);
-            write!(
-                rust,
-                "; let Some(_reference) = {reference} else {{
-                    return Err(RuntimeError::BifArgument(\"  * 1st argument: not a reference\\n\"));
-                }}; if _actor.unalias(_reference) {{ \"true\" }} else {{ \"false\" }} }}"
-            )
-            .unwrap();
+            let revoke = references::variants(
+                "_reference",
+                reference.ty,
+                "_ref",
+                representation.shapes,
+                |value, ty| match representation.shapes.get(ty) {
+                    Some(Shape::ActorReference) => format!("_actor.unalias({value})"),
+                    Some(Shape::BinaryPatternReference) => "false".into(),
+                    _ => references::INVALID.into(),
+                },
+            );
+            write!(rust, "; if {revoke} {{ \"true\" }} else {{ \"false\" }} }}").unwrap();
         }
         ExprKind::ActorAlive(pid) => {
             rust.push_str("if _actor.is_alive(");
@@ -3385,26 +3398,39 @@ fn expression<'a>(
             write!(rust, ") {{ Some(_pid) => {found}, None => {missing} }}").unwrap();
         }
         ExprKind::ActorMonitor {
-            pid,
+            target,
             options,
+            named_subject,
             message,
         } => {
-            if let Some(options) = options {
-                rust.push_str("{ let _pid = ");
-                expression(pid, indices, rust, line, mappings, representation);
-                rust.push_str("; let _options = ");
-                expression(options, indices, rust, line, mappings, representation);
+            if options.is_some() || named_subject.is_some() {
+                rust.push_str("{ let _target = ");
+                expression(target, indices, rust, line, mappings, representation);
                 let Some(Shape::Tuple(fields)) = representation.shapes.get(*message) else {
                     unreachable!("monitor notifications are tuples");
                 };
-                let settings =
-                    process_monitor::options("_options", options.ty, fields[0], representation);
-                let notification = down_message_value("tag", *message, representation);
-                write!(rust, "; let (alias, priority, tag) = {settings};
-                    _actor.monitor_configured(_pid, alias, priority, move |reference, pid, reason| {notification})? }}").unwrap();
+                let settings = if let Some(options) = options {
+                    rust.push_str("; let _options = ");
+                    expression(options, indices, rust, line, mappings, representation);
+                    process_monitor::options("_options", options.ty, fields[0], representation)
+                } else {
+                    r#"(None, false, "DOWN")"#.into()
+                };
+                let monitor = process_monitor::configured(
+                    "_target",
+                    target.ty,
+                    *named_subject,
+                    *message,
+                    representation,
+                );
+                write!(
+                    rust,
+                    "; let (alias, priority, tag) = {settings}; {monitor} }}"
+                )
+                .unwrap();
             } else {
                 rust.push_str("_actor.monitor(");
-                expression(pid, indices, rust, line, mappings, representation);
+                expression(target, indices, rust, line, mappings, representation);
                 let notification = down_message(*message, representation);
                 write!(rust, ", {notification})?").unwrap();
             }
@@ -3416,10 +3442,25 @@ fn expression<'a>(
         } => {
             rust.push_str("{ let _reference = ");
             expression(reference, indices, rust, line, mappings, representation);
-            rust.push_str("; let _removed = _actor.demonitor(_reference); ");
+            let remove = references::variants(
+                "&_reference",
+                reference.ty,
+                "_ref",
+                representation.shapes,
+                |value, ty| match representation.shapes.get(ty) {
+                    Some(Shape::ActorReference) => format!("_actor.demonitor(*({value}))"),
+                    Some(Shape::BinaryPatternReference) => "false".into(),
+                    _ => references::INVALID.into(),
+                },
+            );
+            write!(rust, "; let _removed = {remove}; ").unwrap();
             if *flush && let Some(message) = representation.actor_message {
-                let predicate =
-                    monitor_message_matches("&message.0", message, representation.shapes);
+                let predicate = monitor_message_matches(
+                    "&message.0",
+                    message,
+                    reference.ty,
+                    representation.shapes,
+                );
                 write!(rust, "_actor.flush_monitor(|message| {predicate}); ").unwrap();
             }
             rust.push_str(if *info {
@@ -3427,6 +3468,16 @@ fn expression<'a>(
             } else {
                 "\"true\" }"
             });
+        }
+        ExprKind::ActorTimer(call) => {
+            rust.push_str("{ ");
+            for (index, argument) in call.args.iter().enumerate() {
+                write!(rust, "let _timer_arg{index} = ").unwrap();
+                expression(argument, indices, rust, line, mappings, representation);
+                rust.push_str("; ");
+            }
+            rust.push_str(&process_timer::operation(call, representation));
+            rust.push_str(" }");
         }
         ExprKind::ActorLink { pid, message } => {
             if message.is_some() {
@@ -4401,17 +4452,31 @@ fn expression<'a>(
             parts,
             trim,
             empty_pattern,
+            alternatives,
         } => {
-            let function = if *empty_pattern {
-                "split_grapheme_pattern"
+            if *alternatives {
+                rust.push_str("{ let _text = ");
+                expression(text, indices, rust, line, mappings, representation);
+                rust.push_str("; let _pattern = ");
+                expression(pattern, indices, rust, line, mappings, representation);
+                let needles = binary_pattern::split_needles("_pattern", pattern.ty, representation);
+                write!(
+                    rust,
+                    "; split_pattern_list(&_text, &({needles}), {parts:?}, {trim})? }}"
+                )
+                .unwrap();
             } else {
-                "split_pattern"
-            };
-            write!(rust, "{function}(&(").unwrap();
-            expression(text, indices, rust, line, mappings, representation);
-            rust.push_str("), &(");
-            expression(pattern, indices, rust, line, mappings, representation);
-            write!(rust, "), {parts:?}, {trim})").unwrap();
+                let function = if *empty_pattern {
+                    "split_grapheme_pattern"
+                } else {
+                    "split_pattern"
+                };
+                write!(rust, "{function}(&(").unwrap();
+                expression(text, indices, rust, line, mappings, representation);
+                rust.push_str("), &(");
+                expression(pattern, indices, rust, line, mappings, representation);
+                write!(rust, "), {parts:?}, {trim})").unwrap();
+            }
         }
         ExprKind::StringCase {
             value,
@@ -8107,14 +8172,19 @@ fn actor_options(
 }
 
 fn down_message(message: Type, representation: Representation<'_>) -> String {
-    let value = down_message_value("\"DOWN\"", message, representation);
+    let value = down_message_value("\"DOWN\"", "pid", message, representation);
     format!("|reference, pid, reason| {value}")
 }
 
-fn down_message_value(tag: &str, message: Type, representation: Representation<'_>) -> String {
+fn down_message_value(
+    tag: &str,
+    object: &str,
+    message: Type,
+    representation: Representation<'_>,
+) -> String {
     let reason = actor_message_reason(message, representation);
     let mail = coerce(
-        &format!("crate::ExnShared::new(({tag}, reference, \"process\", pid, {reason}))"),
+        &format!("crate::ExnShared::new(({tag}, reference, \"process\", {object}, {reason}))"),
         message,
         representation
             .actor_message
@@ -8762,35 +8832,18 @@ fn emit_actor_failures(
     .unwrap();
 }
 
-fn monitor_message_matches(value: &str, ty: Type, shapes: &Shapes) -> String {
+fn monitor_message_matches(value: &str, ty: Type, reference: Type, shapes: &Shapes) -> String {
     match shapes.get(ty) {
         Some(Shape::Tuple(fields)) if fields.len() == 5 => {
-            let reference = format!("&({value}).1");
-            monitor_reference_matches(&reference, fields[1], shapes)
+            let field = format!("&({value}).1");
+            references::equivalent(&field, fields[1], "&_reference", reference, shapes)
         }
         Some(Shape::Union(members)) => {
             let Type::Shape(id) = ty else { unreachable!() };
             let mut code = format!("match {value} {{ ");
             for (index, member) in members.iter().enumerate() {
-                let predicate = monitor_message_matches("_member", *member, shapes);
+                let predicate = monitor_message_matches("_member", *member, reference, shapes);
                 write!(code, "Shape{id}::V{index}(_member) => {predicate}, ").unwrap();
-            }
-            code.push('}');
-            code
-        }
-        _ => "false".into(),
-    }
-}
-
-fn monitor_reference_matches(value: &str, ty: Type, shapes: &Shapes) -> String {
-    match shapes.get(ty) {
-        Some(Shape::ActorReference) => format!("*({value}) == _reference"),
-        Some(Shape::Union(members)) => {
-            let Type::Shape(id) = ty else { unreachable!() };
-            let mut code = format!("match {value} {{ ");
-            for (index, member) in members.iter().enumerate() {
-                let predicate = monitor_reference_matches("_field", *member, shapes);
-                write!(code, "Shape{id}::V{index}(_field) => {predicate}, ").unwrap();
             }
             code.push('}');
             code

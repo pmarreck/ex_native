@@ -7,6 +7,7 @@ defmodule NativeProcessMonitorContract do
     explicit_demonitor(:explicit_unalias)
     explicit_unalias()
     tagged_priority()
+    registered_subject()
     IO.inspect(invalid([:bad_option]))
     IO.inspect(invalid([alias: :bad_mode]))
     IO.inspect(invalid([:priority | :improper]))
@@ -129,6 +130,29 @@ defmodule NativeProcessMonitorContract do
         :stop -> :ok
       end
     end)
+  end
+
+  defp registered_subject do
+    name = :exnative_registered_monitor_subject
+    missing = Process.monitor(name)
+
+    receive do
+      {:DOWN, ^missing, :process, {^name, node}, :noproc} -> IO.inspect(node)
+    end
+
+    child = idle()
+    Process.register(child, name)
+    watch = Process.monitor(name, alias: :demonitor, tag: :named_down)
+    Process.unregister(name)
+    Process.register(self(), name)
+    send(child, :stop)
+
+    receive do
+      {:named_down, ^watch, :process, {^name, node}, :normal} -> IO.inspect(node)
+    end
+
+    IO.inspect(alias_delivers?(watch))
+    Process.unregister(name)
   end
 
   defp alias_delivers?(reference) do

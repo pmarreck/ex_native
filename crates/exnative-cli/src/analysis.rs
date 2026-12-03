@@ -1,6 +1,8 @@
+mod actor_timer;
 mod app_env;
 mod application;
 pub mod atom_words;
+pub use actor_timer::{TimerCall, TimerOperation};
 mod binary_functions;
 mod bit_build;
 mod bit_fold;
@@ -215,6 +217,7 @@ pub enum Adapter {
     ActorDemonitor {
         options: bool,
     },
+    ActorTimer(TimerOperation),
     ActorSpawn {
         mode: ActorSpawnMode,
         mfa: bool,
@@ -300,6 +303,7 @@ pub enum Adapter {
     SystemEnv(SystemEnvOp),
     Grapheme(GraphemeOp),
     BinaryFunction(&'static str),
+    StringUnicodeFunction(&'static str),
     CompileBinaryPattern,
     BinaryPatternNeedles,
     UnicodeNormalization(unicode_normalization::Form),
@@ -631,6 +635,11 @@ impl Adapter {
                 direct: true,
                 options: arity == 3,
             }),
+            (
+                "erlang",
+                name @ ("send_after" | "start_timer" | "read_timer" | "cancel_timer"),
+                arity,
+            ) => TimerOperation::resolve(name, arity).map(Self::ActorTimer),
             ("Process" | "erlang", "demonitor", 1) => Some(Self::ActorDemonitor { options: false }),
             ("Process" | "erlang", "demonitor", 2) => Some(Self::ActorDemonitor { options: true }),
             ("erlang" | "Kernel", "spawn" | "spawn_monitor" | "spawn_link", 1 | 3) => {
@@ -666,6 +675,11 @@ impl Adapter {
             ("String", "codepoints", 1) => Some(Self::Grapheme(GraphemeOp::Codepoints)),
             ("String", "next_codepoint", 1) => Some(Self::Grapheme(GraphemeOp::NextCodepoint)),
             ("String", "length", 1) => Some(Self::Grapheme(GraphemeOp::Length)),
+            ("String", "count", 2) => Some(Self::StringUnicodeFunction("String.count/2")),
+            ("String", "equivalent?", 2) => {
+                Some(Self::StringUnicodeFunction("String.equivalent?/2"))
+            }
+            ("String", "normalize", 2) => Some(Self::StringUnicodeFunction("String.normalize/2")),
             ("unicode", function, 1) => {
                 unicode_normalization::Form::for_erlang(function).map(Self::UnicodeNormalization)
             }
@@ -1127,6 +1141,7 @@ impl Adapter {
             Self::SystemEnv(SystemEnvOp::Fetch) => "System.fetch_env/1",
             Self::Grapheme(operation) => operation.name(),
             Self::BinaryFunction(label) => label,
+            Self::StringUnicodeFunction(label) => label,
             Self::CompileBinaryPattern => "binary.compile_pattern/1",
             Self::BinaryPatternNeedles => "exnative_bif.binary_pattern_needles/2",
             Self::UnicodeNormalization(form) => form.name(),
@@ -1296,6 +1311,7 @@ impl Adapter {
             } => "erlang.monitor/3",
             Self::ActorDemonitor { options: false } => "Process.demonitor/1",
             Self::ActorDemonitor { options: true } => "erlang.demonitor/2",
+            Self::ActorTimer(operation) => operation.name(),
             Self::ActorSpawn { mode, mfa } => match (mode, mfa) {
                 (ActorSpawnMode::Plain, false) => "erlang.spawn/1",
                 (ActorSpawnMode::Plain, true) => "erlang.spawn/3",
@@ -1508,6 +1524,7 @@ impl Adapter {
             Self::Grapheme(_) | Self::GraphemeRange(_) => "unicode-grapheme",
             Self::UnicodeNormalization(_) => "unicode-normalization",
             Self::BinaryFunction(_) => "binary-library-function",
+            Self::StringUnicodeFunction(_) => "string-unicode-function",
             Self::CompileBinaryPattern | Self::BinaryPatternNeedles => "compiled-binary-pattern",
             Self::StringMyersDifference => "unicode-grapheme",
             Self::Regex(_) | Self::RegexNames | Self::RegexReplace { .. } => "regex",
@@ -1570,6 +1587,7 @@ impl Adapter {
             | Self::ActorWhereis
             | Self::ActorMonitor { .. }
             | Self::ActorDemonitor { .. }
+            | Self::ActorTimer(_)
             | Self::SupervisorStart
             | Self::ApplicationStart { .. }
             | Self::GenServerStart { .. }
@@ -2166,6 +2184,7 @@ impl TypedExpr {
             | ExprKind::Math(_, items)
             | ExprKind::Tcp(TcpCall { args: items, .. })
             | ExprKind::Udp(UdpCall { args: items, .. })
+            | ExprKind::ActorTimer(TimerCall { args: items, .. })
             | ExprKind::Case {
                 subjects: items, ..
             }
@@ -2334,8 +2353,10 @@ impl TypedExpr {
                     });
                 (from_ref(matcher.as_ref()), duration, body)
             }
-            ExprKind::ActorMonitor { pid, options, .. } => (
-                from_ref(pid),
+            ExprKind::ActorMonitor {
+                target, options, ..
+            } => (
+                from_ref(target),
                 options.as_deref().map_or(&[], from_ref),
                 None,
             ),
@@ -3078,7 +3099,6 @@ pub enum ExprKind {
     ActorAlias(Option<Box<TypedExpr>>),
     ActorUnalias {
         reference: Box<TypedExpr>,
-        reference_type: Type,
     },
     ActorAlive(Box<TypedExpr>),
     ActorRegister {
@@ -3088,8 +3108,9 @@ pub enum ExprKind {
     ActorUnregister(Box<TypedExpr>),
     ActorWhereis(Box<TypedExpr>, Type),
     ActorMonitor {
-        pid: Box<TypedExpr>,
+        target: Box<TypedExpr>,
         options: Option<Box<TypedExpr>>,
+        named_subject: Option<Type>,
         message: Type,
     },
     ActorDemonitor {
@@ -3097,6 +3118,7 @@ pub enum ExprKind {
         flush: bool,
         info: bool,
     },
+    ActorTimer(TimerCall),
     ActorLink {
         pid: Box<TypedExpr>,
         message: Option<Type>,
@@ -3280,6 +3302,7 @@ pub enum ExprKind {
         parts: Option<usize>,
         trim: bool,
         empty_pattern: bool,
+        alternatives: bool,
     },
     RegexSplit {
         text: Box<TypedExpr>,
@@ -4214,6 +4237,12 @@ fn lower_functions<'a>(
                 function.body.walk(&mut |expr| match &expr.kind {
                     ExprKind::ActorSend { value, .. } => {
                         messages.insert((value.ty, value.first_tuple_atom().map(str::to_owned)));
+                    }
+                    ExprKind::ActorTimer(TimerCall {
+                        message: Some(message),
+                        ..
+                    }) => {
+                        messages.insert((*message, None));
                     }
                     ExprKind::ActorMonitor { message, .. }
                     | ExprKind::ActorLink {
@@ -7928,6 +7957,13 @@ impl Analyzer<'_> {
                 let helper = FunctionId::new("ExNative.Native.ErlangBinary", name, args.len());
                 return self.lower_call(helper, None, args.collect(), span);
             }
+            Adapter::StringUnicodeFunction(label) => {
+                let (name, _) = label["String.".len()..]
+                    .split_once('/')
+                    .expect("registered string adapter arity");
+                let helper = FunctionId::new("ExNative.Native.StringUnicode", name, args.len());
+                return self.lower_call(helper, None, args.collect(), span);
+            }
             Adapter::CompileBinaryPattern => {
                 let value = args.next().expect("resolved binary pattern arity");
                 let reference = self.shapes.binary_pattern_reference();
@@ -8406,7 +8442,13 @@ impl Analyzer<'_> {
                         &text.span,
                     ));
                 }
-                let regex = regex_first || pattern.ty != Type::Binary;
+                let alternatives = !regex_first
+                    && self
+                        .shapes
+                        .alternatives(&pattern.ty)
+                        .iter()
+                        .all(|&ty| self.is_split_pattern_list(ty));
+                let regex = regex_first || (pattern.ty != Type::Binary && !alternatives);
                 let options = self.split_options(args.next().as_ref(), regex, adapter.name())?;
                 let result = self.shapes.list(Some(Type::Binary));
                 if regex {
@@ -8424,8 +8466,11 @@ impl Analyzer<'_> {
                     ));
                 }
                 self.record_capability("split-binary-pattern", adapter.name());
-                let empty_pattern =
-                    !matches!(&pattern.kind, ExprKind::Binary(bytes) if !bytes.is_empty());
+                let empty_pattern = !alternatives
+                    && !matches!(&pattern.kind, ExprKind::Binary(bytes) if !bytes.is_empty());
+                if alternatives {
+                    self.record_capability("split-pattern-list", adapter.name());
+                }
                 if empty_pattern {
                     self.record_capability("unicode-grapheme", adapter.name());
                     self.record_capability("split-grapheme-pattern", adapter.name());
@@ -8438,6 +8483,7 @@ impl Analyzer<'_> {
                         parts: options.parts,
                         trim: options.trim,
                         empty_pattern,
+                        alternatives,
                     },
                 )
             }
@@ -9249,14 +9295,7 @@ impl Analyzer<'_> {
             Adapter::ActorUnalias => {
                 self.record_capability("process-aliases", adapter.name());
                 let reference = Box::new(args.next().expect("resolved unalias reference"));
-                let reference_type = self.shapes.actor_reference();
-                (
-                    Type::Atom,
-                    ExprKind::ActorUnalias {
-                        reference,
-                        reference_type,
-                    },
-                )
+                (Type::Atom, ExprKind::ActorUnalias { reference })
             }
             Adapter::ActorAlive => {
                 let pid = args.next().expect("resolved process liveness arity");
@@ -9310,37 +9349,51 @@ impl Analyzer<'_> {
                         ));
                     }
                 }
-                let pid = args.next().expect("resolved monitor PID");
-                if !matches!(self.shapes.get(pid.ty), Some(Shape::ActorPid)) {
-                    return Err(self.reject("EXN-TYPE", "monitor requires a local PID", &pid.span));
+                let target = args.next().expect("resolved monitor target");
+                let targets = self.shapes.alternatives(&target.ty).to_vec();
+                if !targets.iter().all(|&target| {
+                    target == Type::Atom || matches!(self.shapes.get(target), Some(Shape::ActorPid))
+                }) {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "monitor requires a local PID or registered name",
+                        &target.span,
+                    ));
                 }
+                let named_subject = targets
+                    .contains(&Type::Atom)
+                    .then(|| self.shapes.tuple(vec![Type::Atom, Type::Atom]));
+                let objects = targets.into_iter().map(|target| {
+                    if target == Type::Atom {
+                        named_subject.expect("registered name tuple")
+                    } else {
+                        target
+                    }
+                });
+                let object = self.shapes.union(objects);
                 let reference = self.shapes.actor_reference();
                 let options = options.then(|| Box::new(args.next().expect("monitor options")));
-                let tag = if let Some(options) = &options {
+                if options.is_some() || named_subject.is_some() {
                     self.record_capability("process-aliases", adapter.name());
+                }
+                let tag = if let Some(options) = &options {
                     self.monitor_tag_type(options.ty)
                 } else {
                     Type::Atom
                 };
-                let message = self.observe_tagged_monitor_message(pid.ty, reference, tag);
+                let message = self.observe_tagged_monitor_message(object, reference, tag);
                 (
                     reference,
                     ExprKind::ActorMonitor {
-                        pid: Box::new(pid),
+                        target: Box::new(target),
                         options,
+                        named_subject,
                         message,
                     },
                 )
             }
             Adapter::ActorDemonitor { options } => {
                 let reference = args.next().expect("resolved demonitor reference");
-                if !matches!(self.shapes.get(reference.ty), Some(Shape::ActorReference)) {
-                    return Err(self.reject(
-                        "EXN-TYPE",
-                        "demonitor requires a local reference",
-                        &reference.span,
-                    ));
-                }
                 let mut flush = false;
                 let mut info = false;
                 if options {
@@ -9370,6 +9423,53 @@ impl Analyzer<'_> {
                         flush,
                         info,
                     },
+                )
+            }
+            Adapter::ActorTimer(operation) => {
+                let args = args.collect::<Vec<_>>();
+                let reference = self.shapes.actor_reference();
+                self.record_capability("process-timers", operation.name());
+                let (result, message) = match operation {
+                    TimerOperation::Create { wrapped, .. } => {
+                        self.record_capability("time", operation.name());
+                        self.require_sendable(&args[2])?;
+                        let message = if wrapped {
+                            self.shapes.tuple(vec![Type::Atom, reference, args[2].ty])
+                        } else {
+                            args[2].ty
+                        };
+                        (reference, Some(message))
+                    }
+                    TimerOperation::Query { options, .. } => {
+                        let result = self.shapes.union([Type::Atom, Type::Integer]);
+                        let message = options.then(|| {
+                            let mut references = self
+                                .shapes
+                                .alternatives(&args[0].ty)
+                                .iter()
+                                .copied()
+                                .filter(|&ty| self.shapes.is_reference(ty))
+                                .collect::<Vec<_>>();
+                            if references.is_empty() {
+                                references.push(reference);
+                            }
+                            let reference = self.shapes.union(references);
+                            self.shapes.tuple(vec![Type::Atom, reference, result])
+                        });
+                        (result, message)
+                    }
+                };
+                if let Some(message) = message {
+                    self.observed_messages.insert((message, None));
+                }
+                (
+                    result,
+                    ExprKind::ActorTimer(TimerCall {
+                        operation,
+                        args,
+                        result,
+                        message,
+                    }),
                 )
             }
             Adapter::ActorLink { unlink } => {
@@ -9468,10 +9568,8 @@ impl Analyzer<'_> {
                 if !options
                     && !self.shapes.alternatives(&pid.ty).iter().all(|&ty| {
                         ty == Type::Atom
-                            || matches!(
-                                self.shapes.get(ty),
-                                Some(Shape::ActorPid | Shape::ActorReference)
-                            )
+                            || matches!(self.shapes.get(ty), Some(Shape::ActorPid))
+                            || self.shapes.is_reference(ty)
                     })
                 {
                     return Err(self.reject(
@@ -11589,6 +11687,18 @@ impl Analyzer<'_> {
         } else {
             Err(self.reject("EXN-TYPE", "process names must be atoms", &value.span))
         }
+    }
+
+    fn is_split_pattern_list(&self, ty: Type) -> bool {
+        matches!(
+            self.shapes.list_element(ty),
+            Some(None | Some(Type::Binary))
+        ) || matches!(
+            self.shapes.get(ty),
+            Some(Shape::Tuple(fields))
+                if matches!(fields.as_slice(), [Type::Atom, reference]
+                    if matches!(self.shapes.get(*reference), Some(Shape::BinaryPatternReference)))
+        )
     }
     fn observe_monitor_message(&mut self, pid: Type, reference: Type) -> Type {
         self.observe_tagged_monitor_message(pid, reference, Type::Atom)

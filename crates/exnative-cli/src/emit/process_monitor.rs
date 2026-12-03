@@ -1,8 +1,45 @@
-use super::{Representation, Shape, Type, coerce, typed_operand};
+use super::{Representation, Shape, Type, coerce, down_message_value, references, typed_operand};
 use std::fmt::Write;
 
 const INVALID_OPTION: &str =
     "return Err(RuntimeError::BifArgument(\"  * 3rd argument: invalid option in list\\n\"))";
+
+pub(super) fn configured(
+    target: &str,
+    ty: Type,
+    named_subject: Option<Type>,
+    message: Type,
+    rep: Representation<'_>,
+) -> String {
+    let Some(Shape::Tuple(fields)) = rep.shapes.get(message) else {
+        unreachable!("monitor notifications have tuple layouts");
+    };
+    references::variants(target, ty, "_subject", rep.shapes, |value, ty| {
+        let (target, object) = if ty == Type::Atom {
+            let target = format!("actor_runtime::MonitorDestination::Registered({value})");
+            let object = coerce(
+                &format!("crate::ExnShared::new(({value}, \"nonode@nohost\"))"),
+                named_subject.expect("registered name layout"),
+                fields[3],
+                rep.shapes,
+            );
+            (target, object)
+        } else {
+            let target = format!("actor_runtime::MonitorDestination::Process({value})");
+            let object = coerce(
+                "pid.expect(\"PID monitor subject\")",
+                ty,
+                fields[3],
+                rep.shapes,
+            );
+            (target, object)
+        };
+        let notification = down_message_value("tag", &object, message, rep);
+        format!(
+            "_actor.monitor_configured({target}, alias, priority, move |reference, pid, reason| {notification})?"
+        )
+    })
+}
 
 pub(super) fn options(source: &str, ty: Type, tag: Type, rep: Representation<'_>) -> String {
     match (ty, rep.shapes.get(ty)) {

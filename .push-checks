@@ -43,6 +43,8 @@ checks.x86_64-linux.compiledBinaryPatternEvidence
 checks.x86_64-linux.unicodeNormalizationEvidence
 checks.x86_64-linux.processAliasEvidence
 checks.x86_64-linux.processMonitorEvidence
+checks.x86_64-linux.processTimerEvidence
+checks.x86_64-linux.stringUnicodeEvidence
 checks.x86_64-linux.preferSafe-cliPreference
 checks.x86_64-linux.preferSafe-suiteOrchestration
 checks.x86_64-linux.preferSafe-m0
@@ -86,3 +88,5 @@ checks.x86_64-linux.preferSafe-compiledBinaryPatternEvidence
 checks.x86_64-linux.preferSafe-unicodeNormalizationEvidence
 checks.x86_64-linux.preferSafe-processAliasEvidence
 checks.x86_64-linux.preferSafe-processMonitorEvidence
+checks.x86_64-linux.preferSafe-processTimerEvidence
+checks.x86_64-linux.preferSafe-stringUnicodeEvidence

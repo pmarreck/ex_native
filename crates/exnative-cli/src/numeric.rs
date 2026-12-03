@@ -673,10 +673,18 @@ impl Proof<'_> {
                 self.expression(name, bindings)?;
                 Ok(None)
             }
-            ExprKind::ActorMonitor { pid, options, .. } => {
-                self.expression(pid, bindings)?;
+            ExprKind::ActorMonitor {
+                target, options, ..
+            } => {
+                self.expression(target, bindings)?;
                 if let Some(options) = options {
                     self.expression(options, bindings)?;
+                }
+                Ok(None)
+            }
+            ExprKind::ActorTimer(call) => {
+                for argument in &call.args {
+                    self.expression(argument, bindings)?;
                 }
                 Ok(None)
             }

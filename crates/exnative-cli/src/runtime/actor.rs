@@ -258,6 +258,8 @@ fn run_actor_runtime<M, R: ExitReason, D: Default, T>(
             names: BTreeMap::new(),
             monitors: BTreeMap::new(),
             application_failure: None,
+            #[cfg(feature = "actor-timers")]
+            timers: ActorTimers::new(),
         }),
         completed: Notify::new(),
     });
@@ -347,6 +349,8 @@ struct ActorTasks<M, R: ExitReason> {
     names: BTreeMap<&'static str, ActorId>,
     monitors: BTreeMap<u64, Monitor<M, R>>,
     application_failure: Option<(&'static str, &'static str, R)>,
+    #[cfg(feature = "actor-timers")]
+    timers: ActorTimers<M>,
 }
 
 struct ProcessRecord<M, R: ExitReason> {
@@ -395,14 +399,7 @@ impl<M, R> Monitor<M, R> {
             }
             #[cfg(feature = "actor-aliases")]
             MonitorNotification::Configured(configured) => {
-                let value = (configured.notify)(self.reference, self.subject, reason);
-                endpoint.enqueue(|accepted| Message {
-                    accepted,
-                    value,
-                    alias: None,
-                    priority: configured.delivery.priority,
-                    monitor: Some(configured.delivery),
-                });
+                configured.post(endpoint, self.reference, Some(self.subject), reason);
             }
         }
     }
@@ -934,6 +931,8 @@ impl<M, R: ExitReason> ProcessCompletion<M, R> {
             .endpoints
             .remove(&pid.process)
             .expect("running process");
+        #[cfg(feature = "actor-timers")]
+        let canceled_timers = tasks.timers.remove_process(pid);
         #[cfg(feature = "tcp")]
         process.tcp.close_all();
         #[cfg(feature = "udp")]
@@ -978,6 +977,8 @@ impl<M, R: ExitReason> ProcessCompletion<M, R> {
             self.system.completed.notify_one();
         }
         drop(tasks);
+        #[cfg(feature = "actor-timers")]
+        drop(canceled_timers);
         if self.child && self.panicked {
             let status = if terminal_panic {
                 "panicked"

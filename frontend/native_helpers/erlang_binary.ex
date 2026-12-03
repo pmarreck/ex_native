@@ -294,7 +294,8 @@ defmodule ExNative.Native.ErlangBinary do
   defp all_matches(binary, patterns, start, finish, reversed) do
     case first_match(binary, patterns, start, finish) do
       :nomatch -> :lists.reverse(reversed)
-      {offset, length} = part -> all_matches(binary, patterns, offset + length, finish, [part | reversed])
+      {offset, length} = part when is_integer(offset) and is_integer(length) ->
+        all_matches(binary, patterns, offset + length, finish, [part | reversed])
     end
   end
 end

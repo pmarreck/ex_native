@@ -261,6 +261,30 @@
       labeledCompiler = compilerFor { triple = target; platform = "linux-amd64"; toolchain = rust; };
       unicodeNormalizationApp = applicationFor ./tests/stdlib/prerequisites "unicode_binary"
         "ErlangUnicodeNormalizationContract.main/0" bigintVendor;
+      stringUnicodeApp = applicationWith ./tests/stdlib/prerequisites "string_unicode"
+        "NativeStringUnicodeContract.main/0" {
+          cargoVendor = bigintGraphemeVendor;
+          pcre2 = regexPcre2.out;
+        };
+      stringUnicodeEvidence = pkgs.runCommand "exnative-string-unicode-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_unicode.ex} \
+          -e 'NativeStringUnicodeContract.main()' > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${stringUnicodeApp} > "$out/native.out"
+        diff -u "$out/beam.out" "$out/native.out"
+        report=${stringUnicodeApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("String.count/2") and has("String.equivalent?/2") and
+            has("String.normalize/2") and has("String.split/2") and has("String.split/3") and
+            has("binary.matches/2") and has("binary.compile_pattern/1"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       unicodeNormalizationConformance = pkgs.runCommand "exnative-unicode-normalization-conformance" {
         nativeBuildInputs = [ rust elixir beam.erlang ];
         LANG = "C.UTF-8";
@@ -323,6 +347,29 @@
       '';
       processMonitorApp = applicationTargetWith "actor" ./tests/stdlib/native "process_monitor"
         "NativeProcessMonitorContract.main/0" { actorVendor = actorBigintVendor; };
+      processTimerApp = applicationTargetWith "actor" ./tests/stdlib/native "process_timer"
+        "NativeProcessTimerContract.main/0" { actorVendor = actorBigintVendor; };
+      processTimerEvidence = pkgs.runCommand "exnative-process-timer-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/native/process_timer.ex} \
+          -e 'NativeProcessTimerContract.main()' > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${processTimerApp} > "$out/native.out"
+        diff -u "$out/beam.out" "$out/native.out"
+        report=${processTimerApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters |
+            has("erlang.start_timer/3") and has("erlang.start_timer/4") and
+            has("erlang.send_after/3") and has("erlang.send_after/4") and
+            has("erlang.read_timer/1") and has("erlang.read_timer/2") and
+            has("erlang.cancel_timer/1") and has("erlang.cancel_timer/2"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       processMonitorEvidence = pkgs.runCommand "exnative-process-monitor-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -938,7 +985,8 @@
           ${reachabilityReports stdlibNativeApplications} ${reachabilityReports upstreamApplications} \
           ${binaryBasicsEvidence}/reachability.json ${binaryStringEvidence}/reachability.json \
           ${unicodeNormalizationEvidence}/reachability.json \
-          ${processAliasEvidence}/reachability.json ${processMonitorEvidence}/reachability.json
+          ${processAliasEvidence}/reachability.json ${processMonitorEvidence}/reachability.json \
+          ${processTimerEvidence}/reachability.json ${stringUnicodeEvidence}/reachability.json
         bash ${./tests/stdlib/native/collection-provenance-controls.sh} \
           ${./tests/stdlib/native}/coverage.exs \
           ${stdlibNativeApplications.map_path.src}/reachability.json \
@@ -1953,6 +2001,12 @@
         include!("${./crates/exnative-cli/src/runtime/process_alias.rs}");
         #[cfg(feature = "actor-aliases")]
         include!("${./crates/exnative-cli/src/runtime/process_monitor.rs}");
+        #[cfg(feature = "actor-timers")]
+        include!("${./crates/exnative-cli/src/runtime/process_timer.rs}");
+
+        #[cfg(all(test, feature = "actor-timers"))]
+        #[path = "${./tests/m8/process_timer.rs}"]
+        mod process_timer_tests;
         EOF
         cat >> actor.rs <<'EOF'
         #[cfg(test)]
@@ -1990,6 +2044,7 @@
         export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes"
         timeout 60s cargo test --frozen --target ${target}
         timeout 60s cargo test --frozen --target ${target} --features actor-aliases
+        timeout 60s cargo test --frozen --target ${target} --features actor-aliases,actor-timers
         touch "$out"
       '';
       actorPanicSource = pkgs.runCommand "exnative-generated-actor-panic-probe" {
@@ -3162,9 +3217,11 @@
       };
       checks.${system} = {
         inherit binaryBasicsEvidence binaryStringEvidence compiledBinaryPatternEvidence unicodeNormalizationEvidence;
+        inherit stringUnicodeEvidence;
         inherit stdlibInventory elixirStdlibInventory;
         inherit processAliasEvidence;
         inherit processMonitorEvidence;
+        inherit processTimerEvidence;
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference;
         phoenixBeam = phoenixAcceptance.beamCheck;
