@@ -9,6 +9,8 @@ defmodule NativeBinaryFastPaths do
     # Fields at the very end of the binary, where a wide window would overrun.
     tail = <<1, 2, 3, 4, 5>>
     IO.inspect({ends(tail), ends(<<9, 8>>), ends(<<>>)})
+    <<_::3, shifted_tail::binary-size(16), _::5>> = data
+    IO.inspect({trailing_fields(data), trailing_fields(shifted_tail)})
     <<_::3, odd::bitstring-size(30), _::7>> = <<255, 254, 253, 252, 251>>
     IO.inspect({bit_size(odd), widths_be(odd), widths_le(odd)})
     for skip <- 0..7, do: IO.inspect({skip, fused(skip(skip, data)), fused(skip(skip, <<255, 255, 255, 255, 255, 255, 255, 255, 255>>))})
@@ -57,6 +59,9 @@ defmodule NativeBinaryFastPaths do
   defp ends(<<a::big-signed-size(24), _::bitstring>>), do: {:three, a}
   defp ends(<<>>), do: :empty
   defp ends(_), do: :other
+
+  defp trailing_fields(<<_::binary-size(10), a::little-24, b::big-signed-24, rest::binary>>),
+    do: {a, b, rest}
 
   def literals do
     packet = :binary.copy(<<"AB", 3, "CD", 7, "EF", 255, 1>>, 3)

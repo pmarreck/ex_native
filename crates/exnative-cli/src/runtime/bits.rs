@@ -357,12 +357,19 @@ impl BitView<'_> {
                         .try_into()
                         .expect("checked eight-byte window"),
                 );
-                let raw = (word << bit) >> (64 - width);
-                if little {
-                    raw.swap_bytes() >> (64 - width)
-                } else {
-                    raw
-                }
+                Self::word_field(word, bit, width, little)
+            }
+            (_, 1..=56)
+                if (!little || width.is_multiple_of(8)) && self.bytes.len() >= 8 =>
+            {
+                // The field ends inside the backing bytes. A window that
+                // ends there can overlap the earlier bytes instead of
+                // loading the short final field one chunk at a time.
+                let start = self.bytes.len() - 8;
+                let word = u64::from_be_bytes(
+                    *self.bytes.last_chunk::<8>().expect("checked final window"),
+                );
+                Self::word_field(word, position - start * 8, width, little)
             }
             _ => self.integer_chunks(offset, width, little),
         };
@@ -371,6 +378,16 @@ impl BitView<'_> {
             ((value << shift) as i64) >> shift
         } else {
             value as i64
+        }
+    }
+
+    #[inline(always)]
+    fn word_field(word: u64, bit: usize, width: usize, little: bool) -> u64 {
+        let raw = (word << bit) >> (64 - width);
+        if little {
+            raw.swap_bytes() >> (64 - width)
+        } else {
+            raw
         }
     }
 
