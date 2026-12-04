@@ -13,7 +13,6 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 ## Reliability
 
 - [ ] Attribute the historical 90-second prefer-safe stall in cold `Raising.built/0` if matching evidence becomes available (the same fixture reproduces a Mix self-port wait fixed by `112260b`, context: docs/plan_context/check-timeouts.md).
-- [x] Fix Mix's self-deadlock on listener-port reuse and qualify the staged file-metadata increment against the backport (175 Nix and five host checks passed in 35m44s on the primary tree, 179 Nix and five host checks passed in 32m27s with staged metadata, done 2026-12-03 21:37 EST, commit 112260b).
 - [ ] Owner decision: enable Nix's ca-derivations here and on CI for early cutoff, so a program whose generated Rust is unchanged reuses its build after a compiler change (context: docs/plan_context/suite-time.md).
 - [ ] Explain the 90 s timeout of exnative check env-unknown-app in the prefer-safe project check on 2026-11-28 under heavy IO pressure; the cause remains unknown and per-thread deadline diagnostics are verified (on hold at owner request, 2026-11-30; context: docs/plan_context/check-timeouts.md).
 
@@ -23,6 +22,7 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 	- [ ] Finish the Erlang prerequisites for String, including Unicode chardata, and qualify the public String routes that consume the binary and normalization adapters (context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [ ] Finish Registry's unique and duplicate ETS routes, including selection, dispatch, locks, and cleanup (context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [ ] Make actor exit layouts converge when a process wraps a received failure reason, then qualify Task.await/1,2 against pinned BEAM (context: docs/plan_context/elixir-stdlib-dependencies.md).
+	- [x] Qualify duplicate-key Registry partitioning, reverse lookup across partitions, and dispatch in the caller (193 Nix and five host checks passed in 20m40s, done 2026-12-04 01:59 EST, commit 0e2995a).
 	- [x] Qualify :file.write/2 and IO.binwrite/1,2 on standard output and standard error, including binary iodata and pinned error reasons (191 Nix and five host checks passed in 22m44s, done 2026-12-04 01:38 EST, commit e8c972c).
 	- [x] Qualify lazy String.splitter/2,3 with compiled patterns and suspendable enumeration (189 Nix and five host checks passed in 21m17s, done 2026-12-04 01:16 EST, commit 1de2350).
 	- [x] Qualify String UTF-8 validation, invalid-byte repair, and byte slicing (187 Nix and five host checks passed in 25m15s, done 2026-12-04 00:55 EST, commit 8e7c751).
