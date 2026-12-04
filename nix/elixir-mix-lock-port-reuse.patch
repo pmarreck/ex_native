@@ -1,0 +1,69 @@
+Backport the port-file unlink and self-probe guard from Jonatan Kłosko.
+Upstream commit b703302cd1fc91dd1b2df51659daf9b8d6053776 (Apache-2.0).
+Retain the Elixir 1.20.5 lock directory and handoff protocol.
+
+--- a/lib/mix/lib/mix/sync/lock.ex
++++ b/lib/mix/lib/mix/sync/lock.ex
+@@ -174,9 +174,17 @@
+     port_path = Path.join(path, "port_#{port}")
+     os_pid = System.pid()
+ 
++    # A previous owner of this port may have linked its file to lock_N.
++    # Drop the name before writing so the old record keeps its contents.
++    case File.rm(port_path) do
++      :ok -> :ok
++      {:error, :enoent} -> :ok
++      {:error, reason} -> raise File.Error, reason: reason, action: "remove file", path: port_path
++    end
++
+     switch_file_create!(port_path, encode_lock_info(port, os_pid))
+ 
+-    case grab_lock(path, port_path, 0) do
++    case grab_lock(path, port_path, port, 0) do
+       {:ok, 0} ->
+         # We grabbed lock_0, so all good
+         %{socket: socket, path: path}
+@@ -197,7 +205,7 @@
+     end
+   end
+ 
+-  defp grab_lock(path, port_path, n) do
++  defp grab_lock(path, port_path, own_port, n) do
+     lock_path = Path.join(path, "lock_#{n}")
+ 
+     case File.ln(port_path, lock_path) do
+@@ -205,12 +213,12 @@
+         {:ok, n}
+ 
+       {:error, :eexist} ->
+-        case probe(lock_path) do
++        case probe(lock_path, own_port) do
+           {:ok, probe_socket, os_pid} ->
+             {:taken, probe_socket, os_pid}
+ 
+           {:error, _reason} ->
+-            grab_lock(path, port_path, n + 1)
++            grab_lock(path, port_path, own_port, n + 1)
+         end
+ 
+       {:error, :enoent} ->
+@@ -241,14 +249,18 @@
+     end
+   end
+ 
+-  defp probe(port_path) do
++  defp probe(port_path, own_port) do
+     with {:ok, port, os_pid} <- fetch_probe_port(port_path),
++         :ok <- ensure_peer_port(port, own_port),
+          {:ok, socket} <- connect(port),
+          {:ok, socket} <- await_probe_data(socket) do
+       {:ok, socket, os_pid}
+     end
+   end
+ 
++  defp ensure_peer_port(port, port), do: {:error, :ignore}
++  defp ensure_peer_port(_port, _own_port), do: :ok
++
+   defp fetch_probe_port(port_path) do
+     case switch_file_read(port_path) do
+       {:ok, data} ->

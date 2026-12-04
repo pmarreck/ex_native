@@ -56,7 +56,10 @@
       '';
       beam = pkgs.beam28Packages;
       otpRelease = pkgs.lib.versions.major beam.erlang.version;
-      elixir = beam.elixir_1_20;
+      withMixLockBackport = package: package.overrideAttrs (previous: {
+        patches = (previous.patches or [ ]) ++ [ ./nix/elixir-mix-lock-port-reuse.patch ];
+      });
+      elixir = withMixLockBackport beam.elixir_1_20;
       mathLibcExample = pkgs.runCommand "exnative-math-libc-example" {
         nativeBuildInputs = [ pkgs.binutils pkgs.gawk ];
       } ''
@@ -1732,11 +1735,18 @@
         bash ${./tests/suite/check.sh} ${./test} ${./.push-checks} ${./tests/suite/fake-nix.sh}
         touch "$out"
       '';
+      mixPortReuseCheck = pkgs.runCommand "exnative-mix-port-reuse-check-helper" {
+        nativeBuildInputs = [ pkgs.stdenv.cc ];
+      } ''
+        mkdir "$out"
+        cc -O2 -Wall -Wextra -Werror -fPIC -shared ${./tests/project/diagnostics/reuse-loopback-port.c} \
+          -o "$out/reuse.so" -ldl -pthread
+      '';
       projectLoadingPart = part: pkgs.runCommand "exnative-project-loading-${part}" {
         nativeBuildInputs = tools ++ [ compiler ];
       } ''
         start=$SECONDS
-        bash ${./tests/project + "/${part}.sh"} ${./tests/cli-helpers.sh} ${./tests/project} "$out" ${bigintVendor} ${./frontend} ${actorBigintVendor}
+        bash ${./tests/project + "/${part}.sh"} ${./tests/cli-helpers.sh} ${./tests/project} "$out" ${bigintVendor} ${./frontend} ${actorBigintVendor}${pkgs.lib.optionalString (part == "exceptions") " ${mixPortReuseCheck}/reuse.so"}
         printf 'project-loading ${part}: %ds wall time\n' "$((SECONDS - start))"
       '';
       # Discover every part, so adding a section cannot omit it from the gate.
@@ -2410,16 +2420,17 @@
       macosRustFlags = [ "-Clinker=cc" "-Clink-arg=-Wl,-adhoc_codesign" "-Clink-arg=-Wl,-dead_strip_dylibs" ];
       macosRust = darwin.rust-bin.fromRustupToolchain (rustSpec // { targets = [ macosArm64Target ]; });
       macosBeam = darwin.beamMinimal28Packages;
+      macosElixir = withMixLockBackport macosBeam.elixir_1_20;
       macosPortableOtp = import ./nix/portable-macos-otp.nix {
         pkgs = darwin;
-        elixir = macosBeam.elixir_1_20;
+        elixir = macosElixir;
         erlang = macosBeam.erlang;
       };
       macosPortableRust = import ./nix/sdk-rust-darwin.nix { pkgs = darwin; inherit rustSpec; };
       macosPortableFrontendCheck = import ./nix/macos-sdk-frontend-check.nix {
         pkgs = darwin;
         portableOtp = macosPortableOtp;
-        elixirVersion = macosBeam.elixir_1_20.version;
+        elixirVersion = macosElixir.version;
         erlangVersion = macosBeam.erlang.version;
         stockSentinel = "${macosBeam.erlang}/lib/erlang/erts-16.4.0.7/bin/beam.smp";
       };
@@ -2460,7 +2471,7 @@
         pkgs = darwin;
         rust = macosRust;
         compiler = macosArm64Compiler;
-        elixir = macosBeam.elixir_1_20;
+        elixir = macosElixir;
         erlang = macosBeam.erlang;
         frontend = ./frontend;
         vendor = sdkVendor;
@@ -2484,7 +2495,7 @@
         report "''${crypto[0]}" >"$out/crypto-dylibs.txt"
         grep -q '<nix>:' "$out/beam-dylibs.txt"
         grep -q '<nix>:openssl' "$out/crypto-dylibs.txt"
-        head -1 ${macosBeam.elixir_1_20}/bin/elixir |
+        head -1 ${macosElixir}/bin/elixir |
           sed -E 's@/nix/store/[a-z0-9]+-@<nix>:@g' >"$out/elixir-shebang.txt"
       '';
       windowsHostCompiler = arch: import ./nix/windows-compiler-host.nix {

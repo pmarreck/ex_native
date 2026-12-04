@@ -2,7 +2,7 @@
 # The project-loading check, part exceptions: structs, exceptions and their
 # reports, rescues, unreachable code, actor exceptions, and target
 # diagnostics.
-# Usage: exceptions.sh HELPERS FIXTURES OUT VENDOR FRONTEND ACTOR_VENDOR
+# Usage: exceptions.sh HELPERS FIXTURES OUT VENDOR FRONTEND ACTOR_VENDOR PORT_REUSE
 source "$2/common.sh" "$@" || exit
 test_env+=(MIX_ENV=dev)
 cp -r --no-preserve=mode,ownership "$fixtures/erlangdep" "$erlangdep" || exit
@@ -17,6 +17,27 @@ pushd "$erlangdep" >/dev/null || exit
 run 0 mix run --no-start --no-compile -e 'Raising.built()'
 expect_bytes "$stdout" "$built_expected"
 popd >/dev/null || exit
+
+# The first ephemeral listener is Mix PubSub. Force the compiler to reuse
+# its first build-lock port when it needs the same lock again.
+mkdir "$work/reuse-build" || exit
+cp -r --no-preserve=mode,ownership "$fixtures/erlangdep" "$work/reuse-build/erlangdep" || exit
+deadline_beam_dump=1 deadline_mix_lock_report="$fixtures/diagnostics/mix-lock-report.sh" \
+    run 0 env LD_PRELOAD="$7" EXN_REUSE_LOOPBACK_REFERENCE=2 \
+    EXN_REUSE_LOOPBACK_RECEIPT="$work/reuse-bind.tsv" \
+    exnative emit-rust "$work/reuse-build/erlangdep" --native --entry Raising.built/0 \
+    --diagnostics json --out-dir "$work/reuse-build/erl-built"
+check_json 'all(.[]; .severity != "error")'
+awk -F '\t' '
+    $1 == "first" {pid = $2; port = $3}
+    $1 == "reused" && $2 == pid && $3 == port && port > 0 {reused = 1}
+    END {exit !reused}
+' "$work/reuse-bind.tsv" || die 'the cold compiler did not reuse its build-lock port'
+build_generated reuse-build/erl-built
+run 0 env -i PATH=/unavailable "$work/reuse-build/erl-built/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$built_expected"
+mkdir -p "$out" && cp "$work/reuse-bind.tsv" "$out/reuse-bind.tsv" || exit
+
 for entry in missing_key near_keyword near_map overdrawn overdrawn_message keyword_match; do
     erl_build "raise-$entry" --entry "Raising.$entry/0"
     run 1 env -i PATH=/unavailable "$work/raise-$entry/target/x86_64-unknown-linux-musl/release/exnative-application"

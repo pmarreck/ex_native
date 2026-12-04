@@ -35,6 +35,8 @@ pkgs.runCommand "exnative-windows-amd64-frontend-fixture" {
   unzip -q ${otp} 'bin/*' 'erts-*/bin/*' 'lib/*/ebin/*' 'lib/*/priv/*' 'releases/*' 'INSTALL.txt' \
     -x '*.pdb' '*/beam.debug.smp.dll' -d "$sdk/erlang"
   unzip -q ${elixirZip} 'bin/*' 'lib/*/ebin/*' -d "$sdk/elixir"
+  install -m644 ${elixir}/lib/elixir/lib/mix/ebin/Elixir.Mix.Sync.Lock.beam \
+    "$sdk/elixir/lib/mix/ebin/Elixir.Mix.Sync.Lock.beam"
   test -f "$sdk/elixir/bin/elixir.bat"
   test -f "$sdk/erlang/bin/erl.exe"
   erts=("$sdk/erlang"/erts-*/bin/beam.smp.dll)
