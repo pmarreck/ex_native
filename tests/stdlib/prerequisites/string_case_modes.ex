@@ -23,12 +23,20 @@ defmodule NativeStringCaseModesContract do
     IO.inspect({String.upcase("", :unsupported), String.downcase("", 17)})
     IO.inspect(bad_upcase())
     IO.inspect(bad_downcase())
+    for text <- ["", "x", "Σ", "i", "i̇", "ßΣ", <<255>>, <<255, 97>>],
+        mode <- [:unsupported, 17] do
+      IO.inspect(invalid_capitalize(text, mode), binaries: :as_binaries)
+    end
     :ok
   end
 
   defp check(text) do
     for mode <- [:default, :ascii, :greek, :turkic] do
-      IO.inspect({mode, String.upcase(text, mode), String.downcase(text, mode)}, binaries: :as_binaries)
+      IO.inspect(
+        {mode, String.upcase(text, mode), String.downcase(text, mode), String.capitalize(text, mode)},
+        binaries: :as_binaries,
+        width: :infinity
+      )
     end
   end
 
@@ -40,6 +48,12 @@ defmodule NativeStringCaseModesContract do
 
   defp bad_downcase do
     String.downcase("x", 17)
+  rescue
+    FunctionClauseError -> :function_clause
+  end
+
+  defp invalid_capitalize(text, mode) do
+    String.capitalize(text, mode)
   rescue
     FunctionClauseError -> :function_clause
   end

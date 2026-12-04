@@ -10080,13 +10080,7 @@ impl Analyzer<'_> {
                             let method = match transform {
                                 StringCaseTransform::Lower => "downcase",
                                 StringCaseTransform::Upper => "upcase",
-                                StringCaseTransform::Capitalize => {
-                                    return Err(self.reject(
-                                        "EXN-UNSUPPORTED",
-                                        "native String.capitalize/2 requires a literal :default, :ascii, :greek, or :turkic mode",
-                                        &option.span,
-                                    ));
-                                }
+                                StringCaseTransform::Capitalize => "capitalize",
                             };
                             let helper = FunctionId::new("ExNative.Native.StringCase", method, 2);
                             return self.lower_call(helper, None, vec![value, option], span);

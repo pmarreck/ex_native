@@ -805,7 +805,7 @@
         cp "$report" "$out/reachability.json"
       '';
       stringCaseModesApp = applicationFor ./tests/stdlib/prerequisites "string_case_modes"
-        "NativeStringCaseModesContract.main/0" bigintVendor;
+        "NativeStringCaseModesContract.main/0" bigintGraphemeVendor;
       stringCaseModesEvidence = pkgs.runCommand "exnative-string-case-modes-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -824,7 +824,7 @@
         jq -e '
           .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
           (.adapters | has("String.upcase/1") and has("String.upcase/2") and
-            has("String.downcase/1") and has("String.downcase/2"))
+            has("String.downcase/1") and has("String.downcase/2") and has("String.capitalize/2"))
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
