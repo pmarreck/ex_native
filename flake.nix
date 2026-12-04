@@ -2335,6 +2335,50 @@
         ' "$report"
         cp "$report" "$out/process-io-read-eof/reachability.json"
       '';
+      ioOptionsApp = applicationFor ./tests/stdlib/prerequisites "io_options"
+        "NativeIOOptionsContract.standard/0" bigintVendor;
+      actorIOOptionsApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "io_options"
+        "NativeIOOptionsContract.actors/0" { actorVendor = actorBigintVendor; };
+      ioOptionsEvidence = pkgs.runCommand "exnative-io-options-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        compare_options() {
+          local entry=$1 program=$2 workers=$3
+          local prefix="$out/$entry-$workers"
+          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
+            -r ${./tests/stdlib/prerequisites/io_options.ex} \
+            -e "NativeIOOptionsContract.$entry()" < /dev/null > "$prefix.beam" 2> "$prefix.beam.stderr"
+          test ! -s "$prefix.beam.stderr"
+          if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" "$program" \
+            < /dev/null > "$prefix.native" 2> "$prefix.native.stderr" || [[ -s "$prefix.native.stderr" ]]; then
+            cat "$prefix.native.stderr" >&2
+            exit 1
+          fi
+          diff -u "$prefix.beam" "$prefix.native"
+        }
+        compare_options standard ${ioOptionsApp} 2
+        for workers in 1 2 4; do
+          compare_options actors ${actorIOOptionsApp} "$workers"
+        done
+        report=${ioOptionsApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.functions | has("io.getopts/0") and has("io.getopts/1")) and
+          (.adapters | has("exnative_bif.stdio_is_terminal/1"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+        report=${actorIOOptionsApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.functions | has("io.getopts/0") and has("io.getopts/1")) and
+          (.adapters | has("exnative_bif.io_input_device/1") and has("erlang.monitor/2"))
+        ' "$report"
+        mkdir "$out/actors"
+        cp "$report" "$out/actors/reachability.json"
+      '';
       binaryInputApps = builtins.listToAttrs (map (entry: {
         name = entry;
         value = applicationFor ./tests/stdlib/prerequisites "binary_input"
@@ -5480,7 +5524,7 @@
         inherit etsTablesEvidence;
         inherit registryUniqueEvidence registryStartupEvidence;
         inherit registryDuplicateEvidence registryKeyPartitionEvidence;
-        inherit taskLifecycleEvidence taskAwaitEvidence taskYieldIgnoreEvidence standardInputEvidence binaryInputEvidence;
+        inherit taskLifecycleEvidence taskAwaitEvidence taskYieldIgnoreEvidence standardInputEvidence binaryInputEvidence ioOptionsEvidence;
         inherit registryListenersEvidence;
         inherit registryLockEvidence registryTypedLockEvidence;
         inherit processTimerEvidence;

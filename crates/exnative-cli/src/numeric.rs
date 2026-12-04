@@ -644,6 +644,7 @@ impl Proof<'_> {
             | ExprKind::WorkingDirectory(_)
             | ExprKind::HomeDirectory { .. }
             | ExprKind::ReadFile { .. }
+            | ExprKind::StdioIsTerminal(_)
             | ExprKind::StandardInput { .. }
             | ExprKind::OsEnvironmentList(_)
             | ExprKind::ListDirectory { .. }

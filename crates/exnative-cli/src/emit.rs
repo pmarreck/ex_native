@@ -4903,6 +4903,13 @@ fn expression<'a>(
             )
             .unwrap();
         }
+        ExprKind::StdioIsTerminal(stream) => {
+            write!(
+                rust,
+                "if std::io::IsTerminal::is_terminal(&std::io::{stream}()) {{ \"true\" }} else {{ \"false\" }}"
+            )
+            .unwrap();
+        }
         ExprKind::StandardInput {
             prompt,
             count,

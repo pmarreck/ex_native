@@ -8,6 +8,35 @@ defmodule ExNative.Std.Erlang.Io do
   @compile {:no_warn_undefined, {ExNative.Native.StandardInput, :read_line, 1}}
   @compile {:no_warn_undefined, {ExNative.Native.StandardInput, :read_chars, 2}}
   @compile {:no_warn_undefined, {:exnative_bif, :io_input_device, 1}}
+  @compile {:no_warn_undefined, {:exnative_bif, :stdio_is_terminal, 1}}
+
+  def getopts, do: getopts(:standard_io)
+
+  def getopts(device) when is_atom(device) or is_pid(device) do
+    case :exnative_bif.io_input_device(device) do
+      :standard_io -> standard_options()
+      :standard_error -> [encoding: :unicode, onlcr: false, log: :none]
+      pid when is_pid(pid) -> request(pid, :getopts)
+      _ -> {:error, :arguments}
+    end
+  end
+
+  defp standard_options do
+    stdout = :exnative_bif.stdio_is_terminal(:stdout)
+
+    [
+      expand_fun: false,
+      echo: false,
+      line_history: false,
+      log: :none,
+      binary: true,
+      encoding: :unicode,
+      terminal: stdout,
+      stdout: stdout,
+      stderr: :exnative_bif.stdio_is_terminal(:stderr),
+      stdin: :exnative_bif.stdio_is_terminal(:stdin)
+    ]
+  end
 
   def get_line(prompt), do: get_line(:standard_io, prompt)
 

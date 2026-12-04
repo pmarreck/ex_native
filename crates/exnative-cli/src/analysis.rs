@@ -291,6 +291,7 @@ pub enum Adapter {
         device: bool,
     },
     StandardFileWrite,
+    StdioIsTerminal,
     StandardInput {
         count: bool,
         latin1: bool,
@@ -700,6 +701,7 @@ impl Adapter {
             ("IO", "puts", 1) => Some(Self::Puts { device: false }),
             ("IO", "puts", 2) => Some(Self::Puts { device: true }),
             ("file", "write", 2) => Some(Self::StandardFileWrite),
+            ("exnative_bif", "stdio_is_terminal", 1) => Some(Self::StdioIsTerminal),
             ("ExNative.Native.StandardInput", "read_line", 1) => Some(Self::StandardInput {
                 count: false,
                 latin1: false,
@@ -1498,6 +1500,7 @@ impl Adapter {
             Self::Puts { device: false } => "IO.puts/1",
             Self::Puts { device: true } => "IO.puts/2",
             Self::StandardFileWrite => "file.write/2",
+            Self::StdioIsTerminal => "exnative_bif.stdio_is_terminal/1",
             Self::StandardInput {
                 count: false,
                 latin1: false,
@@ -2044,6 +2047,7 @@ impl Adapter {
         match self {
             Self::StandardFileWrite => "binary-standard-device-output",
             Self::StandardInput { .. } => "standard-input",
+            Self::StdioIsTerminal => "standard-io-terminal",
             Self::Puts { device: false } | Self::WriteChars { device: false, .. } => "stdout",
             Self::Puts { device: true } | Self::WriteChars { device: true, .. } => {
                 "explicit-io-device"
@@ -3313,6 +3317,7 @@ impl TypedExpr {
             | ExprKind::Bitstring { .. }
             | ExprKind::BitBuild(_)
             | ExprKind::Atom(_)
+            | ExprKind::StdioIsTerminal(_)
             | ExprKind::Integer(_)
             | ExprKind::LargeInteger(_)
             | ExprKind::Float(_)
@@ -4076,6 +4081,7 @@ pub enum ExprKind {
         ok: Type,
         error: Type,
     },
+    StdioIsTerminal(&'static str),
     StandardInput {
         prompt: Box<TypedExpr>,
         count: Option<Box<TypedExpr>>,
@@ -8558,6 +8564,22 @@ impl Analyzer<'_> {
                 }
                 let helper = FunctionId::new("ExNative.Native.BinaryDevice", "file_write", 2);
                 return self.lower_call(helper, None, arguments, span);
+            }
+            Adapter::StdioIsTerminal => {
+                let stream = args.next().expect("standard I/O stream");
+                let fd = match &stream.kind {
+                    ExprKind::Atom(name) if name == "stdin" => "stdin",
+                    ExprKind::Atom(name) if name == "stdout" => "stdout",
+                    ExprKind::Atom(name) if name == "stderr" => "stderr",
+                    _ => {
+                        return Err(self.reject(
+                            "EXN-TYPE",
+                            "standard I/O terminal detection requires a literal :stdin, :stdout, or :stderr",
+                            &stream.span,
+                        ));
+                    }
+                };
+                (Type::Atom, ExprKind::StdioIsTerminal(fd))
             }
             Adapter::StandardInput { count, latin1 } => {
                 let prompt = args.next().expect("standard input prompt");
