@@ -2083,6 +2083,8 @@
         "NativeStandardInputContract.malformed/0" bigintVendor;
       inputBufferBoundaryApp = applicationFor ./tests/stdlib/prerequisites "standard_input"
         "NativeStandardInputContract.buffer_boundary/0" bigintVendor;
+      publicReadsApp = applicationFor ./tests/stdlib/prerequisites "standard_input"
+        "NativeStandardInputContract.public_reads/0" bigintVendor;
       actorInputApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "standard_input"
         "NativeStandardInputContract.actors/0" { actorVendor = actorBigintVendor; };
       standardInputEvidence = pkgs.runCommand "exnative-standard-input-evidence" {
@@ -2095,6 +2097,7 @@
         printf 'aéBC\r\nλxy\nlast\r\nZ' > "$out/main.input"
         printf '\303(\377xx\n' > "$out/malformed.input"
         printf '%1023s🧪\r\n' "" > "$out/buffer_boundary.input"
+        printf 'éxY\r\nlast\né' > "$out/public_reads.input"
         compare_input() {
           entry=$1
           program=$2
@@ -2111,6 +2114,7 @@
         compare_input main ${standardInputApp}
         compare_input malformed ${malformedInputApp}
         compare_input buffer_boundary ${inputBufferBoundaryApp}
+        compare_input public_reads ${publicReadsApp}
         coordinated_input() {
           label=$1
           shift
@@ -2154,6 +2158,12 @@
         jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' \
           ${inputBufferBoundaryApp.src}/reachability.json
         cp ${inputBufferBoundaryApp.src}/reachability.json "$out/buffer-boundary.reachability.json"
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.functions | has("IO.read/1") and has("IO.read/2") and has("IO.iodata_empty?/1"))
+        ' ${publicReadsApp.src}/reachability.json
+        mkdir "$out/public-reads"
+        cp ${publicReadsApp.src}/reachability.json "$out/public-reads/reachability.json"
         jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' \
           ${actorInputApp.src}/reachability.json
         cp ${actorInputApp.src}/reachability.json "$out/actor.reachability.json"

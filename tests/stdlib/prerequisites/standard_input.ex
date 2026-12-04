@@ -33,6 +33,25 @@ defmodule NativeStandardInputContract do
     IO.inspect(:io.get_line(""))
   end
 
+  def public_reads do
+    IO.inspect({:zero, IO.read(0)})
+    IO.inspect({:one, IO.read(1)})
+    IO.inspect({:two, IO.read(:stdio, 2)})
+    IO.inspect({:crlf, IO.read(:line)})
+    IO.inspect({:line, IO.read(:standard_io, :line)})
+    IO.inspect({:end_of_file, IO.read(:eof)})
+    IO.inspect({:line_eof, IO.read(:line)})
+    IO.inspect({:count_eof, IO.read(:stdio, 0)})
+    IO.inspect({:unknown_device, IO.read(:exnative_text_input_missing, 1)})
+    IO.inspect({:stderr_line, IO.read(:stderr, :line)})
+    IO.inspect({:stderr_count, IO.read(:stderr, 2)})
+    IO.inspect(IO.iodata_empty?([[<<>>], [], [<<>> | <<>>]]))
+    IO.inspect(IO.iodata_empty?([[] | <<1>>]))
+    IO.inspect(IO.iodata_empty?([[], 0 | <<>>]))
+    IO.inspect(IO.iodata_empty?(<<1::1>>))
+    IO.inspect(IO.iodata_empty?(:invalid))
+  end
+
   def actors do
     parent = self()
 

@@ -70,6 +70,21 @@ defmodule ExNative.Std.IO do
     file_data(:file.read(standard_device(device), count))
   end
 
+  def read(mode), do: read(:stdio, mode)
+
+  def read(device, :line), do: :io.get_line(standard_device(device), [])
+
+  def read(device, :eof), do: read_to_end(standard_device(device), [], [])
+
+  def read(device, count) when is_integer(count) and count >= 0 do
+    :io.get_chars(standard_device(device), [], count)
+  end
+
+  def iodata_empty?(<<>>), do: true
+  def iodata_empty?([]), do: true
+  def iodata_empty?([head | tail]), do: iodata_empty?(head) and iodata_empty?(tail)
+  def iodata_empty?(_), do: false
+
   defp file_data({:ok, binary}), do: binary
   defp file_data(other), do: other
 
@@ -84,7 +99,7 @@ defmodule ExNative.Std.IO do
 
   defp read_to_end(device, prompt, lines) do
     case :io.get_line(device, prompt) do
-      line when is_binary(line) -> read_to_end(device, "", [line | lines])
+      line when is_binary(line) -> read_to_end(device, [], [line | lines])
       :eof when lines == [] -> :eof
       :eof -> :erlang.iolist_to_binary(:lists.reverse(lines))
       error -> error
