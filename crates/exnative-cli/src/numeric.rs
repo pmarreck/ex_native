@@ -623,6 +623,7 @@ impl Proof<'_> {
             | ExprKind::ListIntegerKeySort(_)
             | ExprKind::ListFloatParse(_)
             | ExprKind::ListAtomParse { .. }
+            | ExprKind::BinaryAtom(_)
             | ExprKind::BinaryCopy(..)
             | ExprKind::Project { .. }
             | ExprKind::Struct(_)

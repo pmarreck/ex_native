@@ -1365,6 +1365,34 @@
       '';
       tupleUpdateApp = applicationFor ./tests/stdlib/native "dynamic_setelement"
         "NativeTupleUpdateContract.main/0" bigintVendor;
+      binaryAtomApp = applicationFor ./tests/stdlib/prerequisites "binary_atoms"
+        "BinaryAtomContract.main/0" bigintVendor;
+      binaryAtomBare = applicationFor ./tests/stdlib/prerequisites "binary_atoms"
+        "BinaryAtomContract.bare/0" null;
+      binaryAtomActor = applicationTargetWith "actor" ./tests/stdlib/prerequisites "binary_atoms"
+        "BinaryAtomContract.actor/0" { actorVendor = actorBigintVendor; };
+      binaryAtomEvidence = pkgs.runCommand "exnative-binary-atom-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        elixirc -o beam-atoms ${./tests/stdlib/prerequisites/binary_atoms.ex}
+        timeout 120 elixir -pa beam-atoms -e 'BinaryAtomContract.main()' -- native_binary_default_中 > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${binaryAtomApp} native_binary_default_中 > "$out/native.out"
+        diff -au "$out/beam.out" "$out/native.out"
+        timeout 120 env -i PATH=/unavailable ${binaryAtomBare}
+        timeout 120 elixir -pa beam-atoms -e 'BinaryAtomContract.actor()' > "$out/beam-actor.out"
+        timeout 120 env -i PATH=/unavailable ${binaryAtomActor} > "$out/actor.out"
+        diff -u "$out/beam-actor.out" "$out/actor.out"
+        for report in ${binaryAtomApp.src}/reachability.json ${binaryAtomBare.src}/reachability.json ${binaryAtomActor.src}/reachability.json; do
+          jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' "$report"
+        done
+        cp ${binaryAtomApp.src}/reachability.json "$out/reachability.json"
+        jq -e '.adapters | has("erlang.binary_to_atom/1") and has("erlang.binary_to_atom/2") and
+          has("erlang.binary_to_existing_atom/1") and has("erlang.binary_to_existing_atom/2") and
+          has("String.to_atom/1") and has("String.to_existing_atom/1")' "$out/reachability.json"
+      '';
       tupleUpdateEvidence = pkgs.runCommand "exnative-tuple-update-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -4608,6 +4636,7 @@
         inherit processInfoEvidence;
         inherit processSpawnEvidence;
         inherit uniqueIntegerEvidence;
+        inherit binaryAtomEvidence;
         inherit tupleUpdateEvidence;
         inherit systemInformationEvidence;
         inherit operatingSystemClockEvidence;

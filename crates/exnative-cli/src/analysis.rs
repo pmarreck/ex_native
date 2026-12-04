@@ -4,6 +4,8 @@ mod application;
 pub mod atom_words;
 pub use actor_timer::{TimerCall, TimerOperation};
 pub use filename::Filename;
+mod binary_atoms;
+pub use binary_atoms::{BinaryAtomCall, BinaryAtomOperation};
 mod binary_functions;
 mod bit_build;
 mod bit_fold;
@@ -456,6 +458,7 @@ pub enum Adapter {
     ParseAtomChars {
         existing: bool,
     },
+    BinaryAtom(BinaryAtomOperation),
     ParseIntegerPrefix {
         explicit: bool,
     },
@@ -1174,6 +1177,14 @@ impl Adapter {
             ("List", "to_existing_atom", 1) | ("erlang", "list_to_existing_atom", 1) => {
                 Some(Self::ParseAtomChars { existing: true })
             }
+            (
+                module @ ("String" | "erlang"),
+                name @ ("to_atom"
+                | "to_existing_atom"
+                | "binary_to_atom"
+                | "binary_to_existing_atom"),
+                arity,
+            ) => BinaryAtomOperation::resolve(module, name, arity).map(Self::BinaryAtom),
             ("erlang", "monotonic_time", 0) => Some(Self::ClockTime {
                 clock: Clock::Monotonic,
                 unit: false,
@@ -1789,6 +1800,7 @@ impl Adapter {
             Self::ParseFloatChars => "List.to_float/1",
             Self::ParseAtomChars { existing: false } => "List.to_atom/1",
             Self::ParseAtomChars { existing: true } => "List.to_existing_atom/1",
+            Self::BinaryAtom(operation) => operation.name(),
             Self::ParseIntegerPrefix { explicit: false } => "Integer.parse/1",
             Self::ParseIntegerPrefix { explicit: true } => "Integer.parse/2",
             Self::FormatInteger => "Integer.to_string/1",
@@ -2067,6 +2079,7 @@ impl Adapter {
             | Self::ParseIntegerChars { .. } => "integer-parsing",
             Self::ParseFloatChars => "charlist-float-parsing",
             Self::ParseAtomChars { .. } => "charlist-atom-parsing",
+            Self::BinaryAtom(_) => "binary-atom-parsing",
             Self::FormatInteger
             | Self::FormatIntegerRadix
             | Self::FormatIntegerCharlist
@@ -2975,6 +2988,9 @@ impl TypedExpr {
             | ExprKind::IntegerPrefix { value, radix, .. } => {
                 (from_ref(value.as_ref()), &[], radix.as_deref())
             }
+            ExprKind::BinaryAtom(BinaryAtomCall {
+                value, encoding, ..
+            }) => (from_ref(value.as_ref()), &[], encoding.as_deref()),
             ExprKind::IntegerBinary(_, left, right)
             | ExprKind::FloatBinary(_, left, right)
             | ExprKind::DynamicTupleElement {
@@ -3790,6 +3806,7 @@ pub enum ExprKind {
         value: Box<TypedExpr>,
         existing: bool,
     },
+    BinaryAtom(BinaryAtomCall),
     ListDedup {
         value: Box<TypedExpr>,
         domain: ListDomain,
@@ -11122,6 +11139,19 @@ impl Analyzer<'_> {
                         value: Box::new(value),
                         existing,
                     },
+                )
+            }
+            Adapter::BinaryAtom(operation) => {
+                let value = args.next().expect("resolved atom binary argument");
+                let encoding = args.next().map(Box::new);
+                self.record_capability("unicode-atom", operation.name());
+                (
+                    Type::Atom,
+                    ExprKind::BinaryAtom(BinaryAtomCall {
+                        operation,
+                        value: Box::new(value),
+                        encoding,
+                    }),
                 )
             }
             Adapter::Join { .. } | Adapter::IodataToBinary => {

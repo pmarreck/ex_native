@@ -1,6 +1,7 @@
 mod actor_frames;
 mod app_env;
 mod application;
+mod binary_atoms;
 mod binary_pattern;
 mod bit_build;
 mod case;
@@ -122,6 +123,7 @@ struct Representation<'a> {
     transfer_type: Type,
     match_exception_terms: &'a [Type],
     atom_words: &'a Domains,
+    atom_table: bool,
     suspending: &'a BTreeSet<FunctionId>,
     boxed_futures: &'a BTreeSet<FunctionId>,
     asynchronous_push: bool,
@@ -405,6 +407,10 @@ pub fn package(
         .contains_key("exception-message");
     let match_exception_terms = program.match_exception_terms();
     let finite_atom_words = !program.atom_words.is_empty();
+    let binary_atoms = capabilities.contains_key("binary-atom-parsing");
+    let charlist_atoms = capabilities.contains_key("charlist-atom-parsing");
+    let atom_table = ets_projection || charlist_atoms || binary_atoms;
+    let interned_atom_words = atom_table && finite_atom_words;
     let (actor_frames, native_arithmetic, native_float_multiply) = actor_frames::collect(program);
     let compiled_frame_files = program
         .functions
@@ -521,6 +527,7 @@ pub fn package(
         transfer_type: program.transfer_type,
         match_exception_terms: &match_exception_terms,
         atom_words: &program.atom_words,
+        atom_table,
         suspending: &program.suspending,
         boxed_futures: &program.boxed_futures,
         asynchronous_push: false,
@@ -598,6 +605,8 @@ pub fn package(
         || scalar_inspection
         || exception_message
         || finite_atom_words
+        || binary_atoms
+        || charlist_atoms
         || binary_part
         || binary_copy
         || trim_pattern
@@ -637,7 +646,7 @@ pub fn package(
         }
         rust.push_str("\n}\n");
     }
-    if split_words || trim_whitespace {
+    if split_words || trim_whitespace || interned_atom_words {
         rust.push_str(include_str!("runtime/whitespace.rs"));
         rust.push('\n');
     }
@@ -1201,13 +1210,14 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     {
         rust.push_str(include_str!("runtime/float_chars.rs"));
     }
-    if ets_projection
-        || program
-            .reachability
-            .capabilities
-            .contains_key("charlist-atom-parsing")
-    {
+    if atom_table {
         emit_atom_table(&mut rust, program);
+    }
+    if binary_atoms || interned_atom_words {
+        rust.push_str(include_str!("runtime/binary_atoms.rs"));
+    }
+    if interned_atom_words {
+        rust.push_str(include_str!("runtime/atom_words.rs"));
     }
     if ets_ordered
         || ets_match_spec
@@ -5335,6 +5345,12 @@ fn expression<'a>(
             rust.push_str("))");
         }
         ExprKind::AtomWords(value) => {
+            if representation.atom_table {
+                rust.push_str("intern_atom_words((");
+                expression(value, indices, rust, line, mappings, representation);
+                rust.push_str(").as_bytes())?");
+                return;
+            }
             rust.push_str("{ let _words = ");
             expression(value, indices, rust, line, mappings, representation);
             rust.push_str("; match _words.as_bytes() { ");
@@ -5730,6 +5746,15 @@ fn expression<'a>(
             expression(value, indices, rust, line, mappings, representation);
             let chars = charlist_values("_chars", value.ty, true, representation);
             write!(rust, "; parse_charlist_atom({chars}, {existing})? }}").unwrap();
+        }
+        ExprKind::BinaryAtom(call) => {
+            rust.push_str("{ let _atom_input = ");
+            expression(&call.value, indices, rust, line, mappings, representation);
+            if let Some(encoding) = &call.encoding {
+                rust.push_str("; let _atom_encoding = ");
+                expression(encoding, indices, rust, line, mappings, representation);
+            }
+            write!(rust, "; {} }}", binary_atoms::parse(call, representation)).unwrap();
         }
         ExprKind::IntegerRadix {
             operation,
@@ -9444,6 +9469,7 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
     for (variant, tag) in [
         (arithmetic.as_str(), "badarith"),
         ("CondClause", "cond_clause"),
+        ("SystemLimit", "system_limit"),
         (
             "NonAtomArgument | RuntimeError::MathArgument(..) | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..) | RuntimeError::BifArgument(_) | RuntimeError::InvalidChardata",
             "badarg",
