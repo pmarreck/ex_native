@@ -804,6 +804,40 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
+      stringEdgesApp = applicationFor ./tests/stdlib/prerequisites "string_edges"
+        "NativeStringEdgesContract.main/0" bigintVendor;
+      stringEdgesBare = applicationFor ./tests/stdlib/prerequisites "string_edges"
+        "NativeStringEdgesContract.bare/0" bigintVendor;
+      stringEdgesEvidence = pkgs.runCommand "exnative-string-edges-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_edges.ex} \
+          -e 'NativeStringEdgesContract.main()' > "$out/beam.out" 2> "$out/beam.stderr"
+        test ! -s "$out/beam.stderr"
+        timeout 120 env -i PATH=/unavailable ${stringEdgesApp} \
+          > "$out/native.out" 2> "$out/native.stderr"
+        test ! -s "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        timeout 120 env -i PATH=/unavailable ${stringEdgesBare} \
+          > "$out/bare.out" 2> "$out/bare.stderr"
+        test ! -s "$out/bare.stderr"
+        printf '%s' '→→→→' | cmp - "$out/bare.out"
+        report=${stringEdgesApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.functions | has("String.replace_leading/3") and has("String.replace_trailing/3") and
+           has("String.replace_suffix/3")) and
+          (.adapters | has("String.replace_prefix/3") and has("String.trim_leading/2") and
+           has("String.trim_trailing/2") and has("binary.copy/2"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+        jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.functions | has("String.replace_trailing/3"))' ${stringEdgesBare.src}/reachability.json
+      '';
       ioWriteApp = applicationWith ./tests/stdlib/prerequisites "io_write"
         "NativeIoWriteContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
       bareIoWriteApp = applicationFor ./tests/stdlib/prerequisites "io_write"
@@ -4885,7 +4919,7 @@
         inherit unicodeGraphemeEvidence;
         inherit unicodeTitlecaseEvidence;
         inherit stringCapitalizeEvidence;
-        inherit binaryDeviceEvidence ioWriteEvidence;
+        inherit binaryDeviceEvidence ioWriteEvidence stringEdgesEvidence;
         inherit stdlibInventory elixirStdlibInventory;
         inherit processAliasEvidence;
         inherit processMonitorEvidence;
