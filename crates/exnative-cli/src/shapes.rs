@@ -593,6 +593,7 @@ impl Shapes {
                     })
             }
             Some(Shape::List(None)) => true,
+            Some(Shape::ActorPid | Shape::ActorReference) => true,
             Some(Shape::Function { remote: true, .. }) => self.function_inspection(ty).is_some(),
             None if ty == Type::BinaryList => {
                 self.inspect_layouts(Type::Binary, layouts, sorted_maps, custom)

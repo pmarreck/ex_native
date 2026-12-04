@@ -1238,6 +1238,12 @@ pub struct ActorReference {
     value: u64,
 }
 
+impl std::fmt::Display for ActorReference {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "#Reference<0.0.{}.{}>", self.runtime, self.value)
+    }
+}
+
 #[cfg(feature = "actor-ets")]
 impl ActorReference {
     pub fn from_identity([runtime, value]: [u64; 2]) -> Self {

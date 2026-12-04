@@ -1925,6 +1925,35 @@
         "NativeRegistryCleanupContract.main/0" { actorVendor = actorBigintVendor; };
       registryLockApp = applicationTargetWith "actor" ./tests/stdlib/native "registry_lock"
         "NativeRegistryLockContract.main/0" { actorVendor = actorBigintVendor; };
+      taskLifecycleApp = applicationTargetWith "actor" ./tests/stdlib/native "task_lifecycle"
+        "NativeTaskLifecycleContract.main/0" { actorVendor = actorBigintVendor; };
+      taskLifecycleEvidence = pkgs.runCommand "exnative-task-lifecycle-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/native/task_lifecycle.ex} \
+          -e 'NativeTaskLifecycleContract.main()' > "$out/beam.out" 2> "$out/beam.stderr"
+        test ! -s "$out/beam.stderr"
+        for workers in 1 2 4; do
+          if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${taskLifecycleApp} \
+            > "$out/native-$workers.out" 2> "$out/native-$workers.stderr" ||
+            [[ -s "$out/native-$workers.stderr" ]]; then
+            cat "$out/native-$workers.stderr" >&2
+            exit 1
+          fi
+          diff -u "$out/beam.out" "$out/native-$workers.out"
+        done
+        report=${taskLifecycleApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.functions | has("Task.async/1") and has("Task.completed/1")) and
+          (.adapters | has("erlang.monitor/3") and has("erlang.demonitor/2"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       registryListenersApp = applicationTargetWith "actor" ./tests/stdlib/native "registry_listeners"
         "NativeRegistryListenersContract.main/0" { actorVendor = actorBigintVendor; };
       registryListenersEvidence = pkgs.runCommand "exnative-registry-listeners-evidence" {
@@ -4990,6 +5019,7 @@
         inherit etsTablesEvidence;
         inherit registryUniqueEvidence;
         inherit registryDuplicateEvidence registryKeyPartitionEvidence;
+        inherit taskLifecycleEvidence;
         inherit registryListenersEvidence;
         inherit registryLockEvidence;
         inherit processTimerEvidence;

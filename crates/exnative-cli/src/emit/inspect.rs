@@ -188,6 +188,7 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
         Type::BinaryList => list(Type::Binary, representation),
         Type::Shape(id) => match representation.shapes.get(ty).expect("initialized shape") {
             Shape::Tuple(fields) => tuple(fields),
+            Shape::ActorPid | Shape::ActorReference => "out.text.push_str(&value.to_string());".into(),
             Shape::Function { remote: true, .. } => {
                 let text = representation.shapes.function_inspection(ty).expect("external capture inspection");
                 format!("out.text.push_str({text:?});")
