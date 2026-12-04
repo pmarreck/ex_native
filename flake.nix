@@ -804,6 +804,32 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
+      stringWhitespaceApp = applicationFor ./tests/stdlib/prerequisites "string_whitespace"
+        "NativeStringWhitespaceContract.main/0" bigintVendor;
+      stringWhitespaceEvidence = pkgs.runCommand "exnative-string-whitespace-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_whitespace.ex} \
+          -e 'NativeStringWhitespaceContract.main()' > "$out/beam.out" 2> "$out/beam.stderr"
+        test ! -s "$out/beam.stderr"
+        timeout 120 env -i PATH=/unavailable ${stringWhitespaceApp} \
+          > "$out/native.out" 2> "$out/native.stderr"
+        test ! -s "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        report=${stringWhitespaceApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("String.trim/1") and has("String.trim/2") and
+            has("String.trim_leading/1") and has("String.trim_leading/2") and
+            has("String.trim_trailing/1") and has("String.trim_trailing/2") and
+            has("String.split/1") and has("String.codepoints/1"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       stringCapitalizeApp = applicationFor ./tests/stdlib/prerequisites "string_capitalize"
         "NativeStringCapitalizeContract.main/0" bigintVendor;
       bareStringCapitalizeApp = applicationFor ./tests/stdlib/prerequisites "string_capitalize"
@@ -5431,7 +5457,7 @@
         inherit unicodeTitlecaseEvidence;
         inherit stringCapitalizeEvidence;
         inherit binaryDeviceEvidence ioWriteEvidence stringEdgesEvidence nestedCodepointEvidence;
-        inherit stringCharacterTraitsEvidence stringPaddingEvidence stringBagDistanceEvidence;
+        inherit stringCharacterTraitsEvidence stringPaddingEvidence stringBagDistanceEvidence stringWhitespaceEvidence;
         inherit stdlibInventory elixirStdlibInventory;
         inherit processAliasEvidence;
         inherit processMonitorEvidence;
