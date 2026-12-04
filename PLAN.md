@@ -22,6 +22,7 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 	- [ ] Finish the Erlang prerequisites for String, including Unicode chardata, and qualify the public String routes that consume the binary and normalization adapters (context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [ ] Finish Registry's unique and duplicate ETS routes, including selection, dispatch, locks, and cleanup (context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [ ] Make actor exit layouts converge when a process wraps a received failure reason, then qualify Task.await/1,2 against pinned BEAM (context: docs/plan_context/elixir-stdlib-dependencies.md).
+	- [x] Qualify String.bag_distance/2 on grapheme frequency, malformed UTF-8, and exact floating-point results (205 Nix and five host checks passed in 21m26s, done 2026-12-04 04:35 EST, commit 8ca51c9).
 	- [x] Qualify String.pad_leading/2,3 and String.pad_trailing/2,3 on grapheme widths, cycle boundaries, and padding errors (203 Nix and five host checks passed in 21m29s, done 2026-12-04 04:13 EST, commit 9d947a6).
 	- [x] Qualify native Task.async/1 and Task.completed/1 with lifecycle, monitor, link, and reply observations (201 Nix and five host checks passed in 21m35s, done 2026-12-04 03:52 EST, commit 049c7e2).
 	- [x] Qualify Registry.dispatch/3,4 with a static module, function, and explicit argument list (199 Nix and five host checks passed in 22m47s, done 2026-12-04 03:30 EST, commit a866eb8).
@@ -31,7 +32,6 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 	- [x] Qualify duplicate-key Registry partitioning, reverse lookup across partitions, and dispatch in the caller (193 Nix and five host checks passed in 20m40s, done 2026-12-04 01:59 EST, commit 0e2995a).
 	- [x] Qualify :file.write/2 and IO.binwrite/1,2 on standard output and standard error, including binary iodata and pinned error reasons (191 Nix and five host checks passed in 22m44s, done 2026-12-04 01:38 EST, commit e8c972c).
 	- [x] Qualify lazy String.splitter/2,3 with compiled patterns and suspendable enumeration (189 Nix and five host checks passed in 21m17s, done 2026-12-04 01:16 EST, commit 1de2350).
-	- [x] Qualify String UTF-8 validation, invalid-byte repair, and byte slicing (187 Nix and five host checks passed in 25m15s, done 2026-12-04 00:55 EST, commit 8e7c751).
 - [ ] Complete independent Elixir standard-library coverage against pinned documentation and upstream tests after qualifying its Erlang prerequisites (second goal and primary product surface, owner direction 2026-12-02, context: docs/plan_context/elixir-stdlib-dependencies.md).
 - [ ] Ship no original Elixir or Erlang code and verify the supported language and OTP behavior with upstream tests and pinned BEAM before qualifying Phoenix (owner decisions 2026-11-27 13:00 EST and 2026-11-30; context: docs/decisions/0010-independent-implementation.md).
 	- [ ] Extend original-code enforcement to the wider project corpus, resolve unmeasured macro expressions in reached definitions, and fail the suite if any measure that has reached zero rises (context: docs/plan_context/original-code-measure.md).
