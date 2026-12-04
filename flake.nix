@@ -838,6 +838,29 @@
         jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
           (.functions | has("String.replace_trailing/3"))' ${stringEdgesBare.src}/reachability.json
       '';
+      nestedCodepointApp = applicationFor ./tests/stdlib/prerequisites "unicode_nested_codepoint"
+        "NativeNestedCodepointContract.main/0" bigintVendor;
+      nestedCodepointEvidence = pkgs.runCommand "exnative-nested-codepoint-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/unicode_nested_codepoint.ex} \
+          -e 'NativeNestedCodepointContract.main()' > "$out/beam.out" 2>"$out/beam.stderr"
+        test ! -s "$out/beam.stderr"
+        timeout 120 env -i PATH=/unavailable ${nestedCodepointApp} \
+          > "$out/native.out" 2> "$out/native.stderr"
+        test ! -s "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        report=${nestedCodepointApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.capabilities | has("nested-unicode-codepoint")) and (.adapters | has("unicode_util.cp/1"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       ioWriteApp = applicationWith ./tests/stdlib/prerequisites "io_write"
         "NativeIoWriteContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
       bareIoWriteApp = applicationFor ./tests/stdlib/prerequisites "io_write"
@@ -4919,7 +4942,7 @@
         inherit unicodeGraphemeEvidence;
         inherit unicodeTitlecaseEvidence;
         inherit stringCapitalizeEvidence;
-        inherit binaryDeviceEvidence ioWriteEvidence stringEdgesEvidence;
+        inherit binaryDeviceEvidence ioWriteEvidence stringEdgesEvidence nestedCodepointEvidence;
         inherit stdlibInventory elixirStdlibInventory;
         inherit processAliasEvidence;
         inherit processMonitorEvidence;

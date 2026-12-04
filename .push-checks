@@ -75,6 +75,7 @@ checks.x86_64-linux.stringCapitalizeEvidence
 checks.x86_64-linux.ioWriteEvidence
 checks.x86_64-linux.binaryDeviceEvidence
 checks.x86_64-linux.stringEdgesEvidence
+checks.x86_64-linux.nestedCodepointEvidence
 checks.x86_64-linux.etsTablesEvidence
 checks.x86_64-linux.registryUniqueEvidence
 checks.x86_64-linux.registryDuplicateEvidence
@@ -172,6 +173,7 @@ checks.x86_64-linux.preferSafe-stringCapitalizeEvidence
 checks.x86_64-linux.preferSafe-ioWriteEvidence
 checks.x86_64-linux.preferSafe-binaryDeviceEvidence
 checks.x86_64-linux.preferSafe-stringEdgesEvidence
+checks.x86_64-linux.preferSafe-nestedCodepointEvidence
 checks.x86_64-linux.preferSafe-etsTablesEvidence
 checks.x86_64-linux.preferSafe-registryUniqueEvidence
 checks.x86_64-linux.preferSafe-registryDuplicateEvidence

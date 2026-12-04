@@ -20,6 +20,7 @@ mod local_nodes;
 mod map_keys;
 mod maps;
 mod moves;
+mod nested_codepoint;
 mod order;
 mod portable_term_hash;
 mod process_info;
@@ -635,6 +636,7 @@ pub fn package(
         || binary_titlecase
         || list_titlecase
         || capabilities.contains_key("flat-unicode-codepoint")
+        || capabilities.contains_key("nested-unicode-codepoint")
         || chardata;
     let runtime_errors =
         structured_errors || output_types.iter().any(|(_, ty, _)| *ty == Type::Binary);
@@ -1003,6 +1005,10 @@ pub fn package(
     }
     if capabilities.contains_key("flat-unicode-binary-codepoint") {
         rust.push_str(include_str!("runtime/flat_codepoint.rs"));
+        rust.push('\n');
+    }
+    if capabilities.contains_key("nested-unicode-codepoint") {
+        rust.push_str(include_str!("runtime/nested_codepoint.rs"));
         rust.push('\n');
     }
     if binary_graphemes {
@@ -4295,6 +4301,12 @@ fn expression<'a>(
             rust.push_str("{ let _input = ");
             expression(&call.value, indices, rust, line, mappings, representation);
             let outcome = flat_codepoint::outcome(call, expr.ty, representation);
+            write!(rust, "; {outcome} }}").unwrap();
+        }
+        ExprKind::NestedUnicodeCodepoint(call) => {
+            rust.push_str("{ let _input = ");
+            expression(&call.value, indices, rust, line, mappings, representation);
+            let outcome = nested_codepoint::outcome(call, expr.ty, representation);
             write!(rust, "; {outcome} }}").unwrap();
         }
         ExprKind::UnicodeCodepoint {
