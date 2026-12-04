@@ -1388,6 +1388,35 @@
             has("Regex.replace/3") and has("Regex.replace/4"))
         ' "$out/reachability.json"
       '';
+      stringSplitterApp = applicationFor ./tests/stdlib/prerequisites "string_splitter"
+        "NativeStringSplitterContract.main/0" bigintGraphemeVendor;
+      stringSplitterSelected = applicationFor ./tests/stdlib/prerequisites "string_splitter"
+        "NativeStringSplitterContract.selected_pattern/0" bigintGraphemeVendor;
+      stringSplitterEvidence = pkgs.runCommand "exnative-string-splitter-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_splitter.ex} \
+          -e 'NativeStringSplitterContract.main()' > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${stringSplitterApp} > "$out/native.out"
+        diff -u "$out/beam.out" "$out/native.out"
+        for mode in graphemes list compiled binary; do
+          timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_splitter.ex} \
+            -e 'NativeStringSplitterContract.selected_pattern()' -- "$mode" > "$out/beam-$mode.out"
+          timeout 120 env -i PATH=/unavailable ${stringSplitterSelected} "$mode" > "$out/native-$mode.out"
+          diff -u "$out/beam-$mode.out" "$out/native-$mode.out"
+        done
+        for report in ${stringSplitterApp.src}/reachability.json ${stringSplitterSelected.src}/reachability.json; do
+          jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.adapters | has("String.splitter/3") and has("Stream.unfold/2"))' "$report"
+        done
+        cp ${stringSplitterApp.src}/reachability.json "$out/reachability.json"
+        jq -e '(.adapters | has("String.splitter/2") and has("binary.compile_pattern/1") and
+          has("binary.split/2") and has("exnative_bif.enumerable_function_reduce/6")) and
+          (.functions | has("Enumerable.reduce/3"))' "$out/reachability.json"
+      '';
       stringSplitOptionsEvidence = pkgs.runCommand "exnative-string-split-options-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -4804,7 +4833,7 @@
         inherit processMonitorEvidence;
         inherit staticApplyEvidence;
         inherit runtimeCodeEvidence;
-        inherit binaryReplaceEvidence stringSplitOptionsEvidence;
+        inherit binaryReplaceEvidence stringSplitterEvidence stringSplitOptionsEvidence;
         inherit processInfoEvidence;
         inherit processSpawnEvidence;
         inherit uniqueIntegerEvidence;

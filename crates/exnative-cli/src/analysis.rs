@@ -384,6 +384,9 @@ pub enum Adapter {
     Ets(EtsOperation),
     StringUnicodeFunction(&'static str),
     StringUtf8(StringUtf8Operation),
+    StringSplitter {
+        options: bool,
+    },
     StringReplace {
         options: bool,
     },
@@ -922,6 +925,8 @@ impl Adapter {
             ("String", "replace", 3) => Some(Self::StringReplace { options: false }),
             ("String", "replace", 4) => Some(Self::StringReplace { options: true }),
             ("String", "slice", 2) => Some(Self::StringUnicodeFunction("String.slice/2")),
+            ("String", "splitter", 2) => Some(Self::StringSplitter { options: false }),
+            ("String", "splitter", 3) => Some(Self::StringSplitter { options: true }),
             (
                 "String",
                 function @ ("valid?" | "valid_character?" | "replace_invalid" | "byte_slice"),
@@ -1516,6 +1521,8 @@ impl Adapter {
             Self::Ets(operation) => operation.name(),
             Self::StringUnicodeFunction(label) => label,
             Self::StringUtf8(operation) => operation.name(),
+            Self::StringSplitter { options: false } => "String.splitter/2",
+            Self::StringSplitter { options: true } => "String.splitter/3",
             Self::StringReplace { options: false } => "String.replace/3",
             Self::StringReplace { options: true } => "String.replace/4",
             Self::RegistryFunction(label) => label,
@@ -2016,6 +2023,7 @@ impl Adapter {
             Self::Filename { .. } => "filename",
             Self::StringUnicodeFunction(_) => "string-unicode-function",
             Self::StringUtf8(operation) => operation.capability(),
+            Self::StringSplitter { .. } => "string-splitter",
             Self::StringReplace { .. } => "string-replace",
             Self::CompileBinaryPattern | Self::BinaryPatternNeedles => "compiled-binary-pattern",
             Self::StringMyersDifference | Self::JaroSimilarity { .. } => "unicode-grapheme",
@@ -9090,6 +9098,11 @@ impl Analyzer<'_> {
                     arguments: args.collect(),
                 },
             ),
+            Adapter::StringSplitter { .. } => {
+                let helper =
+                    FunctionId::new("ExNative.Native.StringSplitter", "splitter", args.len());
+                return self.lower_call(helper, None, args.collect(), span);
+            }
             Adapter::RegistryFunction(label) => {
                 let (name, _) = label["Registry.".len()..]
                     .split_once('/')
