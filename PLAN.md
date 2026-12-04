@@ -22,6 +22,7 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 	- [ ] Finish the Erlang prerequisites for String, including Unicode chardata, and qualify the public String routes that consume the binary and normalization adapters (context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [ ] Finish Registry's unique and duplicate ETS routes, including selection, dispatch, locks, and cleanup (context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [ ] Make actor exit layouts converge when a process wraps a received failure reason, then qualify Task.await/1,2 against pinned BEAM (context: docs/plan_context/elixir-stdlib-dependencies.md).
+	- [x] Qualify native Task.async/1 and Task.completed/1 with lifecycle, monitor, link, and reply observations (201 Nix and five host checks passed in 21m35s, done 2026-12-04 03:52 EST, commit 049c7e2).
 	- [x] Qualify Registry.dispatch/3,4 with a static module, function, and explicit argument list (199 Nix and five host checks passed in 22m47s, done 2026-12-04 03:30 EST, commit a866eb8).
 	- [x] Qualify native String.printable?/1,2 and String.chunk/2 with Unicode, byte, and upstream cases (199 Nix and five host checks passed in 22m54s, done 2026-12-04 03:07 EST, commit 0e33e53).
 	- [x] Qualify raw :unicode_util.cp/1 on proper nested chardata, preserving the exact remaining list and binary structure (197 Nix and five host checks passed in 23m15s, done 2026-12-04 02:45 EST, commit 1d6fab6).
@@ -31,7 +32,6 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 	- [x] Qualify lazy String.splitter/2,3 with compiled patterns and suspendable enumeration (189 Nix and five host checks passed in 21m17s, done 2026-12-04 01:16 EST, commit 1de2350).
 	- [x] Qualify String UTF-8 validation, invalid-byte repair, and byte slicing (187 Nix and five host checks passed in 25m15s, done 2026-12-04 00:55 EST, commit 8e7c751).
 	- [x] Qualify stepped and legacy grapheme ranges in String.slice/2 (185 Nix and five host checks passed in 23m36s, done 2026-12-04 00:29 EST, commit f1ed14c).
-	- [x] Qualify native Erlang binary replacement and public String replacement, including callback iodata and standalone normalization (183 Nix and five host checks passed in 20m18s, done 2026-12-04 00:05 EST, commit 574d6da).
 - [ ] Complete independent Elixir standard-library coverage against pinned documentation and upstream tests after qualifying its Erlang prerequisites (second goal and primary product surface, owner direction 2026-12-02, context: docs/plan_context/elixir-stdlib-dependencies.md).
 - [ ] Ship no original Elixir or Erlang code and verify the supported language and OTP behavior with upstream tests and pinned BEAM before qualifying Phoenix (owner decisions 2026-11-27 13:00 EST and 2026-11-30; context: docs/decisions/0010-independent-implementation.md).
 	- [ ] Extend original-code enforcement to the wider project corpus, resolve unmeasured macro expressions in reached definitions, and fail the suite if any measure that has reached zero rises (context: docs/plan_context/original-code-measure.md).
