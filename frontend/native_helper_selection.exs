@@ -22,6 +22,7 @@ defmodule ExNative.Frontend.NativeHelperSelection do
       {"matches", 2}, {"matches", 3}, {"part", 2},
       {"part", 3}, {"replace", 3}, {"replace", 4}, {"split", 2}, {"split", 3}
     ]},
+    {"erlang_binary.ex", "erlang", [{"binary_to_list", 1}, {"binary_to_list", 3}]},
     {"erlang_binary.ex", "String", [{"count", 2}]},
     {"string_unicode.ex", "String", [{"count", 2}, {"equivalent?", 2}, {"normalize", 2}]},
     {"erlang_binary.ex", "String", [{"replace", 3}, {"replace", 4}]},

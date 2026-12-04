@@ -39,6 +39,15 @@ defmodule ExNative.Native.ErlangBinary do
 
   def bin_to_list(binary, start, length), do: bin_to_list(part(binary, start, length))
 
+  def binary_to_list(binary), do: bin_to_list(binary)
+
+  def binary_to_list(binary, first, last)
+      when is_binary(binary) and is_integer(first) and is_integer(last) and
+             first >= 1 and last >= first and last <= byte_size(binary),
+      do: bin_to_list(binary, first - 1, last - first + 1)
+
+  def binary_to_list(_, _, _), do: :erlang.error(:badarg)
+
   def longest_common_prefix(binaries), do: common_length(binaries, :prefix)
   def longest_common_suffix(binaries), do: common_length(binaries, :suffix)
 

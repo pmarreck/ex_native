@@ -2904,6 +2904,8 @@
         '';
       };
       binaryBasicsApp = applicationFor ./tests/stdlib/native "binary_basics" "ErlangBinaryBasics.main/0" bigintVendor;
+      erlangBinaryToListApp = applicationFor ./tests/stdlib/prerequisites "erlang_binary_to_list"
+        "NativeErlangBinaryToListContract.main/0" bigintVendor;
       compiledBinaryPatternApp = applicationFor ./tests/stdlib/prerequisites "compiled_binary_pattern"
         "ErlangCompiledBinaryPatternContract.main/0" bigintVendor;
       compiledBinaryPatternEvidence = pkgs.runCommand "exnative-compiled-binary-pattern-evidence" {
@@ -2954,9 +2956,10 @@
         cp ${binaryStringApp.src}/reachability.json "$out/reachability.json"
       '';
       binaryBasicsEvidence = pkgs.runCommand "exnative-binary-basics-evidence" {
-        nativeBuildInputs = [ elixir beam.erlang ];
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
         ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
       } ''
         mkdir "$out"
         elixir -r ${./tests/stdlib/native/binary_basics.ex} -e 'ErlangBinaryBasics.main()' > "$out/beam.out"
@@ -2965,6 +2968,21 @@
         elixir ${./tests/erlang/stdlib_module_coverage.exs} ${./tests/stdlib/binary-basics-arities.tsv} \
           binary ErlangBinaryBasics ${binaryBasicsApp.src}/reachability.json > "$out/direct.txt"
         cp ${binaryBasicsApp.src}/reachability.json "$out/reachability.json"
+        mkdir "$out/erlang-binary-to-list"
+        prefix="$out/erlang-binary-to-list/result"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/erlang_binary_to_list.ex} \
+          -e 'NativeErlangBinaryToListContract.main()' > "$prefix.beam" 2> "$prefix.beam.stderr"
+        test ! -s "$prefix.beam.stderr"
+        timeout 120 env -i PATH=/unavailable ${erlangBinaryToListApp} \
+          > "$prefix.native" 2> "$prefix.native.stderr"
+        test ! -s "$prefix.native.stderr"
+        diff -u "$prefix.beam" "$prefix.native"
+        report=${erlangBinaryToListApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("erlang.binary_to_list/1") and has("erlang.binary_to_list/3"))
+        ' "$report"
+        cp "$report" "$out/erlang-binary-to-list/reachability.json"
       '';
       stdlibNative = pkgs.runCommand "exnative-stdlib-native-check" {
         nativeBuildInputs = [ compiler elixir beam.erlang pkgs.jq ];

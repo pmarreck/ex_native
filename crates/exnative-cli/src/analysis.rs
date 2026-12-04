@@ -1224,6 +1224,12 @@ impl Adapter {
             ("erlang" | "Kernel", "is_function", 2) => Some(Self::HasFunctionArity),
             ("erlang" | "Kernel", "apply", 2) => Some(Self::FunctionApply),
             ("erlang" | "Kernel", "apply", 3) => Some(Self::MfaApply),
+            ("erlang", "binary_to_list", 1) => {
+                Some(Self::BinaryFunction("erlang.binary_to_list/1"))
+            }
+            ("erlang", "binary_to_list", 3) => {
+                Some(Self::BinaryFunction("erlang.binary_to_list/3"))
+            }
             ("erlang" | "Kernel", "throw", 1) => Some(Self::Transfer(TransferKind::Throw)),
             ("erlang" | "Kernel", "exit", 1) => Some(Self::Transfer(TransferKind::Exit)),
             ("Integer", "parse", arity @ (1 | 2)) => Some(Self::ParseIntegerPrefix {
@@ -9294,7 +9300,10 @@ impl Analyzer<'_> {
             }
             Adapter::Ets(operation) => return self.lower_ets(operation, args.collect(), span),
             Adapter::BinaryFunction(label) => {
-                let (name, _) = label["binary.".len()..]
+                let (_, function) = label
+                    .split_once('.')
+                    .expect("registered binary adapter module");
+                let (name, _) = function
                     .split_once('/')
                     .expect("registered binary adapter arity");
                 let helper = FunctionId::new("ExNative.Native.ErlangBinary", name, args.len());
