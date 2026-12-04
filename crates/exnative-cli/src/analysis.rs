@@ -299,6 +299,7 @@ pub enum Adapter {
     WriteChars {
         device: bool,
         string_chars: bool,
+        host: bool,
     },
     IoInspect {
         options: bool,
@@ -723,10 +724,17 @@ impl Adapter {
             ("IO", "write", arity @ (1 | 2)) => Some(Self::WriteChars {
                 device: arity == 2,
                 string_chars: true,
+                host: false,
             }),
             ("io", "put_chars", arity @ (1 | 2)) => Some(Self::WriteChars {
                 device: arity == 2,
                 string_chars: false,
+                host: false,
+            }),
+            ("exnative_bif", "host_put_chars", 2) => Some(Self::WriteChars {
+                device: true,
+                string_chars: false,
+                host: true,
             }),
             ("IO", "inspect", 1) => Some(Self::IoInspect { options: false }),
             ("IO", "inspect", 2) => Some(Self::IoInspect { options: true }),
@@ -1517,9 +1525,11 @@ impl Adapter {
                 count: true,
                 latin1: true,
             } => "ExNative.Native.StandardInput.read_binary_chars/2",
+            Self::WriteChars { host: true, .. } => "exnative_bif.host_put_chars/2",
             Self::WriteChars {
                 device,
                 string_chars,
+                ..
             } => match (device, string_chars) {
                 (false, true) => "IO.write/1",
                 (true, true) => "IO.write/2",
@@ -8621,6 +8631,23 @@ impl Analyzer<'_> {
             }
             Adapter::Puts { device } | Adapter::WriteChars { device, .. } => {
                 let newline = matches!(adapter, Adapter::Puts { .. });
+                if self.target == Target::Actor
+                    && matches!(
+                        adapter,
+                        Adapter::WriteChars {
+                            string_chars: false,
+                            host: false,
+                            ..
+                        }
+                    )
+                {
+                    let helper = FunctionId::new(
+                        "ExNative.Native.IoOutput",
+                        "put_chars",
+                        usize::from(device) + 1,
+                    );
+                    return self.lower_call(helper, None, args.collect(), span);
+                }
                 let raw = matches!(
                     adapter,
                     Adapter::WriteChars {

@@ -77,6 +77,8 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"binary_device.ex", "IO", [{"binread", 1}, {"binread", 2}]},
     {"standard_input.ex", "io", [{"get_line", 1}, {"get_line", 2}, {"get_chars", 2}, {"get_chars", 3}]},
     {"standard_input.ex", "io", [{"getopts", 0}, {"getopts", 1}]},
+    {"standard_input.ex", "io", [{"put_chars", 1}, {"put_chars", 2}]},
+    {"standard_output.ex", "io", [{"put_chars", 1}, {"put_chars", 2}]},
     {"standard_input.ex", "IO", [{"gets", 1}, {"gets", 2}, {"getn", 1}, {"getn", 2}, {"getn", 3}]},
     {"standard_input.ex", "IO", [{"read", 1}, {"read", 2}]},
     {"binary_device.ex", "IO", [{"read", 1}, {"read", 2}, {"iodata_empty?", 1}]},

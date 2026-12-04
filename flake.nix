@@ -1016,6 +1016,8 @@
         "NativeIoWriteContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
       bareIoWriteApp = applicationFor ./tests/stdlib/prerequisites "io_write"
         "NativeIoWriteContract.bare/0" bigintVendor;
+      actorIoWriteApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "process_io_output"
+        "NativeProcessIOOutputContract.main/0" { actorVendor = actorBigintVendor; };
       binaryDeviceApp = applicationFor ./tests/stdlib/prerequisites "binary_device"
         "NativeBinaryDeviceContract.main/0" bigintVendor;
       binaryDeviceBare = applicationFor ./tests/stdlib/prerequisites "binary_device"
@@ -1062,6 +1064,21 @@
           > "$out/bare.stdout" 2> "$out/bare.stderr"
         printf '%s' '→' | cmp - "$out/bare.stdout"
         test ! -s "$out/bare.stderr"
+        mkdir "$out/actor"
+        for workers in 1 2 4; do
+          prefix="$out/actor/$workers"
+          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
+            -r ${./tests/stdlib/prerequisites/process_io_output.ex} \
+            -e 'NativeProcessIOOutputContract.main()' > "$prefix.beam" 2> "$prefix.beam.stderr"
+          if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${actorIoWriteApp} \
+            > "$prefix.native" 2> "$prefix.native.stderr"; then
+            cat "$prefix.native.stderr" >&2
+            exit 1
+          fi
+          diff -u "$prefix.beam" "$prefix.native"
+          cmp "$prefix.beam.stderr" "$prefix.native.stderr"
+          printf '%s' 'actor stderr' | cmp - "$prefix.native.stderr"
+        done
         report=${ioWriteApp.src}/reachability.json
         jq -e '
           .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
@@ -1069,6 +1086,13 @@
            has("IO.write/1") and has("IO.write/2"))
         ' "$report"
         cp "$report" "$out/reachability.json"
+        report=${actorIoWriteApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("io.put_chars/1") and has("io.put_chars/2") and
+           has("exnative_bif.io_input_device/1") and has("exnative_bif.host_put_chars/2"))
+        ' "$report"
+        cp "$report" "$out/actor/reachability.json"
       '';
       systemHomeApp = applicationFor ./tests/stdlib/prerequisites "system_home"
         "NativeSystemHomeContract.main/0" bigintVendor;

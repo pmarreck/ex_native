@@ -3,6 +3,7 @@ Code.require_file("../kernel_conditionals.exs", __DIR__)
 defmodule ExNative.Std.Erlang.Io do
   import Kernel, except: [and: 2, or: 2]
   import ExNative.Frontend.KernelConditionals, only: [and: 2, or: 2]
+  alias ExNative.Native.IoRequest
 
   @moduledoc false
   @compile {:no_warn_undefined, {ExNative.Native.StandardInput, :read_line, 1}}
@@ -16,7 +17,7 @@ defmodule ExNative.Std.Erlang.Io do
     case :exnative_bif.io_input_device(device) do
       :standard_io -> standard_options()
       :standard_error -> [encoding: :unicode, onlcr: false, log: :none]
-      pid when is_pid(pid) -> request(pid, :getopts)
+      pid when is_pid(pid) -> IoRequest.request(pid, :getopts)
       _ -> {:error, :arguments}
     end
   end
@@ -44,7 +45,7 @@ defmodule ExNative.Std.Erlang.Io do
     case :exnative_bif.io_input_device(device) do
       :standard_io -> ExNative.Native.StandardInput.read_line(prompt_bytes(prompt))
       :standard_error -> {:error, {:request, {:get_line, :unicode, prompt}}}
-      pid when is_pid(pid) -> request(pid, {:get_line, :unicode, prompt})
+      pid when is_pid(pid) -> IoRequest.request(pid, {:get_line, :unicode, prompt})
       _ -> {:error, :arguments}
     end
   end
@@ -56,12 +57,28 @@ defmodule ExNative.Std.Erlang.Io do
     case :exnative_bif.io_input_device(device) do
       :standard_io -> ExNative.Native.StandardInput.read_chars(prompt_bytes(prompt), count)
       :standard_error -> {:error, {:request, {:get_chars, :unicode, prompt, count}}}
-      pid when is_pid(pid) -> request(pid, {:get_chars, :unicode, prompt, count})
+      pid when is_pid(pid) -> IoRequest.request(pid, {:get_chars, :unicode, prompt, count})
       _ -> {:error, :arguments}
     end
   end
 
-  defp request(device, message) do
+  defp prompt_bytes(binary) when is_binary(binary), do: binary
+  defp prompt_bytes(atom) when is_atom(atom), do: :erlang.atom_to_binary(atom, :utf8)
+
+  defp prompt_bytes(list) when is_list(list) do
+    case :unicode.characters_to_binary(list) do
+      binary when is_binary(binary) -> binary
+      _ -> "???"
+    end
+  end
+
+  defp prompt_bytes(term), do: inspect(term)
+end
+
+defmodule ExNative.Native.IoRequest do
+  @moduledoc false
+
+  def request(device, message) do
     caller = self()
 
     case device === caller do
@@ -89,16 +106,4 @@ defmodule ExNative.Std.Erlang.Io do
         {:error, :terminated}
     end
   end
-
-  defp prompt_bytes(binary) when is_binary(binary), do: binary
-  defp prompt_bytes(atom) when is_atom(atom), do: :erlang.atom_to_binary(atom, :utf8)
-
-  defp prompt_bytes(list) when is_list(list) do
-    case :unicode.characters_to_binary(list) do
-      binary when is_binary(binary) -> binary
-      _ -> "???"
-    end
-  end
-
-  defp prompt_bytes(term), do: inspect(term)
 end
