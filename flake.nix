@@ -2004,6 +2004,8 @@
       '';
       recursiveActorExitApp = applicationTargetWith "actor" ./tests/stdlib/native "recursive_actor_exit"
         "NativeRecursiveExitChain.main/0" { actorVendor = actorBigintVendor; };
+      recursiveExitInspectionApp = applicationTargetWith "actor" ./tests/stdlib/native "recursive_exit_value"
+        "NativeRecursiveExitValue.main/0" { actorVendor = actorBigintVendor; };
       taskAwaitApp = applicationTargetWith "actor" ./tests/stdlib/native "task_await"
         "NativeTaskAwaitContract.main/0" { actorVendor = actorBigintVendor; };
       taskAwaitEvidence = pkgs.runCommand "exnative-task-await-evidence" {
@@ -2032,6 +2034,7 @@
         }
         compare_workers await ${./tests/stdlib/native/task_await.ex} 'NativeTaskAwaitContract.main()' ${taskAwaitApp}
         compare_workers recursive-exit ${./tests/stdlib/native/recursive_actor_exit.ex} 'NativeRecursiveExitChain.main()' ${recursiveActorExitApp}
+        compare_workers inspect-exit ${./tests/stdlib/native/recursive_exit_value.ex} 'NativeRecursiveExitValue.main()' ${recursiveExitInspectionApp}
         grep -Fx 'received both wrappers and the original reason' "$out/recursive-exit-1.beam"
         report=${taskAwaitApp.src}/reachability.json
         jq -e '
@@ -2044,6 +2047,9 @@
         jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' \
           ${recursiveActorExitApp.src}/reachability.json
         cp ${recursiveActorExitApp.src}/reachability.json "$out/recursive-exit.reachability.json"
+        jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' \
+          ${recursiveExitInspectionApp.src}/reachability.json
+        cp ${recursiveExitInspectionApp.src}/reachability.json "$out/inspect-exit.reachability.json"
       '';
       standardInputApp = applicationFor ./tests/stdlib/prerequisites "standard_input"
         "NativeStandardInputContract.main/0" bigintVendor;

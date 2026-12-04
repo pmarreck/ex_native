@@ -5149,6 +5149,12 @@ fn lower_functions<'a>(
             }
             let refined_exit = analyzer.shapes.union(reasons);
             let previous_exit = bound_exit.unwrap_or(actor_exit);
+            // Clearing the mailbox approximation can hide worker exits for one pass.
+            // Keep the recursive union available to consumers until those exits return.
+            let refined_exit = match bound_exit {
+                Some(body) if refined_exit == Type::Atom => body,
+                _ => refined_exit,
+            };
             let introduces_exit_cycle = bound_exit.is_none()
                 && actor_exit != Type::Atom
                 && refined_exit != actor_exit
