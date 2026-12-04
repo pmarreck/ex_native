@@ -110,8 +110,14 @@ const TOKIO_DEPENDENCY: &str = "tokio = { version = \"=1.48.0\", default-feature
 const TOKIO_NET_DEPENDENCY: &str = "tokio = { version = \"=1.48.0\", default-features = false, features = [\"net\", \"rt-multi-thread\", \"sync\", \"time\"] }";
 const SOCKET2_DEPENDENCY: &str = "socket2 = { version = \"=0.6.5\", default-features = false }";
 const LIBC_DEPENDENCY: &str = "libc = { version = \"=0.2.191\", default-features = false }";
-pub(crate) const ACTOR_CAPABILITY_FEATURES: &[&str] =
-    &["tcp", "udp", "actor-aliases", "actor-timers", "actor-ets"];
+pub(crate) const ACTOR_CAPABILITY_FEATURES: &[&str] = &[
+    "tcp",
+    "udp",
+    "actor-aliases",
+    "actor-timers",
+    "actor-ets",
+    "actor-group-leader",
+];
 
 #[derive(Clone, Copy)]
 struct Representation<'a> {
@@ -1564,6 +1570,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     }
     if capabilities.contains_key("process-timers") {
         runtime_features.push("actor-timers");
+    }
+    if capabilities.contains_key("process-group-leader") {
+        runtime_features.push("actor-group-leader");
     }
     if capabilities.contains_key("ets") {
         runtime_features.push("actor-ets");
@@ -3629,6 +3638,32 @@ fn expression<'a>(
             rust.push_str("})?; \"ok\" }");
         }
         ExprKind::ActorSelf => rust.push_str("_actor.pid()"),
+        ExprKind::ActorGroupLeader => rust.push_str("_actor.group_leader()"),
+        ExprKind::ActorSetGroupLeader {
+            first,
+            second,
+            elixir,
+            pid,
+        } => {
+            rust.push_str("{ let _first = ");
+            expression(first, indices, rust, line, mappings, representation);
+            rust.push_str("; let _second = ");
+            expression(second, indices, rust, line, mappings, representation);
+            let first = typed_operand("_first", first.ty, *pid, representation);
+            let second = typed_operand("_second", second.ty, *pid, representation);
+            let (target, leader) = if *elixir {
+                ("first", "second")
+            } else {
+                ("second", "first")
+            };
+            write!(
+                rust,
+                r#"; match ({first}, {second}) {{
+                    (Some(first), Some(second)) if _actor.set_group_leader({target}, {leader}) => "true",
+                    _ => return Err(RuntimeError::BifArgument("")),
+                }} }}"#
+            ).unwrap();
+        }
         ExprKind::Udp(call) => {
             udp::emit(expr.ty, call, indices, rust, line, mappings, representation)
         }

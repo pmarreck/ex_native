@@ -8,16 +8,18 @@ pub enum ProcessInfoItem {
     Links,
     MonitoredBy,
     Monitors,
+    GroupLeader,
     MessageQueueLen,
 }
 
 impl ProcessInfoItem {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::RegisteredName,
         Self::TrapExit,
         Self::Links,
         Self::MonitoredBy,
         Self::Monitors,
+        Self::GroupLeader,
         Self::MessageQueueLen,
     ];
 
@@ -28,6 +30,7 @@ impl ProcessInfoItem {
             Self::Links => "links",
             Self::MonitoredBy => "monitored_by",
             Self::Monitors => "monitors",
+            Self::GroupLeader => "group_leader",
             Self::MessageQueueLen => "message_queue_len",
         }
     }
@@ -45,7 +48,6 @@ impl ProcessInfoItem {
         "fullsweep_after",
         "garbage_collection",
         "garbage_collection_info",
-        "group_leader",
         "heap_size",
         "initial_call",
         "label",
@@ -128,6 +130,10 @@ impl Analyzer<'_> {
                         .shapes
                         .tagged_tuple(vec![Type::Atom, subject], "process");
                     self.shapes.list(Some(monitor))
+                }
+                ProcessInfoItem::GroupLeader => {
+                    self.record_capability("process-group-leader", "erlang.process_info/2");
+                    pid_type
                 }
                 ProcessInfoItem::MessageQueueLen => Type::Integer,
             };

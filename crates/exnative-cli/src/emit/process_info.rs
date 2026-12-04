@@ -89,6 +89,13 @@ pub(super) fn process_info(
             }}",
                 tuple(&monitor_list("monitors", tuple_type, rep))
             ),
+            ProcessInfoItem::GroupLeader => format!(
+                "match _actor.process_group_leader(_process) {{
+                Some(leader) => {},
+                None => {missing},
+            }}",
+                tuple("leader"),
+            ),
             ProcessInfoItem::MessageQueueLen => {
                 let count = if rep.bigint {
                     "Integer::Small(count as i64)"
@@ -190,6 +197,7 @@ fn snapshot_values(call: &ProcessInfoCall, element: Type, rep: Representation<'_
                 "List::from_values(value.into_iter())".into()
             }
             ProcessInfoItem::Monitors => monitor_list("value", tuple, rep),
+            ProcessInfoItem::GroupLeader => "value".into(),
             ProcessInfoItem::MessageQueueLen if rep.bigint => "Integer::Small(value as i64)".into(),
             ProcessInfoItem::MessageQueueLen => "value as i64".into(),
         };

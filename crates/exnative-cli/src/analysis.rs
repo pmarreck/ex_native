@@ -230,6 +230,10 @@ pub enum Adapter {
         argument: bool,
     },
     ActorSelf,
+    ActorGroupLeader,
+    ActorSetGroupLeader {
+        elixir: bool,
+    },
     ActorMakeRef,
     ActorAlias {
         options: bool,
@@ -748,6 +752,9 @@ impl Adapter {
             }
             ("gen_udp", name, arity) => UdpAdapter::resolve(name, arity).map(Self::Udp),
             ("erlang" | "Kernel", "self", 0) => Some(Self::ActorSelf),
+            ("erlang", "group_leader", 0) => Some(Self::ActorGroupLeader),
+            ("erlang", "group_leader", 2) => Some(Self::ActorSetGroupLeader { elixir: false }),
+            ("Process", "group_leader", 2) => Some(Self::ActorSetGroupLeader { elixir: true }),
             ("erlang" | "Kernel", "node", 0) => Some(Self::Node { argument: false }),
             ("erlang" | "Kernel", "node", 1) => Some(Self::Node { argument: true }),
             ("Node", "self", 0) => Some(Self::Node { argument: false }),
@@ -1722,6 +1729,9 @@ impl Adapter {
             Self::ForeignSharedCall => "ExNative.FFI.call_shared/3",
             Self::ForeignWithHandle => "ExNative.FFI.with_handle/4",
             Self::ActorSelf => "erlang.self/0",
+            Self::ActorGroupLeader => "erlang.group_leader/0",
+            Self::ActorSetGroupLeader { elixir: false } => "erlang.group_leader/2",
+            Self::ActorSetGroupLeader { elixir: true } => "Process.group_leader/2",
             Self::Node { argument: false } => "erlang.node/0",
             Self::Node { argument: true } => "erlang.node/1",
             Self::Tcp(adapter) => adapter.name,
@@ -2125,6 +2135,8 @@ impl Adapter {
             Self::Node { .. } => "node",
             Self::Ets(_)
             | Self::ActorSelf
+            | Self::ActorGroupLeader
+            | Self::ActorSetGroupLeader { .. }
             | Self::ActorSpawn { .. }
             | Self::ActorLink { .. }
             | Self::ActorTrapExit
@@ -3202,6 +3214,9 @@ impl TypedExpr {
                 from_ref(call.item.as_ref()),
                 None,
             ),
+            ExprKind::ActorSetGroupLeader { first, second, .. } => {
+                (from_ref(first.as_ref()), from_ref(second.as_ref()), None)
+            }
             ExprKind::RangeNew {
                 first: left,
                 last: right,
@@ -3302,6 +3317,7 @@ impl TypedExpr {
             | ExprKind::TryReason
             | ExprKind::CaseValue { .. }
             | ExprKind::ActorSelf
+            | ExprKind::ActorGroupLeader
             | ExprKind::ActorList { .. }
             | ExprKind::ActorMakeRef
             | ExprKind::ActorAlias(None)
@@ -3812,6 +3828,13 @@ pub enum ExprKind {
         schema: Option<EtfSchema>,
     },
     ActorSelf,
+    ActorGroupLeader,
+    ActorSetGroupLeader {
+        first: Box<TypedExpr>,
+        second: Box<TypedExpr>,
+        elixir: bool,
+        pid: Type,
+    },
     Tcp(TcpCall),
     Udp(UdpCall),
     ActorMakeRef,
@@ -10722,6 +10745,22 @@ impl Analyzer<'_> {
                 )
             }
             Adapter::ActorSelf => (self.shapes.actor_pid(), ExprKind::ActorSelf),
+            Adapter::ActorGroupLeader => {
+                self.record_capability("process-group-leader", adapter.name());
+                (self.shapes.actor_pid(), ExprKind::ActorGroupLeader)
+            }
+            Adapter::ActorSetGroupLeader { elixir } => {
+                self.record_capability("process-group-leader", adapter.name());
+                (
+                    Type::Atom,
+                    ExprKind::ActorSetGroupLeader {
+                        first: Box::new(args.next().expect("first group leader argument")),
+                        second: Box::new(args.next().expect("second group leader argument")),
+                        elixir,
+                        pid: self.shapes.actor_pid(),
+                    },
+                )
+            }
             // Every process and reference belongs to the one local node,
             // named as a BEAM node that is not distributed names itself.
             Adapter::Node { argument } => {

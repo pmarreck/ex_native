@@ -88,6 +88,8 @@ impl ApplicationMode {
 }
 
 const ROOT_PROCESS: u64 = 1;
+#[cfg(feature = "actor-group-leader")]
+const STANDARD_GROUP_LEADER: u64 = 0;
 
 fn parse_worker_count(name: &str, value: &OsStr) -> io::Result<NonZeroUsize> {
     value
@@ -294,6 +296,17 @@ fn run_actor_runtime<M, R: ExitReason, D: Default, T>(
         completed: Notify::new(),
     });
     let root = Actor::new(system.clone())?;
+    #[cfg(feature = "actor-group-leader")]
+    let _standard_group = {
+        let service = Actor::<M, R, D>::with_id(system.clone(), STANDARD_GROUP_LEADER);
+        system
+            .tasks
+            .lock()
+            .unwrap()
+            .endpoints
+            .insert(STANDARD_GROUP_LEADER, service.record());
+        service
+    };
     let process = root.completion(false);
     system
         .tasks
@@ -389,6 +402,8 @@ struct ActorTasks<M, R: ExitReason> {
 struct ProcessRecord<M, R: ExitReason> {
     endpoint: Pid<M>,
     signals: Arc<ProcessSignals<R>>,
+    #[cfg(feature = "actor-group-leader")]
+    group_leader: ActorId,
     name: Option<&'static str>,
     watching: BTreeSet<u64>,
     watched_by: BTreeSet<u64>,
@@ -656,16 +671,21 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
     }
 
     fn new(system: Arc<ActorSystem<M, R>>) -> io::Result<Self> {
+        let process = fresh_id(&system.next_process)?;
+        Ok(Self::with_id(system, process))
+    }
+
+    fn with_id(system: Arc<ActorSystem<M, R>>, process: u64) -> Self {
         let id = ActorId {
             runtime: system.identity,
-            process: fresh_id(&system.next_process)?,
+            process,
         };
         let (inbox, endpoint) = Inbox::new(
             id,
             #[cfg(feature = "actor-aliases")]
             system.aliases.clone(),
         );
-        Ok(Self {
+        Self {
             system,
             endpoint,
             inbox: AsyncMutex::new(inbox),
@@ -675,7 +695,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
                 ready: Notify::new(),
             }),
             dictionary: D::default(),
-        })
+        }
     }
 
     pub fn dictionary(&self) -> &D {
@@ -690,6 +710,11 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         ProcessRecord {
             endpoint: self.endpoint.clone(),
             signals: self.signals.clone(),
+            #[cfg(feature = "actor-group-leader")]
+            group_leader: ActorId {
+                runtime: self.system.identity,
+                process: STANDARD_GROUP_LEADER,
+            },
             name: None,
             watching: BTreeSet::new(),
             watched_by: BTreeSet::new(),
@@ -731,6 +756,37 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
             runtime: self.system.identity,
             value: fresh_id(&self.system.next_reference)?,
         })
+    }
+
+    #[cfg(feature = "actor-group-leader")]
+    pub fn group_leader(&self) -> ActorId {
+        self.process_group_leader(self.pid())
+            .expect("a running process has a group leader")
+    }
+
+    #[cfg(feature = "actor-group-leader")]
+    pub fn process_group_leader(&self, pid: ActorId) -> Option<ActorId> {
+        if pid.runtime != self.system.identity {
+            return None;
+        }
+        let tasks = self.system.tasks.lock().unwrap();
+        tasks
+            .endpoints
+            .get(&pid.process)
+            .map(|record| record.group_leader)
+    }
+
+    #[cfg(feature = "actor-group-leader")]
+    pub fn set_group_leader(&self, target: ActorId, leader: ActorId) -> bool {
+        if target.runtime != self.system.identity || leader.runtime != self.system.identity {
+            return false;
+        }
+        let mut tasks = self.system.tasks.lock().unwrap();
+        let Some(record) = tasks.endpoints.get_mut(&target.process) else {
+            return false;
+        };
+        record.group_leader = leader;
+        true
     }
 
     pub fn is_alive(&self, pid: ActorId) -> bool {
@@ -1157,7 +1213,13 @@ impl<M: Send + 'static, R: ExitReason, D: Default + Send + Sync + 'static> Actor
         }
         let mut completion = child.completion(true);
         completion.confirm_exit = confirm_exit;
-        tasks.endpoints.insert(pid.process, child.record());
+        let record = child.record();
+        #[cfg(feature = "actor-group-leader")]
+        let record = ProcessRecord {
+            group_leader: tasks.endpoints[&self.pid().process].group_leader,
+            ..record
+        };
+        tasks.endpoints.insert(pid.process, record);
         let (link, monitor) = match mode {
             SpawnMode::Unlinked => (None, None),
             SpawnMode::Linked(message) => (Some(message), None),

@@ -1626,6 +1626,10 @@
         "NativeProcessInfoContract.aliases/0" { actorVendor = actorBigintVendor; };
       processMonitorInformationApp = applicationTargetWith "actor" ./tests/stdlib/native "process_monitor_information"
         "NativeProcessMonitorInformationContract.main/0" { actorVendor = actorBigintVendor; };
+      processGroupLeaderApp = applicationTargetWith "actor" ./tests/stdlib/native "process_group_leader"
+        "NativeProcessGroupLeaderContract.main/0" { actorVendor = actorBigintVendor; };
+      directGroupLeaderApp = applicationTargetWith "actor" ./tests/stdlib/native "process_group_leader"
+        "NativeProcessGroupLeaderContract.direct/0" { actorVendor = actorBigintVendor; };
       processInfoEvidence = pkgs.runCommand "exnative-process-info-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1636,16 +1640,29 @@
           -e 'NativeProcessInfoContract.main()' > "$out/beam.out"
         timeout 120 elixir -r ${./tests/stdlib/native/process_info.ex} \
           -e 'NativeProcessInfoContract.aliases()' > "$out/beam-aliases.out"
+        timeout 120 elixir -r ${./tests/stdlib/native/process_group_leader.ex} \
+          -e 'NativeProcessGroupLeaderContract.direct()' > "$out/beam-direct-group-leader.out"
         for workers in 1 2 4; do
           timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processInfoApp} > "$out/native-$workers.out"
           timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processInfoAliases} > "$out/native-aliases-$workers.out"
           diff -u "$out/beam.out" "$out/native-$workers.out"
           diff -u "$out/beam-aliases.out" "$out/native-aliases-$workers.out"
+          timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${directGroupLeaderApp} \
+            > "$out/native-direct-group-leader-$workers.out"
+          diff -u "$out/beam-direct-group-leader.out" "$out/native-direct-group-leader-$workers.out"
           prefix="$out/monitors-$workers"
           ERL_FLAGS="+S $workers:$workers" timeout 120 elixir -r ${./tests/stdlib/native/process_monitor_information.ex} \
             -e 'NativeProcessMonitorInformationContract.main()' > "$prefix.beam" 2> "$prefix.beam.stderr"
           test ! -s "$prefix.beam.stderr"
           timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processMonitorInformationApp} \
+            > "$prefix.native" 2> "$prefix.native.stderr"
+          test ! -s "$prefix.native.stderr"
+          diff -u "$prefix.beam" "$prefix.native"
+          prefix="$out/group-leader-$workers"
+          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir -r ${./tests/stdlib/native/process_group_leader.ex} \
+            -e 'NativeProcessGroupLeaderContract.main()' > "$prefix.beam" 2> "$prefix.beam.stderr"
+          test ! -s "$prefix.beam.stderr"
+          timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processGroupLeaderApp} \
             > "$prefix.native" 2> "$prefix.native.stderr"
           test ! -s "$prefix.native.stderr"
           diff -u "$prefix.beam" "$prefix.native"
@@ -1666,6 +1683,13 @@
         ' ${processMonitorInformationApp.src}/reachability.json
         mkdir "$out/monitors"
         cp ${processMonitorInformationApp.src}/reachability.json "$out/monitors/reachability.json"
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("erlang.group_leader/0") and has("erlang.group_leader/2") and
+            has("Process.group_leader/2") and has("erlang.process_info/2") and has("Process.info/2"))
+        ' ${processGroupLeaderApp.src}/reachability.json
+        mkdir "$out/group-leader"
+        cp ${processGroupLeaderApp.src}/reachability.json "$out/group-leader/reachability.json"
       '';
       processSpawnApp = applicationTargetWith "actor" ./tests/stdlib/native "spawn_options"
         "NativeSpawnOptionsContract.main/0" { actorVendor = actorBigintVendor; };

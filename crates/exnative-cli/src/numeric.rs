@@ -638,6 +638,7 @@ impl Proof<'_> {
             | ExprKind::TupleSet { .. }
             | ExprKind::DynamicTupleSet(_)
             | ExprKind::ProcessInfo(_)
+            | ExprKind::ActorSetGroupLeader { .. }
             | ExprKind::SystemInfo(_)
             | ExprKind::WorkingDirectory(_)
             | ExprKind::HomeDirectory { .. }
@@ -753,6 +754,7 @@ impl Proof<'_> {
                 Ok(None)
             }
             ExprKind::ActorSelf
+            | ExprKind::ActorGroupLeader
             | ExprKind::ActorMakeRef
             | ExprKind::ActorAlias(None)
             | ExprKind::UniqueInteger(None)

@@ -5,6 +5,8 @@ pub enum ProcessInfoField {
     Links,
     MonitoredBy,
     Monitors,
+    #[cfg(feature = "actor-group-leader")]
+    GroupLeader,
     MessageQueueLen,
 }
 
@@ -14,6 +16,8 @@ pub enum ProcessInfoValue {
     Links(Vec<ActorId>),
     MonitoredBy(Vec<ActorId>),
     Monitors(Vec<MonitoredProcess>),
+    #[cfg(feature = "actor-group-leader")]
+    GroupLeader(ActorId),
     MessageQueueLen(usize),
 }
 
@@ -79,6 +83,8 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
                 ProcessInfoField::Links => ProcessInfoValue::Links(Self::linked_processes(pid, record)),
                 ProcessInfoField::MonitoredBy => ProcessInfoValue::MonitoredBy(Self::monitor_observers(&tasks, record)),
                 ProcessInfoField::Monitors => ProcessInfoValue::Monitors(Self::monitor_subjects(&tasks, record)),
+                #[cfg(feature = "actor-group-leader")]
+                ProcessInfoField::GroupLeader => ProcessInfoValue::GroupLeader(record.group_leader),
                 ProcessInfoField::MessageQueueLen => ProcessInfoValue::MessageQueueLen(message_count.expect("requested queue length")),
             })
             .collect();
