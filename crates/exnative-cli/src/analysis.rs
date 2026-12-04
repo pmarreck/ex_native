@@ -490,6 +490,7 @@ pub enum Adapter {
     LocalNodes(bool),
     NodeAlive,
     PortableTermHash(bool),
+    RegistryLockIdentity,
     UniqueInteger(bool),
     // erlang:integer_to_list/1,2, to which Elixir's compiler inlines
     // Integer.to_charlist/1,2: the formatted digits as a charlist.
@@ -1267,6 +1268,7 @@ impl Adapter {
             }),
             ("erlang", "convert_time_unit", 3) => Some(Self::ConvertTimeUnit),
             ("erlang", "phash2", 1 | 2) => Some(Self::PortableTermHash(id.arity == 2)),
+            ("exnative_bif", "registry_lock_identity", 1) => Some(Self::RegistryLockIdentity),
             (module @ ("erlang" | "System" | "os"), name, arity)
                 if SystemInfoQuery::resolve(module, name, arity).is_some() =>
             {
@@ -1914,6 +1916,7 @@ impl Adapter {
             Self::NodeAlive => "erlang.is_alive/0",
             Self::PortableTermHash(false) => "erlang.phash2/1",
             Self::PortableTermHash(true) => "erlang.phash2/2",
+            Self::RegistryLockIdentity => "exnative_bif.registry_lock_identity/1",
             Self::UniqueInteger(false) => "erlang.unique_integer/0",
             Self::UniqueInteger(true) => "erlang.unique_integer/1",
             Self::FormatIntegerCharlist => "Integer.to_charlist/1",
@@ -2173,6 +2176,7 @@ impl Adapter {
             Self::LocalNodes(true) => "local-node-list",
             Self::NodeAlive => "node",
             Self::PortableTermHash(_) => "portable-term-hash",
+            Self::RegistryLockIdentity => "registry-lock-identity",
             Self::UniqueInteger(_) => "unique-integer",
             Self::Compare(_) => "comparison",
             Self::TypePredicate(_) => "type-predicates",
@@ -3280,6 +3284,7 @@ impl TypedExpr {
             ExprKind::PortableTermHash { term, range } => {
                 (from_ref(term.as_ref()), &[], range.as_deref())
             }
+            ExprKind::RegistryLockIdentity(key) => (from_ref(key.as_ref()), &[], None),
             ExprKind::Binary(_)
             | ExprKind::RegexVersion { .. }
             | ExprKind::RegexProgram { .. }
@@ -3760,6 +3765,7 @@ pub enum ExprKind {
         term: Box<TypedExpr>,
         range: Option<Box<TypedExpr>>,
     },
+    RegistryLockIdentity(Box<TypedExpr>),
     RegexVersion {
         elixir: bool,
     },
@@ -9265,13 +9271,6 @@ impl Analyzer<'_> {
                 if name == "start_link" {
                     self.registry_options(&args[0])?;
                 }
-                if name == "lock" && args[1].ty != Type::Atom {
-                    return Err(self.reject(
-                        "EXN-REGISTRY-UNSUPPORTED",
-                        "native Registry.lock requires an atom key",
-                        &args[1].span,
-                    ));
-                }
                 if name == "select" {
                     let Ok([registry, specification]) = <[TypedExpr; 2]>::try_from(args) else {
                         unreachable!("resolved Registry.select arity");
@@ -11165,6 +11164,17 @@ impl Analyzer<'_> {
                 )
             }
             Adapter::NodeAlive => (Type::Atom, ExprKind::Atom("false".into())),
+            Adapter::RegistryLockIdentity => {
+                let key = args.next().expect("registry lock key");
+                if !self.shapes.is_portable_hash_term(key.ty) {
+                    return Err(self.reject(
+                        "EXN-REGISTRY-UNSUPPORTED",
+                        "registry lock keys need a supported data layout",
+                        &key.span,
+                    ));
+                }
+                (Type::Binary, ExprKind::RegistryLockIdentity(Box::new(key)))
+            }
             Adapter::PortableTermHash(explicit_range) => {
                 let term = args.next().expect("phash2 term");
                 if !self.shapes.is_portable_hash_term(term.ty) {

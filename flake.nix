@@ -1973,6 +1973,32 @@
         "NativeRegistryCleanupContract.main/0" { actorVendor = actorBigintVendor; };
       registryLockApp = applicationTargetWith "actor" ./tests/stdlib/native "registry_lock"
         "NativeRegistryLockContract.main/0" { actorVendor = actorBigintVendor; };
+      registryTypedLockApp = applicationTargetWith "actor" ./tests/stdlib/native "registry_typed_locks"
+        "NativeRegistryTypedLockContract.main/0" { actorVendor = actorBigintVendor; };
+      registryTypedLockEvidence = pkgs.runCommand "exnative-registry-typed-lock-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        for workers in 1 2 4; do
+          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
+            -r ${./tests/stdlib/native/registry_typed_locks.ex} \
+            -e 'NativeRegistryTypedLockContract.main()' > "$out/beam-$workers.out" 2> "$out/beam-$workers.stderr"
+          test ! -s "$out/beam-$workers.stderr"
+          timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${registryTypedLockApp} \
+            > "$out/native-$workers.out" 2> "$out/native-$workers.stderr"
+          test ! -s "$out/native-$workers.stderr"
+          diff -u "$out/beam-$workers.out" "$out/native-$workers.out"
+        done
+        report=${registryTypedLockApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("Registry.lock/3") and has("erlang.phash2/2") and
+           has("exnative_bif.registry_lock_identity/1"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       taskLifecycleApp = applicationTargetWith "actor" ./tests/stdlib/native "task_lifecycle"
         "NativeTaskLifecycleContract.main/0" { actorVendor = actorBigintVendor; };
       taskLifecycleEvidence = pkgs.runCommand "exnative-task-lifecycle-evidence" {
@@ -5244,7 +5270,7 @@
         inherit registryDuplicateEvidence registryKeyPartitionEvidence;
         inherit taskLifecycleEvidence taskAwaitEvidence standardInputEvidence binaryInputEvidence;
         inherit registryListenersEvidence;
-        inherit registryLockEvidence;
+        inherit registryLockEvidence registryTypedLockEvidence;
         inherit processTimerEvidence;
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference;

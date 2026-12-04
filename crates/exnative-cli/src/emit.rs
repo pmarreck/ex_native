@@ -458,6 +458,7 @@ pub fn package(
             || capabilities.contains_key("home-directory-binary")
             || capabilities.contains_key("read-file")
             || capabilities.contains_key("standard-input")
+            || capabilities.contains_key("registry-lock-identity")
             || capabilities.contains_key("list-directory")
             || capabilities.contains_key("filesystem-mutation")
             || capabilities.contains_key("write-file")
@@ -4739,6 +4740,12 @@ fn expression<'a>(
                 representation,
             ));
             rust.push_str(" }");
+        }
+        ExprKind::RegistryLockIdentity(key) => {
+            rust.push_str("{ let key = ");
+            expression(key, indices, rust, line, mappings, representation);
+            let encoded = map_keys::identity("&key", key.ty, representation);
+            write!(rust, "; Binary::from_buffer({encoded}.0) }}").unwrap();
         }
         ExprKind::SystemInfo(call) => {
             rust.push_str("{ ");

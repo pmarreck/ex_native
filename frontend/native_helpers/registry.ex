@@ -216,14 +216,19 @@ defmodule ExNative.Native.Registry do
     partitions = partition_count(registry)
     {partition, _, _} = route(registry, :erlang.phash2(key, partitions))
     server = lock_server(partition)
-    request = GenServer.call(server, {:lock, key}, :infinity)
+    identity = lock_identity(key)
+    request = GenServer.call(server, {:lock, identity}, :infinity)
 
     try do
       function.()
     after
-      send(server, {:release_lock, key, request})
+      send(server, {:release_lock, identity, request})
     end
   end
+
+  @compile {:no_warn_undefined, {:exnative_bif, :registry_lock_identity, 1}}
+  defp lock_identity(key) when is_atom(key), do: key
+  defp lock_identity(key), do: :exnative_bif.registry_lock_identity(key)
 
   defp lock_server(partition) do
     request = Process.monitor(partition)

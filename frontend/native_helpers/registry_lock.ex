@@ -2,8 +2,8 @@ Code.require_file("../kernel_conditionals.exs", __DIR__)
 
 defmodule ExNative.Native.RegistryLockServer do
   @moduledoc false
-  import Kernel, except: [and: 2]
-  import ExNative.Frontend.KernelConditionals, only: [and: 2]
+  import Kernel, except: [and: 2, or: 2]
+  import ExNative.Frontend.KernelConditionals, only: [and: 2, or: 2]
 
   def init(partition) do
     Process.flag(:trap_exit, true)
@@ -24,11 +24,11 @@ defmodule ExNative.Native.RegistryLockServer do
   end
 
   def handle_info({:release_lock, key, monitor}, state)
-      when is_atom(key) and is_reference(monitor),
+      when (is_atom(key) or is_binary(key)) and is_reference(monitor),
     do: release(key, monitor, state)
 
   def handle_info({{:registry_lock_owner, key}, monitor, :process, _, _}, state)
-      when is_atom(key) and is_reference(monitor),
+      when (is_atom(key) or is_binary(key)) and is_reference(monitor),
     do: release(key, monitor, state)
 
   def handle_info({:EXIT, pid, _}, {partition, _} = state) when pid === partition,

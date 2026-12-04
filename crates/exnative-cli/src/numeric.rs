@@ -652,6 +652,7 @@ impl Proof<'_> {
             | ExprKind::LocalNodes(_)
             | ExprKind::Iodata { .. }
             | ExprKind::PortableTermHash { .. }
+            | ExprKind::RegistryLockIdentity(_)
             | ExprKind::UnicodeConversion(_)
             | ExprKind::ErlangRaise { .. }
             | ExprKind::RaiseKeyError { .. }
