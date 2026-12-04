@@ -14,11 +14,80 @@
 //! known module, and `catch :error` clauses that could catch one are
 //! rejected until supported.
 
-use super::pattern::{CaseClause, MatchFailure};
+use super::pattern::{CaseClause, MatchCheck, MatchFailure, MatchStep};
 use super::{Analyzer, ExprKind, FunctionId, Shape, Target, Type, TypedExpr};
 use crate::diagnostic::{Diagnostic, Span};
+use std::collections::BTreeSet;
 
 impl Analyzer<'_> {
+    pub(super) fn exception_message_variants(
+        &mut self,
+        module: &str,
+        value: TypedExpr,
+        members: &[Type],
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let subject = |ty, steps| TypedExpr {
+            id: format!("{}.exception_variant", value.id),
+            span: value.span.clone(),
+            ty,
+            kind: ExprKind::CaseValue { subject: 0, steps },
+        };
+        let mut clauses = Vec::with_capacity(members.len());
+        for (member, &ty) in members.iter().enumerate() {
+            let projected = subject(ty, vec![MatchStep::Variant(0)]);
+            let (ty, kind) = self.exception_message_call(module, projected, span)?;
+            clauses.push(CaseClause {
+                checks: vec![MatchCheck::Variant {
+                    value: subject(value.ty, Vec::new()),
+                    member,
+                    id: 0,
+                }],
+                bindings: Vec::new(),
+                guards: Vec::new(),
+                body: TypedExpr {
+                    id: format!("{}.exception_message.{member}", value.id),
+                    span: span.clone(),
+                    ty,
+                    kind,
+                },
+            });
+        }
+        Ok(self.case_expression(vec![value], clauses, true, MatchFailure::Unreachable))
+    }
+
+    pub(super) fn exception_message_call(
+        &mut self,
+        module: &str,
+        value: TypedExpr,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let name = module.strip_prefix("Elixir.").unwrap_or(module);
+        let message = FunctionId::new(name, "message", 1);
+        if !self.definitions.contains_key(&message) {
+            return Err(self.reject(
+                "EXN-TYPE",
+                "Exception.message/1 requires a supported exception struct",
+                &value.span,
+            ));
+        }
+        let (ty, kind) = self.lower_call(message, None, vec![value], span)?;
+        let ExprKind::Call(target, _) = &kind else {
+            unreachable!("message/1 is a source definition");
+        };
+        let nonraising = self.lowered.get(target).is_some_and(|function| {
+            self.nonraising_document(&function.body, &mut BTreeSet::from([target.clone()]))
+        });
+        if ty != Type::Binary || !nonraising {
+            return Err(self.reject(
+                "EXN-TYPE",
+                format!("native Exception.message/1 needs {name}.message/1 to return a binary without raising"),
+                span,
+            ));
+        }
+        Ok((ty, kind))
+    }
+
     pub(super) fn regex_string_chars_error(
         &mut self,
         value: TypedExpr,

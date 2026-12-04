@@ -8650,12 +8650,38 @@ impl Analyzer<'_> {
             }
             Adapter::Puts { device } | Adapter::WriteChars { device, .. } => {
                 let newline = matches!(adapter, Adapter::Puts { .. });
-                if self.target == Target::Actor
-                    && let Adapter::WriteChars {
-                        string_chars,
-                        host: false,
+                let raw = matches!(
+                    adapter,
+                    Adapter::WriteChars {
+                        string_chars: false,
                         ..
-                    } = adapter
+                    }
+                );
+                let channel = if device {
+                    match &args.as_slice()[0].kind {
+                        ExprKind::Atom(name) if !raw && name == "stdio" => {
+                            Some(OutputChannel::Stdout)
+                        }
+                        ExprKind::Atom(name) if !raw && name == "stderr" => {
+                            Some(OutputChannel::Stderr)
+                        }
+                        ExprKind::Atom(name) if !newline && name == "standard_io" => {
+                            Some(OutputChannel::Stdout)
+                        }
+                        ExprKind::Atom(name) if !newline && name == "standard_error" => {
+                            Some(OutputChannel::Stderr)
+                        }
+                        _ => None,
+                    }
+                } else {
+                    Some(OutputChannel::Stdout)
+                };
+                if let Adapter::WriteChars {
+                    string_chars,
+                    host: false,
+                    ..
+                } = adapter
+                    && (self.target == Target::Actor || channel.is_none())
                 {
                     let (module, name) = if string_chars {
                         ("ExNative.Native.BinaryDevice", "write")
@@ -8665,41 +8691,19 @@ impl Analyzer<'_> {
                     let helper = FunctionId::new(module, name, usize::from(device) + 1);
                     return self.lower_call(helper, None, args.collect(), span);
                 }
-                let raw = matches!(
-                    adapter,
-                    Adapter::WriteChars {
-                        string_chars: false,
-                        ..
-                    }
-                );
-                let channel = if device {
-                    let value = args.next().expect("resolved output device");
-                    match value.kind {
-                        ExprKind::Atom(name) if !raw && name == "stdio" => OutputChannel::Stdout,
-                        ExprKind::Atom(name) if !raw && name == "stderr" => OutputChannel::Stderr,
-                        ExprKind::Atom(name) if !newline && name == "standard_io" => {
-                            OutputChannel::Stdout
-                        }
-                        ExprKind::Atom(name) if !newline && name == "standard_error" => {
-                            OutputChannel::Stderr
-                        }
-                        _ => {
-                            let message = if newline {
-                                "native IO.puts/2 requires a literal :stdio or :stderr device"
-                                    .to_owned()
-                            } else {
-                                format!(
-                                    "{} requires a literal standard output or error device",
-                                    adapter.name()
-                                )
-                            };
-                            return Err(self.reject("EXN-UNSUPPORTED", message, &value.span));
-                        }
-                    }
-                } else {
-                    OutputChannel::Stdout
-                };
+                let channel = channel.ok_or_else(|| {
+                    let message = if newline {
+                        "native IO.puts/2 requires a literal :stdio or :stderr device".to_owned()
+                    } else {
+                        format!(
+                            "{} requires a literal standard output or error device",
+                            adapter.name()
+                        )
+                    };
+                    self.reject("EXN-UNSUPPORTED", message, &args.as_slice()[0].span)
+                })?;
                 if device {
+                    args.next().expect("resolved output device");
                     self.record_capability(channel.name(), adapter.name());
                 }
                 let argument = args.next().expect("resolved output arity");
@@ -8798,6 +8802,24 @@ impl Analyzer<'_> {
                         &value.span,
                     )
                 };
+                if let Some(Shape::Union(members)) = self.shapes.get(value.ty) {
+                    let Some(Shape::Struct { module, .. }) = self.shapes.get(members[0]) else {
+                        return Err(unsupported());
+                    };
+                    if !members.iter().all(|&member| {
+                        matches!(
+                            self.shapes.get(member),
+                            Some(Shape::Struct { module: variant, fields, .. })
+                                if variant == module
+                                    && fields.iter().any(|(field, _)| field == "__exception__")
+                        )
+                    }) {
+                        return Err(unsupported());
+                    }
+                    let module = module.clone();
+                    let members = members.clone();
+                    return self.exception_message_variants(&module, value, &members, span);
+                }
                 let Some(Shape::Struct { module, fields, .. }) = self.shapes.get(value.ty) else {
                     return Err(unsupported());
                 };
@@ -8881,32 +8903,8 @@ impl Analyzer<'_> {
                 if builtin_field.is_none()
                     && fields.iter().any(|(field, _)| field == "__exception__")
                 {
-                    // Exception.message/1 calls the module's message/1 and
-                    // describes a result that raises or is not a binary;
-                    // natively it is the call itself when neither can happen.
-                    let name = module.strip_prefix("Elixir.").unwrap_or(module).to_owned();
-                    let message = FunctionId::new(&name, "message", 1);
-                    if !self.definitions.contains_key(&message) {
-                        return Err(unsupported());
-                    }
-                    let (ty, kind) = self.lower_call(message, None, vec![value], span)?;
-                    let ExprKind::Call(target, _) = &kind else {
-                        unreachable!("message/1 is a source definition");
-                    };
-                    let nonraising = self.lowered.get(target).is_some_and(|function| {
-                        self.nonraising_document(
-                            &function.body,
-                            &mut BTreeSet::from([target.clone()]),
-                        )
-                    });
-                    if ty != Type::Binary || !nonraising {
-                        return Err(self.reject(
-                            "EXN-TYPE",
-                            format!("native Exception.message/1 needs {name}.message/1 to return a binary without raising"),
-                            span,
-                        ));
-                    }
-                    return Ok((ty, kind));
+                    let module = module.clone();
+                    return self.exception_message_call(&module, value, span);
                 }
                 let field = builtin_field.ok_or_else(unsupported)?;
                 let (_, ty) = fields
@@ -12156,7 +12154,7 @@ impl Analyzer<'_> {
                     && matches!(self.shapes.get(list.ty), Some(Shape::Struct { .. }))
                 {
                     let amount = args.next().expect("resolved take amount");
-                    if matches!(self.shapes.get(list.ty), Some(Shape::Struct { module, .. }) if module == "Elixir.Stream")
+                    if matches!(self.shapes.get(list.ty), Some(Shape::Struct { module, .. }) if matches!(module.as_str(), "Elixir.Stream" | "Elixir.IO.Stream"))
                     {
                         let take = FunctionId::new("ExNative.Native.EnumTake", "take", 2);
                         return self.lower_call(take, None, vec![list, amount], span);

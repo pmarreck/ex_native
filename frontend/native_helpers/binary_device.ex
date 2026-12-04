@@ -104,6 +104,24 @@ defmodule ExNative.Std.IO do
     :io.get_chars(standard_device(device), chardata(prompt), count)
   end
 
+  def stream, do: stream(:stdio, :line)
+  def stream(mode), do: stream(:stdio, mode)
+  def stream(device, :line), do: stream_of(device, false, :line)
+
+  def stream(device, width) when is_integer(width) and width > 0,
+    do: stream_of(device, false, width)
+
+  def binstream, do: binstream(:stdio, :line)
+  def binstream(mode), do: binstream(:stdio, mode)
+  def binstream(device, :line), do: stream_of(device, true, :line)
+
+  def binstream(device, width) when is_integer(width) and width > 0,
+    do: stream_of(device, true, width)
+
+  defp stream_of(device, raw, width) do
+    %IO.Stream{device: standard_device(device), raw: raw, line_or_bytes: width}
+  end
+
   def binread(mode), do: binread(:stdio, mode)
 
   def binread(device, :line), do: file_data(:file.read_line(standard_device(device)))

@@ -11,6 +11,7 @@ defmodule ExNative.Frontend.NativeHelperSelection do
   @file_type_queries [{"exists?", 1}, {"exists?", 2}, {"dir?", 1}, {"dir?", 2}, {"regular?", 1}, {"regular?", 2}]
   @file_copy [{"copy", 2}, {"copy", 3}, {"copy!", 2}, {"copy!", 3}]
   @file_rename [{"rename", 2}, {"rename!", 2}]
+  @io_stream_methods [{"stream", 0}, {"stream", 1}, {"stream", 2}, {"binstream", 0}, {"binstream", 1}, {"binstream", 2}]
   @helpers [
     {"erlang_binary.ex", "binary", [
       {"at", 2}, {"bin_to_list", 1}, {"bin_to_list", 2},
@@ -89,6 +90,12 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"standard_input.ex", "IO", [{"gets", 1}, {"gets", 2}, {"getn", 1}, {"getn", 2}, {"getn", 3}]},
     {"standard_input.ex", "IO", [{"read", 1}, {"read", 2}]},
     {"binary_device.ex", "IO", [{"read", 1}, {"read", 2}, {"iodata_empty?", 1}]},
+    {"binary_device.ex", "IO", @io_stream_methods},
+    {"standard_input.ex", "IO", @io_stream_methods},
+    {"standard_binary_input.ex", "IO", @io_stream_methods},
+    {"standard_output.ex", "IO", @io_stream_methods},
+    {"io_stream.ex", "IO", @io_stream_methods},
+    {"io_stream.ex", "IO.StreamError", [{"message", 1}]},
     {"registry_startup.ex", "Registry", [{"start_link", 1}, {"child_spec", 1}]},
     {"registry.ex", "Registry",
      [{"start_link", 1}, {"register", 3}, {"lookup", 2}, {"unregister", 2},

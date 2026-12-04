@@ -2495,6 +2495,75 @@
         ' "$report"
         cp "$report" "$out/process-io-read-eof/reachability.json"
       '';
+      ioStreamApps = builtins.listToAttrs (map (entry: {
+        name = entry;
+        value = applicationFor ./tests/stdlib/prerequisites "io_stream"
+          "NativeIOStreamContract.${entry}/0" bigintVendor;
+      }) [ "constructors" "text" "binary" "suspended" "collect" "error" ]);
+      processIOStreamApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "process_io_stream"
+        "NativeProcessIOStreamContract.main/0" { actorVendor = actorBigintVendor; };
+      ioStreamEvidence = pkgs.runCommand "exnative-io-stream-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        printf 'aé\r\nλx\nfinal' > "$out/text.input"
+        printf 'éAa\nZ' > "$out/binary.input"
+        printf 'éλx\n' > "$out/suspended.input"
+        printf 'λ' > "$out/error.input"
+        compare_stream() {
+          local entry=$1 program=$2 input=$3 prefix="$out/$1"
+          timeout 120 elixir -r ${./tests/stdlib/prerequisites/io_stream.ex} \
+            -e "NativeIOStreamContract.$entry()" < "$input" > "$prefix.beam" 2> "$prefix.beam.stderr"
+          test ! -s "$prefix.beam.stderr"
+          if ! timeout 120 env -i PATH=/unavailable "$program" \
+            < "$input" > "$prefix.native" 2> "$prefix.native.stderr" || [[ -s "$prefix.native.stderr" ]]; then
+            cat "$prefix.native.stderr" >&2
+            exit 1
+          fi
+          diff -u "$prefix.beam" "$prefix.native"
+        }
+        compare_stream constructors ${ioStreamApps.constructors} /dev/null
+        compare_stream text ${ioStreamApps.text} "$out/text.input"
+        compare_stream binary ${ioStreamApps.binary} "$out/binary.input"
+        compare_stream suspended ${ioStreamApps.suspended} "$out/suspended.input"
+        compare_stream collect ${ioStreamApps.collect} /dev/null
+        compare_stream error ${ioStreamApps.error} "$out/error.input"
+        ${builtins.concatStringsSep "\n" (builtins.attrValues (builtins.mapAttrs (entry: app: ''
+          report=${app.src}/reachability.json
+          jq -e '.original == {} and .original_macro_expansions == {} and
+            .unmeasured_macro_functions == []' "$report"
+          mkdir "$out/${entry}"
+          cp "$report" "$out/${entry}/reachability.json"
+        '') ioStreamApps))}
+        jq -e '.functions | has("IO.stream/0") and has("IO.stream/1") and has("IO.stream/2") and
+          has("IO.binstream/0") and has("IO.binstream/1") and has("IO.binstream/2")' \
+          "$out/constructors/reachability.json"
+        for workers in 1 2 4; do
+          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
+            -r ${./tests/stdlib/prerequisites/process_io_stream.ex} -e 'NativeProcessIOStreamContract.main()' \
+            > "$out/process-$workers.beam" 2> "$out/process-$workers.beam.stderr"
+          test ! -s "$out/process-$workers.beam.stderr"
+          if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processIOStreamApp} \
+            > "$out/process-$workers.native" 2> "$out/process-$workers.native.stderr" ||
+            [ -s "$out/process-$workers.native.stderr" ]; then
+            cat "$out/process-$workers.native.stderr" >&2
+            exit 1
+          fi
+          diff -u "$out/process-$workers.beam" "$out/process-$workers.native"
+        done
+        report=${processIOStreamApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.functions | has("Enumerable.IO.Stream.reduce/3") and has("Enumerable.IO.Stream.count/1")
+            and has("Enumerable.IO.Stream.member?/2") and has("Enumerable.IO.Stream.slice/1")
+            and has("Collectable.IO.Stream.into/1"))
+        ' "$report"
+        mkdir "$out/process"
+        cp "$report" "$out/process/reachability.json"
+      '';
       ioOptionsApp = applicationFor ./tests/stdlib/prerequisites "io_options"
         "NativeIOOptionsContract.standard/0" bigintVendor;
       actorIOOptionsApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "io_options"
@@ -5727,7 +5796,7 @@
         inherit etsTablesEvidence;
         inherit registryUniqueEvidence registryStartupEvidence;
         inherit registryDuplicateEvidence registryKeyPartitionEvidence;
-        inherit taskLifecycleEvidence taskAwaitEvidence taskYieldIgnoreEvidence standardInputEvidence binaryInputEvidence ioOptionsEvidence;
+        inherit taskLifecycleEvidence taskAwaitEvidence taskYieldIgnoreEvidence standardInputEvidence binaryInputEvidence ioOptionsEvidence ioStreamEvidence;
         inherit registryListenersEvidence;
         inherit registryLockEvidence registryTypedLockEvidence;
         inherit processTimerEvidence;
