@@ -361,6 +361,7 @@ pub fn package(
     let strict_float_parsing = capabilities.contains_key("strict-float-parsing");
     let repair_utf8 = capabilities.contains_key("utf8-string-repair");
     let byte_slice_utf8 = capabilities.contains_key("utf8-byte-slice");
+    let utf8_traits = capabilities.contains_key("utf8-character-traits");
     let float_round = program
         .reachability
         .capabilities
@@ -623,6 +624,7 @@ pub fn package(
         || strict_float_parsing
         || repair_utf8
         || byte_slice_utf8
+        || utf8_traits
         || capabilities.contains_key("utf8-string-validation")
         || parsing
         || formatting
@@ -999,8 +1001,12 @@ pub fn package(
         rust.push_str(include_str!("runtime/codepoints.rs"));
         rust.push('\n');
     }
-    if codepoints || binary_graphemes || binary_titlecase {
+    if codepoints || binary_graphemes || binary_titlecase || utf8_traits {
         rust.push_str(include_str!("runtime/first_codepoint.rs"));
+        rust.push('\n');
+    }
+    if utf8_traits {
+        rust.push_str(include_str!("runtime/utf8_character_traits.rs"));
         rust.push('\n');
     }
     if capabilities.contains_key("flat-unicode-binary-codepoint") {

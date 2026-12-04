@@ -74,6 +74,50 @@ pub(super) fn result(
                  byte_slice_utf8(_text, _offset, _length)"
             )
         }
+        StringUtf8Operation::Printable | StringUtf8Operation::PrintableWithLimit => {
+            let error = builtin_function_clause("String.printable?/2");
+            let limit = option.map_or_else(
+                || "usize::MAX".to_owned(),
+                |ty| {
+                    let integer = typed_operand("&_utf8_option", ty, Type::Integer, representation);
+                    let atom = typed_operand("_utf8_option.clone()", ty, Type::Atom, representation);
+                    let coordinate = bounded_coordinate("_number.clone()", representation.bigint);
+                    format!(
+                        "if let Some(_number) = {integer} {{
+                             let (_negative, _limit) = {coordinate};
+                             if _negative {{ return Err({error}); }}
+                             _limit
+                         }} else if matches!({atom}, Some(\"infinity\")) {{
+                             usize::MAX
+                         }} else {{ return Err({error}); }}"
+                    )
+                },
+            );
+            format!(
+                "let _bytes = ({bytes}).ok_or_else(|| {error})?;
+                 let _limit = {limit};
+                 if printable_utf8(_bytes, _limit) {{ \"true\" }} else {{ \"false\" }}"
+            )
+        }
+        StringUtf8Operation::Chunk => {
+            let error = builtin_function_clause("String.chunk/2");
+            let text = typed_operand("&_utf8_text", text, Type::Binary, representation);
+            let mode = typed_operand("_utf8_option", arguments[1].ty, Type::Atom, representation);
+            format!(
+                "let _text = ({text}).ok_or_else(|| {error})?;
+                 let _chunks = if _text.byte_length() == 0 {{
+                     Vec::new()
+                 }} else {{
+                     let _printable = match {mode} {{
+                         Some(\"valid\") => false,
+                         Some(\"printable\") => true,
+                         _ => return Err({error}),
+                     }};
+                     chunk_utf8(_text, _printable)
+                 }};
+                 List::from_values(_chunks.into_iter())"
+            )
+        }
     }
 }
 

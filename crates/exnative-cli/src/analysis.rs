@@ -931,7 +931,8 @@ impl Adapter {
             ("String", "splitter", 3) => Some(Self::StringSplitter { options: true }),
             (
                 "String",
-                function @ ("valid?" | "valid_character?" | "replace_invalid" | "byte_slice"),
+                function @ ("valid?" | "valid_character?" | "replace_invalid" | "byte_slice"
+                | "printable?" | "chunk"),
                 arity,
             ) => StringUtf8Operation::resolve(function, arity).map(Self::StringUtf8),
             ("Registry", "start_link", 1) => Some(Self::RegistryFunction("Registry.start_link/1")),
@@ -9114,7 +9115,7 @@ impl Analyzer<'_> {
                 return self.lower_call(helper, None, args.collect(), span);
             }
             Adapter::StringUtf8(operation) => (
-                operation.output(),
+                operation.output(&mut self.shapes),
                 ExprKind::StringUtf8 {
                     operation,
                     arguments: args.collect(),

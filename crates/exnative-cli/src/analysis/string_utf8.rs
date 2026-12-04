@@ -1,4 +1,5 @@
 use super::Type;
+use crate::shapes::Shapes;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum StringUtf8Operation {
@@ -8,6 +9,9 @@ pub enum StringUtf8Operation {
     ReplaceInvalid,
     ReplaceInvalidWith,
     ByteSlice,
+    Printable,
+    PrintableWithLimit,
+    Chunk,
 }
 
 impl StringUtf8Operation {
@@ -19,6 +23,9 @@ impl StringUtf8Operation {
             ("replace_invalid", 1) => Self::ReplaceInvalid,
             ("replace_invalid", 2) => Self::ReplaceInvalidWith,
             ("byte_slice", 3) => Self::ByteSlice,
+            ("printable?", 1) => Self::Printable,
+            ("printable?", 2) => Self::PrintableWithLimit,
+            ("chunk", 2) => Self::Chunk,
             _ => return None,
         })
     }
@@ -31,6 +38,9 @@ impl StringUtf8Operation {
             Self::ReplaceInvalid => "String.replace_invalid/1",
             Self::ReplaceInvalidWith => "String.replace_invalid/2",
             Self::ByteSlice => "String.byte_slice/3",
+            Self::Printable => "String.printable?/1",
+            Self::PrintableWithLimit => "String.printable?/2",
+            Self::Chunk => "String.chunk/2",
         }
     }
 
@@ -40,13 +50,19 @@ impl StringUtf8Operation {
             Self::ValidCharacter => "utf8-character-validation",
             Self::ReplaceInvalid | Self::ReplaceInvalidWith => "utf8-string-repair",
             Self::ByteSlice => "utf8-byte-slice",
+            Self::Printable | Self::PrintableWithLimit | Self::Chunk => "utf8-character-traits",
         }
     }
 
-    pub(super) fn output(self) -> Type {
+    pub(super) fn output(self, shapes: &mut Shapes) -> Type {
         match self {
-            Self::Valid | Self::ValidWithAlgorithm | Self::ValidCharacter => Type::Atom,
+            Self::Valid
+            | Self::ValidWithAlgorithm
+            | Self::ValidCharacter
+            | Self::Printable
+            | Self::PrintableWithLimit => Type::Atom,
             Self::ReplaceInvalid | Self::ReplaceInvalidWith | Self::ByteSlice => Type::Binary,
+            Self::Chunk => shapes.list(Some(Type::Binary)),
         }
     }
 }
