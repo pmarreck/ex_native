@@ -83,6 +83,7 @@ checks.x86_64-linux.stringCharacterTraitsEvidence
 checks.x86_64-linux.stringPaddingEvidence
 checks.x86_64-linux.stringWhitespaceEvidence
 checks.x86_64-linux.stringCaseModesEvidence
+checks.x86_64-linux.stringRegexIntegerEvidence
 checks.x86_64-linux.stringBagDistanceEvidence
 checks.x86_64-linux.etsTablesEvidence
 checks.x86_64-linux.registryUniqueEvidence
@@ -194,6 +195,7 @@ checks.x86_64-linux.preferSafe-stringCharacterTraitsEvidence
 checks.x86_64-linux.preferSafe-stringPaddingEvidence
 checks.x86_64-linux.preferSafe-stringWhitespaceEvidence
 checks.x86_64-linux.preferSafe-stringCaseModesEvidence
+checks.x86_64-linux.preferSafe-stringRegexIntegerEvidence
 checks.x86_64-linux.preferSafe-stringBagDistanceEvidence
 checks.x86_64-linux.preferSafe-etsTablesEvidence
 checks.x86_64-linux.preferSafe-registryUniqueEvidence
