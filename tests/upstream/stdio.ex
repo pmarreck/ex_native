@@ -12,6 +12,8 @@ defmodule NativeStdioPuts do
 
   def invalid do
     IO.puts(:unsupported, "value")
+  catch
+    :error, reason -> IO.inspect(reason)
   end
 end
 

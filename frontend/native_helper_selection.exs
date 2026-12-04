@@ -12,7 +12,76 @@ defmodule ExNative.Frontend.NativeHelperSelection do
   @file_copy [{"copy", 2}, {"copy", 3}, {"copy!", 2}, {"copy!", 3}]
   @file_rename [{"rename", 2}, {"rename!", 2}]
   @io_stream_methods [{"stream", 0}, {"stream", 1}, {"stream", 2}, {"binstream", 0}, {"binstream", 1}, {"binstream", 2}]
+  @io_character_writes [{"write", 1}, {"write", 2}, {"puts", 1}, {"puts", 2}]
+  @datetime_from_unix [{"from_unix", 1}, {"from_unix", 2}, {"from_unix", 3},
+                       {"from_unix!", 1}, {"from_unix!", 2}, {"from_unix!", 3}]
+  @datetime_unix @datetime_from_unix ++ [{"to_unix", 1}, {"to_unix", 2}]
+  @datetime_now [{"utc_now", 0}, {"utc_now", 1}, {"utc_now", 2},
+                 {"now", 1}, {"now", 2}, {"now!", 1}, {"now!", 2}]
+  @datetime_shift [{"shift_zone", 2}, {"shift_zone", 3}, {"shift_zone!", 2}, {"shift_zone!", 3}]
+  @datetime_add [{"add", 2}, {"add", 3}, {"add", 4}]
+  @datetime_format [{"to_string", 1}]
+  @datetime_order [{"compare", 2}, {"before?", 2}, {"after?", 2}, {"diff", 2}, {"diff", 3}]
+  @datetime_from_naive [{"from_naive", 2}, {"from_naive", 3}]
+  @local_time_add [{"add", 2}, {"add", 3}]
+  @truncate [{"truncate", 2}]
+  @date_methods [{"new", 3}, {"new", 4}, {"new!", 3}, {"new!", 4}, {"add", 2}, {"diff", 2},
+    {"compare", 2}, {"before?", 2}, {"after?", 2}, {"convert", 2}, {"convert!", 2},
+    {"to_iso_days", 1}, {"to_string", 1}]
+  @naive_boundaries [{"beginning_of_day", 1}, {"end_of_day", 1}]
+  @naive_time_methods @local_time_add ++ [{"convert", 2}, {"convert!", 2}, {"to_string", 1},
+    {"compare", 2}, {"before?", 2}, {"after?", 2}, {"diff", 2}, {"diff", 3}]
+  @time_units [{"diff", 2}, {"diff", 3}, {"to_seconds_after_midnight", 1}]
+  @time_fractions @time_units ++ [{"compare", 2}, {"before?", 2}, {"after?", 2},
+    {"convert", 2}, {"convert!", 2}, {"from_seconds_after_midnight", 1},
+    {"from_seconds_after_midnight", 2}, {"from_seconds_after_midnight", 3}]
   @helpers [
+    {"datetime.ex", "Calendar",
+      [{"compatible_calendars?", 2}, {"get_time_zone_database", 0}, {"put_time_zone_database", 1}] ++ @truncate},
+    {"calendar_iso_days.ex", "Calendar", [{"compatible_calendars?", 2}]},
+    {"datetime.ex", "DateTime", @datetime_from_naive ++ [{"convert", 2}]},
+    {"datetime.ex", "DateTime",
+      @datetime_unix ++ @datetime_now ++ @datetime_shift ++ @datetime_order ++ @datetime_add ++ @datetime_format ++ @truncate},
+    {"calendar_unix.ex", "DateTime", @datetime_from_unix ++ @datetime_now},
+    {"calendar_iso_days.ex", "DateTime",
+      @datetime_unix ++ @datetime_now ++ @datetime_shift ++ @datetime_order ++ @datetime_add ++ @datetime_format},
+    {"system_time.ex", "DateTime", @datetime_unix ++ @datetime_now ++ @datetime_from_naive ++ @datetime_add ++ [{"diff", 2}, {"diff", 3}]},
+    {"datetime.ex", "NaiveDateTime", @naive_time_methods ++ @naive_boundaries ++ @truncate},
+    {"naive_datetime.ex", "DateTime", @datetime_from_naive},
+    {"calendar_iso_days.ex", "DateTime", @datetime_from_naive ++ [{"convert", 2}]},
+    {"calendar_iso_days.ex", "NaiveDateTime", @naive_time_methods ++ @naive_boundaries},
+    {"system_time.ex", "NaiveDateTime", @local_time_add ++ [{"diff", 2}, {"diff", 3}]},
+    {"datetime.ex", "Calendar.UTCOnlyTimeZoneDatabase",
+      [{"time_zone_periods_from_wall_datetime", 2}, {"time_zone_period_from_utc_iso_days", 2}]},
+    {"naive_datetime.ex", "NaiveDateTime", @naive_time_methods ++ @naive_boundaries ++ @truncate},
+    {"datetime.ex", "Time", @truncate},
+    {"time.ex", "Time", @local_time_add ++ @time_fractions ++ @truncate},
+    {"date.ex", "Date", @date_methods},
+    {"calendar_iso_days.ex", "Date", @date_methods},
+    {"datetime.ex", "Date", @date_methods},
+    {"calendar_iso_days.ex", "Time", @local_time_add ++ @time_fractions},
+    {"system_time.ex", "Time", @local_time_add ++ @time_units},
+    {"calendar_unix.ex", "erlang", [{"universaltime", 0}]},
+    {"calendar_unix.ex", "calendar", [{"universal_time", 0}]},
+    {"calendar_unix.ex", "Calendar.ISO", [{"from_unix", 2}]},
+    {"system_time.ex", "Calendar.ISO", [{"from_unix", 2}, {"iso_days_to_unit", 2}, {"shift_time_unit", 3}]},
+    {"calendar_iso_days.ex", "Calendar.ISO",
+      [{"naive_datetime_to_iso_days", 7}, {"naive_datetime_from_iso_days", 1},
+       {"date_to_iso_days", 3}, {"date_from_iso_days", 1}, {"days_in_month", 2},
+       {"time_to_day_fraction", 4}, {"time_from_day_fraction", 1},
+       {"day_rollover_relative_to_midnight_utc", 0}, {"iso_days_to_unit", 2},
+       {"add_day_fraction_to_iso_days", 3}, {"shift_time_unit", 3}, {"time_unit_to_precision", 1},
+       {"datetime_to_string", 11}, {"datetime_to_string", 12},
+       {"naive_datetime_to_string", 7}, {"naive_datetime_to_string", 8},
+       {"iso_days_to_beginning_of_day", 1}, {"iso_days_to_end_of_day", 1},
+       {"shift_days", 2}, {"valid_date?", 3}, {"date_to_string", 3}, {"date_to_string", 4}]},
+    {"kernel_struct.ex", "Kernel", [{"struct!", 1}, {"struct!", 2}]},
+    {"kernel_struct.ex", "ExNative.Native.StructConstructor", [{"construct", 4}]},
+    {"regex_import.ex", "Regex", [{"import", 1}]},
+    {"erlang_map_iterator.ex", "maps", [{"iterator", 1}, {"iterator", 2}, {"next", 1},
+                                       {"fold", 3}, {"foreach", 2}, {"to_list", 1}, {"get", 3},
+                                       {"map", 2}, {"filter", 2}, {"filtermap", 2}]},
+    {"erlang_map_iterator.ex", "Map", [{"to_list", 1}]},
     {"erlang_binary.ex", "binary", [
       {"at", 2}, {"bin_to_list", 1}, {"bin_to_list", 2},
       {"bin_to_list", 3}, {"decode_hex", 1}, {"decode_unsigned", 1},
@@ -39,6 +108,9 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"unicode_error.ex", "String", [{"to_charlist", 1}]},
     {"unicode_error.ex", "UnicodeConversionError", [{"exception", 1}]},
     {"system.ex", "System", [{"find_executable", 1}, {"get_env", 0}]},
+    {"system_time.ex", "System",
+      [{"convert_time_unit", 3}, {"monotonic_time", 1}, {"system_time", 1}, {"os_time", 1},
+       {"time_offset", 1}]},
     {"file.ex", "File", [{"read", 1}, {"read", 2}, {"ls", 0}, {"ls", 1}]},
     {"file.ex", "File", [{"cwd!", 0}, {"read!", 1}, {"read!", 2}, {"ls!", 0}, {"ls!", 1}]},
     {"file_error.ex", "File", [{"cwd!", 0}, {"read!", 1}, {"read!", 2}, {"ls!", 0}, {"ls!", 1}]},
@@ -73,7 +145,7 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"io_chardata.ex", "File", [{"read!", 1}, {"read!", 2}, {"ls!", 0}, {"ls!", 1}]},
     {"io_chardata.ex", "IO", [{"chardata_to_string", 1}]},
     {"binary_device.ex", "IO", [{"binwrite", 1}, {"binwrite", 2}, {"gets", 1}, {"gets", 2}, {"getn", 1}, {"getn", 2}, {"getn", 3}]},
-    {"binary_device.ex", "IO", [{"write", 1}, {"write", 2}]},
+    {"binary_device.ex", "IO", @io_character_writes},
     {"binary_device.ex", "file", [{"write", 2}]},
     {"standard_input.ex", "file", [{"write", 2}]},
     {"standard_input.ex", "file", [{"read", 2}, {"read_line", 1}]},
@@ -85,8 +157,8 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"standard_input.ex", "io", [{"getopts", 0}, {"getopts", 1}]},
     {"standard_input.ex", "io", [{"put_chars", 1}, {"put_chars", 2}]},
     {"standard_output.ex", "io", [{"put_chars", 1}, {"put_chars", 2}]},
-    {"standard_input.ex", "IO", [{"write", 1}, {"write", 2}]},
-    {"standard_output.ex", "IO", [{"write", 1}, {"write", 2}]},
+    {"standard_input.ex", "IO", @io_character_writes},
+    {"standard_output.ex", "IO", @io_character_writes},
     {"standard_input.ex", "IO", [{"gets", 1}, {"gets", 2}, {"getn", 1}, {"getn", 2}, {"getn", 3}]},
     {"standard_input.ex", "IO", [{"read", 1}, {"read", 2}]},
     {"binary_device.ex", "IO", [{"read", 1}, {"read", 2}, {"iodata_empty?", 1}]},
@@ -105,6 +177,8 @@ defmodule ExNative.Frontend.NativeHelperSelection do
       {"dispatch", 3}, {"dispatch", 4}, {"count_select", 2}, {"select", 2}, {"lock", 3}]},
     {"registry_lock.ex", "Registry", [{"lock", 3}]},
     {"task.ex", "Task", [{"await_many", 1}, {"await_many", 2}, {"shutdown", 1}, {"shutdown", 2}]},
+    {"task.ex", "Task", [{"yield_many", 1}, {"yield_many", 2}]},
+    {"task.ex", "Task", [{"child_spec", 1}, {"start", 1}, {"start", 3}, {"start_link", 1}, {"start_link", 3}]},
     {"task.ex", "Task", [
       {"async", 1}, {"await", 1}, {"await", 2}, {"completed", 1}, {"ignore", 1}, {"yield", 1}, {"yield", 2}
     ]},

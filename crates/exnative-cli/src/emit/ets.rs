@@ -75,7 +75,7 @@ pub(super) fn operation(call: &EtsCall, result: Type, rep: Representation<'_>) -
             let lookup = keyed(runtime, call.args[1].ty, rep);
             format!("List::from_values({lookup}.into_iter())")
         }
-        EtsOperation::LookupElement => lookup_element(call, result, rep),
+        EtsOperation::LookupElement { .. } => lookup_element(call, result, rep),
         EtsOperation::Member => {
             let member = keyed("member_table", call.args[1].ty, rep);
             format!("if {member} {{ \"true\" }} else {{ \"false\" }}")
@@ -166,7 +166,9 @@ pub(super) fn operation(call: &EtsCall, result: Type, rep: Representation<'_>) -
             ));
             format!("if {insert} {{ \"true\" }} else {{ \"false\" }}")
         }
-        EtsOperation::New | EtsOperation::SelectMany => unreachable!("handled separately"),
+        EtsOperation::New | EtsOperation::SelectMany | EtsOperation::Match => {
+            unreachable!("handled separately")
+        }
     };
     format!("let table = {table}; {operation}")
 }
@@ -185,10 +187,11 @@ fn keyed(function: &str, ty: Type, rep: Representation<'_>) -> String {
     table_result(&format!("_actor.{function}(table, ({key}).0)"))
 }
 
+const LOOKUP_POSITION_ERROR: &str = r#"RuntimeError::BifArgument("  * 3rd argument: position is greater than the size of the object\n")"#;
+
 fn lookup_element(call: &EtsCall, result: Type, rep: Representation<'_>) -> String {
     const RANGE: &str = r#"RuntimeError::BifArgument("  * 3rd argument: out of range\n")"#;
     const INTEGER: &str = r#"RuntimeError::BifArgument("  * 3rd argument: not an integer\n")"#;
-    const POSITION: &str = r#"RuntimeError::BifArgument("  * 3rd argument: position is greater than the size of the object\n")"#;
     const KEY: &str =
         r#"RuntimeError::BifArgument("  * 2nd argument: not a key that exists in the table\n")"#;
     let index = dispatch("_ets_arg2", call.args[2].ty, rep, |value, ty| {
@@ -196,22 +199,41 @@ fn lookup_element(call: &EtsCall, result: Type, rep: Representation<'_>) -> Stri
             format!("return Err({INTEGER})")
         } else if rep.bigint {
             format!(
-                "match {value} {{ Integer::Small(position) => position, Integer::Big(_) => return Err({RANGE}) }}"
+                "match {value} {{
+                    Integer::Small(position) => position,
+                    Integer::Big(position) if position.as_ref() > &IBig::from(0) =>
+                        return Err({LOOKUP_POSITION_ERROR}),
+                    Integer::Big(_) => return Err({RANGE}),
+                }}"
             )
         } else {
             value.into()
         }
     });
     let lookup = keyed("lookup_with_kind", call.args[1].ty, rep);
-    let setup = format!(
+    let missing = call.args.get(3).map_or_else(
+        || format!("return Err({KEY})"),
+        |default| coerce("_ets_arg3", default.ty, result, rep.shapes),
+    );
+    let found = call.element.map_or_else(
+        || format!("return Err({LOOKUP_POSITION_ERROR})"),
+        |(element, list)| lookup_found_elements(call, element, list, result, rep),
+    );
+    format!(
         "let position: i64 = {index};
         if position <= 0 {{ return Err({RANGE}); }}
         let (kind, rows) = {lookup};
-        if rows.is_empty() {{ return Err({KEY}); }}"
-    );
-    let Some((element, list)) = call.element else {
-        return format!("{setup} return Err({POSITION})");
-    };
+        if rows.is_empty() {{ {missing} }} else {{ {found} }}"
+    )
+}
+
+fn lookup_found_elements(
+    call: &EtsCall,
+    element: Type,
+    list: Type,
+    result: Type,
+    rep: Representation<'_>,
+) -> String {
     let row = rep.ets_row.expect("an element implies an ETS layout");
     let extract = dispatch("_object", row, rep, |value, row| {
         let Some(Shape::Tuple(fields)) = rep.shapes.get(row) else {
@@ -233,7 +255,7 @@ fn lookup_element(call: &EtsCall, result: Type, rep: Representation<'_>) -> Stri
             );
             write!(code, "{position} => Ok({field}), ").unwrap();
         }
-        write!(code, "_ => Err({POSITION}), }}").unwrap();
+        write!(code, "_ => Err({LOOKUP_POSITION_ERROR}), }}").unwrap();
         code
     });
     let list_value = coerce("List::from_values(fields)", list, result, rep.shapes);
@@ -244,8 +266,7 @@ fn lookup_element(call: &EtsCall, result: Type, rep: Representation<'_>) -> Stri
         rep.shapes,
     );
     format!(
-        "{setup}
-        let values = rows.into_iter().map(|_object| {extract}).collect::<Result<Vec<_>, RuntimeError>>()?;
+        "let values = rows.into_iter().map(|_object| {extract}).collect::<Result<Vec<_>, RuntimeError>>()?;
         let mut fields = values.into_iter();
         match kind {{
             actor_runtime::TableKind::Set | actor_runtime::TableKind::OrderedSet(_) => {single},

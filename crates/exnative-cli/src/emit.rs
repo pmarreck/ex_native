@@ -18,11 +18,13 @@ mod iodata;
 mod list_myers;
 mod local_nodes;
 mod map_keys;
+mod map_replacement;
 mod maps;
 mod moves;
 mod nested_codepoint;
 mod order;
 mod portable_term_hash;
+mod posix_time;
 mod process_info;
 mod process_monitor;
 mod process_names;
@@ -30,14 +32,17 @@ mod process_spawn;
 mod process_timer;
 mod raw_grapheme;
 mod references;
+mod regex_raw;
 mod resource;
 mod split_keyword;
 mod strict_float;
 mod string_utf8;
+mod struct_construction;
 mod supervisor;
 mod system_info;
 mod tail;
 mod tcp;
+mod time_warnings;
 mod tuple_set;
 mod udp;
 mod unicode_conversion;
@@ -143,6 +148,7 @@ struct Representation<'a> {
     actor_failures: Option<&'a ActorFailures>,
     actor_frames: &'a actor_frames::Frames<'a>,
     compiled_frame_files: &'a BTreeMap<&'a FunctionId, (&'a str, &'a str)>,
+    warning_callers: Option<&'a time_warnings::Callers>,
     native_float_multiply: &'a actor_frames::FloatMultiplySites<'a>,
     optional_guard_bindings: Option<&'a BTreeMap<u32, usize>>,
 }
@@ -300,6 +306,7 @@ pub fn package(
         .capabilities
         .contains_key("trim-pattern");
     let capabilities = &program.reachability.capabilities;
+    let posix_calendar = capabilities.contains_key("posix-calendar");
     let binary_jaro = capabilities.contains_key("binary-jaro");
     let binary_titlecase = capabilities.contains_key("binary-titlecase");
     let list_titlecase = capabilities.contains_key("list-titlecase");
@@ -433,6 +440,9 @@ pub fn package(
             Some((&function.origin, (function.span.file.as_str(), file)))
         })
         .collect();
+    let warning_callers = capabilities
+        .contains_key("time-unit-warning")
+        .then(|| time_warnings::collect(program));
     let representation = Representation {
         map_order,
         owned_binary: chardata
@@ -555,6 +565,7 @@ pub fn package(
         actor_failures: program.actor_failures.as_ref(),
         actor_frames: &actor_frames,
         compiled_frame_files: &compiled_frame_files,
+        warning_callers: warning_callers.as_ref(),
         native_float_multiply: &native_float_multiply,
         optional_guard_bindings: None,
     };
@@ -645,6 +656,7 @@ pub fn package(
         || capabilities.contains_key("native-wait")
         || binary_graphemes
         || charlist_graphemes
+        || posix_calendar
         || binary_titlecase
         || list_titlecase
         || capabilities.contains_key("flat-unicode-codepoint")
@@ -701,6 +713,10 @@ pub fn package(
     }
     if capabilities.contains_key("working-directory") {
         rust.push_str(include_str!("runtime/working_directory.rs"));
+        rust.push('\n');
+    }
+    if posix_calendar {
+        rust.push_str(include_str!("runtime/posix_time.rs"));
         rust.push('\n');
     }
     if capabilities.contains_key("home-directory") {
@@ -891,6 +907,14 @@ pub fn package(
             rust.push_str(include_str!("runtime/time_big.rs"));
             rust.push('\n');
         }
+    }
+    if capabilities.contains_key("time-unit-warning") {
+        rust.push_str(include_str!("runtime/time_unit_warning.rs"));
+        rust.push('\n');
+    }
+    if capabilities.contains_key("vm-clock") {
+        rust.push_str(include_str!("runtime/vm_clock.rs"));
+        rust.push('\n');
     }
     if program
         .reachability
@@ -1108,11 +1132,8 @@ pub fn package(
     }
     if runtime_errors {
         emit_error_runtime(&mut rust, representation, unicode_atom_inspection);
-        let send = if program.target == Target::Actor {
-            "+ Send"
-        } else {
-            ""
-        };
+        // A root-only entry retains its error values on the caller thread.
+        let send = if actor_context { "+ Send" } else { "" };
         rust.push_str(&include_str!("runtime/exception_report.rs").replace("/*exn:send*/", send));
         if program.uses_key_hints() {
             // The analysis links grapheme segmentation when an atom literal
@@ -1333,7 +1354,6 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         runtime_errors,
     );
     for (id, function) in &program.functions {
-        let line = rust.lines().count() + 1;
         let looping = matches!(function.tail, FunctionTail::Loop);
         let params = function
             .params
@@ -1361,11 +1381,35 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         } else {
             format!("std::io::Result<{body_type}>")
         };
-        writeln!(
-            rust,
-            "{asynchronous}fn exn_{index}({params}) -> {result} {{"
-        )
-        .unwrap();
+        let (name, params) = if representation.warning_callers.is_some() {
+            let fallback = function
+                .params
+                .iter()
+                .map(|(version, _)| format!("v{version}"))
+                .chain(representation.actor_context.then_some("_actor".into()))
+                .chain(std::iter::once("\"<runtime>\"".into()))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let await_result = if asynchronous.is_empty() {
+                ""
+            } else {
+                ".await"
+            };
+            writeln!(
+                rust,
+                "{asynchronous}fn exn_{index}({params}) -> {result} {{ exn_with_caller_{index}({fallback}){await_result} }}"
+            ).unwrap();
+            let params = if params.is_empty() {
+                "_warning_parent: &'static str".into()
+            } else {
+                format!("{params}, _warning_parent: &'static str")
+            };
+            (format!("exn_with_caller_{index}"), params)
+        } else {
+            (format!("exn_{index}"), params)
+        };
+        let line = rust.lines().count() + 1;
+        writeln!(rust, "{asynchronous}fn {name}({params}) -> {result} {{").unwrap();
         match function.tail {
             FunctionTail::Dispatch(dispatch) => {
                 let args = function
@@ -1384,8 +1428,13 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                 } else {
                     ""
                 };
+                let warning = if representation.warning_callers.is_some() {
+                    ", _warning_parent"
+                } else {
+                    ""
+                };
                 let call = format!(
-                    "exn_dispatch_{dispatch}(ExnDispatch{dispatch}::F{index}({args}){context}){await_result}"
+                    "exn_dispatch_{dispatch}(ExnDispatch{dispatch}::F{index}({args}){context}{warning}){await_result}"
                 );
                 let result = program.dispatchers[dispatch].result;
                 if function.body.ty == result {
@@ -2304,6 +2353,10 @@ fn match_term_error(
         let variant = match exception {
             MatchException::BadMap => "BadMap",
             MatchException::BadFunction => "BadFunction",
+            MatchException::Case => "CaseClause",
+            MatchException::Try => "TryClause",
+            MatchException::With => "WithClause",
+            MatchException::Key => "Key",
             _ => unreachable!("term error uses a supported late check"),
         };
         format!("RuntimeError::{variant}({term})")
@@ -3834,6 +3887,19 @@ fn expression<'a>(
             };
             write!(rust, "; return Err(RuntimeError::UndefinedMfa {{ module: {module:?}, function: {function:?}, arity: {arity} }}); }}").unwrap();
         }
+        ExprKind::UndefinedCalendarCallback {
+            module,
+            function,
+            arity,
+        } => {
+            rust.push_str("{ let _module = ");
+            expression(module, indices, rust, line, mappings, representation);
+            write!(
+                rust,
+                "; return Err(RuntimeError::UndefinedMfa {{ module: _module, function: {function:?}, arity: {arity} }}); }}"
+            )
+            .unwrap();
+        }
         ExprKind::BadArity {
             function,
             arity,
@@ -4391,6 +4457,12 @@ fn expression<'a>(
             )
             .unwrap();
         }
+        ExprKind::PosixCalendar(operation, value) => {
+            rust.push_str("{ let _calendar = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let outcome = posix_time::outcome(*operation, value.ty, representation);
+            write!(rust, "; {outcome} }}").unwrap();
+        }
         ExprKind::UnicodeTitlecase { value, error } => {
             rust.push_str("{ let _text = ");
             expression(value, indices, rust, line, mappings, representation);
@@ -4665,9 +4737,13 @@ fn expression<'a>(
             } else {
                 rust.push_str("let _program = _compiled?; ");
             }
-            rust.push_str("crate::ExnShared::new((");
-            expression(terms, indices, rust, line, mappings, representation);
-            rust.push_str(", _program, _source))");
+            if let Some(terms) = terms {
+                rust.push_str("crate::ExnShared::new((");
+                expression(terms, indices, rust, line, mappings, representation);
+                rust.push_str(", _program, _source))");
+            } else {
+                rust.push_str("_program");
+            }
             if let Some(result) = result {
                 let success = coerce(
                     "crate::ExnShared::new((\"ok\", _regex))",
@@ -4789,6 +4865,19 @@ fn expression<'a>(
             rust.push_str("List::from_values(regex_runtime::RegexProgram::names(&(");
             expression(regex, indices, rust, line, mappings, representation);
             rust.push_str("))?.map(|name| Binary::Owned(name.into())))");
+        }
+        ExprKind::RegexProgramLoaded(regex) => {
+            rust.push_str("if regex_runtime::RegexProgram::is_loaded(&(");
+            expression(regex, indices, rust, line, mappings, representation);
+            rust.push_str(")) { \"true\" } else { \"false\" }");
+        }
+        ExprKind::RegexProgramImport(regex) => {
+            rust.push_str("regex_runtime::RegexProgram::import_exported(");
+            expression(regex, indices, rust, line, mappings, representation);
+            rust.push(')');
+        }
+        ExprKind::RegexRawRun { .. } => {
+            regex_raw::run(expr, indices, rust, line, mappings, representation)
         }
         ExprKind::RegexEscape(value) => {
             rust.push_str("regex_escape(");
@@ -5243,7 +5332,9 @@ fn expression<'a>(
         } => {
             let native = match clock {
                 Clock::Monotonic => "exn_monotonic_native()",
-                Clock::System | Clock::OperatingSystem => "exn_system_native()",
+                Clock::System => "exn_system_native()",
+                Clock::Offset => "exn_time_offset_native()",
+                Clock::OperatingSystem => "exn_os_native()",
             };
             match unit {
                 None | Some(UnitSource::Parts(NATIVE_TIME_PARTS)) if representation.bigint => {
@@ -5273,7 +5364,12 @@ fn expression<'a>(
                         mappings,
                         representation,
                     );
-                    let parts = time_unit_lookup("_unit", operands[*index].ty);
+                    let parts = time_argument_lookup(
+                        "_unit",
+                        operands[*index].ty,
+                        representation.shapes,
+                        true,
+                    );
                     let error = sourced_error(
                         format!(
                             "RuntimeError::BifArgument({:?})",
@@ -5290,6 +5386,22 @@ fn expression<'a>(
                     .unwrap();
                 }
             }
+        }
+        ExprKind::DeprecatedTimeUnit { unit, caller } => {
+            let (atom, parts) = unit.atom_and_parts();
+            let index = *unit as u8;
+            let value = if representation.bigint {
+                format!("Integer::Small({parts})")
+            } else {
+                format!("{parts}i64")
+            };
+            write!(
+                rust,
+                "{{ exn_deprecated_time_unit_warning({atom:?}, {index}, "
+            )
+            .unwrap();
+            expression(caller, indices, rust, line, mappings, representation);
+            write!(rust, "); {value} }}").unwrap();
         }
         ExprKind::ConvertTimeUnit {
             operands,
@@ -5315,14 +5427,18 @@ fn expression<'a>(
                             mappings,
                             representation,
                         );
-                        parts.push(time_unit_lookup(
+                        parts.push(time_argument_lookup(
                             &format!("{name}_unit"),
                             operands[*index].ty,
+                            representation.shapes,
+                            true,
                         ));
                     }
                 }
             }
-            if let (UnitSource::Parts(from), UnitSource::Parts(to)) = (from, to) {
+            if let (UnitSource::Parts(from), UnitSource::Parts(to)) = (from, to)
+                && operands[0].ty == Type::Integer
+            {
                 if representation.bigint {
                     write!(rust, "; exn_convert_time_integer(&_time, {from}, {to}) }}").unwrap();
                 } else {
@@ -5331,8 +5447,8 @@ fn expression<'a>(
                     write!(rust, "; (exn_convert_time(_time, {from}, {to}) as i64) }}").unwrap();
                 }
             } else {
-                // A unit known only at run time may be invalid; BEAM reports
-                // every invalid unit at once.
+                // Arguments keep their evaluated layouts until validation, so
+                // a single report can name every invalid argument.
                 let error = |details: &str| {
                     sourced_error(
                         format!("RuntimeError::BifArgument({details:?})"),
@@ -5341,17 +5457,43 @@ fn expression<'a>(
                         representation,
                     )
                 };
-                let second = error("  * 2nd argument: invalid time unit\n");
-                let third = error("  * 3rd argument: invalid time unit\n");
-                let both = error(
-                    "  * 2nd argument: invalid time unit\n  * 3rd argument: invalid time unit\n",
-                );
+                let time =
+                    time_argument_lookup("_time", operands[0].ty, representation.shapes, false);
                 write!(
                     rust,
-                    "; let (_from, _to) = match ({}, {}) {{ (Some(_from), Some(_to)) => (_from, _to), (None, Some(_)) => return Err({second}), (Some(_), None) => return Err({third}), (None, None) => return Err({both}) }}; exn_convert_time_units(&_time, &_from, &_to) }}",
+                    "; match ({time}, {}, {}) {{ (Some(_time), Some(_from), Some(_to)) => exn_convert_time_units(&_time, &_from, &_to), ",
                     parts[0], parts[1]
                 )
                 .unwrap();
+                let messages = [
+                    "  * 1st argument: not an integer\n",
+                    "  * 2nd argument: invalid time unit\n",
+                    "  * 3rd argument: invalid time unit\n",
+                ];
+                for invalid in 1..8 {
+                    let patterns = std::array::from_fn::<_, 3, _>(|index| {
+                        if invalid & (1 << index) == 0 {
+                            "Some(_)"
+                        } else {
+                            "None"
+                        }
+                    });
+                    let details: String = messages
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, &message)| {
+                            (invalid & (1 << index) != 0).then_some(message)
+                        })
+                        .collect();
+                    write!(
+                        rust,
+                        "({}) => return Err({}), ",
+                        patterns.join(", "),
+                        error(&details)
+                    )
+                    .unwrap();
+                }
+                rust.push_str("} }");
             }
         }
         ExprKind::OsGetenv {
@@ -6153,6 +6295,23 @@ fn expression<'a>(
         ExprKind::Compare(..) => {
             comparison_expression(expr, indices, rust, line, mappings, representation, true);
         }
+        ExprKind::MapKeyOrder(left, right) => {
+            rust.push_str("{ let _left = ");
+            expression(left, indices, rust, line, mappings, representation);
+            rust.push_str("; let _right = ");
+            expression(right, indices, rust, line, mappings, representation);
+            let order = case::map_key_order(left.ty, right.ty, representation);
+            write!(
+                rust,
+                "; let _left = &_left; let _right = &_right; let order = ({order}) as i64; "
+            )
+            .unwrap();
+            if representation.bigint {
+                rust.push_str("Integer::Small(order) }");
+            } else {
+                rust.push_str("order }");
+            }
+        }
         ExprKind::TypePredicate(predicate, value) => {
             write!(
                 rust,
@@ -6304,6 +6463,34 @@ fn expression<'a>(
                     }
                 }
             };
+            let error = sourced_error(error, origin.as_ref(), &expr.span, representation);
+            write!(rust, "; return Err({error}); }}").unwrap();
+        }
+        ExprKind::ErlangAtomRaise { reason, origin } => {
+            rust.push_str("{ let _reason = ");
+            expression(reason, indices, rust, line, mappings, representation);
+            let module = origin
+                .module
+                .strip_prefix("Elixir.")
+                .unwrap_or(&origin.module);
+            let name = &origin.name;
+            let arity = origin.arity;
+            let formatted = format!("{module}.{name}/{arity}");
+            let error = format!(
+                "RuntimeError::ErlangAtom {{ reason: _reason, function: &FunctionClauseInfo {{ module: {:?}, name: {name:?}, arity: {arity}, formatted: {formatted:?} }} }}",
+                origin.module
+            );
+            let error = sourced_error(error, Some(origin), &expr.span, representation);
+            write!(rust, "; return Err({error}); }}").unwrap();
+        }
+        ExprKind::ErlangMatchRaise {
+            exception,
+            value,
+            origin,
+        } => {
+            rust.push_str("{ let _term = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let error = match_term_error(*exception, "&_term", value.ty, value.ty, representation);
             let error = sourced_error(error, origin.as_ref(), &expr.span, representation);
             write!(rust, "; return Err({error}); }}").unwrap();
         }
@@ -6707,7 +6894,20 @@ fn expression<'a>(
             ];
             for (argument, binding) in arguments.iter().zip(bindings) {
                 write!(rust, "let {binding} = ").unwrap();
-                expression(argument, indices, rust, line, mappings, representation);
+                if *path_len > 0 && binding == "_update_key" {
+                    let ExprKind::Tuple(keys) = &argument.kind else {
+                        unreachable!("fused map update paths contain literal keys");
+                    };
+                    // The path only supplies keys to this descent. It never becomes a term.
+                    mappings.push(Mapping {
+                        generated_line: line,
+                        node: &argument.id,
+                        source: &argument.span,
+                    });
+                    tuple_values(keys, indices, rust, line, mappings, representation);
+                } else {
+                    expression(argument, indices, rust, line, mappings, representation);
+                }
                 rust.push_str("; ");
             }
             rust.push_str("if let Some(_update_slot) = crate::ExnShared::make_mut(&mut _update_map).get_mut(&_update_key");
@@ -6835,7 +7035,6 @@ fn expression<'a>(
             key,
             default,
             known,
-            strict,
         } => {
             let shapes = representation.shapes;
             let union = match (map.ty, shapes.get(map.ty)) {
@@ -6890,32 +7089,11 @@ fn expression<'a>(
                 .unwrap();
                 return;
             }
-            let fallback_for = |member: Type| {
-                if *strict {
-                    let map = case::value_text("&_map", member, representation);
-                    let keys = exception::atom_keys("&_map", member, representation);
-                    // The error takes the map's text first, so the keys are read before.
-                    let error = format!(
-                        "{{ let _keys = {keys}; RuntimeError::MapKey {{ key: _key, map: {map}, payload: None, keys: _keys }} }}"
-                    );
-                    let origin = representation
-                        .actor_frames
-                        .get(&actor_frames::site(expr))
-                        .copied();
-                    format!(
-                        "return Err({})",
-                        sourced_error(error, origin, &expr.span, representation)
-                    )
-                } else {
-                    coerce("_fallback", fallback_type, expr.ty, shapes)
-                }
-            };
-            let fallback = fallback_for(map.ty);
+            let fallback = coerce("_fallback", fallback_type, expr.ty, shapes);
             if let Some((id, members)) = union {
                 rust.push_str("; match _map { ");
                 for (index, &member) in members.iter().enumerate() {
                     let field = map_fields(member, shapes);
-                    let fallback = fallback_for(member);
                     let read = match field {
                         Some((domain, value)) if shapes.map_keys_overlap(domain, key.ty) => {
                             let search =
@@ -6944,6 +7122,31 @@ fn expression<'a>(
                 }
                 _ => write!(rust, "; {fallback} }}").unwrap(),
             }
+        }
+        ExprKind::MapGetRequired { .. } => {
+            maps::get_required(expr, indices, rust, line, mappings, representation);
+        }
+        ExprKind::ValidateStructResult(result) => {
+            struct_construction::validate(
+                expr,
+                result,
+                indices,
+                rust,
+                line,
+                mappings,
+                representation,
+            );
+        }
+        ExprKind::MapReplace(replacement) => {
+            map_replacement::replace(
+                expr,
+                replacement,
+                indices,
+                rust,
+                line,
+                mappings,
+                representation,
+            );
         }
         ExprKind::MapFetch {
             map,
@@ -6978,6 +7181,7 @@ fn expression<'a>(
             map,
             key,
             key_first,
+            raw_maps,
             bad_map,
             actor_arguments,
         } => {
@@ -7016,8 +7220,13 @@ fn expression<'a>(
                         .binary_search(&arguments)
                         .expect("actor BIF arguments retained");
                     let frame = source_frame(origin, &expr.span, representation);
+                    let (module, function, error_info_module) = if *raw_maps {
+                        ("maps", "is_key", "erl_stdlib_errors")
+                    } else {
+                        ("erlang", "is_map_key", "erl_erts_errors")
+                    };
                     format!(
-                        r#"RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, origin_arguments: None, builtin: Some(BuiltinFrame {{ function: "is_map_key", arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{key}, {bad_value}]))) }}), callers: Vec::new() }}))"#
+                        "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, origin_arguments: None, builtin: Some(BuiltinFrame {{ module: {module:?}, function: {function:?}, error_info_module: {error_info_module:?}, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{key}, {bad_value}]))) }}), callers: Vec::new() }}))"
                     )
                 } else {
                     error
@@ -7821,6 +8030,14 @@ fn expression<'a>(
                                 "\"nil\", _function.arity, \"nil\", _function.name, \"nil\", _function.module"
                             }
                         }
+                        RescueMessage::UndefinedFunction => {
+                            rust.push_str("{ let Some((_module, _name, _arity)) = _try_error.undefined_function_info() else { return Err(_try_error); }; ");
+                            if representation.bigint {
+                                "Integer::Small(_arity), _name, \"nil\", _module, \"nil\""
+                            } else {
+                                "_arity, _name, \"nil\", _module, \"nil\""
+                            }
+                        }
                         RescueMessage::BadArity {
                             term,
                             function,
@@ -7869,7 +8086,7 @@ fn expression<'a>(
                                     term,
                                     representation,
                                 );
-                                write!(rust, "RuntimeError::MapKey {{ payload: Some(_term), .. }} => {{ let _product = &({value}); ({key}, {term}) }}, ").unwrap();
+                                write!(rust, "RuntimeError::MapKey {{ payload: Some(_term), .. }} | RuntimeError::MapLookup {{ payload: Some(_term), .. }} => {{ let _product = &({value}); ({key}, {term}) }}, ").unwrap();
                             }
                             rust.push_str("_ => return Err(_try_error), }; ");
                             "_key, \"nil\", _term"
@@ -7944,17 +8161,38 @@ fn expression<'a>(
             rust.push_str(" }");
         }
         ExprKind::Call(id, args) => {
+            let caller = representation
+                .warning_callers
+                .map(|sites| time_warnings::caller(sites, expr));
             let boxed = representation.boxed_futures.contains(id);
             if boxed {
                 rust.push_str("Box::pin(");
             }
-            write!(rust, "exn_{}(", indices[id]).unwrap();
-            for arg in args {
-                expression(arg, indices, rust, line, mappings, representation);
+            let prefix = if caller.is_some() {
+                "exn_with_caller"
+            } else {
+                "exn"
+            };
+            write!(rust, "{prefix}_{}(", indices[id]).unwrap();
+            for (index, arg) in args.iter().enumerate() {
+                if let Some(caller) = caller
+                    && index + 1 == args.len()
+                    && time_warnings::system_helper(id)
+                {
+                    rust.push_str(caller);
+                } else {
+                    expression(arg, indices, rust, line, mappings, representation);
+                }
                 rust.push_str(", ");
             }
             if representation.actor_context {
                 rust.push_str("_actor");
+                if caller.is_some() {
+                    rust.push_str(", ");
+                }
+            }
+            if let Some(caller) = caller {
+                rust.push_str(caller);
             }
             if boxed {
                 rust.push(')');
@@ -8133,7 +8371,7 @@ fn expression<'a>(
         } => app_env::write(
             *cell,
             *layout,
-            value,
+            value.as_deref(),
             indices,
             rust,
             line,
@@ -8574,7 +8812,7 @@ fn emit_map_insertion(
                 key_type,
                 representation,
             );
-            write!(rust, "let mut _map = _map; let _entry = ({target}).ok_or_else(|| {missing_key})?; *_entry = {inserted_value}; _map").unwrap();
+            write!(rust, "let mut _map = _map; let Some(_entry) = ({target}) else {{ return Err({missing_key}); }}; *_entry = {inserted_value}; _map").unwrap();
             return;
         }
         let absent = match fields {
@@ -9129,6 +9367,7 @@ fn regex_options(options: &[RegexOption]) -> (u32, bool) {
         flags |= match option {
             RegexOption::Caseless => 0x0000_0008,
             RegexOption::Dotall => 0x0000_0020,
+            RegexOption::Dupnames => 0x0000_0040,
             RegexOption::Extended => 0x0000_0080,
             RegexOption::Export => 0,
             RegexOption::Firstline => 0x0000_0100,
@@ -9625,11 +9864,21 @@ fn actor_exit_reason(error: &str, representation: Representation<'_>) -> String 
 
 /// The parts per second of a time unit held in `variable`, as an
 /// `Option<i64>`: an atom's by name, or a positive integer's.
-fn time_unit_lookup(variable: &str, ty: Type) -> String {
-    match ty {
-        Type::Atom => format!("exn_time_unit_atom({variable}).map(Integer::Small)"),
-        Type::Integer => format!("exn_positive_time_unit({variable})"),
-        _ => unreachable!("analysis admits atom and integer time units only"),
+fn time_argument_lookup(variable: &str, ty: Type, shapes: &Shapes, unit: bool) -> String {
+    match (ty, shapes.get(ty)) {
+        (Type::Atom, _) if unit => format!("exn_time_unit_atom({variable}).map(Integer::Small)"),
+        (Type::Integer, _) if unit => format!("exn_positive_time_unit({variable})"),
+        (Type::Integer, _) => format!("Some({variable})"),
+        (Type::Shape(id), Some(Shape::Union(members))) => {
+            let mut result = format!("match {variable} {{ ");
+            for (index, &member) in members.iter().enumerate() {
+                let checked = time_argument_lookup("_member", member, shapes, unit);
+                write!(result, "Shape{id}::V{index}(_member) => {checked}, ").unwrap();
+            }
+            result.push('}');
+            result
+        }
+        _ => "None".into(),
     }
 }
 
@@ -9697,6 +9946,24 @@ fn located_bif_error(
     values: impl FnOnce(Type) -> String,
     representation: Representation<'_>,
 ) -> String {
+    located_bif_error_in(
+        expression,
+        ("erlang", function, "erl_erts_errors"),
+        error,
+        arguments,
+        values,
+        representation,
+    )
+}
+
+fn located_bif_error_in(
+    expression: &TypedExpr,
+    (module, function, error_info_module): (&str, &str, &str),
+    error: String,
+    arguments: Option<Type>,
+    values: impl FnOnce(Type) -> String,
+    representation: Representation<'_>,
+) -> String {
     if let Some(arguments) = arguments
         && let Some(failures) = representation.actor_failures
         && failures.builtin_arguments.contains(&arguments)
@@ -9711,7 +9978,7 @@ fn located_bif_error(
         let frame = source_frame(origin, &expression.span, representation);
         let values = values(arguments);
         format!(
-            "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, origin_arguments: None, builtin: Some(BuiltinFrame {{ function: {function:?}, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{values}]))) }}), callers: Vec::new() }}))"
+            "RuntimeError::Source(Box::new(SourceFailure {{ cause: {error}, origin: {frame}, origin_arguments: None, builtin: Some(BuiltinFrame {{ module: {module:?}, function: {function:?}, error_info_module: {error_info_module:?}, arguments: Box::new(MatchExceptionTerm::V{member}(List::from_array([{values}]))) }}), callers: Vec::new() }}))"
         )
     } else {
         error
@@ -9732,6 +9999,12 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
     let shapes = representation.shapes;
     let coerce_reason = |value: &str, ty| coerce(value, ty, layout.reason, shapes);
     let mut reason = String::from("match _try_error.source_error() { ");
+    let atom = coerce_reason("*reason", Type::Atom);
+    write!(
+        reason,
+        "RuntimeError::ErlangAtom {{ reason, .. }} => Some({atom}), "
+    )
+    .unwrap();
     let arithmetic = [
         "Arithmetic",
         if arithmetic_operands(representation) {
@@ -9767,6 +10040,7 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
     let mut booleans = String::new();
     let mut terms = String::new();
     let mut map_keys = String::new();
+    let mut map_lookups = String::new();
     for (&variant, &source) in &layout.variants {
         match variant {
             RawErrorKind::Raised(kind) => {
@@ -9797,9 +10071,14 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
                         "Some(MatchExceptionTerm::V{member}(value)) => Some({payload}), "
                     )
                     .unwrap();
-                } else if exception == MatchException::MapKey {
+                } else if exception.has_map_context() {
+                    let arms = if exception == MatchException::MapKey {
+                        &mut map_keys
+                    } else {
+                        &mut map_lookups
+                    };
                     write!(
-                        map_keys,
+                        arms,
                         "Some(MatchExceptionTerm::V{member}(value)) => Some({payload}), "
                     )
                     .unwrap();
@@ -9859,16 +10138,23 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
     if !map_keys.is_empty() {
         write!(reason, "RuntimeError::MapKey {{ payload, .. }} => match payload.as_deref() {{ {map_keys} _ => None, }}, ").unwrap();
     }
+    if !map_lookups.is_empty() {
+        write!(reason, "RuntimeError::MapLookup {{ payload, .. }} => match payload.as_deref() {{ {map_lookups} _ => None, }}, ").unwrap();
+    }
     reason.push_str("_ => None, }");
     reason
 }
 
 fn tagged_failure_payload(exception: MatchException, value: &str) -> String {
     let tag = exception.erlang_tag();
-    if exception == MatchException::MapKey {
-        format!("crate::ExnShared::new(({tag:?}, ({value}).0, ({value}).1.clone()))")
-    } else {
-        format!("crate::ExnShared::new(({tag:?}, (*{value}).clone()))")
+    match exception {
+        MatchException::MapKey => {
+            format!("crate::ExnShared::new(({tag:?}, ({value}).0, ({value}).1.clone()))")
+        }
+        MatchException::MapLookup => {
+            format!("crate::ExnShared::new(({tag:?}, ({value}).0.clone()))")
+        }
+        _ => format!("crate::ExnShared::new(({tag:?}, (*{value}).clone()))"),
     }
 }
 
@@ -9995,9 +10281,9 @@ fn emit_actor_failures(
             r#"
     if let Some(builtin) = &failure.builtin {{
         let arguments = match builtin.arguments.as_ref() {{ {cases} _ => unreachable!("retained BIF arguments") }};
-        let error_info = crate::ExnShared::new(NativeMap::from([("module", "erl_erts_errors")]));
+        let error_info = crate::ExnShared::new(NativeMap::from([("module", builtin.error_info_module)]));
         let location = List::from_array([crate::ExnShared::new(("error_info", {error_info}))]);
-        frames.push(crate::ExnShared::new(("erlang", builtin.function, arguments, location)));
+        frames.push(crate::ExnShared::new((builtin.module, builtin.function, arguments, location)));
     }}
 "#
         )
@@ -10078,6 +10364,10 @@ fn emit_actor_failures(
         let reason = coerce("reason", layout, target, shapes);
         writeln!(rust, r#"        RuntimeError::InvalidListLength | RuntimeError::BifArgument(_) | RuntimeError::ComputedBifArgument(_) | RuntimeError::TupleSizeType | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..) | RuntimeError::BitSizeType | RuntimeError::NonAtomArgument | RuntimeError::NonbinaryArgument | RuntimeError::BinaryPartTypeAndPosition | RuntimeError::InvalidBinaryPart | RuntimeError::ArgumentRange(..) => {{ let reason = crate::ExnShared::new(("badarg", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
     }
+    if let Some(layout) = failures.erlang_atom {
+        let reason = coerce("reason", layout, target, shapes);
+        writeln!(rust, r#"        RuntimeError::ErlangAtom {{ reason, .. }} => {{ let reason = crate::ExnShared::new((*reason, actor_source_stack(failure, false))); {reason} }},"#).unwrap();
+    }
     if let Some(layout) = &failures.function_clause {
         let reason = coerce("reason", layout.reason, target, shapes);
         writeln!(rust, r#"        RuntimeError::TypedFunctionClause {{ .. }} => {{ let reason = crate::ExnShared::new(("function_clause", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
@@ -10085,6 +10375,7 @@ fn emit_actor_failures(
     if !failures.matched.is_empty() {
         let mut arities = String::new();
         let mut map_keys = String::new();
+        let mut map_lookups = String::new();
         rust.push_str("        RuntimeError::TypedMatchException { class, term, .. } => match (*class, term.as_ref()) {\n");
         for (&(exception, ty), layout) in &failures.matched {
             let member = representation
@@ -10104,9 +10395,14 @@ fn emit_actor_failures(
                     "            Some(MatchExceptionTerm::V{member}(term)) => {outcome},"
                 )
                 .unwrap();
-            } else if exception == MatchException::MapKey {
+            } else if exception.has_map_context() {
+                let arms = if exception == MatchException::MapKey {
+                    &mut map_keys
+                } else {
+                    &mut map_lookups
+                };
                 writeln!(
-                    map_keys,
+                    arms,
                     "            Some(MatchExceptionTerm::V{member}(term)) => {outcome},"
                 )
                 .unwrap();
@@ -10124,6 +10420,9 @@ fn emit_actor_failures(
         }
         if !map_keys.is_empty() {
             writeln!(rust, "        RuntimeError::MapKey {{ payload, .. }} => match payload.as_deref() {{\n{map_keys}            _ => {fallback},\n        }},").unwrap();
+        }
+        if !map_lookups.is_empty() {
+            writeln!(rust, "        RuntimeError::MapLookup {{ payload, .. }} => match payload.as_deref() {{\n{map_lookups}            _ => {fallback},\n        }},").unwrap();
         }
     }
     if !failures.bad_boolean.is_empty() {

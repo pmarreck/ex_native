@@ -496,6 +496,7 @@ impl Proof<'_> {
                 Ok(None)
             }
             ExprKind::Compare(_, left, right)
+            | ExprKind::MapKeyOrder(left, right)
             | ExprKind::Extremum(_, left, right)
             | ExprKind::StringMatch(_, left, right) => {
                 self.expression(left, bindings)?;
@@ -525,6 +526,9 @@ impl Proof<'_> {
             | ExprKind::ForeignCall { .. }
             | ExprKind::RegexReplace { .. }
             | ExprKind::RegexNames(_)
+            | ExprKind::RegexProgramLoaded(_)
+            | ExprKind::RegexProgramImport(_)
+            | ExprKind::RegexRawRun { .. }
             | ExprKind::RegexEscape(_)
             | ExprKind::Cond(_)
             | ExprKind::ShortBoolean(_, _, _)
@@ -555,6 +559,7 @@ impl Proof<'_> {
             | ExprKind::ClockTime { .. }
             | ExprKind::FloatScientific(_)
             | ExprKind::ConvertTimeUnit { .. }
+            | ExprKind::DeprecatedTimeUnit { .. }
             | ExprKind::SystemEnv { .. }
             | ExprKind::SplitWords(_)
             | ExprKind::AtomWords(_)
@@ -577,6 +582,7 @@ impl Proof<'_> {
             | ExprKind::UnicodeTitlecase { .. }
             | ExprKind::UnicodeListTitlecase(..)
             | ExprKind::CharlistGrapheme { .. }
+            | ExprKind::PosixCalendar(..)
             | ExprKind::UnicodeGrapheme { .. }
             | ExprKind::UnicodeNormalization { .. }
             | ExprKind::CompileBinaryPattern(..)
@@ -600,6 +606,9 @@ impl Proof<'_> {
                 ..
             }
             | ExprKind::MapGet { .. }
+            | ExprKind::MapGetRequired { .. }
+            | ExprKind::MapReplace(_)
+            | ExprKind::ValidateStructResult(_)
             | ExprKind::MapField { .. }
             | ExprKind::KeywordGet { .. }
             | ExprKind::RecursiveMapReturn { .. }
@@ -660,6 +669,8 @@ impl Proof<'_> {
             | ExprKind::RegistryLockIdentity(_)
             | ExprKind::UnicodeConversion(_)
             | ExprKind::ErlangRaise { .. }
+            | ExprKind::ErlangAtomRaise { .. }
+            | ExprKind::ErlangMatchRaise { .. }
             | ExprKind::RaiseKeyError { .. }
             | ExprKind::RaiseException { .. }
             | ExprKind::BifArgumentError { .. }
@@ -700,6 +711,7 @@ impl Proof<'_> {
             | ExprKind::UndefinedMfa {
                 arguments: value, ..
             }
+            | ExprKind::UndefinedCalendarCallback { module: value, .. }
             | ExprKind::BadFunction(value)
             | ExprKind::ActorAlive(value)
             | ExprKind::ActorUnregister(value)

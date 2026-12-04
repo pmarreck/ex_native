@@ -11,6 +11,7 @@ impl RuntimeError {
                 keys: Some(keys),
                 ..
             } => key_error_hint(key, keys),
+            Self::MapLookup { hint: Some((key, keys)), .. } => key_error_hint(key, keys),
             Self::KeyStruct(error) => error.blame_hint(),
             Self::Source(failure) => failure.cause.blame_hint(),
             _ => String::new(),

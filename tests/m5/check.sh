@@ -315,10 +315,13 @@ done
 check regex-options-named-maps regex NativeRegexFixture.named_maps "$truth_lines"
 truths 7
 check regex-options-named regex NativeRegexFixture.named_selection "$truth_lines"
-duplicate=$(artifact regex-options-duplicates executable) || exit
-run 1 "$duplicate"
-expect_bytes "$stdout" ''
-expect_bytes "$stderr" $'** (ArgumentError) native named capture selection requires distinct group names\n'
+check regex-options-duplicates regex NativeRegexFixture.duplicate_names \
+    $'["a", ""]\n["", "b"]\n[""]\ntrue\nnil\n'
+legacy_sigil=$(grep -nF 'IO.puts(Regex.match?(~R/' "$sources/regex.ex") || exit
+printf -v legacy_warning '%s\n  %s:%s: %s\n\n' 'warning: ~R/.../ is deprecated, use ~r/.../ instead' \
+    "$sources/regex.ex" "${legacy_sigil%%:*}" 'NativeRegexFixture.main/0'
+expect_bytes beam.err "$legacy_warning"
+expect_bytes "$stderr" ''
 
 truths 5
 dynamic_result() {

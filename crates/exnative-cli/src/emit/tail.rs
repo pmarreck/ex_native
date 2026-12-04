@@ -37,7 +37,12 @@ pub(super) fn dispatchers<'a>(
         } else {
             ""
         };
-        writeln!(rust, "}}\n\n{asynchronous}fn exn_dispatch_{dispatch}(mut state: ExnDispatch{dispatch}{context}) -> Result<{result}, {error}> {{\n    'exn_dispatch: loop {{\n        match state {{").unwrap();
+        let warning = if representation.warning_callers.is_some() {
+            ", _warning_parent: &'static str"
+        } else {
+            ""
+        };
+        writeln!(rust, "}}\n\n{asynchronous}fn exn_dispatch_{dispatch}(mut state: ExnDispatch{dispatch}{context}{warning}) -> Result<{result}, {error}> {{\n    'exn_dispatch: loop {{\n        match state {{").unwrap();
         for member in &group.members {
             let function = &program.functions[member];
             let line = rust.lines().count() + 1;
@@ -114,7 +119,14 @@ pub(super) fn transfer<'a>(
     };
     let index = indices[target];
     match mechanism {
-        TailMechanism::Become => write!(rust, "become exn_{index}(").unwrap(),
+        TailMechanism::Become => {
+            let prefix = if representation.warning_callers.is_some() {
+                "exn_with_caller"
+            } else {
+                "exn"
+            };
+            write!(rust, "become {prefix}_{index}(").unwrap();
+        }
         TailMechanism::Dispatch(dispatch) => {
             write!(rust, "{{ state = ExnDispatch{dispatch}::F{index}(").unwrap()
         }
@@ -132,6 +144,12 @@ pub(super) fn transfer<'a>(
     }
     if representation.actor_context && matches!(mechanism, TailMechanism::Become) {
         rust.push_str("_actor");
+        if representation.warning_callers.is_some() {
+            rust.push_str(", ");
+        }
+    }
+    if representation.warning_callers.is_some() && matches!(mechanism, TailMechanism::Become) {
+        rust.push_str("_warning_parent");
     }
     rust.push_str(match mechanism {
         TailMechanism::Become => ")",

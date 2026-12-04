@@ -102,7 +102,12 @@ defmodule NativeRegexFixture do
   end
 
   def duplicate_names do
-    Regex.run(~r/(?J)(?<same>a)|(?<same>b)/, "a", capture: :all_names)
+    pattern = ~r/(?J)(?<same>a)|(?<same>b)/
+    IO.inspect(Regex.run(pattern, "a", capture: :all_names))
+    IO.inspect(Regex.run(pattern, "b", capture: :all_names))
+    IO.inspect(Regex.run(pattern, "b", capture: [:same]))
+    IO.inspect(Regex.named_captures(pattern, "b") === %{"same" => ""})
+    IO.inspect(Regex.run(pattern, "c", capture: :all_names))
   end
 
   def named_maps do

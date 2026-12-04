@@ -44,6 +44,14 @@ defmodule NativeStdlibList do
 
   defp keys do
     pairs = [{:b, 1}, {:a, 2}, {:a, 3}, {:b, 4}]
+    increment = fn value ->
+      IO.inspect({:keymap, value})
+      value + 1
+    end
+
+    IO.inspect(:lists.keymap(increment, 2, pairs))
+    IO.inspect(:lists.keymap(fn value -> {:updated, value} end, 2, pairs))
+    IO.inspect(:lists.keymap(fn value -> Atom.to_string(value) end, 1, pairs))
     IO.inspect(List.keydelete(pairs, :a, 0))
     IO.inspect({List.keyfind(pairs, :a, 0), List.keyfind(pairs, :c, 0)})
     IO.inspect({List.keyfind(pairs, :b, 0, :missing), List.keyfind(pairs, :c, 0, :missing)})

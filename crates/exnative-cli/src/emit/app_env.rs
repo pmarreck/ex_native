@@ -34,7 +34,7 @@ pub(super) fn cells<'a>(
                 writeln!(rust, "// Application environment :{app} :{key}").unwrap();
             }
             EnvKey::Dictionary(_) if representation.actor_context => continue,
-            EnvKey::Dictionary(key) => writeln!(rust, "// Process dictionary {key}").unwrap(),
+            EnvKey::Dictionary(key) => writeln!(rust, "// Process dictionary {key:?}").unwrap(),
         }
         if representation.actor_context {
             writeln!(
@@ -64,23 +64,16 @@ pub(super) fn cells<'a>(
             }
             None => rust.push_str("    Ok(None)\n}\n"),
         }
-        if matches!(cell.name, EnvKey::Dictionary(_)) {
-            writeln!(
-                rust,
-                "fn exn_env_clear_{index}() {{\n    EXN_ENV_{index}.with(|_cell| *_cell.borrow_mut() = Some(None));\n}}"
-            )
-            .unwrap();
-        }
         if representation.actor_context {
             writeln!(
                 rust,
-                "fn exn_env_read_{index}() -> Result<Option<{layout}>, {error}> {{\n    let mut _cell = EXN_ENV_{index}.lock().unwrap_or_else(|poisoned| poisoned.into_inner());\n    if _cell.is_none() {{ *_cell = Some(exn_env_initial_{index}()?); }}\n    Ok(_cell.clone().flatten())\n}}\nfn exn_env_write_{index}(value: {layout}) {{\n    *EXN_ENV_{index}.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Some(value));\n}}\n"
+                "fn exn_env_read_{index}() -> Result<Option<{layout}>, {error}> {{\n    let mut _cell = EXN_ENV_{index}.lock().unwrap_or_else(|poisoned| poisoned.into_inner());\n    if _cell.is_none() {{ *_cell = Some(exn_env_initial_{index}()?); }}\n    Ok(_cell.clone().flatten())\n}}\nfn exn_env_write_{index}(value: Option<{layout}>) {{\n    *EXN_ENV_{index}.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(value);\n}}\n"
             )
             .unwrap();
         } else {
             writeln!(
                 rust,
-                "fn exn_env_read_{index}() -> Result<Option<{layout}>, {error}> {{\n    if let Some(_value) = EXN_ENV_{index}.with(|_cell| _cell.borrow().clone()) {{ return Ok(_value); }}\n    let _initial = exn_env_initial_{index}()?;\n    EXN_ENV_{index}.with(|_cell| *_cell.borrow_mut() = Some(_initial.clone()));\n    Ok(_initial)\n}}\nfn exn_env_write_{index}(value: {layout}) {{\n    EXN_ENV_{index}.with(|_cell| *_cell.borrow_mut() = Some(Some(value)));\n}}\n"
+                "fn exn_env_read_{index}() -> Result<Option<{layout}>, {error}> {{\n    if let Some(_value) = EXN_ENV_{index}.with(|_cell| _cell.borrow().clone()) {{ return Ok(_value); }}\n    let _initial = exn_env_initial_{index}()?;\n    EXN_ENV_{index}.with(|_cell| *_cell.borrow_mut() = Some(_initial.clone()));\n    Ok(_initial)\n}}\nfn exn_env_write_{index}(value: Option<{layout}>) {{\n    EXN_ENV_{index}.with(|_cell| *_cell.borrow_mut() = Some(value));\n}}\n"
             )
             .unwrap();
         }
@@ -150,17 +143,21 @@ pub(super) fn read<'a>(
 pub(super) fn write<'a>(
     cell: usize,
     layout: Type,
-    value: &'a TypedExpr,
+    value: Option<&'a TypedExpr>,
     indices: &BTreeMap<&FunctionId, usize>,
     rust: &mut String,
     line: usize,
     mappings: &mut Vec<Mapping<'a>>,
     representation: Representation<'_>,
 ) {
+    let Some(value) = value else {
+        write!(rust, "{{ exn_env_write_{cell}(None); \"ok\" }}").unwrap();
+        return;
+    };
     rust.push_str("{ let _env_store = ");
     expression(value, indices, rust, line, mappings, representation);
     let stored = coerce("_env_store", value.ty, layout, representation.shapes);
-    write!(rust, "; exn_env_write_{cell}({stored}); \"ok\" }}").unwrap();
+    write!(rust, "; exn_env_write_{cell}(Some({stored})); \"ok\" }}").unwrap();
 }
 
 /// A process dictionary operation: evaluates its arguments, reads the cell,
@@ -203,9 +200,9 @@ pub(super) fn dictionary<'a>(
     } else {
         write!(rust, "; let _env_old = exn_env_read_{cell}()?;").unwrap();
         if let Some(stored) = stored {
-            write!(rust, " exn_env_write_{cell}({stored});").unwrap();
+            write!(rust, " exn_env_write_{cell}(Some({stored}));").unwrap();
         } else if matches!(action, DictAction::Erase) {
-            write!(rust, " exn_env_clear_{cell}();").unwrap();
+            write!(rust, " exn_env_write_{cell}(None);").unwrap();
         }
     }
     rust.push_str(" match _env_old { ");

@@ -72,7 +72,9 @@ pub(super) fn decode(term: &str, ty: Type, rep: Representation<'_>) -> String {
             tuple.push_str(")))");
             tuple
         }
-        (_, Some(Shape::List(None))) => "(term[0] == KEY_NIL).then_some(())".into(),
+        (_, Some(Shape::List(None))) => {
+            "(term[0] == KEY_NIL).then_some(List::from_array([]))".into()
+        }
         (_, Some(Shape::List(Some(element)))) => {
             let element = decode("item", *element, rep);
             format!(

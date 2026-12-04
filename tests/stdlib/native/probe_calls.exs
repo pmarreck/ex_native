@@ -15,7 +15,6 @@
   "Process.group_leader/2" => "Process.group_leader(self(), Process.group_leader())",
   "Process.hibernate/3" => "Process.hibernate(IO, :puts, [\"woke\"])",
   "Process.info/1" => "Process.info(self())",
-  "lists.keymap/3" => ":lists.keymap(fn value -> value + 1 end, 2, [{:a, 1}, {:b, 2}])",
   "timer.apply_after/2" => ":timer.apply_after(10, fn -> :ok end)",
   "timer.apply_after/3" => ":timer.apply_after(10, fn value -> value end, [:ok])",
   "timer.apply_after/4" => ":timer.apply_after(10, IO, :puts, [\"later\"])",

@@ -126,13 +126,18 @@ defmodule ExNative.Frontend.Exchange do
 
     environment =
       for {app, key, value} <- project.application_env do
-        %{app: Atom.to_string(app), key: Atom.to_string(key), value: environment_value(app, key, value, file)}
+        environment_entry(app, key, value, file)
       end
 
     application_specs =
-      for {app, path, dependencies, callback} <- project.application_specs do
+      for {app, path, dependencies, callback, metadata} <- project.application_specs do
         %{app: Atom.to_string(app), dependencies: Enum.map(dependencies, &Atom.to_string/1),
-          start: application_start(app, callback, path)}
+          start: application_start(app, callback, path),
+          modules: Enum.map(Keyword.get(metadata, :modules, []), &Atom.to_string/1),
+          metadata: Map.new(metadata, fn {key, value} ->
+            id = "application_specs.#{app}.property.#{key}"
+            {Atom.to_string(key), expression(Macro.escape(value), id, path, nil)}
+          end)}
       end
 
     Map.merge(packet, %{
@@ -145,7 +150,19 @@ defmodule ExNative.Frontend.Exchange do
     })
   end
 
-  defp add_project(packet, _project, _source_path), do: packet
+  defp add_project(packet, _project, source_path) do
+    defaults = Stdlib.bootstrap_application_env()
+
+    environment =
+      for {app, entries} <- defaults, {key, value} <- entries do
+        environment_entry(app, key, value, source_path)
+      end
+
+    Map.merge(packet, %{
+      applications: Enum.map(Keyword.keys(defaults), &Atom.to_string/1),
+      application_env: environment
+    })
+  end
 
   defp application_start(app, {module, argument}, file) do
     id = "application_specs.#{app}.argument"
@@ -156,6 +173,10 @@ defmodule ExNative.Frontend.Exchange do
 
   defp loader_name(nil), do: nil
   defp loader_name(module), do: module |> Atom.to_string() |> String.replace_prefix("Elixir.", "")
+
+  defp environment_entry(app, key, value, file) do
+    %{app: Atom.to_string(app), key: Atom.to_string(key), value: environment_value(app, key, value, file)}
+  end
 
   defp environment_value(app, key, value, file) do
     id = "application_env.#{app}.#{key}"
@@ -181,10 +202,12 @@ defmodule ExNative.Frontend.Exchange do
     source = Enum.reject(source, &replaced_library_definition?(&1, helper_keys))
     loaded = Enum.uniq_by(stdlib, & &1.module_atom) |> Enum.map(&String.to_existing_atom(&1.module_atom))
     helper_stdlib = stdlib_definitions(helpers, modules, loaded)
+    supplied = Enum.map(helpers ++ stdlib ++ helper_stdlib ++ library_definitions(source, modules),
+      &Map.put(&1, :native_helper, true))
     replays = for {module, %{origin_replay: replay}} <- modules, is_function(replay, 0),
       into: %{}, do: {Atom.to_string(module), replay}
 
-    (source ++ helpers ++ stdlib ++ helper_stdlib ++ library_definitions(source, modules))
+    (source ++ supplied)
     |> EnumerableDelegates.add()
     |> MapPaths.rewrite()
     |> Closures.lift(replays)
@@ -236,12 +259,18 @@ defmodule ExNative.Frontend.Exchange do
           visibility in [:def, :defp] do
         origin = span(file, meta, nil)
         id = "#{module}.#{name}/#{arity}"
+        {clauses, constructor_fields} = struct_constructor(key, meta, clauses, module_key, modules)
         body = implementation(prepare_struct_calls(clauses, module_key, modules), id, file, origin)
         body = if Map.has_key?(info, :erlang_natives), do: without_clause_heads(body), else: body
         body = annotate_receive_timeout(body, Map.get(info.receive_timeout_frames, key), file)
         frames = Map.get(info.with_frames, key, [])
         {body, with_helpers} = annotate_with_frames(body, frames)
-        origins = Enum.reject(Map.get(info.anonymous_origins, key, []), &MapSet.member?(with_helpers, {&1.name, &1.arity}))
+        origins =
+          if constructor_fields do
+            []
+          else
+            Enum.reject(Map.get(info.anonymous_origins, key, []), &MapSet.member?(with_helpers, {&1.name, &1.arity}))
+          end
         float_frame = direct_float_frame(body, Map.get(Map.get(info, :float_frames, %{}), key))
 
         definition = %{
@@ -272,8 +301,19 @@ defmodule ExNative.Frontend.Exchange do
           if Map.get(info, :library) || Map.get(info, :stdlib),
             do: Map.put(definition, :adapter_fallback, true),
             else: definition
-        definition = with_provenance(definition, info, meta)
-        definition = with_macro_origins(definition, info, key)
+        definition =
+          if constructor_fields do
+            # The constructor body is synthesized from data. Its reducer and
+            # error construction below come from ExNative's own helper.
+            definition
+            |> Map.put(:struct_constructor, %{
+              fields: Enum.map(constructor_fields, &Atom.to_string/1),
+              inspection: default_struct_inspection(module_key, constructor_fields)
+            })
+            |> Map.put(:original_macro_expansions, %{})
+          else
+            definition |> with_provenance(info, meta) |> with_macro_origins(info, key)
+          end
 
         if name == :inspect and arity == 2 and String.starts_with?(module, "Inspect.")
             and ignores_inspect_options?(clauses) do
@@ -285,10 +325,48 @@ defmodule ExNative.Frontend.Exchange do
     end)
   end
 
+  defp struct_constructor({:__struct__, 1}, meta, [{clause, [fields], [], body}] = clauses, module, modules) do
+    with Kernel <- meta[:context],
+         {:ok, defaults, declared} <- Capture.static_struct(module, modules),
+         {:ok, required} <- struct_requirements(body) do
+      initial = {:%{}, [], [{:__struct__, module} | defaults]}
+      call = {{:., [], [ExNative.Native.StructConstructor, :construct]}, [], [fields, initial, module, required]}
+      {[{clause, [fields], [], call}], declared}
+    else
+      _ -> {clauses, nil}
+    end
+  end
+
+  defp struct_constructor(_key, _meta, clauses, _module, _modules), do: {clauses, nil}
+
+  defp struct_requirements({{:., _, [Enum, :reduce]}, _, [_, {:%{}, _, _}, _]}), do: {:ok, []}
+
+  # The list in the initializer preserves the given @enforce_keys order.
+  # The debug-info field table records membership in declaration order.
+  defp struct_requirements({:__block__, _, [{:=, _, [_, call]}, _]}) do
+    case call do
+      {{:., _, [Enum, :reduce]}, _, [_, {{:%{}, _, _}, required}, _]} when is_list(required) ->
+        if Enum.all?(required, &is_atom/1), do: {:ok, required}, else: :unavailable
+
+      _ ->
+        :unavailable
+    end
+  end
+
+  defp struct_requirements(_body), do: :unavailable
+
+  defp default_struct_inspection(module, declared) do
+    if Inspect.impl_for(%{__struct__: module}) == Inspect.Any do
+      labels = Map.new(declared, &{Atom.to_string(&1), Macro.inspect_atom(:key, &1)})
+      %{name: Macro.inspect_atom(:literal, module), labels: labels}
+    end
+  end
+
   # Argument positions whose variable a function calls as a module, as in
   # `module.function(...)`, directly or by passing it on to such a position
   # of another function. This also includes the module and function atoms
-  # passed to apply/3. Known atoms specialize the resulting calls.
+  # passed to apply/3 and make_fun/3. Known atoms specialize the resulting calls and captures.
+  # A known replacement key similarly specializes the resulting map layout.
   defp module_params_table(modules) do
     facts =
       for {module, info} <- modules,
@@ -328,8 +406,32 @@ defmodule ExNative.Frontend.Exchange do
 
       {_, {receivers, calls}} =
         Macro.prewalk(body, {[], []}, fn
-          {{:., _, [target, :apply]}, _, [receiver, function, _arguments]} = node, {receivers, calls}
-          when target in [:erlang, Kernel] ->
+          {{:., _, [target, operation]}, _, [argument | _]} = node, {receivers, calls}
+          when {target, operation} in [
+                 {Kernel, :struct!},
+                 {:maps, :update},
+                 {:exnative_bif, :calendar_wall_period},
+                 {:exnative_bif, :calendar_utc_period},
+                 {:exnative_bif, :calendar_day_rollover},
+                 {:exnative_bif, :calendar_to_iso_days},
+                 {:exnative_bif, :calendar_from_iso_days},
+                 {:exnative_bif, :calendar_datetime_to_string},
+                 {:exnative_bif, :calendar_naive_datetime_to_string},
+                 {:exnative_bif, :calendar_time_to_day_fraction},
+                 {:exnative_bif, :calendar_time_from_day_fraction},
+                 {:exnative_bif, :calendar_iso_days_to_beginning_of_day},
+                 {:exnative_bif, :calendar_iso_days_to_end_of_day},
+                 {:exnative_bif, :calendar_valid_date},
+                 {:exnative_bif, :calendar_date_to_string}
+               ] ->
+            {node, {root_versions(argument) ++ receivers, calls}}
+
+          {{:., _, [Map, :replace!]}, _, [_, key, _]} = node, {receivers, calls} ->
+            {node, {root_versions(key) ++ receivers, calls}}
+
+          {{:., _, [target, operation]}, _, [receiver, function, _arguments]} = node, {receivers, calls}
+          when (operation == :apply and target in [:erlang, Kernel]) or
+                 (operation == :make_fun and target == :erlang) ->
             {node, {root_versions(receiver) ++ root_versions(function) ++ receivers, calls}}
 
           {{:., _, [{name, meta, context}, function]}, _, call_args} = node, {receivers, calls}
@@ -1044,7 +1146,7 @@ defmodule ExNative.Frontend.Exchange do
        when is_atom(module) and is_atom(name) and is_integer(arity) do
     inspected = "&#{Macro.inspect_atom(:literal, module)}.#{Macro.inspect_atom(:remote_call, name)}/#{arity}"
     %{kind: "function_ref", module: module_name(module), name: Atom.to_string(name), arity: arity,
-      inspected: inspected}
+      module_atom: Atom.to_string(module), inspected: inspected}
   end
 
   defp node({{:., _, [callee]}, _, args}, id, file, origin) when is_list(args) do
@@ -1159,9 +1261,8 @@ defmodule ExNative.Frontend.Exchange do
 
       node = %{kind: "struct", module: Atom.to_string(module), fields: entries, declared: Enum.map(declared, &Atom.to_string/1)}
 
-      if Inspect.impl_for(%{__struct__: module}) == Inspect.Any do
-        labels = Map.new(declared, &{Atom.to_string(&1), Macro.inspect_atom(:key, &1)})
-        Map.put(node, :inspection, %{name: Macro.inspect_atom(:literal, module), labels: labels})
+      if inspection = default_struct_inspection(module, declared) do
+        Map.put(node, :inspection, inspection)
       else
         node
       end

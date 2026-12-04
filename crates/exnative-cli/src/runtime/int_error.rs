@@ -41,7 +41,6 @@ enum RuntimeError {
     RegexPattern(String, usize),
     RegexOptions,
     RegexLimit(String, &'static str),
-    DuplicateRegexNames,
     CaseClause(String),
     FunctionClause(&'static str),
     SourceFunctionClause(&'static FunctionClauseInfo, Option<Box<NativeClauseReport>>),
@@ -64,6 +63,12 @@ enum RuntimeError {
         /// The map's keys in Map.keys/1 order when they are all atoms, for
         /// the hint of KeyError.blame/2.
         keys: Option<Box<[&'static str]>>,
+    },
+    MapLookup {
+        key: String,
+        map: String,
+        payload: Option<Box<MatchExceptionTerm>>,
+        hint: Option<(&'static str, Box<[&'static str]>)>,
     },
     /// A KeyError struct passed to erlang:error/1.
     KeyStruct(Box<KeyStructError>),
@@ -100,6 +105,10 @@ enum RuntimeError {
     // term, or the term itself when a catch site needs it.
     Erlang(String),
     TypedErlang(Box<MatchExceptionTerm>),
+    ErlangAtom {
+        reason: &'static str,
+        function: &'static FunctionClauseInfo,
+    },
     IntegerInvariant,
     AtomWordInvariant,
 }
@@ -124,7 +133,9 @@ struct SourceFailure {
 
 #[derive(Debug)]
 struct BuiltinFrame {
+    module: &'static str,
     function: &'static str,
+    error_info_module: &'static str,
     arguments: Box<MatchExceptionTerm>,
 }
 
@@ -194,6 +205,41 @@ impl RuntimeError {
         match self.source_error() {
             Self::SourceFunctionClause(info, _)
             | Self::TypedFunctionClause { function: info, .. } => Some(**info),
+            Self::ErlangAtom {
+                reason: "function_clause",
+                function,
+            } => Some(**function),
+            _ => None,
+        }
+    }
+
+    fn normalize_atom(reason: &str, function: &'static FunctionClauseInfo) -> Option<Self> {
+        Some(match reason {
+            "badarg" => Self::BifArgument(""),
+            "badarith" => Self::Arithmetic,
+            "system_limit" => Self::SystemLimit,
+            "cond_clause" => Self::CondClause,
+            "undef" => Self::UndefinedMfa {
+                module: function.module,
+                function: function.name,
+                arity: function.arity as usize,
+            },
+            "function_clause" => Self::SourceFunctionClause(function, None),
+            _ => return None,
+        })
+    }
+
+    fn undefined_function_info(&self) -> Option<(&'static str, &'static str, i64)> {
+        match self.source_error() {
+            Self::UndefinedMfa {
+                module,
+                function,
+                arity,
+            } => Some((module, function, *arity as i64)),
+            Self::ErlangAtom {
+                reason: "undef",
+                function,
+            } => Some((function.module, function.name, function.arity)),
             _ => None,
         }
     }
@@ -255,7 +301,6 @@ impl RuntimeError {
             | Self::ForeignCallbackThread
             | Self::ForeignCallbackReentered
             | Self::RegexOptions
-            | Self::DuplicateRegexNames
             | Self::BitConstruction(..)
             | Self::ZeroWidthGenerator
             | Self::InvalidBoolean => "ArgumentError",
@@ -274,7 +319,7 @@ impl RuntimeError {
             Self::BadFunction(_) => "BadFunctionError",
             Self::BadArity(_) => "BadArityError",
             Self::UndefinedMfa { .. } => "UndefinedFunctionError",
-            Self::Key(_) | Self::MapKey { .. } | Self::KeyStruct(_) => "KeyError",
+            Self::Key(_) | Self::MapKey { .. } | Self::MapLookup { .. } | Self::KeyStruct(_) => "KeyError",
             Self::Exception(exception) => exception.module,
             Self::BadMap(_) => "BadMapError",
             Self::Match(_) => "MatchError",
@@ -285,6 +330,10 @@ impl RuntimeError {
             Self::BadBoolean(..) | Self::TypedBadBoolean(..) => "BadBooleanError",
             Self::InvalidTimeout | Self::ProcessNoProc | Self::Erlang(_) | Self::TypedErlang(_) => {
                 "ErlangError"
+            }
+            Self::ErlangAtom { reason, function } => {
+                return Self::normalize_atom(reason, function)
+                    .map_or(Some("ErlangError"), |error| error.class());
             }
             Self::Io(_)
             | Self::UnsupportedEtsMatchExpression
@@ -548,7 +597,6 @@ impl std::fmt::Display for RuntimeError {
             Self::RegexPattern(message, offset) => write!(formatter, "** (Regex.CompileError) {message} at position {offset}"),
             Self::RegexOptions => formatter.write_str("** (ArgumentError) errors were found at the given arguments:\n\n  * 3rd argument: invalid options"),
             Self::RegexLimit(pattern, limit) => write!(formatter, "** (SystemLimitError) regex {pattern} could not complete the match because it reached :{limit}, see the \"Match limits\" section in the Regex docs"),
-            Self::DuplicateRegexNames => formatter.write_str("** (ArgumentError) native named capture selection requires distinct group names"),
             Self::CaseClause(value) => write!(formatter, "** (CaseClauseError) no case clause matching:\n\n    {value}\n"),
             Self::FunctionClause(function)
             | Self::SourceFunctionClause(FunctionClauseInfo { formatted: function, .. }, _)
@@ -559,6 +607,9 @@ impl std::fmt::Display for RuntimeError {
             Self::Key(key) => write!(formatter, "** (KeyError) {}", key_error_message(key)),
             Self::MapKey { key, map, .. } => {
                 write!(formatter, "** (KeyError) {}", key_error_message_in(&inspect_atom(key), map))
+            }
+            Self::MapLookup { key, map, .. } => {
+                write!(formatter, "** (KeyError) {}", key_error_message_in(key, map))
             }
             Self::KeyStruct(error) => error.fmt_banner(formatter),
             Self::Exception(exception) => exception.fmt_banner(formatter),
@@ -623,6 +674,10 @@ impl std::fmt::Display for RuntimeError {
             Self::UnsupportedRuntimeInformation => formatter.write_str("error[EXN-ERTS-UNSUPPORTED]: system information item has no native adapter"),
             Self::Erlang(reason) => write!(formatter, "** (ErlangError) Erlang error: {reason}"),
             Self::TypedErlang(reason) => write!(formatter, "** (ErlangError) Erlang error: {reason:?}"),
+            Self::ErlangAtom { reason, function } => match Self::normalize_atom(reason, function) {
+                Some(error) => std::fmt::Display::fmt(&error, formatter),
+                None => write!(formatter, "** (ErlangError) Erlang error: {}", inspect_atom(reason)),
+            },
             Self::IntegerInvariant => {
                 formatter.write_str("error[EXN-INTERNAL]: invalid integer constant or range proof")
             }

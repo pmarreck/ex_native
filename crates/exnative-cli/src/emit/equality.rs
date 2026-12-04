@@ -245,11 +245,13 @@ impl Equality {
                     id: left_id,
                     captures: left,
                     captures_after_arguments: left_order,
+                    ..
                 }),
                 Some(Shape::Closure {
                     id: right_id,
                     captures: right,
                     captures_after_arguments: right_order,
+                    ..
                 }),
             ) if left_id == right_id && left_order == right_order => self.product(
                 exact,

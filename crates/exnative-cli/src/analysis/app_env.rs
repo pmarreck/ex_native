@@ -7,25 +7,34 @@
 //! `Application.put_env/3` stores; the analysis driver refines these layouts
 //! to a fixed point the same way it refines actor message layouts.
 
+use super::dictionary::DictionaryKey;
+use super::pattern::{CaseClause, MatchFailure};
 use super::{Analyzer, ExprKind, RaiseKind, Type, TypedExpr};
 use crate::diagnostic::{Diagnostic, Span};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A cell's identity: an application environment key, or a process
-/// dictionary key written as Elixir source (see `dictionary`).
+/// dictionary key represented by its literal term.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EnvKey {
     Application(String, String),
-    Dictionary(String),
+    Dictionary(DictionaryKey),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EnvOp {
     Get,
     GetDefault,
+    GetAll,
+    ErlangGet,
+    ErlangGetDefault,
+    ErlangGetAll,
     Fetch,
     FetchBang,
     Put,
+    ErlangPut,
+    Delete,
+    ErlangDelete,
     Load,
 }
 
@@ -34,9 +43,11 @@ impl EnvOp {
         Some(match (name, arity) {
             ("get_env", 2) => Self::Get,
             ("get_env", 3) => Self::GetDefault,
+            ("get_all_env", 1) => Self::GetAll,
             ("fetch_env", 2) => Self::Fetch,
             ("fetch_env!", 2) => Self::FetchBang,
             ("put_env", 3) => Self::Put,
+            ("delete_env", 2) => Self::Delete,
             ("load", 1) => Self::Load,
             _ => return None,
         })
@@ -46,9 +57,16 @@ impl EnvOp {
         match self {
             Self::Get => "Application.get_env/2",
             Self::GetDefault => "Application.get_env/3",
+            Self::GetAll => "Application.get_all_env/1",
+            Self::ErlangGet => "application.get_env/2",
+            Self::ErlangGetDefault => "application.get_env/3",
+            Self::ErlangGetAll => "application.get_all_env/1",
             Self::Fetch => "Application.fetch_env/2",
             Self::FetchBang => "Application.fetch_env!/2",
             Self::Put => "Application.put_env/3",
+            Self::ErlangPut => "application.set_env/3",
+            Self::Delete => "Application.delete_env/2",
+            Self::ErlangDelete => "application.unset_env/2",
             Self::Load => "Application.load/1",
         }
     }
@@ -67,6 +85,7 @@ pub struct EnvState {
     pub cells: Vec<EnvCell>,
     pub index: BTreeMap<EnvKey, usize>,
     pub writes: BTreeMap<EnvKey, BTreeSet<Type>>,
+    pub deletions: BTreeSet<EnvKey>,
 }
 
 impl Analyzer<'_> {
@@ -86,7 +105,26 @@ impl Analyzer<'_> {
             ));
         };
         let app = app.clone();
+        if matches!(op, EnvOp::GetAll | EnvOp::ErlangGetAll) {
+            let snapshot = self.application_env_snapshot(&app, op.name(), span)?;
+            return Ok((snapshot.ty, snapshot.kind));
+        }
         if !self.project.applications.contains(&app) {
+            if op == EnvOp::ErlangGet {
+                let key = args.next().expect("resolved key");
+                let undefined = TypedExpr {
+                    id: format!("{}.undefined", key.id),
+                    span: span.clone(),
+                    ty: Type::Atom,
+                    kind: ExprKind::Atom("undefined".into()),
+                };
+                return Ok((Type::Atom, ExprKind::Block(vec![key, undefined])));
+            }
+            if op == EnvOp::ErlangGetDefault {
+                let key = args.next().expect("resolved key");
+                let default = args.next().expect("resolved default");
+                return Ok((default.ty, ExprKind::Block(vec![key, default])));
+            }
             return Err(self.reject(
                 "EXN-CALL",
                 format!(
@@ -99,21 +137,7 @@ impl Analyzer<'_> {
         if op == EnvOp::Load {
             return Ok(self.already_loaded(app, span));
         }
-        if let Some(path) = &self.project.runtime_config {
-            let reason = self
-                .project
-                .runtime_config_error
-                .as_deref()
-                .unwrap_or("it is not evaluated natively");
-            return Err(self.reject(
-                "EXN-UNSUPPORTED",
-                format!(
-                    "{} would miss values from {path}, which cannot be evaluated natively: {reason}",
-                    op.name()
-                ),
-                span,
-            ));
-        }
+        self.require_native_runtime_config(op.name(), span)?;
         let key_arg = args.next().expect("resolved application environment key");
         let ExprKind::Atom(key) = &key_arg.kind else {
             return Err(self.reject(
@@ -135,6 +159,9 @@ impl Analyzer<'_> {
             .is_some_and(|writes| !writes.is_empty())
             || self.env_layouts.contains_key(&env_key);
         let stored = configured || written;
+        let always_set = configured
+            && !self.env_deletions.contains(&env_key)
+            && !self.env.deletions.contains(&env_key);
         let value = TypedExpr {
             id: format!("{}.value", key_arg.id),
             span: span.clone(),
@@ -148,7 +175,7 @@ impl Analyzer<'_> {
             kind: ExprKind::Atom("nil".into()),
         };
         Ok(match op {
-            EnvOp::Put => {
+            EnvOp::Put | EnvOp::ErlangPut => {
                 let value = args.next().expect("resolved application environment value");
                 self.env.writes.entry(env_key).or_default().insert(value.ty);
                 (
@@ -156,16 +183,29 @@ impl Analyzer<'_> {
                     ExprKind::EnvWrite {
                         cell,
                         layout,
-                        value: Box::new(value),
+                        value: Some(Box::new(value)),
                     },
                 )
             }
-            EnvOp::Get | EnvOp::GetDefault => {
+            EnvOp::Delete | EnvOp::ErlangDelete => {
+                self.env.deletions.insert(env_key);
+                (
+                    Type::Atom,
+                    ExprKind::EnvWrite {
+                        cell,
+                        layout,
+                        value: None,
+                    },
+                )
+            }
+            EnvOp::Get | EnvOp::GetDefault | EnvOp::ErlangGetDefault => {
                 let default = match op {
-                    EnvOp::GetDefault => args.next().expect("resolved default"),
+                    EnvOp::GetDefault | EnvOp::ErlangGetDefault => {
+                        args.next().expect("resolved default")
+                    }
                     _ => nil(),
                 };
-                let ty = match (stored, configured) {
+                let ty = match (stored, always_set) {
                     (_, true) => layout,
                     (true, false) => self.shapes.union([layout, default.ty]),
                     (false, false) => default.ty,
@@ -173,28 +213,62 @@ impl Analyzer<'_> {
                 if !stored {
                     return Ok((default.ty, default.kind));
                 }
-                (
-                    ty,
-                    ExprKind::EnvRead {
-                        cell,
-                        present: Box::new(value),
-                        absent: (!configured).then(|| Box::new(default)),
+                let eager_default = matches!(op, EnvOp::GetDefault | EnvOp::ErlangGetDefault);
+                let absent = (!always_set).then(|| {
+                    let kind = if eager_default {
+                        ExprKind::CaseValue {
+                            subject: 0,
+                            steps: Vec::new(),
+                        }
+                    } else {
+                        ExprKind::Atom("nil".into())
+                    };
+                    Box::new(TypedExpr {
+                        id: format!("{}.default", key_arg.id),
+                        span: default.span.clone(),
+                        ty: default.ty,
+                        kind,
+                    })
+                });
+                let read = ExprKind::EnvRead {
+                    cell,
+                    present: Box::new(value),
+                    absent,
+                };
+                if !eager_default {
+                    return Ok((ty, read));
+                }
+                let clause = CaseClause {
+                    checks: Vec::new(),
+                    bindings: Vec::new(),
+                    guards: Vec::new(),
+                    body: TypedExpr {
+                        id: format!("{}.environment", key_arg.id),
+                        span: span.clone(),
+                        ty,
+                        kind: read,
                     },
-                )
+                };
+                self.case_expression(vec![default], vec![clause], true, MatchFailure::Unreachable)
             }
-            EnvOp::Fetch => {
+            EnvOp::Fetch | EnvOp::ErlangGet => {
+                let missing = if op == EnvOp::ErlangGet {
+                    "undefined"
+                } else {
+                    "error"
+                };
                 let found = self.shapes.tuple(vec![Type::Atom, layout]);
-                let ty = match (stored, configured) {
+                let ty = match (stored, always_set) {
                     (_, true) => found,
                     (true, false) => self.shapes.union([found, Type::Atom]),
-                    (false, false) => return Ok((Type::Atom, ExprKind::Atom("error".into()))),
+                    (false, false) => return Ok((Type::Atom, ExprKind::Atom(missing.into()))),
                 };
-                let absent = (!configured).then(|| {
+                let absent = (!always_set).then(|| {
                     Box::new(TypedExpr {
                         id: format!("{}.error", key_arg.id),
                         span: span.clone(),
                         ty: Type::Atom,
-                        kind: ExprKind::Atom("error".into()),
+                        kind: ExprKind::Atom(missing.into()),
                     })
                 });
                 let ok = TypedExpr {
@@ -246,12 +320,112 @@ impl Analyzer<'_> {
                     ExprKind::EnvRead {
                         cell,
                         present: Box::new(value),
-                        absent: (!configured).then(|| Box::new(raise)),
+                        absent: (!always_set).then(|| Box::new(raise)),
                     },
                 )
             }
-            EnvOp::Load => unreachable!("handled above"),
+            EnvOp::Load | EnvOp::GetAll | EnvOp::ErlangGetAll => unreachable!("handled above"),
         })
+    }
+
+    fn require_native_runtime_config(
+        &self,
+        operation: &str,
+        span: &Span,
+    ) -> Result<(), Diagnostic> {
+        let Some(path) = &self.project.runtime_config else {
+            return Ok(());
+        };
+        let reason = self
+            .project
+            .runtime_config_error
+            .as_deref()
+            .unwrap_or("it is not evaluated natively");
+        Err(self.reject(
+            "EXN-UNSUPPORTED",
+            format!("{operation} would miss values from {path}, which cannot be evaluated natively: {reason}"),
+            span,
+        ))
+    }
+
+    pub(super) fn application_env_snapshot(
+        &mut self,
+        app: &str,
+        operation: &str,
+        span: &Span,
+    ) -> Result<TypedExpr, Diagnostic> {
+        let keys = if self.project.applications.iter().any(|name| name == app) {
+            self.require_native_runtime_config(operation, span)?;
+            self.project
+                .application_env
+                .iter()
+                .filter(|entry| entry.app == app)
+                .map(|entry| entry.key.clone())
+                .chain(
+                    self.env_layouts
+                        .keys()
+                        .chain(self.env.writes.keys())
+                        .filter_map(|key| match key {
+                            EnvKey::Application(owner, name) if owner == app => Some(name.clone()),
+                            _ => None,
+                        }),
+                )
+                .collect::<BTreeSet<_>>()
+        } else {
+            BTreeSet::new()
+        };
+        let mut entries = Vec::with_capacity(keys.len());
+        for key in keys {
+            let cell = self.environment_cell(app.to_owned(), key.clone())?;
+            let layout = self.env.cells[cell].layout;
+            let pair = self.shapes.tuple(vec![Type::Atom, layout]);
+            entries.push((key, cell, layout, pair));
+        }
+        let element =
+            (!entries.is_empty()).then(|| self.shapes.union(entries.iter().map(|entry| entry.3)));
+        let list = self.shapes.list(element);
+        let typed = |id, ty, kind| TypedExpr {
+            id,
+            span: span.clone(),
+            ty,
+            kind,
+        };
+        let list_kind = |items| ExprKind::List { items, tail: None };
+        let mut snapshot = typed(
+            format!("application.{app}.env.end"),
+            list,
+            list_kind(Vec::new()),
+        );
+        for (key, cell, layout, pair) in entries.into_iter().rev() {
+            let id = format!("application.{app}.env.{key}");
+            let pair = typed(
+                format!("{id}.pair"),
+                pair,
+                ExprKind::Tuple(vec![
+                    typed(format!("{id}.key"), Type::Atom, ExprKind::Atom(key)),
+                    typed(format!("{id}.value"), layout, ExprKind::EnvValue),
+                ]),
+            );
+            let entry = typed(
+                id.clone(),
+                list,
+                ExprKind::EnvRead {
+                    cell,
+                    present: Box::new(typed(format!("{id}.present"), list, list_kind(vec![pair]))),
+                    absent: Some(Box::new(typed(
+                        format!("{id}.absent"),
+                        list,
+                        list_kind(Vec::new()),
+                    ))),
+                },
+            );
+            snapshot = typed(
+                format!("{id}.entries"),
+                list,
+                ExprKind::ListAppend(Box::new(entry), Box::new(snapshot)),
+            );
+        }
+        Ok(snapshot)
     }
 
     /// The cell for an application and key, created on first use with the

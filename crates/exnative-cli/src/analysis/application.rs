@@ -4,6 +4,53 @@ use crate::diagnostic::{Diagnostic, Span};
 use crate::wire::ApplicationSpec;
 use std::collections::BTreeSet;
 
+// application_controller returns the fields in this order, with the live environment.
+const METADATA_KEYS: &[&str] = &[
+    "description",
+    "id",
+    "vsn",
+    "modules",
+    "maxP",
+    "maxT",
+    "registered",
+    "included_applications",
+    "optional_applications",
+    "applications",
+    "env",
+    "mod",
+    "start_phases",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MetadataQuery {
+    Spec,
+    AllSpec,
+    Owner,
+    ErlangSpec,
+    ErlangAllSpec,
+    ErlangOwner,
+}
+
+impl MetadataQuery {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Spec => "Application.spec/2",
+            Self::AllSpec => "Application.spec/1",
+            Self::Owner => "Application.get_application/1",
+            Self::ErlangSpec => "application.get_key/2",
+            Self::ErlangAllSpec => "application.get_all_key/1",
+            Self::ErlangOwner => "application.get_application/1",
+        }
+    }
+
+    fn erlang(self) -> bool {
+        matches!(
+            self,
+            Self::ErlangSpec | Self::ErlangAllSpec | Self::ErlangOwner
+        )
+    }
+}
+
 pub enum ApplicationMode {
     Temporary,
     Transient,
@@ -33,6 +80,142 @@ pub struct ApplicationCallback {
 }
 
 impl Analyzer<'_> {
+    pub(super) fn application_metadata(
+        &mut self,
+        query: MetadataQuery,
+        arguments: Vec<TypedExpr>,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let literal = |argument: &TypedExpr| match &argument.kind {
+            ExprKind::Atom(name) => Ok(name.clone()),
+            _ => Err(self.reject(
+                "EXN-APP",
+                format!(
+                    "{} requires a literal atom for application metadata",
+                    query.name()
+                ),
+                &argument.span,
+            )),
+        };
+        let atom = |id, name| TypedExpr {
+            id,
+            span: span.clone(),
+            ty: Type::Atom,
+            kind: ExprKind::Atom(name),
+        };
+        let value = match (query, arguments.as_slice()) {
+            (MetadataQuery::Owner | MetadataQuery::ErlangOwner, [module]) => {
+                let module = literal(module)?;
+                self.project
+                    .application_specs
+                    .iter()
+                    .find(|spec| spec.modules.contains(&module))
+                    .map(|spec| atom(format!("{module}.application"), spec.app.clone()))
+            }
+            (MetadataQuery::Spec | MetadataQuery::ErlangSpec, [app, key]) => {
+                let app = literal(app)?;
+                let key = literal(key)?;
+                if !query.erlang() && (key == "env" || !METADATA_KEYS.contains(&key.as_str())) {
+                    return Err(self.reject(
+                        "EXN-APP",
+                        format!(
+                            "{} does not support application metadata key :{key}",
+                            query.name()
+                        ),
+                        span,
+                    ));
+                }
+                match self
+                    .project
+                    .application_specs
+                    .iter()
+                    .find(|spec| spec.app == app)
+                {
+                    Some(spec) => self.application_property(spec, &key, query, span)?,
+                    None => None,
+                }
+            }
+            (MetadataQuery::AllSpec | MetadataQuery::ErlangAllSpec, [app]) => {
+                let app = literal(app)?;
+                let Some(spec) = self
+                    .project
+                    .application_specs
+                    .iter()
+                    .find(|spec| spec.app == app && !spec.metadata.is_empty())
+                else {
+                    return Ok((
+                        Type::Atom,
+                        ExprKind::Atom(if query.erlang() { "undefined" } else { "nil" }.into()),
+                    ));
+                };
+                let mut entries = Vec::with_capacity(METADATA_KEYS.len());
+                for &key in METADATA_KEYS {
+                    if key == "env" && !query.erlang() {
+                        continue;
+                    }
+                    if let Some(value) = self.application_property(spec, key, query, span)? {
+                        entries.push(TypedExpr {
+                            id: format!("{app}.{key}.entry"),
+                            span: span.clone(),
+                            ty: self.shapes.tuple(vec![Type::Atom, value.ty]),
+                            kind: ExprKind::Tuple(vec![
+                                atom(format!("{app}.{key}.name"), key.into()),
+                                value,
+                            ]),
+                        });
+                    }
+                }
+                let element = self.shapes.union(entries.iter().map(|value| value.ty));
+                Some(TypedExpr {
+                    id: format!("{app}.specification"),
+                    span: span.clone(),
+                    ty: self.shapes.list(Some(element)),
+                    kind: ExprKind::List {
+                        items: entries,
+                        tail: None,
+                    },
+                })
+            }
+            _ => unreachable!("application metadata adapter arity"),
+        };
+        let erlang = query.erlang();
+        Ok(match value {
+            Some(value) if erlang => (
+                self.shapes.tuple(vec![Type::Atom, value.ty]),
+                ExprKind::Tuple(vec![atom(format!("{}.ok", value.id), "ok".into()), value]),
+            ),
+            Some(value) => (value.ty, value.kind),
+            None => (
+                Type::Atom,
+                ExprKind::Atom(if erlang { "undefined" } else { "nil" }.into()),
+            ),
+        })
+    }
+
+    fn application_property(
+        &mut self,
+        spec: &ApplicationSpec,
+        key: &str,
+        query: MetadataQuery,
+        span: &Span,
+    ) -> Result<Option<TypedExpr>, Diagnostic> {
+        if key == "env" && !spec.metadata.is_empty() {
+            return self
+                .application_env_snapshot(&spec.app, query.name(), span)
+                .map(Some);
+        }
+        let Some(value) = spec.metadata.get(key) else {
+            return Ok(None);
+        };
+        let caller = self
+            .stack
+            .last()
+            .expect("lowering source function")
+            .instance
+            .clone();
+        self.expression(value, &caller, &[]).map(Some)
+    }
+
     pub(super) fn ensure_all_started(
         &mut self,
         arguments: Vec<TypedExpr>,

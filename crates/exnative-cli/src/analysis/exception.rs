@@ -66,8 +66,8 @@ impl Analyzer<'_> {
         let message = FunctionId::new(name, "message", 1);
         if !self.definitions.contains_key(&message) {
             return Err(self.reject(
-                "EXN-TYPE",
-                "Exception.message/1 requires a supported exception struct",
+                "EXN-UNSUPPORTED",
+                format!("Exception.message/1 requires a native {name}.message/1"),
                 &value.span,
             ));
         }
@@ -355,6 +355,20 @@ impl Analyzer<'_> {
         }
         let native = if class == "KeyError" {
             self.key_error_binding(body, span)?.is_some()
+        } else if class == "UndefinedFunctionError" {
+            !self
+                .caught_layouts(body, |kind| match kind {
+                    ExprKind::UndefinedMfa { .. } | ExprKind::UndefinedCalendarCallback { .. } => {
+                        Some(())
+                    }
+                    ExprKind::ErlangAtomRaise { reason, .. }
+                        if !matches!(&reason.kind, ExprKind::Atom(name) if name != "undef") =>
+                    {
+                        Some(())
+                    }
+                    _ => None,
+                })?
+                .is_empty()
         } else if class == "UnicodeConversionError" {
             !self
                 .caught_layouts(body, |kind| {

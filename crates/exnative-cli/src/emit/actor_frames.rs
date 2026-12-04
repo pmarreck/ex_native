@@ -119,6 +119,8 @@ fn actor_failure(expression: &TypedExpr) -> bool {
                 | ExprKind::BadArity { .. }
                 | ExprKind::BadMap { .. }
                 | ExprKind::MapField { .. }
+                | ExprKind::MapGetRequired { .. }
+                | ExprKind::MapReplace(_)
         )
         || matches!(
             &expression.kind,

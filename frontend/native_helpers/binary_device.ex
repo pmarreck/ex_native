@@ -13,18 +13,18 @@ defmodule ExNative.Native.BinaryDevice do
   def write(data), do: write(:stdio, data)
   def write(device, data), do: :io.put_chars(standard_device(device), chardata(data))
 
+  def puts(item), do: puts(:stdio, item)
+
+  def puts(device, item) when is_atom(device) or is_pid(device) do
+    :io.put_chars(standard_device(device), [chardata(item), 10])
+  end
+
   def chardata(list) when is_list(list), do: list
   def chardata(other), do: String.Chars.to_string(other)
 
   def standard_device(:stdio), do: :standard_io
   def standard_device(:stderr), do: :standard_error
   def standard_device(device), do: device
-
-  def file_write(device, data) do
-    write_iodata(data, fn bytes ->
-      write_utf8(device, :unicode.characters_to_binary(bytes, :latin1, :utf8))
-    end)
-  end
 
   def write_file_device(device, data) when is_atom(device) or is_pid(device) do
     write_iodata(data, fn bytes ->
@@ -79,10 +79,9 @@ defmodule ExNative.Std.IO do
   def binwrite(data), do: binwrite(:standard_io, data)
 
   def binwrite(device, data) when is_binary(data) or is_list(data) do
-    case ExNative.Native.BinaryDevice.file_write(standard_device(device), data) do
-      :ok -> :ok
-      {:error, :badarg} -> :erlang.error(:badarg)
-      {:error, :arguments} -> :erlang.error(:arguments)
+    case :file.write(standard_device(device), data) do
+      {:error, reason} -> :erlang.error(reason)
+      result -> result
     end
   end
 

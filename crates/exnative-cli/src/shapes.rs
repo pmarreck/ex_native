@@ -36,6 +36,7 @@ pub enum Shape {
         id: FunctionId,
         captures: Vec<Type>,
         captures_after_arguments: bool,
+        literal_captures: BTreeMap<usize, String>,
     },
     RegexProgram,
     BinaryPatternReference,
@@ -90,7 +91,13 @@ pub struct Shapes {
     recursive_maps: BTreeMap<Type, Type>,
     recursive_actor_exit: Option<(Type, Type)>,
     struct_inspections: BTreeMap<String, StructInspection>,
-    function_inspections: BTreeMap<Type, String>,
+    function_metadata: BTreeMap<Type, FunctionMetadata>,
+}
+
+#[derive(Default)]
+struct FunctionMetadata {
+    inspection: Option<String>,
+    module_atom: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -359,16 +366,35 @@ impl Shapes {
         self.struct_inspections.get(module)
     }
 
-    pub fn register_function_inspection(&mut self, ty: Type, text: &str) -> bool {
-        self.function_inspections
-            .entry(ty)
-            .or_insert_with(|| text.to_owned())
-            .as_str()
-            == text
+    pub fn register_function_metadata(
+        &mut self,
+        ty: Type,
+        inspection: Option<&str>,
+        module_atom: Option<&str>,
+    ) -> bool {
+        if inspection.is_none() && module_atom.is_none() {
+            return true;
+        }
+        let metadata = self.function_metadata.entry(ty).or_default();
+        for (field, value) in [
+            (&mut metadata.inspection, inspection),
+            (&mut metadata.module_atom, module_atom),
+        ] {
+            if let Some(value) = value
+                && field.get_or_insert_with(|| value.to_owned()).as_str() != value
+            {
+                return false;
+            }
+        }
+        true
     }
 
     pub fn function_inspection(&self, ty: Type) -> Option<&str> {
-        self.function_inspections.get(&ty).map(String::as_str)
+        self.function_metadata.get(&ty)?.inspection.as_deref()
+    }
+
+    pub fn function_module(&self, ty: Type) -> Option<&str> {
+        self.function_metadata.get(&ty)?.module_atom.as_deref()
     }
 
     pub fn regex_inspection_fields(&self, ty: Type) -> Option<[usize; 2]> {
@@ -671,7 +697,7 @@ impl Shapes {
         }
     }
 
-    fn has_distinct_float_keys(&self, ty: Type) -> bool {
+    pub(crate) fn has_distinct_float_keys(&self, ty: Type) -> bool {
         matches!(ty, Type::Shape(id) if self.shapes[id].distinct_float_keys)
     }
 
@@ -1182,11 +1208,17 @@ impl Shapes {
         self.intern(Shape::Function { id, remote })
     }
 
-    pub fn closure(&mut self, id: FunctionId, captures: Vec<Type>) -> Type {
+    pub fn closure(
+        &mut self,
+        id: FunctionId,
+        captures: Vec<Type>,
+        literal_captures: BTreeMap<usize, String>,
+    ) -> Type {
         self.intern(Shape::Closure {
             id,
             captures,
             captures_after_arguments: false,
+            literal_captures,
         })
     }
 
@@ -1195,6 +1227,7 @@ impl Shapes {
             id,
             captures,
             captures_after_arguments: true,
+            literal_captures: BTreeMap::new(),
         })
     }
 

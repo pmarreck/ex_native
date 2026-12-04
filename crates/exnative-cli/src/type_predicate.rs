@@ -83,7 +83,7 @@ impl TypePredicate {
                 shapes.get(ty),
                 Some(Shape::ActorReference | Shape::BinaryPatternReference)
             ),
-            Self::Tuple => matches!(shapes.get(ty), Some(Shape::Tuple(_))),
+            Self::Tuple => matches!(shapes.get(ty), Some(Shape::Tuple(_) | Shape::RegexProgram)),
         };
         Some(result)
     }

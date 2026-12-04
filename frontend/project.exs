@@ -124,6 +124,7 @@ defmodule ExNative.Frontend.Project do
       for dependency <- Mix.Dep.cached(), dependency.app not in roots,
         do: {dependency.app, Mix.Dep.load_paths(dependency)}
     applications = root_paths ++ dependency_paths
+    app_names = Enum.uniq(Keyword.keys(Stdlib.bootstrap_application_env()) ++ Keyword.keys(applications))
     application_specs = application_specs(applications)
 
     loaded =
@@ -133,7 +134,7 @@ defmodule ExNative.Frontend.Project do
           {module, info} <- debug_info(binary),
           do: {app, module, binary, info}
 
-    {runtime, runtime_loaded} = runtime_loader(hd(roots), Enum.map(applications, &elem(&1, 0)))
+    {runtime, runtime_loaded} = runtime_loader(hd(roots), app_names)
     loaded = loaded ++ runtime_loaded
 
     case Enum.find(Enum.frequencies_by(loaded, &elem(&1, 1)), fn {_, count} -> count > 1 end) do
@@ -194,7 +195,7 @@ defmodule ExNative.Frontend.Project do
         Map.merge(modules, converted)
       end)
 
-    {captured, Enum.map(applications, &elem(&1, 0)), application_specs, runtime}
+    {captured, app_names, application_specs, runtime}
   end
 
   defp application_specs(applications) do
@@ -206,7 +207,14 @@ defmodule ExNative.Frontend.Project do
 
     for file <- files,
         {:ok, [{:application, app, properties}]} <- [:file.consult(String.to_charlist(file))] do
-      {app, file, Keyword.get(properties, :applications, []), Keyword.get(properties, :mod)}
+      _ = Application.load(app)
+      metadata =
+        case :application.get_all_key(app) do
+          {:ok, metadata} -> Keyword.delete(metadata, :env)
+          :undefined -> []
+        end
+
+      {app, file, Keyword.get(properties, :applications, []), Keyword.get(properties, :mod), metadata}
     end
   end
 
@@ -297,18 +305,22 @@ defmodule ExNative.Frontend.Project do
     root_functions =
       for module <- root_modules, {name, arity} <- Map.keys(graph[module].definitions), do: {module, name, arity}
     callbacks =
-      for {_app, _file, _dependencies, {module, _args}} <- application_specs,
+      for {_app, _file, _dependencies, {module, _args}, _metadata} <- application_specs,
           Map.has_key?(graph, module),
           mfa <- Reach.public(module, graph),
           do: mfa
     # The runtime configuration loader runs before the entry.
     loader = RuntimeConfig.module()
     loader_functions = if Map.has_key?(graph, loader), do: Reach.public(loader, graph), else: []
+    # A provider named by Mix configuration can be selected by a native
+    # entry without the module atom occurring in any source function.
+    provider = Application.get_env(:elixir, :time_zone_database)
+    configured_callbacks = Reach.time_zone_callbacks(provider, graph)
 
     roots =
       case entry_roots(entry, graph, root_modules) do
-        [] -> root_functions ++ callbacks
-        entry_functions -> entry_functions ++ callbacks ++ loader_functions
+        [] -> root_functions ++ callbacks ++ configured_callbacks
+        entry_functions -> entry_functions ++ callbacks ++ loader_functions ++ configured_callbacks
       end
     {graph, library, stop} = library_waves(graph, roots)
     state = Reach.walk(graph, roots, stop)

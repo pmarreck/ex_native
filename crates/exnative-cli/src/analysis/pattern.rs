@@ -455,6 +455,15 @@ pub enum MapFieldAccess {
     Struct(Vec<(String, StructFieldAccess)>),
 }
 
+impl MapFieldAccess {
+    pub(super) fn result_fields(&self, types: &mut Vec<Type>) {
+        match self {
+            Self::Map { field, .. } => types.push(*field),
+            Self::Struct(entries) => types.extend(entries.iter().map(|(_, field)| field.ty())),
+        }
+    }
+}
+
 pub enum StructFieldAccess {
     Module(String),
     Field { index: usize, ty: Type },
@@ -619,12 +628,29 @@ pub enum MatchException {
     Try,
     Key,
     MapKey,
+    MapLookup,
     BadMap,
     BadFunction,
     BadArity,
 }
 
 impl MatchException {
+    pub fn has_map_context(self) -> bool {
+        matches!(self, Self::MapKey | Self::MapLookup)
+    }
+
+    pub(super) fn explicit_error(tag: &str) -> Option<Self> {
+        Some(match tag {
+            "badmap" => Self::BadMap,
+            "badkey" => Self::Key,
+            "case_clause" => Self::Case,
+            "try_clause" => Self::Try,
+            "else_clause" => Self::With,
+            "badfun" => Self::BadFunction,
+            _ => return None,
+        })
+    }
+
     pub fn from_class(class: &str) -> Option<Self> {
         Some(match class {
             "CaseClauseError" => Self::Case,
@@ -645,7 +671,7 @@ impl MatchException {
             Self::Assignment => "MatchError",
             Self::With => "WithClauseError",
             Self::Try => "TryClauseError",
-            Self::Key | Self::MapKey => "KeyError",
+            Self::Key | Self::MapKey | Self::MapLookup => "KeyError",
             Self::BadMap => "BadMapError",
             Self::BadFunction => "BadFunctionError",
             Self::BadArity => "BadArityError",
@@ -658,7 +684,7 @@ impl MatchException {
             Self::Assignment => "rescue-match-error",
             Self::With => "rescue-with-clause-error",
             Self::Try => "rescue-try-clause-error",
-            Self::Key | Self::MapKey => "rescue-key-error",
+            Self::Key | Self::MapKey | Self::MapLookup => "rescue-key-error",
             Self::BadMap => "rescue-bad-map-error",
             Self::BadFunction => "rescue-bad-function-error",
             Self::BadArity => "rescue-bad-arity-error",
@@ -671,7 +697,7 @@ impl MatchException {
             Self::Assignment => "badmatch",
             Self::Try => "try_clause",
             Self::With => "else_clause",
-            Self::Key | Self::MapKey => "badkey",
+            Self::Key | Self::MapKey | Self::MapLookup => "badkey",
             Self::BadMap => "badmap",
             Self::BadFunction => "badfun",
             Self::BadArity => "badarity",
@@ -684,7 +710,12 @@ impl MatchException {
             Self::Assignment => "no match of right hand side value:",
             Self::With => "no with clause matching:",
             Self::Try => "no try clause matching:",
-            Self::Key | Self::MapKey | Self::BadMap | Self::BadFunction | Self::BadArity => {
+            Self::Key
+            | Self::MapKey
+            | Self::MapLookup
+            | Self::BadMap
+            | Self::BadFunction
+            | Self::BadArity => {
                 return None;
             }
         })
@@ -1492,6 +1523,46 @@ impl Analyzer<'_> {
         Ok(key)
     }
 
+    pub(super) fn map_field_access(&self, map: Type, key: &TypedExpr) -> Option<MapFieldAccess> {
+        let literal = match &key.kind {
+            ExprKind::Atom(atom) => Some(atom.as_str()),
+            _ => None,
+        };
+        match self.shapes.get(map) {
+            Some(Shape::Map(Some((domain, storage)), literals))
+                if self.shapes.map_keys_overlap(*domain, key.ty) =>
+            {
+                let field = match (literals, literal) {
+                    (Some(literals), Some(atom)) => *literals.get(atom)?,
+                    _ => *storage,
+                };
+                Some(MapFieldAccess::Map {
+                    domain: *domain,
+                    storage: *storage,
+                    field,
+                })
+            }
+            Some(Shape::Struct { module, fields, .. })
+                if self.shapes.overlaps(Type::Atom, key.ty) =>
+            {
+                let entries: Vec<_> = fields
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (field, ty))| {
+                        (field.clone(), StructFieldAccess::Field { index, ty: *ty })
+                    })
+                    .chain([(
+                        "__struct__".into(),
+                        StructFieldAccess::Module(module.clone()),
+                    )])
+                    .filter(|(name, _)| literal.is_none_or(|key| *name == key))
+                    .collect();
+                (!entries.is_empty()).then_some(MapFieldAccess::Struct(entries))
+            }
+            _ => None,
+        }
+    }
+
     fn field_variants(
         &mut self,
         entries: &[(Pattern, Pattern)],
@@ -1505,54 +1576,9 @@ impl Analyzer<'_> {
             let mut members = Vec::new();
             let mut result = Vec::new();
             for (member, &ty) in self.shapes.alternatives(&subject.ty).iter().enumerate() {
-                match self.shapes.get(ty) {
-                    Some(Shape::Map(Some((domain, storage)), literals))
-                        if self.shapes.map_keys_overlap(*domain, key.ty) =>
-                    {
-                        let field =
-                            if let (Some(literals), ExprKind::Atom(name)) = (literals, &key.kind) {
-                                let Some(&field) = literals.get(name) else {
-                                    continue;
-                                };
-                                field
-                            } else {
-                                *storage
-                            };
-                        result.push(field);
-                        members.push((
-                            member,
-                            MapFieldAccess::Map {
-                                domain: *domain,
-                                storage: *storage,
-                                field,
-                            },
-                        ));
-                    }
-                    Some(Shape::Struct { module, fields, .. })
-                        if self.shapes.overlaps(Type::Atom, key.ty) =>
-                    {
-                        let literal = match &key.kind {
-                            ExprKind::Atom(atom) => Some(atom.as_str()),
-                            _ => None,
-                        };
-                        let entries: Vec<_> = fields
-                            .iter()
-                            .enumerate()
-                            .map(|(index, (field, ty))| {
-                                (field.clone(), StructFieldAccess::Field { index, ty: *ty })
-                            })
-                            .chain([(
-                                "__struct__".into(),
-                                StructFieldAccess::Module(module.clone()),
-                            )])
-                            .filter(|(name, _)| literal.is_none_or(|key| *name == key))
-                            .collect();
-                        if !entries.is_empty() {
-                            result.extend(entries.iter().map(|(_, access)| access.ty()));
-                            members.push((member, MapFieldAccess::Struct(entries)));
-                        }
-                    }
-                    _ => {}
+                if let Some(access) = self.map_field_access(ty, &key) {
+                    access.result_fields(&mut result);
+                    members.push((member, access));
                 }
             }
             if members.is_empty() {

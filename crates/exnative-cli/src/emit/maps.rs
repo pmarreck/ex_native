@@ -3,8 +3,14 @@
 //! entries are widened to the result's layout where it is wider.
 
 use super::equality::map_key_call;
-use super::{Mapping, Representation, coerce, expression, list_iteration, map_keys, type_name};
-use crate::analysis::{ExprKind, FunctionId, ListDomain, MapPart, MapsOperation, Type, TypedExpr};
+use super::{
+    Mapping, Representation, case, coerce, exception, expression, list_element, list_iteration,
+    located_bif_error, map_keys, match_term_error, needs_clone, type_name,
+};
+use crate::analysis::{
+    ExprKind, FunctionId, ListDomain, MapFieldAccess, MapPart, MapsOperation, MatchException, Type,
+    TypedExpr,
+};
 use crate::shapes::Shape;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -14,10 +20,141 @@ use std::fmt::Write as _;
 /// entries.
 type Layout = (Option<String>, Option<(Type, Type)>);
 
+pub(super) fn get_required<'a>(
+    lookup: &'a TypedExpr,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    let ExprKind::MapGetRequired {
+        map,
+        key,
+        key_first,
+        layouts,
+        missing,
+        bad_map,
+        actor_arguments,
+    } = &lookup.kind
+    else {
+        unreachable!("required map lookup")
+    };
+    let shapes = representation.shapes;
+    rust.push_str("{ ");
+    let operands = if *key_first {
+        [("_key", key), ("_map", map)]
+    } else {
+        [("_map", map), ("_key", key)]
+    };
+    for (name, value) in operands {
+        write!(
+            rust,
+            "let {name}: {} = ",
+            type_name(value.ty, representation)
+        )
+        .unwrap();
+        expression(value, indices, rust, line, mappings, representation);
+        rust.push_str("; ");
+    }
+    let raise = |cause| {
+        let error = located_bif_error(
+            lookup,
+            "map_get",
+            cause,
+            *actor_arguments,
+            |arguments| {
+                let element =
+                    list_element(arguments, shapes).expect("BIF arguments have an element");
+                let key = coerce("_key.clone()", key.ty, element, shapes);
+                let map = coerce("_map.clone()", map.ty, element, shapes);
+                format!("{key}, {map}")
+            },
+            representation,
+        );
+        format!("return Err({error})")
+    };
+    let visit = |member: Type, borrowed: &str, access: &Option<MapFieldAccess>| {
+        if !matches!(
+            shapes.get(member),
+            Some(Shape::Map(..) | Shape::Struct { .. })
+        ) {
+            return raise(match_term_error(
+                MatchException::BadMap,
+                borrowed,
+                member,
+                bad_map.expect("invalid map layout recorded"),
+                representation,
+            ));
+        }
+        let pair = missing.expect("missing key layout recorded");
+        let absent = raise(missing_key(
+            key.ty,
+            map.ty,
+            (borrowed, member),
+            "_map",
+            pair,
+            representation,
+        ));
+        if let Some(access) = access {
+            let candidate = case::field_lookup(
+                access,
+                &format!("({borrowed})"),
+                key.ty,
+                lookup.ty,
+                representation,
+            );
+            format!("match ({candidate}) {{ Some(value) => value, None => {absent} }}")
+        } else {
+            absent
+        }
+    };
+    if let (Type::Shape(id), Some(Shape::Union(members))) = (map.ty, shapes.get(map.ty)) {
+        rust.push_str("match &_map { ");
+        for (index, &member) in members.iter().enumerate() {
+            let arm = visit(member, "_member", &layouts[index]);
+            write!(rust, "Shape{id}::V{index}(_member) => {arm}, ").unwrap();
+        }
+        rust.push_str("} ");
+    } else {
+        rust.push_str(&visit(map.ty, "&_map", &layouts[0]));
+    }
+    rust.push_str(" }");
+}
+
+pub(super) fn missing_key(
+    key: Type,
+    map: Type,
+    (borrowed, member): (&str, Type),
+    original: &str,
+    pair: Type,
+    representation: Representation<'_>,
+) -> String {
+    let payload = representation
+        .match_exception_terms
+        .binary_search(&pair)
+        .ok()
+        .map_or_else(|| "None".into(), |index| {
+            format!("Some(Box::new(MatchExceptionTerm::V{index}(crate::ExnShared::new((_key.clone(), ({original}).clone())))))")
+        });
+    let hint = if key == Type::Atom {
+        let keys = exception::atom_keys(borrowed, member, representation);
+        format!("({keys}).map(|keys| (_key, keys))")
+    } else {
+        "None".into()
+    };
+    let key_text = case::value_text("&_key", key, representation);
+    let map_text = case::value_text(&format!("&({original})"), map, representation);
+    format!(
+        "RuntimeError::MapLookup {{ key: {key_text}, map: {map_text}, payload: {payload}, hint: {hint} }}"
+    )
+}
+
 fn layouts(ty: Type, representation: Representation<'_>) -> Vec<Layout> {
     let shapes = representation.shapes;
     let entries = |member: Type| match shapes.get(member) {
         Some(Shape::Map(entries, _)) => *entries,
+        Some(Shape::Struct { .. }) => None,
         _ => unreachable!("analysis admits only map layouts"),
     };
     match (ty, shapes.get(ty)) {
@@ -141,12 +278,42 @@ pub(super) fn maps<'a>(
                 rust.push_str("let _ = _map; List::from_array([]) }");
                 return;
             };
+            let members = shapes.alternatives(&operands[0].ty);
             rust.push_str("let mut _items = Vec::new(); ");
             dispatch(
                 rust,
                 "&_map",
                 &layouts(operands[0].ty, representation),
                 |rust, index, layout| {
+                    if let Some(Shape::Struct { module, fields, .. }) = shapes.get(members[index]) {
+                        let item = tuples[index].expect("a struct has at least its module tag");
+                        let entries =
+                            std::iter::once(("__struct__", format!("{module:?}"), Type::Atom))
+                                .chain(fields.iter().enumerate().map(|(index, (name, ty))| {
+                                    let clone = if needs_clone(*ty, representation) {
+                                        ".clone()"
+                                    } else {
+                                        ""
+                                    };
+                                    (name.as_str(), format!("_layout.{index}{clone}"), *ty)
+                                }));
+                        for (key, value, value_ty) in entries {
+                            let entry = match part {
+                                MapPart::Keys => format!("{key:?}"),
+                                MapPart::Values => coerce(&value, value_ty, item, shapes),
+                                MapPart::Entries => {
+                                    let Some(Shape::Tuple(fields)) = shapes.get(item) else {
+                                        unreachable!("a map entry is a key and a value");
+                                    };
+                                    let value = coerce(&value, value_ty, fields[1], shapes);
+                                    format!("crate::ExnShared::new(({key:?}, {value}))")
+                                }
+                            };
+                            let entry = coerce(&entry, item, element, shapes);
+                            write!(rust, "_items.push({entry}); ").unwrap();
+                        }
+                        return;
+                    }
                     let Some((key, value)) = layout.1 else {
                         return;
                     };

@@ -24,6 +24,34 @@ defmodule NativeAppStartup.Boot do
 end
 
 defmodule NativeAppStartup do
+  def metadata do
+    Application.load(:native_app_startup)
+    Application.load(:native_app_dep)
+    IO.inspect(:application.get_key(:native_app_startup, :description))
+    IO.inspect(:application.get_key(:native_app_startup, :id))
+    IO.inspect(:application.get_key(:native_app_startup, :vsn))
+    IO.inspect(:application.get_key(:native_app_startup, :modules))
+    IO.inspect(:application.get_key(:native_app_startup, :maxP))
+    IO.inspect(:application.get_key(:native_app_startup, :maxT))
+    IO.inspect(:application.get_key(:native_app_startup, :registered))
+    IO.inspect(:application.get_key(:native_app_startup, :included_applications))
+    IO.inspect(:application.get_key(:native_app_startup, :optional_applications))
+    IO.inspect(:application.get_key(:native_app_startup, :applications))
+    IO.inspect(:application.get_key(:native_app_startup, :mod))
+    IO.inspect(:application.get_key(:native_app_startup, :start_phases))
+    IO.inspect(:application.get_key(:native_app_startup, :unknown))
+    IO.inspect(:application.get_key(:missing_application, :vsn))
+    IO.inspect(Application.spec(:native_app_startup, :vsn))
+    IO.inspect(Application.spec(:native_app_startup, :mod))
+    IO.inspect(Application.spec(:missing_application, :vsn))
+    IO.inspect(:application.get_application(NativeAppStartup.Boot))
+    IO.inspect(:application.get_application(NativeAppStartup.Dependency))
+    IO.inspect(:application.get_application(:missing_module))
+    IO.inspect(Application.get_application(NativeAppStartup.Boot))
+    IO.inspect(Application.get_application(NativeAppStartup.Dependency))
+    IO.inspect(Application.get_application(:missing_module))
+  end
+
   def main do
     :ok = Application.put_env(:native_app_startup, :exit_start, true)
     {:error, {:native_app_startup, {{:EXIT, :normal}, {NativeAppStartup.Boot, :start, [:normal, 17]}}}} =

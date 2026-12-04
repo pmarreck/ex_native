@@ -24,18 +24,25 @@ pub use tuple_set::DynamicTupleSet;
 mod ets;
 mod ets_projection;
 mod process_info;
+mod regex_metadata;
+mod regex_raw;
 pub use process_info::{ProcessInfoCall, ProcessInfoItem};
 mod exception;
 mod filename;
 mod filesystem_mutation;
+mod function_info;
 pub use filesystem_mutation::{FilesystemMutation, FilesystemPairOperation};
+mod calendar;
 mod gen_server;
 mod inspection;
 mod iodata;
 mod known_atoms;
 mod list_convert;
+mod list_keymap;
 pub(crate) mod list_myers;
 mod list_sort;
+mod make_fun;
+pub(crate) mod map_replacement;
 pub(crate) mod map_update;
 mod maps;
 mod math;
@@ -44,6 +51,7 @@ mod pattern;
 mod registry;
 mod runtime_code;
 mod stream;
+pub(crate) mod struct_construction;
 mod supervisor;
 mod system_info;
 pub use system_info::{
@@ -51,6 +59,7 @@ pub use system_info::{
 };
 mod tail;
 mod tcp;
+mod time_units;
 mod tuple_set;
 mod udp;
 mod unicode_adapter;
@@ -149,6 +158,7 @@ impl Type {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Iteration {
     ListMap,
+    ListKeyMap(usize),
     EnumMap,
     EnumMapJoin,
     EnumFlatMap,
@@ -321,6 +331,7 @@ pub enum Adapter {
         mode: bool,
     },
     ApplicationEnv(app_env::EnvOp),
+    ApplicationMetadata(application::MetadataQuery),
     Dictionary(dictionary::DictOp),
     Join {
         separator: bool,
@@ -409,6 +420,8 @@ pub enum Adapter {
     UnicodeConversion(UnicodeConversion),
     StringMyersDifference,
     UnicodeTitlecase,
+    PosixCalendar(PosixCalendar),
+    CalendarUnixFunction(&'static str),
     JaroSimilarity {
         public: bool,
     },
@@ -418,6 +431,13 @@ pub enum Adapter {
         options: bool,
     },
     RegexNames,
+    RegexPattern,
+    RegexInspect,
+    RegexRawRun {
+        options: bool,
+    },
+    RegexImport,
+    RegexLoaded,
     RegexVersion {
         elixir: bool,
     },
@@ -428,6 +448,7 @@ pub enum Adapter {
     CompileRegex {
         raising: bool,
         options: bool,
+        erlang: bool,
     },
     BinaryContains,
     StringChars,
@@ -451,16 +472,24 @@ pub enum Adapter {
     ErlangErrorArgs,
     ArgumentException,
     UnicodeConversionException,
-    FunctionArity,
+    FunctionInfo {
+        elixir: bool,
+    },
+    FunctionMfa,
+    FunctionCapture {
+        elixir: bool,
+    },
     HasFunctionArity,
     FunctionApply,
     MfaApply,
+    CalendarCallback(calendar::Callback),
     ListPredicate(ListPredicate),
     ListMember,
     ListMyers {
         nested: bool,
     },
     ListKeySort,
+    ListKeyMap,
     ListWrap,
     ListToTuple,
     ListToTupleWidth(usize),
@@ -493,6 +522,8 @@ pub enum Adapter {
         unit: bool,
     },
     ConvertTimeUnit,
+    SystemTime(time_units::SystemTime),
+    DeprecatedTimeUnit,
     SystemInfo(SystemInfoQuery),
     LocalNodes(bool),
     NodeAlive,
@@ -511,8 +542,16 @@ pub enum Adapter {
     ShortBoolean(BooleanOp),
     MapGet,
     MapGetDefault,
+    MapGetDefaultRaw,
     // maps:get/2, which raises a key error for an absent key.
-    MapGetStrict,
+    MapGetRequired {
+        erlang: bool,
+    },
+    MapReplace {
+        preserve_struct_tag: bool,
+    },
+    ValidateStructResult,
+    MapFetchRequired,
     AccessGet {
         default: bool,
     },
@@ -528,6 +567,7 @@ pub enum Adapter {
     MapHasKey(MapKeyCall),
     MapsFromList,
     Maps(MapsOperation),
+    MapKeyOrder,
     MapSize,
     ListLength,
     ListEndpoint(ListEnd, ListFallback),
@@ -754,8 +794,37 @@ impl Adapter {
             ("Application", "ensure_all_started", arity @ (1 | 2)) => {
                 Some(Self::ApplicationStart { mode: arity == 2 })
             }
+            ("Application", "spec", 2) => {
+                Some(Self::ApplicationMetadata(application::MetadataQuery::Spec))
+            }
+            ("Application", "spec", 1) => Some(Self::ApplicationMetadata(
+                application::MetadataQuery::AllSpec,
+            )),
+            ("Application", "get_application", 1) => {
+                Some(Self::ApplicationMetadata(application::MetadataQuery::Owner))
+            }
             ("Application", name, arity) => {
                 app_env::EnvOp::resolve(name, arity).map(Self::ApplicationEnv)
+            }
+            ("application", "get_key", 2) => Some(Self::ApplicationMetadata(
+                application::MetadataQuery::ErlangSpec,
+            )),
+            ("application", "get_all_key", 1) => Some(Self::ApplicationMetadata(
+                application::MetadataQuery::ErlangAllSpec,
+            )),
+            ("application", "get_application", 1) => Some(Self::ApplicationMetadata(
+                application::MetadataQuery::ErlangOwner,
+            )),
+            ("application", "get_env", 2) => Some(Self::ApplicationEnv(app_env::EnvOp::ErlangGet)),
+            ("application", "get_all_env", 1) => {
+                Some(Self::ApplicationEnv(app_env::EnvOp::ErlangGetAll))
+            }
+            ("application", "get_env", 3) => {
+                Some(Self::ApplicationEnv(app_env::EnvOp::ErlangGetDefault))
+            }
+            ("application", "set_env", 3) => Some(Self::ApplicationEnv(app_env::EnvOp::ErlangPut)),
+            ("application", "unset_env", 2) => {
+                Some(Self::ApplicationEnv(app_env::EnvOp::ErlangDelete))
             }
             ("math", name, arity) => MathFunction::resolve(name, arity).map(Self::Math),
             (module @ ("gen_tcp" | "inet"), name, arity) => {
@@ -779,11 +848,9 @@ impl Adapter {
                 options: arity == 1,
             }),
             ("erlang", "unalias", 1) => Some(Self::ActorUnalias),
-            (
-                module @ ("erlang" | "Process"),
-                name @ ("put" | "get" | "erase" | "delete"),
-                arity,
-            ) if dictionary::DictOp::resolve(module, name, arity).is_some() => {
+            (module @ ("erlang" | "Process"), name, arity)
+                if dictionary::DictOp::resolve(module, name, arity).is_some() =>
+            {
                 dictionary::DictOp::resolve(module, name, arity).map(Self::Dictionary)
             }
             ("erlang", "is_process_alive", 1) | ("Process", "alive?", 1) => Some(Self::ActorAlive),
@@ -1031,6 +1098,21 @@ impl Adapter {
             ("String", "graphemes", 1) => Some(Self::Grapheme(GraphemeOp::Split)),
             ("String", "myers_difference", 2) => Some(Self::StringMyersDifference),
             ("string", "titlecase", 1) => Some(Self::UnicodeTitlecase),
+            ("erlang", "posixtime_to_universaltime", 1) => {
+                Some(Self::PosixCalendar(PosixCalendar::ToUtc))
+            }
+            ("erlang", "universaltime_to_posixtime", 1) => {
+                Some(Self::PosixCalendar(PosixCalendar::FromUtc))
+            }
+            ("erlang", "universaltime", 0) => {
+                Some(Self::CalendarUnixFunction("erlang.universaltime/0"))
+            }
+            ("calendar", "universal_time", 0) => {
+                Some(Self::CalendarUnixFunction("calendar.universal_time/0"))
+            }
+            ("Calendar.ISO", "from_unix", 2) => {
+                Some(Self::CalendarUnixFunction("Calendar.ISO.from_unix/2"))
+            }
             ("String", "jaro_distance", 2) => Some(Self::JaroSimilarity { public: true }),
             ("string", "jaro_similarity", 2) => Some(Self::JaroSimilarity { public: false }),
             ("String", "first", 1) => Some(Self::Grapheme(GraphemeOp::First)),
@@ -1044,7 +1126,14 @@ impl Adapter {
             ("Regex", "source", 1) => Some(Self::RegexField { options: false }),
             ("Regex", "opts", 1) => Some(Self::RegexField { options: true }),
             ("Regex", "names", 1) => Some(Self::RegexNames),
+            ("Regex", "re_pattern", 1) => Some(Self::RegexPattern),
             ("Regex", "version", 0) => Some(Self::RegexVersion { elixir: true }),
+            ("re", "inspect", 2) => Some(Self::RegexInspect),
+            ("re", "run", arity @ (2 | 3)) => Some(Self::RegexRawRun {
+                options: arity == 3,
+            }),
+            ("re", "import", 1) => Some(Self::RegexImport),
+            ("exnative_bif", "regex_loaded", 1) => Some(Self::RegexLoaded),
             ("re", "version", 0) => Some(Self::RegexVersion { elixir: false }),
             ("Regex", "escape", 1) => Some(Self::RegexEscape),
             ("Regex", "run", 2) => Some(Self::Regex(RegexCall::Run)),
@@ -1059,8 +1148,14 @@ impl Adapter {
                 Some(Self::CompileRegex {
                     raising: name == "compile!",
                     options: arity == 2,
+                    erlang: false,
                 })
             }
+            ("re", "compile", arity @ (1 | 2)) => Some(Self::CompileRegex {
+                raising: false,
+                options: arity == 2,
+                erlang: true,
+            }),
             ("String", "match?", 2) => Some(Self::Regex(RegexCall::StringFirst)),
             ("String", "split", 1) => Some(Self::SplitWords),
             ("String", "starts_with?", 2) => Some(Self::StringMatch(StringMatch::StartsWith)),
@@ -1090,6 +1185,7 @@ impl Adapter {
             ("String", "trim_leading", 2) => Some(Self::TrimPattern(TrimOp::Leading)),
             ("String", "trim_trailing", 2) => Some(Self::TrimPattern(TrimOp::Trailing)),
             ("lists", "map", 2) => Some(Self::Iterate(Iteration::ListMap)),
+            ("lists", "keymap", 3) => Some(Self::ListKeyMap),
             ("Enum", "map", 2) => Some(Self::Iterate(Iteration::EnumMap)),
             ("Enum", "map_join", 3) => Some(Self::Iterate(Iteration::EnumMapJoin)),
             ("Enum", "flat_map", 2) => Some(Self::Iterate(Iteration::EnumFlatMap)),
@@ -1220,10 +1316,53 @@ impl Adapter {
             ("erlang", "error", 2) => Some(Self::ErlangErrorArgs),
             ("ArgumentError", "exception", 1) => Some(Self::ArgumentException),
             ("UnicodeConversionError", "exception", 1) => Some(Self::UnicodeConversionException),
-            ("erlang", "fun_info", 2) => Some(Self::FunctionArity),
+            ("erlang", "fun_info", 2) => Some(Self::FunctionInfo { elixir: false }),
+            ("Function", "info", 2) => Some(Self::FunctionInfo { elixir: true }),
+            ("erlang", "fun_info_mfa", 1) => Some(Self::FunctionMfa),
+            ("erlang", "make_fun", 3) => Some(Self::FunctionCapture { elixir: false }),
+            ("Function", "capture", 3) => Some(Self::FunctionCapture { elixir: true }),
             ("erlang" | "Kernel", "is_function", 2) => Some(Self::HasFunctionArity),
             ("erlang" | "Kernel", "apply", 2) => Some(Self::FunctionApply),
             ("erlang" | "Kernel", "apply", 3) => Some(Self::MfaApply),
+            ("exnative_bif", "calendar_wall_period", 3) => {
+                Some(Self::CalendarCallback(calendar::Callback::WallPeriod))
+            }
+            ("exnative_bif", "calendar_utc_period", 3) => {
+                Some(Self::CalendarCallback(calendar::Callback::UtcPeriod))
+            }
+            ("exnative_bif", "calendar_day_rollover", 1) => {
+                Some(Self::CalendarCallback(calendar::Callback::DayRollover))
+            }
+            ("exnative_bif", "calendar_to_iso_days", 8) => {
+                Some(Self::CalendarCallback(calendar::Callback::ToIsoDays))
+            }
+            ("exnative_bif", "calendar_from_iso_days", 2) => {
+                Some(Self::CalendarCallback(calendar::Callback::FromIsoDays))
+            }
+            ("exnative_bif", "calendar_datetime_to_string", 12) => {
+                Some(Self::CalendarCallback(calendar::Callback::FormatDateTime))
+            }
+            ("exnative_bif", "calendar_naive_datetime_to_string", 8) => Some(
+                Self::CalendarCallback(calendar::Callback::FormatNaiveDateTime),
+            ),
+            ("exnative_bif", "calendar_time_to_day_fraction", 5) => {
+                Some(Self::CalendarCallback(calendar::Callback::ClockToFraction))
+            }
+            ("exnative_bif", "calendar_time_from_day_fraction", 2) => Some(Self::CalendarCallback(
+                calendar::Callback::ClockFromFraction,
+            )),
+            ("exnative_bif", "calendar_iso_days_to_beginning_of_day", 2) => {
+                Some(Self::CalendarCallback(calendar::Callback::BeginningOfDay))
+            }
+            ("exnative_bif", "calendar_iso_days_to_end_of_day", 2) => {
+                Some(Self::CalendarCallback(calendar::Callback::EndOfDay))
+            }
+            ("exnative_bif", "calendar_valid_date", 4) => {
+                Some(Self::CalendarCallback(calendar::Callback::ValidDate))
+            }
+            ("exnative_bif", "calendar_date_to_string", 4) => {
+                Some(Self::CalendarCallback(calendar::Callback::FormatDate))
+            }
             ("erlang", "binary_to_list", 1) => {
                 Some(Self::BinaryFunction("erlang.binary_to_list/1"))
             }
@@ -1283,6 +1422,14 @@ impl Adapter {
                 clock: Clock::System,
                 unit: true,
             }),
+            ("erlang", "time_offset", arity @ (0 | 1)) => Some(Self::ClockTime {
+                clock: Clock::Offset,
+                unit: arity == 1,
+            }),
+            ("System", "time_offset", 0) => Some(Self::ClockTime {
+                clock: Clock::Offset,
+                unit: false,
+            }),
             ("os", "system_time", arity @ (0 | 1)) => Some(Self::ClockTime {
                 clock: Clock::OperatingSystem,
                 unit: arity == 1,
@@ -1292,6 +1439,16 @@ impl Adapter {
                 unit: false,
             }),
             ("erlang", "convert_time_unit", 3) => Some(Self::ConvertTimeUnit),
+            ("System", "convert_time_unit", 3) => {
+                Some(Self::SystemTime(time_units::SystemTime::Convert))
+            }
+            ("System", "monotonic_time", 1) => {
+                Some(Self::SystemTime(time_units::SystemTime::Monotonic))
+            }
+            ("System", "system_time", 1) => Some(Self::SystemTime(time_units::SystemTime::System)),
+            ("System", "os_time", 1) => Some(Self::SystemTime(time_units::SystemTime::Os)),
+            ("System", "time_offset", 1) => Some(Self::SystemTime(time_units::SystemTime::Offset)),
+            ("exnative_bif", "deprecated_time_unit", 2) => Some(Self::DeprecatedTimeUnit),
             ("erlang", "phash2", 1 | 2) => Some(Self::PortableTermHash(id.arity == 2)),
             ("exnative_bif", "registry_lock_identity", 1) => Some(Self::RegistryLockIdentity),
             (module @ ("erlang" | "System" | "os"), name, arity)
@@ -1340,7 +1497,17 @@ impl Adapter {
             }
             ("Map", "get", 2) => Some(Self::MapGet),
             ("Map", "get", 3) => Some(Self::MapGetDefault),
-            ("maps", "get", 2) => Some(Self::MapGetStrict),
+            ("maps", "get", 2) => Some(Self::MapGetRequired { erlang: false }),
+            ("maps", "update", 3) => Some(Self::MapReplace {
+                preserve_struct_tag: false,
+            }),
+            ("exnative_bif", "update_struct_field", 3) => Some(Self::MapReplace {
+                preserve_struct_tag: true,
+            }),
+            ("exnative_bif", "validate_struct_result", 2) => Some(Self::ValidateStructResult),
+            ("erlang", "map_get", 2) => Some(Self::MapGetRequired { erlang: true }),
+            ("Map", "fetch!", 2) => Some(Self::MapFetchRequired),
+            ("maps", "get", 3) => Some(Self::MapGetDefaultRaw),
             ("Access", "get", 2) => Some(Self::AccessGet { default: false }),
             ("Access", "get", 3) => Some(Self::AccessGet { default: true }),
             ("Keyword", "get", 2) => Some(Self::KeywordGet { default: false }),
@@ -1352,7 +1519,9 @@ impl Adapter {
             ("Map", "has_key?", 2) => Some(Self::MapHasKey(MapKeyCall::Map)),
             ("Kernel", "is_map_key", 2) => Some(Self::MapHasKey(MapKeyCall::Kernel)),
             ("erlang", "is_map_key", 2) => Some(Self::MapHasKey(MapKeyCall::Erlang)),
+            ("maps", "is_key", 2) => Some(Self::MapHasKey(MapKeyCall::ErlangMaps)),
             ("maps", "from_list", 1) => Some(Self::MapsFromList),
+            ("erts_internal", "cmp_term", 2) => Some(Self::MapKeyOrder),
             ("maps", name, arity) if MapsOperation::resolve(name, arity).is_some() => {
                 MapsOperation::resolve(name, arity).map(Self::Maps)
             }
@@ -1607,6 +1776,9 @@ impl Adapter {
             Self::UnicodeConversion(conversion) => conversion.name(),
             Self::StringMyersDifference => "String.myers_difference/2",
             Self::UnicodeTitlecase => "string.titlecase/1",
+            Self::PosixCalendar(PosixCalendar::ToUtc) => "erlang.posixtime_to_universaltime/1",
+            Self::PosixCalendar(PosixCalendar::FromUtc) => "erlang.universaltime_to_posixtime/1",
+            Self::CalendarUnixFunction(label) => label,
             Self::JaroSimilarity { public: true } => "String.jaro_distance/2",
             Self::JaroSimilarity { public: false } => "string.jaro_similarity/2",
             Self::GraphemeRange(operation) => operation.name(),
@@ -1614,6 +1786,12 @@ impl Adapter {
             Self::RegexField { options: false } => "Regex.source/1",
             Self::RegexField { options: true } => "Regex.opts/1",
             Self::RegexNames => "Regex.names/1",
+            Self::RegexPattern => "Regex.re_pattern/1",
+            Self::RegexInspect => "re.inspect/2",
+            Self::RegexRawRun { options: false } => "re.run/2",
+            Self::RegexRawRun { options: true } => "re.run/3",
+            Self::RegexImport => "re.import/1",
+            Self::RegexLoaded => "exnative_bif.regex_loaded/1",
             Self::RegexVersion { elixir: true } => "Regex.version/0",
             Self::RegexVersion { elixir: false } => "re.version/0",
             Self::RegexEscape => "Regex.escape/1",
@@ -1625,7 +1803,21 @@ impl Adapter {
             Self::Regex(RegexCall::ScanOptions) => "Regex.scan/3",
             Self::Regex(RegexCall::Named) => "Regex.named_captures/2",
             Self::Regex(RegexCall::NamedOptions) => "Regex.named_captures/3",
-            Self::CompileRegex { raising, options } => match (raising, options) {
+            Self::CompileRegex {
+                erlang: true,
+                options: false,
+                ..
+            } => "re.compile/1",
+            Self::CompileRegex {
+                erlang: true,
+                options: true,
+                ..
+            } => "re.compile/2",
+            Self::CompileRegex {
+                raising,
+                options,
+                erlang: false,
+            } => match (raising, options) {
                 (false, false) => "Regex.compile/1",
                 (false, true) => "Regex.compile/2",
                 (true, false) => "Regex.compile!/1",
@@ -1683,6 +1875,7 @@ impl Adapter {
                 TrimOp::Trailing => "String.trim_trailing/2",
             },
             Self::Iterate(Iteration::ListMap) => "lists.map/2",
+            Self::Iterate(Iteration::ListKeyMap(_)) | Self::ListKeyMap => "lists.keymap/3",
             Self::Iterate(Iteration::EnumMap) => "Enum.map/2",
             Self::Iterate(Iteration::EnumMapJoin) => "Enum.map_join/3",
             Self::Iterate(Iteration::EnumFlatMap) => "Enum.flat_map/2",
@@ -1711,10 +1904,15 @@ impl Adapter {
             Self::ErlangErrorArgs => "erlang.error/2",
             Self::ArgumentException => "ArgumentError.exception/1",
             Self::UnicodeConversionException => "UnicodeConversionError.exception/1",
-            Self::FunctionArity => "erlang.fun_info/2",
+            Self::FunctionInfo { elixir: false } => "erlang.fun_info/2",
+            Self::FunctionInfo { elixir: true } => "Function.info/2",
+            Self::FunctionMfa => "erlang.fun_info_mfa/1",
+            Self::FunctionCapture { elixir: false } => "erlang.make_fun/3",
+            Self::FunctionCapture { elixir: true } => "Function.capture/3",
             Self::HasFunctionArity => "Kernel.is_function/2",
             Self::FunctionApply => "Kernel.apply/2",
             Self::MfaApply => "erlang.apply/3",
+            Self::CalendarCallback(callback) => callback.adapter_name(),
             Self::ListPredicate(ListPredicate::FindIndex) => "Enum.find_index/2",
             Self::ListMember => "lists.member/2",
             Self::ListMyers { nested: false } => "List.myers_difference/2",
@@ -1732,6 +1930,7 @@ impl Adapter {
             Self::ApplicationStart { mode: false } => "Application.ensure_all_started/1",
             Self::ApplicationStart { mode: true } => "Application.ensure_all_started/2",
             Self::ApplicationEnv(op) => op.name(),
+            Self::ApplicationMetadata(query) => query.name(),
             Self::Dictionary(op) => op.name(),
             Self::EtfServe(EtfPayload::Int64) => "ExNative.ETF.serve_int64/1",
             Self::EtfServe(EtfPayload::Integer) => "ExNative.ETF.serve_integer/1",
@@ -1934,6 +2133,14 @@ impl Adapter {
                 unit: true,
             } => "erlang.system_time/1",
             Self::ClockTime {
+                clock: Clock::Offset,
+                unit: false,
+            } => "erlang.time_offset/0",
+            Self::ClockTime {
+                clock: Clock::Offset,
+                unit: true,
+            } => "erlang.time_offset/1",
+            Self::ClockTime {
                 clock: Clock::OperatingSystem,
                 unit: false,
             } => "os.system_time/0",
@@ -1942,6 +2149,8 @@ impl Adapter {
                 unit: true,
             } => "os.system_time/1",
             Self::ConvertTimeUnit => "erlang.convert_time_unit/3",
+            Self::SystemTime(operation) => operation.adapter(),
+            Self::DeprecatedTimeUnit => "exnative_bif.deprecated_time_unit/2",
             Self::SystemInfo(query) => query.name(),
             Self::LocalNodes(false) => "erlang.nodes/0",
             Self::LocalNodes(true) => "erlang.nodes/1",
@@ -1982,7 +2191,17 @@ impl Adapter {
             Self::ShortBoolean(BooleanOp::Or) => "erlang.orelse/2",
             Self::MapGet => "Map.get/2",
             Self::MapGetDefault => "Map.get/3",
-            Self::MapGetStrict => "maps.get/2",
+            Self::MapGetDefaultRaw => "maps.get/3",
+            Self::MapGetRequired { erlang: false } => "maps.get/2",
+            Self::MapGetRequired { erlang: true } => "erlang.map_get/2",
+            Self::MapReplace {
+                preserve_struct_tag: false,
+            } => "maps.update/3",
+            Self::MapReplace {
+                preserve_struct_tag: true,
+            } => "exnative_bif.update_struct_field/3",
+            Self::ValidateStructResult => "exnative_bif.validate_struct_result/2",
+            Self::MapFetchRequired => "Map.fetch!/2",
             Self::AccessGet { default: false } => "Access.get/2",
             Self::AccessGet { default: true } => "Access.get/3",
             Self::KeywordGet { default: false } => "Keyword.get/2",
@@ -1994,8 +2213,10 @@ impl Adapter {
             Self::MapHasKey(MapKeyCall::Map) => "Map.has_key?/2",
             Self::MapHasKey(MapKeyCall::Kernel) => "Kernel.is_map_key/2",
             Self::MapHasKey(MapKeyCall::Erlang) => "erlang.is_map_key/2",
+            Self::MapHasKey(MapKeyCall::ErlangMaps) => "maps.is_key/2",
             Self::MapsFromList => "maps.from_list/1",
             Self::Maps(operation) => operation.name(),
+            Self::MapKeyOrder => "erts_internal.cmp_term/2",
             Self::MapSize => "Kernel.map_size/1",
             Self::ListLength => "Kernel.length/1",
             Self::ListEndpoint(end, fallback) => match (end, fallback) {
@@ -2077,6 +2298,7 @@ impl Adapter {
             | Self::InspectNest { .. } => "custom-inspect",
             Self::ExceptionMessage => "exception-message",
             Self::ApplicationEnv(_) => "application-env",
+            Self::ApplicationMetadata(_) => "application-metadata",
             Self::Dictionary(_) => "process-dictionary",
             Self::StringToCharlist | Self::ListToString | Self::ListToCharlist => "utf8-chardata",
             Self::OsGetenv(_) | Self::SystemEnv(_) => "os-environment",
@@ -2112,7 +2334,11 @@ impl Adapter {
             Self::StringMyersDifference | Self::JaroSimilarity { .. } => "unicode-grapheme",
             Self::Regex(_) | Self::RegexNames | Self::RegexReplace { .. } => "regex",
             Self::RegexVersion { .. } => "regex-version",
-            Self::RegexField { .. } => "regex-metadata",
+            Self::RegexField { .. } | Self::RegexPattern => "regex-metadata",
+            Self::RegexInspect
+            | Self::RegexRawRun { .. }
+            | Self::RegexImport
+            | Self::RegexLoaded => "regex",
             Self::RegexEscape => "regex-escape",
             Self::CompileRegex { .. } => "regex-compile",
             Self::StringChars => "string-interpolation",
@@ -2129,8 +2355,11 @@ impl Adapter {
             Self::SplitPattern { .. } => "split-pattern",
             Self::TrimWhitespace(_) => "trim-whitespace",
             Self::StringCase { .. } | Self::UnicodeTitlecase => "string-case-conversion",
+            Self::PosixCalendar(_) => "posix-calendar",
+            Self::CalendarUnixFunction(_) => "stdlib-calendar-unix",
             Self::TrimPattern(_) => "trim-pattern",
             Self::Iterate(Iteration::ListMap) => "map-list",
+            Self::Iterate(Iteration::ListKeyMap(_)) | Self::ListKeyMap => "list-keymap",
             Self::Iterate(Iteration::EnumMap) => "enum-map",
             Self::Iterate(Iteration::EnumMapJoin) => "enum-map",
             Self::Iterate(Iteration::EnumFlatMap) => "enum-flat-map",
@@ -2206,7 +2435,8 @@ impl Adapter {
             | Self::FormatIntegerRadix
             | Self::FormatIntegerCharlist
             | Self::FormatIntegerCharlistRadix => "integer-formatting",
-            Self::ClockTime { .. } | Self::ConvertTimeUnit => "time",
+            Self::ClockTime { .. } | Self::ConvertTimeUnit | Self::SystemTime(_) => "time",
+            Self::DeprecatedTimeUnit => "time-unit-warning",
             Self::SystemInfo(_) => "system-information",
             Self::LocalNodes(false) => "typed-list",
             Self::LocalNodes(true) => "local-node-list",
@@ -2214,14 +2444,15 @@ impl Adapter {
             Self::PortableTermHash(_) => "portable-term-hash",
             Self::RegistryLockIdentity => "registry-lock-identity",
             Self::UniqueInteger(_) => "unique-integer",
-            Self::Compare(_) => "comparison",
+            Self::Compare(_) | Self::MapKeyOrder => "comparison",
             Self::TypePredicate(_) => "type-predicates",
             Self::ShortBoolean(_) | Self::BooleanNot | Self::ErlangError => "boolean-short-circuit",
             Self::ErlangErrorArgs => "raise",
             Self::ArgumentException | Self::UnicodeConversionException => "typed-struct",
-            Self::FunctionArity => "function-introspection",
+            Self::FunctionInfo { .. } | Self::FunctionMfa => "function-introspection",
+            Self::FunctionCapture { .. } => "function-capture",
             Self::HasFunctionArity => "function-arity-test",
-            Self::FunctionApply | Self::MfaApply => "function-apply",
+            Self::FunctionApply | Self::MfaApply | Self::CalendarCallback(_) => "function-apply",
             Self::ListPredicate(ListPredicate::FindIndex) => "enum-find-index",
             Self::ListMember => "list-membership",
             Self::ListMyers { nested: false } => "list-myers",
@@ -2236,7 +2467,11 @@ impl Adapter {
             Self::Transfer(TransferKind::Exit) => "exit",
             Self::MapGet
             | Self::MapGetDefault
-            | Self::MapGetStrict
+            | Self::MapGetDefaultRaw
+            | Self::MapGetRequired { .. }
+            | Self::MapReplace { .. }
+            | Self::ValidateStructResult
+            | Self::MapFetchRequired
             | Self::AccessGet { .. }
             | Self::MapFetch { .. }
             | Self::MapPut { .. }
@@ -2292,6 +2527,12 @@ pub enum StringCaseTransform {
     Capitalize,
 }
 
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+pub enum PosixCalendar {
+    ToUtc,
+    FromUtc,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TrimOp {
     Both,
@@ -2317,6 +2558,7 @@ pub enum MapKeyCall {
     Map,
     Kernel,
     Erlang,
+    ErlangMaps,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -2542,6 +2784,7 @@ pub struct ActorFailures {
     pub arithmetic: Option<ArithmeticFailureLayout>,
     pub raised_arithmetic: Option<Type>,
     pub badarg: Option<Type>,
+    pub erlang_atom: Option<Type>,
     pub builtin_arguments: BTreeSet<Type>,
     pub source_arguments: BTreeSet<Type>,
     pub cond_clause: Option<Type>,
@@ -2875,6 +3118,7 @@ impl TypedExpr {
             ),
             ExprKind::ConsVariants { items, tail, .. } => (items, &[], Some(tail.as_ref())),
             ExprKind::Puts(value, _, _)
+            | ExprKind::DeprecatedTimeUnit { caller: value, .. }
             | ExprKind::ActorAlive(value)
             | ExprKind::ActorUnregister(value)
             | ExprKind::ActorWhereis { name: value, .. }
@@ -2913,6 +3157,8 @@ impl TypedExpr {
             | ExprKind::FilesystemMutation { path: value, .. }
             | ExprKind::ReadFileLink { path: value, .. }
             | ExprKind::RegexNames(value)
+            | ExprKind::RegexProgramLoaded(value)
+            | ExprKind::RegexProgramImport(value)
             | ExprKind::RegexEscape(value)
             | ExprKind::SplitWords(value)
             | ExprKind::ListWrap { value, .. }
@@ -2926,6 +3172,7 @@ impl TypedExpr {
             | ExprKind::StringCase { value, .. }
             | ExprKind::UnicodeTitlecase { value, .. }
             | ExprKind::UnicodeListTitlecase(value)
+            | ExprKind::PosixCalendar(_, value)
             | ExprKind::ListAccess(_, value)
             | ExprKind::Iodata { value, .. }
             | ExprKind::StringChars(value)
@@ -2954,6 +3201,7 @@ impl TypedExpr {
             | ExprKind::UndefinedMfa {
                 arguments: value, ..
             }
+            | ExprKind::UndefinedCalendarCallback { module: value, .. }
             | ExprKind::BadFunction(value)
             | ExprKind::BadBoolean { value, .. }
             | ExprKind::BifArgumentError {
@@ -2961,9 +3209,10 @@ impl TypedExpr {
                 ..
             }
             | ExprKind::Raise(_, value, _)
-            | ExprKind::EnvWrite { value, .. }
             | ExprKind::ActorIoInputDevice { value, .. }
             | ExprKind::ErlangRaise { reason: value, .. }
+            | ExprKind::ErlangAtomRaise { reason: value, .. }
+            | ExprKind::ErlangMatchRaise { value, .. }
             | ExprKind::CharlistGrapheme { value, .. }
             | ExprKind::UnicodeGrapheme { value, .. }
             | ExprKind::RaiseKeyError {
@@ -2986,6 +3235,18 @@ impl TypedExpr {
             ExprKind::EnvRead {
                 present, absent, ..
             } => (from_ref(present.as_ref()), &[], absent.as_deref()),
+            ExprKind::EnvWrite { value, .. } => (&[], &[], value.as_deref()),
+            ExprKind::RegexCompile { source, terms, .. } => {
+                (from_ref(source.as_ref()), &[], terms.as_deref())
+            }
+            ExprKind::RegexRawRun { operands, settings } => (
+                operands.as_ref(),
+                settings
+                    .bad_offsets
+                    .as_deref()
+                    .map_or(&[], |errors| errors.as_slice()),
+                Some(&settings.bad_pattern),
+            ),
             ExprKind::Dictionary {
                 action,
                 present,
@@ -3123,6 +3384,8 @@ impl TypedExpr {
                     Some(third.as_ref()),
                 )
             }
+            ExprKind::MapReplace(replacement) => (&replacement.operands, &[], None),
+            ExprKind::ValidateStructResult(result) => (&result.operands, &[], None),
             ExprKind::IntegerRadix { value, radix, .. }
             | ExprKind::IntegerPrefix { value, radix, .. } => {
                 (from_ref(value.as_ref()), &[], radix.as_deref())
@@ -3139,6 +3402,7 @@ impl TypedExpr {
                 ..
             }
             | ExprKind::Compare(_, left, right)
+            | ExprKind::MapKeyOrder(left, right)
             | ExprKind::Extremum(_, left, right)
             | ExprKind::StringMyersDifference(left, right)
             | ExprKind::JaroSimilarity { left, right, .. }
@@ -3148,11 +3412,6 @@ impl TypedExpr {
                 ..
             }
             | ExprKind::Regex { left, right, .. }
-            | ExprKind::RegexCompile {
-                source: left,
-                terms: right,
-                ..
-            }
             | ExprKind::ShortBoolean(_, left, right)
             | ExprKind::TryAfter {
                 body: left,
@@ -3315,6 +3574,18 @@ impl TypedExpr {
                 from_ref(key.as_ref()),
                 default.as_deref(),
             ),
+            ExprKind::MapGetRequired {
+                map,
+                key,
+                key_first,
+                ..
+            } => {
+                if *key_first {
+                    (from_ref(key.as_ref()), from_ref(map.as_ref()), None)
+                } else {
+                    (from_ref(map.as_ref()), from_ref(key.as_ref()), None)
+                }
+            }
             ExprKind::KeywordGet {
                 list, key, default, ..
             } => (from_ref(list), from_ref(key), default.as_deref()),
@@ -3417,6 +3688,7 @@ impl TypedExpr {
         };
         let offsets = match &self.kind {
             ExprKind::Regex { run: Some(run), .. } => run.offsets.as_slice(),
+            ExprKind::RegexRawRun { settings, .. } => settings.run.offsets.as_slice(),
             _ => &[],
         };
         let supervised = match &self.kind {
@@ -3520,6 +3792,8 @@ impl TypedExpr {
         match &self.kind {
             ExprKind::BadBoolean { .. }
             | ExprKind::ErlangRaise { .. }
+            | ExprKind::ErlangAtomRaise { .. }
+            | ExprKind::ErlangMatchRaise { .. }
             | ExprKind::RaiseKeyError { .. }
             | ExprKind::RaiseException { .. }
             | ExprKind::BifArgumentError { .. }
@@ -3527,6 +3801,7 @@ impl TypedExpr {
             | ExprKind::BadMap { .. }
             | ExprKind::BadArity { .. }
             | ExprKind::UndefinedMfa { .. }
+            | ExprKind::UndefinedCalendarCallback { .. }
             | ExprKind::BadFunction(_)
             | ExprKind::TailCall { .. }
             | ExprKind::Raise(..)
@@ -3539,7 +3814,15 @@ impl TypedExpr {
                 after.diverges()
             }
             ExprKind::ActorReceive { matcher, after, .. } => {
-                matcher.diverges() && after.as_ref().is_none_or(|(_, body)| body.diverges())
+                let has_matching_clauses = matches!(
+                    &matcher.kind,
+                    ExprKind::Case { clauses, .. } if !clauses.is_empty()
+                );
+                // A later inference pass may discover a message that matches an arm.
+                matcher.diverges()
+                    && after
+                        .as_ref()
+                        .map_or(has_matching_clauses, |(_, body)| body.diverges())
             }
             ExprKind::Case { clauses, .. } => clauses.iter().all(|clause| clause.body.diverges()),
             ExprKind::Cond(clauses) => clauses.iter().all(|(_, body)| body.diverges()),
@@ -3620,6 +3903,7 @@ pub enum RescueMessage {
     },
     CondClause,
     FunctionClause,
+    UndefinedFunction,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -3670,6 +3954,7 @@ pub enum RawErrorKind {
 pub enum Clock {
     Monotonic,
     System,
+    Offset,
     OperatingSystem,
 }
 
@@ -3818,6 +4103,11 @@ pub enum ExprKind {
         module: String,
         function: String,
         arguments: Box<TypedExpr>,
+    },
+    UndefinedCalendarCallback {
+        module: Box<TypedExpr>,
+        function: &'static str,
+        arity: usize,
     },
     ProcessInfo(ProcessInfoCall),
     UniqueInteger(Option<Box<TypedExpr>>),
@@ -4014,7 +4304,7 @@ pub enum ExprKind {
     RegexCompile {
         source: Box<TypedExpr>,
         options: Vec<RegexOption>,
-        terms: Box<TypedExpr>,
+        terms: Option<Box<TypedExpr>>,
         result: Option<RegexCompileResult>,
     },
     Regex {
@@ -4024,6 +4314,12 @@ pub enum ExprKind {
         run: Option<RegexRun>,
     },
     RegexNames(Box<TypedExpr>),
+    RegexProgramLoaded(Box<TypedExpr>),
+    RegexProgramImport(Box<TypedExpr>),
+    RegexRawRun {
+        operands: Box<[TypedExpr; 2]>,
+        settings: Box<regex_raw::RawRegexRun>,
+    },
     RegexEscape(Box<TypedExpr>),
     RegexReplace {
         arguments: Box<[TypedExpr; 3]>,
@@ -4117,6 +4413,10 @@ pub enum ExprKind {
         operands: Vec<TypedExpr>,
         origin: Option<FunctionId>,
     },
+    DeprecatedTimeUnit {
+        unit: time_units::DeprecatedTimeUnit,
+        caller: Box<TypedExpr>,
+    },
     /// erlang:convert_time_unit/3, rounded down. The time is the first
     /// operand, followed by any unit looked up at run time.
     ConvertTimeUnit {
@@ -4196,6 +4496,7 @@ pub enum ExprKind {
         item: Type,
         clustered: Type,
     },
+    PosixCalendar(PosixCalendar, Box<TypedExpr>),
     UnicodeGrapheme {
         value: Box<TypedExpr>,
         charlist: Type,
@@ -4257,6 +4558,7 @@ pub enum ExprKind {
         parsed: Type,
     },
     Compare(Comparison, Box<TypedExpr>, Box<TypedExpr>),
+    MapKeyOrder(Box<TypedExpr>, Box<TypedExpr>),
     Extremum(Comparison, Box<TypedExpr>, Box<TypedExpr>),
     TypePredicate(TypePredicate, Box<TypedExpr>),
     ShortBoolean(BooleanOp, Box<TypedExpr>, Box<TypedExpr>),
@@ -4275,6 +4577,15 @@ pub enum ExprKind {
     /// erlang:error/1 with a reason the native runtime can report.
     ErlangRaise {
         reason: Box<TypedExpr>,
+        origin: Option<FunctionId>,
+    },
+    ErlangAtomRaise {
+        reason: Box<TypedExpr>,
+        origin: FunctionId,
+    },
+    ErlangMatchRaise {
+        exception: MatchException,
+        value: Box<TypedExpr>,
         origin: Option<FunctionId>,
     },
     /// erlang:error/1 with a KeyError struct. In actor builds, `origin`
@@ -4395,9 +4706,18 @@ pub enum ExprKind {
         key: Box<TypedExpr>,
         default: Option<Box<TypedExpr>>,
         known: Option<MapFieldAccess>,
-        // An absent key is a key error instead of the default.
-        strict: bool,
     },
+    MapGetRequired {
+        map: Box<TypedExpr>,
+        key: Box<TypedExpr>,
+        key_first: bool,
+        layouts: Vec<Option<MapFieldAccess>>,
+        missing: Option<Type>,
+        bad_map: Option<Type>,
+        actor_arguments: Option<Type>,
+    },
+    MapReplace(Box<map_replacement::MapReplacement>),
+    ValidateStructResult(Box<struct_construction::ConstructorResult>),
     KeywordGet {
         list: Box<TypedExpr>,
         key: Box<TypedExpr>,
@@ -4422,6 +4742,7 @@ pub enum ExprKind {
         map: Box<TypedExpr>,
         key: Box<TypedExpr>,
         key_first: bool,
+        raw_maps: bool,
         bad_map: Option<Type>,
         actor_arguments: Option<Type>,
     },
@@ -4597,7 +4918,7 @@ pub enum ExprKind {
     EnvWrite {
         cell: usize,
         layout: Type,
-        value: Box<TypedExpr>,
+        value: Option<Box<TypedExpr>>,
     },
     /// A process dictionary read, put, or erase. The current or previous
     /// value is `EnvValue` in `present`; `absent`, evaluated first like any
@@ -4764,6 +5085,7 @@ pub fn analyze(
         .iter()
         .filter(|(id, function)| {
             !function.lifted
+                && !function.native_helper
                 && !analyzer.instances.get(*id).is_some_and(|layouts| {
                     layouts
                         .values()
@@ -5016,6 +5338,7 @@ fn lower_functions<'a>(
 ) -> Result<Analyzer<'a>, Diagnostic> {
     let mut shapes = Shapes::default();
     let mut env_layouts = BTreeMap::new();
+    let mut env_deletions = BTreeSet::new();
     let mut return_layouts = ReturnLayouts::new();
     let mut actor_message = None;
     let mut mailbox_exit = None;
@@ -5037,6 +5360,7 @@ fn lower_functions<'a>(
             project,
             env: app_env::EnvState::default(),
             env_layouts: env_layouts.clone(),
+            env_deletions: env_deletions.clone(),
             lowered: BTreeMap::new(),
             instances: BTreeMap::new(),
             next_instance: 0,
@@ -5105,10 +5429,9 @@ fn lower_functions<'a>(
             return_layouts = ReturnLayouts::new();
             continue;
         }
-        // Widen written application environment cells, then analyze again
-        // with every store's layout known.
+        // Refine the layouts and possible absence of mutated environment cells.
         let refined_env = analyzer.refined_environment();
-        if refined_env != analyzer.env_layouts {
+        if refined_env != analyzer.env_layouts || analyzer.env.deletions != env_deletions {
             remaining -= 1;
             if remaining == 0 {
                 return Err(Diagnostic::error(
@@ -5119,6 +5442,7 @@ fn lower_functions<'a>(
             }
             shapes = analyzer.shapes;
             env_layouts = refined_env;
+            env_deletions = analyzer.env.deletions;
             return_layouts = ReturnLayouts::new();
             continue;
         }
@@ -5230,6 +5554,7 @@ fn lower_functions<'a>(
                 reasons.extend(failures.cond_clause);
                 reasons.extend(failures.timeout_value);
                 reasons.extend(failures.badarg);
+                reasons.extend(failures.erlang_atom);
                 if let Some(layout) = &failures.function_clause {
                     reasons.insert(layout.reason);
                 }
@@ -5400,6 +5725,7 @@ struct Callable {
     remote: bool,
     captures: Vec<Type>,
     captures_after_arguments: bool,
+    literal_captures: BTreeMap<usize, String>,
 }
 
 /// An instance's argument layouts and the literal modules it was called with
@@ -5414,6 +5740,7 @@ struct Analyzer<'a> {
     project: &'a Project,
     env: app_env::EnvState,
     env_layouts: BTreeMap<app_env::EnvKey, Type>,
+    env_deletions: BTreeSet<app_env::EnvKey>,
     lowered: BTreeMap<FunctionId, LoweredFunction>,
     instances: BTreeMap<FunctionId, BTreeMap<InstanceKey, FunctionId>>,
     next_instance: usize,
@@ -5458,6 +5785,7 @@ impl Analyzer<'_> {
         let mut has_arithmetic = false;
         let mut has_raised_arithmetic = false;
         let mut has_badarg = false;
+        let mut has_erlang_atom = false;
         let mut has_cond_clause = false;
         let mut has_timeout_value = false;
         let mut function_arguments = BTreeSet::new();
@@ -5479,12 +5807,19 @@ impl Analyzer<'_> {
                 } => {
                     has_badarg = true;
                 }
+                ExprKind::ErlangAtomRaise { .. } => {
+                    has_erlang_atom = true;
+                }
                 ExprKind::ConvertTimeUnit {
+                    operands,
                     from,
                     to,
                     origin: Some(_),
                     ..
-                } if matches!(from, UnitSource::Operand(_)) || matches!(to, UnitSource::Operand(_)) => {
+                } if operands[0].ty != Type::Integer
+                    || matches!(from, UnitSource::Operand(_))
+                    || matches!(to, UnitSource::Operand(_)) =>
+                {
                     has_badarg = true;
                 }
                 ExprKind::RaiseKeyError {
@@ -5529,6 +5864,23 @@ impl Analyzer<'_> {
                 } => {
                     builtin_arguments.insert(*arguments);
                     matched.insert((MatchException::BadMap, *term));
+                }
+                ExprKind::MapGetRequired {
+                    actor_arguments,
+                    ..
+                } => {
+                    builtin_arguments.extend(actor_arguments);
+                    matched.extend(
+                        match_exception_terms(&expr.kind)
+                            .filter(|(_, ty)| self.shapes.is_sendable(*ty)),
+                    );
+                }
+                ExprKind::MapReplace(replacement) => {
+                    builtin_arguments.extend(replacement.actor_arguments);
+                    matched.extend(
+                        match_exception_terms(&expr.kind)
+                            .filter(|(_, ty)| self.shapes.is_sendable(*ty)),
+                    );
                 }
                 ExprKind::ListLength {
                     actor_arguments: Some(arguments),
@@ -5576,6 +5928,7 @@ impl Analyzer<'_> {
                     for (exception, ty) in match_exception_terms(kind) {
                         if (matches!(exception, MatchException::Key | MatchException::MapKey | MatchException::BadFunction | MatchException::BadArity)
                             || matches!(kind, ExprKind::MapField { .. })
+                            || matches!(kind, ExprKind::ErlangMatchRaise { .. })
                             || matches!(kind, ExprKind::Case { failure, .. } if failure.actor_exception().is_some()))
                             && self.shapes.is_sendable(ty)
                         {
@@ -5593,6 +5946,7 @@ impl Analyzer<'_> {
             && !has_arithmetic
             && !has_raised_arithmetic
             && !has_badarg
+            && !has_erlang_atom
             && !has_cond_clause
             && !has_timeout_value
             && function_arguments.is_empty()
@@ -5625,6 +5979,7 @@ impl Analyzer<'_> {
         let raised_arithmetic =
             has_raised_arithmetic.then(|| self.shapes.tuple(vec![Type::Atom, stack]));
         let badarg = has_badarg.then(|| self.shapes.tuple(vec![Type::Atom, stack]));
+        let erlang_atom = has_erlang_atom.then(|| self.shapes.tuple(vec![Type::Atom, stack]));
         let cond_clause = has_cond_clause.then(|| self.shapes.tuple(vec![Type::Atom, stack]));
         let timeout_value = has_timeout_value.then(|| self.shapes.tuple(vec![Type::Atom, stack]));
         let arithmetic = operands.map(|operands| ArithmeticFailureLayout {
@@ -5701,6 +6056,7 @@ impl Analyzer<'_> {
             arithmetic,
             raised_arithmetic,
             badarg,
+            erlang_atom,
             builtin_arguments,
             source_arguments,
             cond_clause,
@@ -5887,12 +6243,21 @@ impl Analyzer<'_> {
                 .map_err(with_call_path)?;
         }
         let args: Vec<_> = inputs.iter().map(|argument| argument.ty).collect();
-        // A literal module passed where the function calls `param.f(...)`
-        // specializes the instance, so those calls resolve statically.
-        let literals: Vec<(usize, String)> = function
-            .module_params
-            .iter()
-            .filter_map(|&index| Some((index, self.literal_module(inputs.get(index)?)?)))
+        // Receiver parameters and literals kept by lifted closures specialize
+        // the instance so named calls can resolve statically.
+        let capture_count = match &function.implementation {
+            Some(Implementation::Clauses { captures, .. }) if function.lifted => captures.len(),
+            _ => 0,
+        };
+        let literals: Vec<(usize, String)> = (0..capture_count)
+            .chain(
+                function
+                    .module_params
+                    .iter()
+                    .copied()
+                    .filter(|&index| index >= capture_count),
+            )
+            .filter_map(|index| Some((index, self.literal_module(inputs.get(index)?)?)))
             .collect();
         let key = (args.clone(), literals.clone());
         let instance = self.instance_id(id, &key);
@@ -6689,6 +7054,7 @@ impl Analyzer<'_> {
             }
             Node::FunctionRef {
                 module,
+                module_atom,
                 name,
                 arity,
                 inspected,
@@ -6697,9 +7063,11 @@ impl Analyzer<'_> {
                     FunctionId::new(module.as_deref().unwrap_or(&caller.module), name, *arity);
                 self.record_capability("function-capture", &target.to_string());
                 let ty = self.shapes.function(target, module.is_some());
-                if let Some(text) = inspected
-                    && !self.shapes.register_function_inspection(ty, text)
-                {
+                if !self.shapes.register_function_metadata(
+                    ty,
+                    inspected.as_deref(),
+                    module_atom.as_deref(),
+                ) {
                     return Err(self.reject(
                         "EXN-CALL",
                         "ambiguous external function identity",
@@ -6716,9 +7084,18 @@ impl Analyzer<'_> {
                 let captures = self.collection_items(captures, caller, params)?;
                 let target = FunctionId::new(&caller.module, name, arity + captures.len());
                 self.record_capability("closure", "anonymous function");
-                let ty = self
-                    .shapes
-                    .closure(target, captures.iter().map(|capture| capture.ty).collect());
+                let literals = captures
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, capture)| {
+                        self.literal_module(capture).map(|atom| (index, atom))
+                    })
+                    .collect();
+                let ty = self.shapes.closure(
+                    target,
+                    captures.iter().map(|capture| capture.ty).collect(),
+                    literals,
+                );
                 (ty, ExprKind::Tuple(captures))
             }
             Node::Invoke { callee, args } => self.invoke(expr, callee, args, caller, params)?,
@@ -6804,7 +7181,7 @@ impl Analyzer<'_> {
                 let map = self.expression(map, caller, params)?;
                 let key = self.expression(key, caller, params)?;
                 let value = self.expression(value, caller, params)?;
-                let update = self.map_insert(map, key, value, true, true)?;
+                let update = self.strict_map_update(map, key, value)?;
                 self.record_capability("typed-map", "map update");
                 self.record_capability("map-update", "map update");
                 update
@@ -7494,6 +7871,21 @@ impl Analyzer<'_> {
                                     class,
                                 )
                             }
+                            Some([class]) if class == "UndefinedFunctionError" => (
+                                self.exception_fields_shape(
+                                    class,
+                                    [
+                                        ("arity", Type::Integer),
+                                        ("function", Type::Atom),
+                                        ("message", Type::Atom),
+                                        ("module", Type::Atom),
+                                        ("reason", Type::Atom),
+                                    ],
+                                ),
+                                RescueMessage::UndefinedFunction,
+                                "rescue-undefined-function-error",
+                                class,
+                            ),
                             Some([class]) if class == "BadBooleanError" => {
                                 let Some(term) = self.caught_type(&body, bad_boolean_term)? else {
                                     continue;
@@ -7725,7 +8117,7 @@ impl Analyzer<'_> {
         })?;
         let missing_pairs = self.caught_layouts(body, |kind| {
             match_exception_terms(kind)
-                .filter(|(exception, _)| *exception == MatchException::MapKey)
+                .filter(|(exception, _)| exception.has_map_context())
                 .map(|(_, ty)| ty)
         })?;
         if update_keys.is_none() && missing_pairs.is_empty() {
@@ -7744,14 +8136,12 @@ impl Analyzer<'_> {
         }
         let mut keys: Vec<_> = update_keys.into_iter().collect();
         let mut terms: Vec<_> = update_keys.map(|_| Type::Atom).into_iter().collect();
-        if !missing_pairs.is_empty() {
-            keys.push(Type::Atom);
-            terms.extend(missing_pairs.iter().map(|&pair| {
-                let Some(Shape::Tuple(fields)) = self.shapes.get(pair) else {
-                    unreachable!("a dot field retains the key and the original map");
-                };
-                fields[1]
-            }));
+        for &pair in &missing_pairs {
+            let Some(Shape::Tuple(fields)) = self.shapes.get(pair) else {
+                unreachable!("the lookup retains the key and original map");
+            };
+            keys.push(fields[0]);
+            terms.push(fields[1]);
         }
         let key = self.shapes.union(keys);
         let term = self.shapes.union(terms);
@@ -7924,11 +8314,15 @@ impl Analyzer<'_> {
     }
 
     fn match_error_payload(&mut self, exception: MatchException, term: Type) -> Type {
-        if exception == MatchException::MapKey {
+        if exception.has_map_context() {
             let Some(Shape::Tuple(fields)) = self.shapes.get(term) else {
-                unreachable!("a dot field retains the key and the original map");
+                unreachable!("the lookup retains the key and original map");
             };
-            return self.shapes.tuple(vec![Type::Atom, Type::Atom, fields[1]]);
+            let mut payload = vec![Type::Atom, fields[0]];
+            if exception == MatchException::MapKey {
+                payload.push(fields[1]);
+            }
+            return self.shapes.tuple(payload);
         }
         self.shapes.tuple(vec![Type::Atom, term])
     }
@@ -8090,17 +8484,20 @@ impl Analyzer<'_> {
                 remote,
                 captures: Vec::new(),
                 captures_after_arguments: false,
+                literal_captures: BTreeMap::new(),
             }),
             Some(Shape::Closure {
                 id,
                 captures,
                 captures_after_arguments,
+                literal_captures,
             }) => Ok(Callable {
                 target: id,
                 layout: ty,
                 remote: captures_after_arguments,
                 captures,
                 captures_after_arguments,
+                literal_captures,
             }),
             _ => Err(self.reject(
                 "EXN-CALL",
@@ -8298,16 +8695,21 @@ impl Analyzer<'_> {
             .into_iter()
             .enumerate()
             .map(|(index, ty)| {
-                let steps = variant
-                    .into_iter()
-                    .map(MatchStep::Variant)
-                    .chain([MatchStep::Field(index)])
-                    .collect();
+                let kind = if let Some(atom) = callable.literal_captures.get(&index) {
+                    ExprKind::Atom(atom.clone())
+                } else {
+                    let steps = variant
+                        .into_iter()
+                        .map(MatchStep::Variant)
+                        .chain([MatchStep::Field(index)])
+                        .collect();
+                    ExprKind::CaseValue { subject: 0, steps }
+                };
                 TypedExpr {
                     id: format!("{id}.environment.{variant:?}.{index}"),
                     span: span.clone(),
                     ty,
-                    kind: ExprKind::CaseValue { subject: 0, steps },
+                    kind,
                 }
             })
             .collect();
@@ -8676,6 +9078,14 @@ impl Analyzer<'_> {
                 } else {
                     Some(OutputChannel::Stdout)
                 };
+                if newline && (self.target == Target::Actor || channel.is_none()) {
+                    let helper = FunctionId::new(
+                        "ExNative.Native.BinaryDevice",
+                        "puts",
+                        usize::from(device) + 1,
+                    );
+                    return self.lower_call(helper, None, args.collect(), span);
+                }
                 if let Adapter::WriteChars {
                     string_chars,
                     host: false,
@@ -8692,14 +9102,10 @@ impl Analyzer<'_> {
                     return self.lower_call(helper, None, args.collect(), span);
                 }
                 let channel = channel.ok_or_else(|| {
-                    let message = if newline {
-                        "native IO.puts/2 requires a literal :stdio or :stderr device".to_owned()
-                    } else {
-                        format!(
-                            "{} requires a literal standard output or error device",
-                            adapter.name()
-                        )
-                    };
+                    let message = format!(
+                        "{} requires a literal standard output or error device",
+                        adapter.name()
+                    );
                     self.reject("EXN-UNSUPPORTED", message, &args.as_slice()[0].span)
                 })?;
                 if device {
@@ -9228,6 +9634,23 @@ impl Analyzer<'_> {
                     },
                 )
             }
+            Adapter::PosixCalendar(operation) => {
+                let value = args.next().expect("resolved calendar time input");
+                let ty = match operation {
+                    PosixCalendar::ToUtc => {
+                        let triple = self.shapes.tuple(vec![Type::Integer; 3]);
+                        self.shapes.tuple(vec![triple, triple])
+                    }
+                    PosixCalendar::FromUtc => Type::Integer,
+                };
+                (ty, ExprKind::PosixCalendar(operation, Box::new(value)))
+            }
+            Adapter::CalendarUnixFunction(label) => {
+                let (_, signature) = label.rsplit_once('.').expect("calendar adapter module");
+                let (function, _) = signature.split_once('/').expect("calendar adapter arity");
+                let helper = FunctionId::new("ExNative.Native.CalendarUnix", function, args.len());
+                return self.lower_call(helper, None, args.collect(), span);
+            }
             Adapter::UnicodeTitlecase => {
                 let value = args.next().expect("resolved Unicode titlecase input");
                 if let Some(item) = self.shapes.list_element(value.ty) {
@@ -9704,6 +10127,35 @@ impl Analyzer<'_> {
                     ExprKind::RegexNames(Box::new(regex)),
                 )
             }
+            Adapter::RegexPattern => {
+                let pattern = self.regex_program_input(args.next().expect("resolved regex"))?;
+                (pattern.ty, pattern.kind)
+            }
+            Adapter::RegexInspect => {
+                let pattern = args.next().expect("resolved regex inspection pattern");
+                let item = args.next().expect("resolved regex inspection item");
+                self.inspect_regex_pattern(pattern, item, span)
+            }
+            Adapter::RegexRawRun { .. } => {
+                let subject = args.next().expect("resolved regex subject");
+                let pattern = args.next().expect("resolved regex pattern");
+                self.lower_raw_regex_run(subject, pattern, args.next(), span)?
+            }
+            Adapter::RegexImport => {
+                let pattern = args.next().expect("resolved regex import pattern");
+                self.import_regex_pattern(pattern, span)
+            }
+            Adapter::RegexLoaded => {
+                let pattern = args.next().expect("resolved regex pattern");
+                if !matches!(self.shapes.get(pattern.ty), Some(Shape::RegexProgram)) {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "expected a compiled regular expression",
+                        &pattern.span,
+                    ));
+                }
+                (Type::Atom, ExprKind::RegexProgramLoaded(Box::new(pattern)))
+            }
             Adapter::RegexEscape => {
                 let value = args.next().expect("resolved Regex.escape arity");
                 if value.ty != Type::Binary {
@@ -9749,7 +10201,9 @@ impl Analyzer<'_> {
                     },
                 )
             }
-            Adapter::CompileRegex { raising, .. } => {
+            Adapter::CompileRegex {
+                raising, erlang, ..
+            } => {
                 let source = args.next().expect("resolved regex compile arity");
                 if source.ty != Type::Binary {
                     return Err(self.reject(
@@ -9760,17 +10214,19 @@ impl Analyzer<'_> {
                 }
                 let options = if let Some(value) = args.next() {
                     let options = match &value.kind {
-                        ExprKind::Binary(modifiers) => match regex_modifiers(modifiers) {
-                            Ok(options) => Some(options),
-                            Err(unrecognized) if !raising => {
-                                return Ok(self.invalid_regex_modifiers(
-                                    source,
-                                    unrecognized,
-                                    span,
-                                ));
+                        ExprKind::Binary(modifiers) if !erlang => {
+                            match regex_modifiers(modifiers) {
+                                Ok(options) => Some(options),
+                                Err(unrecognized) if !raising => {
+                                    return Ok(self.invalid_regex_modifiers(
+                                        source,
+                                        unrecognized,
+                                        span,
+                                    ));
+                                }
+                                Err(_) => None,
                             }
-                            Err(_) => None,
-                        },
+                        }
                         ExprKind::List { items, tail: None } => {
                             items.iter().map(regex_compile_option).collect()
                         }
@@ -9790,7 +10246,7 @@ impl Analyzer<'_> {
                     Vec::new()
                 };
                 self.record_capability("regex", adapter.name());
-                self.compiled_regex(source, options, raising, span)
+                self.compiled_regex(source, options, raising, erlang, span)
             }
             Adapter::StringChars => {
                 let value = args.next().expect("resolved String.Chars arity");
@@ -10210,6 +10666,7 @@ impl Analyzer<'_> {
                 )
             }
             Adapter::ListKeySort => return self.list_keysort(args.collect(), span),
+            Adapter::ListKeyMap => return self.list_keymap(args.collect(), span),
             Adapter::ListToTuple => {
                 let list = args.next().expect("resolved list to tuple argument");
                 return self.tuple_from_list(list, span);
@@ -10402,48 +10859,23 @@ impl Analyzer<'_> {
                     ExprKind::HasFunctionArity(Box::new(function), Box::new(arity)),
                 )
             }
-            Adapter::FunctionArity => {
+            Adapter::FunctionInfo { .. } => {
                 let function = args.next().expect("resolved fun_info arity");
                 let field = args.next().expect("resolved fun_info arity");
-                if !matches!(&field.kind, ExprKind::Atom(name) if name == "arity") {
-                    return Err(self.reject(
-                        "EXN-CALL",
-                        "native fun_info/2 supports the literal :arity field",
-                        &field.span,
-                    ));
-                }
-                let arities = self
-                    .shapes
-                    .alternatives(&function.ty)
-                    .iter()
-                    .map(|&ty| {
-                        self.shapes
-                            .function_arity(ty)
-                            .map(|arity| arity as i64)
-                            .ok_or_else(|| {
-                                self.reject(
-                                    "EXN-CALL",
-                                    "invocation requires function values for all alternatives",
-                                    &function.span,
-                                )
-                            })
-                    })
-                    .collect::<Result<_, _>>()?;
-                let count = TypedExpr {
-                    id: format!("{}.arity", function.id),
-                    span: function.span.clone(),
-                    ty: Type::Integer,
-                    kind: ExprKind::FunctionArity(Box::new(function), arities),
-                };
-                (
-                    self.shapes.tuple(vec![Type::Atom, Type::Integer]),
-                    ExprKind::Tuple(vec![field, count]),
-                )
+                return self.lower_function_field(function, field, span);
             }
             Adapter::FunctionApply => {
                 let function = args.next().expect("resolved apply function");
                 let arguments = args.next().expect("resolved apply list");
                 self.apply_values(function, arguments, span)?
+            }
+            Adapter::FunctionMfa => {
+                let function = args.next().expect("resolved fun_info_mfa arity");
+                return self.lower_callable_info(function, function_info::CallableInfo::Mfa, span);
+            }
+            Adapter::FunctionCapture { .. } => return self.lower_make_fun(args.collect(), span),
+            Adapter::CalendarCallback(callback) => {
+                return self.lower_calendar_callback(callback, args.collect(), span);
             }
             Adapter::MfaApply => {
                 let module = args.next().expect("resolved apply module");
@@ -10556,6 +10988,19 @@ impl Analyzer<'_> {
                         },
                     ));
                 }
+                if reason.ty == Type::Atom
+                    && !self.reported_as_erlang_error(&reason)
+                    && !matches!(&reason.kind, ExprKind::Atom(name) if name == "badarith")
+                {
+                    self.record_capability("erlang-error", adapter.name());
+                    return Ok((
+                        Type::Atom,
+                        ExprKind::ErlangAtomRaise {
+                            reason: Box::new(reason),
+                            origin: self.stack_origin(),
+                        },
+                    ));
+                }
                 if let ExprKind::Tuple(fields) = &reason.kind
                     && let [tag, _] = fields.as_slice()
                     && matches!(&tag.kind, ExprKind::Atom(name) if name == "badmatch")
@@ -10570,6 +11015,25 @@ impl Analyzer<'_> {
                         Vec::new(),
                         false,
                         MatchFailure::Assignment(Some(span.clone())),
+                    ));
+                }
+                if let ExprKind::Tuple(items) = &reason.kind
+                    && let [tag, _] = items.as_slice()
+                    && let ExprKind::Atom(tag) = &tag.kind
+                    && let Some(exception) = MatchException::explicit_error(tag)
+                {
+                    let ExprKind::Tuple(items) = reason.kind else {
+                        unreachable!("matched an explicit error pair");
+                    };
+                    let value = items.into_iter().nth(1).expect("error term");
+                    self.record_capability("erlang-error", adapter.name());
+                    return Ok((
+                        Type::Atom,
+                        ExprKind::ErlangMatchRaise {
+                            exception,
+                            value: Box::new(value),
+                            origin: self.source_origin(),
+                        },
                     ));
                 }
                 let bad_boolean = matches!(&reason.kind, ExprKind::Tuple(fields)
@@ -10646,6 +11110,9 @@ impl Analyzer<'_> {
             }
             Adapter::ApplicationEnv(op) => {
                 return self.lower_application_env(op, args.collect(), span);
+            }
+            Adapter::ApplicationMetadata(query) => {
+                return self.application_metadata(query, args.collect(), span);
             }
             Adapter::Dictionary(op) => {
                 return self.lower_dictionary(op, args.collect(), span);
@@ -11232,7 +11699,7 @@ impl Analyzer<'_> {
                 } else {
                     let captures = items.iter().map(|item| item.ty).collect();
                     (
-                        self.shapes.closure(target, captures),
+                        self.shapes.closure(target, captures, BTreeMap::new()),
                         ExprKind::Tuple(items),
                     )
                 };
@@ -11376,95 +11843,20 @@ impl Analyzer<'_> {
                 ExprKind::UniqueInteger(options.then(|| Box::new(args.next().unwrap()))),
             ),
             Adapter::ClockTime { clock, unit } => {
-                let mut operands = Vec::new();
-                let unit = if unit {
-                    let unit = args.next().expect("resolved clock unit arity");
-                    match self.time_unit(adapter, unit, &mut operands)? {
-                        Ok(source) => Some(source),
-                        Err(()) => {
-                            self.record_capability("erlang-error", adapter.name());
-                            return Ok((
-                                Type::Atom,
-                                ExprKind::BifArgumentError {
-                                    details: BifArgumentDetails::Literal(
-                                        "  * 1st argument: invalid time unit\n".into(),
-                                    ),
-                                    origin: self.source_origin(),
-                                },
-                            ));
-                        }
-                    }
-                } else {
-                    None
-                };
-                // A unit finer than the nanosecond, or one known only at run
-                // time, can exceed 64 bits.
-                if unit.is_some_and(
-                    |unit| !matches!(unit, UnitSource::Parts(parts) if parts <= NATIVE_TIME_PARTS),
-                ) {
-                    self.record_capability("bigint", adapter.name());
-                }
-                self.record_capability("time", adapter.name());
-                (
-                    Type::Integer,
-                    ExprKind::ClockTime {
-                        clock,
-                        unit,
-                        operands,
-                        origin: self.source_origin(),
-                    },
-                )
+                return Ok(self.clock_time(
+                    adapter,
+                    clock,
+                    unit.then(|| args.next().expect("resolved clock unit arity")),
+                ));
+            }
+            Adapter::SystemTime(operation) => {
+                return self.lower_system_time(operation, args.collect(), span);
+            }
+            Adapter::DeprecatedTimeUnit => {
+                return self.deprecated_time_unit(adapter, args.collect(), span);
             }
             Adapter::ConvertTimeUnit => {
-                let time = args.next().expect("resolved convert_time_unit time");
-                let from = args.next().expect("resolved convert_time_unit from");
-                let to = args.next().expect("resolved convert_time_unit to");
-                let time_valid = time.ty == Type::Integer;
-                let mut operands = vec![time];
-                let from = self.time_unit(adapter, from, &mut operands)?;
-                let to = self.time_unit(adapter, to, &mut operands)?;
-                // Arguments known to be invalid raise what BEAM raises, all
-                // of them reported at once.
-                if from.is_err() || to.is_err() {
-                    let mut details = String::new();
-                    if !time_valid {
-                        details.push_str("  * 1st argument: not an integer\n");
-                    }
-                    for (unit, ordinal) in [(from, "2nd"), (to, "3rd")] {
-                        if unit.is_err() {
-                            details
-                                .push_str(&format!("  * {ordinal} argument: invalid time unit\n"));
-                        }
-                    }
-                    self.record_capability("erlang-error", adapter.name());
-                    return Ok((
-                        Type::Atom,
-                        ExprKind::BifArgumentError {
-                            details: BifArgumentDetails::Literal(details),
-                            origin: self.source_origin(),
-                        },
-                    ));
-                }
-                self.require_integer(adapter, &operands[0])?;
-                let (Ok(from), Ok(to)) = (from, to) else {
-                    unreachable!("both units are valid");
-                };
-                // Converting to a finer unit can exceed 64 bits; a coarser
-                // one cannot outgrow its input.
-                if !matches!((from, to), (UnitSource::Parts(from), UnitSource::Parts(to)) if to <= from)
-                {
-                    self.record_capability("bigint", adapter.name());
-                }
-                self.record_capability("time", adapter.name());
-                (
-                    Type::Integer,
-                    ExprKind::ConvertTimeUnit {
-                        operands,
-                        from,
-                        to,
-                        origin: self.source_origin(),
-                    },
-                )
+                return Ok(self.convert_time_unit(adapter, args.collect()));
             }
             Adapter::FormatIntegerCharlist | Adapter::FormatIntegerCharlistRadix => {
                 let value = args.next().expect("resolved integer_to_list arity");
@@ -11776,20 +12168,23 @@ impl Analyzer<'_> {
                     ExprKind::ShortBoolean(operation, Box::new(left), Box::new(right)),
                 )
             }
+            Adapter::MapGetDefaultRaw => return self.lower_maps_get_default(args.collect(), span),
+            Adapter::MapGetRequired { .. } | Adapter::MapFetchRequired => {
+                let first = args.next().expect("resolved lookup arity");
+                let second = args.next().expect("resolved lookup arity");
+                let (key, map) = if matches!(adapter, Adapter::MapFetchRequired) {
+                    (second, first)
+                } else {
+                    (first, second)
+                };
+                return self.lower_maps_get_required(adapter, key, map);
+            }
             Adapter::MapGet
             | Adapter::MapGetDefault
-            | Adapter::MapGetStrict
             | Adapter::AccessGet { .. }
             | Adapter::KeywordGet { .. } => {
-                let strict = matches!(adapter, Adapter::MapGetStrict);
-                let (map, key) = if strict {
-                    let key = args.next().expect("resolved lookup key");
-                    let map = args.next().expect("resolved lookup container");
-                    (map, key)
-                } else {
-                    let map = args.next().expect("resolved lookup container");
-                    (map, args.next().expect("resolved lookup key"))
-                };
+                let map = args.next().expect("resolved lookup container");
+                let key = args.next().expect("resolved lookup key");
                 let default = args.next().map(Box::new);
                 if matches!(adapter, Adapter::KeywordGet { .. })
                     || (matches!(adapter, Adapter::AccessGet { .. })
@@ -11820,18 +12215,8 @@ impl Analyzer<'_> {
                 }
                 let entries = self.map_members(&map)?;
                 self.require_map_key(key.ty, "map lookup keys", &key.span)?;
-                if strict && key.ty != Type::Atom {
-                    return Err(self.reject(
-                        "EXN-TYPE",
-                        "native maps.get/2 requires an atom key",
-                        &key.span,
-                    ));
-                }
-                if strict {
-                    self.record_capability("dot-field-errors", adapter.name());
-                }
-                if let (false, ExprKind::Atom(name), [Some((domain, storage))]) =
-                    (strict, &key.kind, entries.as_slice())
+                if let (ExprKind::Atom(name), [Some((domain, storage))]) =
+                    (&key.kind, entries.as_slice())
                     && let Some(field) = self.known_map_field(&map, name)
                 {
                     self.record_capability("known-map-field", adapter.name());
@@ -11846,7 +12231,6 @@ impl Analyzer<'_> {
                                 storage: *storage,
                                 field,
                             }),
-                            strict: false,
                         },
                     ));
                 }
@@ -11859,13 +12243,9 @@ impl Analyzer<'_> {
                             .map_keys_overlap(domain, key.ty)
                             .then_some(value)
                     })
-                    .chain((!strict).then_some(fallback))
+                    .chain(std::iter::once(fallback))
                     .collect();
-                let result = if values.is_empty() {
-                    Type::Atom
-                } else {
-                    self.shapes.union(values)
-                };
+                let result = self.shapes.union(values);
                 (
                     result,
                     ExprKind::MapGet {
@@ -11873,14 +12253,13 @@ impl Analyzer<'_> {
                         key: Box::new(key),
                         default,
                         known: None,
-                        strict,
                     },
                 )
             }
             Adapter::MapHasKey(call) => {
                 let first = args.next().expect("resolved key check arity");
                 let second = args.next().expect("resolved key check arity");
-                let key_first = matches!(call, MapKeyCall::Erlang);
+                let key_first = matches!(call, MapKeyCall::Erlang | MapKeyCall::ErlangMaps);
                 let (map, key) = if key_first {
                     (second, first)
                 } else {
@@ -11917,6 +12296,7 @@ impl Analyzer<'_> {
                         map: Box::new(map),
                         key: Box::new(key),
                         key_first,
+                        raw_maps: call == MapKeyCall::ErlangMaps,
                         bad_map,
                         actor_arguments,
                     },
@@ -11964,6 +12344,12 @@ impl Analyzer<'_> {
                 };
                 self.map_insert(map, key, value, map_first, false)?
             }
+            Adapter::MapReplace {
+                preserve_struct_tag,
+            } => {
+                return self.lower_maps_update(args.collect(), preserve_struct_tag);
+            }
+            Adapter::ValidateStructResult => return self.lower_struct_result(args.collect()),
             Adapter::MapSize => {
                 let value = args.next().expect("resolved map_size arity");
                 let alternatives = self.shapes.alternatives(&value.ty);
@@ -12315,6 +12701,16 @@ impl Analyzer<'_> {
                 )
             }
             Adapter::Maps(operation) => self.lower_maps(operation, args.collect())?,
+            Adapter::MapKeyOrder => {
+                let left = args.next().expect("resolved term comparison arity");
+                let right = args.next().expect("resolved term comparison arity");
+                self.require_map_key(left.ty, "exact term comparison", &left.span)?;
+                self.require_map_key(right.ty, "exact term comparison", &right.span)?;
+                (
+                    Type::Integer,
+                    ExprKind::MapKeyOrder(Box::new(left), Box::new(right)),
+                )
+            }
             Adapter::ListSubtract => {
                 let left = args.next().expect("resolved list subtract arity");
                 let right = args.next().expect("resolved list subtract arity");
@@ -13030,6 +13426,7 @@ impl Analyzer<'_> {
         source: TypedExpr,
         options: Vec<RegexOption>,
         raising: bool,
+        erlang: bool,
         span: &Span,
     ) -> (Type, ExprKind) {
         let atom = |id: String, name: &str| TypedExpr {
@@ -13066,15 +13463,19 @@ impl Analyzer<'_> {
             kind: ExprKind::List { items, tail: None },
         };
         let program = self.shapes.regex_program();
-        let regex = self.shapes.struct_type(
-            "Elixir.Regex".into(),
-            vec![
-                ("opts".into(), terms.ty),
-                ("re_pattern".into(), program),
-                ("source".into(), Type::Binary),
-            ],
-            &["re_pattern".into(), "source".into(), "opts".into()],
-        );
+        let regex = if erlang {
+            program
+        } else {
+            self.shapes.struct_type(
+                "Elixir.Regex".into(),
+                vec![
+                    ("opts".into(), terms.ty),
+                    ("re_pattern".into(), program),
+                    ("source".into(), Type::Binary),
+                ],
+                &["re_pattern".into(), "source".into(), "opts".into()],
+            )
+        };
         let (ty, result) = if raising {
             (regex, None)
         } else {
@@ -13093,7 +13494,7 @@ impl Analyzer<'_> {
             ExprKind::RegexCompile {
                 source: Box::new(source),
                 options,
-                terms: Box::new(terms),
+                terms: (!erlang).then(|| Box::new(terms)),
                 result,
             },
         )
@@ -13213,7 +13614,11 @@ impl Analyzer<'_> {
     ) -> Result<(Type, ExprKind), Diagnostic> {
         self.require_map_key(key.ty, "map insertion keys", &key.span)?;
         let entries = self.map_members(&map)?;
-        let result = self.map_insert_layout(entries, key.ty, value.ty);
+        let result = if require_present {
+            self.exact_map_update_layout(map.ty, entries, &key, value.ty)
+        } else {
+            self.map_insert_layout(entries, key.ty, value.ty)
+        };
         Ok((
             result,
             ExprKind::MapPut {
@@ -13332,33 +13737,6 @@ impl Analyzer<'_> {
         }
         let fields = (self.shapes.union(keys), self.shapes.union(values));
         self.shapes.map(Some(fields))
-    }
-
-    /// A time unit argument: its parts per second when it is a literal,
-    /// `Err(())` when it is a literal that names no unit, or an operand
-    /// looked up at run time when it is an atom or an integer.
-    fn time_unit(
-        &self,
-        adapter: Adapter,
-        unit: TypedExpr,
-        operands: &mut Vec<TypedExpr>,
-    ) -> Result<Result<UnitSource, ()>, Diagnostic> {
-        match time_unit_parts(&unit.kind) {
-            Some(Some(parts)) => Ok(Ok(UnitSource::Parts(parts))),
-            Some(None) => Ok(Err(())),
-            None if unit.ty == Type::Atom || unit.ty == Type::Integer => {
-                operands.push(unit);
-                Ok(Ok(UnitSource::Operand(operands.len() - 1)))
-            }
-            None => Err(self.reject(
-                "EXN-TYPE",
-                format!(
-                    "{} requires a time unit that is an atom or an integer",
-                    adapter.name()
-                ),
-                &unit.span,
-            )),
-        }
     }
 
     fn require_integer(&self, adapter: Adapter, argument: &TypedExpr) -> Result<(), Diagnostic> {
@@ -14003,6 +14381,12 @@ fn erlang_error_term(kind: &ExprKind) -> Option<Type> {
 }
 
 fn match_exception_term(kind: &ExprKind) -> Option<(MatchException, Type)> {
+    if let ExprKind::ErlangMatchRaise {
+        exception, value, ..
+    } = kind
+    {
+        return Some((*exception, value.ty));
+    }
     if let ExprKind::BadArity {
         term: Some(term), ..
     } = kind
@@ -14055,6 +14439,25 @@ fn match_exception_terms(kind: &ExprKind) -> impl Iterator<Item = (MatchExceptio
                 .as_ref()
                 .map(|failure| (MatchException::MapKey, failure.pair)),
             bad_map.map(|term| (MatchException::BadMap, term)),
+        ],
+        ExprKind::MapGetRequired {
+            missing, bad_map, ..
+        } => [
+            missing.map(|term| (MatchException::MapLookup, term)),
+            bad_map.map(|term| (MatchException::BadMap, term)),
+        ],
+        ExprKind::MapReplace(replacement) => [
+            replacement.missing.map(|term| {
+                let class = if replacement.origin == map_replacement::ReplacementOrigin::Syntax {
+                    MatchException::Key
+                } else {
+                    MatchException::MapLookup
+                };
+                (class, term)
+            }),
+            replacement
+                .bad_map
+                .map(|term| (MatchException::BadMap, term)),
         ],
         _ => [match_exception_term(kind), None],
     }

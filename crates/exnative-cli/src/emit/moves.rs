@@ -89,6 +89,7 @@ fn straight_line(expr: &TypedExpr) -> bool {
                 | ExprKind::Tuple(_)
                 | ExprKind::MapPut { .. }
                 | ExprKind::MapGet { .. }
+                | ExprKind::MapGetRequired { .. }
                 | ExprKind::IntegerBinary(..)
                 | ExprKind::List { .. }
                 | ExprKind::ListAppend(..)

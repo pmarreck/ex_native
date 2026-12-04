@@ -77,13 +77,7 @@ defmodule ExNative.Std.Map do
     end
   end
 
-  def fetch!(map, key) do
-    case map do
-      %{^key => value} -> value
-      %{} -> :erlang.error(%KeyError{key: key, term: map})
-      other -> :erlang.error({:badmap, other}, [map, key])
-    end
-  end
+  def fetch!(map, key), do: :maps.get(key, map)
 
   def has_key?(map, key), do: :erlang.is_map_key(key, map)
 
@@ -112,7 +106,7 @@ defmodule ExNative.Std.Map do
   end
 
   def replace!(map, key, value) do
-    if :erlang.is_map_key(key, map), do: :maps.put(key, value, map), else: :erlang.error(%KeyError{key: key, term: map})
+    :maps.update(key, value, map)
   end
 
   def replace_lazy(map, key, fun) when is_map(map) and is_function(fun, 1) do

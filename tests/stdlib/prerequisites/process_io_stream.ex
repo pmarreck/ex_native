@@ -16,8 +16,19 @@ defmodule NativeProcessIOStreamContract do
     IO.inspect(written.raw)
     IO.inspect({observed_write(), observed_write()})
 
+    written = Enum.into([<<233>>, <<0, 255>>], binary)
+    IO.inspect({written.raw, observed_write(), observed_write()}, binaries: :as_binaries)
+    IO.inspect({rejected_write(binary), observed_write()})
+
     Process.unregister(:native_stream_device)
     send(device, :stop)
+    IO.puts("completed")
+  end
+
+  defp rejected_write(stream) do
+    Enum.into(["stop"], stream)
+  catch
+    :error, reason -> reason
   end
 
   defp observed_write do
@@ -41,6 +52,15 @@ defmodule NativeProcessIOStreamContract do
       {:io_request, caller, reference, {:put_chars, :unicode, text}} when is_pid(caller) ->
         send(owner, {:observed_write, text})
         send(caller, {:io_reply, reference, :ok})
+        serve(owner, lines, bytes)
+
+      {:io_request, caller, reference, {:put_chars, :latin1, data}} when is_pid(caller) ->
+        send(owner, {:observed_write, data})
+        reply = case data do
+          "stop" -> {:error, :rejected}
+          _ -> :ok
+        end
+        send(caller, {:io_reply, reference, reply})
         serve(owner, lines, bytes)
 
       :stop -> :ok

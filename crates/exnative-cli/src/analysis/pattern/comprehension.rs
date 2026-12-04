@@ -465,7 +465,7 @@ impl Analyzer<'_> {
         span: &Span,
         join: bool,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        let list_map = operation == Iteration::ListMap;
+        let list_map = matches!(operation, Iteration::ListMap | Iteration::ListKeyMap(_));
         let each = operation == Iteration::EnumEach;
         let flatten = operation == Iteration::EnumFlatMap;
         let filter = operation == Iteration::EnumFilter;
@@ -514,8 +514,25 @@ impl Analyzer<'_> {
                 )
             };
             let call_id = format!("{}.iteration.call", source.id);
-            let (mapped, call) =
-                self.invoke_values(&call_id, span, receiver, vec![item("item", filter)])?;
+            let (mapped, call) = if let Iteration::ListKeyMap(position) = operation {
+                let Some(Shape::Tuple(fields)) = self.shapes.get(element) else {
+                    unreachable!("keymap selected a fixed tuple layout");
+                };
+                let field = local(
+                    "field",
+                    fields[position],
+                    ExprKind::Project {
+                        value: Box::new(item("field-tuple", true)),
+                        projection: Projection::TupleElement(position),
+                    },
+                );
+                let (ty, call) = self.invoke_values(&call_id, span, receiver, vec![field])?;
+                let index = local("index", Type::Integer, ExprKind::Integer(position as i64));
+                let replacement = local("replacement", ty, call);
+                self.set_tuple_element(index, item("tuple", true), replacement, true)
+            } else {
+                self.invoke_values(&call_id, span, receiver, vec![item("item", filter)])?
+            };
             let value = local("value", mapped, call);
             let value = if operation == Iteration::EnumMapJoin {
                 let (ty, kind) = self.string_chars(value)?;

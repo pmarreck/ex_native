@@ -6,6 +6,62 @@ defmodule ExNative.Std.Task do
 
   @moduledoc false
 
+  def child_spec(argument) do
+    %{id: Task, start: {Task, :start_link, [argument]}, restart: :temporary}
+  end
+
+  def start(operation) when is_function(operation, 0) do
+    {:ok, spawn(start_operation(operation))}
+  end
+
+  def start(module, function, args) when is_atom(module) and is_atom(function) and is_list(args) do
+    {:ok, spawn(start_named_operation(module, function, args))}
+  end
+
+  def start_link(operation) when is_function(operation, 0) do
+    {:ok, spawn_link(start_operation(operation))}
+  end
+
+  def start_link(module, function, args) when is_atom(module) and is_atom(function) and is_list(args) do
+    {:ok, spawn_link(start_named_operation(module, function, args))}
+  end
+
+  defp start_operation(operation) do
+    {ancestors, callers} = task_context()
+    initial_call = :erlang.fun_info_mfa(operation)
+
+    fn ->
+      Process.put(:"$initial_call", initial_call)
+      put_task_paths(ancestors, callers)
+      operation.()
+    end
+  end
+
+  defp start_named_operation(module, function, args) do
+    {ancestors, callers} = task_context()
+
+    fn ->
+      Process.put(:"$initial_call", {module, function, length(args)})
+      put_task_paths(ancestors, callers)
+      :erlang.apply(module, function, args)
+    end
+  end
+
+  defp task_context do
+    parent = self()
+    ancestors = task_path(parent, :erlang.get(:"$ancestors"))
+    callers = task_path(parent, :erlang.get(:"$callers"))
+    {ancestors, callers}
+  end
+
+  defp put_task_paths(ancestors, callers) do
+    Process.put(:"$ancestors", ancestors)
+    Process.put(:"$callers", callers)
+  end
+
+  defp task_path(parent, path) when is_list(path), do: [parent | path]
+  defp task_path(parent, _path), do: [parent]
+
   def async(operation) when is_function(operation, 0) do
     owner = self()
     worker =
@@ -64,27 +120,34 @@ defmodule ExNative.Std.Task do
 
   def await_many(tasks, timeout)
       when timeout === :infinity or (is_integer(timeout) and timeout >= 0) do
-    owner = self()
+    pending = task_references(tasks, true)
+    {token, timer} = start_task_wait(timeout)
+    collect_task_replies(tasks, timeout, pending, %{}, token, timer)
+  end
 
-    pending =
-      Map.new(tasks, fn %Task{owner: task_owner, ref: reference} = task ->
-        case task_owner === owner do
-          true -> :ok
-          false -> wrong_owner(task)
-        end
-
-        {reference, true}
-      end)
-
+  defp start_task_wait(timeout) do
     token = make_ref()
 
     timer =
       case timeout do
         :infinity -> nil
-        milliseconds -> Process.send_after(owner, token, milliseconds)
+        milliseconds -> Process.send_after(self(), token, milliseconds)
       end
 
-    collect_task_replies(tasks, timeout, pending, %{}, token, timer)
+    {token, timer}
+  end
+
+  defp task_references(tasks, initial) do
+    owner = self()
+
+    Map.new(tasks, fn %Task{owner: task_owner, ref: reference} = task ->
+      case task_owner === owner do
+        true -> :ok
+        false -> wrong_owner(task)
+      end
+
+      {reference, initial}
+    end)
   end
 
   defp collect_task_replies(tasks, _timeout, pending, replies, token, timer)
@@ -255,6 +318,75 @@ defmodule ExNative.Std.Task do
       timeout -> nil
     end
   end
+
+  def yield_many(tasks), do: yield_many_options(tasks, [])
+
+  def yield_many(tasks, timeout)
+      when timeout === :infinity or (is_integer(timeout) and timeout >= 0) do
+    yield_many_options(tasks, timeout: timeout)
+  end
+
+  def yield_many(tasks, options) when is_list(options), do: yield_many_options(tasks, options)
+
+  defp yield_many_options(tasks, options) do
+    replies = task_references(tasks, nil)
+    count = map_size(replies)
+    timeout = Keyword.get(options, :timeout, 5_000)
+    action = Keyword.get(options, :on_timeout, :nothing)
+    limit = yield_limit(Keyword.get(options, :limit, count), count)
+    {token, timer} = start_task_wait(timeout)
+
+    case collect_task_yields(limit, replies, token, timer) do
+      {:remote, worker} ->
+        :erlang.exit({disconnect_reason(worker), {Task, :yield_many, [tasks, timeout]}})
+
+      {phase, replies} ->
+        Enum.map(tasks, fn %Task{ref: reference} = task ->
+          result = finish_yield(Map.fetch!(replies, reference), phase, action, task)
+          {task, result}
+        end)
+    end
+  end
+
+  defp yield_limit(value, count) when is_integer(value), do: min(value, count)
+  defp yield_limit(value, count) when is_float(value), do: min(value, count)
+  defp yield_limit(_value, count), do: count
+
+  defp next_yield_limit(value) when is_integer(value), do: value - 1
+  defp next_yield_limit(value) when is_float(value), do: value - 1.0
+
+  defp collect_task_yields(0, replies, token, timer) do
+    cancel_task_wait(timer, token)
+    {:ready, replies}
+  end
+
+  defp collect_task_yields(limit, replies, token, timer) when is_integer(limit) or is_float(limit) do
+    receive do
+      ^token ->
+        {:expired, replies}
+
+      {reference, result} when :erlang.is_map_key(reference, replies) ->
+        Process.demonitor(reference, [:flush])
+        collect_task_yields(next_yield_limit(limit), Map.put(replies, reference, {:ok, result}), token, timer)
+
+      {:DOWN, reference, _, worker, :noconnection} when :erlang.is_map_key(reference, replies) ->
+        cancel_task_wait(timer, token)
+        {:remote, worker}
+
+      {:DOWN, reference, _, _, reason} when :erlang.is_map_key(reference, replies) ->
+        collect_task_yields(next_yield_limit(limit), Map.put(replies, reference, {:exit, reason}), token, timer)
+    end
+  end
+
+  defp finish_yield(nil, :expired, action, task) do
+    case action do
+      :nothing -> nil
+      :ignore -> ignore(task)
+      :kill_task -> shutdown(task, :brutal_kill)
+    end
+  end
+
+  defp finish_yield(value, _phase, _action, _task), do: value
 
   def ignore(%Task{owner: owner, pid: worker, ref: reference} = task) do
     case self() === owner do

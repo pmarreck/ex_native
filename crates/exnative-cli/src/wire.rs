@@ -57,6 +57,10 @@ pub struct ApplicationSpec {
     pub app: String,
     pub dependencies: Vec<String>,
     pub start: Option<ApplicationStart>,
+    #[serde(default)]
+    pub modules: Vec<String>,
+    #[serde(default)]
+    pub metadata: BTreeMap<String, Expr>,
 }
 
 #[derive(Deserialize)]
@@ -97,6 +101,9 @@ pub struct Function {
     pub inspect_ignores_options: bool,
     #[serde(default)]
     pub adapter_fallback: bool,
+    /// A compiler-provided definition, rather than part of the input project.
+    #[serde(default)]
+    pub native_helper: bool,
     /// Where original Elixir or Erlang code came from, if it did.
     #[serde(default)]
     pub provenance: Option<String>,
@@ -123,6 +130,8 @@ pub struct Function {
     /// Argument positions that are receivers of `receiver.name(args)` calls.
     #[serde(default)]
     pub module_params: Vec<usize>,
+    #[serde(default)]
+    pub struct_constructor: Option<StructConstructor>,
     pub span: Span,
     #[serde(default)]
     pub specs: Vec<Spec>,
@@ -141,6 +150,13 @@ pub enum DirectFloatFrame {
 pub struct StructInspection {
     pub name: String,
     pub labels: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StructConstructor {
+    pub fields: Vec<String>,
+    pub inspection: Option<StructInspection>,
 }
 
 #[derive(Deserialize)]
@@ -367,6 +383,8 @@ pub enum Node {
     },
     FunctionRef {
         module: Option<String>,
+        #[serde(default)]
+        module_atom: Option<String>,
         name: String,
         arity: usize,
         #[serde(default)]
@@ -430,6 +448,7 @@ pub enum Node {
 pub enum RegexOption {
     Caseless,
     Dotall,
+    Dupnames,
     Extended,
     Export,
     Firstline,
@@ -445,6 +464,7 @@ impl RegexOption {
         [
             Self::Caseless,
             Self::Dotall,
+            Self::Dupnames,
             Self::Extended,
             Self::Export,
             Self::Firstline,
@@ -461,6 +481,7 @@ impl RegexOption {
         Some(match self {
             Self::Caseless => "caseless",
             Self::Dotall => "dotall",
+            Self::Dupnames => "dupnames",
             Self::Extended => "extended",
             Self::Export => "export",
             Self::Firstline => "firstline",

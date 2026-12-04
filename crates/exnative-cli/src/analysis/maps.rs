@@ -7,8 +7,12 @@
 //! value that may not be a map is rejected at compile time. Emission is in
 //! emit/maps.rs.
 
-use super::{Analyzer, CaseClause, ExprKind, MatchFailure, Type, TypedExpr};
-use crate::diagnostic::Diagnostic;
+use super::{
+    Adapter, Analyzer, CaseClause, ExprKind, FunctionId, MatchFailure, Target, Type, TypedExpr,
+};
+use crate::diagnostic::{Diagnostic, Span};
+use crate::shapes::Shape;
+use crate::type_predicate::TypePredicate;
 use crate::wire::Expr;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -59,6 +63,109 @@ impl MapsOperation {
 }
 
 impl Analyzer<'_> {
+    pub(super) fn lower_maps_get_required(
+        &mut self,
+        adapter: Adapter,
+        key: TypedExpr,
+        map: TypedExpr,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let mut has_map = false;
+        let mut values = Vec::new();
+        let mut invalid = Vec::new();
+        let mut layouts = Vec::new();
+        for &member in self.shapes.alternatives(&map.ty).iter() {
+            match self.shapes.get(member) {
+                Some(Shape::Map(..) | Shape::Struct { .. }) => {
+                    has_map = true;
+                }
+                _ if TypePredicate::Map.result_for(member, &self.shapes) == Some(false) => {
+                    invalid.push(member);
+                }
+                _ => return Err(self.reject("EXN-TYPE", "expected a typed map", &map.span)),
+            }
+            let access = self.map_field_access(member, &key);
+            if let Some(access) = &access {
+                access.result_fields(&mut values);
+            }
+            layouts.push(access);
+        }
+        if has_map {
+            self.require_map_key(key.ty, "map lookup keys", &key.span)?;
+        }
+        self.record_capability("dot-field-errors", adapter.name());
+        let missing = has_map.then(|| self.shapes.tuple(vec![key.ty, map.ty]));
+        let bad_map = (!invalid.is_empty()).then(|| self.shapes.union(invalid));
+        let actor_arguments = (self.target == Target::Actor
+            && self.shapes.is_sendable(key.ty)
+            && self.shapes.is_sendable(map.ty))
+        .then(|| {
+            let argument = self.shapes.union([key.ty, map.ty]);
+            self.shapes.list(Some(argument))
+        });
+        let result = if values.is_empty() {
+            Type::Atom
+        } else {
+            self.shapes.union(values)
+        };
+        Ok((
+            result,
+            ExprKind::MapGetRequired {
+                map: Box::new(map),
+                key: Box::new(key),
+                key_first: !matches!(adapter, Adapter::MapFetchRequired),
+                layouts,
+                missing,
+                bad_map,
+                actor_arguments,
+            },
+        ))
+    }
+
+    pub(super) fn lower_maps_get_default(
+        &mut self,
+        arguments: Vec<TypedExpr>,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        if self.map_layouts(arguments[1].ty).is_none() {
+            return self.lower_call(
+                FunctionId::new("maps", "get_default", 3),
+                None,
+                arguments,
+                span,
+            );
+        }
+        let operand = |subject: usize| {
+            let entry = &arguments[subject];
+            TypedExpr {
+                id: format!("{}.lookup", entry.id),
+                span: entry.span.clone(),
+                ty: entry.ty,
+                kind: ExprKind::CaseValue {
+                    subject,
+                    steps: Vec::new(),
+                },
+            }
+        };
+        // Evaluate the Erlang arguments before arranging them for the shared lookup.
+        let (ty, kind) = self.lower_adapter(
+            Adapter::MapGetDefault,
+            vec![operand(1), operand(0), operand(2)],
+            span,
+        )?;
+        let clause = CaseClause {
+            checks: Vec::new(),
+            bindings: Vec::new(),
+            guards: Vec::new(),
+            body: TypedExpr {
+                id: "maps.get.default".into(),
+                span: span.clone(),
+                ty,
+                kind,
+            },
+        };
+        Ok(self.case_expression(arguments, vec![clause], true, MatchFailure::Unreachable))
+    }
+
     pub(super) fn lower_map_update_batch(
         &mut self,
         expression: &Expr,
@@ -92,13 +199,16 @@ impl Analyzer<'_> {
         };
         let mut body = operand(0);
         for &index in order {
-            let (ty, kind) = self.map_insert(
-                body,
-                operand(2 * index + 1),
-                operand(2 * index + 2),
-                true,
-                true,
-            )?;
+            let key_index = 2 * index + 1;
+            let key = if let Some(atom) = self.literal_module(&subjects[key_index]) {
+                TypedExpr {
+                    kind: ExprKind::Atom(atom),
+                    ..operand(key_index)
+                }
+            } else {
+                operand(key_index)
+            };
+            let (ty, kind) = self.strict_map_update(body, key, operand(2 * index + 2))?;
             body = TypedExpr {
                 id: format!("{}.update.{index}", expression.id),
                 span: expression.span.clone(),
@@ -125,6 +235,23 @@ impl Analyzer<'_> {
         operation: MapsOperation,
         operands: Vec<TypedExpr>,
     ) -> Result<(Type, ExprKind), Diagnostic> {
+        if operation == MapsOperation::List(MapPart::Entries)
+            && self.map_layouts(operands[0].ty).is_none()
+            && self
+                .shapes
+                .alternatives(&operands[0].ty)
+                .iter()
+                .all(|&member| {
+                    !matches!(
+                        self.shapes.get(member),
+                        Some(crate::shapes::Shape::Struct { .. })
+                    )
+                })
+        {
+            let span = operands[0].span.clone();
+            let iterator_list = super::FunctionId::new("maps", "list_from_input", 1);
+            return self.lower_call(iterator_list, None, operands, &span);
+        }
         let layouts = |this: &Self, operand: &TypedExpr| {
             this.map_layouts(operand.ty).ok_or_else(|| {
                 this.reject(
@@ -157,9 +284,25 @@ impl Analyzer<'_> {
         };
         let ty = match operation {
             MapsOperation::List(part) => {
-                let entries = layouts(self, &operands[0])?;
                 let mut elements = Vec::new();
-                for entry in entries {
+                let members = self.shapes.alternatives(&operands[0].ty).to_vec();
+                for member in members {
+                    let entry = match self.shapes.get(member) {
+                        Some(Shape::Map(entries, _)) => *entries,
+                        Some(Shape::Struct { fields, .. }) => {
+                            let mut values: Vec<_> = fields.iter().map(|(_, ty)| *ty).collect();
+                            values.push(Type::Atom);
+                            let value = self.shapes.union(values);
+                            Some((Type::Atom, value))
+                        }
+                        _ => {
+                            return Err(self.reject(
+                                "EXN-TYPE",
+                                format!("{} requires a typed map", operation.name()),
+                                &operands[0].span,
+                            ));
+                        }
+                    };
                     let item = entry.map(|(key, value)| match part {
                         MapPart::Entries => self.shapes.tuple(vec![key, value]),
                         MapPart::Keys => key,

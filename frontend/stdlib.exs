@@ -19,6 +19,34 @@ defmodule ExNative.Frontend.Stdlib do
   @prefix "Elixir.ExNative.Std."
   @directory Path.join(__DIR__, "stdlib")
 
+  # The application settings available to a standalone native entry before
+  # its first call. Mix entries can also have project configuration values.
+  def bootstrap_application_env do
+    [
+      elixir: [
+        ansi_enabled: false,
+        ansi_syntax_colors: [
+          atom: :cyan,
+          binary: :default_color,
+          boolean: :magenta,
+          charlist: :yellow,
+          list: :default_color,
+          map: :default_color,
+          nil: :magenta,
+          number: :yellow,
+          string: :green,
+          tuple: :default_color,
+          variable: :light_cyan,
+          call: :default_color,
+          operator: :default_color
+        ],
+        check_endianness: true,
+        dbg_callback: {Macro, :dbg, []},
+        time_zone_database: Calendar.UTCOnlyTimeZoneDatabase
+      ]
+    ]
+  end
+
   @doc "The rewritten BEAM of ExNative's own module, or nil."
   def binary(module) do
     case Map.fetch(sources(), module) do

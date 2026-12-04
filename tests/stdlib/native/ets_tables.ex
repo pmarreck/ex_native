@@ -5,9 +5,36 @@ defmodule NativeEtsTablesContract do
     owned_table()
     key_operations()
     match_patterns()
+    matched_bindings()
     select_matches()
     map_projections()
     ordered_keys()
+  end
+
+  defp matched_bindings do
+    table = :ets.new(:binding_matches, [:ordered_set])
+    IO.inspect(:ets.match(table, {:"$1", :_, :"$2"}) === [])
+    :ets.insert(table, [
+      {2, :repeat, {1, 1}},
+      {1, :repeat, {2, 2}},
+      {4, :different, {1, 1.0}},
+      {3, :repeat, {3, 3}}
+    ])
+    IO.inspect(:ets.match(table, {:"$10", :repeat, {:"$2", :"$2"}}) === [
+      [2, 1], [1, 2], [3, 3]
+    ])
+    IO.inspect(:ets.match(table, {:"$1", :_, {:"$2", :"$2"}}) === [[1, 2], [2, 1], [3, 3]])
+    IO.inspect(:ets.match(table, {1, :repeat, {2, 2}}) === [[]])
+    IO.inspect(:ets.match(table, {5, :repeat, {2, 2}}) === [])
+    IO.inspect(:ets.match(table, :"$7") === [
+      [{1, :repeat, {2, 2}}],
+      [{2, :repeat, {1, 1}}],
+      [{3, :repeat, {3, 3}}],
+      [{4, :different, {1, 1.0}}]
+    ])
+    bag = :ets.new(:duplicate_matches, [:duplicate_bag])
+    :ets.insert(bag, [{:key, :first}, {:key, :second}, {:key, :first}])
+    IO.inspect(:ets.match(bag, {:key, :"$0"}) === [[:first], [:second], [:first]])
   end
 
   defp keys do

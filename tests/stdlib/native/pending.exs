@@ -19,7 +19,6 @@
   "Process.group_leader/2" => "actor: no native definition or adapter for erlang.group_leader/0",
   "Process.hibernate/3" => "no native definition or adapter for erlang.hibernate/3",
   "Process.info/1" => "actor: no native definition or adapter for erlang.process_info/1",
-  "lists.keymap/3" => "native: the function's argument, a tuple element, has no precise type, so the probe's arithmetic on it is rejected",
   "timer.apply_after/2" => "actor: no native definition or adapter for erlang.alias/0",
   "timer.apply_after/3" => "actor: no native definition or adapter for erlang.alias/0",
   "timer.apply_after/4" => "actor: spawn/3 requires a literal module, function, and proper argument list",

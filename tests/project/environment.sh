@@ -10,7 +10,7 @@ test_env+=(MIX_ENV=dev)
 # widen a key's layout, absent keys, and preloaded applications.
 appenv=$work/appenv
 cp -r --no-preserve=mode,ownership "$fixtures/appenv" "$appenv" || exit
-env_expected=$'"hello"\nnil\n7\n{:ok, [max: 10, min: 1]}\n:error\n{:fast, 3}\n"changed"\nnil\n1\n:auto\n5\n{:error, {:already_loaded, :native_env}}\n{:error, {:already_loaded, :env_helper}}\n'
+env_expected=$'"hello"\nnil\n7\n{:ok, [max: 10, min: 1]}\n:error\n{:fast, 3}\n"changed"\nnil\n1\n:auto\n5\n{:error, {:already_loaded, :native_env}}\n{:error, {:already_loaded, :env_helper}}\nEnvHelper\n'
 env_missing='** (ArgumentError) could not fetch application environment :never_set for application :native_env because configuration at :never_set was not set'
 env_build() {
     local name=$1 cargo_home=$2
@@ -37,6 +37,62 @@ expect_bytes "$stdout" $'before\n'
 grep -Fqx -- "$env_missing" "$stderr" || { cat "$stderr" >&2; die 'reference fetch_env! error differs'; }
 popd >/dev/null || exit
 
+# A fresh Mix build captures expansion traces for both the entry and its provider.
+calendar_appenv="$work/calendar-appenv"
+cp -r --no-preserve=mode,ownership "$fixtures/appenv" "$calendar_appenv" || exit
+(
+    appenv=$calendar_appenv
+    env_build env-calendar "$work/cargo" --native --entry EnvEntrypoint.calendar/0
+) || exit
+report="$work/env-calendar/reachability.json"
+jq -e '
+  .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+  (.functions | has("DateTime.from_naive/2") and
+    has("EnvHelper.time_zone_periods_from_wall_datetime/2"))
+' "$report" > /dev/null || {
+    jq '{entry, original, original_macro_expansions, unmeasured_macro_functions,
+         datetime: .functions["DateTime.from_naive/2"],
+         provider: .functions["EnvHelper.time_zone_periods_from_wall_datetime/2"]}' "$report" >&2
+    die 'calendar call did not reach the compiled configured provider'
+}
+calendar_expected=$'{3600, 0, "FXT"}\ncompleted\n'
+run 0 env -i PATH=/unavailable "$work/env-calendar/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$calendar_expected"
+pushd "$calendar_appenv" >/dev/null || exit
+run 0 mix run --no-start --no-compile -e 'EnvEntrypoint.calendar()'
+expect_bytes "$stdout" "$calendar_expected"
+popd >/dev/null || exit
+
+# Both APIs evaluate the default before reading a configured or missing key.
+env_raw_expected=$'{:ok, "hello"}\n:undefined\n:undefined\n:fallback\n"raw"\n"public"\n:fallback\n{:ok, "still evaluated"}\n'
+# Fresh fixture copies give each runtime preference a measured Mix compile.
+for variant in native actor; do
+    raw_appenv="$work/raw-appenv-$variant"
+    cp -r --no-preserve=mode,ownership "$fixtures/appenv" "$raw_appenv" || exit
+    cargo_home="$work/cargo"
+    if [[ $variant == actor ]]; then
+        cargo_home="$work/cargo-actor"
+    fi
+    (
+        appenv=$raw_appenv
+        env_build "env-raw-$variant" "$cargo_home" "--$variant" --entry EnvEntrypoint.raw/0
+    ) || exit
+    report="$work/env-raw-$variant/reachability.json"
+    jq -e '
+      .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+      (.adapters | has("application.get_env/2") and has("application.get_env/3"))
+    ' "$report" > /dev/null || {
+        jq '{entry, adapters, original, original_macro_expansions, unmeasured_macro_functions}' "$report" >&2
+        die 'raw application environment calls require independent adapters'
+    }
+    run 0 env -i PATH=/unavailable "$work/env-raw-$variant/target/x86_64-unknown-linux-musl/release/exnative-application"
+    expect_bytes "$stdout" "$env_raw_expected"
+done
+pushd "$work/raw-appenv-native" >/dev/null || exit
+run 0 mix run --no-start --no-compile -e 'EnvEntrypoint.raw()'
+expect_bytes "$stdout" "$env_raw_expected"
+popd >/dev/null || exit
+
 # config/runtime.exs runs natively before the entry: environment variables,
 # config_env/0, a deep merge with config.exs, a module key, and an
 # application outside the project, which is not hydrated.
@@ -59,6 +115,7 @@ end
 
 port = String.to_integer(System.get_env("EXN_RUNTIME_PORT") || "4000")
 config :native_env, NativeEnv.Endpoint, http: [port: port]
+config :elixir, time_zone_database: NativeRuntimeTimeZoneDatabase
 config :logger, level: :info
 EXS
 cat > "$runtime/lib/env_entrypoint.ex" <<'EX' || exit
@@ -70,6 +127,7 @@ defmodule EnvEntrypoint do
     IO.inspect(Application.get_env(:native_env, :target))
     IO.inspect(Application.get_env(:native_env, NativeEnv.Endpoint))
     IO.inspect(EnvHelper.settings())
+    IO.inspect(Calendar.get_time_zone_database())
   end
 
   def actor_entry do
@@ -87,7 +145,7 @@ defmodule EnvEntrypoint do
   end
 end
 EX
-runtime_expected=$'"runtime"\n[min: 1, max: 20]\n:runtime_dev\n:host\n[http: [port: 4100]]\n{:fast, 3}\n'
+runtime_expected=$'"runtime"\n[min: 1, max: 20]\n:runtime_dev\n:host\n[http: [port: 4100]]\n{:fast, 3}\nNativeRuntimeTimeZoneDatabase\n'
 # This checks runtime configuration against Mix. Compile the generated
 # Config and Keyword specializations without LLVM optimization or LTO.
 # Other suite checks exercise the shipping optimization profiles.

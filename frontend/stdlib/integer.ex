@@ -33,9 +33,11 @@ defmodule ExNative.Std.Integer do
       else: quotient
   end
 
-  def pow(base, exponent) when is_integer(base) and is_integer(exponent) do
-    if exponent < 0, do: arithmetic_error(exponent)
-    power(base, exponent, 1)
+  def pow(base, exponent) when {is_integer(base), is_integer(exponent)} == {true, true} do
+    case exponent < 0 do
+      true -> arithmetic_error(exponent)
+      false -> power(base, exponent, 1)
+    end
   end
 
   # Dividing by zero raises the ArithmeticError that Elixir's raises here.
@@ -48,7 +50,8 @@ defmodule ExNative.Std.Integer do
   defp power(base, exponent, acc) when rem(exponent, 2) == 1, do: power(base * base, div(exponent, 2), acc * base)
   defp power(base, exponent, acc), do: power(base * base, div(exponent, 2), acc)
 
-  def gcd(a, b) when is_integer(a) and is_integer(b), do: euclid(abs(a), abs(b))
+  def gcd(a, b) when {is_integer(a), is_integer(b)} == {true, true},
+    do: euclid(abs(a), abs(b))
 
   defp euclid(a, 0), do: a
   defp euclid(a, b), do: euclid(b, rem(a, b))

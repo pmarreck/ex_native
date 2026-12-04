@@ -16,6 +16,9 @@ defmodule NativeIoWriteContract do
     IO.inspect(caught(fn -> IO.write(<<255, 98>>) end))
     IO.inspect(caught(fn -> :io.put_chars([97, 0x110000]) end))
     IO.inspect(caught(fn -> :io.put_chars(42) end))
+    IO.inspect(IO.puts(:standard_io, ["unicode", 0x1F600]))
+    IO.inspect(IO.puts(:standard_error, :line))
+    IO.inspect(caught(fn -> IO.puts(:missing_native_output, "text") end))
     IO.write("end")
   end
 

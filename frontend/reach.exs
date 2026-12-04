@@ -22,7 +22,11 @@ defmodule ExNative.Frontend.Reach do
   # Callbacks invoked by code outside the captured modules: GenServer and
   # gen_statem, Application, Supervisor child specifications, Exception,
   # Access, Plug, and :logger handlers and formatters.
-  @external_callbacks MapSet.new([
+  @time_zone_callbacks [
+    time_zone_periods_from_wall_datetime: 2,
+    time_zone_period_from_utc_iso_days: 2
+  ]
+  @external_callbacks MapSet.new(@time_zone_callbacks ++ [
     init: 1, handle_call: 3, handle_cast: 2, handle_info: 2, handle_continue: 2,
     terminate: 2, code_change: 3, code_change: 4, format_status: 1, format_status: 2,
     callback_mode: 0, handle_event: 4, terminate: 3,
@@ -30,7 +34,11 @@ defmodule ExNative.Frontend.Reach do
     child_spec: 1, exception: 1, message: 1, blame: 2,
     fetch: 2, get_and_update: 3, pop: 2, call: 2,
     log: 2, adding_handler: 1, removing_handler: 1, changing_config: 3,
-    filter_config: 1, format: 2, check_config: 1
+    filter_config: 1, format: 2, check_config: 1, day_rollover_relative_to_midnight_utc: 0,
+    naive_datetime_to_iso_days: 7, naive_datetime_from_iso_days: 1,
+    datetime_to_string: 11, naive_datetime_to_string: 7,
+    time_to_day_fraction: 4, time_from_day_fraction: 1,
+    iso_days_to_beginning_of_day: 1, iso_days_to_end_of_day: 1, valid_date?: 3, date_to_string: 3
   ])
 
   # Functions in `stop` are external even when their module is captured,
@@ -46,6 +54,16 @@ defmodule ExNative.Frontend.Reach do
 
   def public(module, modules) do
     for {{name, arity}, {:def, _}} <- modules[module].definitions, do: {module, name, arity}
+  end
+
+  def time_zone_callbacks(module, modules) do
+    if Map.has_key?(modules, module) do
+      for {^module, name, arity} = callback <- public(module, modules),
+          {name, arity} in @time_zone_callbacks,
+          do: callback
+    else
+      []
+    end
   end
 
   # Protocol implementations from the generated __impl__/1 clauses.

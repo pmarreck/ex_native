@@ -146,7 +146,7 @@ impl Drop for RegexCode {
 }
 
 #[derive(Clone)]
-pub(super) struct RegexProgram(ExnShared<RegexCode>);
+pub(super) struct RegexProgram(ExnShared<RegexCode>, Option<ExnShared<()>>);
 
 #[derive(Clone, Copy)]
 pub(super) enum RegexDisplay {
@@ -218,14 +218,17 @@ impl RegexProgram {
             )
         };
         let pointer = NonNull::new(pointer).ok_or_else(|| pattern_error(error, offset))?;
-        Ok(Self(ExnShared::new(RegexCode {
-            pointer,
-            source: save_source(),
-            display,
-            exported,
-            options,
-            any_crlf,
-        })))
+        Ok(Self(
+            ExnShared::new(RegexCode {
+                pointer,
+                source: save_source(),
+                display,
+                exported,
+                options,
+                any_crlf,
+            }),
+            None,
+        ))
     }
 
     pub(super) fn is_match(&self, subject: &[u8]) -> Result<&'static str, RuntimeError> {
@@ -305,12 +308,18 @@ impl RegexProgram {
     }
 
     pub(super) fn same_pattern(&self, other: &Self) -> bool {
-        ExnShared::ptr_eq(&self.0, &other.0)
-            || (self.0.exported
-                && other.0.exported
-                && self.0.options == other.0.options
-                && self.0.any_crlf == other.0.any_crlf
-                && self.0.source == other.0.source)
+        match (&self.1, &other.1) {
+            (Some(left), Some(right)) => ExnShared::ptr_eq(left, right),
+            (None, None) => {
+                ExnShared::ptr_eq(&self.0, &other.0)
+                    || (self.0.exported
+                        && other.0.exported
+                        && self.0.options == other.0.options
+                        && self.0.any_crlf == other.0.any_crlf
+                        && self.0.source == other.0.source)
+            }
+            _ => false,
+        }
     }
 
     pub(super) fn named_ranges(
@@ -318,10 +327,16 @@ impl RegexProgram {
         found: &RegexCaptures<'_>,
         selection: Option<&[&[u8]]>,
     ) -> Result<Vec<Option<Range<usize>>>, RuntimeError> {
-        let names = self.capture_names()?;
-        let capture = |index| found.capture_ranges().nth(index).flatten();
+        if selection.is_none() && !self.has_duplicate_names_option() {
+            return Ok(self
+                .capture_name_table()?
+                .into_iter()
+                .map(|(_, group)| found.capture_ranges().nth(group).flatten())
+                .collect());
+        }
+        let names = self.named_values(found)?;
         Ok(match selection {
-            None => names.values().copied().map(capture).collect(),
+            None => names.into_values().collect(),
             Some(selection) => selection
                 .iter()
                 .map(|name| {
@@ -330,7 +345,7 @@ impl RegexProgram {
                         .iter()
                         .position(|&byte| byte == 0)
                         .unwrap_or(name.len())];
-                    names.get(name).copied().and_then(capture)
+                    names.get(name).cloned().flatten()
                 })
                 .collect(),
         })
@@ -340,13 +355,42 @@ impl RegexProgram {
         &'a self,
         found: &'a RegexCaptures<'a>,
     ) -> Result<impl Iterator<Item = (&'a [u8], Option<Range<usize>>)> + 'a, RuntimeError> {
-        Ok(self
-            .capture_names()?
-            .into_iter()
-            .map(move |(name, index)| (name, found.capture_ranges().nth(index).flatten())))
+        Ok(self.named_values(found)?.into_iter())
     }
 
-    fn capture_names(&self) -> Result<BTreeMap<&[u8], usize>, RuntimeError> {
+    fn has_duplicate_names_option(&self) -> bool {
+        const PCRE2_DUPNAMES: u32 = 0x0000_0040;
+        self.0.options & PCRE2_DUPNAMES != 0
+    }
+
+    fn named_values(
+        &self,
+        found: &RegexCaptures<'_>,
+    ) -> Result<BTreeMap<&[u8], Option<Range<usize>>>, RuntimeError> {
+        use std::collections::btree_map::Entry;
+        let mut names = BTreeMap::new();
+        let duplicate_names = self.has_duplicate_names_option();
+        for (name, group) in self.capture_name_table()? {
+            let range = || found.capture_ranges().nth(group).flatten();
+            match names.entry(name) {
+                Entry::Vacant(entry) => {
+                    entry.insert(range());
+                }
+                Entry::Occupied(mut entry) => {
+                    // Explicit :dupnames selects the first participating group.
+                    // An inline (?J) alone leaves direct name selection ambiguous.
+                    if !duplicate_names {
+                        entry.insert(None);
+                    } else if entry.get().is_none() {
+                        entry.insert(range());
+                    }
+                }
+            }
+        }
+        Ok(names)
+    }
+
+    fn capture_name_table(&self) -> Result<Vec<(&[u8], usize)>, RuntimeError> {
         const NAME_COUNT: u32 = 17;
         const NAME_ENTRY_SIZE: u32 = 18;
         const NAME_TABLE: u32 = 19;
@@ -370,9 +414,8 @@ impl RegexProgram {
         if let Some(error) = statuses.into_iter().find(|&status| status != 0) {
             return Err(RuntimeError::RegexCompile(error, 0));
         }
-        let mut names = BTreeMap::new();
         if count == 0 {
-            return Ok(names);
+            return Ok(Vec::new());
         }
         let width = width as usize;
         let bytes = (count as usize)
@@ -384,6 +427,7 @@ impl RegexProgram {
         }
         // Every entry is width bytes and the resulting names borrow self.
         let table = unsafe { std::slice::from_raw_parts(table, bytes) };
+        let mut names = Vec::with_capacity(count as usize);
         for entry in table.chunks_exact(width) {
             let index = usize::from(u16::from_be_bytes([entry[0], entry[1]]));
             let name = &entry[2..];
@@ -391,17 +435,28 @@ impl RegexProgram {
                 .iter()
                 .position(|&byte| byte == 0)
                 .ok_or(RuntimeError::RegexOptions)?;
-            if names.insert(&name[..end], index).is_some() {
-                return Err(RuntimeError::DuplicateRegexNames);
-            }
+            names.push((&name[..end], index));
         }
         Ok(names)
+    }
+
+    pub(super) fn is_loaded(&self) -> bool {
+        !self.0.exported || self.1.is_some()
+    }
+
+    pub(super) fn import_exported(self) -> Self {
+        // A new local identity can share the immutable compiled PCRE2 code.
+        Self(self.0, Some(ExnShared::new(())))
     }
 
     pub(super) fn names(
         &self,
     ) -> Result<impl ExactSizeIterator<Item = &[u8]> + DoubleEndedIterator, RuntimeError> {
-        Ok(self.capture_names()?.into_keys())
+        let mut entries = self.capture_name_table()?;
+        if self.has_duplicate_names_option() {
+            entries.dedup_by_key(|(name, _)| *name);
+        }
+        Ok(entries.into_iter().map(|(name, _)| name))
     }
 }
 

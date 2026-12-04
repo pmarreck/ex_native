@@ -7,11 +7,12 @@ pub enum EtsOperation {
     Insert,
     InsertNew,
     Lookup,
-    LookupElement,
+    LookupElement { with_default: bool },
     Member,
     Take,
     Delete,
     DeleteObject,
+    Match,
     MatchDelete,
     Select,
     SelectMany,
@@ -27,11 +28,14 @@ impl EtsOperation {
             ("insert", 2) => Some(Self::Insert),
             ("insert_new", 2) => Some(Self::InsertNew),
             ("lookup", 2) => Some(Self::Lookup),
-            ("lookup_element", 3) => Some(Self::LookupElement),
+            ("lookup_element", 3 | 4) => Some(Self::LookupElement {
+                with_default: arity == 4,
+            }),
             ("member", 2) => Some(Self::Member),
             ("take", 2) => Some(Self::Take),
             ("delete", 2) => Some(Self::Delete),
             ("delete_object", 2) => Some(Self::DeleteObject),
+            ("match", 2) => Some(Self::Match),
             ("match_delete", 2) => Some(Self::MatchDelete),
             ("select", 2) => Some(Self::Select),
             ("select_count", 2) => Some(Self::SelectCount),
@@ -47,11 +51,15 @@ impl EtsOperation {
             Self::Insert => "ets.insert/2",
             Self::InsertNew => "ets.insert_new/2",
             Self::Lookup => "ets.lookup/2",
-            Self::LookupElement => "ets.lookup_element/3",
+            Self::LookupElement {
+                with_default: false,
+            } => "ets.lookup_element/3",
+            Self::LookupElement { with_default: true } => "ets.lookup_element/4",
             Self::Member => "ets.member/2",
             Self::Take => "ets.take/2",
             Self::Delete => "ets.delete/2",
             Self::DeleteObject => "ets.delete_object/2",
+            Self::Match => "ets.match/2",
             Self::MatchDelete => "ets.match_delete/2",
             Self::Select | Self::SelectMany => "ets.select/2",
             Self::SelectCount => "ets.select_count/2",
@@ -78,12 +86,16 @@ impl Analyzer<'_> {
         span: &Span,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         self.record_capability("ets", operation.name());
+        if operation == EtsOperation::Match {
+            return self.lower_ets_match(args, span);
+        }
         let reference = self.shapes.actor_reference();
         let mut rows = Vec::new();
         let mut element = None;
         let mut projection = None;
         let result = match operation {
             EtsOperation::SelectMany => unreachable!("multi-table selects have an inferred result"),
+            EtsOperation::Match => unreachable!("match has an inferred binding layout"),
             EtsOperation::New => {
                 if args[0].ty != Type::Atom {
                     return Err(self.reject("EXN-TYPE", "ETS table name must be an atom", span));
@@ -110,7 +122,7 @@ impl Analyzer<'_> {
             | EtsOperation::Take
             | EtsOperation::Member
             | EtsOperation::Delete
-            | EtsOperation::LookupElement => {
+            | EtsOperation::LookupElement { .. } => {
                 if !self.shapes.is_ets_term(args[1].ty) {
                     return Err(self.reject(
                         "EXN-TYPE",
@@ -120,9 +132,15 @@ impl Analyzer<'_> {
                 }
                 match operation {
                     EtsOperation::Lookup | EtsOperation::Take => self.shapes.list(self.ets_row),
-                    EtsOperation::LookupElement => {
+                    EtsOperation::LookupElement { with_default } => {
                         element = self.ets_lookup_element(&args[2]);
-                        element.map_or(Type::Atom, |(value, list)| self.shapes.union([value, list]))
+                        let default = with_default.then(|| args[3].ty);
+                        match element {
+                            Some((value, list)) => {
+                                self.shapes.union([value, list].into_iter().chain(default))
+                            }
+                            None => default.unwrap_or(Type::Atom),
+                        }
                     }
                     _ => Type::Atom,
                 }
@@ -188,6 +206,87 @@ impl Analyzer<'_> {
                 reference,
                 element,
                 projection,
+            }),
+        ))
+    }
+
+    fn lower_ets_match(
+        &mut self,
+        mut args: Vec<TypedExpr>,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let head = args.pop().expect("resolved ETS match pattern");
+        if !self.shapes.is_ets_term(head.ty) {
+            return Err(self.reject(
+                "EXN-TYPE",
+                "ETS pattern requires an encodable term",
+                &head.span,
+            ));
+        }
+        let expression = |id: &str, ty, kind| TypedExpr {
+            id: format!("{}.match.{id}", args[0].id),
+            span: span.clone(),
+            ty,
+            kind,
+        };
+        let empty = self.shapes.list(None);
+        let guards = expression(
+            "guards",
+            empty,
+            ExprKind::List {
+                items: Vec::new(),
+                tail: None,
+            },
+        );
+        let bindings = expression("bindings", Type::Atom, ExprKind::Atom("$$".into()));
+        let atoms = self.shapes.list(Some(Type::Atom));
+        let body = expression(
+            "body",
+            atoms,
+            ExprKind::List {
+                items: vec![bindings],
+                tail: None,
+            },
+        );
+        let clause_type = self.shapes.tuple(vec![head.ty, guards.ty, body.ty]);
+        let clause = expression(
+            "clause",
+            clause_type,
+            ExprKind::Tuple(vec![head, guards, body]),
+        );
+        let clauses = self.shapes.list(Some(clause_type));
+        let spec = expression(
+            "spec",
+            clauses,
+            ExprKind::List {
+                items: vec![clause],
+                tail: None,
+            },
+        );
+        let projection = if self.ets_row.is_some() {
+            self.ets_projection_type(&spec).ok_or_else(|| {
+                self.reject(
+                    "EXN-TYPE",
+                    "ETS match requires an inferable binding layout",
+                    span,
+                )
+            })?
+        } else {
+            empty
+        };
+        args.push(spec);
+        self.record_capability("ets-match-spec", EtsOperation::Match.name());
+        self.record_capability("ets-select-projection", EtsOperation::Match.name());
+        let reference = self.shapes.actor_reference();
+        Ok((
+            self.shapes.list(Some(projection)),
+            ExprKind::Ets(EtsCall {
+                operation: EtsOperation::Select,
+                args,
+                rows: Vec::new(),
+                reference,
+                element: None,
+                projection: Some(projection),
             }),
         ))
     }
