@@ -152,7 +152,7 @@ impl Analyzer<'_> {
         let unsupported = || {
             self.reject(
                 "EXN-REGISTRY-UNSUPPORTED",
-                "native Registry startup needs literal options with unique or PID-partitioned duplicate keys, a name, and optional partitions, metadata, or atom listeners",
+                "native Registry startup needs literal options with unique or duplicate keys, a name, and optional partitions, metadata, or atom listeners",
                 &options.span,
             )
         };
@@ -193,7 +193,7 @@ fn registry_key_kind(value: &TypedExpr) -> bool {
             fields.as_slice(),
             [kind, partition]
                 if matches!(&kind.kind, ExprKind::Atom(name) if name == "duplicate")
-                    && matches!(&partition.kind, ExprKind::Atom(name) if name == "pid")
+                    && matches!(&partition.kind, ExprKind::Atom(name) if name == "pid" || name == "key")
         ),
         _ => false,
     }

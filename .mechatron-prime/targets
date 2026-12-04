@@ -77,6 +77,7 @@ checks.x86_64-linux.binaryDeviceEvidence
 checks.x86_64-linux.etsTablesEvidence
 checks.x86_64-linux.registryUniqueEvidence
 checks.x86_64-linux.registryDuplicateEvidence
+checks.x86_64-linux.registryKeyPartitionEvidence
 checks.x86_64-linux.registryLockEvidence
 checks.x86_64-linux.registryListenersEvidence
 checks.x86_64-linux.portableTermHashEvidence
@@ -172,6 +173,7 @@ checks.x86_64-linux.preferSafe-binaryDeviceEvidence
 checks.x86_64-linux.preferSafe-etsTablesEvidence
 checks.x86_64-linux.preferSafe-registryUniqueEvidence
 checks.x86_64-linux.preferSafe-registryDuplicateEvidence
+checks.x86_64-linux.preferSafe-registryKeyPartitionEvidence
 checks.x86_64-linux.preferSafe-registryLockEvidence
 checks.x86_64-linux.preferSafe-registryListenersEvidence
 checks.x86_64-linux.preferSafe-portableTermHashEvidence
