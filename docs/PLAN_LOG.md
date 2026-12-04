@@ -248,3 +248,7 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [Independent implementation › Complete the Erlang and ERTS runtime prerequisites for the r…] Qualify local file reads, IO chardata conversion, environment enumeration, and environment lookup with a caller-supplied default (all 133 Nix and five host checks passed in 20m41s, done 2026-12-03 06:54 EST, commit 5fde43c).
 - [x] [Independent implementation › Complete the Erlang and ERTS runtime prerequisites for the r…] Qualify directory listings, File error and bang routes, and startup home lookup, with bare-entry compiler regression checks (all 139 Nix and five host checks passed in 28m47s, done 2026-12-03 07:24 EST, commit b8f31a0).
 - [x] [Independent implementation › Complete the Erlang and ERTS runtime prerequisites for the r…] Qualify typed ETS map projections, unique Registry count selection, and atom-key locks with callback and holder-exit tests (all 141 Nix and five host checks passed in 30m47s, done 2026-12-03 07:57 EST, commit c75e3b8).
+
+## Retired 2026-12-04
+
+- [x] [Independent implementation › Complete the Erlang and ERTS runtime prerequisites for the r…] Qualify PID-partitioned duplicate Registry registration, lookups, removal, cleanup, and serial dispatch, plus static unique and duplicate selection (all 143 Nix and five host checks passed in 28m53s, done 2026-12-03 08:27 EST, commit 5ac3be7).
