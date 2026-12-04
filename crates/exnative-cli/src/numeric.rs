@@ -622,6 +622,7 @@ impl Proof<'_> {
             | ExprKind::ListSequence { .. }
             | ExprKind::ListIntegerKeySort(_)
             | ExprKind::StrictFloat(..)
+            | ExprKind::StringUtf8 { .. }
             | ExprKind::ListAtomParse { .. }
             | ExprKind::BinaryAtom(_)
             | ExprKind::BinaryCopy(..)

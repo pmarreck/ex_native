@@ -1160,6 +1160,52 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
+      stringUtf8App = applicationFor ./tests/stdlib/prerequisites "string_utf8"
+        "NativeStringUtf8Contract.main/0" bigintVendor;
+      stringUtf8CorpusApp = applicationFor ./tests/stdlib/prerequisites "string_utf8_corpus"
+        "NativeStringUtf8Corpus.main/0" bigintVendor;
+      stringByteSliceApp = applicationFor ./tests/stdlib/prerequisites "string_byte_slice"
+        "NativeStringByteSliceContract.main/0" bigintVendor;
+      stringByteSliceBare = applicationFor ./tests/stdlib/prerequisites "string_byte_slice"
+        "NativeStringByteSliceContract.bare/0" null;
+      stringUtf8Bare = builtins.map (entry:
+        applicationFor ./tests/stdlib/prerequisites "string_utf8" "NativeStringUtf8Contract.${entry}/0" null
+      ) [ "bare_valid" "bare_repair" "bare_character" ];
+      stringUtf8Evidence = pkgs.runCommand "exnative-string-utf8-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_utf8.ex} \
+          -e 'NativeStringUtf8Contract.main()' > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${stringUtf8App} > "$out/native.out"
+        diff -u "$out/beam.out" "$out/native.out"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_utf8_corpus.ex} \
+          -e 'NativeStringUtf8Corpus.main()' > "$out/beam.hex"
+        timeout 120 env -i PATH=/unavailable ${stringUtf8CorpusApp} > "$out/native.hex"
+        cmp "$out/beam.hex" "$out/native.hex"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_byte_slice.ex} \
+          -e 'NativeStringByteSliceContract.main()' > "$out/beam-slices.out"
+        timeout 120 env -i PATH=/unavailable ${stringByteSliceApp} > "$out/native-slices.out"
+        diff -u "$out/beam-slices.out" "$out/native-slices.out"
+        timeout 120 env -i PATH=/unavailable ${stringByteSliceBare}
+        for report in ${stringByteSliceApp.src}/reachability.json ${stringByteSliceBare.src}/reachability.json; do
+          jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.adapters | has("String.byte_slice/3"))' "$report"
+        done
+        for application in ${builtins.concatStringsSep " " (builtins.map toString stringUtf8Bare)}; do
+          timeout 120 env -i PATH=/unavailable "$application"
+        done
+        for report in ${stringUtf8App.src}/reachability.json ${stringUtf8CorpusApp.src}/reachability.json \
+          ${builtins.concatStringsSep " " (builtins.map (application: "${application.src}/reachability.json") stringUtf8Bare)}; do
+          jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' "$report"
+        done
+        cp ${stringUtf8App.src}/reachability.json "$out/reachability.json"
+        jq -e '.adapters | has("String.valid?/1") and has("String.valid?/2") and
+          has("String.valid_character?/1") and has("String.replace_invalid/1") and
+          has("String.replace_invalid/2")' "$out/reachability.json"
+      '';
       stringRangeSliceApp = applicationFor ./tests/stdlib/prerequisites "string_range_slice"
         "NativeStringRangeSliceContract.main/0" bigintGraphemeVendor;
       stringLegacySliceApp = applicationFor ./tests/stdlib/prerequisites "string_range_slice"
@@ -4733,7 +4779,7 @@
       };
       checks.${system} = {
         inherit binaryBasicsEvidence binaryStringEvidence compiledBinaryPatternEvidence unicodeNormalizationEvidence;
-        inherit stringUnicodeEvidence stringRangeSliceEvidence;
+        inherit stringUnicodeEvidence stringRangeSliceEvidence stringUtf8Evidence;
         inherit unicodeConversionEvidence;
         inherit filenameEvidence findExecutableEvidence workingDirectoryEvidence;
         inherit readFileEvidence listDirectoryEvidence osEnvironmentEvidence fileErrorsEvidence;

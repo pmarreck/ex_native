@@ -32,6 +32,7 @@ mod references;
 mod resource;
 mod split_keyword;
 mod strict_float;
+mod string_utf8;
 mod supervisor;
 mod system_info;
 mod tail;
@@ -357,6 +358,8 @@ pub fn package(
         .capabilities
         .contains_key("float-parsing");
     let strict_float_parsing = capabilities.contains_key("strict-float-parsing");
+    let repair_utf8 = capabilities.contains_key("utf8-string-repair");
+    let byte_slice_utf8 = capabilities.contains_key("utf8-byte-slice");
     let float_round = program
         .reachability
         .capabilities
@@ -461,6 +464,8 @@ pub fn package(
             || capabilities.contains_key("filesystem-create-link")
             || capabilities.contains_key("filesystem-rename")
             || replace_prefix
+            || repair_utf8
+            || byte_slice_utf8
             || split_pattern
             || trim_whitespace
             || trim_pattern
@@ -615,6 +620,9 @@ pub fn package(
         || representation.integer_runtime
         || float_runtime
         || strict_float_parsing
+        || repair_utf8
+        || byte_slice_utf8
+        || capabilities.contains_key("utf8-string-validation")
         || parsing
         || formatting
         || pattern_runtime
@@ -634,6 +642,14 @@ pub fn package(
         structured_errors || (runtime_errors && may_inspect_unicode_atom(program));
     if representation.owned_binary {
         rust.push_str(include_str!("runtime/binary.rs"));
+        rust.push('\n');
+    }
+    if repair_utf8 {
+        rust.push_str(include_str!("runtime/repair_invalid_utf8.rs"));
+        rust.push('\n');
+    }
+    if byte_slice_utf8 {
+        rust.push_str(include_str!("runtime/byte_slice_utf8.rs"));
         rust.push('\n');
     }
     if etf_worker {
@@ -917,9 +933,11 @@ pub fn package(
             );
         }
     }
-    if chardata {
+    if chardata || byte_slice_utf8 {
         rust.push_str(include_str!("runtime/utf8_prefix.rs"));
         rust.push('\n');
+    }
+    if chardata {
         rust.push_str(include_str!("runtime/chardata.rs"));
         rust.push('\n');
         if bigint {
@@ -5749,6 +5767,22 @@ fn expression<'a>(
             expression(value, indices, rust, line, mappings, representation);
             let parsed = strict_float::parse(*operation, value.ty, representation);
             write!(rust, "; {parsed} }}").unwrap();
+        }
+        ExprKind::StringUtf8 {
+            operation,
+            arguments,
+        } => {
+            rust.push_str("{ ");
+            for (name, argument) in ["_utf8_text", "_utf8_option", "_utf8_count"]
+                .into_iter()
+                .zip(arguments)
+            {
+                write!(rust, "let {name} = ").unwrap();
+                expression(argument, indices, rust, line, mappings, representation);
+                rust.push_str("; ");
+            }
+            let result = string_utf8::result(*operation, arguments, representation);
+            write!(rust, "{result} }}").unwrap();
         }
         ExprKind::ListAtomParse { value, existing } => {
             rust.push_str("{ let _chars = ");

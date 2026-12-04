@@ -7,7 +7,9 @@ pub use filename::Filename;
 mod binary_atoms;
 pub use binary_atoms::{BinaryAtomCall, BinaryAtomOperation};
 mod strict_float;
+mod string_utf8;
 pub use strict_float::StrictFloatOperation;
+pub use string_utf8::StringUtf8Operation;
 mod binary_functions;
 mod bit_build;
 mod bit_fold;
@@ -381,6 +383,7 @@ pub enum Adapter {
     },
     Ets(EtsOperation),
     StringUnicodeFunction(&'static str),
+    StringUtf8(StringUtf8Operation),
     StringReplace {
         options: bool,
     },
@@ -919,6 +922,11 @@ impl Adapter {
             ("String", "replace", 3) => Some(Self::StringReplace { options: false }),
             ("String", "replace", 4) => Some(Self::StringReplace { options: true }),
             ("String", "slice", 2) => Some(Self::StringUnicodeFunction("String.slice/2")),
+            (
+                "String",
+                function @ ("valid?" | "valid_character?" | "replace_invalid" | "byte_slice"),
+                arity,
+            ) => StringUtf8Operation::resolve(function, arity).map(Self::StringUtf8),
             ("Registry", "start_link", 1) => Some(Self::RegistryFunction("Registry.start_link/1")),
             ("Registry", "register", 3) => Some(Self::RegistryFunction("Registry.register/3")),
             ("Registry", "lookup", 2) => Some(Self::RegistryFunction("Registry.lookup/2")),
@@ -1507,6 +1515,7 @@ impl Adapter {
             Self::Filename { operation, path } => operation.name(path),
             Self::Ets(operation) => operation.name(),
             Self::StringUnicodeFunction(label) => label,
+            Self::StringUtf8(operation) => operation.name(),
             Self::StringReplace { options: false } => "String.replace/3",
             Self::StringReplace { options: true } => "String.replace/4",
             Self::RegistryFunction(label) => label,
@@ -2006,6 +2015,7 @@ impl Adapter {
             Self::BinaryFunction(_) => "binary-library-function",
             Self::Filename { .. } => "filename",
             Self::StringUnicodeFunction(_) => "string-unicode-function",
+            Self::StringUtf8(operation) => operation.capability(),
             Self::StringReplace { .. } => "string-replace",
             Self::CompileBinaryPattern | Self::BinaryPatternNeedles => "compiled-binary-pattern",
             Self::StringMyersDifference | Self::JaroSimilarity { .. } => "unicode-grapheme",
@@ -3010,6 +3020,7 @@ impl TypedExpr {
             | ExprKind::IntegerPrefix { value, radix, .. } => {
                 (from_ref(value.as_ref()), &[], radix.as_deref())
             }
+            ExprKind::StringUtf8 { arguments, .. } => (arguments.as_slice(), &[], None),
             ExprKind::BinaryAtom(BinaryAtomCall {
                 value, encoding, ..
             }) => (from_ref(value.as_ref()), &[], encoding.as_deref()),
@@ -4028,6 +4039,10 @@ pub enum ExprKind {
     },
     RoundFloat(Box<TypedExpr>),
     Grapheme(GraphemeOp, Box<TypedExpr>),
+    StringUtf8 {
+        operation: StringUtf8Operation,
+        arguments: Vec<TypedExpr>,
+    },
     UnicodeCodepoint {
         value: Box<TypedExpr>,
         empty: Type,
@@ -9068,6 +9083,13 @@ impl Analyzer<'_> {
                     FunctionId::new("ExNative.Native.StringReplace", "replace", args.len());
                 return self.lower_call(helper, None, args.collect(), span);
             }
+            Adapter::StringUtf8(operation) => (
+                operation.output(),
+                ExprKind::StringUtf8 {
+                    operation,
+                    arguments: args.collect(),
+                },
+            ),
             Adapter::RegistryFunction(label) => {
                 let (name, _) = label["Registry.".len()..]
                     .split_once('/')
