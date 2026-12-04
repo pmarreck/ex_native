@@ -5215,6 +5215,7 @@ struct Callable {
     layout: Type,
     remote: bool,
     captures: Vec<Type>,
+    captures_after_arguments: bool,
 }
 
 /// An instance's argument layouts and the literal modules it was called with
@@ -7900,12 +7901,18 @@ impl Analyzer<'_> {
                 layout: ty,
                 remote,
                 captures: Vec::new(),
+                captures_after_arguments: false,
             }),
-            Some(Shape::Closure { id, captures }) => Ok(Callable {
+            Some(Shape::Closure {
+                id,
+                captures,
+                captures_after_arguments,
+            }) => Ok(Callable {
                 target: id,
                 layout: ty,
-                remote: false,
+                remote: captures_after_arguments,
                 captures,
+                captures_after_arguments,
             }),
             _ => Err(self.reject(
                 "EXN-CALL",
@@ -8098,7 +8105,7 @@ impl Analyzer<'_> {
             });
         }
         let adapter = self.resolve_call(&callable.target, callable.remote, span)?;
-        let mut inputs: Vec<_> = callable
+        let captures: Vec<_> = callable
             .captures
             .into_iter()
             .enumerate()
@@ -8116,7 +8123,12 @@ impl Analyzer<'_> {
                 }
             })
             .collect();
-        inputs.extend(args);
+        let inputs = if callable.captures_after_arguments {
+            args.into_iter().chain(captures)
+        } else {
+            captures.into_iter().chain(args)
+        }
+        .collect();
         let (ty, kind) = self.lower_call(callable.target, adapter, inputs, span)?;
         Ok(TypedExpr {
             id: format!("{id}.call.{variant:?}"),
@@ -9130,7 +9142,7 @@ impl Analyzer<'_> {
                 let (name, _) = label["Registry.".len()..]
                     .split_once('/')
                     .expect("Registry arity");
-                let args: Vec<_> = args.collect();
+                let mut args: Vec<_> = args.collect();
                 if name == "start_link" {
                     self.registry_options(&args[0])?;
                 }
@@ -9148,7 +9160,8 @@ impl Analyzer<'_> {
                     return self.registry_select(registry, specification, span);
                 }
                 if name == "dispatch" {
-                    self.registry_dispatcher(&args[2])?;
+                    let dispatcher = self.registry_dispatcher(args.remove(2))?;
+                    args.insert(2, dispatcher);
                 }
                 let helper = FunctionId::new("ExNative.Native.Registry", name, args.len());
                 return self.lower_call(helper, None, args, span);

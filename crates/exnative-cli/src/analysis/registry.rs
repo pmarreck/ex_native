@@ -132,20 +132,57 @@ impl Analyzer<'_> {
             kind: ExprKind::Tuple(fields),
         }
     }
-    pub(super) fn registry_dispatcher(&self, dispatcher: &TypedExpr) -> Result<(), Diagnostic> {
+    pub(super) fn registry_dispatcher(
+        &mut self,
+        dispatcher: TypedExpr,
+    ) -> Result<TypedExpr, Diagnostic> {
         if self
             .shapes
             .alternatives(&dispatcher.ty)
             .iter()
             .all(|&member| self.shapes.function_arity(member) == Some(1))
         {
-            return Ok(());
+            return Ok(dispatcher);
         }
-        Err(self.reject(
-            "EXN-REGISTRY-UNSUPPORTED",
-            "native Registry dispatch requires an arity-one function",
-            &dispatcher.span,
-        ))
+        let unsupported = || {
+            self.reject(
+                "EXN-REGISTRY-UNSUPPORTED",
+                "native Registry dispatch needs an arity-one function or a literal module, function, and argument list",
+                &dispatcher.span,
+            )
+        };
+        let ExprKind::Tuple(fields) = dispatcher.kind else {
+            return Err(unsupported());
+        };
+        let Ok([module, function, arguments]) = <[TypedExpr; 3]>::try_from(fields) else {
+            return Err(unsupported());
+        };
+        let (Some(module), Some(function)) =
+            (self.literal_module(&module), self.literal_module(&function))
+        else {
+            return Err(unsupported());
+        };
+        let ExprKind::List { items, tail: None } = arguments.kind else {
+            return Err(unsupported());
+        };
+        let module = module.strip_prefix("Elixir.").unwrap_or(&module);
+        let target = FunctionId::new(module, &function, items.len() + 1);
+        self.resolve_call(&target, true, &dispatcher.span)?;
+        self.record_capability("registry-mfa-dispatch", "Registry.dispatch/3,4");
+        let (ty, kind) = if items.is_empty() {
+            (self.shapes.function(target, true), ExprKind::FunctionRef)
+        } else {
+            let captures = items.iter().map(|item| item.ty).collect();
+            (
+                self.shapes.bind_trailing_arguments(target, captures),
+                ExprKind::Tuple(items),
+            )
+        };
+        Ok(TypedExpr {
+            ty,
+            kind,
+            ..dispatcher
+        })
     }
 
     pub(super) fn registry_options(&self, options: &TypedExpr) -> Result<(), Diagnostic> {

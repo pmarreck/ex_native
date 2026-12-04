@@ -1886,6 +1886,7 @@
         report=${registryKeyPartitionApp.src}/reachability.json
         jq -e '
           .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.capabilities | has("registry-mfa-dispatch")) and
           (.adapters | has("Registry.start_link/1") and has("Registry.register/3") and
            has("Registry.keys/2") and has("Registry.dispatch/4") and has("Registry.unregister_match/3") and
            has("Registry.count_select/2") and has("Registry.select/2") and has("erlang.phash2/2"))

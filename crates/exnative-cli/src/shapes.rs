@@ -35,6 +35,7 @@ pub enum Shape {
     Closure {
         id: FunctionId,
         captures: Vec<Type>,
+        captures_after_arguments: bool,
     },
     RegexProgram,
     BinaryPatternReference,
@@ -261,7 +262,7 @@ impl Shapes {
     pub fn function_arity(&self, ty: Type) -> Option<usize> {
         match self.get(ty) {
             Some(Shape::Function { id, .. }) => Some(id.arity),
-            Some(Shape::Closure { id, captures }) => Some(id.arity - captures.len()),
+            Some(Shape::Closure { id, captures, .. }) => Some(id.arity - captures.len()),
             Some(
                 Shape::StreamIterate { .. }
                 | Shape::StreamUnfold { .. }
@@ -1102,7 +1103,19 @@ impl Shapes {
     }
 
     pub fn closure(&mut self, id: FunctionId, captures: Vec<Type>) -> Type {
-        self.intern(Shape::Closure { id, captures })
+        self.intern(Shape::Closure {
+            id,
+            captures,
+            captures_after_arguments: false,
+        })
+    }
+
+    pub fn bind_trailing_arguments(&mut self, id: FunctionId, captures: Vec<Type>) -> Type {
+        self.intern(Shape::Closure {
+            id,
+            captures,
+            captures_after_arguments: true,
+        })
     }
 
     pub fn regex_program(&mut self) -> Type {

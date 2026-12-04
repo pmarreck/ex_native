@@ -44,6 +44,7 @@ defmodule NativeKeyPartitionedRegistryContract do
     end, parallel: true)
 
     :ok = Registry.dispatch(registry, :missing, fn _ -> IO.puts("unexpected entry") end, parallel: true)
+    mfa_dispatch(registry)
     unsupported_update(registry)
     :ok = Registry.unregister_match(registry, :job, 10)
     IO.inspect(Enum.sort(values(Registry.lookup(registry, :job))))
@@ -62,6 +63,47 @@ defmodule NativeKeyPartitionedRegistryContract do
   defp atom_keys(keys), do: Enum.map(keys, fn key when is_atom(key) -> key end)
   defp integers(values), do: Enum.map(values, fn value when is_integer(value) -> value end)
   defp values(entries), do: Enum.map(entries, fn {_, value} when is_integer(value) -> value end)
+
+  defp mfa_dispatch(registry) do
+    root = self()
+    :ok = Registry.dispatch(registry, :job, {__MODULE__, :mfa_without_arguments, []})
+    :ok = Registry.dispatch(
+      registry, :job, {__MODULE__, :mfa_with_arguments, [root, dispatch_argument(root, :present)]},
+      parallel: true
+    )
+    receive do
+      {:prepared, :present} -> :ok
+    end
+    receive do
+      {:mfa, :present, true, [10, 10, 20, 40]} -> IO.puts("MFA ran once with all entries in the caller")
+      {:mfa, :present, _, _} ->
+        :erlang.error(:wrong_mfa_entries_or_process)
+    end
+
+    :ok = Registry.dispatch(
+      registry, :missing, {__MODULE__, :mfa_with_arguments, [root, dispatch_argument(root, :missing)]}
+    )
+    receive do
+      {:prepared, :missing} -> :ok
+    end
+    receive do
+      {:mfa, _, _, _} -> :erlang.error(:unexpected_mfa_invocation)
+      {:prepared, _} -> :erlang.error(:extra_mfa_argument_evaluation)
+    after
+      0 -> IO.puts("no MFA invocation for missing key")
+    end
+  end
+
+  def mfa_without_arguments(entries), do: IO.inspect({:mfa_no_arguments, Enum.sort(values(entries))})
+
+  def mfa_with_arguments(entries, caller, tag) do
+    send(caller, {:mfa, tag, self() === caller, Enum.sort(values(entries))})
+  end
+
+  defp dispatch_argument(caller, tag) do
+    send(caller, {:prepared, tag})
+    tag
+  end
 
   defp unsupported_update(registry) do
     IO.inspect(Registry.update_value(registry, :job, fn value -> value end))
