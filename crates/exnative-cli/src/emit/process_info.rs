@@ -82,6 +82,13 @@ pub(super) fn process_info(
                     tuple("List::from_values(pids.into_iter())")
                 )
             }
+            ProcessInfoItem::Monitors => format!(
+                "match _actor.process_monitors(_process) {{
+                Some(monitors) => {},
+                None => {missing},
+            }}",
+                tuple(&monitor_list("monitors", tuple_type, rep))
+            ),
             ProcessInfoItem::MessageQueueLen => {
                 let count = if rep.bigint {
                     "Integer::Small(count as i64)"
@@ -182,6 +189,7 @@ fn snapshot_values(call: &ProcessInfoCall, element: Type, rep: Representation<'_
             ProcessInfoItem::Links | ProcessInfoItem::MonitoredBy => {
                 "List::from_values(value.into_iter())".into()
             }
+            ProcessInfoItem::Monitors => monitor_list("value", tuple, rep),
             ProcessInfoItem::MessageQueueLen if rep.bigint => "Integer::Small(value as i64)".into(),
             ProcessInfoItem::MessageQueueLen => "value as i64".into(),
         };
@@ -197,6 +205,47 @@ fn snapshot_values(call: &ProcessInfoCall, element: Type, rep: Representation<'_
         "List::from_values(_values.into_iter().map(|value| match value {{
             {arms}
             _ => unreachable!(\"snapshot returns requested fields\"),
+        }}))"
+    )
+}
+
+fn monitor_list(value: &str, result_pair: Type, rep: Representation<'_>) -> String {
+    let shapes = rep.shapes;
+    let Some(Shape::Tuple(result_fields)) = shapes.get(result_pair) else {
+        unreachable!("process information returns a field and its value");
+    };
+    let Some(Some(item)) = shapes.list_element(result_fields[1]) else {
+        unreachable!("monitor information contains a typed list");
+    };
+    let Some(Shape::Tuple(fields)) = shapes.get(item) else {
+        unreachable!("a monitor entry has a kind and a subject");
+    };
+    let subject = fields[1];
+    let alternatives = shapes.alternatives(&subject);
+    let pid = alternatives
+        .iter()
+        .copied()
+        .find(|&ty| matches!(shapes.get(ty), Some(Shape::ActorPid)))
+        .expect("monitor subjects include local pids");
+    let name = alternatives
+        .iter()
+        .copied()
+        .find(|&ty| matches!(shapes.get(ty), Some(Shape::Tuple(_))))
+        .expect("monitor subjects include registered node names");
+    let pid = coerce("pid", pid, subject, shapes);
+    let name = coerce(
+        r#"crate::ExnShared::new((name, "nonode@nohost"))"#,
+        name,
+        subject,
+        shapes,
+    );
+    format!(
+        "List::from_values({value}.into_iter().map(|monitor| {{
+            let subject = match monitor {{
+                actor_runtime::MonitoredProcess::Pid(pid) => {pid},
+                actor_runtime::MonitoredProcess::Registered(name) => {name},
+            }};
+            crate::ExnShared::new((\"process\", subject))
         }}))"
     )
 }

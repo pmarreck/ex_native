@@ -4,6 +4,7 @@ pub enum ProcessInfoField {
     TrapExit,
     Links,
     MonitoredBy,
+    Monitors,
     MessageQueueLen,
 }
 
@@ -12,7 +13,13 @@ pub enum ProcessInfoValue {
     TrapExit(bool),
     Links(Vec<ActorId>),
     MonitoredBy(Vec<ActorId>),
+    Monitors(Vec<MonitoredProcess>),
     MessageQueueLen(usize),
+}
+
+pub enum MonitoredProcess {
+    Pid(ActorId),
+    Registered(&'static str),
 }
 
 impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
@@ -30,6 +37,10 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
 
     pub fn process_monitored_by(&self, pid: ActorId) -> Option<Vec<ActorId>> {
         self.read_process(pid, Self::monitor_observers)
+    }
+
+    pub fn process_monitors(&self, pid: ActorId) -> Option<Vec<MonitoredProcess>> {
+        self.read_process(pid, Self::monitor_subjects)
     }
 
     pub fn process_message_count(&self, pid: ActorId) -> Option<usize> {
@@ -67,6 +78,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
                 ProcessInfoField::TrapExit => ProcessInfoValue::TrapExit(record.trap_exit),
                 ProcessInfoField::Links => ProcessInfoValue::Links(Self::linked_processes(pid, record)),
                 ProcessInfoField::MonitoredBy => ProcessInfoValue::MonitoredBy(Self::monitor_observers(&tasks, record)),
+                ProcessInfoField::Monitors => ProcessInfoValue::Monitors(Self::monitor_subjects(&tasks, record)),
                 ProcessInfoField::MessageQueueLen => ProcessInfoValue::MessageQueueLen(message_count.expect("requested queue length")),
             })
             .collect();
@@ -84,6 +96,25 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
 
     fn monitor_observers(tasks: &ActorTasks<M, R>, process: &ProcessRecord<M, R>) -> Vec<ActorId> {
         process.watched_by.iter().map(|id| tasks.monitors[id].observer).collect()
+    }
+
+    fn monitor_subjects(
+        tasks: &ActorTasks<M, R>,
+        process: &ProcessRecord<M, R>,
+    ) -> Vec<MonitoredProcess> {
+        process
+            .watching
+            .iter()
+            .map(|id| {
+                let monitor = &tasks.monitors[id];
+                match monitor.kind {
+                    MonitorKind::Process | MonitorKind::Call => {
+                        MonitoredProcess::Pid(monitor.subject)
+                    }
+                    MonitorKind::Registered(name) => MonitoredProcess::Registered(name),
+                }
+            })
+            .collect()
     }
 
     fn message_count_locked(

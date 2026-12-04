@@ -441,6 +441,7 @@ impl<M, R> Monitor<M, R> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MonitorKind {
     Process,
+    Registered(&'static str),
     Call,
 }
 

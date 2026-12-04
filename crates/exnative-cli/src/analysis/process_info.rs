@@ -7,15 +7,17 @@ pub enum ProcessInfoItem {
     TrapExit,
     Links,
     MonitoredBy,
+    Monitors,
     MessageQueueLen,
 }
 
 impl ProcessInfoItem {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::RegisteredName,
         Self::TrapExit,
         Self::Links,
         Self::MonitoredBy,
+        Self::Monitors,
         Self::MessageQueueLen,
     ];
 
@@ -25,6 +27,7 @@ impl ProcessInfoItem {
             Self::TrapExit => "trap_exit",
             Self::Links => "links",
             Self::MonitoredBy => "monitored_by",
+            Self::Monitors => "monitors",
             Self::MessageQueueLen => "message_queue_len",
         }
     }
@@ -54,7 +57,6 @@ impl ProcessInfoItem {
         "messages",
         "min_bin_vheap_size",
         "min_heap_size",
-        "monitors",
         "parent",
         "priority",
         "priority_messages",
@@ -118,6 +120,14 @@ impl Analyzer<'_> {
                 ProcessInfoItem::TrapExit => Type::Atom,
                 ProcessInfoItem::Links | ProcessInfoItem::MonitoredBy => {
                     self.shapes.list(Some(pid_type))
+                }
+                ProcessInfoItem::Monitors => {
+                    let name = self.shapes.tuple(vec![Type::Atom, Type::Atom]);
+                    let subject = self.shapes.union([pid_type, name]);
+                    let monitor = self
+                        .shapes
+                        .tagged_tuple(vec![Type::Atom, subject], "process");
+                    self.shapes.list(Some(monitor))
                 }
                 ProcessInfoItem::MessageQueueLen => Type::Integer,
             };

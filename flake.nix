@@ -1624,6 +1624,8 @@
         "NativeProcessInfoContract.main/0" { actorVendor = actorBigintVendor; };
       processInfoAliases = applicationTargetWith "actor" ./tests/stdlib/native "process_info"
         "NativeProcessInfoContract.aliases/0" { actorVendor = actorBigintVendor; };
+      processMonitorInformationApp = applicationTargetWith "actor" ./tests/stdlib/native "process_monitor_information"
+        "NativeProcessMonitorInformationContract.main/0" { actorVendor = actorBigintVendor; };
       processInfoEvidence = pkgs.runCommand "exnative-process-info-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1639,6 +1641,14 @@
           timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processInfoAliases} > "$out/native-aliases-$workers.out"
           diff -u "$out/beam.out" "$out/native-$workers.out"
           diff -u "$out/beam-aliases.out" "$out/native-aliases-$workers.out"
+          prefix="$out/monitors-$workers"
+          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir -r ${./tests/stdlib/native/process_monitor_information.ex} \
+            -e 'NativeProcessMonitorInformationContract.main()' > "$prefix.beam" 2> "$prefix.beam.stderr"
+          test ! -s "$prefix.beam.stderr"
+          timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processMonitorInformationApp} \
+            > "$prefix.native" 2> "$prefix.native.stderr"
+          test ! -s "$prefix.native.stderr"
+          diff -u "$prefix.beam" "$prefix.native"
         done
         for report in ${processInfoApp.src}/reachability.json ${processInfoAliases.src}/reachability.json; do
           jq -e '
@@ -1649,6 +1659,13 @@
           ' "$report"
         done
         cp ${processInfoApp.src}/reachability.json "$out/reachability.json"
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("erlang.process_info/2") and has("Process.info/2") and
+            has("erlang.monitor/2") and has("erlang.demonitor/2"))
+        ' ${processMonitorInformationApp.src}/reachability.json
+        mkdir "$out/monitors"
+        cp ${processMonitorInformationApp.src}/reachability.json "$out/monitors/reachability.json"
       '';
       processSpawnApp = applicationTargetWith "actor" ./tests/stdlib/native "spawn_options"
         "NativeSpawnOptionsContract.main/0" { actorVendor = actorBigintVendor; };

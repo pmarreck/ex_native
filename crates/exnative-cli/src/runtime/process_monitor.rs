@@ -73,9 +73,11 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         let reference = self.make_ref()?;
         let mut tasks = self.system.tasks.lock().unwrap();
         let configured = self.configure_monitor(reference, alias, priority, notify);
-        let subject = match destination {
-            MonitorDestination::Process(pid) => Some(pid),
-            MonitorDestination::Registered(name) => tasks.names.get(name).copied(),
+        let (subject, kind) = match destination {
+            MonitorDestination::Process(pid) => (Some(pid), MonitorKind::Process),
+            MonitorDestination::Registered(name) => {
+                (tasks.names.get(name).copied(), MonitorKind::Registered(name))
+            }
         };
         if let Some(pid) = subject
             && pid.runtime == self.system.identity
@@ -86,7 +88,7 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
                 observer: self.pid(),
                 subject: pid,
                 notification: MonitorNotification::Configured(configured),
-                kind: MonitorKind::Process,
+                kind,
             });
         } else {
             configured.post(&self.endpoint, reference, subject, R::atom("noproc"));
