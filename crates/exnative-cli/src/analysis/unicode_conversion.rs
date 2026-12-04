@@ -36,6 +36,7 @@ pub struct UnicodeConversionCall {
     pub remainder: Type,
     pub nested_remainder: Option<Type>,
     pub improper_remainder: Option<ImproperUnicodeLayout>,
+    pub deep_remainder: Option<DeepUnicodeLayout>,
     pub check_nested_leaves: bool,
     pub integer_remainder: Type,
     pub error: Type,
@@ -45,6 +46,17 @@ pub struct ImproperUnicodeLayout {
     pub list: Type,
     pub item: Type,
     pub pending: Type,
+}
+
+pub struct DeepUnicodeLayout {
+    pub scalar: Type,
+    pub levels: Vec<UnicodeRemainderLevel>,
+}
+
+pub struct UnicodeRemainderLevel {
+    pub proper: Type,
+    pub proper_item: Type,
+    pub improper: Option<(Type, Type)>,
 }
 
 impl Analyzer<'_> {
@@ -78,6 +90,53 @@ impl Analyzer<'_> {
         } else {
             integers
         };
+        let deep = self
+            .shapes
+            .alternatives(&value.ty)
+            .iter()
+            .filter_map(|&member| {
+                let (depth, improper_root) = self.shapes.unicode_improper_depth(member);
+                (depth > usize::from(improper_root)).then_some(depth)
+            })
+            .max();
+        if let Some(depth) = deep {
+            if latin1_output {
+                return Err(self.reject(
+                    "EXN-UNICODE-UNSUPPORTED",
+                    "native Latin-1 output requires binary or flat integer-list input",
+                    &value.span,
+                ));
+            }
+            let output = if operation == UnicodeConversion::List {
+                integers
+            } else {
+                Type::Binary
+            };
+            let layout = self.deep_unicode_layout(depth);
+            let level = layout.levels.last().expect("deep Unicode remainder levels");
+            let improper = level.improper.expect("deep Unicode improper remainder").0;
+            let remainder = self.shapes.union([Type::Binary, level.proper, improper]);
+            let error = self.shapes.tuple(vec![Type::Atom, output, remainder]);
+            self.record_capability("nested-unicode-character-conversion", operation.name());
+            self.record_capability("utf8-chardata", operation.name());
+            self.record_capability("typed-list", operation.name());
+            return Ok((
+                self.shapes.union([output, error]),
+                ExprKind::UnicodeConversion(UnicodeConversionCall {
+                    value: Box::new(value),
+                    latin1_input,
+                    latin1_output,
+                    output,
+                    remainder,
+                    nested_remainder: None,
+                    improper_remainder: None,
+                    deep_remainder: Some(layout),
+                    check_nested_leaves: true,
+                    integer_remainder,
+                    error,
+                }),
+            ));
+        }
         let mut remainders = vec![Type::Binary];
         let mut nested = false;
         let mut improper = false;
@@ -178,11 +237,73 @@ impl Analyzer<'_> {
                 remainder,
                 nested_remainder,
                 improper_remainder,
+                deep_remainder: None,
                 check_nested_leaves,
                 integer_remainder,
                 error,
             }),
         ))
+    }
+
+    fn deep_unicode_layout(&mut self, depth: usize) -> DeepUnicodeLayout {
+        let scalar = self.shapes.union([Type::Integer, Type::Binary]);
+        let mut levels = vec![UnicodeRemainderLevel {
+            proper: self.shapes.recursive_list(scalar),
+            proper_item: scalar,
+            improper: None,
+        }];
+        for _ in 0..depth {
+            let prior = levels.last().expect("base Unicode layout");
+            let item = self.shapes.union(
+                [scalar, prior.proper]
+                    .into_iter()
+                    .chain(prior.improper.map(|(improper, _)| improper)),
+            );
+            let improper = self.shapes.improper_list(item, Type::Binary);
+            let proper_item = self.shapes.union([scalar, improper]);
+            levels.push(UnicodeRemainderLevel {
+                proper: self.shapes.recursive_list(proper_item),
+                proper_item,
+                improper: Some((improper, item)),
+            });
+        }
+        DeepUnicodeLayout { scalar, levels }
+    }
+}
+
+impl Shapes {
+    pub(super) fn unicode_improper_depth(&self, ty: Type) -> (usize, bool) {
+        match self.get(ty) {
+            Some(Shape::Union(members)) => (
+                members
+                    .iter()
+                    .map(|&ty| self.unicode_improper_depth(ty).0)
+                    .max()
+                    .unwrap_or(0),
+                false,
+            ),
+            Some(Shape::ImproperCons { .. } | Shape::ImproperList { .. }) => {
+                let (mut heads, terminal) = self.cons_prefix(ty);
+                if let Some(Shape::ImproperList { item, .. }) = self.get(terminal) {
+                    heads.push(*item);
+                }
+                (
+                    1 + heads
+                        .into_iter()
+                        .map(|head| self.unicode_improper_depth(head).0)
+                        .max()
+                        .unwrap_or(0),
+                    true,
+                )
+            }
+            Some(Shape::RecursiveList(leaf)) => (self.unicode_improper_depth(*leaf).0, false),
+            _ => (
+                self.list_element(ty)
+                    .flatten()
+                    .map_or(0, |item| self.unicode_improper_depth(item).0),
+                false,
+            ),
+        }
     }
 }
 

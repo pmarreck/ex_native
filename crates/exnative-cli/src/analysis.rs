@@ -53,7 +53,7 @@ mod unicode_adapter;
 mod unicode_codepoint;
 mod unicode_conversion;
 pub use unicode_codepoint::FlatCodepointCall;
-pub use unicode_conversion::{UnicodeConversion, UnicodeConversionCall};
+pub use unicode_conversion::{DeepUnicodeLayout, UnicodeConversion, UnicodeConversionCall};
 
 use crate::compare::Comparison;
 use crate::contracts::Contract;
@@ -9670,14 +9670,12 @@ impl Analyzer<'_> {
                 let to_charlist = matches!(adapter, Adapter::ListToCharlist);
                 let argument = args.next().expect("resolved List conversion arity");
                 let argument_types = self.shapes.alternatives(&argument.ty);
-                if argument_types.iter().any(|&ty| {
-                    matches!(
-                        self.shapes.get(ty),
-                        Some(Shape::ImproperCons { .. } | Shape::ImproperList { .. })
-                    )
-                }) && argument_types
+                if argument_types
                     .iter()
-                    .all(|&ty| self.shapes.is_elixir_list(ty))
+                    .any(|&ty| self.shapes.unicode_improper_depth(ty).0 > 0)
+                    && argument_types
+                        .iter()
+                        .all(|&ty| self.shapes.is_elixir_list(ty))
                 {
                     let name = if to_charlist {
                         "to_charlist"

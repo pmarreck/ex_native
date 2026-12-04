@@ -1,6 +1,8 @@
 use super::{Representation, Shape, Type, coerce, recursive_list, references, typed_operand};
 use crate::analysis::UnicodeConversionCall;
 
+mod deep;
+
 const INVALID_CHARDATA: &str = r#"return Err(RuntimeError::BifArgument("  * 1st argument: not valid character data (an iodata term)\n"))"#;
 
 pub(super) fn conversion(
@@ -55,6 +57,11 @@ pub(super) fn conversion(
                 }}
             }}"
                 );
+            }
+            if let Some(layout) = &call.deep_remainder
+                && rep.shapes.is_elixir_list(ty)
+            {
+                return deep::conversion(call, layout, (input, ty), scalar, rep, &ok, failure);
             }
             match rep.shapes.list_element(ty) {
                 Some(None) => {
@@ -140,10 +147,15 @@ fn nested_conversion(
         Some(Shape::ImproperCons { .. } | Shape::ImproperList { .. })
     );
     let (list, tail) = if improper {
-        let Some((list, tail)) = improper_input(input, input_type, *leaf, rep) else {
+        let Some((list, tail)) = improper_input(input, input_type, rep, |value, ty| {
+            recursive_list(value, ty, *leaf, true, rep.shapes)
+        }) else {
             return INVALID_CHARDATA.into();
         };
-        (list, tail)
+        (
+            list,
+            format!("Some(({tail}).ok_or(INVALID_UNICODE_CHARDATA)?)"),
+        )
     } else {
         (
             recursive_list(&format!("&{input}"), input_type, *leaf, false, rep.shapes),
@@ -183,7 +195,7 @@ fn nested_conversion(
     let check = call.check_nested_leaves;
     format!(
         "{{ let _list = {list};
-            let (_prefix, _failure) = unicode_nested(&_list, {tail}, {latin1}, {check}, |_part| {fragment}, |bytes| {binary})?;
+            let (_prefix, _failure) = unicode_nested(&_list, {tail}, {latin1}, {check}, |_part| UnicodeInput::Fragment({fragment}), |bytes| {binary}, |_, _| unreachable!(\"the input has no nested improper lists\"))?;
             let _converted = {converted};
             match _failure {{
                 Some((_kind, UnicodeRemainder::Binary(rest))) => {binary_failure},
@@ -198,26 +210,24 @@ fn nested_conversion(
 fn improper_input(
     input: &str,
     ty: Type,
-    leaf: Type,
     rep: Representation<'_>,
+    item: impl Fn(&str, Type) -> String,
 ) -> Option<(String, String)> {
     let mut part = input.to_owned();
     let mut ty = ty;
     let mut prefix = Vec::new();
     while let Some(Shape::ImproperCons { head, tail }) = rep.shapes.get(ty) {
-        prefix.push(recursive_list(
-            &format!("&({part}).0"),
-            *head,
-            leaf,
-            true,
-            rep.shapes,
-        ));
+        prefix.push(item(&format!("&({part}).0"), *head));
         part = format!("({part}).1");
         ty = *tail;
     }
     let prefix = prefix.join(", ");
-    let list = if let Some(Shape::ImproperList { item, terminal }) = rep.shapes.get(ty) {
-        let element = recursive_list("_element", *item, leaf, true, rep.shapes);
+    let list = if let Some(Shape::ImproperList {
+        item: element,
+        terminal,
+    }) = rep.shapes.get(ty)
+    {
+        let element = item("_element", *element);
         let list = format!(
             "List::from_values(({part}).0.iter().map(|_element| {element}).collect::<Vec<_>>().into_iter()).prepend([{prefix}].into_iter())"
         );
@@ -232,10 +242,7 @@ fn improper_input(
         .contains(&Type::Binary)
         .then(|| {
             let tail = typed_operand(&format!("&({part})"), ty, Type::Binary, rep);
-            (
-                list,
-                format!("Some(({tail}).ok_or(INVALID_UNICODE_CHARDATA)?)"),
-            )
+            (list, tail)
         })
 }
 

@@ -4,6 +4,18 @@ enum UnicodeFragment<'a> {
     Invalid,
 }
 
+enum UnicodeInput<'a, T> {
+    Fragment(UnicodeFragment<'a>),
+    Improper(&'a List<RecursiveItem<T>>, &'a Binary),
+}
+
+#[derive(Clone)]
+enum DeepUnicodeItem<T> {
+    Scalar(T),
+    Improper(crate::ExnShared<(List<RecursiveItem<Self>>, Binary)>),
+    Invalid,
+}
+
 enum UnicodeRemainder<T> {
     Binary(Binary),
     List(List<RecursiveItem<T>>),
@@ -23,14 +35,16 @@ struct UnicodeFrame<'a, T> {
     list: &'a List<RecursiveItem<T>>,
     items: ListIter<'a, RecursiveItem<T>>,
     visited: usize,
+    tail: UnicodeTail<'a>,
 }
 
 impl<'a, T> UnicodeFrame<'a, T> {
-    fn new(list: &'a List<RecursiveItem<T>>) -> Self {
+    fn new(list: &'a List<RecursiveItem<T>>, tail: Option<&'a Binary>) -> Self {
         Self {
             list,
             items: list.iter(),
             visited: 0,
+            tail: tail.map_or(UnicodeTail::Absent, UnicodeTail::Remaining),
         }
     }
 
@@ -39,11 +53,18 @@ impl<'a, T> UnicodeFrame<'a, T> {
             .drop_prefix(skip)
             .expect("visited Unicode list prefix")
     }
+
+    fn remaining_tail(&self) -> Option<Binary> {
+        match self.tail {
+            UnicodeTail::Absent => None,
+            UnicodeTail::Remaining(tail) => Some(tail.clone()),
+            UnicodeTail::Current(_) => unreachable!("ancestor list is still visiting a head item"),
+        }
+    }
 }
 
 struct UnicodeCursor<'a, T> {
     frames: Vec<UnicodeFrame<'a, T>>,
-    tail: UnicodeTail<'a>,
 }
 
 enum UnicodeTail<'a> {
@@ -55,65 +76,86 @@ enum UnicodeTail<'a> {
 impl<'a, T> UnicodeCursor<'a, T> {
     fn new(source: &'a List<RecursiveItem<T>>, tail: Option<&'a Binary>) -> Self {
         Self {
-            frames: vec![UnicodeFrame::new(source)],
-            tail: tail.map_or(UnicodeTail::Absent, UnicodeTail::Remaining),
+            frames: vec![UnicodeFrame::new(source, tail)],
         }
     }
 
     fn next(
         &mut self,
-        fragment: &impl for<'b> Fn(&'b T) -> UnicodeFragment<'b>,
+        fragment: &impl for<'b> Fn(&'b T) -> UnicodeInput<'b, T>,
     ) -> Option<UnicodeFragment<'a>> {
         while let Some(frame) = self.frames.last_mut() {
             match frame.items.next() {
                 Some(RecursiveItem::Leaf(value)) => {
                     frame.visited += 1;
-                    return Some(fragment(value));
+                    match fragment(value) {
+                        UnicodeInput::Fragment(value) => return Some(value),
+                        UnicodeInput::Improper(head, tail) => {
+                            self.frames.push(UnicodeFrame::new(head, Some(tail)));
+                        }
+                    }
                 }
                 Some(RecursiveItem::Branch(branch)) => {
                     frame.visited += 1;
-                    self.frames.push(UnicodeFrame::new(branch));
+                    self.frames.push(UnicodeFrame::new(branch, None));
                 }
                 None => {
+                    if let UnicodeTail::Remaining(tail) = frame.tail {
+                        frame.tail = UnicodeTail::Current(tail);
+                        return Some(UnicodeFragment::Binary(tail));
+                    }
                     self.frames.pop();
                 }
             }
         }
-        if let UnicodeTail::Remaining(tail) = self.tail {
-            self.tail = UnicodeTail::Current(tail);
-            Some(UnicodeFragment::Binary(tail))
-        } else {
-            None
-        }
+        None
     }
 
     fn remainder(
         &self,
         replace: Option<Binary>,
         binary_leaf: &impl Fn(Binary) -> T,
+        improper_leaf: &impl Fn(List<RecursiveItem<T>>, Binary) -> T,
     ) -> UnicodeRemainder<T> {
-        if let UnicodeTail::Current(tail) = self.tail {
-            return UnicodeRemainder::Binary(replace.unwrap_or_else(|| tail.clone()));
-        }
         let mut frames = self.frames.iter().rev();
         let frame = frames
             .next()
             .expect("the cursor is on the first unconverted leaf");
-        let mut rest = match replace {
-            Some(bytes) => frame
-                .rest(frame.visited)
-                .prepend(std::iter::once(RecursiveItem::Leaf(binary_leaf(bytes)))),
-            None => frame.rest(frame.visited - 1),
+        let (mut rest, mut tail) = if let UnicodeTail::Current(tail) = frame.tail {
+            let bytes = replace.unwrap_or_else(|| tail.clone());
+            let Some(parent) = frames.next() else {
+                return UnicodeRemainder::Binary(bytes);
+            };
+            // A nested list's terminal binary becomes an item of its parent.
+            (
+                parent
+                    .rest(parent.visited)
+                    .prepend(std::iter::once(RecursiveItem::Leaf(binary_leaf(bytes)))),
+                parent.remaining_tail(),
+            )
+        } else {
+            let rest = if let Some(bytes) = replace {
+                frame
+                    .rest(frame.visited)
+                    .prepend(std::iter::once(RecursiveItem::Leaf(binary_leaf(bytes))))
+            } else {
+                frame.rest(frame.visited - 1)
+            };
+            (rest, frame.remaining_tail())
         };
         for parent in frames {
-            rest = parent
-                .rest(parent.visited)
-                .prepend(std::iter::once(RecursiveItem::Branch(rest)));
+            let item = if let Some(tail) = tail {
+                RecursiveItem::Leaf(improper_leaf(rest, tail))
+            } else {
+                RecursiveItem::Branch(rest)
+            };
+            rest = parent.rest(parent.visited).prepend(std::iter::once(item));
+            tail = parent.remaining_tail();
         }
-        if let UnicodeTail::Remaining(tail) = self.tail {
+        if let Some(tail) = tail {
             UnicodeRemainder::Improper {
                 head: rest,
-                tail: tail.clone(),
+                tail,
                 pending: None,
             }
         } else {
@@ -127,8 +169,9 @@ fn unicode_nested<T>(
     tail: Option<&Binary>,
     latin1: bool,
     check_leaves: bool,
-    fragment: impl for<'a> Fn(&'a T) -> UnicodeFragment<'a>,
+    fragment: impl for<'a> Fn(&'a T) -> UnicodeInput<'a, T>,
     binary_leaf: impl Fn(Binary) -> T,
+    improper_leaf: impl Fn(List<RecursiveItem<T>>, Binary) -> T,
 ) -> Result<UnicodeNestedResult<T>, RuntimeError> {
     if check_leaves {
         // OTP rejects an invalid list structure before converting code points,
@@ -165,7 +208,7 @@ fn unicode_nested<T>(
                         pending.truncate(prior);
                         let rest = unicode_pending_remainder(
                             pending,
-                            cursor.remainder(None, &binary_leaf),
+                            cursor.remainder(None, &binary_leaf, &improper_leaf),
                             binary_leaf,
                         );
                         return Ok((encoded, Some(("error", rest))));
@@ -186,7 +229,7 @@ fn unicode_nested<T>(
                         } else {
                             let offset = start + failure.offset;
                             let rest = binary.byte_slice(offset, binary.byte_length() - offset);
-                            let rest = cursor.remainder(Some(rest), &binary_leaf);
+                            let rest = cursor.remainder(Some(rest), &binary_leaf, &improper_leaf);
                             return Ok((encoded, Some(("error", rest))));
                         }
                     }
@@ -195,7 +238,7 @@ fn unicode_nested<T>(
             UnicodeFragment::Integer(_) if !pending.is_empty() => {
                 let rest = unicode_pending_remainder(
                     pending,
-                    cursor.remainder(None, &binary_leaf),
+                    cursor.remainder(None, &binary_leaf, &improper_leaf),
                     binary_leaf,
                 );
                 return Ok((encoded, Some(("error", rest))));
@@ -204,7 +247,7 @@ fn unicode_nested<T>(
                 let max = if latin1 { 0xff } else { 0x10ffff };
                 let character = point.filter(|&point| point <= max).and_then(char::from_u32);
                 let Some(character) = character else {
-                    let rest = cursor.remainder(None, &binary_leaf);
+                    let rest = cursor.remainder(None, &binary_leaf, &improper_leaf);
                     return Ok((encoded, Some(("error", rest))));
                 };
                 encoded.push(character);
