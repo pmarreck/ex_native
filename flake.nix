@@ -1133,6 +1133,8 @@
         ' ${unicodeConversionErrors.src}/reachability.json
         cp "$report" "$out/reachability.json"
       '';
+      stringNormalizeOnly = applicationFor ./tests/stdlib/prerequisites "string_unicode"
+        "NativeStringUnicodeContract.normalize_only/0" null;
       stringUnicodeEvidence = pkgs.runCommand "exnative-string-unicode-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1143,6 +1145,12 @@
           -e 'NativeStringUnicodeContract.main()' > "$out/beam.out"
         timeout 120 env -i PATH=/unavailable ${stringUnicodeApp} > "$out/native.out"
         diff -u "$out/beam.out" "$out/native.out"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_unicode.ex} \
+          -e 'NativeStringUnicodeContract.normalize_only()' > "$out/beam-normalize-only.out"
+        timeout 120 env -i PATH=/unavailable ${stringNormalizeOnly} > "$out/native-normalize-only.out"
+        diff -u "$out/beam-normalize-only.out" "$out/native-normalize-only.out"
+        jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("String.normalize/2"))' ${stringNormalizeOnly.src}/reachability.json
         report=${stringUnicodeApp.src}/reachability.json
         jq -e '
           .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
@@ -1267,6 +1275,39 @@
       '';
       stringSplitOptionsApp = applicationFor ./tests/stdlib/prerequisites "string_split_options"
         "NativeStringSplitOptionsContract.main/0" bigintGraphemeVendor;
+      binaryReplaceApp = applicationWith ./tests/stdlib/prerequisites "binary_replace"
+        "BinaryReplaceContract.main/0" { pcre2 = regexPcre2.out; cargoVendor = bigintGraphemeVendor; };
+      binaryReplaceDeprecatedApp = applicationFor ./tests/stdlib/prerequisites "binary_replace"
+        "BinaryReplaceContract.deprecated_option/0" bigintGraphemeVendor;
+      binaryReplaceEvidence = pkgs.runCommand "exnative-binary-replace-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/binary_replace.ex} \
+          -e 'BinaryReplaceContract.main()' > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${binaryReplaceApp} > "$out/native.out" 2>"$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        test ! -s "$out/native.stderr"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/binary_replace.ex} \
+          -e 'BinaryReplaceContract.deprecated_option()' > "$out/beam-deprecated.out" 2>"$out/beam-deprecated.stderr"
+        timeout 120 env -i PATH=/unavailable ${binaryReplaceDeprecatedApp} \
+          > "$out/native-deprecated.out" 2>"$out/native-deprecated.stderr"
+        diff -u "$out/beam-deprecated.out" "$out/native-deprecated.out"
+        sed -n '/^warning: String.replace\/4 /p' "$out/beam-deprecated.stderr" > "$out/beam-deprecation-warnings"
+        test "$(wc -l < "$out/beam-deprecation-warnings")" = 3
+        diff -u "$out/beam-deprecation-warnings" "$out/native-deprecated.stderr"
+        jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("binary.replace/4") and has("String.replace/4"))' ${binaryReplaceDeprecatedApp.src}/reachability.json
+        cp ${binaryReplaceApp.src}/reachability.json "$out/reachability.json"
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("binary.replace/3") and has("binary.replace/4") and
+            has("String.replace/3") and has("String.replace/4") and
+            has("Regex.replace/3") and has("Regex.replace/4"))
+        ' "$out/reachability.json"
+      '';
       stringSplitOptionsEvidence = pkgs.runCommand "exnative-string-split-options-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -4683,7 +4724,7 @@
         inherit processMonitorEvidence;
         inherit staticApplyEvidence;
         inherit runtimeCodeEvidence;
-        inherit stringSplitOptionsEvidence;
+        inherit binaryReplaceEvidence stringSplitOptionsEvidence;
         inherit processInfoEvidence;
         inherit processSpawnEvidence;
         inherit uniqueIntegerEvidence;

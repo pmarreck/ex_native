@@ -1,4 +1,6 @@
 defmodule NativeStringUnicodeContract do
+  def normalize_only, do: IO.puts(String.normalize("e\u0301", :nfc))
+
   def main do
     for form <- [:nfc, :nfd, :nfkc, :nfkd] do
       for binary <- ["", "mañana", "ṩ", "각", "①", "ﬁ", <<97, 255, 101, 204, 129, 254>>] do

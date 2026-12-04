@@ -21,6 +21,8 @@ const ADAPTERS: &[(&str, usize, &str)] = &[
     ("matches", 3, "binary.matches/3"),
     ("part", 2, "binary.part/2"),
     ("part", 3, "binary.part/3"),
+    ("replace", 3, "binary.replace/3"),
+    ("replace", 4, "binary.replace/4"),
     ("split", 2, "binary.split/2"),
     ("split", 3, "binary.split/3"),
 ];

@@ -90,6 +90,7 @@ checks.x86_64-linux.localNodeEvidence
 checks.x86_64-linux.staticApplyEvidence
 checks.x86_64-linux.runtimeCodeEvidence
 checks.x86_64-linux.stringSplitOptionsEvidence
+checks.x86_64-linux.binaryReplaceEvidence
 checks.x86_64-linux.preferSafe-cliPreference
 checks.x86_64-linux.preferSafe-suiteOrchestration
 checks.x86_64-linux.preferSafe-m0
@@ -180,3 +181,4 @@ checks.x86_64-linux.preferSafe-localNodeEvidence
 checks.x86_64-linux.preferSafe-staticApplyEvidence
 checks.x86_64-linux.preferSafe-runtimeCodeEvidence
 checks.x86_64-linux.preferSafe-stringSplitOptionsEvidence
+checks.x86_64-linux.preferSafe-binaryReplaceEvidence

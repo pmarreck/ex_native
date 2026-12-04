@@ -151,7 +151,7 @@ impl Analyzer<'_> {
                     "  * 3rd argument: not a list\n"
                 };
                 ExprKind::BifArgumentError {
-                    details: details.into(),
+                    details: super::BifArgumentDetails::Literal(details.into()),
                     origin: self.source_origin(),
                 }
             };

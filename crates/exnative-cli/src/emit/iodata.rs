@@ -13,6 +13,10 @@ pub(super) fn result(ty: Type, length: bool, rep: Representation<'_>) -> String 
     format!("let mut _iodata = {initialize}; {copy}; {result}")
 }
 
+pub(super) fn append_element(ty: Type, rep: Representation<'_>) -> String {
+    visit("&_source", ty, true, false, rep)
+}
+
 fn visit(
     value: &str,
     ty: Type,

@@ -132,12 +132,13 @@ impl RegexProgram {
         Ok(super::Binary::from_buffer(output))
     }
 
-    pub(super) fn replace_with(
+    pub(super) fn replace_with<R, const DEFER_CONVERSION: bool>(
         &self,
         subject: super::Binary,
         global: bool,
         arity: usize,
-        mut replace: impl FnMut(&super::Binary, &[usize]) -> Result<super::Binary, RuntimeError>,
+        mut replace: impl FnMut(&super::Binary, &[usize]) -> Result<R, RuntimeError>,
+        mut append: impl FnMut(&mut Vec<u8>, R) -> Result<(), RuntimeError>,
     ) -> Result<super::Binary, RuntimeError> {
         let input = subject.as_bytes();
         let width = arity.max(1) * 2;
@@ -152,6 +153,16 @@ impl RegexProgram {
         if offsets.is_empty() {
             return Ok(subject);
         }
+        // BEAM evaluates all callbacks before validating the assembled iodata.
+        let mut replacements = if DEFER_CONVERSION {
+            offsets
+                .chunks_exact(width)
+                .map(|captures| replace(&subject, captures))
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            Vec::new()
+        }
+        .into_iter();
         let mut output = Vec::with_capacity(input.len());
         let mut cursor = 0;
         for captures in offsets.chunks_exact(width) {
@@ -160,7 +171,12 @@ impl RegexProgram {
                 return Err(RuntimeError::RegexOptions);
             }
             output.extend_from_slice(&input[cursor..start]);
-            output.extend_from_slice(replace(&subject, captures)?.as_bytes());
+            let replacement = if DEFER_CONVERSION {
+                replacements.next().expect("replacement for each match")
+            } else {
+                replace(&subject, captures)?
+            };
+            append(&mut output, replacement)?;
             cursor = end;
         }
         output.extend_from_slice(&input[cursor..]);

@@ -20,10 +20,12 @@ defmodule ExNative.Frontend.NativeHelperSelection do
       {"join", 2}, {"last", 1}, {"longest_common_prefix", 1},
       {"longest_common_suffix", 1}, {"match", 2}, {"match", 3},
       {"matches", 2}, {"matches", 3}, {"part", 2},
-      {"part", 3}, {"split", 2}, {"split", 3}
+      {"part", 3}, {"replace", 3}, {"replace", 4}, {"split", 2}, {"split", 3}
     ]},
     {"erlang_binary.ex", "String", [{"count", 2}]},
     {"string_unicode.ex", "String", [{"count", 2}, {"equivalent?", 2}, {"normalize", 2}]},
+    {"erlang_binary.ex", "String", [{"replace", 3}, {"replace", 4}]},
+    {"string_replace.ex", "String", [{"replace", 3}, {"replace", 4}]},
     {"unicode_error.ex", "List", [{"to_string", 1}, {"to_charlist", 1}]},
     {"unicode_error.ex", "String", [{"to_charlist", 1}]},
     {"unicode_error.ex", "UnicodeConversionError", [{"exception", 1}]},

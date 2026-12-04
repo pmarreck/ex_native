@@ -4612,9 +4612,11 @@ fn expression<'a>(
             rust.push_str("; let _replacement = ");
             expression(replacement, indices, rust, line, mappings, representation);
             if let Some((arity, body)) = callback {
-                write!(rust, "; _regex.replace_with(_subject, {global}, {arity}, |_regex_input, _regex_captures| Ok(").unwrap();
+                let defer_conversion = body.ty != Type::Binary;
+                write!(rust, "; _regex.replace_with::<_, {defer_conversion}>(_subject, {global}, {arity}, |_regex_input, _regex_captures| Ok(").unwrap();
                 expression(body, indices, rust, line, mappings, representation);
-                rust.push_str("))? }");
+                let append = iodata::append_element(body.ty, representation);
+                write!(rust, "), |_iodata, _source| {{ {append}; Ok(()) }})? }}").unwrap();
             } else {
                 write!(
                     rust,
@@ -6001,13 +6003,24 @@ fn expression<'a>(
         )
         .unwrap(),
         ExprKind::BifArgumentError { details, origin } => {
-            let error = sourced_error(
-                format!("RuntimeError::BifArgument({details:?})"),
-                origin.as_ref(),
-                &expr.span,
-                representation,
-            );
+            use crate::analysis::BifArgumentDetails;
+
+            let error = match details {
+                BifArgumentDetails::Literal(details) => {
+                    format!("RuntimeError::BifArgument({details:?})")
+                }
+                BifArgumentDetails::Computed(value) => {
+                    rust.push_str("{ let _details = ");
+                    expression(value, indices, rust, line, mappings, representation);
+                    rust.push_str("; ");
+                    "RuntimeError::ComputedBifArgument(_details.as_bytes().to_vec())".into()
+                }
+            };
+            let error = sourced_error(error, origin.as_ref(), &expr.span, representation);
             write!(rust, "return Err({error})").unwrap();
+            if matches!(details, BifArgumentDetails::Computed(_)) {
+                rust.push_str("; }");
+            }
         }
         ExprKind::RaiseKeyError { exception, origin } => {
             rust.push_str("{ let _exception = ");
@@ -9494,7 +9507,7 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
         ("CondClause", "cond_clause"),
         ("SystemLimit", "system_limit"),
         (
-            "NonAtomArgument | RuntimeError::MathArgument(..) | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..) | RuntimeError::BifArgument(_) | RuntimeError::InvalidChardata",
+            "NonAtomArgument | RuntimeError::MathArgument(..) | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..) | RuntimeError::BifArgument(_) | RuntimeError::ComputedBifArgument(_) | RuntimeError::InvalidChardata",
             "badarg",
         ),
         (
@@ -9819,7 +9832,7 @@ fn emit_actor_failures(
     }
     if let Some(layout) = failures.badarg {
         let reason = coerce("reason", layout, target, shapes);
-        writeln!(rust, r#"        RuntimeError::InvalidListLength | RuntimeError::BifArgument(_) | RuntimeError::TupleSizeType | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..) | RuntimeError::BitSizeType | RuntimeError::NonAtomArgument | RuntimeError::NonbinaryArgument | RuntimeError::BinaryPartTypeAndPosition | RuntimeError::InvalidBinaryPart | RuntimeError::ArgumentRange(..) => {{ let reason = crate::ExnShared::new(("badarg", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
+        writeln!(rust, r#"        RuntimeError::InvalidListLength | RuntimeError::BifArgument(_) | RuntimeError::ComputedBifArgument(_) | RuntimeError::TupleSizeType | RuntimeError::TupleElementType | RuntimeError::TupleElementIndex(..) | RuntimeError::BitSizeType | RuntimeError::NonAtomArgument | RuntimeError::NonbinaryArgument | RuntimeError::BinaryPartTypeAndPosition | RuntimeError::InvalidBinaryPart | RuntimeError::ArgumentRange(..) => {{ let reason = crate::ExnShared::new(("badarg", actor_source_stack(failure, false))); {reason} }},"#).unwrap();
     }
     if let Some(layout) = &failures.function_clause {
         let reason = coerce("reason", layout.reason, target, shapes);

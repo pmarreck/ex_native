@@ -91,6 +91,7 @@ enum RuntimeError {
     TypedBadBoolean(&'static str, Box<MatchExceptionTerm>),
     // A built-in function's badarg with Elixir's argument lines, or none.
     BifArgument(&'static str),
+    ComputedBifArgument(Vec<u8>),
     BadArgumentValue(String, Option<Box<MatchExceptionTerm>>),
     UnsupportedEtsMatchExpression,
     UnsupportedActorOption(&'static str),
@@ -236,6 +237,7 @@ impl RuntimeError {
             | Self::NonemptyList
             | Self::InvalidListLength
             | Self::BifArgument(_)
+            | Self::ComputedBifArgument(_)
             | Self::BadArgumentValue(..)
             | Self::InvalidBinaryPart
             | Self::SocketArgument
@@ -609,6 +611,13 @@ impl std::fmt::Display for RuntimeError {
                 write!(formatter, "** (ArgumentError) argument error: {value}")
             }
             Self::BifArgument(details) => write!(formatter, "** (ArgumentError) errors were found at the given arguments:\n\n{details}"),
+            Self::ComputedBifArgument(details) if details.is_empty() =>
+                formatter.write_str("** (ArgumentError) argument error"),
+            Self::ComputedBifArgument(details) => write!(
+                formatter,
+                "** (ArgumentError) errors were found at the given arguments:\n\n{}",
+                String::from_utf8_lossy(details),
+            ),
             Self::UnsupportedEtsMatchExpression => formatter.write_str("error[EXN-UNSUPPORTED]: ETS match specification expression is outside the supported native subset"),
             Self::UnsupportedActorOption(detail) => write!(formatter, "error[EXN-ACTOR-UNSUPPORTED]: {detail}"),
             Self::UnsupportedRuntimeInformation => formatter.write_str("error[EXN-ERTS-UNSUPPORTED]: system information item has no native adapter"),

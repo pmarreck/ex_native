@@ -381,6 +381,9 @@ pub enum Adapter {
     },
     Ets(EtsOperation),
     StringUnicodeFunction(&'static str),
+    StringReplace {
+        options: bool,
+    },
     RegistryFunction(&'static str),
     CompileBinaryPattern,
     BinaryPatternNeedles,
@@ -913,6 +916,8 @@ impl Adapter {
                     .map(|operation| Self::Filename { operation, path })
             }
             ("String", "count", 2) => Some(Self::StringUnicodeFunction("String.count/2")),
+            ("String", "replace", 3) => Some(Self::StringReplace { options: false }),
+            ("String", "replace", 4) => Some(Self::StringReplace { options: true }),
             ("Registry", "start_link", 1) => Some(Self::RegistryFunction("Registry.start_link/1")),
             ("Registry", "register", 3) => Some(Self::RegistryFunction("Registry.register/3")),
             ("Registry", "lookup", 2) => Some(Self::RegistryFunction("Registry.lookup/2")),
@@ -1501,6 +1506,8 @@ impl Adapter {
             Self::Filename { operation, path } => operation.name(path),
             Self::Ets(operation) => operation.name(),
             Self::StringUnicodeFunction(label) => label,
+            Self::StringReplace { options: false } => "String.replace/3",
+            Self::StringReplace { options: true } => "String.replace/4",
             Self::RegistryFunction(label) => label,
             Self::CompileBinaryPattern => "binary.compile_pattern/1",
             Self::BinaryPatternNeedles => "exnative_bif.binary_pattern_needles/2",
@@ -1998,6 +2005,7 @@ impl Adapter {
             Self::BinaryFunction(_) => "binary-library-function",
             Self::Filename { .. } => "filename",
             Self::StringUnicodeFunction(_) => "string-unicode-function",
+            Self::StringReplace { .. } => "string-replace",
             Self::CompileBinaryPattern | Self::BinaryPatternNeedles => "compiled-binary-pattern",
             Self::StringMyersDifference | Self::JaroSimilarity { .. } => "unicode-grapheme",
             Self::Regex(_) | Self::RegexNames | Self::RegexReplace { .. } => "regex",
@@ -2832,6 +2840,10 @@ impl TypedExpr {
             }
             | ExprKind::BadFunction(value)
             | ExprKind::BadBoolean { value, .. }
+            | ExprKind::BifArgumentError {
+                details: BifArgumentDetails::Computed(value),
+                ..
+            }
             | ExprKind::Raise(_, value, _)
             | ExprKind::EnvWrite { value, .. }
             | ExprKind::ErlangRaise { reason: value, .. }
@@ -3243,7 +3255,10 @@ impl TypedExpr {
             | ExprKind::BitOffset(_)
             | ExprKind::Map(_)
             | ExprKind::Cond(_)
-            | ExprKind::BifArgumentError { .. }
+            | ExprKind::BifArgumentError {
+                details: BifArgumentDetails::Literal(_),
+                ..
+            }
             | ExprKind::EmptyEnumeration
             | ExprKind::Struct(_) => (&[], &[], None),
         };
@@ -4096,7 +4111,7 @@ pub enum ExprKind {
     },
     /// A built-in function's badarg, reported with these argument lines.
     BifArgumentError {
-        details: String,
+        details: BifArgumentDetails,
         origin: Option<FunctionId>,
     },
     EmptyEnumeration,
@@ -4454,6 +4469,11 @@ pub enum ExprKind {
         last: Box<TypedExpr>,
         step: Option<Box<TypedExpr>>,
     },
+}
+
+pub enum BifArgumentDetails {
+    Literal(String),
+    Computed(Box<TypedExpr>),
 }
 
 #[derive(Clone)]
@@ -8401,7 +8421,7 @@ impl Analyzer<'_> {
                         span: argument.span.clone(),
                         ty: Type::Atom,
                         kind: ExprKind::BifArgumentError {
-                            details: String::new(),
+                            details: BifArgumentDetails::Literal(String::new()),
                             origin: None,
                         },
                     };
@@ -9040,6 +9060,11 @@ impl Analyzer<'_> {
                     .split_once('/')
                     .expect("registered string adapter arity");
                 let helper = FunctionId::new("ExNative.Native.StringUnicode", name, args.len());
+                return self.lower_call(helper, None, args.collect(), span);
+            }
+            Adapter::StringReplace { .. } => {
+                let helper =
+                    FunctionId::new("ExNative.Native.StringReplace", "replace", args.len());
                 return self.lower_call(helper, None, args.collect(), span);
             }
             Adapter::RegistryFunction(label) => {
@@ -10188,7 +10213,7 @@ impl Analyzer<'_> {
                     return Ok((
                         Type::Atom,
                         ExprKind::BifArgumentError {
-                            details: String::new(),
+                            details: BifArgumentDetails::Literal(String::new()),
                             origin: self.source_origin(),
                         },
                     ));
@@ -10591,7 +10616,9 @@ impl Analyzer<'_> {
                         span: name.span.clone(),
                         ty: Type::Atom,
                         kind: ExprKind::BifArgumentError {
-                            details: "  * 1st argument: not an atom\n".into(),
+                            details: BifArgumentDetails::Literal(
+                                "  * 1st argument: not an atom\n".into(),
+                            ),
                             origin: self.source_origin(),
                         },
                     };
@@ -10979,7 +11006,9 @@ impl Analyzer<'_> {
                             return Ok((
                                 Type::Atom,
                                 ExprKind::BifArgumentError {
-                                    details: "  * 1st argument: invalid time unit\n".into(),
+                                    details: BifArgumentDetails::Literal(
+                                        "  * 1st argument: invalid time unit\n".into(),
+                                    ),
                                     origin: self.source_origin(),
                                 },
                             ));
@@ -11031,7 +11060,7 @@ impl Analyzer<'_> {
                     return Ok((
                         Type::Atom,
                         ExprKind::BifArgumentError {
-                            details,
+                            details: BifArgumentDetails::Literal(details),
                             origin: self.source_origin(),
                         },
                     ));
@@ -12154,20 +12183,24 @@ impl Analyzer<'_> {
             }
             Adapter::BifArgumentError => {
                 let details = args.next().expect("resolved argument error details");
-                let ExprKind::Binary(bytes) = details.kind else {
-                    return Err(self.reject(
-                        "EXN-UNSUPPORTED",
-                        "exnative_bif.argument_error/1 requires a literal binary",
-                        &details.span,
-                    ));
+                let details = if let ExprKind::Binary(bytes) = details.kind {
+                    BifArgumentDetails::Literal(String::from_utf8(bytes).map_err(|_| {
+                        self.reject(
+                            "EXN-TYPE",
+                            "argument error details must be UTF-8",
+                            &details.span,
+                        )
+                    })?)
+                } else {
+                    if details.ty != Type::Binary {
+                        return Err(self.reject(
+                            "EXN-TYPE",
+                            "argument error details must be binary",
+                            &details.span,
+                        ));
+                    }
+                    BifArgumentDetails::Computed(Box::new(details))
                 };
-                let details = String::from_utf8(bytes).map_err(|_| {
-                    self.reject(
-                        "EXN-TYPE",
-                        "argument error details must be UTF-8",
-                        &details.span,
-                    )
-                })?;
                 self.record_capability("raise", adapter.name());
                 (
                     Type::Atom,
@@ -13362,12 +13395,8 @@ impl Analyzer<'_> {
             ty,
             kind,
         };
-        if body.ty != Type::Binary && !body.diverges() {
-            return Err(self.reject(
-                "EXN-TYPE",
-                "regex replacement callbacks must return binaries",
-                &replacement.span,
-            ));
+        if body.ty != Type::Binary {
+            self.record_capability("iodata", "Regex.replace callback");
         }
         self.record_capability("regex-replace-callback", "Regex.replace callback");
         Ok((arity, Box::new(body)))

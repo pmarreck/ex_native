@@ -6,6 +6,7 @@ defmodule ExNative.Native.ErlangBinary do
 
   @moduledoc false
   @compile {:no_warn_undefined, {:exnative_bif, :binary_pattern_needles, 2}}
+  @compile {:no_warn_undefined, {:exnative_bif, :argument_error, 1}}
 
   def at(binary, index)
       when is_binary(binary) and is_integer(index) and index >= 0 and index < byte_size(binary) do
@@ -192,6 +193,127 @@ defmodule ExNative.Native.ErlangBinary do
   end
 
   def split(_, _, _), do: :erlang.error(:badarg)
+
+  def replace(binary, pattern, replacement),
+    do: replace_checked(binary, pattern, replacement, [], false)
+
+  def replace(binary, pattern, replacement, options),
+    do: replace_checked(binary, pattern, replacement, options, true)
+
+  defp replace_checked(binary, pattern, replacement, options, include_options) do
+    if not (is_binary(replacement) or is_function(replacement, 1)), do: :erlang.error(:badarg)
+    {scope, global, insert} = replacement_options(options, {[], false, []})
+
+    hits =
+      if global do
+        matches(binary, pattern, scope)
+      else
+        case match(binary, pattern, scope) do
+          :nomatch -> []
+          position -> [position]
+        end
+      end
+
+    replace_hits(binary, hits, replacement, insert)
+  catch
+    :throw, :badopt -> replacement_error(binary, pattern, replacement, include_options, true)
+    _, _ -> replacement_error(binary, pattern, replacement, include_options, false)
+  end
+
+  defp replacement_error(subject, pattern, replacement, include_options, bad_option) do
+    first = if is_binary(subject), do: "", else: "  * 1st argument: not a binary\n"
+    second = pattern_error(pattern)
+    third =
+      if is_binary(replacement) or is_function(replacement, 1),
+        do: "",
+        else: "  * 3rd argument: not a valid replacement\n"
+
+    details = :erlang.iolist_to_binary([first, second, third])
+    options = if include_options and (bad_option or details === ""),
+      do: "  * 4th argument: invalid options\n",
+      else: ""
+
+    :exnative_bif.argument_error(:erlang.iolist_to_binary([details, options]))
+  end
+
+  defp pattern_error(pattern) do
+    alternatives(pattern)
+    ""
+  rescue
+    ArgumentError -> "  * 2nd argument: not a valid pattern\n"
+  end
+
+  defp replacement_options([], state), do: state
+
+  defp replacement_options([:global | options], {scope, _, insert}),
+    do: replacement_options(options, {scope, true, insert})
+
+  defp replacement_options([{:scope, {_, _}} = setting | options], {_, global, insert}),
+    do: replacement_options(options, {[setting], global, insert})
+
+  defp replacement_options([{:insert_replaced, offsets} | options], {scope, global, _}),
+    do: replacement_options(options, {scope, global, offsets})
+
+  defp replacement_options(_, _), do: throw(:badopt)
+
+  def replace_matches(binary, hits, replacement) when is_binary(replacement),
+    do: replace_parts(binary, hits, fn _ -> replacement end, 0, [])
+
+  def replace_matches(binary, hits, callback) when is_function(callback, 1),
+    do: replace_parts(binary, hits, callback, 0, [])
+
+  defp replace_hits(binary, hits, callback, _insert) when is_function(callback, 1),
+    do: replace_matches(binary, hits, callback)
+
+  defp replace_hits(binary, hits, replacement, []) when is_binary(replacement),
+    do: replace_matches(binary, hits, replacement)
+
+  defp replace_hits(binary, [], _replacement, true), do: binary
+
+  defp replace_hits(binary, hits, replacement, insert) when is_binary(replacement) do
+    size = byte_size(replacement)
+    offsets = if is_integer(insert), do: [insert], else: insert
+    validated = checked_offsets(offsets, size, [])
+    portions = replacement_slices(replacement, :lists.sort(validated), 0, [])
+    replace_parts(binary, hits, fn hit -> interleave(portions, hit, []) end, 0, [])
+  end
+
+  defp replace_hits(_, _, _, _), do: :erlang.error(:badarg)
+
+  defp checked_offsets([], _size, validated), do: validated
+
+  defp checked_offsets([index | rest], size, validated)
+       when is_integer(index) and index >= 0 and index <= size,
+       do: checked_offsets(rest, size, [index | validated])
+
+  defp checked_offsets(_, _, _), do: :erlang.error(:badarg)
+
+  defp replacement_slices(binary, [], from, reversed) do
+    trailing = part(binary, from, byte_size(binary) - from)
+    :lists.reverse([trailing | reversed])
+  end
+
+  defp replacement_slices(binary, [offset | offsets], from, reversed) do
+    piece = part(binary, from, offset - from)
+    replacement_slices(binary, offsets, offset, [piece | reversed])
+  end
+
+  defp interleave([last], _hit, reversed), do: :lists.reverse([last | reversed])
+
+  defp interleave([piece | rest], hit, reversed),
+    do: interleave(rest, hit, [hit, piece | reversed])
+
+  defp replace_parts(binary, [], _replacement, from, reversed) do
+    trailing = part(binary, from, byte_size(binary) - from)
+    :erlang.iolist_to_binary(:lists.reverse([trailing | reversed]))
+  end
+
+  defp replace_parts(binary, [{offset, length} | hits], from_replacement, from, reversed)
+       when is_integer(offset) and is_integer(length) do
+    between = part(binary, from, offset - from)
+    replaced = from_replacement.(part(binary, offset, length))
+    replace_parts(binary, hits, from_replacement, offset + length, [replaced, between | reversed])
+  end
 
   defp alternatives(pattern) when is_binary(pattern) and byte_size(pattern) > 0, do: [pattern]
 
