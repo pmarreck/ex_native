@@ -68,6 +68,32 @@ pub(super) fn build_prefix<'a>(
             rust.push_str("; ");
         }
     }
+    if owned_prefix.is_some()
+        && expr.ty == Type::Binary
+        && let [prefix, part] = parts.as_slice()
+        && prefix.value.ty == Type::Binary
+        && matches!(
+            prefix.kind,
+            BitPartKind::Slice(BitWidth::Remaining(1 | 2 | 4 | 8))
+        )
+        && part.value.ty == Type::Integer
+        && let BitPartKind::Integer(BitWidth::Constant(width), order) = part.kind
+        && (8..=64).contains(&width)
+        && width.is_multiple_of(8)
+    {
+        let function = if representation.bigint {
+            "append_aligned_integer"
+        } else {
+            "append_aligned_small_integer"
+        };
+        let little = little_endian(order);
+        write!(
+            rust,
+            "{function}(_segment_value0, _segment_value1, {width}, {little})? }}"
+        )
+        .unwrap();
+        return;
+    }
     rust.push_str("let mut _writer = ");
     let remaining = if let [prefix, remaining @ ..] = parts.as_slice()
         && prefix.value.ty == Type::Binary

@@ -12,6 +12,57 @@ fn one_byte_binary(byte: u8) -> Binary {
     Binary::Literal(&BYTES[index..index + 1])
 }
 
+#[inline(always)]
+fn append_aligned_small_integer(
+    binary: Binary,
+    value: i64,
+    width: usize,
+    little: bool,
+) -> Result<Binary, RuntimeError> {
+    let binary = match binary {
+        Binary::Buffer(mut buffer) => {
+            if let Some(bytes) = crate::ExnShared::get_mut(&mut buffer) {
+                let count = width / 8;
+                if bytes.len() > usize::MAX / 8 - count {
+                    return Err(RuntimeError::SystemLimit);
+                }
+                extend_integer_bytes(bytes, value, count, little)?;
+                return Ok(Binary::Buffer(buffer));
+            }
+            Binary::Buffer(buffer)
+        }
+        other => other,
+    };
+    let mut writer = BitWriter::from_binary(binary)?;
+    writer.small_integer(value, width, little)?;
+    Ok(writer.into_binary())
+}
+
+#[inline(always)]
+fn extend_integer_bytes(
+    bytes: &mut Vec<u8>,
+    value: i64,
+    count: usize,
+    little: bool,
+) -> Result<(), RuntimeError> {
+    if bytes.capacity() - bytes.len() < count {
+        grow_integer_bytes(bytes, count)?;
+    }
+    if little {
+        bytes.extend_from_slice(&(value as u64).to_le_bytes()[..count]);
+    } else {
+        bytes.extend_from_slice(&(value as u64).to_be_bytes()[8 - count..]);
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn grow_integer_bytes(bytes: &mut Vec<u8>, count: usize) -> Result<(), RuntimeError> {
+    bytes
+        .try_reserve(count)
+        .map_err(|_| RuntimeError::SystemLimit)
+}
+
 #[derive(Default)]
 struct BitWriter {
     bytes: Vec<u8>,
@@ -56,17 +107,7 @@ impl BitWriter {
     ) -> Result<(), RuntimeError> {
         // Whole bytes at a byte boundary are the common case for packets.
         if self.bits.is_multiple_of(8) && width.is_multiple_of(8) && width <= 64 {
-            let count = width / 8;
-            if self.bytes.capacity() - self.bytes.len() < count {
-                self.grow(count)?;
-            }
-            if little {
-                self.bytes
-                    .extend_from_slice(&(value as u64).to_le_bytes()[..count]);
-            } else {
-                self.bytes
-                    .extend_from_slice(&(value as u64).to_be_bytes()[8 - count..]);
-            }
+            extend_integer_bytes(&mut self.bytes, value, width / 8, little)?;
             self.bits += width;
             return Ok(());
         }
@@ -113,14 +154,7 @@ impl BitWriter {
         Ok(())
     }
 
-#[inline(never)]
-    fn grow(&mut self, count: usize) -> Result<(), RuntimeError> {
-        self.bytes
-            .try_reserve(count)
-            .map_err(|_| RuntimeError::SystemLimit)
-    }
-
-        fn reserve_bits(&mut self, width: usize) -> Result<usize, RuntimeError> {
+    fn reserve_bits(&mut self, width: usize) -> Result<usize, RuntimeError> {
         let start = self.bits;
         let end = start.checked_add(width).ok_or(RuntimeError::SystemLimit)?;
         let bytes = end.div_ceil(8);

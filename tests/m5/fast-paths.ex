@@ -87,6 +87,7 @@ defmodule NativeBinaryFastPaths do
     IO.inspect({base, left, right, again, base})
     <<_, rest::binary>> = base
     IO.inspect({rest, <<rest::binary, 7>>, rest, <<rest::binary, 8>>})
+    IO.inspect({build_little(3, base), build_little(2, rest), base, rest})
     odd = <<base::binary, 5::3>>
     IO.inspect({odd, bit_size(odd), <<odd::bitstring, 1::5>>})
     IO.inspect({build(0, <<>>), build(1, <<>>), <<>> <> <<>>, byte_size(build(4096, <<>>))})
@@ -99,6 +100,7 @@ defmodule NativeBinaryFastPaths do
     IO.inspect(aligned_fields(<<>>, 255, -128, 0, 0xFFFF_FFFF_FFFF_FFFF))
     wide = 1_180_591_620_717_411_303_424 + 12345
     IO.inspect({<<7, wide::72>>, <<7, wide::little-72>>, <<7, -wide::signed-72>>, <<7, wide::64>>})
+    IO.inspect({build_wide(2, <<>>, wide), build_wide(2, <<9>>, -wide)})
     # An aligned append after an unaligned one must still place its bits.
     IO.inspect({<< <<1::3>>::bitstring, 5::5, 0xABCD::16 >>, << <<1::4>>::bitstring, 0xABCD::16, 3::4 >>})
   end
@@ -119,6 +121,12 @@ defmodule NativeBinaryFastPaths do
 
   defp build(0, packet), do: packet
   defp build(n, packet), do: build(n - 1, <<packet::binary, rem(n * 257, 65536)::16>>)
+
+  defp build_little(0, packet), do: packet
+  defp build_little(n, packet), do: build_little(n - 1, <<packet::binary, (-n * 257)::little-signed-24>>)
+
+  defp build_wide(0, packet, _value), do: packet
+  defp build_wide(n, packet, value), do: build_wide(n - 1, <<packet::binary, value::little-64>>, value)
 
   defp fold(<<>>, sum), do: sum
   defp fold(<<value::16, tail::binary>>, sum), do: fold(tail, sum + value)

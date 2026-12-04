@@ -12,6 +12,23 @@ fn integer_low_byte(value: Integer) -> u8 {
     }
 }
 
+#[inline(always)]
+fn append_aligned_integer(
+    binary: Binary,
+    value: Integer,
+    width: usize,
+    little: bool,
+) -> Result<Binary, RuntimeError> {
+    match value {
+        Integer::Small(value) => append_aligned_small_integer(binary, value, width, little),
+        Integer::Big(value) => {
+            let mut writer = BitWriter::from_binary(binary)?;
+            writer.big_integer(value, width, little)?;
+            Ok(writer.into_binary())
+        }
+    }
+}
+
 impl BitWriter {
     #[inline(always)]
     fn integer(&mut self, value: Integer, width: usize, little: bool) -> Result<(), RuntimeError> {
