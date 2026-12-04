@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Read lock records from the fixture's temporary directory without
-# contacting their listening sockets. Mix 1.20 stores two 37-byte slots
-# after a selector byte. An unlocked record has port zero and no PID.
+# Read lock records and local listener state without connecting to sockets.
+# Mix 1.20 stores two 37-byte slots after a selector byte. An unlocked
+# record has port zero and no PID.
 set -uo pipefail
 
 describe_lock() {
@@ -28,7 +28,55 @@ describe_lock() {
     '
 }
 
+declare -A listeners=() first_claim=()
+read_listeners() {
+    local endpoint inode port entries
+    if ! entries=$(awk '$2 ~ /^0100007F:[0-9A-F]+$/ && $4 == "0A" && $10 ~ /^[1-9][0-9]*$/ {
+        print $2, $10
+    }' /proc/net/tcp 2>/dev/null); then
+        listener_table_available=false
+        return
+    fi
+    listener_table_available=true
+    if [[ -z $entries ]]; then return; fi
+    while read -r endpoint inode; do
+        port=$((16#${endpoint#*:}))
+        listeners[$port]=${listeners[$port]:+${listeners[$port]} }${inode}
+    done <<< "$entries"
+}
+
+report_listener() {
+    local label=$1 port=$2 pid=$3 link fd state=unconfirmed
+    local inodes=${listeners[$port]-}
+    local -a fds=()
+    if [[ -n $inodes ]]; then
+        for fd in "/proc/$pid/fd/"*; do
+            fds+=("$fd")
+            if ((${#fds[@]} >= 64)); then break; fi
+        done
+        while IFS= read -r -d '' link; do
+            if [[ $link =~ ^socket:\[([0-9]+)\]$ && " $inodes " == *" ${BASH_REMATCH[1]} "* ]]; then
+                state=observed
+                break
+            fi
+        done < <(readlink -z -- "${fds[@]}" 2>/dev/null)
+    elif "$listener_table_available"; then
+        inodes=none
+    else
+        inodes=unavailable
+    fi
+    printf 'Mix lock listener %s port=%s socket_inodes=%s recorded_pid=%s pid_fd=%s\n' \
+        "$label" "$port" "${inodes// /,}" "$pid" "$state"
+
+    if [[ -n ${first_claim[$port]-} ]]; then
+        printf 'Mix lock records share port=%s first=%s other=%s\n' "$port" "${first_claim[$port]}" "$label"
+    else
+        first_claim[$port]=$label
+    fi
+}
+
 count=0
+listeners_read=false
 for root in "${TMPDIR:?}/"mix_lock_user*; do
     [[ -d $root && ! -L $root ]] || continue
     for lock in "$root"/*; do
@@ -38,6 +86,15 @@ for root in "${TMPDIR:?}/"mix_lock_user*; do
         label=${record#"$TMPDIR/"}
         if summary=$(describe_lock "$record"); then
             printf 'Mix lock %s %s\n' "$label" "$summary"
+            if [[ $summary =~ ^port=([1-9][0-9]*)\ recorded_pid=([1-9][0-9]*)$ ]]; then
+                port=${BASH_REMATCH[1]}
+                pid=${BASH_REMATCH[2]}
+                if ! "$listeners_read"; then
+                    read_listeners
+                    listeners_read=true
+                fi
+                report_listener "$label" "$port" "$pid"
+            fi
         else
             printf 'Mix lock %s unreadable or unrecognized record\n' "$label"
         fi
