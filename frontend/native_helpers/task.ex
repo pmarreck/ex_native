@@ -132,6 +132,104 @@ defmodule ExNative.Std.Task do
     :erlang.exit({reason, {Task, :await_many, [tasks, timeout]}})
   end
 
+  def shutdown(task), do: shutdown(task, 5_000)
+  def shutdown(%Task{pid: nil} = task, _), do: ignore(task)
+
+  def shutdown(%Task{owner: owner, pid: worker, ref: reference} = task, mode)
+      when is_pid(worker) do
+    case owner === self() do
+      true -> shutdown_owned(task, worker, reference, mode)
+      false -> wrong_owner(task)
+    end
+  end
+
+  defp shutdown_owned(task, worker, reference, :brutal_kill) do
+    monitor = signal_shutdown(worker, :kill)
+    outcome = await_shutdown(worker, reference, monitor, :brutal_kill, :infinity)
+    shutdown_result(outcome, task, :brutal_kill)
+  end
+
+  defp shutdown_owned(task, worker, reference, timeout)
+       when timeout === :infinity or (is_integer(timeout) and timeout >= 0) do
+    monitor = signal_shutdown(worker, :shutdown)
+    outcome = await_shutdown(worker, reference, monitor, :graceful, timeout)
+    shutdown_result(outcome, task, timeout)
+  end
+
+  defp signal_shutdown(worker, signal) do
+    monitor = Process.monitor(worker)
+    caller = self()
+    token = make_ref()
+
+    guard = spawn(fn ->
+      caller_monitor = Process.monitor(caller)
+
+      receive do
+        {:shutdown_delivered, ^token} -> :ok
+        {:DOWN, ^caller_monitor, :process, ^caller, _} -> Process.exit(worker, signal)
+      end
+    end)
+
+    Process.unlink(worker)
+    Process.exit(worker, signal)
+    send(guard, {:shutdown_delivered, token})
+    monitor
+  end
+
+  defp await_shutdown(worker, reference, monitor, phase, timeout) do
+    case shutdown_signal(reference, monitor, phase, timeout) do
+      :deadline ->
+        Process.exit(worker, :kill)
+        shutdown_signal(reference, monitor, :timeout_kill, :infinity)
+
+      outcome ->
+        outcome
+    end
+  end
+
+  defp shutdown_signal(reference, monitor, phase, timeout) do
+    receive do
+      {:DOWN, ^monitor, :process, process, :noproc} ->
+        previous = original_task_exit(reference, process, phase)
+        prefer_task_reply(reference, previous)
+
+      {:DOWN, ^monitor, :process, process, reason} ->
+        Process.demonitor(reference, [:flush])
+        prefer_task_reply(reference, classified_shutdown(reason, process, phase))
+    after
+      timeout -> :deadline
+    end
+  end
+
+  defp original_task_exit(reference, process, phase) do
+    receive do
+      {:DOWN, ^reference, _, _, reason} -> classified_shutdown(reason, process, phase)
+    after
+      0 ->
+        Process.demonitor(reference, [:flush])
+        {:down, process, :noproc}
+    end
+  end
+
+  defp classified_shutdown(:shutdown, _, phase) when phase !== :brutal_kill, do: nil
+  defp classified_shutdown(:killed, _, :brutal_kill), do: nil
+  defp classified_shutdown(reason, process, _phase), do: {:down, process, reason}
+
+  defp prefer_task_reply(reference, otherwise) do
+    receive do
+      {^reference, reply} -> {:ok, reply}
+    after
+      0 -> otherwise
+    end
+  end
+
+  defp shutdown_result({:down, process, :noconnection}, task, mode) do
+    :erlang.exit({disconnect_reason(process), {Task, :shutdown, [task, mode]}})
+  end
+
+  defp shutdown_result({:down, _, reason}, _task, _mode), do: {:exit, reason}
+  defp shutdown_result(result, _task, _mode), do: result
+
   def yield(task), do: yield(task, 5000)
 
   def yield(%Task{owner: owner, ref: reference} = task, timeout)

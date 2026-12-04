@@ -94,7 +94,7 @@ defmodule ExNative.Frontend.NativeHelperSelection do
       {"update_value", 3}, {"meta", 2}, {"put_meta", 3}, {"delete_meta", 2},
       {"dispatch", 3}, {"dispatch", 4}, {"count_select", 2}, {"select", 2}, {"lock", 3}]},
     {"registry_lock.ex", "Registry", [{"lock", 3}]},
-    {"task.ex", "Task", [{"await_many", 1}, {"await_many", 2}]},
+    {"task.ex", "Task", [{"await_many", 1}, {"await_many", 2}, {"shutdown", 1}, {"shutdown", 2}]},
     {"task.ex", "Task", [
       {"async", 1}, {"await", 1}, {"await", 2}, {"completed", 1}, {"ignore", 1}, {"yield", 1}, {"yield", 2}
     ]},

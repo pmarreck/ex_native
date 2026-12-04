@@ -1134,7 +1134,7 @@ impl Analyzer<'_> {
                 plan.exact(subject, literal, span);
             }
             PatternNode::Tuple { items } => {
-                let Some(fields) = self.tuple_items(subject, plan, span, items) else {
+                let Some(fields) = self.tuple_items(subject, plan, span, items, outer) else {
                     return Ok(false);
                 };
                 for (item, field) in items.iter().zip(fields) {
@@ -1188,11 +1188,30 @@ impl Analyzer<'_> {
         plan: &mut PatternPlan,
         span: &Span,
         items: &[Pattern],
+        outer: &[(u32, Type)],
     ) -> Option<Vec<Subject>> {
         let arity = items.len();
         let tag = items.first().and_then(pattern_atom);
+        // Discard incompatible tuple alternatives before joining their fields.
+        // A reference pin cannot select the payload of an atom-tagged message.
+        let pinned: Vec<_> = items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| {
+                let PatternNode::Pin {
+                    version: Some(version),
+                } = &item.node
+                else {
+                    return None;
+                };
+                outer
+                    .iter()
+                    .find_map(|(key, ty)| (key == version).then_some((index, *ty)))
+            })
+            .collect();
         let accepts = |ty, shapes: &Shapes| {
-            matches!(shapes.get(ty), Some(Shape::Tuple(fields)) if fields.len() == arity)
+            matches!(shapes.get(ty), Some(Shape::Tuple(fields)) if fields.len() == arity
+                && pinned.iter().all(|&(index, expected)| shapes.may_match_exactly(expected, fields[index])))
                 && tag.is_none_or(|tag| shapes.may_have_tuple_tag(subject.ty, ty, tag))
         };
         let members: Vec<_> = self
