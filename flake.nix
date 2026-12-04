@@ -2186,6 +2186,8 @@
         "NativeStandardInputContract.public_reads/0" bigintVendor;
       actorInputApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "standard_input"
         "NativeStandardInputContract.actors/0" { actorVendor = actorBigintVendor; };
+      processIOInputApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "process_io_input"
+        "NativeProcessIOInputContract.main/0" { actorVendor = actorBigintVendor; };
       standardInputEvidence = pkgs.runCommand "exnative-standard-input-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2234,12 +2236,24 @@
           exec 3>&- 4>&-
           test ! -s "$out/$label.stderr"
         }
+        mkdir "$out/process-io-input"
         for workers in 1 2 4; do
           ERL_FLAGS="+S $workers:$workers" coordinated_input "beam-$workers" timeout 120 elixir \
             -r ${./tests/stdlib/prerequisites/standard_input.ex} -e 'NativeStandardInputContract.actors()'
           coordinated_input "native-$workers" timeout 120 env -i PATH=/unavailable \
             EXN_WORKER_THREADS="$workers" ${actorInputApp}
           diff -u "$out/beam-$workers.reply" "$out/native-$workers.reply"
+          prefix="$out/process-io-input/$workers"
+          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
+            -r ${./tests/stdlib/prerequisites/process_io_input.ex} \
+            -e 'NativeProcessIOInputContract.main()' > "$prefix.beam" 2> "$prefix.beam.stderr"
+          test ! -s "$prefix.beam.stderr"
+          if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processIOInputApp} \
+            > "$prefix.native" 2> "$prefix.native.stderr" || [[ -s "$prefix.native.stderr" ]]; then
+            cat "$prefix.native.stderr" >&2
+            exit 1
+          fi
+          diff -u "$prefix.beam" "$prefix.native"
         done
         report=${standardInputApp.src}/reachability.json
         jq -e '
@@ -2266,6 +2280,13 @@
         jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' \
           ${actorInputApp.src}/reachability.json
         cp ${actorInputApp.src}/reachability.json "$out/actor.reachability.json"
+        report=${processIOInputApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.functions | has("IO.gets/1") and has("IO.getn/3") and has("io.get_line/2") and has("io.get_chars/3")) and
+          (.adapters | has("exnative_bif.io_input_device/1"))
+        ' "$report"
+        cp "$report" "$out/process-io-input/reachability.json"
       '';
       binaryInputApps = builtins.listToAttrs (map (entry: {
         name = entry;

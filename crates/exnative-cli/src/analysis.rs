@@ -231,6 +231,7 @@ pub enum Adapter {
     },
     ActorSelf,
     ActorGroupLeader,
+    IoInputDevice,
     ActorSetGroupLeader {
         elixir: bool,
     },
@@ -753,6 +754,7 @@ impl Adapter {
             ("gen_udp", name, arity) => UdpAdapter::resolve(name, arity).map(Self::Udp),
             ("erlang" | "Kernel", "self", 0) => Some(Self::ActorSelf),
             ("erlang", "group_leader", 0) => Some(Self::ActorGroupLeader),
+            ("exnative_bif", "io_input_device", 1) => Some(Self::IoInputDevice),
             ("erlang", "group_leader", 2) => Some(Self::ActorSetGroupLeader { elixir: false }),
             ("Process", "group_leader", 2) => Some(Self::ActorSetGroupLeader { elixir: true }),
             ("erlang" | "Kernel", "node", 0) => Some(Self::Node { argument: false }),
@@ -1730,6 +1732,7 @@ impl Adapter {
             Self::ForeignWithHandle => "ExNative.FFI.with_handle/4",
             Self::ActorSelf => "erlang.self/0",
             Self::ActorGroupLeader => "erlang.group_leader/0",
+            Self::IoInputDevice => "exnative_bif.io_input_device/1",
             Self::ActorSetGroupLeader { elixir: false } => "erlang.group_leader/2",
             Self::ActorSetGroupLeader { elixir: true } => "Process.group_leader/2",
             Self::Node { argument: false } => "erlang.node/0",
@@ -2133,6 +2136,7 @@ impl Adapter {
             Self::Extremum { .. } => "comparison",
             Self::ForeignCall | Self::ForeignSharedCall | Self::ForeignWithHandle => "c-ffi",
             Self::Node { .. } => "node",
+            Self::IoInputDevice => "io-input-device",
             Self::Ets(_)
             | Self::ActorSelf
             | Self::ActorGroupLeader
@@ -2938,6 +2942,7 @@ impl TypedExpr {
             }
             | ExprKind::Raise(_, value, _)
             | ExprKind::EnvWrite { value, .. }
+            | ExprKind::ActorIoInputDevice { value, .. }
             | ExprKind::ErlangRaise { reason: value, .. }
             | ExprKind::CharlistGrapheme { value, .. }
             | ExprKind::UnicodeGrapheme { value, .. }
@@ -3829,6 +3834,10 @@ pub enum ExprKind {
     },
     ActorSelf,
     ActorGroupLeader,
+    ActorIoInputDevice {
+        value: Box<TypedExpr>,
+        pid: Type,
+    },
     ActorSetGroupLeader {
         first: Box<TypedExpr>,
         second: Box<TypedExpr>,
@@ -10748,6 +10757,21 @@ impl Analyzer<'_> {
             Adapter::ActorGroupLeader => {
                 self.record_capability("process-group-leader", adapter.name());
                 (self.shapes.actor_pid(), ExprKind::ActorGroupLeader)
+            }
+            Adapter::IoInputDevice => {
+                let value = args.next().expect("resolved input device");
+                if self.target != Target::Actor {
+                    return Ok((value.ty, value.kind));
+                }
+                self.record_capability("process-group-leader", adapter.name());
+                let pid = self.shapes.actor_pid();
+                (
+                    self.shapes.union([Type::Atom, pid]),
+                    ExprKind::ActorIoInputDevice {
+                        value: Box::new(value),
+                        pid,
+                    },
+                )
             }
             Adapter::ActorSetGroupLeader { elixir } => {
                 self.record_capability("process-group-leader", adapter.name());

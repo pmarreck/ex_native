@@ -777,6 +777,11 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
     }
 
     #[cfg(feature = "actor-group-leader")]
+    pub fn is_standard_io(&self, pid: ActorId) -> bool {
+        pid.runtime == self.system.identity && pid.process == STANDARD_GROUP_LEADER
+    }
+
+    #[cfg(feature = "actor-group-leader")]
     pub fn set_group_leader(&self, target: ActorId, leader: ActorId) -> bool {
         if target.runtime != self.system.identity || leader.runtime != self.system.identity {
             return false;

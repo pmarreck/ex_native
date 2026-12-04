@@ -639,6 +639,7 @@ impl Proof<'_> {
             | ExprKind::DynamicTupleSet(_)
             | ExprKind::ProcessInfo(_)
             | ExprKind::ActorSetGroupLeader { .. }
+            | ExprKind::ActorIoInputDevice { .. }
             | ExprKind::SystemInfo(_)
             | ExprKind::WorkingDirectory(_)
             | ExprKind::HomeDirectory { .. }

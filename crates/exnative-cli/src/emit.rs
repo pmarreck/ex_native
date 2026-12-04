@@ -3639,6 +3639,38 @@ fn expression<'a>(
         }
         ExprKind::ActorSelf => rust.push_str("_actor.pid()"),
         ExprKind::ActorGroupLeader => rust.push_str("_actor.group_leader()"),
+        ExprKind::ActorIoInputDevice { value, pid } => {
+            rust.push_str("{ let _device = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let shapes = representation.shapes;
+            let standard_io = coerce(r#""standard_io""#, Type::Atom, expr.ty, shapes);
+            let standard_error = coerce(r#""standard_error""#, Type::Atom, expr.ty, shapes);
+            let missing = coerce(r#""undefined""#, Type::Atom, expr.ty, shapes);
+            let endpoint = coerce("_endpoint", *pid, expr.ty, shapes);
+            let by_pid = format!(
+                "if _actor.is_standard_io(_endpoint) {{ {standard_io} }} else {{ {endpoint} }}"
+            );
+            let resolved =
+                references::variants("&_device", value.ty, "_candidate", shapes, |device, ty| {
+                    if ty == Type::Atom {
+                        format!(
+                            r#"match *({device}) {{
+                            "standard_io" => {{ let _endpoint = _actor.group_leader(); {by_pid} }},
+                            "standard_error" => {standard_error},
+                            name => match _actor.whereis(name) {{
+                                Some(_endpoint) => {endpoint},
+                                None => {missing},
+                            }},
+                        }}"#
+                        )
+                    } else if ty == *pid {
+                        format!("{{ let _endpoint = *({device}); {by_pid} }}")
+                    } else {
+                        missing.clone()
+                    }
+                });
+            write!(rust, "; {resolved} }}").unwrap();
+        }
         ExprKind::ActorSetGroupLeader {
             first,
             second,
