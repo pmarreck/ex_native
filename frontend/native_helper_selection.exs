@@ -85,7 +85,9 @@ defmodule ExNative.Frontend.NativeHelperSelection do
       {"update_value", 3}, {"meta", 2}, {"put_meta", 3}, {"delete_meta", 2},
       {"dispatch", 3}, {"dispatch", 4}, {"count_select", 2}, {"select", 2}, {"lock", 3}]},
     {"registry_lock.ex", "Registry", [{"lock", 3}]},
-    {"task.ex", "Task", [{"async", 1}, {"await", 1}, {"await", 2}, {"completed", 1}]},
+    {"task.ex", "Task", [
+      {"async", 1}, {"await", 1}, {"await", 2}, {"completed", 1}, {"ignore", 1}, {"yield", 1}, {"yield", 2}
+    ]},
     {"enum_take.ex", "Enum", [{"take", 2}]},
     {"enum_consumers.ex", "Enum", :any},
     {"enum_consumers.ex", "OptionParser", [{"to_argv", 1}, {"to_argv", 2}]},

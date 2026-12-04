@@ -913,7 +913,15 @@ impl Shapes {
         types: impl IntoIterator<Item = (Type, Option<&'a str>)>,
     ) -> Type {
         let mut members: BTreeMap<Type, Option<BTreeSet<String>>> = BTreeMap::new();
+        let mut recursive_exit = None;
         for (ty, explicit_tag) in types {
+            let tagged_type = match self.recursive_actor_exit_body(ty) {
+                Some(body) if explicit_tag.is_none() => {
+                    recursive_exit = Some((ty, body));
+                    body
+                }
+                _ => ty,
+            };
             for &member in self.alternatives(&ty) {
                 let tags = if let Some(tag) = explicit_tag {
                     debug_assert!(
@@ -921,7 +929,7 @@ impl Shapes {
                     );
                     Some(BTreeSet::from([tag.to_owned()]))
                 } else {
-                    self.tuple_tags(ty, member).cloned()
+                    self.tuple_tags(tagged_type, member).cloned()
                 };
                 members
                     .entry(member)
@@ -932,6 +940,19 @@ impl Shapes {
                     })
                     .or_insert(tags);
             }
+        }
+        // A monitor receive can join a recursive exit with an ordinary message
+        // whose reason is already covered. Keep the recursive name when the
+        // join adds no alternatives or tags.
+        if let Some((slot, body)) = recursive_exit
+            && members.len() == self.alternatives(&body).len()
+            && self.alternatives(&body).iter().all(|&member| {
+                members
+                    .get(&member)
+                    .is_some_and(|tags| tags.as_ref() == self.tuple_tags(body, member))
+            })
+        {
+            return slot;
         }
         let types: Vec<_> = members.keys().copied().collect();
         match types.as_slice() {

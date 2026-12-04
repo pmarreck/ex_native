@@ -2092,6 +2092,34 @@
           ${recursiveExitInspectionApp.src}/reachability.json
         cp ${recursiveExitInspectionApp.src}/reachability.json "$out/inspect-exit.reachability.json"
       '';
+      taskYieldIgnoreApp = applicationTargetWith "actor" ./tests/stdlib/native "task_yield_ignore"
+        "NativeTaskYieldIgnoreContract.main/0" { actorVendor = actorBigintVendor; };
+      taskYieldIgnoreEvidence = pkgs.runCommand "exnative-task-yield-ignore-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        for workers in 1 2 4; do
+          prefix="$out/$workers"
+          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir -r ${./tests/stdlib/native/task_yield_ignore.ex} \
+            -e 'NativeTaskYieldIgnoreContract.main()' > "$prefix.beam" 2> "$prefix.beam.stderr"
+          test ! -s "$prefix.beam.stderr"
+          if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${taskYieldIgnoreApp} \
+            > "$prefix.native" 2> "$prefix.native.stderr" || [[ -s "$prefix.native.stderr" ]]; then
+            cat "$prefix.native.stderr" >&2
+            exit 1
+          fi
+          diff -u "$prefix.beam" "$prefix.native"
+        done
+        report=${taskYieldIgnoreApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.functions | has("Task.yield/1") and has("Task.yield/2") and has("Task.ignore/1")) and
+          (.adapters | has("erlang.monitor/3") and has("erlang.demonitor/2") and has("erlang.unlink/1"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       standardInputApp = applicationFor ./tests/stdlib/prerequisites "standard_input"
         "NativeStandardInputContract.main/0" bigintVendor;
       malformedInputApp = applicationFor ./tests/stdlib/prerequisites "standard_input"
@@ -5293,7 +5321,7 @@
         inherit etsTablesEvidence;
         inherit registryUniqueEvidence;
         inherit registryDuplicateEvidence registryKeyPartitionEvidence;
-        inherit taskLifecycleEvidence taskAwaitEvidence standardInputEvidence binaryInputEvidence;
+        inherit taskLifecycleEvidence taskAwaitEvidence taskYieldIgnoreEvidence standardInputEvidence binaryInputEvidence;
         inherit registryListenersEvidence;
         inherit registryLockEvidence registryTypedLockEvidence;
         inherit processTimerEvidence;

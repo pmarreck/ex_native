@@ -4961,6 +4961,7 @@ fn lower_functions<'a>(
     let mut env_layouts = BTreeMap::new();
     let mut return_layouts = ReturnLayouts::new();
     let mut actor_message = None;
+    let mut mailbox_exit = None;
     let mut ets_row = None;
     let mut actor_exit = Type::Atom;
     let mut server_requests = BTreeSet::<gen_server::Request>::new();
@@ -5195,10 +5196,17 @@ fn lower_functions<'a>(
                 Some(body) if refined_exit == Type::Atom => body,
                 _ => refined_exit,
             };
+            // Receives read the prior mailbox, whose exit layout can lag the
+            // current approximation by one pass.
             let introduces_exit_cycle = bound_exit.is_none()
-                && actor_exit != Type::Atom
                 && refined_exit != actor_exit
-                && analyzer.shapes.layout_contains(refined_exit, actor_exit);
+                && std::iter::once(actor_exit)
+                    .chain(mailbox_exit)
+                    .any(|layout| {
+                        layout != Type::Atom
+                            && layout != refined_exit
+                            && analyzer.shapes.layout_contains(refined_exit, layout)
+                    });
             if refined != actor_message || refined_exit != previous_exit {
                 remaining -= 1;
                 if remaining == 0 {
@@ -5212,8 +5220,10 @@ fn lower_functions<'a>(
                 if introduces_exit_cycle {
                     actor_exit = shapes.reserve_recursive_actor_exit(refined_exit);
                     actor_message = None;
+                    mailbox_exit = None;
                 } else {
                     actor_message = refined;
+                    mailbox_exit = actor_message.map(|_| actor_exit);
                     if bound_exit.is_some() {
                         shapes.bind_recursive_actor_exit(actor_exit, refined_exit);
                     } else {
@@ -5510,7 +5520,11 @@ impl Analyzer<'_> {
         }
 
         let file = self.shapes.list(Some(Type::Integer));
-        let error_info = self.shapes.map(Some((Type::Atom, Type::Atom)));
+        let error_info = self.shapes.map_literal(
+            Some((Type::Atom, Type::Atom)),
+            Some(BTreeMap::from([("module".into(), Type::Atom)])),
+            false,
+        );
         let location_value = self.shapes.union([file, Type::Integer, error_info]);
         let property = self.shapes.tuple(vec![Type::Atom, location_value]);
         let location = self.shapes.list(Some(property));
