@@ -22,6 +22,7 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 - [ ] Complete the Erlang and ERTS runtime prerequisites for the remaining Elixir standard-library APIs, following the dependency inventory in pinned source and native verification (first goal, owner direction 2026-12-02, context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [ ] Finish the Erlang prerequisites for String, including Unicode chardata, and qualify the public String routes that consume the binary and normalization adapters (context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [ ] Finish Registry's unique and duplicate ETS routes, including selection, dispatch, locks, and cleanup (context: docs/plan_context/elixir-stdlib-dependencies.md).
+	- [ ] Make actor exit layouts converge when a process wraps a received failure reason, then qualify Task.await/1,2 against pinned BEAM (context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [x] Qualify String UTF-8 validation, invalid-byte repair, and byte slicing (187 Nix and five host checks passed in 25m15s, done 2026-12-04 00:55 EST, commit 8e7c751).
 	- [x] Qualify stepped and legacy grapheme ranges in String.slice/2 (185 Nix and five host checks passed in 23m36s, done 2026-12-04 00:29 EST, commit f1ed14c).
 	- [x] Qualify native Erlang binary replacement and public String replacement, including callback iodata and standalone normalization (183 Nix and five host checks passed in 20m18s, done 2026-12-04 00:05 EST, commit 574d6da).
