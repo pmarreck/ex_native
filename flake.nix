@@ -808,6 +808,31 @@
         "NativeStringEdgesContract.main/0" bigintVendor;
       stringEdgesBare = applicationFor ./tests/stdlib/prerequisites "string_edges"
         "NativeStringEdgesContract.bare/0" bigintVendor;
+      stringPaddingApp = applicationFor ./tests/stdlib/prerequisites "string_padding"
+        "NativeStringPaddingContract.main/0" bigintGraphemeVendor;
+      stringPaddingEvidence = pkgs.runCommand "exnative-string-padding-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_padding.ex} \
+          -e 'NativeStringPaddingContract.main()' > "$out/beam.out" 2> "$out/beam.stderr"
+        test ! -s "$out/beam.stderr"
+        timeout 120 env -i PATH=/unavailable ${stringPaddingApp} \
+          > "$out/native.out" 2> "$out/native.stderr"
+        test ! -s "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        report=${stringPaddingApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.functions | has("String.pad_leading/2") and has("String.pad_leading/3") and
+           has("String.pad_trailing/2") and has("String.pad_trailing/3")) and
+          (.adapters | has("String.length/1") and has("String.graphemes/1") and has("binary.copy/2"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       stringEdgesEvidence = pkgs.runCommand "exnative-string-edges-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -4996,7 +5021,7 @@
         inherit unicodeTitlecaseEvidence;
         inherit stringCapitalizeEvidence;
         inherit binaryDeviceEvidence ioWriteEvidence stringEdgesEvidence nestedCodepointEvidence;
-        inherit stringCharacterTraitsEvidence;
+        inherit stringCharacterTraitsEvidence stringPaddingEvidence;
         inherit stdlibInventory elixirStdlibInventory;
         inherit processAliasEvidence;
         inherit processMonitorEvidence;

@@ -27,6 +27,7 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"erlang_binary.ex", "String", [{"replace", 3}, {"replace", 4}]},
     {"string_replace.ex", "String", [{"replace", 3}, {"replace", 4}]},
     {"string_edges.ex", "String", [{"replace_leading", 3}, {"replace_trailing", 3}, {"replace_suffix", 3}]},
+    {"string_edges.ex", "String", [{"pad_leading", 2}, {"pad_leading", 3}, {"pad_trailing", 2}, {"pad_trailing", 3}]},
     {"erlang_binary.ex", "String", [{"splitter", 2}, {"splitter", 3}]},
     {"string_splitter.ex", "String", [{"splitter", 2}, {"splitter", 3}]},
     {"string_unicode.ex", "String", [{"slice", 2}]},
