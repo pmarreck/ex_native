@@ -66,6 +66,8 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"io_chardata.ex", "File", [{"read", 1}, {"read", 2}, {"ls", 0}, {"ls", 1}]},
     {"io_chardata.ex", "File", [{"read!", 1}, {"read!", 2}, {"ls!", 0}, {"ls!", 1}]},
     {"io_chardata.ex", "IO", [{"chardata_to_string", 1}]},
+    {"binary_device.ex", "IO", [{"binwrite", 1}, {"binwrite", 2}]},
+    {"binary_device.ex", "file", [{"write", 2}]},
     {"registry.ex", "Registry",
      [{"start_link", 1}, {"register", 3}, {"lookup", 2}, {"unregister", 2},
       {"keys", 2}, {"values", 3}, {"count", 1}, {"match", 3}, {"match", 4},

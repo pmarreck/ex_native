@@ -285,6 +285,7 @@ pub enum Adapter {
     Puts {
         device: bool,
     },
+    StandardFileWrite,
     WriteChars {
         device: bool,
         string_chars: bool,
@@ -688,6 +689,7 @@ impl Adapter {
             ("ExNative.FFI", "with_handle", 4) => Some(Self::ForeignWithHandle),
             ("IO", "puts", 1) => Some(Self::Puts { device: false }),
             ("IO", "puts", 2) => Some(Self::Puts { device: true }),
+            ("file", "write", 2) => Some(Self::StandardFileWrite),
             ("IO", "write", arity @ (1 | 2)) => Some(Self::WriteChars {
                 device: arity == 2,
                 string_chars: true,
@@ -1458,6 +1460,7 @@ impl Adapter {
         match self {
             Self::Puts { device: false } => "IO.puts/1",
             Self::Puts { device: true } => "IO.puts/2",
+            Self::StandardFileWrite => "file.write/2",
             Self::WriteChars {
                 device,
                 string_chars,
@@ -1981,6 +1984,7 @@ impl Adapter {
 
     pub fn capability(self) -> &'static str {
         match self {
+            Self::StandardFileWrite => "binary-standard-device-output",
             Self::Puts { device: false } | Self::WriteChars { device: false, .. } => "stdout",
             Self::Puts { device: true } | Self::WriteChars { device: true, .. } => {
                 "explicit-io-device"
@@ -8381,6 +8385,22 @@ impl Analyzer<'_> {
             }
             Adapter::Math(MathFunction::Libm { function, .. }) => {
                 (Type::Float, ExprKind::Math(function, args.collect()))
+            }
+            Adapter::StandardFileWrite => {
+                let arguments: Vec<_> = args.collect();
+                let device = &arguments[0];
+                if !matches!(
+                    &device.kind,
+                    ExprKind::Atom(name) if matches!(name.as_str(), "standard_io" | "standard_error")
+                ) {
+                    return Err(self.reject(
+                        "EXN-UNSUPPORTED",
+                        "native :file.write/2 requires a literal :standard_io or :standard_error device",
+                        &device.span,
+                    ));
+                }
+                let helper = FunctionId::new("ExNative.Native.BinaryDevice", "file_write", 2);
+                return self.lower_call(helper, None, arguments, span);
             }
             Adapter::Puts { device } | Adapter::WriteChars { device, .. } => {
                 let newline = matches!(adapter, Adapter::Puts { .. });

@@ -808,6 +808,34 @@
         "NativeIoWriteContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
       bareIoWriteApp = applicationFor ./tests/stdlib/prerequisites "io_write"
         "NativeIoWriteContract.bare/0" bigintVendor;
+      binaryDeviceApp = applicationFor ./tests/stdlib/prerequisites "binary_device"
+        "NativeBinaryDeviceContract.main/0" bigintVendor;
+      binaryDeviceBare = applicationFor ./tests/stdlib/prerequisites "binary_device"
+        "NativeBinaryDeviceContract.bare/0" null;
+      binaryDeviceEvidence = pkgs.runCommand "exnative-binary-device-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/binary_device.ex} \
+          -e 'NativeBinaryDeviceContract.main()' > "$out/beam.out" 2>"$out/beam.stderr"
+        timeout 120 env -i PATH=/unavailable ${binaryDeviceApp} \
+          > "$out/native.out" 2>"$out/native.stderr"
+        cmp "$out/beam.out" "$out/native.out"
+        cmp "$out/beam.stderr" "$out/native.stderr"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/binary_device.ex} \
+          -e 'NativeBinaryDeviceContract.bare()' > "$out/beam-bare.out"
+        timeout 120 env -i PATH=/unavailable ${binaryDeviceBare} > "$out/native-bare.out"
+        cmp "$out/beam-bare.out" "$out/native-bare.out"
+        for report in ${binaryDeviceApp.src}/reachability.json ${binaryDeviceBare.src}/reachability.json; do
+          jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.functions | has("IO.binwrite/1") and has("IO.binwrite/2")) and
+            (.adapters | has("unicode.characters_to_binary/3"))' "$report"
+        done
+        cp ${binaryDeviceApp.src}/reachability.json "$out/reachability.json"
+        jq -e '.adapters | has("file.write/2")' "$out/reachability.json"
+      '';
       ioWriteEvidence = pkgs.runCommand "exnative-io-write-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -4827,7 +4855,7 @@
         inherit unicodeGraphemeEvidence;
         inherit unicodeTitlecaseEvidence;
         inherit stringCapitalizeEvidence;
-        inherit ioWriteEvidence;
+        inherit binaryDeviceEvidence ioWriteEvidence;
         inherit stdlibInventory elixirStdlibInventory;
         inherit processAliasEvidence;
         inherit processMonitorEvidence;
