@@ -508,3 +508,9 @@ change. Tests per order are the unit tests in each template (order at sizes
 0, 1, 2, 3, 15 to 18, 100 and 1000, replacement and clone behavior, exact hash
 collisions); only the insertion order is reachable from a built program until
 the flag exists.
+
+## Shared wide-map updates
+
+Pinned OTP 28.5.0.8 shares the key tuple for a small exact map update and copies only the affected branch of a wide map's hash trie. It also reuses the whole map for replacement with the identical term. The follow-up measured 162 checksum-verified launches at one CPU while the correctness suite shared the host. In the paired prototype cohort, a shared 66-entry outer map took 32.560 ms on the unchanged native build, 19.529 ms with chunk sharing, and 12.835 ms on precompiled BEAM. The prototype also increased the deep literal workload from 20.536 to 42.334 ms. Its generic entry lookup and indexing added work to the small-map path, so the patch stays isolated. The next experiment can retain direct flat access and introduce sharing inside the indexed representation, then check wide reads, unique writes, insertions, removals, and actor behavior. [Pinned source, prototype, and samples](../local/elixir-stdlib-prerequisites/runtime-performance/map-path-beam-followup/final.md)
+
+The same study reproduced four public compatibility gaps on the integrated emitter and the later clock-arguments candidate. Mixed dot and bracket `put_in/2` and `update_in/2` reject `Access.get_and_update/3`. Runtime key-list `Kernel.put_in/3` and `Kernel.update_in/3` reject their public entry points. All four produce the same updated map on pinned BEAM. [Minimal cases and diagnostics](../local/elixir-stdlib-prerequisites/runtime-performance/map-path-beam-followup/final.md#dynamic-path-coverage)
