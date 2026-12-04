@@ -125,11 +125,19 @@ defmodule ExNative.Frontend.NativeHelperSelection do
       collect(definition.implementation, references)
     end)
 
-    for {file, module, methods} <- @helpers,
-        {:ok, present} <- [Map.fetch(references, module)],
-        methods == :any or Enum.any?(methods, &MapSet.member?(present, &1)),
-        uniq: true,
-        do: file
+    files =
+      for {file, module, methods} <- @helpers,
+          {:ok, present} <- [Map.fetch(references, module)],
+          methods == :any or Enum.any?(methods, &MapSet.member?(present, &1)),
+          uniq: true,
+          do: file
+
+    # The IO helper delegates list input to List.to_string/1.
+    if "io_chardata.ex" in files and "unicode_error.ex" not in files do
+      files ++ ["unicode_error.ex"]
+    else
+      files
+    end
   end
 
   defp collect(%{kind: "call", module: module, name: name, args: args} = node, references)

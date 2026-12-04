@@ -38,3 +38,72 @@ defmodule ExNative.Std.UnicodeConversionError do
 
   def message(%UnicodeConversionError{message: message}), do: message
 end
+
+defmodule ExNative.Native.ListUnicode do
+  @moduledoc false
+
+  def to_string(list) do
+    converted =
+      try do
+        :unicode.characters_to_binary(list)
+      rescue
+        ArgumentError -> invalid_list(list, string_message())
+      end
+
+    finish(converted)
+  end
+
+  def to_charlist(list) do
+    converted =
+      try do
+        :unicode.characters_to_list(list)
+      rescue
+        ArgumentError -> invalid_list(list, charlist_message())
+      end
+
+    finish(converted)
+  end
+
+  defp finish({:error, encoded, rest}), do: conversion_error(:invalid, encoded, rest)
+  defp finish({:incomplete, encoded, rest}), do: conversion_error(:incomplete, encoded, rest)
+  defp finish(result), do: result
+
+  defp conversion_error(kind, encoded, rest) do
+    error = ExNative.Native.UnicodeError.exception(encoded: encoded, rest: rest, kind: kind)
+    :erlang.error(error)
+  end
+
+  defp invalid_list(list, message) do
+    message = :erlang.iolist_to_binary([message, "\n", inspect(list, charlists: :as_lists), "\n"])
+    :erlang.error(%ArgumentError{message: message})
+  end
+
+  defp string_message do
+    """
+    cannot convert the given list to a string.
+
+    To be converted to a string, a list must either be empty or only
+    contain the following elements:
+
+      * strings
+      * integers representing Unicode code points
+      * a list containing one of these three elements
+
+    Please check the given list or call inspect/1 to get the list representation, got:
+    """
+  end
+
+  defp charlist_message do
+    """
+    cannot convert the given list to a charlist.
+
+    To be converted to a charlist, a list must contain only:
+
+      * strings
+      * integers representing Unicode code points
+      * or a list containing one of these three elements
+
+    Please check the given list or call inspect/1 to get the list representation, got:
+    """
+  end
+end

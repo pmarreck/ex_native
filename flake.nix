@@ -1367,6 +1367,26 @@
         "NativeTupleUpdateContract.main/0" bigintVendor;
       binaryAtomApp = applicationFor ./tests/stdlib/prerequisites "binary_atoms"
         "BinaryAtomContract.main/0" bigintVendor;
+      unicodeImproperApp = applicationFor ./tests/stdlib/prerequisites "unicode_improper"
+        "UnicodeImproperContract.main/0" bigintVendor;
+      unicodeImproperEvidence = pkgs.runCommand "exnative-unicode-improper-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        for mode in valid malformed bad-tail; do
+          timeout 120 elixir -r ${./tests/stdlib/prerequisites/unicode_improper.ex} \
+            -e 'UnicodeImproperContract.main()' -- "$mode" > "$out/beam-$mode.out"
+          timeout 120 env -i PATH=/unavailable ${unicodeImproperApp} "$mode" > "$out/native-$mode.out"
+          diff -u "$out/beam-$mode.out" "$out/native-$mode.out"
+        done
+        cp ${unicodeImproperApp.src}/reachability.json "$out/reachability.json"
+        jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("unicode.characters_to_binary/1") and has("unicode.characters_to_binary/3") and
+            has("unicode.characters_to_list/1") and has("IO.chardata_to_string/1") and
+            has("List.to_string/1") and has("List.to_charlist/1"))' "$out/reachability.json"
+      '';
       binaryAtomBare = applicationFor ./tests/stdlib/prerequisites "binary_atoms"
         "BinaryAtomContract.bare/0" null;
       binaryAtomActor = applicationTargetWith "actor" ./tests/stdlib/prerequisites "binary_atoms"
@@ -4637,6 +4657,7 @@
         inherit processSpawnEvidence;
         inherit uniqueIntegerEvidence;
         inherit binaryAtomEvidence;
+        inherit unicodeImproperEvidence;
         inherit tupleUpdateEvidence;
         inherit systemInformationEvidence;
         inherit operatingSystemClockEvidence;

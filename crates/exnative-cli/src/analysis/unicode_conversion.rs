@@ -35,9 +35,16 @@ pub struct UnicodeConversionCall {
     pub output: Type,
     pub remainder: Type,
     pub nested_remainder: Option<Type>,
+    pub improper_remainder: Option<ImproperUnicodeLayout>,
     pub check_nested_leaves: bool,
     pub integer_remainder: Type,
     pub error: Type,
+}
+
+pub struct ImproperUnicodeLayout {
+    pub list: Type,
+    pub item: Type,
+    pub pending: Type,
 }
 
 impl Analyzer<'_> {
@@ -73,6 +80,7 @@ impl Analyzer<'_> {
         };
         let mut remainders = vec![Type::Binary];
         let mut nested = false;
+        let mut improper = false;
         let mut invalid_leaves = Vec::new();
         for &member in self.shapes.alternatives(&value.ty) {
             let proper_list = self.shapes.list_element(member);
@@ -95,17 +103,38 @@ impl Analyzer<'_> {
                     nested = true;
                 }
                 (None, Some(Shape::ImproperCons { .. } | Shape::ImproperList { .. })) => {
-                    return Err(self.reject(
-                        "EXN-UNICODE-UNSUPPORTED",
-                        "native Unicode conversion does not support improper lists",
-                        &value.span,
-                    ));
+                    let (mut heads, terminal) = self.shapes.cons_prefix(member);
+                    let terminal = match self.shapes.get(terminal) {
+                        Some(Shape::ImproperList { item, terminal }) => {
+                            heads.push(*item);
+                            *terminal
+                        }
+                        _ => terminal,
+                    };
+                    if !self.shapes.alternatives(&terminal).contains(&Type::Binary) {
+                        continue;
+                    }
+                    let prior_leaves = invalid_leaves.len();
+                    if latin1_output
+                        || !heads
+                            .into_iter()
+                            .all(|head| unicode_leaf_types(&self.shapes, head, &mut invalid_leaves))
+                        || (latin1_input && invalid_leaves.len() > prior_leaves)
+                    {
+                        return Err(self.reject(
+                            "EXN-UNICODE-UNSUPPORTED",
+                            "unsupported head layout or output encoding in native improper chardata conversion",
+                            &value.span,
+                        ));
+                    }
+                    nested = true;
+                    improper = true;
                 }
                 (None, _) => (),
             }
         }
         let check_nested_leaves = !invalid_leaves.is_empty();
-        let nested_remainder = nested.then(|| {
+        let (nested_remainder, improper_remainder) = if nested {
             let leaf = self.shapes.union(
                 [Type::Integer, Type::Binary]
                     .into_iter()
@@ -114,8 +143,22 @@ impl Analyzer<'_> {
             let list = self.shapes.recursive_list(leaf);
             remainders.push(list);
             self.record_capability("nested-unicode-character-conversion", operation.name());
-            list
-        });
+            let improper = improper.then(|| {
+                let item = self.shapes.union([leaf, list]);
+                let list = self.shapes.improper_list(item, Type::Binary);
+                let pending_item = self.shapes.union([Type::Binary, list]);
+                let pending = self.shapes.list(Some(pending_item));
+                remainders.extend([list, pending]);
+                ImproperUnicodeLayout {
+                    list,
+                    item,
+                    pending,
+                }
+            });
+            (Some(list), improper)
+        } else {
+            (None, None)
+        };
         let output = if operation == UnicodeConversion::List {
             integers
         } else {
@@ -134,6 +177,7 @@ impl Analyzer<'_> {
                 output,
                 remainder,
                 nested_remainder,
+                improper_remainder,
                 check_nested_leaves,
                 integer_remainder,
                 error,

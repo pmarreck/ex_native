@@ -1,5 +1,7 @@
-use super::{Representation, Shape, Type, coerce, recursive_list, references};
+use super::{Representation, Shape, Type, coerce, recursive_list, references, typed_operand};
 use crate::analysis::UnicodeConversionCall;
+
+const INVALID_CHARDATA: &str = r#"return Err(RuntimeError::BifArgument("  * 1st argument: not valid character data (an iodata term)\n"))"#;
 
 pub(super) fn conversion(
     call: &UnicodeConversionCall,
@@ -55,54 +57,67 @@ pub(super) fn conversion(
                 );
             }
             match rep.shapes.list_element(ty) {
-            Some(None) => {
-                let empty = if call.output == Type::Binary {
-                    "Binary::Literal(&[])"
-                } else {
-                    "List::from_array([])"
-                };
-                success(empty, call.output)
-            }
-            Some(Some(Type::Integer)) => {
-                let integer = if rep.bigint {
-                    "|point| match point { Integer::Small(value) => u32::try_from(*value).ok(), Integer::Big(_) => None }"
-                } else {
-                    "|point| u32::try_from(*point).ok()"
-                };
+                Some(None) => {
+                    let empty = if call.output == Type::Binary {
+                        "Binary::Literal(&[])"
+                    } else {
+                        "List::from_array([])"
+                    };
+                    success(empty, call.output)
+                }
+                Some(Some(Type::Integer)) => {
+                    let integer = if rep.bigint {
+                        "|point| match point { Integer::Small(value) => u32::try_from(*value).ok(), Integer::Big(_) => None }"
+                    } else {
+                        "|point| u32::try_from(*point).ok()"
+                    };
                     let max = if call.latin1_input || call.latin1_output {
                         0xff
                     } else {
                         0x10ffff
                     };
-                let converted = if call.output == Type::Binary {
+                    let converted = if call.output == Type::Binary {
                         if call.latin1_output {
                             "Binary::from_buffer(_prefix.chars().map(|codepoint| codepoint as u8).collect())".to_owned()
                         } else {
                             "Binary::from_buffer(_prefix.into_bytes())".to_owned()
                         }
-                } else {
-                    format!("List::from_values(_prefix.chars().map({scalar}).collect::<Vec<_>>().into_iter())")
-                };
-                let error = failure("_rest", call.integer_remainder);
-                let rest = if call.latin1_output {
-                    latin1_integer_remainder(call, ty, rep)
-                } else {
-                    String::new()
-                };
-                format!("{{ let (_prefix, _failure) = unicode_integer_prefix(&{input}, {max}, {integer});
+                    } else {
+                        format!(
+                            "List::from_values(_prefix.chars().map({scalar}).collect::<Vec<_>>().into_iter())"
+                        )
+                    };
+                    let error = failure("_rest", call.integer_remainder);
+                    let rest = if call.latin1_output {
+                        latin1_integer_remainder(call, ty, rep)
+                    } else {
+                        String::new()
+                    };
+                    format!("{{ let (_prefix, _failure) = unicode_integer_prefix(&{input}, {max}, {integer});
                     let _converted = {converted};
                     match _failure {{
                         Some(_rest) => {{ let _kind = \"error\"; {rest} {error} }},
                         None => {ok},
                     }}
                 }}")
+                }
+                Some(Some(_)) => nested_conversion(call, input, ty, scalar, rep, &ok, failure),
+                None if matches!(rep.shapes.get(ty), Some(Shape::RecursiveList(_))) => {
+                    nested_conversion(call, input, ty, scalar, rep, &ok, failure)
+                }
+                None if matches!(
+                    rep.shapes.get(ty),
+                    Some(Shape::ImproperCons { .. } | Shape::ImproperList { .. })
+                ) =>
+                {
+                    if call.improper_remainder.is_some() {
+                        nested_conversion(call, input, ty, scalar, rep, &ok, failure)
+                    } else {
+                        INVALID_CHARDATA.into()
+                    }
+                }
+                _ => INVALID_CHARDATA.into(),
             }
-            Some(Some(_)) => nested_conversion(call, input, ty, scalar, rep, &ok, failure),
-            None if matches!(rep.shapes.get(ty), Some(Shape::RecursiveList(_))) => {
-                nested_conversion(call, input, ty, scalar, rep, &ok, failure)
-            }
-            _ => r#"return Err(RuntimeError::BifArgument("  * 1st argument: not valid character data (an iodata term)\n"))"#.into(),
-        }
         },
     )
 }
@@ -120,7 +135,21 @@ fn nested_conversion(
     let Some(Shape::RecursiveList(leaf)) = rep.shapes.get(nested) else {
         unreachable!("nested Unicode list shape")
     };
-    let list = recursive_list(&format!("&{input}"), input_type, *leaf, false, rep.shapes);
+    let improper = matches!(
+        rep.shapes.get(input_type),
+        Some(Shape::ImproperCons { .. } | Shape::ImproperList { .. })
+    );
+    let (list, tail) = if improper {
+        let Some((list, tail)) = improper_input(input, input_type, *leaf, rep) else {
+            return INVALID_CHARDATA.into();
+        };
+        (list, tail)
+    } else {
+        (
+            recursive_list(&format!("&{input}"), input_type, *leaf, false, rep.shapes),
+            "None".into(),
+        )
+    };
     let fragment = references::variants("_part", *leaf, "_member", rep.shapes, |value, ty| {
         if ty == Type::Binary {
             format!("UnicodeFragment::Binary({value})")
@@ -145,16 +174,104 @@ fn nested_conversion(
     };
     let binary_failure = failure("rest", Type::Binary);
     let list_failure = failure("rest", nested);
+    let improper_failure = if improper {
+        improper_failure(call, *leaf, nested, rep, failure)
+    } else {
+        "unreachable!(\"proper chardata cannot yield an improper remainder\")".into()
+    };
     let latin1 = call.latin1_input;
     let check = call.check_nested_leaves;
     format!(
         "{{ let _list = {list};
-            let (_prefix, _failure) = unicode_nested(&_list, {latin1}, {check}, |_part| {fragment}, |bytes| {binary})?;
+            let (_prefix, _failure) = unicode_nested(&_list, {tail}, {latin1}, {check}, |_part| {fragment}, |bytes| {binary})?;
             let _converted = {converted};
             match _failure {{
                 Some((_kind, UnicodeRemainder::Binary(rest))) => {binary_failure},
                 Some((_kind, UnicodeRemainder::List(rest))) => {list_failure},
+                Some((_kind, UnicodeRemainder::Improper {{ head, tail, pending }})) => {improper_failure},
                 None => {ok},
+            }}
+        }}"
+    )
+}
+
+fn improper_input(
+    input: &str,
+    ty: Type,
+    leaf: Type,
+    rep: Representation<'_>,
+) -> Option<(String, String)> {
+    let mut part = input.to_owned();
+    let mut ty = ty;
+    let mut prefix = Vec::new();
+    while let Some(Shape::ImproperCons { head, tail }) = rep.shapes.get(ty) {
+        prefix.push(recursive_list(
+            &format!("&({part}).0"),
+            *head,
+            leaf,
+            true,
+            rep.shapes,
+        ));
+        part = format!("({part}).1");
+        ty = *tail;
+    }
+    let prefix = prefix.join(", ");
+    let list = if let Some(Shape::ImproperList { item, terminal }) = rep.shapes.get(ty) {
+        let element = recursive_list("_element", *item, leaf, true, rep.shapes);
+        let list = format!(
+            "List::from_values(({part}).0.iter().map(|_element| {element}).collect::<Vec<_>>().into_iter()).prepend([{prefix}].into_iter())"
+        );
+        part = format!("({part}).1");
+        ty = *terminal;
+        list
+    } else {
+        format!("List::from_array([{prefix}])")
+    };
+    rep.shapes
+        .alternatives(&ty)
+        .contains(&Type::Binary)
+        .then(|| {
+            let tail = typed_operand(&format!("&({part})"), ty, Type::Binary, rep);
+            (
+                list,
+                format!("Some(({tail}).ok_or(INVALID_UNICODE_CHARDATA)?)"),
+            )
+        })
+}
+
+fn improper_failure(
+    call: &UnicodeConversionCall,
+    leaf: Type,
+    nested: Type,
+    rep: Representation<'_>,
+    failure: impl Fn(&str, Type) -> String,
+) -> String {
+    let layout = call
+        .improper_remainder
+        .as_ref()
+        .expect("improper Unicode result layout");
+    let leaf = coerce("leaf.clone()", leaf, layout.item, rep.shapes);
+    let branch = coerce("branch.clone()", nested, layout.item, rep.shapes);
+    let pending_item = rep
+        .shapes
+        .list_element(layout.pending)
+        .flatten()
+        .expect("pending remainder item");
+    let pending = coerce("pending", Type::Binary, pending_item, rep.shapes);
+    let rest = coerce("_rest", layout.list, pending_item, rep.shapes);
+    let with_pending = failure("rest", layout.pending);
+    let without_pending = failure("_rest", layout.list);
+    format!(
+        "{{ let heads = head.iter().map(|item| match item {{
+                RecursiveItem::Leaf(leaf) => {leaf},
+                RecursiveItem::Branch(branch) => {branch},
+            }}).collect::<Vec<_>>();
+            let _rest = crate::ExnShared::new((List::from_values(heads.into_iter()), tail));
+            if let Some(pending) = pending {{
+                let rest = List::from_array([{pending}, {rest}]);
+                {with_pending}
+            }} else {{
+                {without_pending}
             }}
         }}"
     )

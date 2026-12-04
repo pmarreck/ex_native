@@ -9669,6 +9669,24 @@ impl Analyzer<'_> {
             Adapter::ListToString | Adapter::ListToCharlist => {
                 let to_charlist = matches!(adapter, Adapter::ListToCharlist);
                 let argument = args.next().expect("resolved List conversion arity");
+                let argument_types = self.shapes.alternatives(&argument.ty);
+                if argument_types.iter().any(|&ty| {
+                    matches!(
+                        self.shapes.get(ty),
+                        Some(Shape::ImproperCons { .. } | Shape::ImproperList { .. })
+                    )
+                }) && argument_types
+                    .iter()
+                    .all(|&ty| self.shapes.is_elixir_list(ty))
+                {
+                    let name = if to_charlist {
+                        "to_charlist"
+                    } else {
+                        "to_string"
+                    };
+                    let helper = FunctionId::new("ExNative.Native.ListUnicode", name, 1);
+                    return self.lower_call(helper, None, vec![argument], span);
+                }
                 if self.shapes.is_list_domain(argument.ty) && !self.shapes.is_chardata(argument.ty)
                 {
                     let name = if to_charlist {

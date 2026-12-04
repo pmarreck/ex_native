@@ -81,6 +81,7 @@ checks.x86_64-linux.processSpawnEvidence
 checks.x86_64-linux.uniqueIntegerEvidence
 checks.x86_64-linux.tupleUpdateEvidence
 checks.x86_64-linux.binaryAtomEvidence
+checks.x86_64-linux.unicodeImproperEvidence
 checks.x86_64-linux.systemInformationEvidence
 checks.x86_64-linux.operatingSystemClockEvidence
 checks.x86_64-linux.operatingSystemProcessIdEvidence
@@ -169,6 +170,7 @@ checks.x86_64-linux.preferSafe-processSpawnEvidence
 checks.x86_64-linux.preferSafe-uniqueIntegerEvidence
 checks.x86_64-linux.preferSafe-tupleUpdateEvidence
 checks.x86_64-linux.preferSafe-binaryAtomEvidence
+checks.x86_64-linux.preferSafe-unicodeImproperEvidence
 checks.x86_64-linux.preferSafe-systemInformationEvidence
 checks.x86_64-linux.preferSafe-operatingSystemClockEvidence
 checks.x86_64-linux.preferSafe-operatingSystemProcessIdEvidence
