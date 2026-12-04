@@ -99,12 +99,16 @@ defmodule ExNative.Std.IO do
 
   defp read_to_end(device, prompt, lines) do
     case :io.get_line(device, prompt) do
-      line when is_binary(line) -> read_to_end(device, [], [line | lines])
       :eof when lines == [] -> :eof
-      :eof -> :erlang.iolist_to_binary(:lists.reverse(lines))
+      :eof -> finish_lines(:lists.reverse(lines))
+      line when is_binary(line) -> read_to_end(device, [], [line | lines])
+      line when is_list(line) -> read_to_end(device, [], [line | lines])
       error -> error
     end
   end
+
+  defp finish_lines([first | _] = lines) when is_binary(first), do: :erlang.iolist_to_binary(lines)
+  defp finish_lines([first | _] = lines) when is_list(first), do: List.flatten(lines)
 
   defp chardata(list) when is_list(list), do: list
   defp chardata(other), do: String.Chars.to_string(other)

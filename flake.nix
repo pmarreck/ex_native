@@ -2188,6 +2188,8 @@
         "NativeStandardInputContract.actors/0" { actorVendor = actorBigintVendor; };
       processIOInputApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "process_io_input"
         "NativeProcessIOInputContract.main/0" { actorVendor = actorBigintVendor; };
+      processIOReadEofApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "process_io_read_eof"
+        "NativeProcessIOReadEofContract.main/0" { actorVendor = actorBigintVendor; };
       standardInputEvidence = pkgs.runCommand "exnative-standard-input-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2237,6 +2239,7 @@
           test ! -s "$out/$label.stderr"
         }
         mkdir "$out/process-io-input"
+        mkdir "$out/process-io-read-eof"
         for workers in 1 2 4; do
           ERL_FLAGS="+S $workers:$workers" coordinated_input "beam-$workers" timeout 120 elixir \
             -r ${./tests/stdlib/prerequisites/standard_input.ex} -e 'NativeStandardInputContract.actors()'
@@ -2249,6 +2252,17 @@
             -e 'NativeProcessIOInputContract.main()' > "$prefix.beam" 2> "$prefix.beam.stderr"
           test ! -s "$prefix.beam.stderr"
           if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processIOInputApp} \
+            > "$prefix.native" 2> "$prefix.native.stderr" || [[ -s "$prefix.native.stderr" ]]; then
+            cat "$prefix.native.stderr" >&2
+            exit 1
+          fi
+          diff -u "$prefix.beam" "$prefix.native"
+          prefix="$out/process-io-read-eof/$workers"
+          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
+            -r ${./tests/stdlib/prerequisites/process_io_read_eof.ex} \
+            -e 'NativeProcessIOReadEofContract.main()' > "$prefix.beam" 2> "$prefix.beam.stderr"
+          test ! -s "$prefix.beam.stderr"
+          if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processIOReadEofApp} \
             > "$prefix.native" 2> "$prefix.native.stderr" || [[ -s "$prefix.native.stderr" ]]; then
             cat "$prefix.native.stderr" >&2
             exit 1
@@ -2287,6 +2301,13 @@
           (.adapters | has("exnative_bif.io_input_device/1"))
         ' "$report"
         cp "$report" "$out/process-io-input/reachability.json"
+        report=${processIOReadEofApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.functions | has("IO.getn/3") and has("IO.read/2") and has("io.get_line/2")) and
+          (.adapters | has("List.flatten/1"))
+        ' "$report"
+        cp "$report" "$out/process-io-read-eof/reachability.json"
       '';
       binaryInputApps = builtins.listToAttrs (map (entry: {
         name = entry;
