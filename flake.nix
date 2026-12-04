@@ -1730,6 +1730,34 @@
         "NativeProcessGroupLeaderContract.main/0" { actorVendor = actorBigintVendor; };
       directGroupLeaderApp = applicationTargetWith "actor" ./tests/stdlib/native "process_group_leader"
         "NativeProcessGroupLeaderContract.direct/0" { actorVendor = actorBigintVendor; };
+      actorMapKeysApp = applicationTargetWith "actor" ./tests/stdlib/native "actor_map_keys"
+        "NativeActorMapKeysContract.main/0" { actorVendor = actorBigintVendor; };
+      actorMapKeysEvidence = pkgs.runCommand "exnative-actor-map-keys-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        for workers in 1 2 4; do
+          prefix="$out/$workers"
+          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
+            -r ${./tests/stdlib/native/actor_map_keys.ex} \
+            -e 'NativeActorMapKeysContract.main()' > "$prefix.beam" 2> "$prefix.beam.stderr"
+          test ! -s "$prefix.beam.stderr"
+          if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${actorMapKeysApp} \
+            > "$prefix.native" 2> "$prefix.native.stderr" || [[ -s "$prefix.native.stderr" ]]; then
+            cat "$prefix.native.stderr" >&2
+            exit 1
+          fi
+          diff -u "$prefix.beam" "$prefix.native"
+        done
+        report=${actorMapKeysApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("Map.put/3") and has("Map.get/3"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       processInfoEvidence = pkgs.runCommand "exnative-process-info-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -5600,7 +5628,7 @@
         inherit staticApplyEvidence;
         inherit runtimeCodeEvidence;
         inherit binaryReplaceEvidence stringSplitterEvidence stringSplitOptionsEvidence;
-        inherit processInfoEvidence;
+        inherit processInfoEvidence actorMapKeysEvidence;
         inherit processSpawnEvidence;
         inherit uniqueIntegerEvidence;
         inherit binaryAtomEvidence;

@@ -46,6 +46,7 @@ checks.x86_64-linux.iodataEvidence
 checks.x86_64-linux.processAliasEvidence
 checks.x86_64-linux.processMonitorEvidence
 checks.x86_64-linux.processInfoEvidence
+checks.x86_64-linux.actorMapKeysEvidence
 checks.x86_64-linux.processTimerEvidence
 checks.x86_64-linux.stringUnicodeEvidence
 checks.x86_64-linux.stringRangeSliceEvidence
@@ -158,6 +159,7 @@ checks.x86_64-linux.preferSafe-iodataEvidence
 checks.x86_64-linux.preferSafe-processAliasEvidence
 checks.x86_64-linux.preferSafe-processMonitorEvidence
 checks.x86_64-linux.preferSafe-processInfoEvidence
+checks.x86_64-linux.preferSafe-actorMapKeysEvidence
 checks.x86_64-linux.preferSafe-processTimerEvidence
 checks.x86_64-linux.preferSafe-stringUnicodeEvidence
 checks.x86_64-linux.preferSafe-stringRangeSliceEvidence

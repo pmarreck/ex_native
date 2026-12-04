@@ -1312,8 +1312,8 @@ impl std::fmt::Display for ActorReference {
     }
 }
 
-#[cfg(feature = "actor-ets")]
 impl ActorReference {
+    #[cfg(feature = "actor-ets")]
     pub fn from_identity([runtime, value]: [u64; 2]) -> Self {
         Self { runtime, value }
     }

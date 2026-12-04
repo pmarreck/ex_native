@@ -692,8 +692,9 @@ impl Shapes {
             Some(Shape::ImproperList { item, terminal }) => {
                 self.is_encoded_term(*item, kind) && self.is_encoded_term(*terminal, kind)
             }
-            Some(Shape::ActorPid) => kind != EncodedTerm::MapKey,
-            Some(Shape::ActorReference | Shape::BinaryPatternReference) => kind == EncodedTerm::Ets,
+            Some(Shape::ActorPid) => true,
+            Some(Shape::ActorReference) => matches!(kind, EncodedTerm::MapKey | EncodedTerm::Ets),
+            Some(Shape::BinaryPatternReference) => kind == EncodedTerm::Ets,
             _ => ty == Type::BinaryList || ty.comparison_rank().is_some(),
         }
     }
