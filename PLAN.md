@@ -12,7 +12,7 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 
 ## Reliability
 
-- [ ] Repair the integrated Gregorian candidate's pruning, bound-rescue diagnostic, and inline duplicate regex capture failures in both preferences, then rerun the full suite (failed tree ff567a8, context: docs/plan_context/elixir-stdlib-dependencies.md).
+- [x] Repair the integrated Gregorian candidate's pruning, bound-rescue diagnostic, and inline duplicate regex capture failures in both preferences. All 291 Nix checks and five host checks passed in 77m50s (context: docs/plan_context/elixir-stdlib-dependencies.md, done: 2026-12-04T17:52:31-05:00, commit: b1ac3dc).
 - [ ] Attribute the historical 90-second prefer-safe stall in cold `Raising.built/0` if matching evidence becomes available (the same fixture reproduces a Mix self-port wait fixed by `112260b`, context: docs/plan_context/check-timeouts.md).
 - [ ] Owner decision: enable Nix's ca-derivations here and on CI for early cutoff, so a program whose generated Rust is unchanged reuses its build after a compiler change (context: docs/plan_context/suite-time.md).
 - [ ] Explain the 90 s timeout of exnative check env-unknown-app in the prefer-safe project check on 2026-11-28 under heavy IO pressure; the cause remains unknown and per-thread deadline diagnostics are verified (on hold at owner request, 2026-11-30; context: docs/plan_context/check-timeouts.md).
@@ -33,7 +33,6 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 	- [x] Qualify String.capitalize/1,2 for runtime-selected casing modes and invalid modes at different input lengths (223 Nix and five host checks passed in 22m42s, done 2026-12-04 13:40 EST, commit 368447c).
 	- [x] Qualify public IO.write/1,2 for native local actor devices and standard streams (223 Nix and five host checks passed in 23m31s, done 2026-12-04 13:17 EST, commit 6256f23).
 	- [x] Qualify raw :erlang.binary_to_list/1,3 for byte-aligned and unaligned binary layouts, inclusive bounds, and argument errors (223 Nix and five host checks passed in 23m12s, done 2026-12-04 12:54 EST, commit 9462ef1).
-	- [x] Qualify :io.put_chars/1,2 for native local actors through PID, registered-name, and group-leader devices, including converted chardata and failure replies (223 Nix and five host checks passed in 22m19s, done 2026-12-04 12:31 EST, commit aafcb61).
 - [ ] Complete independent Elixir standard-library coverage against pinned documentation and upstream tests after qualifying its Erlang prerequisites (second goal and primary product surface, owner direction 2026-12-02, context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [ ] Qualify mixed dot/bracket put_in/2 and update_in/2 and the runtime key-list put_in/3 and update_in/3 through independent Access.get_and_update/3 (context: docs/plan_context/runtime-optimization.md).
 - [ ] Ship no original Elixir or Erlang code and verify the supported language and OTP behavior with upstream tests and pinned BEAM before qualifying Phoenix (owner decisions 2026-11-27 13:00 EST and 2026-11-30; context: docs/decisions/0010-independent-implementation.md).
