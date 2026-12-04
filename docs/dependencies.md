@@ -69,6 +69,9 @@ Unicode 17.0 release source and its database readme.
 - The frontend uses Elixir 1.20.5 and Erlang/OTP 28.5.0.8, each under
   Apache-2.0 at the project level, with notices for bundled components in
   their respective source distributions.
+  The frontend's Elixir package carries a backport of the upstream Mix
+  port-reuse fix. The SDKs use the same patched Mix lock module.
+  [Upstream change](https://github.com/elixir-lang/elixir/commit/b703302cd1fc91dd1b2df51659daf9b8d6053776)
   The Myers string diff runtime adapts the pinned Elixir list search and
   edit compaction, with the upstream Apache-2.0 attribution in the source.
   The native case tables are generated from Elixir's Unicode 17.0 casing

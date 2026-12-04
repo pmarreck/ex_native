@@ -12,7 +12,8 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 
 ## Reliability
 
-- [ ] Identify the original 90-second prefer-safe stall in cold `Raising.built/0`, verify the correction against a reproducer, and qualify the staged file metadata increment (BEAM stacks and Mix lock owner verified through `8e22794`, context: docs/plan_context/check-timeouts.md).
+- [ ] Attribute the historical 90-second prefer-safe stall in cold `Raising.built/0) if matching evidence becomes available (the same fixture reproduces a Mix self-port wait fixed by `112260b`, context: docs/plan_context/check-timeouts.md).
+- [x] Fix Mix's self-deadlock on listener-port reuse and qualify the staged file-metadata increment against the backport (175 Nix and five host checks passed in 35m44s on the primary tree, 179 Nix and five host checks passed in 32m27s with staged metadata, done 2026-12-03 21:37 EST, commit 112260b).
 - [ ] Owner decision: enable Nix's ca-derivations here and on CI for early cutoff, so a program whose generated Rust is unchanged reuses its build after a compiler change (context: docs/plan_context/suite-time.md).
 - [ ] Explain the 90 s timeout of exnative check env-unknown-app in the prefer-safe project check on 2026-11-28 under heavy IO pressure; the cause remains unknown and per-thread deadline diagnostics are verified (on hold at owner request, 2026-11-30; context: docs/plan_context/check-timeouts.md).
 
@@ -21,7 +22,6 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 - [ ] Complete the Erlang and ERTS runtime prerequisites for the remaining Elixir standard-library APIs, following the dependency inventory in pinned source and native verification (first goal, owner direction 2026-12-02, context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [ ] Finish the Erlang prerequisites for String, including Unicode chardata, and qualify the public String routes that consume the binary and normalization adapters (context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [ ] Finish Registry's unique and duplicate ETS routes, including selection, dispatch, locks, and cleanup (context: docs/plan_context/elixir-stdlib-dependencies.md).
-	- [x] Qualify nested and improper Iodata traversal, unique Registry function dispatch, and Unicode exception rescue for mixed typed lists (all 125 Nix and five host checks passed in 29m14s, done 2026-12-03 06:10 EST, commit 503a47e).
 	- [x] Qualify filename joins, local executable lookup, and current-directory queries on Linux and under Wine (all 129 Nix and five host checks passed in 20m44s, done 2026-12-03 06:32 EST, commit a3bf46c).
 	- [x] Qualify local file reads, IO chardata conversion, environment enumeration, and environment lookup with a caller-supplied default (all 133 Nix and five host checks passed in 20m41s, done 2026-12-03 06:54 EST, commit 5fde43c).
 	- [x] Qualify directory listings, File error and bang routes, and startup home lookup, with bare-entry compiler regression checks (all 139 Nix and five host checks passed in 28m47s, done 2026-12-03 07:24 EST, commit b8f31a0).

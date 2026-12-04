@@ -671,6 +671,52 @@ passed. This replay exercises simultaneous starts of the two historical
 compilers under light pressure. The original stall remains unexplained.
 [Paired exception checks](../local/elixir-stdlib-prerequisites/raising-build-watchdog/paired-original-exception-checks-run.output/)
 
+### Reuse of a released Mix listener port
+
+Commit `a75b3a8` adds the loopback socket inode and its presence in the
+recorded process's file descriptors to the watchdog's Mix lock report.
+It also reports records that name the same port. The regression uses a
+real Mix listener, a second record pointing to it, a live process with
+no matching descriptor, and the released socket. The old reporter fails
+that regression. In the separate 90-second cross-key control, the new
+report identified both records pointing to the same live socket, and the
+dump showed `Mix.Sync.Lock.await_close/1`. The unrelated-key control
+finished in 3.399 seconds. [Diagnostic regression](../local/elixir-stdlib-prerequisites/raising-build-watchdog/listener-attribution.output/) [Cross-key deadline evidence](../local/elixir-stdlib-prerequisites/raising-build-watchdog/listener-attribution-real-deadline.output/)
+
+A normal first acquisition in pinned Mix hard-links its `port_N` file
+to `lock_0`. Unlocking changes the active record to port zero and
+leaves both names on that inode. If a later acquisition receives port
+`N` again, writing the port file also rewrites `lock_0`. Mix connects
+to its own listener and waits for it to close.
+
+Forcing the kernel's port selection after an ordinary release reproduced
+the deadline in the archived compiler's cold `Raising.built/0` fixture.
+The compiler exited 124, its dump showed `Mix.Sync.Lock.await_close/1`,
+and the watchdog identified the listener in the waiting BEAM process.
+BEAM used 166 CPU ticks. The historical sample used 158 and lacks the
+socket and BEAM stack evidence needed to attribute that particular run.
+The same-port control also blocked pinned Mix directly. Elixir
+1.21.0-rc.0 acquired and released both locks. [Cold fixture trace](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-port-bind-sequence.output/) [Port-reuse comparison](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-self-port-reuse-checked.output/) [Upstream fix](https://github.com/elixir-lang/elixir/commit/b703302cd1fc91dd1b2df51659daf9b8d6053776)
+
+The backport unlinks the old port filename before writing its new record
+and skips a probe of the current listener's port. It retains the Elixir
+1.20.5 lock directory and handoff protocol. Separate tests confirmed
+acquisition after a normal release and an abandoned record. They also
+confirmed that a patched and an unpatched Mix process take turns on the
+same lock with either process as holder. The normal cold compiler check
+still runs in both runtime preferences. Each configuration also compiles
+and runs the fixture from a fresh copy under forced port reuse and records
+the repeated port in its output. The immediate predecessor of the
+backport also times out on the forced reuse, with its own socket
+identified in the watchdog report. [Standalone backport tests](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-lock-backport-standalone.output/) [Mixed-version handshake](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-lock-mixed-versions.output/) [Focused compiler builds](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-lock-backport-focused.log) [Predecessor deadline](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-lock-backport-predecessor.output/)
+
+Commit `112260b` passed all 175 Nix and five host checks in 35m44s.
+The exact combined tree passed all 179 Nix and five host checks in
+32m27s. Both preferences on both trees reused the recorded port and ran
+the generated application successfully. The macOS SDK derivation was
+evaluated with the patched Elixir input. The staged metadata patch was
+carried forward with identical inserted and removed lines. [Primary suite](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-lock-backport-suite.log) [Combined suite](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-lock-backport-metadata-suite.log) [Cold compiler receipts](../local/elixir-stdlib-prerequisites/raising-build-watchdog/mix-lock-backport-cold-receipts.tsv)
+
 On recurrence, save the failing Nix derivation and its log before
 rerunning. The watchdog identifies the frontend's OS PID and records
 the locked port, BEAM process stacks, and monitor links. Start with the
