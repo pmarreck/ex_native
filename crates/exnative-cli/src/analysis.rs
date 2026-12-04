@@ -6,6 +6,8 @@ pub use actor_timer::{TimerCall, TimerOperation};
 pub use filename::Filename;
 mod binary_atoms;
 pub use binary_atoms::{BinaryAtomCall, BinaryAtomOperation};
+mod strict_float;
+pub use strict_float::StrictFloatOperation;
 mod binary_functions;
 mod bit_build;
 mod bit_fold;
@@ -454,7 +456,7 @@ pub enum Adapter {
     ParseIntegerChars {
         explicit: bool,
     },
-    ParseFloatChars,
+    StrictFloat(StrictFloatOperation),
     ParseAtomChars {
         existing: bool,
     },
@@ -1170,7 +1172,14 @@ impl Adapter {
             | ("erlang", "list_to_integer", arity @ (1 | 2)) => Some(Self::ParseIntegerChars {
                 explicit: arity == 2,
             }),
-            ("List", "to_float", 1) | ("erlang", "list_to_float", 1) => Some(Self::ParseFloatChars),
+            ("erlang", "binary_to_float", 1) => {
+                Some(Self::StrictFloat(StrictFloatOperation::Binary))
+            }
+            ("String", "to_float", 1) => Some(Self::StrictFloat(StrictFloatOperation::String)),
+            ("erlang", "list_to_float", 1) => {
+                Some(Self::StrictFloat(StrictFloatOperation::Charlist))
+            }
+            ("List", "to_float", 1) => Some(Self::StrictFloat(StrictFloatOperation::List)),
             ("List", "to_atom", 1) | ("erlang", "list_to_atom", 1) => {
                 Some(Self::ParseAtomChars { existing: false })
             }
@@ -1797,7 +1806,7 @@ impl Adapter {
             Self::ParseIntegerRadix => "String.to_integer/2",
             Self::ParseIntegerChars { explicit: false } => "List.to_integer/1",
             Self::ParseIntegerChars { explicit: true } => "List.to_integer/2",
-            Self::ParseFloatChars => "List.to_float/1",
+            Self::StrictFloat(operation) => operation.name(),
             Self::ParseAtomChars { existing: false } => "List.to_atom/1",
             Self::ParseAtomChars { existing: true } => "List.to_existing_atom/1",
             Self::BinaryAtom(operation) => operation.name(),
@@ -2077,7 +2086,7 @@ impl Adapter {
             | Self::ParseIntegerRadix
             | Self::ParseIntegerPrefix { .. }
             | Self::ParseIntegerChars { .. } => "integer-parsing",
-            Self::ParseFloatChars => "charlist-float-parsing",
+            Self::StrictFloat(_) => "strict-float-parsing",
             Self::ParseAtomChars { .. } => "charlist-atom-parsing",
             Self::BinaryAtom(_) => "binary-atom-parsing",
             Self::FormatInteger
@@ -2786,7 +2795,7 @@ impl TypedExpr {
             | ExprKind::SplitWords(value)
             | ExprKind::ListWrap { value, .. }
             | ExprKind::ListIntegerKeySort(value)
-            | ExprKind::ListFloatParse(value)
+            | ExprKind::StrictFloat(_, value)
             | ExprKind::ListAtomParse { value, .. }
             | ExprKind::ListImproper(value)
             | ExprKind::ListDedup { value, .. }
@@ -3801,7 +3810,7 @@ pub enum ExprKind {
     ListMember(Box<TypedExpr>, Box<TypedExpr>),
     ListImproper(Box<TypedExpr>),
     ListIntegerKeySort(Box<TypedExpr>),
-    ListFloatParse(Box<TypedExpr>),
+    StrictFloat(StrictFloatOperation, Box<TypedExpr>),
     ListAtomParse {
         value: Box<TypedExpr>,
         existing: bool,
@@ -8654,10 +8663,8 @@ impl Analyzer<'_> {
                         &value.span,
                     ));
                 }
-                (
-                    self.shapes.list(Some(Type::Integer)),
-                    ExprKind::StringToCharlist(Box::new(value)),
-                )
+                let helper = FunctionId::new("ExNative.Native.StringCharlist", "convert", 1);
+                return self.lower_call(helper, None, vec![value], span);
             }
             Adapter::OsGetenv(_) => {
                 let name = args.next().expect("resolved os.getenv/1 arity");
@@ -11128,16 +11135,12 @@ impl Analyzer<'_> {
                     },
                 )
             }
-            Adapter::ParseFloatChars => {
-                let value = args.next().expect("resolved float charlist argument");
-                if !self.shapes.is_list_domain(value.ty) {
-                    return Err(self.reject(
-                        "EXN-TYPE",
-                        format!("{} requires a typed proper list", adapter.name()),
-                        &value.span,
-                    ));
-                }
-                (Type::Float, ExprKind::ListFloatParse(Box::new(value)))
+            Adapter::StrictFloat(operation) => {
+                let value = args.next().expect("resolved float conversion argument");
+                (
+                    Type::Float,
+                    ExprKind::StrictFloat(operation, Box::new(value)),
+                )
             }
             Adapter::ParseAtomChars { existing } => {
                 let value = args.next().expect("resolved atom charlist argument");

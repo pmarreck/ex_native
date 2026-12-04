@@ -12,6 +12,13 @@ defmodule ExNative.Native.UnicodeError do
     build(encoded, rest, kind)
   end
 
+  def finish({:error, encoded, rest}), do: :erlang.error(build(encoded, rest, :invalid))
+
+  def finish({:incomplete, encoded, rest}), do: :erlang.error(build(encoded, rest, :incomplete))
+
+  def finish(result) when is_list(result), do: result
+  def finish(result) when is_binary(result), do: result
+
   defp fetch!(options, key) do
     case :lists.keyfind(key, 1, options) do
       {^key, value} -> value
@@ -50,7 +57,7 @@ defmodule ExNative.Native.ListUnicode do
         ArgumentError -> invalid_list(list, string_message())
       end
 
-    finish(converted)
+    ExNative.Native.UnicodeError.finish(converted)
   end
 
   def to_charlist(list) do
@@ -61,16 +68,7 @@ defmodule ExNative.Native.ListUnicode do
         ArgumentError -> invalid_list(list, charlist_message())
       end
 
-    finish(converted)
-  end
-
-  defp finish({:error, encoded, rest}), do: conversion_error(:invalid, encoded, rest)
-  defp finish({:incomplete, encoded, rest}), do: conversion_error(:incomplete, encoded, rest)
-  defp finish(result), do: result
-
-  defp conversion_error(kind, encoded, rest) do
-    error = ExNative.Native.UnicodeError.exception(encoded: encoded, rest: rest, kind: kind)
-    :erlang.error(error)
+    ExNative.Native.UnicodeError.finish(converted)
   end
 
   defp invalid_list(list, message) do
@@ -106,4 +104,10 @@ defmodule ExNative.Native.ListUnicode do
     Please check the given list or call inspect/1 to get the list representation, got:
     """
   end
+end
+
+defmodule ExNative.Native.StringCharlist do
+  @moduledoc false
+
+  def convert(binary), do: ExNative.Native.UnicodeError.finish(:unicode.characters_to_list(binary))
 end

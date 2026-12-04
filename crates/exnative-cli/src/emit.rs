@@ -31,6 +31,7 @@ mod raw_grapheme;
 mod references;
 mod resource;
 mod split_keyword;
+mod strict_float;
 mod supervisor;
 mod system_info;
 mod tail;
@@ -355,6 +356,7 @@ pub fn package(
         .reachability
         .capabilities
         .contains_key("float-parsing");
+    let strict_float_parsing = capabilities.contains_key("strict-float-parsing");
     let float_round = program
         .reachability
         .capabilities
@@ -612,6 +614,7 @@ pub fn package(
         || trim_pattern
         || representation.integer_runtime
         || float_runtime
+        || strict_float_parsing
         || parsing
         || formatting
         || pattern_runtime
@@ -1167,7 +1170,7 @@ fn narrow_binary_length(length: &Integer) -> Option<i64> {
     if representation.float_diagnostic_text {
         rust.push_str(include_str!("runtime/float_diagnostic_text.rs"));
     }
-    if float_parsing {
+    if float_parsing || strict_float_parsing {
         rust.push_str(include_str!("runtime/float_parse.rs"));
     }
     if float_round || (bigint && random_integer) {
@@ -1202,13 +1205,6 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     }
     if parsing || formatting {
         emit_radix(&mut rust, representation, parsing, formatting);
-    }
-    if program
-        .reachability
-        .capabilities
-        .contains_key("charlist-float-parsing")
-    {
-        rust.push_str(include_str!("runtime/float_chars.rs"));
     }
     if atom_table {
         emit_atom_table(&mut rust, program);
@@ -3153,7 +3149,11 @@ fn charlist_values(
         expression.push('}');
         return expression;
     }
-    let element = representation.shapes.list_element(ty).flatten();
+    let recursive = match representation.shapes.get(ty) {
+        Some(Shape::RecursiveList(element)) => Some(*element),
+        _ => None,
+    };
+    let element = recursive.or_else(|| representation.shapes.list_element(ty).flatten());
     let Some(element) = element.filter(|ty| {
         representation
             .shapes
@@ -3161,9 +3161,9 @@ fn charlist_values(
             .contains(&Type::Integer)
     }) else {
         return if ty == Type::BinaryList {
-            format!("{name}.as_slice().is_empty().then(Vec::new)")
+            format!("({name}).as_slice().is_empty().then(Vec::new)")
         } else {
-            format!("({name}.len() == 0).then(Vec::new)")
+            format!("(({name}).len() == 0).then(Vec::new)")
         };
     };
     let optional = optional_integer("item", element, representation.shapes);
@@ -3182,7 +3182,14 @@ fn charlist_values(
     } else {
         convert("number")
     };
-    format!("{name}.iter().map(|item| ({optional}).and_then(|number| {element})).collect()")
+    let convert = format!("({optional}).and_then(|number| {element})");
+    if recursive.is_some() {
+        format!(
+            "({name}).iter().map(|item| match item {{ RecursiveItem::Leaf(item) => {convert}, RecursiveItem::Branch(_) => None }}).collect()"
+        )
+    } else {
+        format!("({name}).iter().map(|item| {convert}).collect()")
+    }
 }
 
 fn float_operand(variable: &str, ty: Type, bigint: bool) -> String {
@@ -5735,11 +5742,11 @@ fn expression<'a>(
             }
             rust.push_str("?.to_bits()) }");
         }
-        ExprKind::ListFloatParse(value) => {
-            rust.push_str("{ let _chars = ");
+        ExprKind::StrictFloat(operation, value) => {
+            rust.push_str("{ let _float_input = ");
             expression(value, indices, rust, line, mappings, representation);
-            let bytes = charlist_values("_chars", value.ty, false, representation);
-            write!(rust, "; parse_charlist_float({bytes})? }}").unwrap();
+            let parsed = strict_float::parse(*operation, value.ty, representation);
+            write!(rust, "; {parsed} }}").unwrap();
         }
         ExprKind::ListAtomParse { value, existing } => {
             rust.push_str("{ let _chars = ");
@@ -9002,6 +9009,22 @@ fn typed_operand(
         return format!("match {value} {{ Shape{id}::V{index}(value) => Some(value), _ => None }}");
     }
     format!("None::<{}>", type_name(expected, representation))
+}
+
+fn binary_bytes_operand(value: &str, ty: Type, representation: Representation<'_>) -> String {
+    if !representation
+        .shapes
+        .alternatives(&ty)
+        .contains(&Type::Binary)
+    {
+        return "None".into();
+    }
+    let borrowed = typed_operand(value, ty, Type::Binary, representation);
+    if representation.owned_binary {
+        format!("({borrowed}).map(|binary| binary.as_bytes())")
+    } else {
+        format!("({borrowed}).copied()")
+    }
 }
 
 fn grapheme_range(

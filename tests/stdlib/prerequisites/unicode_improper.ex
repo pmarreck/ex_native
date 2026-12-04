@@ -37,6 +37,9 @@ defmodule UnicodeImproperContract do
     show_public([[65 | <<0xE2>>], <<0x82, 0xAC>>, 66])
     show_public([[[65 | <<0xFF>>], 66 | "C"], 68 | "E"])
     show_public([<<0xFF>>, [65 | :bad_tail], 66])
+    observe_public(fn -> String.to_charlist("A€") end)
+    observe_public(fn -> String.to_charlist(<<65, 0xDF, 0xFF>>) end)
+    observe_public(fn -> String.to_charlist(<<65, 0xC3>>) end)
 
     [mode] = System.argv()
     tail =
@@ -49,6 +52,8 @@ defmodule UnicodeImproperContract do
     show([65 | tail])
     show_public([65 | tail])
   end
+
+  def string_bare, do: String.to_charlist("A€")
 
   defp show(data) do
     observe(fn -> :unicode.characters_to_binary(data) end)

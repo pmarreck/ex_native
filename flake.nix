@@ -1369,6 +1369,8 @@
         "BinaryAtomContract.main/0" bigintVendor;
       unicodeImproperApp = applicationFor ./tests/stdlib/prerequisites "unicode_improper"
         "UnicodeImproperContract.main/0" bigintVendor;
+      unicodeStringBare = applicationFor ./tests/stdlib/prerequisites "unicode_improper"
+        "UnicodeImproperContract.string_bare/0" null;
       unicodeImproperEvidence = pkgs.runCommand "exnative-unicode-improper-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1381,11 +1383,15 @@
           timeout 120 env -i PATH=/unavailable ${unicodeImproperApp} "$mode" > "$out/native-$mode.out"
           diff -u "$out/beam-$mode.out" "$out/native-$mode.out"
         done
+        timeout 120 env -i PATH=/unavailable ${unicodeStringBare}
+        jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("String.to_charlist/1"))' ${unicodeStringBare.src}/reachability.json
         cp ${unicodeImproperApp.src}/reachability.json "$out/reachability.json"
         jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
           (.adapters | has("unicode.characters_to_binary/1") and has("unicode.characters_to_binary/3") and
             has("unicode.characters_to_list/1") and has("IO.chardata_to_string/1") and
-            has("List.to_string/1") and has("List.to_charlist/1"))' "$out/reachability.json"
+            has("List.to_string/1") and has("List.to_charlist/1") and
+            has("String.to_charlist/1"))' "$out/reachability.json"
       '';
       binaryAtomBare = applicationFor ./tests/stdlib/prerequisites "binary_atoms"
         "BinaryAtomContract.bare/0" null;
@@ -1412,6 +1418,31 @@
         jq -e '.adapters | has("erlang.binary_to_atom/1") and has("erlang.binary_to_atom/2") and
           has("erlang.binary_to_existing_atom/1") and has("erlang.binary_to_existing_atom/2") and
           has("String.to_atom/1") and has("String.to_existing_atom/1")' "$out/reachability.json"
+      '';
+      strictFloatApp = applicationFor ./tests/stdlib/prerequisites "float_conversions"
+        "FloatConversionContract.main/0" bigintVendor;
+      strictFloatBare = applicationFor ./tests/stdlib/prerequisites "float_conversions"
+        "FloatConversionContract.bare/0" null;
+      strictFloatListBare = applicationFor ./tests/stdlib/prerequisites "float_conversions"
+        "FloatConversionContract.list_bare/0" null;
+      strictFloatEvidence = pkgs.runCommand "exnative-strict-float-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/float_conversions.ex} \
+          -e 'FloatConversionContract.main()' > "$out/beam.out"
+        timeout 120 env -i PATH=/unavailable ${strictFloatApp} > "$out/native.out"
+        diff -u "$out/beam.out" "$out/native.out"
+        timeout 120 env -i PATH=/unavailable ${strictFloatBare}
+        timeout 120 env -i PATH=/unavailable ${strictFloatListBare}
+        for report in ${strictFloatApp.src}/reachability.json ${strictFloatBare.src}/reachability.json ${strictFloatListBare.src}/reachability.json; do
+          jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' "$report"
+        done
+        cp ${strictFloatApp.src}/reachability.json "$out/reachability.json"
+        jq -e '.adapters | has("erlang.binary_to_float/1") and has("String.to_float/1") and
+          has("erlang.list_to_float/1") and has("List.to_float/1") and has("Float.parse/1")' "$out/reachability.json"
       '';
       tupleUpdateEvidence = pkgs.runCommand "exnative-tuple-update-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
@@ -4657,6 +4688,7 @@
         inherit processSpawnEvidence;
         inherit uniqueIntegerEvidence;
         inherit binaryAtomEvidence;
+        inherit strictFloatEvidence;
         inherit unicodeImproperEvidence;
         inherit tupleUpdateEvidence;
         inherit systemInformationEvidence;

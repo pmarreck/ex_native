@@ -9,11 +9,39 @@ fn unicode_binary_prefix(value: Binary) -> (Binary, Option<(&'static str, Binary
     }
 }
 
+fn unicode_binary_charlist<T>(
+    value: Binary,
+    codepoint: impl Fn(char) -> T,
+) -> (List<T>, Option<(&'static str, Binary)>) {
+    let bytes = value.as_bytes();
+    let (prefix, remainder) = match utf8_prefix(bytes) {
+        Ok(text) => (text, None),
+        Err(failure) => {
+            let text =
+                std::str::from_utf8(&bytes[..failure.offset]).expect("validated UTF-8 prefix");
+            let rest = value.byte_slice(failure.offset, bytes.len() - failure.offset);
+            (text, Some((failure.tag(), rest)))
+        }
+    };
+    let list = List::from_values(
+        prefix
+            .chars()
+            .map(codepoint)
+            .collect::<Vec<_>>()
+            .into_iter(),
+    );
+    (list, remainder)
+}
+
 fn latin1_to_utf8(value: Binary) -> Binary {
     if value.as_bytes().is_ascii() {
         return value;
     }
-    let text: String = value.as_bytes().iter().map(|&byte| char::from(byte)).collect();
+    let text: String = value
+        .as_bytes()
+        .iter()
+        .map(|&byte| char::from(byte))
+        .collect();
     Binary::from_buffer(text.into_bytes())
 }
 

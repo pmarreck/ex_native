@@ -37,20 +37,24 @@ pub(super) fn conversion(
                     };
                     return success(&converted, call.output);
                 }
+                let error = failure("_rest", Type::Binary);
+                if call.output != Type::Binary {
+                    return format!(
+                        "{{ let (_converted, _failure) = unicode_binary_charlist({input}, {scalar});
+                            match _failure {{
+                                Some((_kind, _rest)) => {error},
+                                None => {ok},
+                            }}
+                        }}"
+                    );
+                }
                 let convert = if call.latin1_output {
                     "utf8_to_latin1"
                 } else {
                     "unicode_binary_prefix"
                 };
-                let converted = if call.output == Type::Binary {
-                    "_prefix".into()
-                } else {
-                    format!("binary_to_charlist(_prefix, {scalar})?")
-                };
-                let error = failure("_rest", Type::Binary);
                 return format!(
-                    "{{ let (_prefix, _failure) = {convert}({input});
-                let _converted = {converted};
+                    "{{ let (_converted, _failure) = {convert}({input});
                 match _failure {{
                     Some((_kind, _rest)) => {error},
                     None => {ok},

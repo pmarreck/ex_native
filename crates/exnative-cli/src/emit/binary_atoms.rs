@@ -1,21 +1,8 @@
-use super::{Representation, Type, builtin_function_clause, typed_operand};
+use super::{Representation, Type, binary_bytes_operand, builtin_function_clause, typed_operand};
 use crate::analysis::BinaryAtomCall;
 
 pub(super) fn parse(call: &BinaryAtomCall, rep: Representation<'_>) -> String {
-    let binary = if rep
-        .shapes
-        .alternatives(&call.value.ty)
-        .contains(&Type::Binary)
-    {
-        let borrowed = typed_operand("&_atom_input", call.value.ty, Type::Binary, rep);
-        if rep.owned_binary {
-            format!("({borrowed}).map(|binary| binary.as_bytes())")
-        } else {
-            format!("({borrowed}).copied()")
-        }
-    } else {
-        "None".to_owned()
-    };
+    let binary = binary_bytes_operand("&_atom_input", call.value.ty, rep);
     let binary = if call.operation.string_wrapper() {
         let failure = builtin_function_clause(call.operation.name());
         format!("Some(({binary}).ok_or_else(|| {failure})?)")
