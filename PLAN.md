@@ -22,6 +22,7 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 	- [ ] Finish the Erlang prerequisites for String, including Unicode chardata, and qualify the public String routes that consume the binary and normalization adapters (context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [ ] Finish Registry's unique and duplicate ETS routes, including selection, dispatch, locks, and cleanup (context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [ ] Qualify native Task batch awaiting and shutdown, including shared deadlines, joined exit reasons, and monitor cleanup (context: docs/plan_context/elixir-stdlib-dependencies.md).
+	- [x] Qualify local actor IO.read/2 through EOF, including binary and charlist aggregation, prompt handling, and errors after partial input (217 Nix and five host checks passed in 22m41s, done 2026-12-04 11:12 EST, commit 4c0025d).
 	- [x] Qualify local actor I/O reads through PID, registered-name, and group-leader devices, including monitored failure replies (217 Nix and five host checks passed in 22m37s, done 2026-12-04 10:49 EST, commit 34fa3a1).
 	- [x] Qualify local group-leader reassignment, inheritance, and dead-target errors through raw and public process operations (217 Nix and five host checks passed in 22m14s, done 2026-12-04 10:27 EST, commit c4dcf2d).
 	- [x] Qualify local process monitor snapshots for PID and registered-name monitors, including duplicate monitors and cleanup after demonitor and exit (217 Nix and five host checks passed in 22m05s, done 2026-12-04 10:02 EST, commit 0e395d7).
@@ -89,7 +90,6 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 
 ## Future runtime performance
 
-- [x] Append aligned fixed-width integers directly to owned binary buffers and qualify the speedup against precompiled BEAM (213 Nix and five host checks passed in 22m23s, done 2026-12-04 07:17 EST, commit 006e60b).
 - [ ] Close the measured twelve-CPU mailbox round-trip gap using checksum-verified samples against precompiled BEAM (context: benchmarks/README.md).
 - [ ] Run the full suite and integrate unboxed literal keys in fused nested map updates, with focused correctness and matched integration-source benchmarks complete (context: docs/plan_context/runtime-optimization.md).
 - [x] Qualify trailing unaligned binary decoding with the overlapping word optimization and focused checksum comparisons against precompiled BEAM (217 Nix and five host checks passed in 22m31s, done 2026-12-04 08:52 EST, commit eff4e62).
