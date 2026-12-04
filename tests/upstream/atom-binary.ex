@@ -21,6 +21,19 @@ defmodule NativeAtomBinary do
     end
   end
 
+  def inspect_dynamic, do: inspect_names(System.argv())
+
+  defp inspect_names([]), do: :ok
+
+  defp inspect_names([name | rest]) do
+    atom = :erlang.list_to_atom(String.to_charlist(name))
+    IO.puts(:erlang.atom_to_binary(atom))
+    IO.inspect(atom)
+    IO.inspect(%{atom => 1})
+    IO.inspect([{atom, 1}])
+    inspect_names(rest)
+  end
+
   defp selected(input) do
     IO.puts("input evaluated")
 

@@ -51,7 +51,7 @@ fn in_ranges(ranges: &[(u32, u32)], point: char) -> bool {
     index != 0 && point <= ranges[index - 1].1
 }
 
-fn normalize_text(text: &str, form: Form) -> String {
+pub(super) fn normalize_text(text: &str, form: Form) -> String {
     if text.is_ascii() {
         return text.to_owned();
     }

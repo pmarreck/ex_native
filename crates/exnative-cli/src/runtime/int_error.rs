@@ -829,67 +829,8 @@ fn inspect_charlist(bytes: impl Iterator<Item = Option<u8>>) -> Option<String> {
     Some(format!("~c{}", quoted_text(text)))
 }
 
-fn inspect_atom(atom: &str) -> String {
-    if matches!(atom, "nil" | "false" | "true" | "Elixir") {
-        return atom.into();
-    }
-    if let Some(alias) = atom.strip_prefix("Elixir.")
-        && alias.split('.').all(|part| {
-            part.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
-                && part
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        })
-    {
-        return alias.into();
-    }
-    format!(":{}", atom_label(atom))
-}
-
-fn atom_label(atom: &str) -> String {
-    let name = atom
-        .strip_suffix('?')
-        .or_else(|| atom.strip_suffix('!'))
-        .unwrap_or(atom);
-    let mut bytes = name.bytes();
-    let identifier = bytes
-        .next()
-        .is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_')
-        && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'@'));
-    if identifier
-        || matches!(
-            atom,
-            "+" | "-"
-                | "*"
-                | "/"
-                | "++"
-                | "--"
-                | "<>"
-                | "=="
-                | "==="
-                | "!="
-                | "!=="
-                | "<"
-                | ">"
-                | "<="
-                | ">="
-                | "!"
-                | "^"
-                | "="
-                | "::"
-                | ".."
-                | "|>"
-                | "~~~"
-        )
-    {
-        atom.into()
-    } else {
-        quoted_text(atom)
-    }
-}
-
 fn keyword_label(atom: &str) -> Option<&str> {
-    (atom != "Elixir" && !atom.starts_with("Elixir.")).then_some(atom)
+    (!atom.starts_with("Elixir.")).then_some(atom)
 }
 
 fn inspect_map<'a, K: 'a, V: 'a>(
@@ -907,7 +848,7 @@ fn inspect_map<'a, K: 'a, V: 'a>(
         "}",
         entries.into_iter().map(|(key, value)| {
             if use_keywords {
-                let label = atom_label(keyword(key).expect("all keys have keyword labels"));
+                let label = atom_key(keyword(key).expect("all keys have keyword labels"));
                 format!("{label}: {}", value_text(value))
             } else {
                 format!("{} => {}", key_text(key), value_text(value))

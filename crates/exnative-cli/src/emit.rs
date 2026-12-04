@@ -589,7 +589,7 @@ pub fn package(
     }
     let checked_graphemes = capabilities.contains_key("checked-graphemes");
     let binary_graphemes = checked_graphemes || capabilities.contains_key("raw-grapheme");
-    let runtime_errors = regex
+    let structured_errors = regex
         || etf_worker
         || !program.foreign.is_empty()
         || !program.shared_foreign.is_empty()
@@ -615,8 +615,11 @@ pub fn package(
         || binary_titlecase
         || list_titlecase
         || capabilities.contains_key("flat-unicode-codepoint")
-        || chardata
-        || output_types.iter().any(|(_, ty, _)| *ty == Type::Binary);
+        || chardata;
+    let runtime_errors =
+        structured_errors || output_types.iter().any(|(_, ty, _)| *ty == Type::Binary);
+    let unicode_atom_inspection =
+        structured_errors || (runtime_errors && may_inspect_unicode_atom(program));
     if representation.owned_binary {
         rust.push_str(include_str!("runtime/binary.rs"));
         rust.push('\n');
@@ -764,7 +767,7 @@ pub fn package(
         rust.push_str(include_str!("runtime/replace_prefix.rs"));
         rust.push('\n');
     }
-    if unicode_normalization {
+    if unicode_normalization || unicode_atom_inspection {
         rust.push_str("\nmod unicode_normalization {\n");
         rust.push_str(include_str!("unicode_normalization.rs"));
         rust.push_str(include_str!(concat!(
@@ -1036,7 +1039,7 @@ pub fn package(
         );
     }
     if runtime_errors {
-        emit_error_runtime(&mut rust, representation);
+        emit_error_runtime(&mut rust, representation, unicode_atom_inspection);
         let send = if program.target == Target::Actor {
             "+ Send"
         } else {
@@ -1539,7 +1542,58 @@ fn arithmetic_operands(representation: Representation<'_>) -> bool {
             .is_some_and(|failures| failures.arithmetic.is_some())
 }
 
-fn emit_error_runtime(rust: &mut String, representation: Representation<'_>) {
+fn may_inspect_unicode_atom(program: &Program) -> bool {
+    // Standard output alone can report I/O errors with fixed ASCII reasons.
+    // Other effects or non-ASCII names can reach the general formatter.
+    program
+        .reachability
+        .capabilities
+        .keys()
+        .any(|name| !matches!(name.as_str(), "stdout" | "stderr"))
+        || program.functions.iter().any(|(id, function)| {
+            if [id, &function.origin]
+                .into_iter()
+                .any(|id| !id.module.is_ascii() || !id.name.is_ascii())
+            {
+                return true;
+            }
+            let mut unicode_atom = false;
+            function.body.walk(&mut |expr| {
+                unicode_atom |= matches!(&expr.kind, ExprKind::Atom(name) if !name.is_ascii());
+            });
+            unicode_atom
+        })
+}
+
+fn emit_error_runtime(rust: &mut String, representation: Representation<'_>, unicode_atoms: bool) {
+    let unicode = if unicode_atoms {
+        let mut source = String::new();
+        emit_runtime_template(
+            &mut source,
+            include_str!("runtime/atom_inspection_unicode.rs"),
+            &[(
+                "identifier tables",
+                include_str!(concat!(
+                    env!("EXN_UNICODE_CASE_DATA"),
+                    "/atom_identifiers.rs"
+                )),
+            )],
+        );
+        source
+    } else {
+        r#"
+const ALL_SCRIPTS: u128 = u128::MAX;
+const LATIN: u128 = 1;
+fn valid_unicode_identifier(_: &str, _: u128, _: bool) -> bool { false }
+fn unicode_character(_: char) -> Option<(Letter, u128)> { None }
+"#
+        .into()
+    };
+    emit_runtime_template(
+        rust,
+        include_str!("runtime/atom_inspection.rs"),
+        &[("unicode support", &unicode)],
+    );
     let operands = arithmetic_operands(representation);
     let float_multiply = !representation.native_float_multiply.is_empty();
     if operands {
@@ -9555,7 +9609,7 @@ fn emit_function_clause_messages(rust: &mut String, program: &Program) {
         )
         .unwrap();
     }
-    rust.push_str(r#"        _ => format!("no function clause matching in {}.{}/{}", inspect_atom(module), atom_label(name), arity),
+    rust.push_str(r#"        _ => format!("no function clause matching in {}.{}/{}", inspect_atom(module), atom_function_name(name), arity),
     }
 }
 "#);

@@ -173,6 +173,7 @@
         elixir ${./nix/unicode-case.exs} "$out"
         elixir ${./nix/unicode-normalization.exs} ${beam.erlang.src}/lib/stdlib/uc_spec "$out/normalization.rs"
         elixir ${./nix/grapheme-break-data.exs} ${beam.erlang.src}/lib/stdlib/uc_spec "$out/grapheme_break.rs"
+        elixir ${./nix/atom-identifiers.exs} ${elixir.src}/lib/elixir/unicode "$out/atom_identifiers.rs"
       '';
       compiledFrontend = pkgs.runCommand "exnative-compiled-frontend" {
         nativeBuildInputs = [ elixir beam.erlang ];
@@ -3650,6 +3651,7 @@
       '';
       upstreamCodepoints = applicationFor ./tests/upstream "grapheme-range" "NativeUtf8Traversal.codepoints/0" null;
       upstreamAsciiCase = applicationFor ./tests/upstream "string-case" "NativeStringCase.ascii/0" null;
+      dynamicAtomInspection = applicationFor ./tests/upstream "atom-binary" "NativeAtomBinary.inspect_dynamic/0" null;
       nestedInspectOptions = applicationFor ./tests/upstream "inspect-nested-protocol" "NativeNestedInspection.option_sensitive/0" null;
       # The programs built from Elixir's own tests (upstream), whose
       # reachability stdlibNativeCoverage also reads.
@@ -3749,6 +3751,15 @@
           ${applicationFor ./tests/upstream "atom-binary" "NativeAtomBinary.raw_catch/0" null} "$atom" > atom-catch-native.out
           diff -u atom-catch-beam.out atom-catch-native.out
         done
+        names=("" nil false true foo_bar@node do '++' '::' '~~~' '=>' '@' '\\' '\' '%{}'
+          Elixir Elixir.Foo Elixir.Elixir Elixir.Elixir.Foo é $'e\xcc\x81' тест аdmin http_сервер Tシャツ
+          T_シャツ 幻한 食べる Ω Ω! µ μ aμ $'E\xcc\x81' $'e\xcc\x81@node' 'mix-α' 🍰)
+        elixir -r ${./tests/upstream/atom-binary.ex} -e 'NativeAtomBinary.inspect_dynamic()' -- "''${names[@]}" > atom-inspection-beam.out
+        env -i PATH=/unavailable ${dynamicAtomInspection} "''${names[@]}" > atom-inspection-native.out
+        diff -u atom-inspection-beam.out atom-inspection-native.out
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []
+        ' ${dynamicAtomInspection.evidence}/reachability.json >/dev/null
         for mode in map struct invalid; do
           for key in text status tag missing binary; do
             elixir -r ${./tests/upstream/map-get.ex} -e "NativeMapGet.main()" -- "$mode" "$key" café > map-get-beam.out

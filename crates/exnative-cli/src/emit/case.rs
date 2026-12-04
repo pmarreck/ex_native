@@ -1239,7 +1239,7 @@ pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'
                     .map(|&index| {
                         let (field, ty) = &fields[index];
                         let text = value_text(&format!("&({value}).{index}"), *ty, representation);
-                        format!("format!(\"{{}}: {{}}\", atom_label({field:?}), {text})")
+                        format!("format!(\"{{}}: {{}}\", atom_key({field:?}), {text})")
                     })
                     .collect();
                 format!(
@@ -1302,7 +1302,7 @@ fn keyword_item_text(value: &str, ty: Type, representation: Representation<'_>) 
             };
             let item = value_text(&format!("&({value}).1"), fields[1], representation);
             Some(format!(
-                "({key}).filter(|_key: &&'static str| !_key.starts_with(\"Elixir.\")).map(|_key| format!(\"{{}}: {{}}\", atom_label(_key), {item}))"
+                "({key}).and_then(keyword_label).map(|_key| format!(\"{{}}: {{}}\", atom_key(_key), {item}))"
             ))
         }
         Shape::Union(members) => {
