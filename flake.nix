@@ -2132,6 +2132,48 @@
           ${actorInputApp.src}/reachability.json
         cp ${actorInputApp.src}/reachability.json "$out/actor.reachability.json"
       '';
+      binaryInputApps = builtins.listToAttrs (map (entry: {
+        name = entry;
+        value = applicationFor ./tests/stdlib/prerequisites "binary_input"
+          "NativeBinaryInputContract.${entry}/0" bigintVendor;
+      }) [ "main" "untranslatable_chunk" "untranslatable_line" ]);
+      binaryInputEvidence = pkgs.runCommand "exnative-binary-input-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        printf 'éA\r\nñrest\nxøZ' > "$out/main.input"
+        printf 'aéB\r\nλxy\nZ' > "$out/untranslatable_chunk.input"
+        printf 'within λ\r\nfollowing\n' > "$out/untranslatable_line.input"
+        compare_input() {
+          entry=$1
+          program=$2
+          prefix="$out/$entry"
+          timeout 120 elixir -r ${./tests/stdlib/prerequisites/binary_input.ex} \
+            -e "NativeBinaryInputContract.$entry()" < "$prefix.input" \
+            > "$prefix.beam" 2> "$prefix.beam.stderr"
+          test ! -s "$prefix.beam.stderr"
+          timeout 120 env -i PATH=/unavailable "$program" < "$prefix.input" \
+            > "$prefix.native" 2> "$prefix.native.stderr"
+          test ! -s "$prefix.native.stderr"
+          diff -u "$prefix.beam" "$prefix.native"
+        }
+        ${pkgs.lib.concatStringsSep "\n" (pkgs.lib.mapAttrsToList (entry: app: ''
+          compare_input ${entry} ${app}
+          jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' \
+            ${app.src}/reachability.json
+          mkdir "$out/${entry}"
+          cp ${app.src}/reachability.json "$out/${entry}/reachability.json"
+        '') binaryInputApps)}
+        jq -e '
+          (.functions | has("IO.binread/1") and has("IO.binread/2") and
+           has("file.read/2") and has("file.read_line/1")) and
+          (.adapters | has("ExNative.Native.StandardInput.read_binary_chars/2") and
+           has("ExNative.Native.StandardInput.read_binary_line/1"))
+        ' "$out/main/reachability.json"
+      '';
       registryListenersApp = applicationTargetWith "actor" ./tests/stdlib/native "registry_listeners"
         "NativeRegistryListenersContract.main/0" { actorVendor = actorBigintVendor; };
       registryListenersEvidence = pkgs.runCommand "exnative-registry-listeners-evidence" {
@@ -5200,7 +5242,7 @@
         inherit etsTablesEvidence;
         inherit registryUniqueEvidence;
         inherit registryDuplicateEvidence registryKeyPartitionEvidence;
-        inherit taskLifecycleEvidence taskAwaitEvidence standardInputEvidence;
+        inherit taskLifecycleEvidence taskAwaitEvidence standardInputEvidence binaryInputEvidence;
         inherit registryListenersEvidence;
         inherit registryLockEvidence;
         inherit processTimerEvidence;

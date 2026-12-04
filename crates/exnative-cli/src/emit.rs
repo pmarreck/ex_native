@@ -4799,6 +4799,7 @@ fn expression<'a>(
             prompt,
             count,
             error,
+            translation_error,
             asynchronous,
         } => {
             rust.push_str("{ let _prompt = ");
@@ -4824,14 +4825,30 @@ fn expression<'a>(
                 expr.ty,
                 shapes,
             );
+            let encoding = if translation_error.is_some() {
+                "standard_input::StandardInputEncoding::Latin1"
+            } else {
+                "standard_input::StandardInputEncoding::Unicode"
+            };
+            let no_translation = translation_error.map_or_else(
+                || "unreachable!(\"Unicode input can represent every decoded character\")".into(),
+                |ty| coerce(
+                    r#"crate::ExnShared::new(("error", crate::ExnShared::new(("no_translation", "unicode", "latin1"))))"#,
+                    ty,
+                    expr.ty,
+                    shapes,
+                ),
+            );
             let call = if *asynchronous {
                 format!(
-                    "standard_input::read_actor_input(_prompt.as_bytes().to_vec(), {mode}).await"
+                    "standard_input::read_actor_input(_prompt.as_bytes().to_vec(), {mode}, {encoding}).await"
                 )
             } else {
-                format!("standard_input::read_standard_input(_prompt.as_bytes(), {mode})")
+                format!(
+                    "standard_input::read_standard_input(_prompt.as_bytes(), {mode}, {encoding})"
+                )
             };
-            write!(rust, "; match {call} {{ Ok(Some(bytes)) => {data}, Ok(None) => {eof}, Err(_) => {failure} }} }}").unwrap();
+            write!(rust, "; match {call} {{ Ok(Some(bytes)) => {data}, Ok(None) => {eof}, Err(standard_input::StandardInputError::Terminated) => {failure}, Err(standard_input::StandardInputError::NoTranslation) => {no_translation} }} }}").unwrap();
         }
         ExprKind::OsEnvironmentList(pairs) => {
             let function = if *pairs {

@@ -4,7 +4,8 @@ use tokio::sync::oneshot;
 struct InputRequest {
     prompt: Vec<u8>,
     mode: StandardInputRead,
-    reply: oneshot::Sender<io::Result<Option<Vec<u8>>>>,
+    encoding: StandardInputEncoding,
+    reply: oneshot::Sender<Result<Option<Vec<u8>>, StandardInputError>>,
 }
 
 static INPUT_WORKER: Mutex<Option<mpsc::Sender<InputRequest>>> = Mutex::new(None);
@@ -12,15 +13,16 @@ static INPUT_WORKER: Mutex<Option<mpsc::Sender<InputRequest>>> = Mutex::new(None
 pub(super) async fn read_actor_input(
     prompt: Vec<u8>,
     mode: StandardInputRead,
-) -> io::Result<Option<Vec<u8>>> {
+    encoding: StandardInputEncoding,
+) -> Result<Option<Vec<u8>>, StandardInputError> {
     let (reply, wait) = oneshot::channel();
     submit_input(InputRequest {
         prompt,
         mode,
+        encoding,
         reply,
     })?;
-    wait.await
-        .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))?
+    wait.await.map_err(|_| StandardInputError::Terminated)?
 }
 
 fn submit_input(request: InputRequest) -> io::Result<()> {
@@ -36,10 +38,11 @@ fn submit_input(request: InputRequest) -> io::Result<()> {
                 for InputRequest {
                     prompt,
                     mode,
+                    encoding,
                     reply,
                 } in pending
                 {
-                    let _ = reply.send(read_standard_input(&prompt, mode));
+                    let _ = reply.send(read_standard_input(&prompt, mode, encoding));
                 }
             })?;
         *worker = Some(send);

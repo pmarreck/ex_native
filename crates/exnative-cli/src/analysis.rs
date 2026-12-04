@@ -288,6 +288,7 @@ pub enum Adapter {
     StandardFileWrite,
     StandardInput {
         count: bool,
+        latin1: bool,
     },
     WriteChars {
         device: bool,
@@ -693,11 +694,23 @@ impl Adapter {
             ("IO", "puts", 1) => Some(Self::Puts { device: false }),
             ("IO", "puts", 2) => Some(Self::Puts { device: true }),
             ("file", "write", 2) => Some(Self::StandardFileWrite),
-            ("ExNative.Native.StandardInput", "read_line", 1) => {
-                Some(Self::StandardInput { count: false })
-            }
-            ("ExNative.Native.StandardInput", "read_chars", 2) => {
-                Some(Self::StandardInput { count: true })
+            ("ExNative.Native.StandardInput", "read_line", 1) => Some(Self::StandardInput {
+                count: false,
+                latin1: false,
+            }),
+            ("ExNative.Native.StandardInput", "read_chars", 2) => Some(Self::StandardInput {
+                count: true,
+                latin1: false,
+            }),
+            ("ExNative.Native.StandardInput", "read_binary_line", 1) => Some(Self::StandardInput {
+                count: false,
+                latin1: true,
+            }),
+            ("ExNative.Native.StandardInput", "read_binary_chars", 2) => {
+                Some(Self::StandardInput {
+                    count: true,
+                    latin1: true,
+                })
             }
             ("IO", "write", arity @ (1 | 2)) => Some(Self::WriteChars {
                 device: arity == 2,
@@ -1474,8 +1487,22 @@ impl Adapter {
             Self::Puts { device: false } => "IO.puts/1",
             Self::Puts { device: true } => "IO.puts/2",
             Self::StandardFileWrite => "file.write/2",
-            Self::StandardInput { count: false } => "ExNative.Native.StandardInput.read_line/1",
-            Self::StandardInput { count: true } => "ExNative.Native.StandardInput.read_chars/2",
+            Self::StandardInput {
+                count: false,
+                latin1: false,
+            } => "ExNative.Native.StandardInput.read_line/1",
+            Self::StandardInput {
+                count: true,
+                latin1: false,
+            } => "ExNative.Native.StandardInput.read_chars/2",
+            Self::StandardInput {
+                count: false,
+                latin1: true,
+            } => "ExNative.Native.StandardInput.read_binary_line/1",
+            Self::StandardInput {
+                count: true,
+                latin1: true,
+            } => "ExNative.Native.StandardInput.read_binary_chars/2",
             Self::WriteChars {
                 device,
                 string_chars,
@@ -4013,6 +4040,7 @@ pub enum ExprKind {
         prompt: Box<TypedExpr>,
         count: Option<Box<TypedExpr>>,
         error: Type,
+        translation_error: Option<Type>,
         asynchronous: bool,
     },
     OsEnvironmentList(bool),
@@ -8470,7 +8498,7 @@ impl Analyzer<'_> {
                 let helper = FunctionId::new("ExNative.Native.BinaryDevice", "file_write", 2);
                 return self.lower_call(helper, None, arguments, span);
             }
-            Adapter::StandardInput { count } => {
+            Adapter::StandardInput { count, latin1 } => {
                 let prompt = args.next().expect("standard input prompt");
                 let count = count.then(|| args.next().expect("standard input count"));
                 if prompt.ty != Type::Binary
@@ -8487,12 +8515,23 @@ impl Analyzer<'_> {
                 let error = self
                     .shapes
                     .tagged_tuple(vec![Type::Atom, Type::Atom], "error");
+                let translation_error = latin1.then(|| {
+                    let reason = self
+                        .shapes
+                        .tagged_tuple(vec![Type::Atom, Type::Atom, Type::Atom], "no_translation");
+                    self.shapes.tagged_tuple(vec![Type::Atom, reason], "error")
+                });
                 (
-                    self.shapes.union([Type::Atom, Type::Binary, error]),
+                    self.shapes.union(
+                        [Type::Atom, Type::Binary, error]
+                            .into_iter()
+                            .chain(translation_error),
+                    ),
                     ExprKind::StandardInput {
                         prompt: Box::new(prompt),
                         count: count.map(Box::new),
                         error,
+                        translation_error,
                         asynchronous: self.target == Target::Actor,
                     },
                 )

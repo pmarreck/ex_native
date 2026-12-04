@@ -60,6 +60,28 @@ defmodule ExNative.Std.IO do
     :io.get_chars(standard_device(device), chardata(prompt), count)
   end
 
+  def binread(mode), do: binread(:stdio, mode)
+
+  def binread(device, :line), do: file_data(:file.read_line(standard_device(device)))
+
+  def binread(device, :eof), do: read_binary_to_end(standard_device(device), [])
+
+  def binread(device, count) when is_integer(count) and count >= 0 do
+    file_data(:file.read(standard_device(device), count))
+  end
+
+  defp file_data({:ok, binary}), do: binary
+  defp file_data(other), do: other
+
+  defp read_binary_to_end(device, chunks) do
+    case :file.read(device, 4096) do
+      {:ok, data} -> read_binary_to_end(device, [data | chunks])
+      :eof when chunks == [] -> :eof
+      :eof -> :erlang.iolist_to_binary(:lists.reverse(chunks))
+      other -> other
+    end
+  end
+
   defp read_to_end(device, prompt, lines) do
     case :io.get_line(device, prompt) do
       line when is_binary(line) -> read_to_end(device, "", [line | lines])

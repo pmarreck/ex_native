@@ -9,17 +9,35 @@ pub(super) enum StandardInputRead {
     Line,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum StandardInputEncoding {
+    Unicode,
+    Latin1,
+}
+
+pub(super) enum StandardInputError {
+    Terminated,
+    NoTranslation,
+}
+
+impl From<io::Error> for StandardInputError {
+    fn from(_: io::Error) -> Self {
+        Self::Terminated
+    }
+}
+
 pub(super) fn read_standard_input(
     prompt: &[u8],
     mode: StandardInputRead,
-) -> io::Result<Option<Vec<u8>>> {
+    encoding: StandardInputEncoding,
+) -> Result<Option<Vec<u8>>, StandardInputError> {
     let mut input = INPUT.lock().unwrap_or_else(|error| error.into_inner());
     if !prompt.is_empty() {
         let mut stdout = io::stdout().lock();
         stdout.write_all(prompt)?;
         stdout.flush()?;
     }
-    input.read(&mut io::stdin().lock(), mode)
+    input.read(&mut io::stdin().lock(), mode, encoding)
 }
 
 struct InputBuffer {
@@ -85,10 +103,16 @@ impl InputBuffer {
         &mut self,
         input: &mut impl Read,
         mode: StandardInputRead,
-    ) -> io::Result<Option<Vec<u8>>> {
+        encoding: StandardInputEncoding,
+    ) -> Result<Option<Vec<u8>>, StandardInputError> {
+        let latin1 = matches!(encoding, StandardInputEncoding::Latin1);
+        let validate_chunk = latin1 && matches!(mode, StandardInputRead::Characters(_));
         self.fill(input)?;
         if self.characters.is_empty() {
             return Ok(None);
+        }
+        if validate_chunk {
+            self.validate_latin1_chunk()?;
         }
         let mut text = String::new();
         let mut remaining = match mode {
@@ -96,7 +120,12 @@ impl InputBuffer {
             StandardInputRead::Line => usize::MAX,
         };
         while remaining != 0 {
-            self.fill(input)?;
+            if self.characters.is_empty() {
+                self.fill(input)?;
+                if validate_chunk {
+                    self.validate_latin1_chunk()?;
+                }
+            }
             let Some(character) = self.characters.pop_front() else {
                 break;
             };
@@ -110,6 +139,33 @@ impl InputBuffer {
             text.push(character);
             remaining -= 1;
         }
-        Ok(Some(text.into_bytes()))
+        if latin1 {
+            let bytes = text
+                .chars()
+                .map(u8::try_from)
+                .collect::<Result<Vec<_>, _>>();
+            match bytes {
+                Ok(bytes) => Ok(Some(bytes)),
+                Err(_) => {
+                    self.characters.clear();
+                    Err(StandardInputError::NoTranslation)
+                }
+            }
+        } else {
+            Ok(Some(text.into_bytes()))
+        }
+    }
+
+    fn validate_latin1_chunk(&mut self) -> Result<(), StandardInputError> {
+        if self
+            .characters
+            .iter()
+            .any(|&character| character > '\u{ff}')
+        {
+            self.characters.clear();
+            Err(StandardInputError::NoTranslation)
+        } else {
+            Ok(())
+        }
     }
 }
