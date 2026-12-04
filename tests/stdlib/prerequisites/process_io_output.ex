@@ -10,12 +10,17 @@ defmodule NativeProcessIOOutputContract do
     show({:io.put_chars(device, [0x110000]), observed()})
     show({:io.put_chars(device, 42), observed()})
     show({failed_write(device, "reject"), observed()})
+    show({IO.write(device, :public), observed()})
+    show({IO.write(:native_output_device, [97, "λ"]), observed()})
 
     :erlang.group_leader(device, owner)
     group_result = :io.put_chars("leader")
     group_request = observed()
+    public_result = IO.write(42)
+    public_request = observed()
     :erlang.group_leader(default_leader, owner)
     show({group_result, group_request})
+    show({public_result, public_request})
 
     show(failed_write(owner, "self"))
     show(failed_write(:native_missing_output_device, "missing"))
@@ -30,6 +35,8 @@ defmodule NativeProcessIOOutputContract do
 
     :io.put_chars("host output\n")
     :io.put_chars(:standard_error, "actor stderr")
+    IO.write(:stdio, "public host output\n")
+    IO.write(:stderr, "public stderr")
     Process.unregister(:native_output_device)
     send(device, :stop)
   end

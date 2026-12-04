@@ -1077,7 +1077,7 @@
           fi
           diff -u "$prefix.beam" "$prefix.native"
           cmp "$prefix.beam.stderr" "$prefix.native.stderr"
-          printf '%s' 'actor stderr' | cmp - "$prefix.native.stderr"
+          printf '%s' 'actor stderrpublic stderr' | cmp - "$prefix.native.stderr"
         done
         report=${ioWriteApp.src}/reachability.json
         jq -e '
@@ -1090,7 +1090,8 @@
         jq -e '
           .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
           (.adapters | has("io.put_chars/1") and has("io.put_chars/2") and
-           has("exnative_bif.io_input_device/1") and has("exnative_bif.host_put_chars/2"))
+           has("exnative_bif.io_input_device/1") and has("exnative_bif.host_put_chars/2") and
+           has("IO.write/1") and has("IO.write/2"))
         ' "$report"
         cp "$report" "$out/actor/reachability.json"
       '';

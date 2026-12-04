@@ -2,6 +2,17 @@ Code.require_file("../kernel_conditionals.exs", __DIR__)
 
 defmodule ExNative.Native.BinaryDevice do
   @moduledoc false
+  @compile {:no_warn_undefined, {:exnative_bif, :host_put_chars, 2}}
+
+  def write(data), do: write(:stdio, data)
+  def write(device, data), do: :io.put_chars(standard_device(device), chardata(data))
+
+  def chardata(list) when is_list(list), do: list
+  def chardata(other), do: String.Chars.to_string(other)
+
+  def standard_device(:stdio), do: :standard_io
+  def standard_device(:stderr), do: :standard_error
+  def standard_device(device), do: device
 
   def file_write(device, data) do
     bytes =
@@ -21,14 +32,19 @@ defmodule ExNative.Native.BinaryDevice do
     end
   end
 
-  defp write_utf8(:standard_io, output) when is_binary(output), do: IO.write(:stdio, output)
-  defp write_utf8(:standard_error, output) when is_binary(output), do: IO.write(:stderr, output)
+  defp write_utf8(:standard_io, output) when is_binary(output),
+    do: :exnative_bif.host_put_chars(:standard_io, output)
+
+  defp write_utf8(:standard_error, output) when is_binary(output),
+    do: :exnative_bif.host_put_chars(:standard_error, output)
+
   defp write_utf8(_device, _output), do: {:error, :arguments}
 end
 
 defmodule ExNative.Std.IO do
   import Kernel, except: [and: 2, or: 2]
   import ExNative.Frontend.KernelConditionals, only: [and: 2, or: 2]
+  import ExNative.Native.BinaryDevice, only: [chardata: 1, standard_device: 1]
 
   @moduledoc false
 
@@ -109,11 +125,4 @@ defmodule ExNative.Std.IO do
 
   defp finish_lines([first | _] = lines) when is_binary(first), do: :erlang.iolist_to_binary(lines)
   defp finish_lines([first | _] = lines) when is_list(first), do: List.flatten(lines)
-
-  defp chardata(list) when is_list(list), do: list
-  defp chardata(other), do: String.Chars.to_string(other)
-
-  defp standard_device(:stdio), do: :standard_io
-  defp standard_device(:stderr), do: :standard_error
-  defp standard_device(device), do: device
 end

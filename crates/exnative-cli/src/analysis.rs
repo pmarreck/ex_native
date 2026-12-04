@@ -8638,20 +8638,18 @@ impl Analyzer<'_> {
             Adapter::Puts { device } | Adapter::WriteChars { device, .. } => {
                 let newline = matches!(adapter, Adapter::Puts { .. });
                 if self.target == Target::Actor
-                    && matches!(
-                        adapter,
-                        Adapter::WriteChars {
-                            string_chars: false,
-                            host: false,
-                            ..
-                        }
-                    )
+                    && let Adapter::WriteChars {
+                        string_chars,
+                        host: false,
+                        ..
+                    } = adapter
                 {
-                    let helper = FunctionId::new(
-                        "ExNative.Native.IoOutput",
-                        "put_chars",
-                        usize::from(device) + 1,
-                    );
+                    let (module, name) = if string_chars {
+                        ("ExNative.Native.BinaryDevice", "write")
+                    } else {
+                        ("ExNative.Native.IoOutput", "put_chars")
+                    };
+                    let helper = FunctionId::new(module, name, usize::from(device) + 1);
                     return self.lower_call(helper, None, args.collect(), span);
                 }
                 let raw = matches!(
