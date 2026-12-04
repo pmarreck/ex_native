@@ -12,6 +12,8 @@ pub(super) fn charlist_result(
     input: Type,
     charlist: Type,
     item: Type,
+    clustered: Type,
+    result: Type,
     rep: Representation<'_>,
 ) -> String {
     let decode = if rep.bigint {
@@ -21,24 +23,36 @@ pub(super) fn charlist_result(
     };
     let cluster = coerce("cluster", charlist, item, rep.shapes);
     let point = coerce("point.clone()", Type::Integer, item, rep.shapes);
+    let empty = coerce("List::from_array([])", charlist, result, rep.shapes);
+    let replaced = coerce(
+        "List::from_values(result.into_iter())",
+        clustered,
+        result,
+        rep.shapes,
+    );
     let single = builtin_function_clause(":unicode_util.cp/1");
     let multiple = builtin_function_clause(":unicode_util.cpl/2");
     references::variants("&_text", input, "_chars", rep.shapes, |value, member| {
         if rep.shapes.list_element(member) == Some(None) {
-            return "List::from_array([])".into();
+            return empty.clone();
         }
+        let unchanged = coerce(
+            &format!("(*({value})).clone()"),
+            charlist,
+            result,
+            rep.shapes,
+        );
         format!(
             "match charlist_grapheme_width({value}, |value| {decode}) {{
+            Ok(0 | 1) => {unchanged},
             Ok(width) => {{
                 let mut points = ({value}).iter();
-                let mut result = Vec::with_capacity(({value}).len() - width.saturating_sub(1));
-                if width > 1 {{
-                    let cluster = points.by_ref().take(width).cloned().collect::<Vec<_>>();
-                    let cluster = List::from_values(cluster.into_iter());
-                    result.push({cluster});
-                }}
+                let mut result = Vec::with_capacity(({value}).len() - width + 1);
+                let cluster = points.by_ref().take(width).cloned().collect::<Vec<_>>();
+                let cluster = List::from_values(cluster.into_iter());
+                result.push({cluster});
                 result.extend(points.map(|point| {point}));
-                List::from_values(result.into_iter())
+                {replaced}
             }},
             Err(continuation) => return Err(if continuation {{ {multiple} }} else {{ {single} }}),
         }}"

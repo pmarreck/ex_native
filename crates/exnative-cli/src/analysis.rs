@@ -4140,6 +4140,7 @@ pub enum ExprKind {
         value: Box<TypedExpr>,
         charlist: Type,
         item: Type,
+        clustered: Type,
     },
     UnicodeGrapheme {
         value: Box<TypedExpr>,
@@ -9406,13 +9407,15 @@ impl Analyzer<'_> {
                     self.record_capability("raw-charlist-grapheme", adapter.name());
                     let charlist = self.shapes.list(Some(Type::Integer));
                     let item = self.shapes.union([Type::Integer, charlist]);
-                    let result = self.shapes.list(Some(item));
+                    let clustered = self.shapes.list(Some(item));
+                    let result = self.shapes.union([charlist, clustered]);
                     return Ok((
                         result,
                         ExprKind::CharlistGrapheme {
                             value: Box::new(value),
                             charlist,
                             item,
+                            clustered,
                         },
                     ));
                 }

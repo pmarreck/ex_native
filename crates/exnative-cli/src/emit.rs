@@ -4268,10 +4268,18 @@ fn expression<'a>(
             value,
             charlist,
             item,
+            clustered,
         } => {
             rust.push_str("{ let _text = ");
             expression(value, indices, rust, line, mappings, representation);
-            let outcome = raw_grapheme::charlist_result(value.ty, *charlist, *item, representation);
+            let outcome = raw_grapheme::charlist_result(
+                value.ty,
+                *charlist,
+                *item,
+                *clustered,
+                expr.ty,
+                representation,
+            );
             write!(rust, "; {outcome} }}").unwrap();
         }
         ExprKind::UnicodeGrapheme {
