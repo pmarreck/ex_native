@@ -184,64 +184,6 @@ impl Analyzer<'_> {
             ..dispatcher
         })
     }
-
-    pub(super) fn registry_options(&self, options: &TypedExpr) -> Result<(), Diagnostic> {
-        let unsupported = || {
-            self.reject(
-                "EXN-REGISTRY-UNSUPPORTED",
-                "native Registry startup needs literal options with unique or duplicate keys, a name, and optional partitions, metadata, or atom listeners",
-                &options.span,
-            )
-        };
-        let ExprKind::List { items, tail: None } = &options.kind else {
-            return Err(unsupported());
-        };
-        let mut supported_kind = None;
-        for item in items {
-            let ExprKind::Tuple(fields) = &item.kind else {
-                return Err(unsupported());
-            };
-            let [key, value] = fields.as_slice() else {
-                return Err(unsupported());
-            };
-            let ExprKind::Atom(key) = &key.kind else {
-                return Err(unsupported());
-            };
-            match key.as_str() {
-                "keys" => {
-                    supported_kind.get_or_insert_with(|| registry_key_kind(value));
-                }
-                "name" | "partitions" => (),
-                "meta" if registry_metadata(value) => (),
-                "listeners" if registry_atom_list(value) => (),
-                _ => return Err(unsupported()),
-            }
-        }
-        (supported_kind == Some(true))
-            .then_some(())
-            .ok_or_else(unsupported)
-    }
-}
-
-fn registry_key_kind(value: &TypedExpr) -> bool {
-    match &value.kind {
-        ExprKind::Atom(kind) => matches!(kind.as_str(), "unique" | "duplicate"),
-        ExprKind::Tuple(fields) => matches!(
-            fields.as_slice(),
-            [kind, partition]
-                if matches!(&kind.kind, ExprKind::Atom(name) if name == "duplicate")
-                    && matches!(&partition.kind, ExprKind::Atom(name) if name == "pid" || name == "key")
-        ),
-        _ => false,
-    }
-}
-
-fn registry_atom_list(value: &TypedExpr) -> bool {
-    matches!(
-        &value.kind,
-        ExprKind::List { items, tail: None }
-            if items.iter().all(|item| matches!(&item.kind, ExprKind::Atom(_)))
-    )
 }
 
 fn case_subject(expression: &TypedExpr, subject: usize) -> TypedExpr {
@@ -276,15 +218,4 @@ fn invalid_registry_projection(analyzer: &Analyzer<'_>, span: &Span) -> Diagnost
         "native Registry.select expects match clauses with a three-field tuple head",
         span,
     )
-}
-
-fn registry_metadata(value: &TypedExpr) -> bool {
-    let ExprKind::List { items, tail: None } = &value.kind else {
-        return false;
-    };
-    items.iter().all(|item| {
-        matches!(&item.kind, ExprKind::Tuple(fields)
-            if matches!(fields.as_slice(), [key, _]
-                if matches!(key.kind, ExprKind::Atom(_))))
-    })
 }

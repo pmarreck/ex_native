@@ -78,6 +78,7 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"standard_input.ex", "IO", [{"gets", 1}, {"gets", 2}, {"getn", 1}, {"getn", 2}, {"getn", 3}]},
     {"standard_input.ex", "IO", [{"read", 1}, {"read", 2}]},
     {"binary_device.ex", "IO", [{"read", 1}, {"read", 2}, {"iodata_empty?", 1}]},
+    {"registry_startup.ex", "Registry", [{"start_link", 1}, {"child_spec", 1}]},
     {"registry.ex", "Registry",
      [{"start_link", 1}, {"register", 3}, {"lookup", 2}, {"unregister", 2},
       {"keys", 2}, {"values", 3}, {"count", 1}, {"match", 3}, {"match", 4},

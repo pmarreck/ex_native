@@ -9288,9 +9288,6 @@ impl Analyzer<'_> {
                     .split_once('/')
                     .expect("Registry arity");
                 let mut args: Vec<_> = args.collect();
-                if name == "start_link" {
-                    self.registry_options(&args[0])?;
-                }
                 if name == "select" {
                     let Ok([registry, specification]) = <[TypedExpr; 2]>::try_from(args) else {
                         unreachable!("resolved Registry.select arity");

@@ -2305,6 +2305,41 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
+      registryStartupApps = builtins.listToAttrs (map (entry: {
+        name = entry;
+        value = applicationTargetWith "actor" ./tests/stdlib/native "registry_startup"
+          "NativeRegistryStartupContract.${entry}/0" { actorVendor = actorBigintVendor; };
+      }) [ "main" "invalid" ]);
+      registryStartupEvidence = pkgs.runCommand "exnative-registry-startup-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        compare_startup() {
+          entry=$1
+          program=$2
+          prefix="$out/$entry"
+          timeout 120 elixir -r ${./tests/stdlib/native/registry_startup.ex} \
+            -e "NativeRegistryStartupContract.$entry()" > "$prefix.beam" 2> "$prefix.beam.stderr"
+          test ! -s "$prefix.beam.stderr"
+          timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS=2 "$program" \
+            > "$prefix.native" 2> "$prefix.native.stderr"
+          test ! -s "$prefix.native.stderr"
+          diff -u "$prefix.beam" "$prefix.native"
+        }
+        ${pkgs.lib.concatStringsSep "\n" (pkgs.lib.mapAttrsToList (entry: app: ''
+          compare_startup ${entry} ${app}
+          jq -e '
+            .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.adapters | has("Registry.start_link/1"))
+          ' ${app.src}/reachability.json
+          mkdir "$out/${entry}"
+          cp ${app.src}/reachability.json "$out/${entry}/reachability.json"
+        '') registryStartupApps)}
+        jq -e '.functions | has("Registry.child_spec/1")' "$out/main/reachability.json"
+      '';
       registryUniqueEvidence = pkgs.runCommand "exnative-registry-unique-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -5319,7 +5354,7 @@
         inherit iodataEvidence;
         inherit portableTermHashEvidence;
         inherit etsTablesEvidence;
-        inherit registryUniqueEvidence;
+        inherit registryUniqueEvidence registryStartupEvidence;
         inherit registryDuplicateEvidence registryKeyPartitionEvidence;
         inherit taskLifecycleEvidence taskAwaitEvidence taskYieldIgnoreEvidence standardInputEvidence binaryInputEvidence;
         inherit registryListenersEvidence;

@@ -3,56 +3,10 @@ Code.require_file("../kernel_conditionals.exs", __DIR__)
 defmodule ExNative.Native.Registry do
   import Kernel, except: [and: 2, or: 2]
   import ExNative.Frontend.KernelConditionals, only: [and: 2, or: 2]
+  @compile {:no_warn_undefined, {ExNative.Native.RegistryStartup, :start_link, 1}}
   @moduledoc false
 
-  def start_link(options) do
-    case :lists.keyfind(:name, 1, options) do
-      {:name, name} ->
-        start_named(name, Keyword.get(options, :partitions, 1), initial_metadata(options),
-          key_mode(options), initial_listeners(options))
-
-      false -> :erlang.error(ArgumentError.exception("expected :name option to be present"))
-    end
-  end
-
-  defp key_mode(options) do
-    case :lists.keyfind(:keys, 1, options) do
-      {:keys, :duplicate} -> :duplicate_pid
-      {:keys, {:duplicate, :pid}} -> :duplicate_pid
-      {:keys, {:duplicate, :key}} -> :duplicate_key
-      _ -> :unique
-    end
-  end
-
-  defp initial_metadata(options) do
-    case :lists.keyfind(:meta, 1, options) do
-      {:meta, entries} when is_list(entries) -> entries
-      _ -> []
-    end
-  end
-
-  defp initial_listeners(options) do
-    case :lists.keyfind(:listeners, 1, options) do
-      {:listeners, entries} when is_list(entries) ->
-        Enum.map(entries, fn listener when is_atom(listener) -> listener end)
-      _ -> []
-    end
-  end
-
-  defp start_named(name, partitions, entries, mode, listeners)
-       when is_atom(name) and is_integer(partitions) and partitions > 0 do
-    GenServer.start_link(ExNative.Native.RegistryOwner, {name, partitions, entries, mode, listeners}, name: name)
-  end
-
-  defp start_named(name, _, _, _, _) when not is_atom(name) do
-    :erlang.error(ArgumentError.exception(:erlang.iolist_to_binary(["expected :name to be an atom, got: ", inspect(name)])))
-  end
-
-  defp start_named(_, partitions, _, _, _) do
-    :erlang.error(ArgumentError.exception(:erlang.iolist_to_binary([
-      "expected :partitions to be a positive integer, got: ", inspect(partitions)
-    ])))
-  end
+  def start_link(options), do: ExNative.Native.RegistryStartup.start_link(options)
 
   def register(registry, key, value) when is_atom(registry) do
     partitions = partition_count(registry)
