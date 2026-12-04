@@ -10042,12 +10042,22 @@ impl Analyzer<'_> {
                         ExprKind::Atom(mode) if mode == "ascii" => StringCaseMode::Ascii,
                         ExprKind::Atom(mode) if mode == "greek" => StringCaseMode::Greek,
                         ExprKind::Atom(mode) if mode == "turkic" => StringCaseMode::Turkic,
-                        _ => return Err(self.reject(
-                            "EXN-UNSUPPORTED",
-                            "native string case conversion requires a literal :default, :ascii, :greek, or :turkic mode",
-                            &option.span,
-                        )),
-                    }
+                        _ => {
+                            let method = match transform {
+                                StringCaseTransform::Lower => "downcase",
+                                StringCaseTransform::Upper => "upcase",
+                                StringCaseTransform::Capitalize => {
+                                    return Err(self.reject(
+                                        "EXN-UNSUPPORTED",
+                                        "native String.capitalize/2 requires a literal :default, :ascii, :greek, or :turkic mode",
+                                        &option.span,
+                                    ));
+                                }
+                            };
+                            let helper = FunctionId::new("ExNative.Native.StringCase", method, 2);
+                            return self.lower_call(helper, None, vec![value, option], span);
+                        }
+                    },
                 };
                 let uppercase = transform == StringCaseTransform::Upper;
                 if mode != StringCaseMode::Ascii {

@@ -804,6 +804,30 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
+      stringCaseModesApp = applicationFor ./tests/stdlib/prerequisites "string_case_modes"
+        "NativeStringCaseModesContract.main/0" bigintVendor;
+      stringCaseModesEvidence = pkgs.runCommand "exnative-string-case-modes-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_case_modes.ex} \
+          -e 'NativeStringCaseModesContract.main()' > "$out/beam.out" 2> "$out/beam.stderr"
+        test ! -s "$out/beam.stderr"
+        timeout 120 env -i PATH=/unavailable ${stringCaseModesApp} \
+          > "$out/native.out" 2> "$out/native.stderr"
+        test ! -s "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        report=${stringCaseModesApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("String.upcase/1") and has("String.upcase/2") and
+            has("String.downcase/1") and has("String.downcase/2"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       stringWhitespaceApp = applicationFor ./tests/stdlib/prerequisites "string_whitespace"
         "NativeStringWhitespaceContract.main/0" bigintVendor;
       stringWhitespaceEvidence = pkgs.runCommand "exnative-string-whitespace-evidence" {
@@ -5501,7 +5525,7 @@
         inherit unicodeTitlecaseEvidence;
         inherit stringCapitalizeEvidence;
         inherit binaryDeviceEvidence ioWriteEvidence stringEdgesEvidence nestedCodepointEvidence;
-        inherit stringCharacterTraitsEvidence stringPaddingEvidence stringBagDistanceEvidence stringWhitespaceEvidence;
+        inherit stringCharacterTraitsEvidence stringPaddingEvidence stringBagDistanceEvidence stringWhitespaceEvidence stringCaseModesEvidence;
         inherit stdlibInventory elixirStdlibInventory;
         inherit processAliasEvidence;
         inherit processMonitorEvidence;
