@@ -24,6 +24,7 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 	- [ ] Finish Registry's unique and duplicate ETS routes, including selection, dispatch, locks, and cleanup (context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [ ] Finish Task batch yielding, including shared deadlines and monitor cleanup (context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [ ] Finish Calendar's raw clock, Gregorian conversion, and text prerequisites across Date, Time, NaiveDateTime, and DateTime (context: docs/plan_context/elixir-stdlib-dependencies.md).
+	- [ ] Qualify Erlang file handles and public File.open and close across raw ownership, cooked device lifetime, modes, seeking, and callback cleanup (context: docs/plan_context/elixir-stdlib-dependencies.md, id: 01a24354669f7ad7959d51e32e7549c6).
 	- [x] Qualify IO.stream and IO.binstream on standard streams and local process devices, including enumeration, collection, and typed stream errors (229 Nix and five host checks passed in 24m27s, done 2026-12-04 15:48 EST, commit 2261dc4).
 	- [x] Qualify actor binary reads and writes through PID, registered-name, and group-leader devices for raw :file and public IO.binread (227 Nix and five host checks passed in 23m39s, done 2026-12-04 15:25 EST, commit 50e1af8).
 	- [x] Qualify native Task.shutdown/1,2 and reject incompatible pinned message alternatives before joining payload layouts (227 Nix and five host checks passed in 24m09s, done 2026-12-04 14:59 EST, commit 200baf2).
