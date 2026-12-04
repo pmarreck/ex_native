@@ -16,6 +16,15 @@ pub struct FlatBinaryCodepoint {
     pub list_error: Type,
 }
 
+pub struct ImproperCodepointCall {
+    pub value: Box<TypedExpr>,
+    pub item: Type,
+    pub list: Type,
+    pub empty: Type,
+    pub binary_error: Type,
+    pub list_error: Type,
+}
+
 pub struct NestedCodepointCall {
     pub value: Box<TypedExpr>,
     pub item: Type,
@@ -30,6 +39,14 @@ impl Analyzer<'_> {
         &mut self,
         value: TypedExpr,
     ) -> Result<(Type, ExprKind), Diagnostic> {
+        if self
+            .shapes
+            .alternatives(&value.ty)
+            .iter()
+            .all(|&member| member == Type::Binary || flat_binary_tail(&self.shapes, member))
+        {
+            return Ok(self.improper_unicode_codepoint(value));
+        }
         let is_flat = self.shapes.list_element(value.ty).is_some_and(|element| {
             element.is_none_or(|element| {
                 self.shapes
@@ -44,7 +61,7 @@ impl Analyzer<'_> {
         let Some(item) = self.shapes.list_element(value.ty) else {
             return Err(self.reject(
                 "EXN-TYPE",
-                "native unicode_util:cp requires a binary or typed flat chardata list",
+                "native unicode_util:cp requires a binary or supported typed chardata",
                 &value.span,
             ));
         };
@@ -105,6 +122,29 @@ impl Analyzer<'_> {
         ))
     }
 
+    fn improper_unicode_codepoint(&mut self, value: TypedExpr) -> (Type, ExprKind) {
+        let item = self.shapes.union([Type::Integer, Type::Binary]);
+        let list = self.shapes.improper_list(item, Type::Binary);
+        let empty = self.shapes.list(None);
+        let binary_error = self
+            .shapes
+            .tagged_tuple(vec![Type::Atom, Type::Binary], "error");
+        let list_error = self.shapes.tagged_tuple(vec![Type::Atom, list], "error");
+        self.record_capability("typed-list", "unicode_util.cp/1");
+        self.record_capability("flat-unicode-binary-codepoint", "unicode_util.cp/1");
+        (
+            self.shapes.union([list, empty, binary_error, list_error]),
+            ExprKind::ImproperUnicodeCodepoint(ImproperCodepointCall {
+                value: Box::new(value),
+                item,
+                list,
+                empty,
+                binary_error,
+                list_error,
+            }),
+        )
+    }
+
     fn nested_unicode_codepoint(&mut self, value: TypedExpr) -> (Type, ExprKind) {
         let item = self.shapes.union([Type::Integer, Type::Binary]);
         let proper = self.shapes.recursive_list(item);
@@ -128,6 +168,23 @@ impl Analyzer<'_> {
             }),
         )
     }
+}
+
+fn flat_binary_tail(shapes: &Shapes, ty: Type) -> bool {
+    let (heads, tail) = shapes.cons_prefix(ty);
+    let is_leaf = |value| {
+        shapes
+            .alternatives(&value)
+            .iter()
+            .all(|&member| matches!(member, Type::Binary | Type::Integer))
+    };
+    heads.iter().all(|&head| is_leaf(head))
+        && match shapes.get(tail) {
+            Some(Shape::ImproperList { item, terminal }) => {
+                *terminal == Type::Binary && is_leaf(*item)
+            }
+            _ => !heads.is_empty() && tail == Type::Binary,
+        }
 }
 
 fn proper_list(shapes: &Shapes, ty: Type) -> bool {

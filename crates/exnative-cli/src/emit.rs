@@ -4352,6 +4352,12 @@ fn expression<'a>(
             let outcome = flat_codepoint::outcome(call, expr.ty, representation);
             write!(rust, "; {outcome} }}").unwrap();
         }
+        ExprKind::ImproperUnicodeCodepoint(call) => {
+            rust.push_str("{ let _input = ");
+            expression(&call.value, indices, rust, line, mappings, representation);
+            let outcome = flat_codepoint::improper_outcome(call, expr.ty, representation);
+            write!(rust, "; {outcome} }}").unwrap();
+        }
         ExprKind::NestedUnicodeCodepoint(call) => {
             rust.push_str("{ let _input = ");
             expression(&call.value, indices, rust, line, mappings, representation);

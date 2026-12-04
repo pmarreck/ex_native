@@ -20,6 +20,7 @@ enum FlatCodepoint<T> {
 
 fn flat_codepoint<T>(
     mut input: List<T>,
+    has_binary_tail: bool,
     classify: impl for<'a> Fn(&'a T) -> FlatCodepointInput<'a>,
 ) -> FlatCodepoint<T> {
     while let Some(first) = input.first() {
@@ -27,7 +28,7 @@ fn flat_codepoint<T>(
             FlatCodepointInput::Integer { valid: true } => return FlatCodepoint::Existing(input),
             FlatCodepointInput::Integer { valid: false } => {
                 return FlatCodepoint::InvalidInteger {
-                    has_tail: input.len() > 1,
+                    has_tail: has_binary_tail || input.len() > 1,
                 };
             }
             FlatCodepointInput::Binary(binary) => {
@@ -40,7 +41,7 @@ fn flat_codepoint<T>(
                     };
                 }
                 if !bytes.is_empty() {
-                    return if input.len() == 1 {
+                    return if input.len() == 1 && !has_binary_tail {
                         FlatCodepoint::InvalidBinary(binary.clone())
                     } else {
                         FlatCodepoint::InvalidList(input)

@@ -56,7 +56,7 @@ mod udp;
 mod unicode_adapter;
 mod unicode_codepoint;
 mod unicode_conversion;
-pub use unicode_codepoint::{FlatCodepointCall, NestedCodepointCall};
+pub use unicode_codepoint::{FlatCodepointCall, ImproperCodepointCall, NestedCodepointCall};
 pub use unicode_conversion::{DeepUnicodeLayout, UnicodeConversion, UnicodeConversionCall};
 
 use crate::compare::Comparison;
@@ -2899,6 +2899,7 @@ impl TypedExpr {
             | ExprKind::Grapheme(_, value)
             | ExprKind::UnicodeCodepoint { value, .. }
             | ExprKind::FlatUnicodeCodepoint(FlatCodepointCall { value, .. })
+            | ExprKind::ImproperUnicodeCodepoint(ImproperCodepointCall { value, .. })
             | ExprKind::NestedUnicodeCodepoint(NestedCodepointCall { value, .. })
             | ExprKind::CompileBinaryPattern(value)
             | ExprKind::UnicodeNormalization { value, .. }
@@ -4128,6 +4129,7 @@ pub enum ExprKind {
         error: Type,
     },
     FlatUnicodeCodepoint(FlatCodepointCall),
+    ImproperUnicodeCodepoint(ImproperCodepointCall),
     NestedUnicodeCodepoint(NestedCodepointCall),
     UnicodeTitlecase {
         value: Box<TypedExpr>,

@@ -572,6 +572,7 @@ impl Proof<'_> {
             | ExprKind::Grapheme(..)
             | ExprKind::UnicodeCodepoint { .. }
             | ExprKind::FlatUnicodeCodepoint(..)
+            | ExprKind::ImproperUnicodeCodepoint(..)
             | ExprKind::NestedUnicodeCodepoint(..)
             | ExprKind::UnicodeTitlecase { .. }
             | ExprKind::UnicodeListTitlecase(..)

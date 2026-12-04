@@ -683,6 +683,8 @@
         "NativeUnicodeFlatCodepointContract.main/0" bigintVendor;
       bareUnicodeFlatCodepointApp = applicationFor ./tests/stdlib/prerequisites "unicode_flat_codepoint"
         "NativeUnicodeFlatCodepointContract.bare/0" bigintVendor;
+      unicodeImproperCodepointApp = applicationFor ./tests/stdlib/prerequisites "unicode_improper_codepoint"
+        "NativeUnicodeImproperCodepointContract.main/0" bigintVendor;
       unicodeFlatCodepointEvidence = pkgs.runCommand "exnative-unicode-flat-codepoint-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -702,12 +704,25 @@
         test "$status" = 1
         test ! -s "$out/bare.stdout"
         grep -Fx '** (FunctionClauseError) no function clause matching in :unicode_util.cp/1' "$out/bare.stderr"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/unicode_improper_codepoint.ex} \
+          -e 'NativeUnicodeImproperCodepointContract.main()' > "$out/improper.beam" 2> "$out/improper.beam.stderr"
+        test ! -s "$out/improper.beam.stderr"
+        timeout 120 env -i PATH=/unavailable ${unicodeImproperCodepointApp} \
+          > "$out/improper.native" 2> "$out/improper.stderr"
+        diff -u "$out/improper.beam" "$out/improper.native"
+        test ! -s "$out/improper.stderr"
         report=${unicodeFlatCodepointApp.src}/reachability.json
         jq -e '
           .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
           (.adapters | has("unicode_util.cp/1"))
         ' "$report"
         cp "$report" "$out/reachability.json"
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("unicode_util.cp/1"))
+        ' ${unicodeImproperCodepointApp.src}/reachability.json
+        mkdir "$out/improper"
+        cp ${unicodeImproperCodepointApp.src}/reachability.json "$out/improper/reachability.json"
       '';
       unicodeGraphemeApp = applicationFor ./tests/stdlib/prerequisites "unicode_grapheme"
         "NativeUnicodeGraphemeContract.main/0" bigintVendor;
