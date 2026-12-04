@@ -1967,6 +1967,19 @@ fn reachable_declarations(source: &str, representation: Representation<'_>) -> S
 }
 
 fn emit_shape(rust: &mut String, id: usize, shape: &Shape, representation: Representation<'_>) {
+    if let Some(body) = representation
+        .shapes
+        .recursive_actor_exit_body(Type::Shape(id))
+    {
+        let text = case::value_text("value", body, representation);
+        writeln!(
+            rust,
+            "type Shape{id} = {};\nfn inspect_recursive_exit(value: &Shape{id}) -> String {{ {text} }}\n",
+            type_name(body, representation)
+        )
+        .unwrap();
+        return;
+    }
     if let Some(map) = representation.shapes.recursive_map_body(Type::Shape(id)) {
         let map = type_name(map, representation);
         writeln!(

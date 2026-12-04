@@ -5117,8 +5117,17 @@ fn lower_functions<'a>(
                         .map(|(layout, tag)| (*layout, tag.as_deref())),
                 )
             });
+            let bound_exit = analyzer.shapes.recursive_actor_exit_body(actor_exit);
+            if bound_exit.is_some() {
+                reasons.remove(&actor_exit);
+            }
             let refined_exit = analyzer.shapes.union(reasons);
-            if refined != actor_message || refined_exit != actor_exit {
+            let previous_exit = bound_exit.unwrap_or(actor_exit);
+            let introduces_exit_cycle = bound_exit.is_none()
+                && actor_exit != Type::Atom
+                && refined_exit != actor_exit
+                && analyzer.shapes.layout_contains(refined_exit, actor_exit);
+            if refined != actor_message || refined_exit != previous_exit {
                 remaining -= 1;
                 if remaining == 0 {
                     return Err(Diagnostic::error(
@@ -5128,8 +5137,17 @@ fn lower_functions<'a>(
                     .at(span));
                 }
                 shapes = analyzer.shapes;
-                actor_message = refined;
-                actor_exit = refined_exit;
+                if introduces_exit_cycle {
+                    actor_exit = shapes.reserve_recursive_actor_exit(refined_exit);
+                    actor_message = None;
+                } else {
+                    actor_message = refined;
+                    if bound_exit.is_some() {
+                        shapes.bind_recursive_actor_exit(actor_exit, refined_exit);
+                    } else {
+                        actor_exit = refined_exit;
+                    }
+                }
                 return_layouts = ReturnLayouts::new();
                 continue;
             }
@@ -13485,6 +13503,13 @@ impl Analyzer<'_> {
     }
 
     fn provisional_actor_exit(&mut self) -> Type {
+        if self
+            .shapes
+            .recursive_actor_exit_body(self.actor_exit)
+            .is_some()
+        {
+            return self.actor_exit;
+        }
         self.shapes
             .union(std::iter::once(self.actor_exit).chain(self.observed_exits.iter().copied()))
     }

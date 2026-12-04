@@ -1159,6 +1159,13 @@ fn guard_test(ty: Type, representation: Representation<'_>) -> String {
 }
 
 pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'_>) -> String {
+    if representation
+        .shapes
+        .recursive_actor_exit_body(ty)
+        .is_some()
+    {
+        return format!("inspect_recursive_exit({value})");
+    }
     if let Type::Shape(id) = ty
         && representation.shapes.recursive_map_body(ty).is_some()
     {

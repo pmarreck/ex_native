@@ -2002,6 +2002,49 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
+      recursiveActorExitApp = applicationTargetWith "actor" ./tests/stdlib/native "recursive_actor_exit"
+        "NativeRecursiveExitChain.main/0" { actorVendor = actorBigintVendor; };
+      taskAwaitApp = applicationTargetWith "actor" ./tests/stdlib/native "task_await"
+        "NativeTaskAwaitContract.main/0" { actorVendor = actorBigintVendor; };
+      taskAwaitEvidence = pkgs.runCommand "exnative-task-await-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        compare_workers() {
+          label=$1
+          source=$2
+          entry=$3
+          binary=$4
+          for workers in 1 2 4; do
+            prefix="$out/$label-$workers"
+            ERL_FLAGS="+S $workers:$workers" timeout 120 elixir -r "$source" -e "$entry" \
+              > "$prefix.beam" 2> "$prefix.beam.stderr"
+            test ! -s "$prefix.beam.stderr"
+            if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" "$binary" \
+              > "$prefix.native" 2> "$prefix.native.stderr" || [[ -s "$prefix.native.stderr" ]]; then
+              cat "$prefix.native.stderr" >&2
+              exit 1
+            fi
+            diff -u "$prefix.beam" "$prefix.native"
+          done
+        }
+        compare_workers await ${./tests/stdlib/native/task_await.ex} 'NativeTaskAwaitContract.main()' ${taskAwaitApp}
+        compare_workers recursive-exit ${./tests/stdlib/native/recursive_actor_exit.ex} 'NativeRecursiveExitChain.main()' ${recursiveActorExitApp}
+        grep -Fx 'received both wrappers and the original reason' "$out/recursive-exit-1.beam"
+        report=${taskAwaitApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.functions | has("Task.async/1") and has("Task.completed/1") and
+           has("Task.await/1") and has("Task.await/2")) and
+          (.adapters | has("erlang.monitor/3") and has("erlang.demonitor/2"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+        jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' \
+          ${recursiveActorExitApp.src}/reachability.json
+        cp ${recursiveActorExitApp.src}/reachability.json "$out/recursive-exit.reachability.json"
+      '';
       registryListenersApp = applicationTargetWith "actor" ./tests/stdlib/native "registry_listeners"
         "NativeRegistryListenersContract.main/0" { actorVendor = actorBigintVendor; };
       registryListenersEvidence = pkgs.runCommand "exnative-registry-listeners-evidence" {
@@ -5070,7 +5113,7 @@
         inherit etsTablesEvidence;
         inherit registryUniqueEvidence;
         inherit registryDuplicateEvidence registryKeyPartitionEvidence;
-        inherit taskLifecycleEvidence;
+        inherit taskLifecycleEvidence taskAwaitEvidence;
         inherit registryListenersEvidence;
         inherit registryLockEvidence;
         inherit processTimerEvidence;

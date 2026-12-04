@@ -88,6 +88,7 @@ pub struct Shapes {
     shapes: Vec<ShapeLayout>,
     ids: BTreeMap<ShapeLayout, usize>,
     recursive_maps: BTreeMap<Type, Type>,
+    recursive_actor_exit: Option<(Type, Type)>,
     struct_inspections: BTreeMap<String, StructInspection>,
     function_inspections: BTreeMap<Type, String>,
 }
@@ -114,6 +115,9 @@ struct RecursiveMapKey {
 
 impl Shapes {
     pub fn get(&self, ty: Type) -> Option<&Shape> {
+        if let Some(body) = self.recursive_actor_exit_body(ty) {
+            return self.get(body);
+        }
         match ty {
             Type::Shape(id) => {
                 let layout = &self.shapes[id];
@@ -127,6 +131,28 @@ impl Shapes {
             }
             _ => None,
         }
+    }
+
+    pub fn reserve_recursive_actor_exit(&mut self, body: Type) -> Type {
+        // Ordinary unions are nonempty. This slot holds the recursive name
+        // independently of the alternatives discovered during refinement.
+        let slot = self.intern(Shape::Union(Vec::new()));
+        self.bind_recursive_actor_exit(slot, body);
+        slot
+    }
+
+    pub fn bind_recursive_actor_exit(&mut self, slot: Type, body: Type) {
+        assert_ne!(slot, body, "the exit slot must have a concrete body");
+        self.recursive_actor_exit = Some((slot, body));
+    }
+
+    pub fn recursive_actor_exit_body(&self, ty: Type) -> Option<Type> {
+        self.recursive_actor_exit
+            .and_then(|(slot, body)| (slot == ty).then_some(body))
+    }
+
+    pub fn layout_contains(&self, root: Type, field: Type) -> bool {
+        self.layout_reaches(root, |ty| ty == field)
     }
 
     pub fn reserve_recursive_map(
@@ -747,6 +773,12 @@ impl Shapes {
     }
 
     pub fn has_exact_hash(&self, ty: Type) -> bool {
+        if self
+            .recursive_actor_exit
+            .is_some_and(|(slot, _)| self.layout_contains(ty, slot))
+        {
+            return false;
+        }
         match self.get(ty) {
             Some(Shape::Union(members)) => {
                 members
@@ -787,6 +819,14 @@ impl Shapes {
     }
 
     pub fn is_sendable(&self, ty: Type) -> bool {
+        if self.recursive_actor_exit.is_some() {
+            return !self.layout_reaches(ty, |member| {
+                matches!(
+                    self.get(member),
+                    Some(Shape::RegexProgram | Shape::ForeignHandle(_))
+                )
+            });
+        }
         match self.get(ty) {
             Some(Shape::RegexProgram | Shape::ForeignHandle(_)) => false,
             Some(
