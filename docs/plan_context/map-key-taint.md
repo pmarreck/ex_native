@@ -16,12 +16,11 @@ can decide it at compile time, with no run-time cost.
   of [decision 0006](../decisions/0006-map-hashing.md). A layout whose
   keys are provably untainted uses a fast hash. Anything the analysis
   cannot prove clean counts as tainted.
-- **Atom keys** are internal while native programs create no atoms at run
-  time, which holds today only because `String.to_atom/1`, `to_existing_atom`,
-  and interpolated atoms have no adapter (verified 2026-11-27). Once
-  `to_atom` exists, an atom made from a tainted binary is tainted. Layouts
-  whose atom keys all come from the program's fixed atom set can use a
-  perfect hash over it.
+- **Atom keys:** runtime binary and charlist conversions share the native
+  atom table. Track an atom derived from externally supplied text as tainted
+  unless the compiler can prove that the key is drawn from a fixed internal
+  set. Layouts with that proof can use a perfect hash over the set. Emit a
+  build note when an atom creation call can consume outside input.
 - **Granularity:** the decision is per layout, so one tainted instance makes
   every map of that layout keyed. Values that cross process boundaries
   stay tainted unless the analysis follows them.
