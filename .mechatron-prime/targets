@@ -48,6 +48,7 @@ checks.x86_64-linux.processMonitorEvidence
 checks.x86_64-linux.processInfoEvidence
 checks.x86_64-linux.processTimerEvidence
 checks.x86_64-linux.stringUnicodeEvidence
+checks.x86_64-linux.stringRangeSliceEvidence
 checks.x86_64-linux.filenameEvidence
 checks.x86_64-linux.findExecutableEvidence
 checks.x86_64-linux.workingDirectoryEvidence
@@ -139,6 +140,7 @@ checks.x86_64-linux.preferSafe-processMonitorEvidence
 checks.x86_64-linux.preferSafe-processInfoEvidence
 checks.x86_64-linux.preferSafe-processTimerEvidence
 checks.x86_64-linux.preferSafe-stringUnicodeEvidence
+checks.x86_64-linux.preferSafe-stringRangeSliceEvidence
 checks.x86_64-linux.preferSafe-filenameEvidence
 checks.x86_64-linux.preferSafe-findExecutableEvidence
 checks.x86_64-linux.preferSafe-workingDirectoryEvidence

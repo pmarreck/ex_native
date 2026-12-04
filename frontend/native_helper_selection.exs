@@ -26,6 +26,7 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"string_unicode.ex", "String", [{"count", 2}, {"equivalent?", 2}, {"normalize", 2}]},
     {"erlang_binary.ex", "String", [{"replace", 3}, {"replace", 4}]},
     {"string_replace.ex", "String", [{"replace", 3}, {"replace", 4}]},
+    {"string_unicode.ex", "String", [{"slice", 2}]},
     {"unicode_error.ex", "List", [{"to_string", 1}, {"to_charlist", 1}]},
     {"unicode_error.ex", "String", [{"to_charlist", 1}]},
     {"unicode_error.ex", "UnicodeConversionError", [{"exception", 1}]},

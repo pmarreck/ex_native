@@ -918,6 +918,7 @@ impl Adapter {
             ("String", "count", 2) => Some(Self::StringUnicodeFunction("String.count/2")),
             ("String", "replace", 3) => Some(Self::StringReplace { options: false }),
             ("String", "replace", 4) => Some(Self::StringReplace { options: true }),
+            ("String", "slice", 2) => Some(Self::StringUnicodeFunction("String.slice/2")),
             ("Registry", "start_link", 1) => Some(Self::RegistryFunction("Registry.start_link/1")),
             ("Registry", "register", 3) => Some(Self::RegistryFunction("Registry.register/3")),
             ("Registry", "lookup", 2) => Some(Self::RegistryFunction("Registry.lookup/2")),

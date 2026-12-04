@@ -1160,6 +1160,40 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
+      stringRangeSliceApp = applicationFor ./tests/stdlib/prerequisites "string_range_slice"
+        "NativeStringRangeSliceContract.main/0" bigintGraphemeVendor;
+      stringLegacySliceApp = applicationFor ./tests/stdlib/prerequisites "string_range_slice"
+        "NativeStringRangeSliceContract.legacy/0" bigintGraphemeVendor;
+      stringRangeSliceEvidence = pkgs.runCommand "exnative-string-range-slice-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_range_slice.ex} \
+          -e 'NativeStringRangeSliceContract.main()' > "$out/beam.out" 2>"$out/beam.stderr"
+        timeout 120 env -i PATH=/unavailable ${stringRangeSliceApp} \
+          > "$out/native.out" 2>"$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        sed -n '/^warning: negative steps are not supported in String.slice\/2/p' \
+          "$out/beam.stderr" > "$out/beam-warnings"
+        test "$(wc -l < "$out/beam-warnings")" = 10
+        diff -u "$out/beam-warnings" "$out/native.stderr"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_range_slice.ex} \
+          -e 'NativeStringRangeSliceContract.legacy()' > "$out/beam-legacy.out" 2>"$out/beam-legacy.stderr"
+        timeout 120 env -i PATH=/unavailable ${stringLegacySliceApp} \
+          > "$out/native-legacy.out" 2>"$out/native-legacy.stderr"
+        diff -u "$out/beam-legacy.out" "$out/native-legacy.out"
+        sed -n '/^warning: negative steps are not supported in String.slice\/2/p' \
+          "$out/beam-legacy.stderr" > "$out/beam-legacy-warnings"
+        test "$(wc -l < "$out/beam-legacy-warnings")" = 1
+        diff -u "$out/beam-legacy-warnings" "$out/native-legacy.stderr"
+        for report in ${stringRangeSliceApp.src}/reachability.json ${stringLegacySliceApp.src}/reachability.json; do
+          jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.adapters | has("String.slice/2") and has("String.slice/3"))' "$report"
+        done
+        cp ${stringRangeSliceApp.src}/reachability.json "$out/reachability.json"
+      '';
       unicodeNormalizationConformance = pkgs.runCommand "exnative-unicode-normalization-conformance" {
         nativeBuildInputs = [ rust elixir beam.erlang ];
         LANG = "C.UTF-8";
@@ -4699,7 +4733,7 @@
       };
       checks.${system} = {
         inherit binaryBasicsEvidence binaryStringEvidence compiledBinaryPatternEvidence unicodeNormalizationEvidence;
-        inherit stringUnicodeEvidence;
+        inherit stringUnicodeEvidence stringRangeSliceEvidence;
         inherit unicodeConversionEvidence;
         inherit filenameEvidence findExecutableEvidence workingDirectoryEvidence;
         inherit readFileEvidence listDirectoryEvidence osEnvironmentEvidence fileErrorsEvidence;
