@@ -27,8 +27,8 @@ defmodule ExNative.Native.BinaryDevice do
 end
 
 defmodule ExNative.Std.IO do
-  import Kernel, except: [or: 2]
-  import ExNative.Frontend.KernelConditionals, only: [or: 2]
+  import Kernel, except: [and: 2, or: 2]
+  import ExNative.Frontend.KernelConditionals, only: [and: 2, or: 2]
 
   @moduledoc false
 
@@ -41,6 +41,36 @@ defmodule ExNative.Std.IO do
       {:error, :arguments} -> :erlang.error(:arguments)
     end
   end
+
+  def gets(prompt), do: gets(:stdio, prompt)
+  def gets(device, prompt), do: :io.get_line(standard_device(device), chardata(prompt))
+
+  def getn(prompt), do: getn(:stdio, prompt, 1)
+  def getn(prompt, :eof), do: getn(:stdio, prompt, :eof)
+
+  def getn(prompt, count) when is_integer(count) and count > 0 do
+    getn(:stdio, prompt, count)
+  end
+
+  def getn(device, prompt) when not is_integer(prompt), do: getn(device, prompt, 1)
+
+  def getn(device, prompt, :eof), do: read_to_end(standard_device(device), chardata(prompt), [])
+
+  def getn(device, prompt, count) when is_integer(count) and count > 0 do
+    :io.get_chars(standard_device(device), chardata(prompt), count)
+  end
+
+  defp read_to_end(device, prompt, lines) do
+    case :io.get_line(device, prompt) do
+      line when is_binary(line) -> read_to_end(device, "", [line | lines])
+      :eof when lines == [] -> :eof
+      :eof -> :erlang.iolist_to_binary(:lists.reverse(lines))
+      error -> error
+    end
+  end
+
+  defp chardata(list) when is_list(list), do: list
+  defp chardata(other), do: String.Chars.to_string(other)
 
   defp standard_device(:stdio), do: :standard_io
   defp standard_device(:stderr), do: :standard_error

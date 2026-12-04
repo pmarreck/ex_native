@@ -286,6 +286,9 @@ pub enum Adapter {
         device: bool,
     },
     StandardFileWrite,
+    StandardInput {
+        count: bool,
+    },
     WriteChars {
         device: bool,
         string_chars: bool,
@@ -690,6 +693,12 @@ impl Adapter {
             ("IO", "puts", 1) => Some(Self::Puts { device: false }),
             ("IO", "puts", 2) => Some(Self::Puts { device: true }),
             ("file", "write", 2) => Some(Self::StandardFileWrite),
+            ("ExNative.Native.StandardInput", "read_line", 1) => {
+                Some(Self::StandardInput { count: false })
+            }
+            ("ExNative.Native.StandardInput", "read_chars", 2) => {
+                Some(Self::StandardInput { count: true })
+            }
             ("IO", "write", arity @ (1 | 2)) => Some(Self::WriteChars {
                 device: arity == 2,
                 string_chars: true,
@@ -1465,6 +1474,8 @@ impl Adapter {
             Self::Puts { device: false } => "IO.puts/1",
             Self::Puts { device: true } => "IO.puts/2",
             Self::StandardFileWrite => "file.write/2",
+            Self::StandardInput { count: false } => "ExNative.Native.StandardInput.read_line/1",
+            Self::StandardInput { count: true } => "ExNative.Native.StandardInput.read_chars/2",
             Self::WriteChars {
                 device,
                 string_chars,
@@ -1989,6 +2000,7 @@ impl Adapter {
     pub fn capability(self) -> &'static str {
         match self {
             Self::StandardFileWrite => "binary-standard-device-output",
+            Self::StandardInput { .. } => "standard-input",
             Self::Puts { device: false } | Self::WriteChars { device: false, .. } => "stdout",
             Self::Puts { device: true } | Self::WriteChars { device: true, .. } => {
                 "explicit-io-device"
@@ -2696,6 +2708,9 @@ impl TypedExpr {
             ExprKind::ActorWait { .. }
             | ExprKind::ActorReceive { .. }
             | ExprKind::ActorExitSignal { .. }
+            | ExprKind::StandardInput {
+                asynchronous: true, ..
+            }
             | ExprKind::SupervisorStart(_)
             | ExprKind::ApplicationStart(_)
             | ExprKind::GenServerStart(_) => true,
@@ -2772,6 +2787,11 @@ impl TypedExpr {
             | ExprKind::ReadFile {
                 path: name,
                 options: default,
+                ..
+            }
+            | ExprKind::StandardInput {
+                prompt: name,
+                count: default,
                 ..
             }
             | ExprKind::FileTypeInfo {
@@ -3988,6 +4008,12 @@ pub enum ExprKind {
         options: Option<Box<TypedExpr>>,
         ok: Type,
         error: Type,
+    },
+    StandardInput {
+        prompt: Box<TypedExpr>,
+        count: Option<Box<TypedExpr>>,
+        error: Type,
+        asynchronous: bool,
     },
     OsEnvironmentList(bool),
     /// erlang:float_to_binary/1's text of a float: 20 digits after the
@@ -8437,6 +8463,33 @@ impl Analyzer<'_> {
                 }
                 let helper = FunctionId::new("ExNative.Native.BinaryDevice", "file_write", 2);
                 return self.lower_call(helper, None, arguments, span);
+            }
+            Adapter::StandardInput { count } => {
+                let prompt = args.next().expect("standard input prompt");
+                let count = count.then(|| args.next().expect("standard input count"));
+                if prompt.ty != Type::Binary
+                    || count
+                        .as_ref()
+                        .is_some_and(|count| count.ty != Type::Integer)
+                {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "standard input requires a binary prompt and integer character count",
+                        span,
+                    ));
+                }
+                let error = self
+                    .shapes
+                    .tagged_tuple(vec![Type::Atom, Type::Atom], "error");
+                (
+                    self.shapes.union([Type::Atom, Type::Binary, error]),
+                    ExprKind::StandardInput {
+                        prompt: Box::new(prompt),
+                        count: count.map(Box::new),
+                        error,
+                        asynchronous: self.target == Target::Actor,
+                    },
+                )
             }
             Adapter::Puts { device } | Adapter::WriteChars { device, .. } => {
                 let newline = matches!(adapter, Adapter::Puts { .. });

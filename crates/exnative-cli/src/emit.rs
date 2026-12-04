@@ -457,6 +457,7 @@ pub fn package(
             || capabilities.contains_key("working-directory-binary")
             || capabilities.contains_key("home-directory-binary")
             || capabilities.contains_key("read-file")
+            || capabilities.contains_key("standard-input")
             || capabilities.contains_key("list-directory")
             || capabilities.contains_key("filesystem-mutation")
             || capabilities.contains_key("write-file")
@@ -724,6 +725,14 @@ pub fn package(
     if capabilities.contains_key("read-file") {
         rust.push_str(include_str!("runtime/read_file.rs"));
         rust.push('\n');
+    }
+    if capabilities.contains_key("standard-input") {
+        rust.push_str("mod standard_input {\n");
+        rust.push_str(include_str!("runtime/standard_input.rs"));
+        if program.target == Target::Actor {
+            rust.push_str(include_str!("runtime/actor_standard_input.rs"));
+        }
+        rust.push_str("}\n");
     }
     if capabilities.contains_key("list-directory") {
         rust.push_str(include_str!("runtime/list_directory.rs"));
@@ -4785,6 +4794,44 @@ fn expression<'a>(
                 "; match read_local_file(_path.as_bytes()) {{ Ok(binary) => {success}, Err(reason) => {failure} }} }}"
             )
             .unwrap();
+        }
+        ExprKind::StandardInput {
+            prompt,
+            count,
+            error,
+            asynchronous,
+        } => {
+            rust.push_str("{ let _prompt = ");
+            expression(prompt, indices, rust, line, mappings, representation);
+            let mode = if let Some(count) = count {
+                rust.push_str("; let _count = ");
+                expression(count, indices, rust, line, mappings, representation);
+                let count = if representation.bigint {
+                    "match _count { Integer::Small(value) => usize::try_from(value).unwrap_or(usize::MAX), Integer::Big(value) => usize::try_from(value.as_ref()).unwrap_or(usize::MAX) }"
+                } else {
+                    "usize::try_from(_count).unwrap_or(usize::MAX)"
+                };
+                format!("standard_input::StandardInputRead::Characters({count})")
+            } else {
+                "standard_input::StandardInputRead::Line".to_owned()
+            };
+            let shapes = representation.shapes;
+            let data = coerce("Binary::from_buffer(bytes)", Type::Binary, expr.ty, shapes);
+            let eof = coerce("\"eof\"", Type::Atom, expr.ty, shapes);
+            let failure = coerce(
+                r#"crate::ExnShared::new(("error", "terminated"))"#,
+                *error,
+                expr.ty,
+                shapes,
+            );
+            let call = if *asynchronous {
+                format!(
+                    "standard_input::read_actor_input(_prompt.as_bytes().to_vec(), {mode}).await"
+                )
+            } else {
+                format!("standard_input::read_standard_input(_prompt.as_bytes(), {mode})")
+            };
+            write!(rust, "; match {call} {{ Ok(Some(bytes)) => {data}, Ok(None) => {eof}, Err(_) => {failure} }} }}").unwrap();
         }
         ExprKind::OsEnvironmentList(pairs) => {
             let function = if *pairs {

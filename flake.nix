@@ -2045,6 +2045,87 @@
           ${recursiveActorExitApp.src}/reachability.json
         cp ${recursiveActorExitApp.src}/reachability.json "$out/recursive-exit.reachability.json"
       '';
+      standardInputApp = applicationFor ./tests/stdlib/prerequisites "standard_input"
+        "NativeStandardInputContract.main/0" bigintVendor;
+      malformedInputApp = applicationFor ./tests/stdlib/prerequisites "standard_input"
+        "NativeStandardInputContract.malformed/0" bigintVendor;
+      inputBufferBoundaryApp = applicationFor ./tests/stdlib/prerequisites "standard_input"
+        "NativeStandardInputContract.buffer_boundary/0" bigintVendor;
+      actorInputApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "standard_input"
+        "NativeStandardInputContract.actors/0" { actorVendor = actorBigintVendor; };
+      standardInputEvidence = pkgs.runCommand "exnative-standard-input-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        printf 'aéBC\r\nλxy\nlast\r\nZ' > "$out/main.input"
+        printf '\303(\377xx\n' > "$out/malformed.input"
+        printf '%1023s🧪\r\n' "" > "$out/buffer_boundary.input"
+        compare_input() {
+          entry=$1
+          program=$2
+          prefix="$out/$entry"
+          timeout 120 elixir -r ${./tests/stdlib/prerequisites/standard_input.ex} \
+            -e "NativeStandardInputContract.$entry()" < "$prefix.input" \
+            > "$prefix.beam" 2> "$prefix.beam.stderr"
+          test ! -s "$prefix.beam.stderr"
+          timeout 120 env -i PATH=/unavailable "$program" < "$prefix.input" \
+            > "$prefix.native" 2> "$prefix.native.stderr"
+          test ! -s "$prefix.native.stderr"
+          diff -u "$prefix.beam" "$prefix.native"
+        }
+        compare_input main ${standardInputApp}
+        compare_input malformed ${malformedInputApp}
+        compare_input buffer_boundary ${inputBufferBoundaryApp}
+        coordinated_input() {
+          label=$1
+          shift
+          mkdir "$label"
+          mkfifo "$label/input" "$label/output"
+          exec 3<> "$label/input"
+          exec 4<> "$label/output"
+          "$@" < "$label/input" > "$label/output" 2> "$out/$label.stderr" 3>&- 4>&- &
+          child=$!
+          IFS= read -r -t 120 first <&4
+          IFS= read -r -t 120 second <&4
+          printf '%s\n' "$first" "$second" | LC_ALL=C sort > "$out/$label.ready"
+          diff -u <(printf 'input requested\nscheduler available\n') "$out/$label.ready"
+          printf 'answer\n' >&3
+          IFS= read -r -t 120 result <&4
+          printf '%s\n' "$result" > "$out/$label.reply"
+          wait "$child"
+          exec 3>&- 4>&-
+          test ! -s "$out/$label.stderr"
+        }
+        for workers in 1 2 4; do
+          ERL_FLAGS="+S $workers:$workers" coordinated_input "beam-$workers" timeout 120 elixir \
+            -r ${./tests/stdlib/prerequisites/standard_input.ex} -e 'NativeStandardInputContract.actors()'
+          coordinated_input "native-$workers" timeout 120 env -i PATH=/unavailable \
+            EXN_WORKER_THREADS="$workers" ${actorInputApp}
+          diff -u "$out/beam-$workers.reply" "$out/native-$workers.reply"
+        done
+        report=${standardInputApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.functions | has("IO.getn/1") and has("IO.getn/2") and has("IO.getn/3") and
+           has("IO.gets/1") and has("IO.gets/2") and has("io.get_line/1") and has("io.get_line/2") and
+           has("io.get_chars/2") and has("io.get_chars/3")) and
+          (.adapters | has("ExNative.Native.StandardInput.read_line/1") and
+           has("ExNative.Native.StandardInput.read_chars/2"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+        jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' \
+          ${malformedInputApp.src}/reachability.json
+        cp ${malformedInputApp.src}/reachability.json "$out/malformed.reachability.json"
+        jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' \
+          ${inputBufferBoundaryApp.src}/reachability.json
+        cp ${inputBufferBoundaryApp.src}/reachability.json "$out/buffer-boundary.reachability.json"
+        jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' \
+          ${actorInputApp.src}/reachability.json
+        cp ${actorInputApp.src}/reachability.json "$out/actor.reachability.json"
+      '';
       registryListenersApp = applicationTargetWith "actor" ./tests/stdlib/native "registry_listeners"
         "NativeRegistryListenersContract.main/0" { actorVendor = actorBigintVendor; };
       registryListenersEvidence = pkgs.runCommand "exnative-registry-listeners-evidence" {
@@ -5113,7 +5194,7 @@
         inherit etsTablesEvidence;
         inherit registryUniqueEvidence;
         inherit registryDuplicateEvidence registryKeyPartitionEvidence;
-        inherit taskLifecycleEvidence taskAwaitEvidence;
+        inherit taskLifecycleEvidence taskAwaitEvidence standardInputEvidence;
         inherit registryListenersEvidence;
         inherit registryLockEvidence;
         inherit processTimerEvidence;

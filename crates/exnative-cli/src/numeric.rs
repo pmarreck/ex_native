@@ -640,6 +640,7 @@ impl Proof<'_> {
             | ExprKind::WorkingDirectory(_)
             | ExprKind::HomeDirectory { .. }
             | ExprKind::ReadFile { .. }
+            | ExprKind::StandardInput { .. }
             | ExprKind::OsEnvironmentList(_)
             | ExprKind::ListDirectory { .. }
             | ExprKind::FilesystemMutation { .. }
