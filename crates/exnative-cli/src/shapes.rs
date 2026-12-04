@@ -155,6 +155,23 @@ impl Shapes {
         self.layout_reaches(root, |ty| ty == field)
     }
 
+    pub fn wrapped_union_additions(&self, root: Type, earlier: Type) -> BTreeSet<Type> {
+        let earlier = self.alternatives(&earlier);
+        let mut additions = BTreeSet::new();
+        if earlier.len() > 1 {
+            self.layout_reaches(root, |ty| {
+                if ty != root
+                    && let Some(Shape::Union(members)) = self.get(ty)
+                    && earlier.iter().all(|member| members.contains(member))
+                {
+                    additions.extend(members.iter().filter(|member| !earlier.contains(member)));
+                }
+                false
+            });
+        }
+        additions
+    }
+
     pub fn reserve_recursive_map(
         &mut self,
         source: FunctionId,

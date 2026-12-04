@@ -5021,6 +5021,7 @@ fn lower_functions<'a>(
     let mut mailbox_exit = None;
     let mut ets_row = None;
     let mut actor_exit = Type::Atom;
+    let mut actor_exit_additions = BTreeSet::new();
     let mut server_requests = BTreeSet::<gen_server::Request>::new();
     let mut server_states = BTreeMap::new();
     let mut server_replies = BTreeSet::new();
@@ -5253,17 +5254,40 @@ fn lower_functions<'a>(
                 Some(body) if refined_exit == Type::Atom => body,
                 _ => refined_exit,
             };
+            // A union inside an exit payload can flatten the entire previous
+            // exit layout into its members. Carry the other members in the
+            // recursive layout so the next join can keep its recursive name.
+            let mut joined = BTreeSet::new();
+            if refined_exit != previous_exit {
+                for earlier in std::iter::once(previous_exit).chain(mailbox_exit) {
+                    joined.extend(
+                        analyzer
+                            .shapes
+                            .wrapped_union_additions(refined_exit, earlier),
+                    );
+                }
+            }
+            let joins_exit_cycle = !joined.is_empty();
+            actor_exit_additions.extend(joined);
             // Receives read the prior mailbox, whose exit layout can lag the
             // current approximation by one pass.
             let introduces_exit_cycle = bound_exit.is_none()
                 && refined_exit != actor_exit
-                && std::iter::once(actor_exit)
-                    .chain(mailbox_exit)
-                    .any(|layout| {
-                        layout != Type::Atom
-                            && layout != refined_exit
-                            && analyzer.shapes.layout_contains(refined_exit, layout)
-                    });
+                && (joins_exit_cycle
+                    || std::iter::once(actor_exit)
+                        .chain(mailbox_exit)
+                        .any(|layout| {
+                            layout != Type::Atom
+                                && layout != refined_exit
+                                && analyzer.shapes.layout_contains(refined_exit, layout)
+                        }));
+            let refined_exit = if actor_exit_additions.is_empty() {
+                refined_exit
+            } else {
+                analyzer.shapes.union(
+                    std::iter::once(refined_exit).chain(actor_exit_additions.iter().copied()),
+                )
+            };
             if refined != actor_message || refined_exit != previous_exit {
                 remaining -= 1;
                 if remaining == 0 {

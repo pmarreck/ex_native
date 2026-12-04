@@ -60,6 +60,78 @@ defmodule ExNative.Std.Task do
 
   defp terminate_await(reason, task, timeout), do: :erlang.exit({reason, {Task, :await, [task, timeout]}})
 
+  def await_many(tasks), do: await_many(tasks, 5_000)
+
+  def await_many(tasks, timeout)
+      when timeout === :infinity or (is_integer(timeout) and timeout >= 0) do
+    owner = self()
+
+    pending =
+      Map.new(tasks, fn %Task{owner: task_owner, ref: reference} = task ->
+        case task_owner === owner do
+          true -> :ok
+          false -> wrong_owner(task)
+        end
+
+        {reference, true}
+      end)
+
+    token = make_ref()
+
+    timer =
+      case timeout do
+        :infinity -> nil
+        milliseconds -> Process.send_after(owner, token, milliseconds)
+      end
+
+    collect_task_replies(tasks, timeout, pending, %{}, token, timer)
+  end
+
+  defp collect_task_replies(tasks, _timeout, pending, replies, token, timer)
+       when map_size(pending) == 0 do
+    cancel_task_wait(timer, token)
+    Enum.map(tasks, fn %Task{ref: reference} -> Map.fetch!(replies, reference) end)
+  end
+
+  defp collect_task_replies(tasks, timeout, pending, replies, token, timer) do
+    receive do
+      ^token ->
+        exit_await_many(:timeout, tasks, timeout, pending)
+
+      {:DOWN, reference, _, worker, :noconnection} when :erlang.is_map_key(reference, pending) ->
+        cancel_task_wait(timer, token)
+        exit_await_many(disconnect_reason(worker), tasks, timeout, pending)
+
+      {:DOWN, reference, _, _, reason} when :erlang.is_map_key(reference, pending) ->
+        cancel_task_wait(timer, token)
+        exit_await_many(reason, tasks, timeout, pending)
+
+      {reference, result} when :erlang.is_map_key(reference, pending) ->
+        Process.demonitor(reference, [:flush])
+        pending = Map.delete(pending, reference)
+        replies = Map.put(replies, reference, result)
+        collect_task_replies(tasks, timeout, pending, replies, token, timer)
+    end
+  end
+
+  defp cancel_task_wait(nil, _token), do: :ok
+
+  defp cancel_task_wait(timer, token) do
+    case Process.cancel_timer(timer) do
+      false ->
+        receive do
+          ^token -> :ok
+        end
+
+      _milliseconds -> :ok
+    end
+  end
+
+  defp exit_await_many(reason, tasks, timeout, pending) do
+    Enum.each(Map.keys(pending), fn reference -> Process.demonitor(reference, [:flush]) end)
+    :erlang.exit({reason, {Task, :await_many, [tasks, timeout]}})
+  end
+
   def yield(task), do: yield(task, 5000)
 
   def yield(%Task{owner: owner, ref: reference} = task, timeout)

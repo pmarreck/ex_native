@@ -2231,8 +2231,12 @@
         "NativeRecursiveExitChain.main/0" { actorVendor = actorBigintVendor; };
       recursiveExitInspectionApp = applicationTargetWith "actor" ./tests/stdlib/native "recursive_exit_value"
         "NativeRecursiveExitValue.main/0" { actorVendor = actorBigintVendor; };
+      recursiveExitJoinApp = applicationTargetWith "actor" ./tests/stdlib/native "recursive_exit_join"
+        "NativeRecursiveExitJoinContract.main/0" { actorVendor = actorBigintVendor; };
       taskAwaitApp = applicationTargetWith "actor" ./tests/stdlib/native "task_await"
         "NativeTaskAwaitContract.main/0" { actorVendor = actorBigintVendor; };
+      taskAwaitManyApp = applicationTargetWith "actor" ./tests/stdlib/native "task_await_many"
+        "NativeTaskAwaitManyContract.main/0" { actorVendor = actorBigintVendor; };
       taskAwaitEvidence = pkgs.runCommand "exnative-task-await-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2258,8 +2262,10 @@
           done
         }
         compare_workers await ${./tests/stdlib/native/task_await.ex} 'NativeTaskAwaitContract.main()' ${taskAwaitApp}
+        compare_workers await-many ${./tests/stdlib/native/task_await_many.ex} 'NativeTaskAwaitManyContract.main()' ${taskAwaitManyApp}
         compare_workers recursive-exit ${./tests/stdlib/native/recursive_actor_exit.ex} 'NativeRecursiveExitChain.main()' ${recursiveActorExitApp}
         compare_workers inspect-exit ${./tests/stdlib/native/recursive_exit_value.ex} 'NativeRecursiveExitValue.main()' ${recursiveExitInspectionApp}
+        compare_workers join-exit ${./tests/stdlib/native/recursive_exit_join.ex} 'NativeRecursiveExitJoinContract.main()' ${recursiveExitJoinApp}
         grep -Fx 'received both wrappers and the original reason' "$out/recursive-exit-1.beam"
         report=${taskAwaitApp.src}/reachability.json
         jq -e '
@@ -2275,6 +2281,17 @@
         jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' \
           ${recursiveExitInspectionApp.src}/reachability.json
         cp ${recursiveExitInspectionApp.src}/reachability.json "$out/inspect-exit.reachability.json"
+        jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' \
+          ${recursiveExitJoinApp.src}/reachability.json
+        mkdir "$out/join-exit"
+        cp ${recursiveExitJoinApp.src}/reachability.json "$out/join-exit/reachability.json"
+        report=${taskAwaitManyApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.functions | has("Task.await_many/1") and has("Task.await_many/2"))
+        ' "$report"
+        mkdir "$out/await-many"
+        cp "$report" "$out/await-many/reachability.json"
       '';
       taskYieldIgnoreApp = applicationTargetWith "actor" ./tests/stdlib/native "task_yield_ignore"
         "NativeTaskYieldIgnoreContract.main/0" { actorVendor = actorBigintVendor; };
