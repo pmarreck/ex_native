@@ -5,6 +5,12 @@ starting with math and binary handling, then list operations and deeply
 nested map access and updates. Each change needs matched BEAM benchmarks
 and differential correctness evidence.
 
+## Literal paths in `put_in` and `update_in`
+
+Pinned Elixir 1.20.5 expands the benchmark's all-dot paths to nested `Map.update!/3` calls. BEAM uses `map_get`, `call_fun2`, and `put_map_exact` on each small map. OTP 28.5.0.8 shares the key tuple during exact replacement and can reuse the map when the replacement term has the same encoded value. ExNative already fuses the descent and uses copy-on-write. The emitter candidate removes four reference-counted literal key tuple allocations per round from that fused path.
+
+Two cohorts on separate physical cores ran 416 checksum-verified launches. The candidate took 20.772 to 20.910 ms across the four CPU configurations, against 33.164 to 33.393 ms for the prior native build and 39.396 to 39.951 ms for precompiled BEAM. All 104 paired comparisons with the prior native build favored the candidate. Both preferences passed focused nested update, callback, alias, and exact missing-key checks on the integration source. The full suite and an integration-source timing comparison remain pending. [Pinned sources, disassembly, and samples](../local/elixir-stdlib-prerequisites/runtime-performance/map-path-beam-study/) [Integration checks](../local/elixir-stdlib-prerequisites/map-path-unboxed/)
+
 ## Deep map update investigation
 
 The `put_in` and `update_in` fixture updates a four-level tree of two-entry
