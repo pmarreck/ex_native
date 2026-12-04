@@ -924,6 +924,9 @@ impl Adapter {
                     .map(|operation| Self::Filename { operation, path })
             }
             ("String", "count", 2) => Some(Self::StringUnicodeFunction("String.count/2")),
+            ("String", "bag_distance", 2) => {
+                Some(Self::StringUnicodeFunction("String.bag_distance/2"))
+            }
             ("String", "replace", 3) => Some(Self::StringReplace { options: false }),
             ("String", "replace", 4) => Some(Self::StringReplace { options: true }),
             ("String", "slice", 2) => Some(Self::StringUnicodeFunction("String.slice/2")),

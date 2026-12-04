@@ -19,6 +19,27 @@ defmodule ExNative.Native.StringUnicode do
     normalize(first, :nfd) == normalize(second, :nfd)
   end
 
+  def bag_distance("", _), do: 0.0
+  def bag_distance(_, ""), do: 0.0
+
+  def bag_distance(first, second) when is_binary(first) and is_binary(second) do
+    left = String.graphemes(first)
+    right = String.graphemes(second)
+    left_counts = Enum.reduce(left, %{}, fn grapheme, counts ->
+      Map.update(counts, grapheme, 1, fn count -> count + 1 end)
+    end)
+
+    {_remaining, shared} = Enum.reduce(right, {left_counts, 0}, fn grapheme, {counts, total} ->
+      case Map.get(counts, grapheme, 0) do
+        0 -> {counts, total}
+        count -> {Map.put(counts, grapheme, count - 1), total + 1}
+      end
+    end)
+
+    maximum = max(length(left), length(right))
+    1.0 - (maximum - shared) / maximum
+  end
+
   def count(binary, pattern) do
     case pattern do
       [] ->

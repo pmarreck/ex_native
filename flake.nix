@@ -888,6 +888,29 @@
       '';
       stringCharacterTraitsApp = applicationFor ./tests/stdlib/prerequisites "string_character_traits"
         "NativeStringCharacterTraitsContract.main/0" bigintVendor;
+      stringBagDistanceApp = applicationFor ./tests/stdlib/prerequisites "string_bag_distance"
+        "NativeStringBagDistanceContract.main/0" bigintGraphemeVendor;
+      stringBagDistanceEvidence = pkgs.runCommand "exnative-string-bag-distance-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/string_bag_distance.ex} \
+          -e 'NativeStringBagDistanceContract.main()' > "$out/beam.out" 2> "$out/beam.stderr"
+        test ! -s "$out/beam.stderr"
+        timeout 120 env -i PATH=/unavailable ${stringBagDistanceApp} \
+          > "$out/native.out" 2> "$out/native.stderr"
+        test ! -s "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        report=${stringBagDistanceApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("String.bag_distance/2") and has("String.graphemes/1"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       stringCharacterTraitsEvidence = pkgs.runCommand "exnative-string-character-traits-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -4094,7 +4117,10 @@
         map = applicationFor upstreamFixtures "map" "NativeUpstreamMap.main/0" bigintVendor;
         kernel = applicationFor upstreamFixtures "kernel" "NativeUpstreamKernel.main/0" null;
         list = applicationFor upstreamFixtures "list" "NativeUpstreamList.main/0" null;
-        string = applicationFor upstreamFixtures "string" "NativeUpstreamString.main/0" graphemeVendor;
+        string = applicationWith upstreamFixtures "string" "NativeUpstreamString.main/0" {
+          cargoVendor = bigintGraphemeVendor;
+          pcre2 = regexPcre2.out;
+        };
         sigils = applicationFor upstreamFixtures "sigils" "NativeUpstreamSigils.main/0" null;
         keyword = applicationFor upstreamFixtures "keyword" "NativeUpstreamKeyword.main/0" bigintVendor;
         "with" = applicationFor upstreamFixtures "with" "NativeUpstreamWith.main/0" bigintVendor;
@@ -5021,7 +5047,7 @@
         inherit unicodeTitlecaseEvidence;
         inherit stringCapitalizeEvidence;
         inherit binaryDeviceEvidence ioWriteEvidence stringEdgesEvidence nestedCodepointEvidence;
-        inherit stringCharacterTraitsEvidence stringPaddingEvidence;
+        inherit stringCharacterTraitsEvidence stringPaddingEvidence stringBagDistanceEvidence;
         inherit stdlibInventory elixirStdlibInventory;
         inherit processAliasEvidence;
         inherit processMonitorEvidence;

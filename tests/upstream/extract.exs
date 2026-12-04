@@ -26,6 +26,13 @@ defmodule NativeUpstreamExtract do
           {suite, name, body}
         end
 
+      described_tests =
+        for {suite, forms} <- suites,
+            {:describe, _, [group, [do: block]]} <- forms,
+            {:test, _, [name, [do: body]]} <- block_forms(block) do
+          {{:describe, group, name}, {suite, group <> " " <> name, body}}
+        end
+
       # Every doctest the selected suites declare.
       doctests =
         for {suite, forms} <- suites, {:doctest, _, [{:__aliases__, _, parts}]} <- forms,
@@ -40,6 +47,7 @@ defmodule NativeUpstreamExtract do
           Enum.flat_map(cases, fn
             :doctests -> doctests
             {:doctests, except: held} -> held_back(doctests, held)
+            {:describe, _, _} = key -> [described_test!(described_tests, key, file)]
             {suite, name} -> [Enum.find(all_tests, &(elem(&1, 0) == suite and elem(&1, 1) == name))]
             name -> [List.keyfind(all_tests, name, 1)]
           end)
@@ -199,6 +207,16 @@ defmodule NativeUpstreamExtract do
     end
 
     %{failures: 0} = ExUnit.run()
+  end
+
+  defp block_forms({:__block__, _, forms}), do: forms
+  defp block_forms(form), do: [form]
+
+  defp described_test!(tests, key, file) do
+    case for({^key, test} <- tests, do: test) do
+      [test] -> test
+      _ -> raise ArgumentError, "expected one test matching #{inspect(key)} in #{file}"
+    end
   end
 
   defp render_fixture(program) do
