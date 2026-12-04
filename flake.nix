@@ -713,6 +713,8 @@
         "NativeUnicodeGraphemeContract.main/0" bigintVendor;
       bareUnicodeGraphemeApp = applicationFor ./tests/stdlib/prerequisites "unicode_grapheme"
         "NativeUnicodeGraphemeContract.bare/0" bigintVendor;
+      unicodeCharlistGraphemeApp = applicationFor ./tests/stdlib/prerequisites "unicode_charlist_grapheme"
+        "NativeUnicodeCharlistGraphemeContract.main/0" bigintVendor;
       unicodeGraphemeEvidence = pkgs.runCommand "exnative-unicode-grapheme-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -731,6 +733,12 @@
           > "$out/native.out" 2> "$out/native.stderr"
         diff -u "$out/beam.out" "$out/native.out"
         test ! -s "$out/native.stderr"
+        timeout 120 elixir -r ${./tests/stdlib/prerequisites/unicode_charlist_grapheme.ex} \
+          -e 'NativeUnicodeCharlistGraphemeContract.main()' -- "''${inputs[@]}" > "$out/charlist.beam"
+        timeout 120 env -i PATH=/unavailable ${unicodeCharlistGraphemeApp} "''${inputs[@]}" \
+          > "$out/charlist.native" 2> "$out/charlist.stderr"
+        diff -u "$out/charlist.beam" "$out/charlist.native"
+        test ! -s "$out/charlist.stderr"
         status=0
         timeout 120 env -i PATH=/unavailable ${bareUnicodeGraphemeApp} \
           > "$out/bare.stdout" 2> "$out/bare.stderr" || status=$?
@@ -743,6 +751,13 @@
           (.adapters | has("unicode_util.gc/1"))
         ' "$report"
         cp "$report" "$out/reachability.json"
+        charlist_report=${unicodeCharlistGraphemeApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("unicode_util.gc/1"))
+        ' "$charlist_report"
+        mkdir "$out/charlist"
+        cp "$charlist_report" "$out/charlist/reachability.json"
       '';
       unicodeTitlecaseApp = applicationFor ./tests/stdlib/prerequisites "unicode_titlecase"
         "NativeUnicodeTitlecaseContract.main/0" bigintVendor;

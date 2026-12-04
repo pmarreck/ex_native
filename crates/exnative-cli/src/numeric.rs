@@ -575,6 +575,7 @@ impl Proof<'_> {
             | ExprKind::NestedUnicodeCodepoint(..)
             | ExprKind::UnicodeTitlecase { .. }
             | ExprKind::UnicodeListTitlecase(..)
+            | ExprKind::CharlistGrapheme { .. }
             | ExprKind::UnicodeGrapheme { .. }
             | ExprKind::UnicodeNormalization { .. }
             | ExprKind::CompileBinaryPattern(..)

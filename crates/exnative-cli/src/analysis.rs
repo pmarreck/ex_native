@@ -2926,6 +2926,7 @@ impl TypedExpr {
             | ExprKind::Raise(_, value, _)
             | ExprKind::EnvWrite { value, .. }
             | ExprKind::ErlangRaise { reason: value, .. }
+            | ExprKind::CharlistGrapheme { value, .. }
             | ExprKind::UnicodeGrapheme { value, .. }
             | ExprKind::RaiseKeyError {
                 exception: value, ..
@@ -4133,6 +4134,11 @@ pub enum ExprKind {
         error: Type,
     },
     UnicodeListTitlecase(Box<TypedExpr>),
+    CharlistGrapheme {
+        value: Box<TypedExpr>,
+        charlist: Type,
+        item: Type,
+    },
     UnicodeGrapheme {
         value: Box<TypedExpr>,
         charlist: Type,
@@ -9374,10 +9380,33 @@ impl Analyzer<'_> {
             }
             Adapter::UnicodeGrapheme => {
                 let value = args.next().expect("resolved Unicode grapheme source");
+                if self.shapes.list_element(value.ty) == Some(None) {
+                    return Ok((value.ty, value.kind));
+                }
+                if self.shapes.alternatives(&value.ty).iter().all(|&member| {
+                    matches!(
+                        self.shapes.list_element(member),
+                        Some(None | Some(Type::Integer))
+                    )
+                }) {
+                    self.record_capability("typed-list", adapter.name());
+                    self.record_capability("raw-charlist-grapheme", adapter.name());
+                    let charlist = self.shapes.list(Some(Type::Integer));
+                    let item = self.shapes.union([Type::Integer, charlist]);
+                    let result = self.shapes.list(Some(item));
+                    return Ok((
+                        result,
+                        ExprKind::CharlistGrapheme {
+                            value: Box::new(value),
+                            charlist,
+                            item,
+                        },
+                    ));
+                }
                 if value.ty != Type::Binary {
                     return Err(self.reject(
                         "EXN-TYPE",
-                        "native unicode_util:gc requires binary input",
+                        "native unicode_util:gc requires a binary or an integer list",
                         &value.span,
                     ));
                 }

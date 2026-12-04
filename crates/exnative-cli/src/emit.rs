@@ -607,6 +607,7 @@ pub fn package(
     }
     let checked_graphemes = capabilities.contains_key("checked-graphemes");
     let binary_graphemes = checked_graphemes || capabilities.contains_key("raw-grapheme");
+    let charlist_graphemes = capabilities.contains_key("raw-charlist-grapheme");
     let structured_errors = regex
         || etf_worker
         || !program.foreign.is_empty()
@@ -637,6 +638,7 @@ pub fn package(
         || capabilities.contains_key("filename-join-list")
         || capabilities.contains_key("native-wait")
         || binary_graphemes
+        || charlist_graphemes
         || binary_titlecase
         || list_titlecase
         || capabilities.contains_key("flat-unicode-codepoint")
@@ -1027,12 +1029,20 @@ pub fn package(
         rust.push_str(include_str!("runtime/nested_codepoint.rs"));
         rust.push('\n');
     }
-    if binary_graphemes {
-        rust.push_str(include_str!("runtime/raw_grapheme.rs"));
+    if binary_graphemes || charlist_graphemes {
+        rust.push_str(include_str!("runtime/grapheme_state.rs"));
         rust.push_str(include_str!(concat!(
             env!("EXN_UNICODE_CASE_DATA"),
             "/grapheme_break.rs"
         )));
+        rust.push('\n');
+    }
+    if binary_graphemes {
+        rust.push_str(include_str!("runtime/raw_grapheme.rs"));
+        rust.push('\n');
+    }
+    if charlist_graphemes {
+        rust.push_str(include_str!("runtime/raw_charlist_grapheme.rs"));
         rust.push('\n');
     }
     if binary_titlecase || list_titlecase {
@@ -4253,6 +4263,16 @@ fn expression<'a>(
             rust.push_str(", ");
             expression(right, indices, rust, line, mappings, representation);
             rust.push_str(")?");
+        }
+        ExprKind::CharlistGrapheme {
+            value,
+            charlist,
+            item,
+        } => {
+            rust.push_str("{ let _text = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let outcome = raw_grapheme::charlist_result(value.ty, *charlist, *item, representation);
+            write!(rust, "; {outcome} }}").unwrap();
         }
         ExprKind::UnicodeGrapheme {
             value,

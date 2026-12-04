@@ -1,4 +1,4 @@
-use super::{Representation, Type, coerce};
+use super::{Representation, Type, builtin_function_clause, coerce, references};
 use crate::shapes::Shape;
 
 pub(super) struct Layout {
@@ -6,6 +6,44 @@ pub(super) struct Layout {
     pub pair: Type,
     pub list: Type,
     pub error: Type,
+}
+
+pub(super) fn charlist_result(
+    input: Type,
+    charlist: Type,
+    item: Type,
+    rep: Representation<'_>,
+) -> String {
+    let decode = if rep.bigint {
+        "match value { Integer::Small(point @ 0..=0x10ffff) => Some(*point as u32), _ => None }"
+    } else {
+        "match *value { point @ 0..=0x10ffff => Some(point as u32), _ => None }"
+    };
+    let cluster = coerce("cluster", charlist, item, rep.shapes);
+    let point = coerce("point.clone()", Type::Integer, item, rep.shapes);
+    let single = builtin_function_clause(":unicode_util.cp/1");
+    let multiple = builtin_function_clause(":unicode_util.cpl/2");
+    references::variants("&_text", input, "_chars", rep.shapes, |value, member| {
+        if rep.shapes.list_element(member) == Some(None) {
+            return "List::from_array([])".into();
+        }
+        format!(
+            "match charlist_grapheme_width({value}, |value| {decode}) {{
+            Ok(width) => {{
+                let mut points = ({value}).iter();
+                let mut result = Vec::with_capacity(({value}).len() - width.saturating_sub(1));
+                if width > 1 {{
+                    let cluster = points.by_ref().take(width).cloned().collect::<Vec<_>>();
+                    let cluster = List::from_values(cluster.into_iter());
+                    result.push({cluster});
+                }}
+                result.extend(points.map(|point| {point}));
+                List::from_values(result.into_iter())
+            }},
+            Err(continuation) => return Err(if continuation {{ {multiple} }} else {{ {single} }}),
+        }}"
+        )
+    })
 }
 
 pub(super) fn result(ty: Type, layout: Layout, rep: Representation<'_>) -> String {
