@@ -1045,6 +1045,8 @@
         "NativeBinaryDeviceContract.main/0" bigintVendor;
       binaryDeviceBare = applicationFor ./tests/stdlib/prerequisites "binary_device"
         "NativeBinaryDeviceContract.bare/0" null;
+      processBinaryOutputApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "process_binary_output"
+        "NativeProcessBinaryOutputContract.main/0" { actorVendor = actorBigintVendor; };
       binaryDeviceEvidence = pkgs.runCommand "exnative-binary-device-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1068,6 +1070,28 @@
         done
         cp ${binaryDeviceApp.src}/reachability.json "$out/reachability.json"
         jq -e '.adapters | has("file.write/2")' "$out/reachability.json"
+        for workers in 1 2 4; do
+          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
+            -r ${./tests/stdlib/prerequisites/process_binary_output.ex} \
+            -e 'NativeProcessBinaryOutputContract.main()' \
+            > "$out/process-$workers.beam" 2> "$out/process-$workers.beam.stderr"
+          test ! -s "$out/process-$workers.beam.stderr"
+          if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processBinaryOutputApp} \
+            > "$out/process-$workers.native" 2> "$out/process-$workers.native.stderr" ||
+            [ -s "$out/process-$workers.native.stderr" ]; then
+            cat "$out/process-$workers.native.stderr" >&2
+            exit 1
+          fi
+          diff -u "$out/process-$workers.beam" "$out/process-$workers.native"
+        done
+        report=${processBinaryOutputApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.functions | has("ExNative.Native.IoRequest.request/2")) and
+          (.adapters | has("file.write/2") and has("exnative_bif.io_input_device/1") and has("erlang.monitor/2"))
+        ' "$report"
+        mkdir "$out/process"
+        cp "$report" "$out/process/reachability.json"
       '';
       ioWriteEvidence = pkgs.runCommand "exnative-io-write-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
@@ -2520,6 +2544,8 @@
         value = applicationFor ./tests/stdlib/prerequisites "binary_input"
           "NativeBinaryInputContract.${entry}/0" bigintVendor;
       }) [ "main" "untranslatable_chunk" "untranslatable_line" ]);
+      processBinaryInputApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "process_binary_input"
+        "NativeProcessBinaryInputContract.main/0" { actorVendor = actorBigintVendor; };
       binaryInputEvidence = pkgs.runCommand "exnative-binary-input-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -2556,6 +2582,29 @@
           (.adapters | has("ExNative.Native.StandardInput.read_binary_chars/2") and
            has("ExNative.Native.StandardInput.read_binary_line/1"))
         ' "$out/main/reachability.json"
+        for workers in 1 2 4; do
+          ERL_FLAGS="+S $workers:$workers" timeout 120 elixir \
+            -r ${./tests/stdlib/prerequisites/process_binary_input.ex} \
+            -e 'NativeProcessBinaryInputContract.main()' \
+            > "$out/process-$workers.beam" 2> "$out/process-$workers.beam.stderr"
+          test ! -s "$out/process-$workers.beam.stderr"
+          if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${processBinaryInputApp} \
+            > "$out/process-$workers.native" 2> "$out/process-$workers.native.stderr" ||
+            [ -s "$out/process-$workers.native.stderr" ]; then
+            cat "$out/process-$workers.native.stderr" >&2
+            exit 1
+          fi
+          diff -u "$out/process-$workers.beam" "$out/process-$workers.native"
+        done
+        report=${processBinaryInputApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.functions | has("IO.binread/1") and has("IO.binread/2") and
+           has("file.read/2") and has("file.read_line/1") and has("ExNative.Native.IoRequest.request/2")) and
+          (.adapters | has("exnative_bif.io_input_device/1") and has("erlang.monitor/2"))
+        ' "$report"
+        mkdir "$out/process"
+        cp "$report" "$out/process/reachability.json"
       '';
       registryListenersApp = applicationTargetWith "actor" ./tests/stdlib/native "registry_listeners"
         "NativeRegistryListenersContract.main/0" { actorVendor = actorBigintVendor; };

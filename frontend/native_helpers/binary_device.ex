@@ -1,8 +1,14 @@
 Code.require_file("../kernel_conditionals.exs", __DIR__)
 
 defmodule ExNative.Native.BinaryDevice do
+  import Kernel, except: [or: 2]
+  import ExNative.Frontend.KernelConditionals, only: [or: 2]
+  alias ExNative.Native.IoRequest
+
   @moduledoc false
   @compile {:no_warn_undefined, {:exnative_bif, :host_put_chars, 2}}
+  @compile {:no_warn_undefined, {:exnative_bif, :io_input_device, 1}}
+  @compile {:no_warn_undefined, {IoRequest, :request, 2}}
 
   def write(data), do: write(:stdio, data)
   def write(device, data), do: :io.put_chars(standard_device(device), chardata(data))
@@ -15,6 +21,20 @@ defmodule ExNative.Native.BinaryDevice do
   def standard_device(device), do: device
 
   def file_write(device, data) do
+    write_iodata(data, fn bytes ->
+      write_utf8(device, :unicode.characters_to_binary(bytes, :latin1, :utf8))
+    end)
+  end
+
+  def write_file_device(device, data) when is_atom(device) or is_pid(device) do
+    write_iodata(data, fn bytes ->
+      write_latin1(:exnative_bif.io_input_device(device), bytes)
+    end)
+  end
+
+  def write_file_device(_device, _data), do: {:error, :badarg}
+
+  defp write_iodata(data, write) do
     bytes =
       try do
         :erlang.iolist_to_binary(data)
@@ -24,13 +44,21 @@ defmodule ExNative.Native.BinaryDevice do
 
     case bytes do
       binary when is_binary(binary) ->
-        output = :unicode.characters_to_binary(binary, :latin1, :utf8)
-        write_utf8(device, output)
+        write.(binary)
 
       :badarg ->
         {:error, :badarg}
     end
   end
+
+  defp write_latin1(device, bytes) when device === :standard_io or device === :standard_error do
+    write_utf8(device, :unicode.characters_to_binary(bytes, :latin1, :utf8))
+  end
+
+  defp write_latin1(pid, bytes) when is_pid(pid),
+    do: IoRequest.request(pid, {:put_chars, :latin1, bytes})
+
+  defp write_latin1(_device, _bytes), do: {:error, :arguments}
 
   defp write_utf8(:standard_io, output) when is_binary(output),
     do: :exnative_bif.host_put_chars(:standard_io, output)

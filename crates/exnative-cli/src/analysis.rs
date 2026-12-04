@@ -8590,20 +8590,9 @@ impl Analyzer<'_> {
                 (Type::Float, ExprKind::Math(function, args.collect()))
             }
             Adapter::StandardFileWrite => {
-                let arguments: Vec<_> = args.collect();
-                let device = &arguments[0];
-                if !matches!(
-                    &device.kind,
-                    ExprKind::Atom(name) if matches!(name.as_str(), "standard_io" | "standard_error")
-                ) {
-                    return Err(self.reject(
-                        "EXN-UNSUPPORTED",
-                        "native :file.write/2 requires a literal :standard_io or :standard_error device",
-                        &device.span,
-                    ));
-                }
-                let helper = FunctionId::new("ExNative.Native.BinaryDevice", "file_write", 2);
-                return self.lower_call(helper, None, arguments, span);
+                let helper =
+                    FunctionId::new("ExNative.Native.BinaryDevice", "write_file_device", 2);
+                return self.lower_call(helper, None, args.collect(), span);
             }
             Adapter::StdioIsTerminal => {
                 let stream = args.next().expect("standard I/O stream");
