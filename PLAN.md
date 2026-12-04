@@ -12,6 +12,7 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 
 ## Reliability
 
+- [ ] Repair the integrated Gregorian candidate's pruning, bound-rescue diagnostic, and inline duplicate regex capture failures in both preferences, then rerun the full suite (failed tree ff567a8, context: docs/plan_context/elixir-stdlib-dependencies.md).
 - [ ] Attribute the historical 90-second prefer-safe stall in cold `Raising.built/0` if matching evidence becomes available (the same fixture reproduces a Mix self-port wait fixed by `112260b`, context: docs/plan_context/check-timeouts.md).
 - [ ] Owner decision: enable Nix's ca-derivations here and on CI for early cutoff, so a program whose generated Rust is unchanged reuses its build after a compiler change (context: docs/plan_context/suite-time.md).
 - [ ] Explain the 90 s timeout of exnative check env-unknown-app in the prefer-safe project check on 2026-11-28 under heavy IO pressure; the cause remains unknown and per-thread deadline diagnostics are verified (on hold at owner request, 2026-11-30; context: docs/plan_context/check-timeouts.md).
