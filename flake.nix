@@ -800,6 +800,44 @@
         mkdir "$out/charlist"
         cp "$charlist_report" "$out/charlist/reachability.json"
       '';
+      unicodeEmojiTest = pkgs.fetchurl {
+        url = "https://www.unicode.org/Public/emoji/16.0/emoji-test.txt";
+        hash = "sha256-JPDFNOhs8ULiSWlT6PDkaj5wI5KRHt3NKcbM7YUTlpc=";
+      };
+      emojiGraphemeApp = applicationFor ./tests/stdlib/unicode_grapheme "emoji_conformance"
+        "NativeEmojiGraphemeConformance.main/0" bigintGraphemeVendor;
+      unicodeEmojiGraphemeEvidence = pkgs.runCommand "exnative-unicode-emoji-grapheme-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out" beam
+        elixir ${./tests/stdlib/unicode_grapheme/emoji_corpus.exs} ${unicodeEmojiTest} "$out/inputs" > "$out/corpus.txt"
+        elixirc -o beam ${./tests/stdlib/unicode_grapheme/emoji_conformance.ex}
+        timeout 120 xargs -r -d '\n' -s 98304 elixir -pa beam \
+          -e 'NativeEmojiGraphemeConformance.main()' -- < "$out/inputs" \
+          > "$out/beam.out" 2> "$out/beam.stderr" || { cat "$out/beam.stderr" >&2; exit 1; }
+        timeout 120 xargs -r -d '\n' -s 98304 env -i PATH=/unavailable ${emojiGraphemeApp} \
+          < "$out/inputs" > "$out/native.out" 2> "$out/native.stderr" || { cat "$out/native.stderr" >&2; exit 1; }
+        test ! -s "$out/beam.stderr"
+        test ! -s "$out/native.stderr"
+        diff -u "$out/inputs" "$out/beam.out"
+        diff -u "$out/inputs" "$out/native.out"
+
+        timeout 120 env -i PATH=/unavailable ${emojiGraphemeApp} 6162 \
+          > "$out/non-cluster.stdout" 2> "$out/non-cluster.stderr"
+        test ! -s "$out/non-cluster.stderr"
+        printf '%s\n' 'grapheme mismatch for 6162: {false, false, false}' | cmp - "$out/non-cluster.stdout"
+
+        report=${emojiGraphemeApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("String.graphemes/1") and has("String.length/1") and
+            has("String.next_grapheme/1") and has("String.next_grapheme_size/1"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       unicodeTitlecaseApp = applicationFor ./tests/stdlib/prerequisites "unicode_titlecase"
         "NativeUnicodeTitlecaseContract.main/0" bigintVendor;
       bareUnicodeTitlecaseApp = applicationFor ./tests/stdlib/prerequisites "unicode_titlecase"
@@ -7670,7 +7708,7 @@
         inherit jaroSimilarityEvidence;
         inherit unicodeCodepointEvidence;
         inherit unicodeFlatCodepointEvidence;
-        inherit unicodeGraphemeEvidence;
+        inherit unicodeGraphemeEvidence unicodeEmojiGraphemeEvidence;
         inherit unicodeTitlecaseEvidence unicodeCaseContextEvidence;
         inherit stringCapitalizeEvidence;
         inherit binaryDeviceEvidence ioWriteEvidence stringEdgesEvidence nestedCodepointEvidence erlangMatchErrorEvidence;

@@ -71,6 +71,7 @@ checks.x86_64-linux.jaroSimilarityEvidence
 checks.x86_64-linux.unicodeCodepointEvidence
 checks.x86_64-linux.unicodeFlatCodepointEvidence
 checks.x86_64-linux.unicodeGraphemeEvidence
+checks.x86_64-linux.unicodeEmojiGraphemeEvidence
 checks.x86_64-linux.unicodeTitlecaseEvidence
 checks.x86_64-linux.unicodeCaseContextEvidence
 checks.x86_64-linux.stringCapitalizeEvidence
@@ -240,6 +241,7 @@ checks.x86_64-linux.preferSafe-jaroSimilarityEvidence
 checks.x86_64-linux.preferSafe-unicodeCodepointEvidence
 checks.x86_64-linux.preferSafe-unicodeFlatCodepointEvidence
 checks.x86_64-linux.preferSafe-unicodeGraphemeEvidence
+checks.x86_64-linux.preferSafe-unicodeEmojiGraphemeEvidence
 checks.x86_64-linux.preferSafe-unicodeTitlecaseEvidence
 checks.x86_64-linux.preferSafe-unicodeCaseContextEvidence
 checks.x86_64-linux.preferSafe-stringCapitalizeEvidence
