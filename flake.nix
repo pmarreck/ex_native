@@ -166,7 +166,9 @@
       '';
       compilerSources = pkgs.lib.fileset.toSource {
         root = ./.;
-        fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./crates ];
+        fileset = pkgs.lib.fileset.unions [
+          ./Cargo.toml ./Cargo.lock ./crates ./frontend/native_helpers/list_to_string_argument.txt
+        ];
       };
       compilerVendor = pkgs.rustPlatform.importCargoLock { lockFile = ./Cargo.lock; };
       unicodeCaseData = pkgs.runCommand "exnative-unicode-case-data" {
@@ -489,6 +491,61 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
+      pathWildcardApp = applicationFor ./tests/stdlib/prerequisites "path_wildcard"
+        "NativePathWildcardContract.main/0" bigintVendor;
+      actorPathWildcardApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "path_wildcard"
+        "NativePathWildcardContract.main/0" { actorVendor = actorBigintVendor; };
+      barePathWildcardApp = applicationFor ./tests/stdlib/prerequisites "path_wildcard"
+        "NativePathWildcardContract.bare/0" bigintVendor;
+      nulPathWildcardApp = applicationFor ./tests/stdlib/prerequisites "path_wildcard"
+        "NativePathWildcardContract.nul/0" bigintVendor;
+      pathWildcardEvidence = pkgs.runCommand "exnative-path-wildcard-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2 +fnu";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out" compiled
+        for target in beam native; do
+          bash ${./tests/stdlib/prerequisites/path_wildcard_fixture.sh} "$target"
+        done
+        elixirc -o "$PWD/compiled" ${./tests/stdlib/prerequisites/path_wildcard.ex} \
+          2> "$out/beam.compile.stderr"
+        compiled="$PWD/compiled"
+        (cd beam && timeout 120 elixir -pa "$compiled" -e 'NativePathWildcardContract.main()') \
+          > "$out/beam.out" 2> "$out/beam.stderr" || { cat "$out/beam.stderr" >&2; exit 1; }
+        (cd native && timeout 120 env -i PATH=/unavailable ${pathWildcardApp}) \
+          > "$out/native.out" 2> "$out/native.stderr" || { cat "$out/native.stderr" >&2; exit 1; }
+        test ! -s "$out/beam.compile.stderr"
+        test ! -s "$out/beam.stderr"
+        test ! -s "$out/native.stderr"
+        test "$(tail -n 1 "$out/beam.out")" = complete
+        diff -u "$out/beam.out" "$out/native.out"
+        for workers in 1 4; do
+          (cd native && timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${actorPathWildcardApp}) \
+            > "$out/actor-$workers.out" 2> "$out/actor-$workers.stderr" || { cat "$out/actor-$workers.stderr" >&2; exit 1; }
+          test ! -s "$out/actor-$workers.stderr"
+          diff -u "$out/beam.out" "$out/actor-$workers.out"
+        done
+        (cd native && timeout 120 env -i PATH=/unavailable ${barePathWildcardApp})
+        error='** (ArgumentError) cannot execute Path.wildcard/2 for path with null byte, got: <<112, 108, 97, 105, 110, 0, 42>>'
+        status=0
+        timeout 120 env -i PATH=/unavailable ${nulPathWildcardApp} \
+          > "$out/nul.stdout" 2> "$out/nul.stderr" || status=$?
+        test "$status" = 1
+        test ! -s "$out/nul.stdout"
+        grep -Fx "$error" "$out/nul.stderr"
+        for report in ${pathWildcardApp.src}/reachability.json ${actorPathWildcardApp.src}/reachability.json; do
+          jq -e '
+            .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.adapters | has("exnative_bif.wildcard_file_names/2") and has("filelib.safe_relative_path/2")) and
+            (.functions | index("Path.wildcard/1") and index("Path.wildcard/2") and index("filelib.wildcard/2") and index("Path.safe_relative/2"))
+          ' "$report"
+        done
+        cp ${pathWildcardApp.src}/reachability.json "$out/reachability.json"
+        mkdir "$out/actor"
+        cp ${actorPathWildcardApp.src}/reachability.json "$out/actor/reachability.json"
+      '';
       fileTypeApp = applicationFor ./tests/stdlib/prerequisites "file_type"
         "NativeFileTypeContract.main/0" bigintVendor;
       fileTypeEvidence = pkgs.runCommand "exnative-file-type-evidence" {
@@ -799,6 +856,63 @@
         ' "$charlist_report"
         mkdir "$out/charlist"
         cp "$charlist_report" "$out/charlist/reachability.json"
+      '';
+      safeRelativePathApp = applicationFor ./tests/stdlib/prerequisites "safe_relative_path"
+        "NativeSafeRelativePathContract.main/0" bigintVendor;
+      actorSafeRelativePathApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "safe_relative_path"
+        "NativeSafeRelativePathContract.main/0" { actorVendor = actorBigintVendor; };
+      bareSafeRelativePathApp = applicationFor ./tests/stdlib/prerequisites "safe_relative_path"
+        "NativeSafeRelativePathContract.bare/0" null;
+      safeRelativePathEvidence = pkgs.runCommand "exnative-safe-relative-path-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2 +fnu";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out" compiled
+        for target in beam native; do
+          bash ${./tests/stdlib/prerequisites/safe_relative_fixture.sh} "$PWD/$target"
+        done
+        elixirc -o "$PWD/compiled" ${./tests/stdlib/prerequisites/safe_relative_path.ex} \
+          2> "$out/beam.compile.stderr"
+        compiled="$PWD/compiled"
+        (cd beam && timeout 120 elixir -pa "$compiled" -e 'NativeSafeRelativePathContract.main()' -- .) \
+          > "$out/beam.out" 2> "$out/beam.stderr" || { cat "$out/beam.stderr" >&2; exit 1; }
+        (cd native && timeout 120 env -i PATH=/unavailable ${safeRelativePathApp} .) \
+          > "$out/native.out" 2> "$out/native.stderr" || { cat "$out/native.stderr" >&2; exit 1; }
+        test ! -s "$out/beam.compile.stderr"
+        test ! -s "$out/beam.stderr"
+        test ! -s "$out/native.stderr"
+        test "$(tail -n 1 "$out/beam.out")" = complete
+        diff -u "$out/beam.out" "$out/native.out"
+        for workers in 1 4; do
+          (cd native && timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" \
+            ${actorSafeRelativePathApp} .) > "$out/actor-$workers.out" 2> "$out/actor-$workers.stderr" \
+            || { cat "$out/actor-$workers.stderr" >&2; exit 1; }
+          test ! -s "$out/actor-$workers.stderr"
+          diff -u "$out/beam.out" "$out/actor-$workers.out"
+        done
+        (cd native && timeout 120 env -i PATH=/unavailable ${bareSafeRelativePathApp}) \
+          > "$out/bare.stdout" 2> "$out/bare.stderr"
+        test ! -s "$out/bare.stdout"
+        test ! -s "$out/bare.stderr"
+        for target in native actor; do
+          case "$target" in
+            native) report=${safeRelativePathApp.src}/reachability.json ;;
+            actor) report=${actorSafeRelativePathApp.src}/reachability.json ;;
+          esac
+          jq -e '
+            .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.adapters | has("filelib.safe_relative_path/2")) and
+            (.functions | index("Path.safe_relative/1") and index("Path.safe_relative/2") and
+              index("Path.safe_relative_to/2"))
+          ' "$report"
+          cp "$report" "$out/$target.reachability.json"
+        done
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("filelib.safe_relative_path/2"))
+        ' ${bareSafeRelativePathApp.src}/reachability.json
       '';
       unicodeEmojiTest = pkgs.fetchurl {
         url = "https://www.unicode.org/Public/emoji/16.0/emoji-test.txt";
@@ -3273,6 +3387,242 @@
           ] | all(. as $entry | $adapters | index($entry) != null))
         ' "$report"
         cp "$report" "$out/reachability.json"
+      '';
+      pathAbsnameApp = applicationFor ./tests/stdlib/prerequisites "path_absname"
+        "NativePathAbsnameContract.main/0" bigintVendor;
+      barePathAbsnameApp = applicationFor ./tests/stdlib/prerequisites "path_absname_only"
+        "NativePathAbsnameOnly.main/0" null;
+      pathAbsnameEvidence = pkgs.runCommand "exnative-path-absname-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2 +fnu";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir -p "$out" compiled stable/cwd
+        elixirc -o compiled ${./tests/stdlib/prerequisites/path_absname.ex} 2> "$out/compile.stderr"
+        test ! -s "$out/compile.stderr"
+        compiled="$PWD/compiled"
+        (cd stable/cwd && timeout 120 elixir -pa "$compiled" -e 'NativePathAbsnameContract.main()') \
+          > "$out/beam.out" 2> "$out/beam.stderr"
+        (cd stable/cwd && timeout 120 env -i PATH=/unavailable ${pathAbsnameApp}) \
+          > "$out/native.out" 2> "$out/native.stderr"
+        test ! -s "$out/beam.stderr"
+        test ! -s "$out/native.stderr"
+        test "$(tail -n 1 "$out/beam.out")" = complete
+        test "$(grep -Fxc 'base function called' "$out/beam.out")" = 1
+        grep -Fx '{:long_filename, true}' "$out/beam.out"
+        cmp "$out/beam.out" "$out/native.out"
+        (cd stable/cwd && timeout 120 env -i PATH=/unavailable ${barePathAbsnameApp}) \
+          > "$out/bare.out" 2> "$out/bare.stderr"
+        test ! -s "$out/bare.out"
+        test ! -s "$out/bare.stderr"
+        jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.functions | has("Path.absname/2"))' ${barePathAbsnameApp.src}/reachability.json
+        report=${pathAbsnameApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.functions | has("Path.absname/1") and has("Path.absname/2") and
+            has("filename.absname/1") and has("filename.absname/2")) and
+          (.adapters | has("exnative_bif.path_absolute_name/2") and has("exnative_bif.filename_absolute_name/2"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
+      pathLexicalApp = applicationFor ./tests/stdlib/prerequisites "path_lexical"
+        "NativePathLexicalContract.main/0" bigintVendor;
+      pathLexicalHomeApp = applicationFor ./tests/stdlib/prerequisites "path_lexical"
+        "NativePathLexicalContract.home/0" bigintVendor;
+      barePathExpandApp = applicationFor ./tests/stdlib/prerequisites "path_expand_only"
+        "NativePathExpandOnly.main/0" bigintVendor;
+      pathMissingCwdApp = applicationFor ./tests/stdlib/prerequisites "path_missing_cwd"
+        "NativePathMissingCwd.main/0" bigintVendor;
+      pathLexicalEvidence = pkgs.runCommand "exnative-path-lexical-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2 +fnu -no_dot_erlang";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir -p "$out" compiled stable/cwd private/home cwd-beam cwd-native
+        elixirc -o compiled ${./tests/stdlib/prerequisites/path_lexical.ex} \
+          ${./tests/stdlib/prerequisites/path_missing_cwd.ex} 2> "$out/compile.stderr" \
+          || { cat "$out/compile.stderr" >&2; exit 1; }
+        test ! -s "$out/compile.stderr"
+        compiled="$PWD/compiled"
+        home="$PWD/private/home"
+        (cd stable/cwd && timeout 120 env HOME="$home" elixir -pa "$compiled" \
+          -e 'NativePathLexicalContract.main()') \
+          > "$out/beam.out" 2> "$out/beam.stderr" || { cat "$out/beam.stderr" >&2; exit 1; }
+        (cd stable/cwd && timeout 120 env -i HOME="$home" PATH=/unavailable ${pathLexicalApp}) \
+          > "$out/native.out" 2> "$out/native.stderr" || { cat "$out/native.stderr" >&2; exit 1; }
+        test "$(tail -n 1 "$out/beam.out")" = complete
+        test ! -s "$out/beam.stderr"
+        test ! -s "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+
+        for mode in empty absent; do
+          home_argument=()
+          if [[ $mode == empty ]]; then home_argument=('HOME='); fi
+          (cd stable/cwd && timeout 120 env -i "PATH=$PATH" "''${home_argument[@]}" LC_ALL=C.UTF-8 \
+            "ERL_FLAGS=$ERL_FLAGS" ERL_CRASH_DUMP_SECONDS=0 elixir -pa "$compiled" \
+            -e 'NativePathLexicalContract.home()') \
+            > "$out/$mode.beam" 2> "$out/$mode.beam.stderr" || { cat "$out/$mode.beam.stderr" >&2; exit 1; }
+          (cd stable/cwd && timeout 120 env -i "''${home_argument[@]}" PATH=/unavailable ${pathLexicalHomeApp}) \
+            > "$out/$mode.native" 2> "$out/$mode.native.stderr" || { cat "$out/$mode.native.stderr" >&2; exit 1; }
+          test "$(tail -n 1 "$out/$mode.beam")" = complete
+          test ! -s "$out/$mode.beam.stderr"
+          test ! -s "$out/$mode.native.stderr"
+          diff -u "$out/$mode.beam" "$out/$mode.native"
+        done
+
+        ls -ld "$PWD/cwd-beam" "$PWD/cwd-native" > "$out/cwd-fixtures"
+        timeout 120 elixir -pa "$compiled" -e 'NativePathMissingCwd.main()' -- "$PWD/cwd-beam" \
+          > "$out/cwd.beam" 2> "$out/cwd.beam.stderr" || { cat "$out/cwd.beam.stderr" >&2; exit 1; }
+        timeout 120 env -i PATH=/unavailable ${pathMissingCwdApp} "$PWD/cwd-native" \
+          > "$out/cwd.native" 2> "$out/cwd.native.stderr" || { cat "$out/cwd.native.stderr" >&2; exit 1; }
+        test "$(tail -n 1 "$out/cwd.beam")" = complete
+        grep -Fx '{:get_cwd, {:error, :enoent}}' "$out/cwd.beam"
+        test ! -s "$out/cwd.beam.stderr"
+        test ! -s "$out/cwd.native.stderr"
+        diff -u "$out/cwd.beam" "$out/cwd.native"
+
+        timeout 120 env -i PATH=/unavailable ${barePathExpandApp} > "$out/bare.out" 2> "$out/bare.stderr"
+        test ! -s "$out/bare.out"
+        test ! -s "$out/bare.stderr"
+        report=${pathLexicalApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.functions | has("Path.expand/1") and has("Path.expand/2") and has("Path.relative_to/2") and
+            has("Path.relative_to/3") and has("Path.relative_to_cwd/1") and has("Path.relative_to_cwd/2")) and
+          (.adapters | has("binary.split/3") and has("System.user_home!/0") and
+            has("file.get_cwd/0") and has("os.type/0"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+        for report in ${pathLexicalHomeApp.src}/reachability.json ${barePathExpandApp.src}/reachability.json ${pathMissingCwdApp.src}/reachability.json; do
+          jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' "$report"
+        done
+      '';
+      pathChardataApp = applicationFor ./tests/stdlib/prerequisites "path_chardata"
+        "NativePathChardataContract.main/0" bigintVendor;
+      barePathChardataApp = applicationFor ./tests/stdlib/prerequisites "path_chardata"
+        "NativePathChardataContract.bare/0" null;
+      pathChardataEvidence = pkgs.runCommand "exnative-path-chardata-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2 +fnu -no_dot_erlang";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out" compiled
+        elixirc -o compiled ${./tests/stdlib/prerequisites/path_chardata.ex} \
+          2> "$out/compile.stderr" || { cat "$out/compile.stderr" >&2; exit 1; }
+        test ! -s "$out/compile.stderr"
+        for mode in list binary; do
+          arguments=()
+          if [[ $mode == binary ]]; then arguments=(binary); fi
+          timeout 120 elixir -pa compiled -e 'NativePathChardataContract.main()' -- "''${arguments[@]}" \
+            > "$out/$mode.beam" 2> "$out/$mode.beam.stderr" || { cat "$out/$mode.beam.stderr" >&2; exit 1; }
+          timeout 120 env -i PATH=/unavailable ${pathChardataApp} "''${arguments[@]}" \
+            > "$out/$mode.native" 2> "$out/$mode.native.stderr" || { cat "$out/$mode.native.stderr" >&2; exit 1; }
+          test "$(tail -n 1 "$out/$mode.beam")" = complete
+          test "$(wc -l < "$out/$mode.beam")" = 127
+          test ! -s "$out/$mode.beam.stderr"
+          test ! -s "$out/$mode.native.stderr"
+          diff -u "$out/$mode.beam" "$out/$mode.native"
+        done
+        timeout 120 env -i PATH=/unavailable ${barePathChardataApp} \
+          > "$out/bare.out" 2> "$out/bare.stderr"
+        test ! -s "$out/bare.out"
+        test ! -s "$out/bare.stderr"
+        for report in ${pathChardataApp.src}/reachability.json ${barePathChardataApp.src}/reachability.json; do
+          jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.capabilities | has("filename-chardata"))' "$report"
+        done
+        cp ${pathChardataApp.src}/reachability.json "$out/reachability.json"
+      '';
+      pathArgumentApp = applicationFor ./tests/stdlib/prerequisites "path_argument_reasons"
+        "NativePathArgumentReasons.main/0" bigintVendor;
+      barePathArgumentApp = applicationFor ./tests/stdlib/prerequisites "path_argument_reasons"
+        "NativePathArgumentReasons.bare/0" null;
+      pathArgumentEvidence = pkgs.runCommand "exnative-path-argument-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2 +fnu -no_dot_erlang";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out" compiled
+        elixirc -o compiled ${./tests/stdlib/prerequisites/path_argument_reasons.ex} \
+          2> "$out/compile.stderr" || { cat "$out/compile.stderr" >&2; exit 1; }
+        test ! -s "$out/compile.stderr"
+        timeout 120 elixir -pa compiled -e 'NativePathArgumentReasons.main()' \
+          > "$out/beam.out" 2> "$out/beam.stderr" || { cat "$out/beam.stderr" >&2; exit 1; }
+        timeout 120 env -i PATH=/unavailable ${pathArgumentApp} \
+          > "$out/native.out" 2> "$out/native.stderr" || { cat "$out/native.stderr" >&2; exit 1; }
+        test "$(tail -n 1 "$out/beam.out")" = complete
+        test ! -s "$out/beam.stderr"
+        test ! -s "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        timeout 120 env -i PATH=/unavailable ${barePathArgumentApp} \
+          > "$out/bare.out" 2> "$out/bare.stderr"
+        test ! -s "$out/bare.out"
+        test ! -s "$out/bare.stderr"
+        for report in ${pathArgumentApp.src}/reachability.json ${barePathArgumentApp.src}/reachability.json; do
+          jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.capabilities | has("filename-chardata") and has("catch-error"))' "$report"
+        done
+        cp ${pathArgumentApp.src}/reachability.json "$out/reachability.json"
+      '';
+      unicodeRescueApp = applicationFor ./tests/stdlib/prerequisites "unicode_rescue"
+        "NativeUnicodeRescueContract.main/0" bigintVendor;
+      bareUnicodeRescueApp = applicationFor ./tests/stdlib/prerequisites "unicode_rescue"
+        "NativeUnicodeRescueContract.bare/0" null;
+      unicodeRescueEvidence = pkgs.runCommand "exnative-unicode-rescue-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2 +fnu -no_dot_erlang";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out" compiled
+        elixirc -o compiled ${./tests/stdlib/prerequisites/unicode_rescue.ex} \
+          2> "$out/compile.stderr" || { cat "$out/compile.stderr" >&2; exit 1; }
+        test ! -s "$out/compile.stderr"
+        timeout 120 elixir -pa compiled -e 'NativeUnicodeRescueContract.main()' \
+          > "$out/beam.out" 2> "$out/beam.stderr" || { cat "$out/beam.stderr" >&2; exit 1; }
+        timeout 120 env -i PATH=/unavailable ${unicodeRescueApp} \
+          > "$out/native.out" 2> "$out/native.stderr" || { cat "$out/native.stderr" >&2; exit 1; }
+        test "$(tail -n 1 "$out/beam.out")" = complete
+        test ! -s "$out/beam.stderr"
+        test ! -s "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        timeout 120 env -i PATH=/unavailable ${bareUnicodeRescueApp} \
+          > "$out/bare.out" 2> "$out/bare.stderr"
+        test ! -s "$out/bare.out"
+        test ! -s "$out/bare.stderr"
+        for report in ${unicodeRescueApp.src}/reachability.json ${bareUnicodeRescueApp.src}/reachability.json; do
+          jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.capabilities | has("filename-chardata") and has("rescue-exception-struct"))' "$report"
+        done
+        cp ${unicodeRescueApp.src}/reachability.json "$out/reachability.json"
+      '';
+      pathSurfaceEvidence = pkgs.runCommand "exnative-path-surface-evidence" {
+        nativeBuildInputs = [ pkgs.jq ];
+        LANG = "C";
+      } ''
+        set -o pipefail
+        mkdir "$out"
+        awk -F '\t' '$1 == "elixir" && $2 == "Path" && $3 == "function" {print $2 "." $4 "/" $5}' \
+          ${elixirStdlibInventory}/public-arities.tsv | sort -u > "$out/documented"
+        test -s "$out/documented"
+        for report in \
+          ${filenameEvidence}/reachability.json \
+          ${safeRelativePathEvidence}/native.reachability.json \
+          ${pathWildcardEvidence}/reachability.json \
+          ${pathAbsnameEvidence}/reachability.json \
+          ${pathLexicalEvidence}/reachability.json \
+          ${pathChardataEvidence}/reachability.json; do
+          jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == []' "$report" >&2 || exit 1
+          jq -r '(.adapters | keys[]), (.functions | keys[])' "$report" || exit 1
+        done | sort -u > "$out/reached"
+        comm -23 "$out/documented" "$out/reached" > "$out/missing"
+        test ! -s "$out/missing" || { cat "$out/missing" >&2; exit 1; }
+        printf 'Verified %s documented Path arities through clean native reports\n' "$(wc -l < "$out/documented")"
       '';
       unicodeConversionApp = applicationFor ./tests/stdlib/native "unicode_conversion"
         "NativeUnicodeConversionContract.main/0" bigintVendor;
@@ -7752,6 +8102,8 @@
         inherit stringUnicodeEvidence stringRangeSliceEvidence stringUtf8Evidence;
         inherit unicodeConversionEvidence;
         inherit filenameEvidence findExecutableEvidence workingDirectoryEvidence;
+        inherit pathWildcardEvidence safeRelativePathEvidence pathAbsnameEvidence pathLexicalEvidence;
+        inherit pathSurfaceEvidence pathChardataEvidence pathArgumentEvidence unicodeRescueEvidence;
         inherit readFileEvidence listDirectoryEvidence osEnvironmentEvidence fileErrorsEvidence;
         inherit filesystemMutationEvidence;
         inherit writeFileEvidence;

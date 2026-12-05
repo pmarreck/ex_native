@@ -3,8 +3,7 @@
 //! KeyError.blame/2 suggests from.
 
 use super::{Representation, case, coerce};
-use crate::analysis::FunctionId;
-use crate::analysis::Type;
+use crate::analysis::{ChardataMode, FunctionId, Type};
 use crate::shapes::Shape;
 use std::fmt::Write;
 
@@ -227,4 +226,59 @@ pub(super) fn rescued_function_clause(
     } else {
         native
     }
+}
+
+pub(super) fn rescued_unicode_conversion(
+    ty: Type,
+    binary: Option<Type>,
+    charlist: Option<Type>,
+    includes_raised: bool,
+    representation: Representation<'_>,
+) -> String {
+    let mut text = String::from("match _try_error.source_error() { ");
+    if includes_raised {
+        let value = rescued(ty, representation);
+        write!(text, "RuntimeError::Exception(_) => {value}, ").unwrap();
+    }
+    for (layout, mode) in [
+        (binary, ChardataMode::Binary),
+        (charlist, ChardataMode::Charlist),
+    ] {
+        if let Some(layout) = layout {
+            let (pattern, value) = unicode_conversion_payload(mode, layout, ty, representation);
+            write!(text, "{pattern} => {value}, ").unwrap();
+        }
+    }
+    text.push_str("_ => return Err(_try_error), }");
+    text
+}
+
+pub(super) fn unicode_conversion_payload(
+    mode: ChardataMode,
+    source: Type,
+    target: Type,
+    representation: Representation<'_>,
+) -> (String, String) {
+    let (kind, prefix) = match mode {
+        ChardataMode::Binary => ("Binary", "Binary::from_buffer(_prefix.clone())"),
+        ChardataMode::Charlist if representation.bigint => (
+            "Charlist",
+            "utf8_charlist(std::str::from_utf8(_prefix).expect(\"validated Unicode prefix\"), |c| Integer::Small(i64::from(u32::from(c))))",
+        ),
+        ChardataMode::Charlist => (
+            "Charlist",
+            "utf8_charlist(std::str::from_utf8(_prefix).expect(\"validated Unicode prefix\"), |c| i64::from(u32::from(c)))",
+        ),
+        ChardataMode::Io => unreachable!("IO reports an argument error"),
+    };
+    let pattern = format!(
+        "RuntimeError::UnicodeConversion {{ prefix: UnicodePrefix::{kind}(_prefix), message: _message }}"
+    );
+    let value = format!(
+        "crate::ExnShared::new((\"true\", {prefix}, Binary::from_buffer(_message.as_bytes().to_vec())))"
+    );
+    (
+        pattern,
+        coerce(&value, source, target, representation.shapes),
+    )
 }

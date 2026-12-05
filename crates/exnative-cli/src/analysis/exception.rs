@@ -15,9 +15,24 @@
 //! rejected until supported.
 
 use super::pattern::{CaseClause, MatchCheck, MatchFailure, MatchStep};
-use super::{Analyzer, ExprKind, FunctionId, RescueMessage, Shape, Target, Type, TypedExpr};
+use super::{
+    Analyzer, ChardataMode, ExprKind, FunctionId, RescueMessage, Shape, Target, Type, TypedExpr,
+};
 use crate::diagnostic::{Diagnostic, Span};
 use std::collections::BTreeSet;
+
+pub(super) const UNICODE_CONVERSION_ERROR: &str = "UnicodeConversionError";
+
+pub(super) fn unicode_conversion_mode(kind: &ExprKind) -> Option<ChardataMode> {
+    match kind {
+        ExprKind::ChardataToBinary { mode, .. } if *mode != ChardataMode::Io => Some(*mode),
+        ExprKind::Filename(operation, args) if operation.converts_path_terms(args) => {
+            Some(ChardataMode::Binary)
+        }
+        ExprKind::StringToCharlist(_) | ExprKind::SystemEnv { .. } => Some(ChardataMode::Charlist),
+        _ => None,
+    }
+}
 
 impl Analyzer<'_> {
     pub(super) fn exception_message_variants(
@@ -372,6 +387,9 @@ impl Analyzer<'_> {
             } if module == class => Some(exception.ty),
             _ => None,
         })?;
+        if class == UNICODE_CONVERSION_ERROR {
+            return self.unicode_conversion_binding(body, raised);
+        }
         if raised.is_empty() {
             return Ok(None);
         }
@@ -402,18 +420,6 @@ impl Analyzer<'_> {
                     _ => None,
                 })?
                 .is_empty()
-        } else if class == "UnicodeConversionError" {
-            !self
-                .caught_layouts(body, |kind| {
-                    matches!(
-                        kind,
-                        ExprKind::ChardataToBinary { io: false, .. }
-                            | ExprKind::StringToCharlist(_)
-                            | ExprKind::SystemEnv { .. }
-                    )
-                    .then_some(())
-                })?
-                .is_empty()
         } else {
             NATIVE_CLASSES.contains(&class)
         };
@@ -428,6 +434,48 @@ impl Analyzer<'_> {
             self.shapes.union(raised.into_iter().collect::<Vec<_>>()),
             RescueMessage::ExceptionStruct,
         )))
+    }
+
+    fn unicode_conversion_binding(
+        &mut self,
+        body: &TypedExpr,
+        raised: BTreeSet<Type>,
+    ) -> Result<Option<(Type, RescueMessage)>, Diagnostic> {
+        let native = self.caught_layouts(body, unicode_conversion_mode)?;
+        let includes_raised = !raised.is_empty();
+        if native.is_empty() {
+            return Ok(includes_raised
+                .then(|| (self.shapes.union(raised), RescueMessage::ExceptionStruct)));
+        }
+        let binary = native
+            .contains(&ChardataMode::Binary)
+            .then(|| self.unicode_conversion_shape(ChardataMode::Binary));
+        let charlist = native
+            .contains(&ChardataMode::Charlist)
+            .then(|| self.unicode_conversion_shape(ChardataMode::Charlist));
+        let ty = self
+            .shapes
+            .union(raised.into_iter().chain(binary).chain(charlist));
+        Ok(Some((
+            ty,
+            RescueMessage::UnicodeConversion {
+                binary,
+                charlist,
+                includes_raised,
+            },
+        )))
+    }
+
+    pub(super) fn unicode_conversion_shape(&mut self, mode: ChardataMode) -> Type {
+        let encoded = match mode {
+            ChardataMode::Binary => Type::Binary,
+            ChardataMode::Charlist => self.shapes.list(Some(Type::Integer)),
+            ChardataMode::Io => unreachable!("IO reports an argument error"),
+        };
+        self.exception_fields_shape(
+            UNICODE_CONVERSION_ERROR,
+            [("encoded", encoded), ("message", Type::Binary)],
+        )
     }
 
     pub(super) fn function_clause_binding_shape(
@@ -466,8 +514,8 @@ impl Analyzer<'_> {
         ))
     }
 
-    /// Rejects a try whose `catch :error` clauses could catch an exception
-    /// struct raised in its body, which they do not bind natively yet.
+    /// Rejects a try whose `catch :error` clauses could catch an unsupported
+    /// exception struct raised in its body.
     pub(super) fn reject_caught_exception_structs(
         &self,
         body: &TypedExpr,
@@ -475,7 +523,9 @@ impl Analyzer<'_> {
     ) -> Result<(), Diagnostic> {
         let raised = self.caught_layouts(body, |kind| match kind {
             ExprKind::RaiseKeyError { .. } => Some("KeyError".to_owned()),
-            ExprKind::RaiseException { module, .. } => Some(module.clone()),
+            ExprKind::RaiseException { module, .. } if module != UNICODE_CONVERSION_ERROR => {
+                Some(module.clone())
+            }
             _ => None,
         })?;
         if let Some(module) = raised.into_iter().next() {

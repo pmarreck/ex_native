@@ -2,6 +2,7 @@ defmodule NativeErlangAtomErrorContract do
   def main do
     IO.inspect(raw())
     observe([:rejected, :badarg, :badarith, :system_limit, :cond_clause, :undef, :function_clause])
+    IO.inspect({:rescue_order, erlang_first(:badarg), erlang_first(:badarith), explicit_argument()})
     IO.puts("completed")
   end
 
@@ -42,6 +43,21 @@ defmodule NativeErlangAtomErrorContract do
     UndefinedFunctionError -> :undef
     error in FunctionClauseError -> {:function_clause, error.module, error.function, error.arity}
     ErlangError -> :erlang_error
+  end
+
+  defp erlang_first(reason) do
+    fail(reason)
+  rescue
+    ErlangError -> :erlang_error
+    ArgumentError -> :argument_error
+    ArithmeticError -> :arithmetic_error
+  end
+
+  defp explicit_argument() do
+    :erlang.error(%ArgumentError{message: "explicit argument exception"})
+  rescue
+    ErlangError -> :erlang_error
+    ArgumentError -> :argument_error
   end
 
   defp monitored(reason) do

@@ -12,6 +12,7 @@ mod ets;
 mod ets_projection;
 mod exception;
 mod file_handle;
+mod filelib_name;
 mod flat_codepoint;
 mod gen_server;
 mod inspect;
@@ -24,6 +25,7 @@ mod maps;
 mod moves;
 mod nested_codepoint;
 mod order;
+mod path_chardata;
 mod portable_term_hash;
 mod posix_time;
 mod process_info;
@@ -49,20 +51,21 @@ mod udp;
 mod unicode_conversion;
 mod unique_integer;
 mod view;
+mod wildcard;
 mod window;
 
 use crate::ApplicationProfile;
 use crate::analysis::UnitSource;
 use crate::analysis::atom_words::{self, Domains, WordError};
 use crate::analysis::{
-    ActorFailures, Adapter, BitPosition, BooleanOp, Clock, CollectionArm, CollectorValue,
-    DotFieldAccess, DotFieldFailure, EtfPayload, ExprKind, Filename, ForDomain, FunctionId,
-    FunctionTail, GraphemeOp, GraphemeRange, ListAccess, ListDomain, ListEnd, ListFallback,
-    ListOperation, ListPredicate, MatchException, MatchStep, NATIVE_TIME_PARTS, OutputChannel,
-    Program, Projection, RadixOp, RaiseKind, RandomAlgorithm, RegexCapture, RegexRun,
-    RescueMessage, SpawnSignal, StringCaseMode, StringCaseTransform, StringMatch, Target, TcpCall,
-    TcpOperation, TransferKind, TrimOp, Type, TypedExpr, actor_division_name, cond_failure_span,
-    puts_types,
+    ActorFailures, Adapter, BitPosition, BooleanOp, ChardataMode, Clock, CollectionArm,
+    CollectorValue, DotFieldAccess, DotFieldFailure, EtfPayload, ExprKind, Filename, ForDomain,
+    FunctionId, FunctionTail, GraphemeOp, GraphemeRange, ListAccess, ListDomain, ListEnd,
+    ListFallback, ListOperation, ListPredicate, MatchException, MatchStep, NATIVE_TIME_PARTS,
+    OutputChannel, Program, Projection, RadixOp, RaiseKind, RandomAlgorithm, RegexCapture,
+    RegexRun, RescueMessage, SpawnSignal, StringCaseMode, StringCaseTransform, StringMatch, Target,
+    TcpCall, TcpOperation, TransferKind, TrimOp, Type, TypedExpr, actor_division_name,
+    cond_failure_span, puts_types,
 };
 use crate::analysis::{
     CatchErrorLayout, CatchReason, FailureLayout, RawErrorKind, SystemEnvOp, UdpCall, UdpOperation,
@@ -329,7 +332,13 @@ pub fn package(
         rust.push_str(include_str!("runtime/tuple_update.rs"));
         rust.push('\n');
     }
-    let filenames = capabilities.contains_key("filename");
+    let filesystem_wildcard = capabilities.contains_key("filesystem-wildcard");
+    let safe_relative = capabilities.contains_key("filesystem-safe-relative");
+    let filename_chardata = capabilities.contains_key("filename-chardata");
+    let filenames = capabilities.contains_key("filename")
+        || filename_chardata
+        || filesystem_wildcard
+        || safe_relative;
     let ets_ordered = capabilities.contains_key("ets-ordered-keys");
     if ets_ordered || capabilities.contains_key("ets-pattern") {
         rust.push_str(include_str!("runtime/ets_variable.rs"));
@@ -424,10 +433,11 @@ pub fn package(
         .reachability
         .capabilities
         .contains_key("utf8-chardata");
-    let scalar_inspection = program
-        .reachability
-        .capabilities
-        .contains_key("scalar-inspection");
+    let scalar_inspection = filename_chardata
+        || program
+            .reachability
+            .capabilities
+            .contains_key("scalar-inspection");
     let exception_message = program
         .reachability
         .capabilities
@@ -720,6 +730,16 @@ pub fn package(
         rust.push_str(include_str!("runtime/filename.rs"));
         rust.push('\n');
     }
+    if filename_chardata {
+        let message = include_str!("../../../frontend/native_helpers/list_to_string_argument.txt");
+        writeln!(rust, "const LIST_TO_STRING_ARGUMENT: &str = {message:?};").unwrap();
+        rust.push_str(include_str!("runtime/path_chardata.rs"));
+        rust.push('\n');
+    }
+    if capabilities.contains_key("filename-absolute-name") {
+        rust.push_str(include_str!("runtime/filename_absolute.rs"));
+        rust.push('\n');
+    }
     if capabilities.contains_key("os-find-executable") {
         rust.push_str(include_str!("runtime/find_executable.rs"));
         rust.push('\n');
@@ -740,12 +760,13 @@ pub fn package(
     let write_file = capabilities.contains_key("write-file");
     let copy_file = capabilities.contains_key("copy-file");
     let filesystem_type = capabilities.contains_key("filesystem-type");
-    let read_link = capabilities.contains_key("filesystem-read-link");
+    let read_link = capabilities.contains_key("filesystem-read-link") || safe_relative;
     let create_link = capabilities.contains_key("filesystem-create-link");
     let raw_file = capabilities.contains_key("raw-file");
     let rename_file = capabilities.contains_key("filesystem-rename");
     let filesystem_path = capabilities.contains_key("read-file")
         || capabilities.contains_key("list-directory")
+        || filesystem_wildcard
         || filesystem_mutation
         || write_file
         || copy_file
@@ -779,8 +800,13 @@ pub fn package(
         }
         rust.push_str("}\n");
     }
-    if capabilities.contains_key("list-directory") {
+    if capabilities.contains_key("list-directory") || filesystem_wildcard {
         rust.push_str(include_str!("runtime/list_directory.rs"));
+        rust.push('\n');
+    }
+    if filesystem_wildcard {
+        rust.push_str(include_str!("runtime/wildcard_pattern.rs"));
+        rust.push_str(include_str!("runtime/filelib_wildcard.rs"));
         rust.push('\n');
     }
     if filesystem_mutation {
@@ -801,6 +827,10 @@ pub fn package(
     }
     if read_link {
         rust.push_str(include_str!("runtime/filesystem_links.rs"));
+        rust.push('\n');
+    }
+    if safe_relative {
+        rust.push_str(include_str!("runtime/safe_relative_path.rs"));
         rust.push('\n');
     }
     if create_link {
@@ -999,11 +1029,11 @@ pub fn package(
             );
         }
     }
-    if chardata || byte_slice_utf8 {
+    if chardata || filename_chardata || byte_slice_utf8 {
         rust.push_str(include_str!("runtime/utf8_prefix.rs"));
         rust.push('\n');
     }
-    if chardata {
+    if chardata || filename_chardata {
         rust.push_str(include_str!("runtime/chardata.rs"));
         rust.push('\n');
         if bigint {
@@ -1202,10 +1232,11 @@ pub fn package(
     {
         emit_function_clause_messages(&mut rust, program);
     }
-    if program
-        .reachability
-        .capabilities
-        .contains_key("structured-inspection")
+    if filename_chardata
+        || program
+            .reachability
+            .capabilities
+            .contains_key("structured-inspection")
     {
         inspect::emit(&mut rust, program, indices, &mut mappings, representation);
     }
@@ -1622,7 +1653,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     if runtime_errors {
         case::emit_recursive_map_text(&mut rust, representation);
     }
-    let declarations = reachable_declarations(&rust, representation);
+    let declarations = reachable_declarations(&rust, representation, filename_chardata);
     let added_lines = declarations.lines().count();
     rust.insert_str(declarations_at, &declarations);
     for mapping in &mut mappings {
@@ -2015,13 +2046,24 @@ fn shape_references(source: &str) -> impl Iterator<Item = usize> {
     })
 }
 
-fn reachable_declarations(source: &str, representation: Representation<'_>) -> String {
+fn reachable_declarations(
+    source: &str,
+    representation: Representation<'_>,
+    filename_chardata: bool,
+) -> String {
     let shapes: Vec<_> = representation
         .shapes
         .iter()
         .map(|(_, shape)| shape)
         .collect();
-    let mut pending: Vec<_> = shape_references(source).collect();
+    let path_declarations = if filename_chardata {
+        path_chardata::declarations(source, representation)
+    } else {
+        String::new()
+    };
+    let mut pending: Vec<_> = shape_references(source)
+        .chain(shape_references(&path_declarations))
+        .collect();
     let mut emitted = BTreeMap::<usize, String>::new();
     while let Some(id) = pending.pop() {
         let Some(&shape) = shapes.get(id) else {
@@ -2066,6 +2108,7 @@ fn reachable_declarations(source: &str, representation: Representation<'_>) -> S
         result.push_str("}\nuse typed_map::Map as NativeMap;\n");
     }
     result.push_str(&declarations);
+    result.push_str(&path_declarations);
     if encoded_keys {
         result.push_str(include_str!("runtime/map_key.rs"));
         result.push('\n');
@@ -5286,6 +5329,62 @@ fn expression<'a>(
             )
             .unwrap();
         }
+        ExprKind::WildcardFiles(call) => {
+            rust.push_str("{ let _pattern = ");
+            expression(
+                &call.arguments[0],
+                indices,
+                rust,
+                line,
+                mappings,
+                representation,
+            );
+            rust.push_str("; let _selector = ");
+            expression(
+                &call.arguments[1],
+                indices,
+                rust,
+                line,
+                mappings,
+                representation,
+            );
+            write!(
+                rust,
+                "; {} }}",
+                wildcard::result(call, expr.ty, representation)
+            )
+            .unwrap();
+        }
+        ExprKind::SafeRelativePath { paths, charlist } => {
+            rust.push_str("{ let _path = ");
+            expression(&paths[0], indices, rust, line, mappings, representation);
+            rust.push_str("; let _cwd = ");
+            expression(&paths[1], indices, rust, line, mappings, representation);
+            let path = filelib_name::argument("&_path", paths[0].ty, representation);
+            let cwd = filelib_name::argument("&_cwd", paths[1].ty, representation);
+            let point = if representation.bigint {
+                "Integer::Small(i64::from(point))"
+            } else {
+                "i64::from(point)"
+            };
+            let characters = coerce(
+                &format!("List::from_values(points.into_iter().map(|point| {point}))"),
+                *charlist,
+                expr.ty,
+                representation.shapes,
+            );
+            let binary = coerce("bytes", Type::Binary, expr.ty, representation.shapes);
+            let unsafe_path = coerce(r#""unsafe""#, Type::Atom, expr.ty, representation.shapes);
+            write!(
+                rust,
+                "; match safe_relative_path({path}, {cwd})? {{
+                    Some(FilelibName::Characters(points)) => {characters},
+                    Some(FilelibName::Binary(bytes)) => {binary},
+                    None => {unsafe_path},
+                }} }}"
+            )
+            .unwrap();
+        }
         ExprKind::FilesystemPairOperation {
             paths,
             operation,
@@ -5847,6 +5946,30 @@ fn expression<'a>(
         }
         ExprKind::Filename(operation, arguments) => {
             use Filename::*;
+            if let Component(part) = operation {
+                path_chardata::emit_component(
+                    *part,
+                    arguments,
+                    indices,
+                    rust,
+                    line,
+                    mappings,
+                    representation,
+                );
+                return;
+            }
+            if let PathChardata(operation) = operation {
+                path_chardata::emit_call(
+                    *operation,
+                    arguments,
+                    indices,
+                    rust,
+                    line,
+                    mappings,
+                    representation,
+                );
+                return;
+            }
             if let JoinMany(path) = operation {
                 rust.push_str("{ let _parts = ");
                 expression(&arguments[0], indices, rust, line, mappings, representation);
@@ -5870,36 +5993,37 @@ fn expression<'a>(
                 return;
             }
             let name = match operation {
-                Basename(_) => "filename_basename",
-                Dirname => "filename_dirname",
-                Extension => "filename_extension",
-                Rootname(_) => "filename_rootname",
-                Split => "List::from_values(filename_split",
                 Type => "filename_type",
                 Relative => "filename_relative",
                 Join(false) => "filename_join",
                 Join(true) => "path_join",
-                JoinMany(_) => unreachable!("handled join of a path list"),
+                Component(_) | JoinMany(_) | PathChardata(_) => {
+                    unreachable!("handled filename call")
+                }
+                AbsoluteName { .. } => "filename_absolute",
             };
             write!(rust, "{name}(").unwrap();
             expression(&arguments[0], indices, rust, line, mappings, representation);
             match operation {
-                Basename(true) | Rootname(true) => {
-                    rust.push_str(", Some(");
-                    expression(&arguments[1], indices, rust, line, mappings, representation);
-                    rust.push(')');
-                }
-                Basename(false) | Rootname(false) => rust.push_str(", None"),
                 Join(_) => {
                     rust.push_str(", ");
                     expression(&arguments[1], indices, rust, line, mappings, representation);
                 }
+                AbsoluteName { public } => {
+                    rust.push_str(", ");
+                    expression(&arguments[1], indices, rust, line, mappings, representation);
+                    let function = if *public {
+                        "Path.absname/2"
+                    } else {
+                        ":filename.absname/2"
+                    };
+                    let error = builtin_function_clause(function);
+                    write!(rust, ", {public}).ok_or_else(|| {error})?").unwrap();
+                    return;
+                }
                 _ => {}
             }
             rust.push(')');
-            if *operation == Split {
-                rust.push_str(".into_iter())");
-            }
         }
         ExprKind::SplitPattern {
             text,
@@ -5983,10 +6107,15 @@ fn expression<'a>(
             let trailing = matches!(operation, TrimOp::Both | TrimOp::Trailing);
             write!(rust, "), {leading}, {trailing})?").unwrap();
         }
-        ExprKind::ChardataToBinary { value, io } => {
+        ExprKind::ChardataToBinary { value, mode } => {
             rust.push_str("chardata_to_binary(&(");
             expression(value, indices, rust, line, mappings, representation);
-            write!(rust, "), {io})?").unwrap();
+            let mode = match mode {
+                ChardataMode::Io => "Io",
+                ChardataMode::Binary => "Binary",
+                ChardataMode::Charlist => "Charlist",
+            };
+            write!(rust, "), ChardataMode::{mode})?").unwrap();
         }
         ExprKind::Atom(atom) => write!(rust, "{atom:?}").unwrap(),
         ExprKind::Integer(value) if representation.bigint => {
@@ -8016,15 +8145,24 @@ fn expression<'a>(
             }
             rust.push_str("match _try_error.class() { ");
             for rescue in rescues {
-                rust.push_str("Some(");
                 if let Some(classes) = &rescue.classes {
+                    let raw_erlang = rescue.binding.is_none()
+                        && classes.iter().any(|class| class == "ErlangError");
                     let classes: Vec<_> =
                         classes.iter().map(|class| format!("{class:?}")).collect();
-                    rust.push_str(&classes.join(" | "));
+                    let pattern = classes.join(" | ");
+                    if raw_erlang {
+                        write!(
+                            rust,
+                            "Some(_class) if matches!(_class, {pattern}) || _try_error.has_raw_bif_or_erlang_atom_reason() => "
+                        )
+                        .unwrap();
+                    } else {
+                        write!(rust, "Some({pattern}) => ").unwrap();
+                    }
                 } else {
-                    rust.push('_');
+                    rust.push_str("Some(_) => ");
                 }
-                rust.push_str(") => ");
                 if let Some(binding) = &rescue.binding {
                     let ty = type_name(binding.ty, representation);
                     if let RescueMessage::ExceptionStruct = binding.message {
@@ -8056,6 +8194,21 @@ fn expression<'a>(
                         RescueMessage::Argument => {
                             rust.push_str("{ ");
                             "Binary::from_buffer(_try_error.argument_message())"
+                        }
+                        RescueMessage::UnicodeConversion {
+                            binary,
+                            charlist,
+                            includes_raised,
+                        } => {
+                            let value = exception::rescued_unicode_conversion(
+                                binding.ty,
+                                binary,
+                                charlist,
+                                includes_raised,
+                                representation,
+                            );
+                            write!(rust, "{{ let v{}: {ty} = {value}; ", binding.version).unwrap();
+                            ""
                         }
                         RescueMessage::SystemLimit => {
                             rust.push_str("{ ");
@@ -8158,7 +8311,9 @@ fn expression<'a>(
                     };
                     if !matches!(
                         binding.message,
-                        RescueMessage::ExceptionStruct | RescueMessage::FunctionClause { .. }
+                        RescueMessage::ExceptionStruct
+                            | RescueMessage::FunctionClause { .. }
+                            | RescueMessage::UnicodeConversion { .. }
                     ) {
                         write!(
                             rust,
@@ -10164,6 +10319,7 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
     let mut arities = String::new();
     let mut booleans = String::new();
     let mut terms = String::new();
+    let mut raised_unicode = String::new();
     let mut map_keys = String::new();
     let mut map_lookups = String::new();
     for (&variant, &source) in &layout.variants {
@@ -10182,6 +10338,23 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
                     "RuntimeError::{runtime}(bytes) => Some({payload}), "
                 )
                 .unwrap();
+            }
+            RawErrorKind::UnicodeConversion(mode) => {
+                let (pattern, payload) = exception::unicode_conversion_payload(
+                    mode,
+                    source,
+                    layout.reason,
+                    representation,
+                );
+                write!(reason, "{pattern} => Some({payload}), ").unwrap();
+            }
+            RawErrorKind::RaisedUnicode(term) => {
+                let ty = type_name(term, representation);
+                let payload = coerce_reason("_value.clone()", source);
+                write!(
+                    raised_unicode,
+                    "if let Some(_value) = _raised.value.downcast_ref::<{ty}>() {{ Some({payload}) }} else "
+                ).unwrap();
             }
             RawErrorKind::Match(exception, term) => {
                 let member = representation
@@ -10257,6 +10430,13 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
         write!(
             reason,
             "RuntimeError::TypedErlang(term) | RuntimeError::BadArgumentValue(_, Some(term)) => match term.as_ref() {{ {terms} _ => None, }}, "
+        )
+        .unwrap();
+    }
+    if !raised_unicode.is_empty() {
+        write!(
+            reason,
+            "RuntimeError::Exception(_raised) if _raised.module == \"UnicodeConversionError\" => {{ {raised_unicode} {{ None }} }}, "
         )
         .unwrap();
     }
@@ -10670,7 +10850,7 @@ fn string_chars(value: &str, ty: Type, representation: Representation<'_>) -> St
             arms
         }
         (Type::BinaryList, _) | (_, Some(Shape::List(_) | Shape::ListPrefix { .. })) => {
-            format!("chardata_to_binary(&{value}, false)?")
+            format!("chardata_to_binary(&{value}, ChardataMode::Binary)?")
         }
         _ => unreachable!("validated String.Chars layout"),
     }

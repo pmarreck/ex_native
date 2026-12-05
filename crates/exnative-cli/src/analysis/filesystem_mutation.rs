@@ -222,8 +222,10 @@ impl Analyzer<'_> {
 
     pub(super) fn write_binary_file(
         &mut self,
-        [path, bytes, modes, public]: [TypedExpr; 4],
+        mut args: impl Iterator<Item = TypedExpr>,
     ) -> Result<(Type, ExprKind), Diagnostic> {
+        let [path, bytes, modes, public] =
+            std::array::from_fn(|_| args.next().expect("resolved write arity"));
         if path.ty != Type::Binary || bytes.ty != Type::Binary {
             return Err(self.reject(
                 "EXN-TYPE",

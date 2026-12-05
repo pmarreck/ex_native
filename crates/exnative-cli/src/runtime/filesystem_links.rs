@@ -1,4 +1,10 @@
 fn read_local_link<T>(path: &[u8], point: impl Fn(u32) -> T) -> Result<List<T>, &'static str> {
+    let target = read_local_link_text(path)?;
+    let characters: Vec<_> = target.chars().map(u32::from).map(point).collect();
+    Ok(List::from_values(characters.into_iter()))
+}
+
+fn read_local_link_text(path: &[u8]) -> Result<String, &'static str> {
     let path = filesystem_path(path)?;
     let target = symlink_target(&path).map_err(filesystem_error)?;
     let target = target
@@ -20,8 +26,7 @@ fn read_local_link<T>(path: &[u8], point: impl Fn(u32) -> T) -> Result<List<T>, 
         }
         target
     };
-    let characters: Vec<_> = target.chars().map(u32::from).map(point).collect();
-    Ok(List::from_values(characters.into_iter()))
+    Ok(target)
 }
 
 #[cfg(unix)]

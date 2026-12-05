@@ -1,3 +1,6 @@
+pub const DEFAULT_INSPECT_LIMIT: usize = 200;
+pub const DEFAULT_INSPECT_PRINTABLE_LIMIT: usize = 4096;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InspectModes {
     pub radix: InspectRadix,

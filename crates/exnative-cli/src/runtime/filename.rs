@@ -61,9 +61,14 @@ fn filename_prefix(bytes: &[u8]) -> (&'static str, usize) {
         {
             ("absolute", 2)
         }
-        [first, ..] if filename_separator(*first) => {
-            (if cfg!(windows) { "volumerelative" } else { "absolute" }, 1)
-        }
+        [first, ..] if filename_separator(*first) => (
+            if cfg!(windows) {
+                "volumerelative"
+            } else {
+                "absolute"
+            },
+            1,
+        ),
         [_, b':', third, ..] if cfg!(windows) && filename_separator(*third) => ("absolute", 3),
         [_, b':', ..] if cfg!(windows) => ("volumerelative", 2),
         _ => ("relative", 0),
@@ -151,9 +156,15 @@ fn path_trim_separator(path: &[u8]) -> &[u8] {
 
 fn path_join(left: Binary, right: Binary) -> Binary {
     if right.as_bytes() == b"/" {
-        return left.byte_slice(0, path_trim_separator(path_trim_separator(left.as_bytes())).len());
+        return left.byte_slice(
+            0,
+            path_trim_separator(path_trim_separator(left.as_bytes())).len(),
+        );
     }
-    let right = filename_relative(right);
+    path_join_relative(left, filename_relative(right))
+}
+
+fn path_join_relative(left: Binary, right: Binary) -> Binary {
     if left.as_bytes().is_empty() {
         return right.byte_slice(0, path_trim_separator(right.as_bytes()).len());
     }
@@ -178,7 +189,10 @@ fn filename_join_many<'a>(
         Some(parts.fold(first, |left, right| path_join(left, right.clone())))
     } else {
         let joined = parts.fold(first, |left, right| filename_join(left, right.clone()));
-        Some(Binary::from_buffer(filename_join_bytes(joined.as_bytes(), b"")))
+        Some(Binary::from_buffer(filename_join_bytes(
+            joined.as_bytes(),
+            b"",
+        )))
     }
 }
 

@@ -38,7 +38,12 @@ impl ChardataBytes {
                 self.complete = self.bytes.len() + error.valid_up_to();
                 self.bytes.extend_from_slice(value);
             }
-            Err(error) => return Err(encoding_error("invalid", &value[error.valid_up_to()..])),
+            Err(error) => {
+                let (valid, rest) = value.split_at(error.valid_up_to());
+                self.bytes.extend_from_slice(valid);
+                self.complete = self.bytes.len();
+                return Err(encoding_error("invalid", rest));
+            }
         }
         Ok(())
     }
@@ -57,11 +62,20 @@ impl ChardataBytes {
         self.complete = self.bytes.len();
     }
 
-    fn into_binary(self) -> Result<Binary, String> {
+    fn into_binary(self) -> Result<Binary, RuntimeError> {
         if self.complete != self.bytes.len() {
-            return Err(encoding_error("incomplete", &self.bytes[self.complete..]));
+            let message = encoding_error("incomplete", &self.bytes[self.complete..]);
+            return Err(self.into_unicode_error(message));
         }
         Ok(Binary::from_buffer(self.bytes))
+    }
+
+    fn into_unicode_error(mut self, message: String) -> RuntimeError {
+        self.bytes.truncate(self.complete);
+        RuntimeError::UnicodeConversion {
+            prefix: UnicodePrefix::Binary(self.bytes),
+            message,
+        }
     }
 }
 
@@ -106,18 +120,32 @@ fn encoding_error(reason: &str, bytes: &[u8]) -> String {
     format!("{reason} encoding starting at {}", inspect_binary(bytes))
 }
 
-fn chardata_to_binary(value: &impl AppendUtf8, io: bool) -> Result<Binary, RuntimeError> {
+enum ChardataMode {
+    Io,
+    Binary,
+    Charlist,
+}
+
+fn chardata_to_binary(value: &impl AppendUtf8, mode: ChardataMode) -> Result<Binary, RuntimeError> {
     let mut bytes = ChardataBytes::default();
-    value
-        .append_utf8(&mut bytes)
-        .and_then(|()| bytes.into_binary())
-        .map_err(|message| {
-            if io {
-                RuntimeError::InvalidChardata
-            } else {
-                RuntimeError::UnicodeConversion(message)
-            }
-        })
+    let result = match value.append_utf8(&mut bytes) {
+        Ok(()) => bytes.into_binary(),
+        Err(message) => Err(bytes.into_unicode_error(message)),
+    };
+    result.map_err(|error| match (mode, error) {
+        (ChardataMode::Io, _) => RuntimeError::InvalidChardata,
+        (
+            ChardataMode::Charlist,
+            RuntimeError::UnicodeConversion {
+                prefix: UnicodePrefix::Binary(prefix),
+                message,
+            },
+        ) => RuntimeError::UnicodeConversion {
+            prefix: UnicodePrefix::Charlist(prefix),
+            message,
+        },
+        (_, error) => error,
+    })
 }
 
 fn binary_to_charlist<T>(
@@ -131,8 +159,15 @@ fn binary_to_charlist<T>(
         } else {
             "invalid"
         };
-        RuntimeError::UnicodeConversion(encoding_error(reason, &bytes[error.offset..]))
+        RuntimeError::UnicodeConversion {
+            prefix: UnicodePrefix::Charlist(bytes[..error.offset].to_vec()),
+            message: encoding_error(reason, &bytes[error.offset..]),
+        }
     })?;
+    Ok(utf8_charlist(text, codepoint))
+}
+
+fn utf8_charlist<T>(text: &str, codepoint: impl Fn(char) -> T) -> List<T> {
     let chars: Vec<_> = text.chars().map(codepoint).collect();
-    Ok(List::from_values(chars.into_iter()))
+    List::from_values(chars.into_iter())
 }

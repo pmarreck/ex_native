@@ -4,7 +4,8 @@ use super::{
 };
 use crate::diagnostic::Diagnostic;
 use crate::inspect_modes::{
-    InspectBinaries, InspectCharlists, InspectColor, InspectModes, InspectRadix,
+    DEFAULT_INSPECT_LIMIT, DEFAULT_INSPECT_PRINTABLE_LIMIT, InspectBinaries, InspectCharlists,
+    InspectColor, InspectModes, InspectRadix,
 };
 use crate::shapes::{Shape, Shapes};
 use crate::wire::{Pattern, PatternNode};
@@ -93,8 +94,8 @@ impl Default for InspectionOptions {
     fn default() -> Self {
         Self {
             sorted_maps: false,
-            limit: 200,
-            printable_limit: 4096,
+            limit: DEFAULT_INSPECT_LIMIT,
+            printable_limit: DEFAULT_INSPECT_PRINTABLE_LIMIT,
             pretty: false,
             width: 80,
             modes: InspectModes::default(),
@@ -823,9 +824,12 @@ impl Analyzer<'_> {
             ("charlists", atom("infer")),
             ("custom_options", list()),
             ("inspect_fun", (function, ExprKind::FunctionRef)),
-            ("limit", integer(200)),
+            ("limit", integer(DEFAULT_INSPECT_LIMIT as i64)),
             ("pretty", atom("false")),
-            ("printable_limit", integer(4096)),
+            (
+                "printable_limit",
+                integer(DEFAULT_INSPECT_PRINTABLE_LIMIT as i64),
+            ),
             ("safe", atom("true")),
             ("structs", atom("true")),
             ("syntax_colors", list()),

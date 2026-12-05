@@ -1,4 +1,10 @@
 #[derive(Debug)]
+enum UnicodePrefix {
+    Binary(Vec<u8>),
+    Charlist(Vec<u8>),
+}
+
+#[derive(Debug)]
 enum RuntimeError {
     Io(std::io::Error),
     Arithmetic,
@@ -30,7 +36,10 @@ enum RuntimeError {
     ForeignCallbackReentered,
     BitConstruction(usize, &'static str, String),
     ZeroWidthGenerator,
-    UnicodeConversion(String),
+    UnicodeConversion {
+        prefix: UnicodePrefix,
+        message: String,
+    },
     Raised(Vec<u8>),
     RaisedArgument(Vec<u8>),
     ExplicitArgument(Vec<u8>),
@@ -201,6 +210,13 @@ impl RuntimeError {
         }
     }
 
+    fn has_raw_bif_or_erlang_atom_reason(&self) -> bool {
+        matches!(
+            self.source_error(),
+            Self::BifArgument(_) | Self::ComputedBifArgument(_) | Self::ErlangAtom { .. }
+        )
+    }
+
     fn function_clause_info(&self) -> Option<FunctionClauseInfo> {
         match self.source_error() {
             Self::SourceFunctionClause(info, _)
@@ -307,7 +323,7 @@ impl RuntimeError {
             Self::ProcessArgument(_) | Self::ProcessRegistration(..) | Self::InvalidTrapExit => {
                 "ArgumentError"
             }
-            Self::UnicodeConversion(_) => "UnicodeConversionError",
+            Self::UnicodeConversion { .. } => "UnicodeConversionError",
             Self::EmptyEnumeration => "Enum.EmptyError",
             Self::EnumerableAtom(_) => "Protocol.UndefinedError",
             Self::Raised(_) => "RuntimeError",
@@ -572,7 +588,9 @@ impl std::fmt::Display for RuntimeError {
             Self::ZeroWidthGenerator => formatter.write_str(
                 "** (ArgumentError) native binary generator matched a zero-width frame",
             ),
-            Self::UnicodeConversion(message) => write!(formatter, "** (UnicodeConversionError) {message}"),
+            Self::UnicodeConversion { message, .. } => {
+                write!(formatter, "** (UnicodeConversionError) {message}")
+            }
             Self::Raised(bytes) | Self::RaisedArgument(bytes) | Self::ExplicitArgument(bytes) => {
                 let class = self.class().expect("raised exceptions have a class");
                 match std::str::from_utf8(bytes) {

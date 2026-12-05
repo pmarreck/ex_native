@@ -3,7 +3,7 @@ mod app_env;
 mod application;
 pub mod atom_words;
 pub use actor_timer::{TimerCall, TimerOperation};
-pub use filename::Filename;
+pub use filename::{Filename, FilenameComponent, PathChardata};
 mod binary_atoms;
 pub use binary_atoms::{BinaryAtomCall, BinaryAtomOperation};
 mod strict_float;
@@ -29,6 +29,8 @@ mod regex_raw;
 pub use process_info::{ProcessInfoCall, ProcessInfoItem};
 mod exception;
 mod filename;
+mod wildcard;
+pub use wildcard::WildcardCall;
 mod filesystem_mutation;
 mod function_info;
 pub use filesystem_mutation::{FilesystemMutation, FilesystemPairOperation};
@@ -359,6 +361,8 @@ pub enum Adapter {
         options: bool,
     },
     ReadFileLink,
+    WildcardFiles,
+    SafeRelativePath,
     FilesystemPairOperation(FilesystemPairOperation),
     ListDirectory {
         public: bool,
@@ -1016,6 +1020,8 @@ impl Adapter {
             ("File", "ln_s", 2) => Some(Self::FileErrorFunction("File.ln_s/2")),
             ("File", "ln_s!", 2) => Some(Self::FileErrorFunction("File.ln_s!/2")),
             ("file", "read_link", 1) => Some(Self::ReadFileLink),
+            ("exnative_bif", "wildcard_file_names", 2) => Some(Self::WildcardFiles),
+            ("filelib", "safe_relative_path", 2) => Some(Self::SafeRelativePath),
             ("File", "rename", 2) => Some(Self::FileErrorFunction("File.rename/2")),
             ("File", "rename!", 2) => Some(Self::FileErrorFunction("File.rename!/2")),
             ("file", "make_link", 2) => Some(Self::FilesystemPairOperation(
@@ -1076,6 +1082,14 @@ impl Adapter {
             ("unicode_util", "cp", 1) => Some(Self::UnicodeCodepoint),
             ("unicode_util", "gc", 1) => Some(Self::UnicodeGrapheme),
             ("String", "length", 1) => Some(Self::Grapheme(GraphemeOp::Length)),
+            ("exnative_bif", name @ ("path_absolute_name" | "filename_absolute_name"), 2) => {
+                Some(Self::Filename {
+                    operation: Filename::AbsoluteName {
+                        public: name == "path_absolute_name",
+                    },
+                    path: false,
+                })
+            }
             (module @ ("Path" | "filename"), function, arity) => {
                 let path = module == "Path";
                 Filename::resolve(function, arity, path)
@@ -2190,6 +2204,8 @@ impl Adapter {
             } => "elixir_utils.read_file_type/2",
             Self::FileTypeInfo { follow: false, .. } => "elixir_utils.read_link_type/1",
             Self::ReadFileLink => "file.read_link/1",
+            Self::WildcardFiles => "exnative_bif.wildcard_file_names/2",
+            Self::SafeRelativePath => "filelib.safe_relative_path/2",
             Self::FilesystemPairOperation(operation) => operation.name(),
             Self::ListDirectory { public: false, .. } => "file.list_dir/1",
             Self::ListDirectory {
@@ -2416,6 +2432,8 @@ impl Adapter {
             Self::CopyFile(_) => "copy-file",
             Self::FileTypeInfo { .. } => "filesystem-type",
             Self::ReadFileLink => "filesystem-read-link",
+            Self::WildcardFiles => "filesystem-wildcard",
+            Self::SafeRelativePath => "filesystem-safe-relative",
             Self::FilesystemPairOperation(FilesystemPairOperation::Rename) => "filesystem-rename",
             Self::FilesystemPairOperation(_) => "filesystem-create-link",
             Self::ListDirectory { .. } => "list-directory",
@@ -3186,7 +3204,11 @@ impl TypedExpr {
                 operands: items, ..
             } => (items, &[], None),
             ExprKind::WriteBinaryFile { operands, .. } => (operands.as_slice(), &[], None),
-            ExprKind::FilesystemPairOperation { paths, .. } => (paths.as_slice(), &[], None),
+            ExprKind::FilesystemPairOperation { paths, .. }
+            | ExprKind::SafeRelativePath { paths, .. }
+            | ExprKind::WildcardFiles(WildcardCall {
+                arguments: paths, ..
+            }) => (paths.as_slice(), &[], None),
             ExprKind::CopyFile { paths, limit, .. } => (paths.as_slice(), &[], limit.as_deref()),
             ExprKind::ForeignCall {
                 arguments,
@@ -4024,6 +4046,13 @@ pub struct RescueBinding {
     pub message: RescueMessage,
 }
 
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum ChardataMode {
+    Io,
+    Binary,
+    Charlist,
+}
+
 pub enum RescueMessage {
     EmptyEnumeration,
     /// A struct raised with erlang:error/1, bound as it was raised.
@@ -4031,6 +4060,11 @@ pub enum RescueMessage {
     Raised,
     Arithmetic,
     Argument,
+    UnicodeConversion {
+        binary: Option<Type>,
+        charlist: Option<Type>,
+        includes_raised: bool,
+    },
     SystemLimit,
     RegexCompile,
     MatchException(Type),
@@ -4088,6 +4122,8 @@ pub struct CatchErrorLayout {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RawErrorKind {
     Raised(RaiseKind),
+    UnicodeConversion(ChardataMode),
+    RaisedUnicode(Type),
     Match(MatchException, Type),
     BadBoolean(Type),
     /// An erlang:error/1 reason, caught as the term itself.
@@ -4526,6 +4562,11 @@ pub enum ExprKind {
         ok: Type,
         error: Type,
     },
+    WildcardFiles(WildcardCall),
+    SafeRelativePath {
+        paths: Box<[TypedExpr; 2]>,
+        charlist: Type,
+    },
     FilesystemPairOperation {
         paths: Box<[TypedExpr; 2]>,
         operation: FilesystemPairOperation,
@@ -4684,7 +4725,7 @@ pub enum ExprKind {
     },
     ChardataToBinary {
         value: Box<TypedExpr>,
-        io: bool,
+        mode: ChardataMode,
     },
     Atom(String),
     Integer(i64),
@@ -8369,14 +8410,22 @@ impl Analyzer<'_> {
 
     fn catch_error_layout(&mut self, body: &TypedExpr) -> Result<CatchErrorLayout, Diagnostic> {
         let sources = self.caught_layouts(body, |kind| {
-            let special = if let ExprKind::Raise(kind, _, _) = kind {
-                Some(RawErrorKind::Raised(*kind))
-            } else {
-                bad_boolean_term(kind)
-                    .map(RawErrorKind::BadBoolean)
-                    .or_else(|| erlang_error_term(kind).map(RawErrorKind::Term))
+            let special = match kind {
+                ExprKind::Raise(kind, _, _) => Some(RawErrorKind::Raised(*kind)),
+                ExprKind::RaiseException {
+                    module, exception, ..
+                } if module == exception::UNICODE_CONVERSION_ERROR => {
+                    Some(RawErrorKind::RaisedUnicode(exception.ty))
+                }
+                _ => exception::unicode_conversion_mode(kind)
+                    .map(RawErrorKind::UnicodeConversion)
+                    .or_else(|| bad_boolean_term(kind).map(RawErrorKind::BadBoolean))
+                    .or_else(|| erlang_error_term(kind).map(RawErrorKind::Term)),
             };
-            special.into_iter().chain(
+            let invalid_path =
+                matches!(kind, ExprKind::Filename(operation, args) if operation.converts_path_terms(args))
+                .then_some(RawErrorKind::Raised(RaiseKind::Argument));
+            special.into_iter().chain(invalid_path).chain(
                 match_exception_terms(kind)
                     .map(|(exception, ty)| RawErrorKind::Match(exception, ty)),
             )
@@ -8392,6 +8441,10 @@ impl Analyzer<'_> {
                     };
                     (self.exception_shape(class), None)
                 }
+                RawErrorKind::UnicodeConversion(mode) => {
+                    (self.unicode_conversion_shape(mode), None)
+                }
+                RawErrorKind::RaisedUnicode(term) => (term, None),
                 RawErrorKind::Match(exception, term) => {
                     if !can_retain_exception_term(&self.shapes, self.target, term) {
                         return Err(self.reject(
@@ -9323,7 +9376,7 @@ impl Analyzer<'_> {
                 }
                 let argument = args.next().expect("resolved output arity");
                 let argument = if self.shapes.is_list_domain(argument.ty) {
-                    self.chardata_value(argument, true)?
+                    self.chardata_value(argument, ChardataMode::Io)?
                 } else {
                     argument
                 };
@@ -9687,11 +9740,7 @@ impl Analyzer<'_> {
                 let helper = FunctionId::new("ExNative.Native.FileWrite", "write", arity);
                 return self.lower_call(helper, None, args.collect(), span);
             }
-            Adapter::WriteBinaryFile => {
-                let mut args = args;
-                let operands = std::array::from_fn(|_| args.next().expect("resolved write arity"));
-                self.write_binary_file(operands)?
-            }
+            Adapter::WriteBinaryFile => self.write_binary_file(args)?,
             Adapter::CopyFile(_) => self.copy_file(
                 args.next().expect("resolved file copy source"),
                 args.next().expect("resolved file copy destination"),
@@ -9704,6 +9753,22 @@ impl Analyzer<'_> {
             )?,
             Adapter::ReadFileLink => {
                 self.read_link(args.next().expect("resolved read link arity"))?
+            }
+            Adapter::WildcardFiles => self.wildcard_files(
+                args.next().expect("resolved wildcard"),
+                args.next().expect("resolved wildcard directory"),
+            ),
+            Adapter::SafeRelativePath => {
+                self.record_capability("typed-list", adapter.name());
+                let paths = Box::new([
+                    args.next().expect("resolved relative path argument"),
+                    args.next().expect("resolved relative path root"),
+                ]);
+                let charlist = self.shapes.list(Some(Type::Integer));
+                (
+                    self.shapes.union([Type::Atom, Type::Binary, charlist]),
+                    ExprKind::SafeRelativePath { paths, charlist },
+                )
             }
             Adapter::FilesystemPairOperation(operation) => {
                 let mut args = args;
@@ -9950,49 +10015,7 @@ impl Analyzer<'_> {
                 let helper = FunctionId::new("ExNative.Native.ErlangBinary", name, args.len());
                 return self.lower_call(helper, None, args.collect(), span);
             }
-            Adapter::Filename { operation, path } => {
-                if matches!(operation, Filename::JoinMany(_)) {
-                    let parts = args.next().expect("resolved filename join arity");
-                    match self.shapes.list_element(parts.ty) {
-                        Some(None | Some(Type::Binary)) => {}
-                        _ => {
-                            return Err(self.reject(
-                                "EXN-TYPE",
-                                "native filename join requires a proper list of binary paths",
-                                &parts.span,
-                            ));
-                        }
-                    }
-                    self.record_capability("typed-list", adapter.name());
-                    self.record_capability("filename-join-list", adapter.name());
-                    return Ok((Type::Binary, ExprKind::Filename(operation, vec![parts])));
-                }
-                let arguments = args
-                    .enumerate()
-                    .map(|(index, argument)| {
-                        if argument.ty == Type::Binary {
-                            Ok(argument)
-                        } else if path
-                            && !matches!(operation, Filename::Type | Filename::Relative)
-                            && !(matches!(operation, Filename::Join(true)) && index == 1)
-                        {
-                            self.chardata_value(argument, false)
-                        } else {
-                            Err(self.reject(
-                                "EXN-TYPE",
-                                "native filename operation requires a binary path",
-                                &argument.span,
-                            ))
-                        }
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                let result = match operation {
-                    Filename::Split => self.shapes.list(Some(Type::Binary)),
-                    Filename::Type => Type::Atom,
-                    _ => Type::Binary,
-                };
-                (result, ExprKind::Filename(operation, arguments))
-            }
+            Adapter::Filename { operation, path } => self.lower_filename(operation, path, args)?,
             Adapter::StringUnicodeFunction(label) => {
                 let (name, _) = label["String.".len()..]
                     .split_once('/')
@@ -10726,7 +10749,12 @@ impl Analyzer<'_> {
                     let function = FunctionId::new("List", name, 1);
                     return self.lower_call(function, None, vec![argument], span);
                 }
-                let value = self.chardata_value(argument, false)?;
+                let mode = if to_charlist {
+                    ChardataMode::Charlist
+                } else {
+                    ChardataMode::Binary
+                };
+                let value = self.chardata_value(argument, mode)?;
                 if to_charlist {
                     (
                         self.shapes.list(Some(Type::Integer)),
@@ -13447,7 +13475,11 @@ impl Analyzer<'_> {
         Ok(self.case_expression(vec![value], clauses, false, MatchFailure::Unreachable))
     }
 
-    fn chardata_value(&mut self, value: TypedExpr, io: bool) -> Result<TypedExpr, Diagnostic> {
+    fn chardata_value(
+        &mut self,
+        value: TypedExpr,
+        mode: ChardataMode,
+    ) -> Result<TypedExpr, Diagnostic> {
         if !self.shapes.is_list_domain(value.ty) || !self.shapes.is_chardata(value.ty) {
             return Err(self.reject(
                 "EXN-TYPE",
@@ -13457,7 +13489,11 @@ impl Analyzer<'_> {
         }
         self.record_capability(
             "utf8-chardata",
-            if io { "IO.puts/1" } else { "List.to_string/1" },
+            match mode {
+                ChardataMode::Io => "IO.puts/1",
+                ChardataMode::Binary => "List.to_string/1",
+                ChardataMode::Charlist => "List.to_charlist/1",
+            },
         );
         Ok(TypedExpr {
             id: format!("{}.chardata", value.id),
@@ -13465,7 +13501,7 @@ impl Analyzer<'_> {
             ty: Type::Binary,
             kind: ExprKind::ChardataToBinary {
                 value: Box::new(value),
-                io,
+                mode,
             },
         })
     }

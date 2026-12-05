@@ -669,6 +669,8 @@ impl Proof<'_> {
             | ExprKind::CopyFile { .. }
             | ExprKind::FileTypeInfo { .. }
             | ExprKind::ReadFileLink { .. }
+            | ExprKind::WildcardFiles(_)
+            | ExprKind::SafeRelativePath { .. }
             | ExprKind::FilesystemPairOperation { .. }
             | ExprKind::LocalNodes(_)
             | ExprKind::Iodata { .. }

@@ -42,6 +42,7 @@ checks.x86_64-linux.binaryStringEvidence
 checks.x86_64-linux.compiledBinaryPatternEvidence
 checks.x86_64-linux.unicodeNormalizationEvidence
 checks.x86_64-linux.unicodeConversionEvidence
+checks.x86_64-linux.unicodeRescueEvidence
 checks.x86_64-linux.iodataEvidence
 checks.x86_64-linux.processAliasEvidence
 checks.x86_64-linux.processMonitorEvidence
@@ -52,6 +53,12 @@ checks.x86_64-linux.stringUnicodeEvidence
 checks.x86_64-linux.stringRangeSliceEvidence
 checks.x86_64-linux.stringUtf8Evidence
 checks.x86_64-linux.filenameEvidence
+checks.x86_64-linux.pathWildcardEvidence
+checks.x86_64-linux.pathAbsnameEvidence
+checks.x86_64-linux.pathLexicalEvidence
+checks.x86_64-linux.pathChardataEvidence
+checks.x86_64-linux.pathArgumentEvidence
+checks.x86_64-linux.pathSurfaceEvidence
 checks.x86_64-linux.findExecutableEvidence
 checks.x86_64-linux.workingDirectoryEvidence
 checks.x86_64-linux.listDirectoryEvidence
@@ -73,6 +80,7 @@ checks.x86_64-linux.unicodeFlatCodepointEvidence
 checks.x86_64-linux.unicodeGraphemeEvidence
 checks.x86_64-linux.unicodeEmojiGraphemeEvidence
 checks.x86_64-linux.unicodeGraphemeRuleEvidence
+checks.x86_64-linux.safeRelativePathEvidence
 checks.x86_64-linux.unicodeTitlecaseEvidence
 checks.x86_64-linux.unicodeCaseContextEvidence
 checks.x86_64-linux.stringCapitalizeEvidence
@@ -213,6 +221,7 @@ checks.x86_64-linux.preferSafe-binaryStringEvidence
 checks.x86_64-linux.preferSafe-compiledBinaryPatternEvidence
 checks.x86_64-linux.preferSafe-unicodeNormalizationEvidence
 checks.x86_64-linux.preferSafe-unicodeConversionEvidence
+checks.x86_64-linux.preferSafe-unicodeRescueEvidence
 checks.x86_64-linux.preferSafe-iodataEvidence
 checks.x86_64-linux.preferSafe-processAliasEvidence
 checks.x86_64-linux.preferSafe-processMonitorEvidence
@@ -223,6 +232,12 @@ checks.x86_64-linux.preferSafe-stringUnicodeEvidence
 checks.x86_64-linux.preferSafe-stringRangeSliceEvidence
 checks.x86_64-linux.preferSafe-stringUtf8Evidence
 checks.x86_64-linux.preferSafe-filenameEvidence
+checks.x86_64-linux.preferSafe-pathWildcardEvidence
+checks.x86_64-linux.preferSafe-pathAbsnameEvidence
+checks.x86_64-linux.preferSafe-pathLexicalEvidence
+checks.x86_64-linux.preferSafe-pathChardataEvidence
+checks.x86_64-linux.preferSafe-pathArgumentEvidence
+checks.x86_64-linux.preferSafe-pathSurfaceEvidence
 checks.x86_64-linux.preferSafe-findExecutableEvidence
 checks.x86_64-linux.preferSafe-workingDirectoryEvidence
 checks.x86_64-linux.preferSafe-listDirectoryEvidence
@@ -244,6 +259,7 @@ checks.x86_64-linux.preferSafe-unicodeFlatCodepointEvidence
 checks.x86_64-linux.preferSafe-unicodeGraphemeEvidence
 checks.x86_64-linux.preferSafe-unicodeEmojiGraphemeEvidence
 checks.x86_64-linux.preferSafe-unicodeGraphemeRuleEvidence
+checks.x86_64-linux.preferSafe-safeRelativePathEvidence
 checks.x86_64-linux.preferSafe-unicodeTitlecaseEvidence
 checks.x86_64-linux.preferSafe-unicodeCaseContextEvidence
 checks.x86_64-linux.preferSafe-stringCapitalizeEvidence

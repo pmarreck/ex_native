@@ -59,6 +59,14 @@ pub(super) fn emit<'a>(
                         custom_layouts.contains_key(&ty)
                     })
                 );
+            } else if let ExprKind::Filename(operation, arguments) = &expression.kind
+                && operation.projects_path_terms(arguments)
+            {
+                super::path_chardata::inspection_layouts(
+                    arguments.iter().map(|arg| arg.ty),
+                    shapes,
+                    &mut layouts,
+                );
             }
         });
     }
@@ -605,7 +613,7 @@ fn char_code(ty: Type, name: &str, representation: Representation<'_>) -> Option
     ))
 }
 
-fn keyword_item(ty: Type, shapes: &Shapes, render: bool) -> Option<String> {
+pub(super) fn keyword_item(ty: Type, shapes: &Shapes, render: bool) -> Option<String> {
     match shapes.get(ty) {
         Some(Shape::Tuple(fields)) if let [Type::Atom, value] = fields.as_slice() => {
             Some(if render {

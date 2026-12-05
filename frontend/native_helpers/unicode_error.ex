@@ -48,6 +48,8 @@ end
 
 defmodule ExNative.Native.ListUnicode do
   @moduledoc false
+  @external_resource Path.join(__DIR__, "list_to_string_argument.txt")
+  @string_message File.read!(@external_resource)
 
   def to_string(list) do
     converted =
@@ -76,20 +78,7 @@ defmodule ExNative.Native.ListUnicode do
     :erlang.error(%ArgumentError{message: message})
   end
 
-  defp string_message do
-    """
-    cannot convert the given list to a string.
-
-    To be converted to a string, a list must either be empty or only
-    contain the following elements:
-
-      * strings
-      * integers representing Unicode code points
-      * a list containing one of these three elements
-
-    Please check the given list or call inspect/1 to get the list representation, got:
-    """
-  end
+  defp string_message, do: unquote(@string_message)
 
   defp charlist_message do
     """
