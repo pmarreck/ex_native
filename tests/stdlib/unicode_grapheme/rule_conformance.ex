@@ -1,6 +1,9 @@
 defmodule NativeGraphemeRuleConformance do
   def main do
-    Enum.each(System.argv(), &observe/1)
+    [path] = System.argv()
+    {:ok, contents} = :file.read_file(path)
+    rows = :binary.split(contents, "\n", [:global, :trim])
+    Enum.each(rows, &observe/1)
   end
 
   defp observe(encoded) do

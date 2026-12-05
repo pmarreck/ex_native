@@ -850,21 +850,25 @@
         ERL_FLAGS = "+S 2:2";
         ERL_CRASH_DUMP_SECONDS = 0;
       } ''
-        mkdir "$out" beam
+        mkdir "$out" "$out/hangul" beam
         elixir ${./tests/stdlib/unicode_grapheme/rule_corpus.exs} ${indicConjunctProperties} \
           ${beam.erlang.src}/lib/stdlib/uc_spec "$out" > "$out/corpus.tsv"
         test "$(wc -l < "$out/inputs")" = 16723
         test "$(wc -l < "$out/spec-differences.tsv")" = 2579
+        elixir ${./tests/stdlib/unicode_grapheme/hangul_corpus.exs} \
+          ${beam.erlang.src}/lib/stdlib/uc_spec/GraphemeBreakProperty.txt "$out/hangul" > "$out/hangul/corpus.tsv"
+        test "$(wc -l < "$out/hangul/inputs")" = 138551
         elixirc -o beam ${./tests/stdlib/unicode_grapheme/rule_conformance.ex}
-        timeout 120 xargs -r -d '\n' -s 98304 elixir -pa beam \
-          -e 'NativeGraphemeRuleConformance.main()' -- < "$out/inputs" \
-          > "$out/beam.tsv" 2> "$out/beam.stderr" || { cat "$out/beam.stderr" >&2; exit 1; }
-        timeout 120 xargs -r -d '\n' -s 98304 env -i PATH=/unavailable ${graphemeRuleApp} \
-          < "$out/inputs" > "$out/native.tsv" 2> "$out/native.stderr" || { cat "$out/native.stderr" >&2; exit 1; }
-        test ! -s "$out/beam.stderr"
-        test ! -s "$out/native.stderr"
-        diff -u "$out/expected.tsv" "$out/beam.tsv"
-        diff -u "$out/expected.tsv" "$out/native.tsv"
+        for corpus in "$out" "$out/hangul"; do
+          timeout 120 elixir -pa beam -e 'NativeGraphemeRuleConformance.main()' -- "$corpus/inputs" \
+            > "$corpus/beam.tsv" 2> "$corpus/beam.stderr" || { cat "$corpus/beam.stderr" >&2; exit 1; }
+          timeout 120 env -i PATH=/unavailable ${graphemeRuleApp} "$corpus/inputs" \
+            > "$corpus/native.tsv" 2> "$corpus/native.stderr" || { cat "$corpus/native.stderr" >&2; exit 1; }
+          test ! -s "$corpus/beam.stderr"
+          test ! -s "$corpus/native.stderr"
+          diff -u "$corpus/expected.tsv" "$corpus/beam.tsv"
+          diff -u "$corpus/expected.tsv" "$corpus/native.tsv"
+        done
         report=${graphemeRuleApp.src}/reachability.json
         jq -e '
           .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
