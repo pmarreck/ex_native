@@ -20,7 +20,7 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 ## Independent implementation
 
 - [ ] Complete the Erlang and ERTS runtime prerequisites for the remaining Elixir standard-library APIs, following the dependency inventory in pinned source and native verification (first goal, owner direction 2026-12-02, context: docs/plan_context/elixir-stdlib-dependencies.md).
-	- [ ] Finish full integration for Unicode chardata and StringIO, including the qualified `get_until` callbacks, and compare remaining argument forms against pinned BEAM. Public normalization and Emoji 16.0 grapheme checks landed in e674ac1 and b9eb315 (context: docs/plan_context/elixir-stdlib-dependencies.md).
+	- [ ] Finish full integration for Unicode chardata and StringIO, including the qualified `get_until` callbacks, and compare remaining argument forms against pinned BEAM. Public normalization, Emoji 16.0, and generated grapheme rule checks landed in e674ac1, b9eb315, and a432a73 (context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [ ] Finish Registry's unique and duplicate ETS routes, including selection, dispatch, locks, and cleanup (context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [ ] Finish Task batch yielding, including shared deadlines and monitor cleanup (context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [ ] Finish full application environment integration for batch updates, lifecycle, persistent configuration, and runtime-selected controller deadlines. All 18 focused checks passed including late reply and monitor cleanup (context: docs/plan_context/elixir-stdlib-dependencies.md).
