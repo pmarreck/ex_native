@@ -1723,6 +1723,62 @@
       '';
       cookedFileActor = applicationTargetWith "actor" ./tests/stdlib/prerequisites "cooked_file_device"
         "NativeCookedFileProtocolOracle.main/0" { actorVendor = actorBigintVendor; };
+      dynamicFileModesApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "dynamic_file_modes"
+        "NativeDynamicFileModes.main/0" { actorVendor = actorBigintVendor; };
+      dynamicFileModesEvidence = pkgs.runCommand "exnative-dynamic-file-modes-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir -p "$out/beam" "$PWD/home" "$PWD/runtime"
+        export HOME="$PWD/home" XDG_CONFIG_HOME="$PWD/home/config" XDG_DATA_HOME="$PWD/home/data"
+        export XDG_CACHE_HOME="$PWD/home/cache" XDG_STATE_HOME="$PWD/home/state" XDG_RUNTIME_DIR="$PWD/runtime"
+        ERL_FLAGS="+S 2:2 -no_dot_erlang" timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/dynamic_file_modes.ex}
+        for workers in 1 4; do
+          mkdir "$workers-beam" "$workers-native"
+          (cd "$workers-beam"; ERL_FLAGS="+S $workers:$workers -no_dot_erlang" timeout 120 elixir \
+            -pa "$out/beam" -e 'NativeDynamicFileModes.main()') > "$out/$workers.beam" 2> "$out/$workers.beam.stderr"
+          (cd "$workers-native"; timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${dynamicFileModesApp}) \
+            > "$out/$workers.native" 2> "$out/$workers.native.stderr"
+          test "$(tail -n1 "$out/$workers.beam")" = completed
+          test ! -s "$out/$workers.beam.stderr"
+          diff -u "$out/$workers.beam" "$out/$workers.native"
+          diff -u "$out/$workers.beam.stderr" "$out/$workers.native.stderr"
+        done
+        diff -u "$out/1.native" "$out/4.native"
+        cp ${dynamicFileModesApp.src}/reachability.json "$out/reachability.json"
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("exnative_bif.cooked_file_descriptor/2") and has("exnative_bif.raw_list_file_descriptor/2") and
+            has("file.open/2") and has("file.close/1") and has("file.position/2") and has("file.pread/3") and
+            has("file.read/2") and has("file.read_line/1") and has("file.write/2"))
+        ' "$out/reachability.json"
+      '';
+      actorExceptionMessageApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites
+        "actor_exception_message_failure" "NativeActorExceptionMessageFailure.main/0"
+        { actorVendor = actorBigintVendor; };
+      actorExceptionMessageEvidence = pkgs.runCommand "exnative-actor-exception-message-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir -p "$out/beam"
+        ERL_FLAGS="+S 2:2 -no_dot_erlang" timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/actor_exception_message_failure.ex}
+        for workers in 1 4; do
+          ERL_FLAGS="+S $workers:$workers -no_dot_erlang" timeout 120 elixir -pa "$out/beam" \
+            -e 'NativeActorExceptionMessageFailure.main()' > "$out/$workers.beam" 2> "$out/$workers.beam.stderr"
+          timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${actorExceptionMessageApp} \
+            > "$out/$workers.native" 2> "$out/$workers.native.stderr"
+          test "$(tail -n1 "$out/$workers.beam")" = completed
+          test ! -s "$out/$workers.beam.stderr"
+          diff -u "$out/$workers.beam" "$out/$workers.native"
+          diff -u "$out/$workers.beam.stderr" "$out/$workers.native.stderr"
+        done
+        diff -u "$out/1.native" "$out/4.native"
+        cp ${actorExceptionMessageApp.src}/reachability.json "$out/reachability.json"
+        jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.functions | has("ActorMessageFailure.message/1"))' "$out/reachability.json"
+      '';
       cookedFileEvidence = pkgs.runCommand "exnative-cooked-file-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -1751,6 +1807,108 @@
           (.adapters | has("exnative_bif.cooked_file_descriptor/2") and has("exnative_bif.cooked_file_read_utf8/2") and
             has("file.open/2") and has("file.close/1") and has("file.position/2") and has("file.pread/3"))
         ' "$out/reachability.json"
+      '';
+      rawFileAliasApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "raw_file_alias"
+        "RawFileAliasControl.main/0" { actorVendor = actorBigintVendor; };
+      rawFileAliasEvidence = pkgs.runCommand "exnative-raw-file-alias-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        ERL_FLAGS = "+S 2:2 -no_dot_erlang";
+        LANG = "C.UTF-8";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir -p "$out" "$PWD/home" beam_modules beam_work native_work
+        export HOME="$PWD/home"
+        timeout 120 elixirc -o beam_modules ${./tests/stdlib/prerequisites/raw_file_alias.ex}
+        modules="$PWD/beam_modules"
+        (cd beam_work; timeout 120 elixir -pa "$modules" -e 'RawFileAliasControl.main()') \
+          > "$out/beam.stdout" 2> "$out/beam.stderr"
+        (cd native_work; timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS=1 ${rawFileAliasApp}) \
+          > "$out/native.stdout" 2> "$out/native.stderr"
+        test "$(wc -l < "$out/beam.stdout")" = 2
+        test ! -s "$out/beam.stderr"
+        diff -u "$out/beam.stdout" "$out/native.stdout"
+        diff -u "$out/beam.stderr" "$out/native.stderr"
+        cp ${rawFileAliasApp.src}/reachability.json "$out/"
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("file.open/2") and has("file.close/1"))
+        ' "$out/reachability.json"
+      '';
+      fileDescriptorNative = applicationTargetWith "native" ./tests/stdlib/prerequisites "file_descriptor_inspection"
+        "FileDescriptorInspection.main/0" { };
+      fileDescriptorActor = applicationTargetWith "actor" ./tests/stdlib/prerequisites "file_descriptor_inspection"
+        "FileDescriptorInspection.main/0" { actorVendor = actorBigintVendor; };
+      fileDescriptorInspectionEvidence = pkgs.runCommand "exnative-file-descriptor-inspection-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        ERL_FLAGS = "+S 2:2 -no_dot_erlang";
+        LANG = "C.UTF-8";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir -p "$out" "$PWD/home" beam_modules beam_work
+        export HOME="$PWD/home"
+        timeout 120 elixirc -o beam_modules ${./tests/stdlib/prerequisites/file_descriptor_inspection.ex}
+        modules="$PWD/beam_modules"
+        (cd beam_work; timeout 120 elixir -pa "$modules" -e 'FileDescriptorInspection.main()') \
+          > "$out/beam.stdout" 2> "$out/beam.stderr"
+        test "$(wc -l < "$out/beam.stdout")" = 4
+        test "$(tail -n 1 "$out/beam.stdout")" = completed
+        test ! -s "$out/beam.stderr"
+        normalize() {
+          sed -E -e 's/#PID<[0-9.]+>/#PID<owner>/g' -e 's/#Reference<[0-9.]+>/#Reference<id>/g' "$1"
+        }
+        normalize "$out/beam.stdout" > "$out/beam.normalized"
+        for entry in 'native:1:${fileDescriptorNative}' \
+          'actor:1:${fileDescriptorActor}' 'actor:4:${fileDescriptorActor}'; do
+          IFS=: read -r target workers executable <<< "$entry"
+          label="$target-$workers"
+          mkdir "$label"
+          (cd "$label"; timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" "$executable") \
+            > "$out/$label.stdout" 2> "$out/$label.stderr"
+          normalize "$out/$label.stdout" > "$out/$label.normalized"
+          diff -u "$out/beam.normalized" "$out/$label.normalized"
+          diff -u "$out/beam.stderr" "$out/$label.stderr"
+        done
+        cp ${fileDescriptorNative.src}/reachability.json "$out/native.reachability.json"
+        cp ${fileDescriptorActor.src}/reachability.json "$out/actor.reachability.json"
+        jq -e -s 'all(.[]; .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [])' \
+          "$out/native.reachability.json" "$out/actor.reachability.json"
+      '';
+      publicFileOpenApp = applicationTargetWith "actor" ./tests/stdlib/prerequisites "public_file_open"
+        "PublicFileOpenContract.main/0" { actorVendor = actorBigintVendor; };
+      publicFileOpenEvidence = pkgs.runCommand "exnative-public-file-open-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir -p "$out/beam" "$PWD/home" "$PWD/runtime"
+        export HOME="$PWD/home" XDG_CONFIG_HOME="$PWD/home/config" XDG_DATA_HOME="$PWD/home/data"
+        export XDG_CACHE_HOME="$PWD/home/cache" XDG_STATE_HOME="$PWD/home/state" XDG_RUNTIME_DIR="$PWD/runtime"
+        ERL_FLAGS="+S 2:2 -no_dot_erlang" timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/public_file_open.ex}
+        for workers in 1 4; do
+          mkdir "$workers-beam" "$workers-native"
+          (cd "$workers-beam"; ERL_FLAGS="+S $workers:$workers -no_dot_erlang" timeout 120 elixir \
+            -pa "$out/beam" -e 'PublicFileOpenContract.main()') > "$out/$workers.beam" 2> "$out/$workers.beam.stderr"
+          if ! (cd "$workers-native"; timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${publicFileOpenApp}) \
+            > "$out/$workers.native" 2> "$out/$workers.native.stderr"; then
+            cat "$out/$workers.native" "$out/$workers.native.stderr" >&2
+            exit 1
+          fi
+          test "$(tail -n1 "$out/$workers.beam")" = completed
+          test ! -s "$out/$workers.beam.stderr"
+          diff -u "$out/$workers.beam" "$out/$workers.native"
+          diff -u "$out/$workers.beam.stderr" "$out/$workers.native.stderr"
+        done
+        diff -u "$out/1.native" "$out/4.native"
+        cp ${publicFileOpenApp.src}/reachability.json "$out/reachability.json"
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.functions | has("File.close/1") and has("File.Error.message/1")) and
+          (.adapters | has("File.open/1") and has("File.open/2") and has("File.open/3") and
+            has("File.open!/1") and has("File.open!/2") and has("File.open!/3"))
+        ' "$out/reachability.json" || {
+          jq '{original, original_macro_expansions, unmeasured_macro_functions, adapters, functions}' "$out/reachability.json" >&2
+          exit 1
+        }
       '';
       calendarPublicShiftsEvidence = pkgs.runCommand "exnative-calendar-public-shifts-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
@@ -7540,7 +7698,7 @@
         inherit calendarDurationInputsEvidence;
         inherit calendarPublicShiftsEvidence;
         inherit calendarDateRangeEvidence;
-        inherit calendarStrftimeEvidence rawFileEvidence cookedFileEvidence;
+        inherit calendarStrftimeEvidence rawFileEvidence cookedFileEvidence actorExceptionMessageEvidence dynamicFileModesEvidence publicFileOpenEvidence rawFileAliasEvidence fileDescriptorInspectionEvidence;
         inherit stdlibInventory elixirStdlibInventory;
         inherit processAliasEvidence;
         inherit processMonitorEvidence;

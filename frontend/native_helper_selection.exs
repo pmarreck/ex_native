@@ -7,6 +7,7 @@ defmodule ExNative.Frontend.NativeHelperSelection do
   @file_mutations @file_changes ++ @file_change_bangs
   @file_writes [{"write", 2}, {"write", 3}, {"write!", 2}, {"write!", 3}]
   @file_devices [{"open", 2}, {"close", 1}, {"position", 2}, {"pread", 3}]
+  @file_open [{"open", 1}, {"open", 2}, {"open", 3}, {"open!", 1}, {"open!", 2}, {"open!", 3}, {"close", 1}]
   @file_links [{"read_link", 1}, {"read_link!", 1}, {"ln", 2}, {"ln!", 2}, {"ln_s", 2}, {"ln_s!", 2}]
   @file_cd [{"cd", 1}, {"cd!", 1}, {"cd!", 2}]
   @file_type_queries [{"exists?", 1}, {"exists?", 2}, {"dir?", 1}, {"dir?", 2}, {"regular?", 1}, {"regular?", 2}]
@@ -236,11 +237,19 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"standard_input.ex", "file", [{"read", 2}, {"read_line", 1}]},
     {"standard_input.ex", "IO", [{"binread", 1}, {"binread", 2}]},
     {"standard_binary_input.ex", "file", [{"read", 2}, {"read_line", 1}]},
+    {"standard_input.ex", "file", @file_devices},
     {"cooked_file.ex", "file", @file_devices},
     {"binary_device.ex", "file", @file_devices},
     {"erlang_binary.ex", "file", @file_devices},
-    {"standard_input.ex", "file", @file_devices},
     {"io_chardata.ex", "file", @file_devices},
+    {"file_open.ex", "File", @file_open},
+    {"file_error.ex", "File", @file_open},
+    {"standard_input.ex", "File", @file_open},
+    {"cooked_file.ex", "File", @file_open},
+    {"binary_device.ex", "File", @file_open},
+    {"erlang_binary.ex", "File", @file_open},
+    {"standard_output.ex", "File", @file_open},
+    {"io_chardata.ex", "File", @file_open},
     {"standard_binary_input.ex", "IO", [{"binread", 1}, {"binread", 2}]},
     {"binary_device.ex", "IO", [{"binread", 1}, {"binread", 2}]},
     {"standard_input.ex", "io", [{"get_line", 1}, {"get_line", 2}, {"get_chars", 2}, {"get_chars", 3}]},

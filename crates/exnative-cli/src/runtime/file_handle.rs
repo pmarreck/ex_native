@@ -1,5 +1,6 @@
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use super::{filesystem_error, filesystem_path};
@@ -211,9 +212,12 @@ impl FileSession {
 
 type Descriptor = Mutex<Option<FileSession>>;
 
+static NEXT_DESCRIPTOR: AtomicU64 = AtomicU64::new(1);
+
 #[derive(Clone)]
 pub struct RawFile<Owner> {
     owner: Owner,
+    inspection_id: u64,
     descriptor: Arc<Descriptor>,
 }
 
@@ -237,10 +241,19 @@ impl<Owner: Eq> RawFile<Owner> {
         modes: impl IntoIterator<Item = &'a str>,
         owner: Owner,
     ) -> Result<Self, Error> {
+        let inspection_id = NEXT_DESCRIPTOR
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .map_err(|_| Error::File("system_limit"))?;
+        let session = FileSession::open(path, modes)?;
         Ok(Self {
             owner,
-            descriptor: Arc::new(Mutex::new(Some(FileSession::open(path, modes)?))),
+            inspection_id,
+            descriptor: Arc::new(Mutex::new(Some(session))),
         })
+    }
+
+    pub fn inspection_identity(&self) -> (&Owner, u64) {
+        (&self.owner, self.inspection_id)
     }
 
     pub fn check_owner(&self, owner: &Owner) -> Result<(), Error> {
@@ -292,6 +305,17 @@ impl<Owner: Eq> RawFile<Owner> {
 
     pub fn position(&self, owner: &Owner, seek: SeekFrom) -> Result<u64, Error> {
         self.with_session(owner, |session| Ok(session.file.seek(seek)?))
+    }
+
+    pub fn position_from(&self, owner: &Owner, origin: &str, offset: i64) -> Result<u64, Error> {
+        self.check_owner(owner)?;
+        let position = match origin {
+            "bof" => SeekFrom::Start(u64::try_from(offset).map_err(|_| Error::File("einval"))?),
+            "cur" => SeekFrom::Current(offset),
+            "eof" => SeekFrom::End(offset),
+            _ => return Err(Error::File("badarg")),
+        };
+        self.position(owner, position)
     }
 
     pub fn pread(

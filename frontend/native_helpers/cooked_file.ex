@@ -9,6 +9,7 @@ defmodule ExNative.Native.CookedFile do
   alias ExNative.Native.IoRequest
 
   @compile {:no_warn_undefined, {:exnative_bif, :cooked_file_descriptor, 2}}
+  @compile {:no_warn_undefined, {:exnative_bif, :raw_list_file_descriptor, 2}}
   @compile {:no_warn_undefined, {:exnative_bif, :cooked_file_read_utf8, 2}}
 
   def open(path, options) do
@@ -20,6 +21,48 @@ defmodule ExNative.Native.CookedFile do
         error
     end
   end
+
+  def open_dynamic(path, options) when is_list(options) do
+    case includes_mode?(options, :raw) do
+      true -> open_raw(path, options)
+      false -> open(path, options)
+    end
+  end
+
+  def open_dynamic(_path, _options), do: {:error, :badarg}
+
+  defp open_raw(path, options) do
+    case {includes_mode?(options, :binary), includes_mode?(options, :list)} do
+      {true, false} -> open_raw_binary(path, options)
+      _ -> open_raw_list(path, options)
+    end
+  end
+
+  def open_raw_binary(path, options) do
+    open_raw_with(path, options, &:exnative_bif.cooked_file_descriptor/2)
+  end
+
+  def open_raw_list(path, options) do
+    open_raw_with(path, options, &:exnative_bif.raw_list_file_descriptor/2)
+  end
+
+  defp open_raw_with(path, options, backend) do
+    case open_options(without_raw(options), :list, :latin1, {false, false, false, false}) do
+      {:ok, _mode, _encoding, flags} ->
+        backend.(IO.chardata_to_string(path), descriptor_modes(flags))
+
+      {:error, _} = error ->
+        error
+    end
+  end
+
+  defp includes_mode?([], _), do: false
+  defp includes_mode?([mode | _], mode), do: true
+  defp includes_mode?([_ | rest], mode), do: includes_mode?(rest, mode)
+
+  defp without_raw([]), do: []
+  defp without_raw([:raw | rest]), do: without_raw(rest)
+  defp without_raw([mode | rest]), do: [mode | without_raw(rest)]
 
   def close(device) when is_pid(device) do
     case IoRequest.file(device, :close) do
@@ -55,15 +98,8 @@ defmodule ExNative.Native.CookedFile do
     end
   end
 
-  defp launch(path, {read, write, append, exclusive}, opener, token, mode, encoding) do
-    modes = [
-      include_flag(read, :read),
-      include_flag(write, :write),
-      include_flag(append, :append),
-      include_flag(exclusive, :exclusive)
-    ]
-
-    case :exnative_bif.cooked_file_descriptor(path, modes) do
+  defp launch(path, flags, opener, token, mode, encoding) do
+    case :exnative_bif.cooked_file_descriptor(path, descriptor_modes(flags)) do
       {:ok, handle} ->
         owner_monitor = Process.monitor(opener)
         send(opener, {:file_open_reply, token, :ok})
@@ -73,6 +109,15 @@ defmodule ExNative.Native.CookedFile do
         send(opener, {:file_open_reply, token, error})
         :ok
     end
+  end
+
+  defp descriptor_modes({read, write, append, exclusive}) do
+    [
+      include_flag(read, :read),
+      include_flag(write, :write),
+      include_flag(append, :append),
+      include_flag(exclusive, :exclusive)
+    ]
   end
 
   defp include_flag(true, flag), do: flag

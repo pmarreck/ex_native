@@ -674,6 +674,7 @@ impl Proof<'_> {
             | ExprKind::ErlangMatchRaise { .. }
             | ExprKind::RaiseKeyError { .. }
             | ExprKind::RaiseException { .. }
+            | ExprKind::ExceptionMessage { .. }
             | ExprKind::BifArgumentError { .. }
             | ExprKind::EmptyEnumeration => {
                 for child in expr.children() {

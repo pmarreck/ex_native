@@ -51,15 +51,15 @@ pub(super) fn raised(
     };
     let inspected = case::value_text("&_exception", ty, representation);
     let index = indices[&message];
-    // Actor builds compute the message now, since functions need the
-    // running actor; the analysis proved message/1 cannot raise there.
+    // A pure actor callback's failure is part of the eventual report,
+    // not the error observed by a rescue of the original exception.
     let message = if representation.actor_context {
         format!(
-            "{{ let _message: Vec<u8> = match exn_{index}(_exception.clone(), _actor) {{ Ok(_message) => {bytes}, Err(error) => return Err(error) }}; Box::new(move || Ok(_message.clone())) }}"
+            "{{ let _message = exn_{index}(_exception.clone(), _actor).map(|_message| {bytes}).map_err(ExceptionMessageFailure::from); Box::new(move || _message.clone()) }}"
         )
     } else {
         format!(
-            "{{ let _raised = _exception.clone(); Box::new(move || exn_{index}(_raised.clone()).map(|_message| {bytes})) }}"
+            "{{ let _raised = _exception.clone(); Box::new(move || exn_{index}(_raised.clone()).map(|_message| {bytes}).map_err(ExceptionMessageFailure::from)) }}"
         )
     };
     format!(

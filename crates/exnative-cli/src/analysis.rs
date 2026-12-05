@@ -304,6 +304,10 @@ pub enum Adapter {
     },
     StandardFileWrite,
     FileHandle(FileHandleOp),
+    PublicFileOpen {
+        arity: usize,
+        bang: bool,
+    },
     StdioIsTerminal,
     StandardInput {
         count: bool,
@@ -748,6 +752,9 @@ impl Adapter {
             ("file", "open", 2) => Some(Self::FileHandle(FileHandleOp::Open)),
             ("exnative_bif", "cooked_file_descriptor", 2) => {
                 Some(Self::FileHandle(FileHandleOp::CookedDescriptor))
+            }
+            ("exnative_bif", "raw_list_file_descriptor", 2) => {
+                Some(Self::FileHandle(FileHandleOp::ListDescriptor))
             }
             ("exnative_bif", "cooked_file_read_utf8", 2) => {
                 Some(Self::FileHandle(FileHandleOp::ReadUtf8))
@@ -1740,6 +1747,15 @@ impl Adapter {
             Self::Puts { device: true } => "IO.puts/2",
             Self::StandardFileWrite => "file.write/2",
             Self::FileHandle(operation) => operation.name(),
+            Self::PublicFileOpen { arity, bang } => match (arity, bang) {
+                (1, false) => "File.open/1",
+                (2, false) => "File.open/2",
+                (3, false) => "File.open/3",
+                (1, true) => "File.open!/1",
+                (2, true) => "File.open!/2",
+                (3, true) => "File.open!/3",
+                _ => unreachable!("public File.open arity"),
+            },
             Self::StdioIsTerminal => "exnative_bif.stdio_is_terminal/1",
             Self::StandardInput {
                 count: false,
@@ -2341,6 +2357,7 @@ impl Adapter {
         match self {
             Self::StandardFileWrite => "binary-standard-device-output",
             Self::FileHandle(_) => "raw-file",
+            Self::PublicFileOpen { .. } => "stdlib-file-open",
             Self::StandardInput { .. } => "standard-input",
             Self::StdioIsTerminal => "standard-io-terminal",
             Self::Puts { device: false } | Self::WriteChars { device: false, .. } => "stdout",
@@ -3289,6 +3306,9 @@ impl TypedExpr {
             | ExprKind::KeyExceptionMessage {
                 exception: value, ..
             } => (from_ref(value.as_ref()), &[], None),
+            ExprKind::ExceptionMessage { exception, call } => {
+                (from_ref(exception.as_ref()), from_ref(call.as_ref()), None)
+            }
             ExprKind::ForCollect { body, seed, .. } => {
                 (from_ref(body.as_ref()), &[], seed.as_deref())
             }
@@ -4350,6 +4370,10 @@ pub enum ExprKind {
         caught: Vec<(CatchReason, Box<TypedExpr>)>,
     },
     TryValue,
+    ExceptionMessage {
+        exception: Box<TypedExpr>,
+        call: Box<TypedExpr>,
+    },
     MapUpdateInput(map_update::Input),
     MapUpdateSame {
         arguments: Box<[TypedExpr; 4]>,
@@ -8832,6 +8856,21 @@ impl Analyzer<'_> {
             let ty = args[position].ty;
             return Ok((ty, ExprKind::Block(args)));
         }
+        if id.module == "File"
+            && matches!(id.name.as_str(), "open" | "open!")
+            && matches!(id.arity, 1..=3)
+            && self
+                .definitions
+                .get(&id)
+                .is_some_and(|definition| definition.native_helper)
+        {
+            let bang = id.name == "open!";
+            self.record_adapter(Adapter::PublicFileOpen {
+                arity: id.arity,
+                bang,
+            });
+            return self.lower_public_file_open(bang, args, span);
+        }
         // Standard devices still use the independent read definitions.
         // The descriptor representation is only available after typing the caller.
         if id.module == "file"
@@ -8840,7 +8879,11 @@ impl Analyzer<'_> {
                 ("read_line", 1) => Some(FileHandleOp::ReadLine),
                 _ => None,
             }
-            && matches!(self.shapes.get(args[0].ty), Some(Shape::RawFile { .. }))
+            && self
+                .shapes
+                .alternatives(&args[0].ty)
+                .iter()
+                .any(|&variant| self.is_raw_file(variant))
         {
             self.record_adapter(Adapter::FileHandle(operation));
             return self.lower_file_handle(operation, args);
@@ -9043,18 +9086,11 @@ impl Analyzer<'_> {
             Adapter::FileHandle(operation) => {
                 return self.lower_file_handle(operation, args.collect());
             }
+            Adapter::PublicFileOpen { bang, .. } => {
+                return self.lower_public_file_open(bang, args.collect(), span);
+            }
             Adapter::StandardFileWrite => {
-                let args = args.collect::<Vec<_>>();
-                let helper = if matches!(self.shapes.get(args[0].ty), Some(Shape::RawFile { .. })) {
-                    if args[1].ty == Type::Binary {
-                        return self.lower_file_handle(FileHandleOp::Write, args);
-                    }
-                    "write_raw_device"
-                } else {
-                    "write_file_device"
-                };
-                let helper = FunctionId::new("ExNative.Native.BinaryDevice", helper, 2);
-                return self.lower_call(helper, None, args, span);
+                return self.lower_file_handle(FileHandleOp::Write, args.collect());
             }
             Adapter::StdioIsTerminal => {
                 let stream = args.next().expect("standard I/O stream");

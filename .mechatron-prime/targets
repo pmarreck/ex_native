@@ -133,6 +133,11 @@ checks.x86_64-linux.calendarDateRangeEvidence
 checks.x86_64-linux.calendarStrftimeEvidence
 checks.x86_64-linux.rawFileEvidence
 checks.x86_64-linux.cookedFileEvidence
+checks.x86_64-linux.actorExceptionMessageEvidence
+checks.x86_64-linux.dynamicFileModesEvidence
+checks.x86_64-linux.publicFileOpenEvidence
+checks.x86_64-linux.rawFileAliasEvidence
+checks.x86_64-linux.fileDescriptorInspectionEvidence
 checks.x86_64-linux.pureActorExceptionEvidence
 checks.x86_64-linux.functionMfaEvidence
 checks.x86_64-linux.stringBagDistanceEvidence
@@ -297,6 +302,11 @@ checks.x86_64-linux.preferSafe-calendarDateRangeEvidence
 checks.x86_64-linux.preferSafe-calendarStrftimeEvidence
 checks.x86_64-linux.preferSafe-rawFileEvidence
 checks.x86_64-linux.preferSafe-cookedFileEvidence
+checks.x86_64-linux.preferSafe-actorExceptionMessageEvidence
+checks.x86_64-linux.preferSafe-dynamicFileModesEvidence
+checks.x86_64-linux.preferSafe-publicFileOpenEvidence
+checks.x86_64-linux.preferSafe-rawFileAliasEvidence
+checks.x86_64-linux.preferSafe-fileDescriptorInspectionEvidence
 checks.x86_64-linux.preferSafe-pureActorExceptionEvidence
 checks.x86_64-linux.preferSafe-functionMfaEvidence
 checks.x86_64-linux.preferSafe-stringBagDistanceEvidence

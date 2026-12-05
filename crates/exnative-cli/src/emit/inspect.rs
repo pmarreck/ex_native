@@ -72,6 +72,12 @@ pub(super) fn emit<'a>(
     {
         rust.push_str(include_str!("../runtime/inspect_regex.rs"));
     }
+    if layouts
+        .iter()
+        .any(|&ty| matches!(shapes.get(ty), Some(Shape::RawFile { .. })))
+    {
+        rust.push_str(include_str!("../runtime/inspect_file_descriptor.rs"));
+    }
     for ty in layouts {
         let name = function(ty);
         let rust_type = type_name(ty, representation);
@@ -189,6 +195,16 @@ fn render(ty: Type, representation: Representation<'_>, explicit_radix: bool) ->
         Type::Shape(id) => match representation.shapes.get(ty).expect("initialized shape") {
             Shape::Tuple(fields) => tuple(fields),
             Shape::ActorPid | Shape::ActorReference => "out.text.push_str(&value.to_string());".into(),
+            Shape::RawFile { binary } => {
+                let owner = if representation.actor_context {
+                    "&owner.to_string()"
+                } else {
+                    "\"#PID<0.0.0>\""
+                };
+                format!(
+                    "let (owner, id) = value.inspection_identity(); out.raw_file_descriptor({binary}, {owner}, id);"
+                )
+            }
             Shape::Function { remote: true, .. } => {
                 let text = representation.shapes.function_inspection(ty).expect("external capture inspection");
                 format!("out.text.push_str({text:?});")

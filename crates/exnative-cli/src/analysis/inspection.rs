@@ -880,15 +880,31 @@ impl Analyzer<'_> {
         expr: &TypedExpr,
         active: &mut BTreeSet<FunctionId>,
     ) -> bool {
+        self.document_effects(expr, active, false)
+    }
+
+    pub(super) fn pure_document(
+        &self,
+        expr: &TypedExpr,
+        active: &mut BTreeSet<FunctionId>,
+    ) -> bool {
+        self.document_effects(expr, active, true)
+    }
+
+    fn document_effects(
+        &self,
+        expr: &TypedExpr,
+        active: &mut BTreeSet<FunctionId>,
+        may_raise: bool,
+    ) -> bool {
         let defined = match &expr.kind {
             ExprKind::Call(id, _) => {
                 if !active.insert(id.clone()) {
                     return false;
                 }
-                let proven = self
-                    .lowered
-                    .get(id)
-                    .is_some_and(|function| self.nonraising_document(&function.body, active));
+                let proven = self.lowered.get(id).is_some_and(|function| {
+                    self.document_effects(&function.body, active, may_raise)
+                });
                 active.remove(id);
                 proven
             }
@@ -897,17 +913,15 @@ impl Analyzer<'_> {
                 value,
                 radix: None,
             } => value.ty == Type::Integer,
-            ExprKind::AtomToBinary { value, .. } => value.ty == Type::Atom,
+            ExprKind::AtomToBinary { value, .. } => may_raise || value.ty == Type::Atom,
             ExprKind::BitBuild(parts) => parts.iter().all(|part| {
                 matches!(
                     part.kind,
                     super::bit_build::BitPartKind::Slice(super::BitWidth::Remaining(1 | 8))
                 ) && part.value.ty == Type::Binary
             }),
-            ExprKind::Case {
-                exhaustive: true, ..
-            }
-            | ExprKind::Project {
+            ExprKind::Case { exhaustive, .. } => *exhaustive || may_raise,
+            ExprKind::Project {
                 projection: Projection::StructField(_),
                 ..
             }
@@ -931,7 +945,7 @@ impl Analyzer<'_> {
         defined
             && expr
                 .children()
-                .all(|child| self.nonraising_document(child, active))
+                .all(|child| self.document_effects(child, active, may_raise))
     }
 
     // Inspect.Algebra.container_doc drops a literal empty-list document.

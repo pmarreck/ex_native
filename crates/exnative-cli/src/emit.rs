@@ -8299,6 +8299,17 @@ fn expression<'a>(
             let site = custom.as_ref().map(|dispatch| dispatch.site);
             write!(rust, "; let mut _out = ValueInspection::new({limit}, {printable_limit}, {width:?}, {styles}, &[{colors}], {reset_color:?}, {site:?}); {name}(&mut _out, &_inspected); Binary::from_buffer(_out.finish()) }}").unwrap();
         }
+        ExprKind::ExceptionMessage { exception, call } => {
+            rust.push_str("{ let _exception = ");
+            expression(exception, indices, rust, line, mappings, representation);
+            rust.push_str("; match { let _try_value = _exception.clone(); ");
+            emit_protected(call, indices, rust, line, mappings, representation);
+            let inspected = case::value_text("&_exception", exception.ty, representation);
+            write!(
+                rust,
+                " }} {{ Ok(_message) => _message, Err(_error) => Binary::from_buffer(ExceptionMessageFailure::from(_error).describe(&({inspected})).into_bytes()) }} }}"
+            ).unwrap();
+        }
         ExprKind::MatchExceptionMessage(exception, value) => {
             rust.push_str("{ let _term = ");
             expression(value, indices, rust, line, mappings, representation);

@@ -1243,6 +1243,7 @@ pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'
             } => {
                 let fields: Vec<_> = declaration_order
                     .iter()
+                    .filter(|&&index| fields[index].0 != "__exception__")
                     .map(|&index| {
                         let (field, ty) = &fields[index];
                         let text = value_text(&format!("&({value}).{index}"), *ty, representation);

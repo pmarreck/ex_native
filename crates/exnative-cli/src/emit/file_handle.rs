@@ -31,7 +31,7 @@ pub(super) fn emit<'a>(
             "file_handle::RawFile::open(_file_arg0.as_bytes(), {:?}, {owner})",
             call.modes
         ),
-        CookedDescriptor => {
+        CookedDescriptor | ListDescriptor => {
             let options = coerce(
                 "_file_arg1",
                 call.arguments[1].ty,
@@ -69,23 +69,34 @@ pub(super) fn emit<'a>(
             )
         }
         Position => {
-            let offset = if call.arguments.len() == 2 {
-                let primitive = match call.seek.as_ref().unwrap() {
-                    SeekOrigin::Start => "u64",
-                    SeekOrigin::Current | SeekOrigin::End => "i64",
-                };
-                integer_option("_file_arg1", primitive, representation)
-            } else {
-                "Some(0)".into()
-            };
-            let base = match call.seek.as_ref().unwrap() {
-                SeekOrigin::Start => "Start",
-                SeekOrigin::Current => "Current",
-                SeekOrigin::End => "End",
-            };
-            format!(
-                "({offset}).ok_or(file_handle::Error::File(\"einval\")).and_then(|offset| _file_arg0.position(&{owner}, std::io::SeekFrom::{base}(offset)))"
-            )
+            let origin = call.seek.as_ref().expect("file position has an origin");
+            match origin {
+                SeekOrigin::RuntimeAtom => {
+                    format!("_file_arg0.position_from(&{owner}, _file_arg1, 0)")
+                }
+                SeekOrigin::RuntimeTuple => {
+                    let offset = integer_option("_file_arg1.1", "i64", representation);
+                    format!(
+                        "({offset}).ok_or(file_handle::Error::File(\"badarg\")).and_then(|offset| _file_arg0.position_from(&{owner}, _file_arg1.0, offset))"
+                    )
+                }
+                SeekOrigin::Start | SeekOrigin::Current | SeekOrigin::End => {
+                    let (base, primitive) = match origin {
+                        SeekOrigin::Start => ("Start", "u64"),
+                        SeekOrigin::Current => ("Current", "i64"),
+                        SeekOrigin::End => ("End", "i64"),
+                        _ => unreachable!(),
+                    };
+                    let offset = if call.arguments.len() == 2 {
+                        integer_option("_file_arg1", primitive, representation)
+                    } else {
+                        "Some(0)".into()
+                    };
+                    format!(
+                        "({offset}).ok_or(file_handle::Error::File(\"einval\")).and_then(|offset| _file_arg0.position(&{owner}, std::io::SeekFrom::{base}(offset)))"
+                    )
+                }
+            }
         }
     };
     let data = if call.binary {
@@ -96,7 +107,7 @@ pub(super) fn emit<'a>(
         "List::from_values(_value.into_iter().map(i64::from))"
     };
     let success = match call.operation {
-        Open | CookedDescriptor => r#"ExnShared::new(("ok", _value))"#.into(),
+        Open | CookedDescriptor | ListDescriptor => r#"ExnShared::new(("ok", _value))"#.into(),
         Close | Write => r#""ok""#.into(),
         Read | ReadLine | ReadUtf8 | Pread => format!(r#"ExnShared::new(("ok", {data}))"#),
         Position if representation.bigint => {
@@ -119,12 +130,13 @@ pub(super) fn emit<'a>(
         let eof = coerce(r#""eof""#, Type::Atom, result_type, representation.shapes);
         write!(rust, "Ok(None) => {eof}, Ok(Some(_value)) => {success}, ").unwrap();
     } else {
-        let retain =
-            if representation.actor_context && matches!(call.operation, Open | CookedDescriptor) {
-                "_actor.retain_raw_file(&_value); "
-            } else {
-                ""
-            };
+        let retain = if representation.actor_context
+            && matches!(call.operation, Open | CookedDescriptor | ListDescriptor)
+        {
+            "_actor.retain_raw_file(&_value); "
+        } else {
+            ""
+        };
         write!(rust, "Ok(_value) => {{ {retain}{success} }}, ").unwrap();
     }
     write!(

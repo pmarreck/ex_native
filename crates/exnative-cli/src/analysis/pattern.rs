@@ -48,6 +48,20 @@ fn alias_layout(pattern: &Pattern, ty: Type, shapes: &Shapes) -> bool {
     }
 }
 
+fn alias_tuple_tag(pattern: &Pattern, source: Type, member: Type, shapes: &Shapes) -> bool {
+    match &pattern.node {
+        PatternNode::Alias { left, right } => {
+            alias_tuple_tag(left, source, member, shapes)
+                && alias_tuple_tag(right, source, member, shapes)
+        }
+        PatternNode::Tuple { items } => items
+            .first()
+            .and_then(pattern_atom)
+            .is_none_or(|tag| shapes.may_have_tuple_tag(source, member, tag)),
+        _ => true,
+    }
+}
+
 fn subject_layout(pattern: &Pattern, ty: Type, shapes: &Shapes) -> bool {
     match &pattern.node {
         PatternNode::Fields { .. } => TypePredicate::Map.result_for(ty, shapes) == Some(true),
@@ -1133,7 +1147,10 @@ impl Analyzer<'_> {
             }
             PatternNode::Alias { left, right } => {
                 let Some(subject) = self.narrow_subject(subject, plan, span, |ty, shapes| {
-                    alias_layout(left, ty, shapes) && alias_layout(right, ty, shapes)
+                    // Both sides bind the same term. Narrow its tuple alternatives
+                    // before binding a variable on either side of the alias.
+                    alias_layout(pattern, ty, shapes)
+                        && alias_tuple_tag(pattern, subject.ty, ty, shapes)
                 }) else {
                     return Ok(false);
                 };

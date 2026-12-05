@@ -72,20 +72,43 @@ impl Analyzer<'_> {
             ));
         }
         let (ty, kind) = self.lower_call(message, None, vec![value], span)?;
-        let ExprKind::Call(target, _) = &kind else {
+        let ExprKind::Call(target, args) = kind else {
             unreachable!("message/1 is a source definition");
         };
-        let nonraising = self.lowered.get(target).is_some_and(|function| {
+        let nonraising = self.lowered.get(&target).is_some_and(|function| {
             self.nonraising_document(&function.body, &mut BTreeSet::from([target.clone()]))
         });
-        if ty != Type::Binary || !nonraising {
+        if ty != Type::Binary {
             return Err(self.reject(
                 "EXN-TYPE",
-                format!("native Exception.message/1 needs {name}.message/1 to return a binary without raising"),
+                format!("native Exception.message/1 needs a binary result from {name}.message/1"),
                 span,
             ));
         }
-        Ok((ty, kind))
+        if nonraising {
+            return Ok((ty, ExprKind::Call(target, args)));
+        }
+        let [exception] =
+            <[_; 1]>::try_from(args).unwrap_or_else(|_| unreachable!("message/1 has one argument"));
+        let argument = TypedExpr {
+            id: format!("{}.message_value", exception.id),
+            span: exception.span.clone(),
+            ty: exception.ty,
+            kind: ExprKind::TryValue,
+        };
+        let call = TypedExpr {
+            id: format!("{}.message_call", exception.id),
+            span: span.clone(),
+            ty,
+            kind: ExprKind::Call(target, vec![argument]),
+        };
+        Ok((
+            ty,
+            ExprKind::ExceptionMessage {
+                exception: Box::new(exception),
+                call: Box::new(call),
+            },
+        ))
     }
 
     pub(super) fn regex_string_chars_error(
@@ -259,12 +282,11 @@ impl Analyzer<'_> {
                 span,
             ));
         }
-        // Actor builds compute the message when raising, since functions
-        // there need the running actor. That is only unobservable when
-        // message/1 cannot raise.
+        // Actor builds evaluate a pure message callback while its actor is
+        // available. Both success and failure are stored for later reporting.
         if self.target == Target::Actor
             && !self.lowered.get(&instance).is_some_and(|function| {
-                self.nonraising_document(
+                self.pure_document(
                     &function.body,
                     &mut std::collections::BTreeSet::from([instance.clone()]),
                 )
@@ -272,7 +294,9 @@ impl Analyzer<'_> {
         {
             return Err(self.reject(
                 "EXN-ACTOR-UNSUPPORTED",
-                format!("raising {name} in an actor build needs a {message} that returns a binary without raising"),
+                format!(
+                    "raising {name} in an actor build needs a {message} without observable effects"
+                ),
                 span,
             ));
         }

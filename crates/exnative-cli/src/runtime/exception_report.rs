@@ -39,7 +39,11 @@ impl KeyStructError {
                     "** (KeyError) {message} in: {term} (if instead you want to invoke {term}.{key}(), make sure to add parentheses after the function name)"
                 )
             }
-            _ => write!(formatter, "** (KeyError) {}", key_error_message_in(&self.key, &self.term)),
+            _ => write!(
+                formatter,
+                "** (KeyError) {}",
+                key_error_message_in(&self.key, &self.term)
+            ),
         }
     }
 }
@@ -47,18 +51,46 @@ impl KeyStructError {
 // Another exception struct passed to erlang:error/1. The banner calls the
 // module's message/1 instance when the error is reported, as
 // Exception.message/1 does, so a message/1 that would raise only matters
-// for a report. Only native builds raise these structs; actor builds,
-// whose errors cross threads, mark the boxed parts Send and never build
-// them.
+// for a report. Actor builds can prepare the result of a pure callback
+// before the process exits.
 struct RaisedException {
     /// The module as inspect shows it.
     module: &'static str,
-    message: Box<dyn Fn() -> Result<Vec<u8>, RuntimeError> /*exn:send*/>,
+    message: Box<dyn Fn() -> Result<Vec<u8>, ExceptionMessageFailure> /*exn:send*/>,
     /// The inspected exception, for the text Exception.message/1 reports
     /// when message/1 raises.
     inspected: Box<dyn Fn() -> String /*exn:send*/>,
     /// The raised struct, which a rescue binding takes back by its layout.
     value: Box<dyn std::any::Any /*exn:send*/>,
+}
+
+#[derive(Clone)]
+struct ExceptionMessageFailure {
+    class: &'static str,
+    message: String,
+}
+
+impl From<RuntimeError> for ExceptionMessageFailure {
+    fn from(error: RuntimeError) -> Self {
+        let class = error.class().unwrap_or("ErlangError");
+        let text = error.to_string();
+        let message = text
+            .strip_prefix(&format!("** ({class}) "))
+            .unwrap_or(&text)
+            .to_owned();
+        Self { class, message }
+    }
+}
+
+impl ExceptionMessageFailure {
+    fn describe(&self, inspected: &str) -> String {
+        format!(
+            "got {} with message {} while retrieving Exception.message/1 for {}. Stacktrace:\n",
+            self.class,
+            inspect_binary(self.message.as_bytes()),
+            inspected
+        )
+    }
 }
 
 impl std::fmt::Debug for RaisedException {
@@ -78,19 +110,11 @@ impl RaisedException {
             // Exception.message/1 rescues the failure and describes it,
             // ending with the failure's stacktrace, which has no BEAM
             // frames to show in a native program.
-            Err(error) => {
-                let class = error.class().unwrap_or("ErlangError");
-                let text = error.to_string();
-                let message = text
-                    .strip_prefix(&format!("** ({class}) "))
-                    .unwrap_or(&text);
-                write!(
-                    formatter,
-                    "** ({module}) got {class} with message {} while retrieving Exception.message/1 for {}. Stacktrace:\n",
-                    inspect_binary(message.as_bytes()),
-                    (self.inspected)()
-                )
-            }
+            Err(error) => write!(
+                formatter,
+                "** ({module}) {}",
+                error.describe(&(self.inspected)())
+            ),
         }
     }
 }
