@@ -137,6 +137,45 @@ impl FileSession {
         Ok((!line.is_empty()).then_some(line))
     }
 
+    fn read_utf8(&mut self, length: usize) -> Result<Option<Vec<u8>>, Error> {
+        if length == 0 {
+            return Ok(Some(Vec::new()));
+        }
+        if !self.mode.read {
+            return Err(Error::File("ebadf"));
+        }
+        let mut text = Vec::new();
+        let mut count = 0;
+        while count < length {
+            let first = match self.file.fill_buf() {
+                Ok([]) => break,
+                Ok(bytes) => bytes[0],
+                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error.into()),
+            };
+            let width = match first {
+                0..=0x7f => 1,
+                0xc2..=0xdf => 2,
+                0xe0..=0xef => 3,
+                0xf0..=0xf4 => 4,
+                _ => return Err(Error::File("invalid_unicode")),
+            };
+            let mut point = [0; 4];
+            let point = &mut point[..width];
+            self.file.read_exact(point).map_err(|error| {
+                if error.kind() == ErrorKind::UnexpectedEof {
+                    Error::File("invalid_unicode")
+                } else {
+                    error.into()
+                }
+            })?;
+            std::str::from_utf8(point).map_err(|_| Error::File("invalid_unicode"))?;
+            append_bytes(&mut text, point)?;
+            count += 1;
+        }
+        Ok((!text.is_empty()).then_some(text))
+    }
+
     fn write(&mut self, data: &[u8]) -> Result<(), Error> {
         if data.is_empty() {
             return Ok(());
@@ -241,6 +280,10 @@ impl<Owner: Eq> RawFile<Owner> {
 
     pub fn read_line(&self, owner: &Owner) -> Result<Option<Vec<u8>>, Error> {
         self.with_session(owner, FileSession::read_line)
+    }
+
+    pub fn read_utf8(&self, owner: &Owner, length: usize) -> Result<Option<Vec<u8>>, Error> {
+        self.with_session(owner, |session| session.read_utf8(length))
     }
 
     pub fn write(&self, owner: &Owner, data: &[u8]) -> Result<(), Error> {

@@ -1,12 +1,14 @@
-use super::{Analyzer, ExprKind, Shape, Target, Type, TypedExpr};
+use super::{Analyzer, ExprKind, FunctionId, Shape, Target, Type, TypedExpr};
 use crate::diagnostic::Diagnostic;
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 pub enum FileHandleOp {
     Open,
+    CookedDescriptor,
     Close,
     Read,
     ReadLine,
+    ReadUtf8,
     Write,
     Pread,
     Position,
@@ -17,9 +19,11 @@ impl FileHandleOp {
     pub fn name(self) -> &'static str {
         match self {
             Self::Open => "file.open/2",
+            Self::CookedDescriptor => "exnative_bif.cooked_file_descriptor/2",
             Self::Close => "file.close/1",
             Self::Read => "file.read/2",
             Self::ReadLine => "file.read_line/1",
+            Self::ReadUtf8 => "exnative_bif.cooked_file_read_utf8/2",
             Self::Write => "file.write/2",
             Self::Pread => "file.pread/3",
             Self::Position => "file.position/2",
@@ -38,6 +42,7 @@ pub struct FileHandleCall {
     pub operation: FileHandleOp,
     pub arguments: Vec<TypedExpr>,
     pub modes: Vec<String>,
+    pub mode_list: Option<Type>,
     pub binary: bool,
     pub seek: Option<SeekOrigin>,
     pub success: Type,
@@ -52,11 +57,33 @@ impl Analyzer<'_> {
     ) -> Result<(Type, ExprKind), Diagnostic> {
         use FileHandleOp::*;
 
+        if operation == Open && !has_raw_mode(&arguments[1]) {
+            if self.target != Target::Actor {
+                return Err(self.actor_error("cooked file.open/2", &arguments[0].span));
+            }
+            return self.cooked_file_call("open", arguments);
+        }
+        if matches!(operation, Close | Position | Pread)
+            && !self
+                .shapes
+                .alternatives(&arguments[0].ty)
+                .iter()
+                .any(|&variant| matches!(self.shapes.get(variant), Some(Shape::RawFile { .. })))
+        {
+            let name = match operation {
+                Close => "close",
+                Position => "position",
+                Pread => "pread",
+                _ => unreachable!(),
+            };
+            return self.cooked_file_call(name, arguments);
+        }
         let mut modes = Vec::new();
+        let mut mode_list = None;
         let mut seek = None;
         let binary;
         let success = match operation {
-            Open => {
+            Open | CookedDescriptor => {
                 if arguments[0].ty != Type::Binary {
                     return Err(self.reject(
                         "EXN-TYPE",
@@ -64,13 +91,36 @@ impl Analyzer<'_> {
                         &arguments[0].span,
                     ));
                 }
-                modes = self.raw_file_modes(arguments.pop().unwrap())?;
-                binary = modes.iter().any(|atom| atom == "binary")
-                    && !modes.iter().any(|atom| atom == "list");
+                if operation == Open {
+                    modes = self.raw_file_modes(arguments.pop().unwrap())?;
+                    binary = modes.iter().any(|atom| atom == "binary")
+                        && !modes.iter().any(|atom| atom == "list");
+                } else {
+                    let options = &arguments[1];
+                    if !self
+                        .shapes
+                        .alternatives(&options.ty)
+                        .iter()
+                        .all(|&variant| {
+                            matches!(
+                                self.shapes.list_element(variant),
+                                Some(None | Some(Type::Atom))
+                            )
+                        })
+                    {
+                        return Err(self.reject(
+                            "EXN-TYPE",
+                            "expected a proper list of cooked file flags",
+                            &options.span,
+                        ));
+                    }
+                    mode_list = Some(self.shapes.list(Some(Type::Atom)));
+                    binary = true;
+                }
                 let descriptor = self.shapes.raw_file(binary);
                 self.shapes.tagged_tuple(vec![Type::Atom, descriptor], "ok")
             }
-            Close | Read | ReadLine | Write | Pread | Position | CheckOwner => {
+            Close | Read | ReadLine | ReadUtf8 | Write | Pread | Position | CheckOwner => {
                 let Some(Shape::RawFile { binary: format }) = self.shapes.get(arguments[0].ty)
                 else {
                     return Err(self.reject(
@@ -81,7 +131,7 @@ impl Analyzer<'_> {
                 };
                 binary = *format;
                 match operation {
-                    Read | ReadLine | Pread => {
+                    Read | ReadLine | ReadUtf8 | Pread => {
                         for argument in &arguments[1..] {
                             if argument.ty != Type::Integer {
                                 return Err(self.reject(
@@ -114,7 +164,7 @@ impl Analyzer<'_> {
                             .tagged_tuple(vec![Type::Atom, Type::Integer], "ok")
                     }
                     Close | Write | CheckOwner => Type::Atom,
-                    Open => unreachable!("handle creation was already checked"),
+                    Open | CookedDescriptor => unreachable!("handle creation was already checked"),
                 }
             }
         };
@@ -129,7 +179,7 @@ impl Analyzer<'_> {
         if operation != CheckOwner {
             results.push(error);
         }
-        if matches!(operation, Read | ReadLine | Pread) {
+        if matches!(operation, Read | ReadLine | ReadUtf8 | Pread) {
             results.push(Type::Atom);
         }
         Ok((
@@ -138,12 +188,23 @@ impl Analyzer<'_> {
                 operation,
                 arguments,
                 modes,
+                mode_list,
                 binary,
                 seek,
                 success,
                 error,
             }),
         ))
+    }
+
+    fn cooked_file_call(
+        &mut self,
+        name: &str,
+        arguments: Vec<TypedExpr>,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let helper = FunctionId::new("ExNative.Native.CookedFile", name, arguments.len());
+        let span = arguments[0].span.clone();
+        self.lower_call(helper, None, arguments, &span)
     }
 
     fn raw_file_modes(&self, options: TypedExpr) -> Result<Vec<String>, Diagnostic> {
@@ -226,4 +287,9 @@ impl Analyzer<'_> {
         };
         Ok((origin, offset))
     }
+}
+
+fn has_raw_mode(options: &TypedExpr) -> bool {
+    matches!(&options.kind, ExprKind::List { items, .. }
+        if items.iter().any(|item| matches!(&item.kind, ExprKind::Atom(mode) if mode == "raw")))
 }

@@ -31,12 +31,27 @@ pub(super) fn emit<'a>(
             "file_handle::RawFile::open(_file_arg0.as_bytes(), {:?}, {owner})",
             call.modes
         ),
+        CookedDescriptor => {
+            let options = coerce(
+                "_file_arg1",
+                call.arguments[1].ty,
+                call.mode_list.expect("cooked descriptor option list"),
+                representation.shapes,
+            );
+            format!(
+                "file_handle::RawFile::open(_file_arg0.as_bytes(), ({options}).iter().copied(), {owner})"
+            )
+        }
         Close => format!("_file_arg0.close(&{owner})"),
         Read => format!(
             "({}).ok_or(file_handle::Error::File(\"badarg\")).and_then(|length| _file_arg0.read(&{owner}, length))",
             length("_file_arg1")
         ),
         ReadLine => format!("_file_arg0.read_line(&{owner})"),
+        ReadUtf8 => format!(
+            "({}).ok_or(file_handle::Error::File(\"badarg\")).and_then(|length| _file_arg0.read_utf8(&{owner}, length))",
+            length("_file_arg1")
+        ),
         Write => format!("_file_arg0.write(&{owner}, _file_arg1.as_bytes())"),
         CheckOwner => {
             write!(
@@ -81,9 +96,9 @@ pub(super) fn emit<'a>(
         "List::from_values(_value.into_iter().map(i64::from))"
     };
     let success = match call.operation {
-        Open => r#"ExnShared::new(("ok", _value))"#.into(),
+        Open | CookedDescriptor => r#"ExnShared::new(("ok", _value))"#.into(),
         Close | Write => r#""ok""#.into(),
-        Read | ReadLine | Pread => format!(r#"ExnShared::new(("ok", {data}))"#),
+        Read | ReadLine | ReadUtf8 | Pread => format!(r#"ExnShared::new(("ok", {data}))"#),
         Position if representation.bigint => {
             r#"ExnShared::new(("ok", Integer::Small(i64::try_from(_value).map_err(|_| RuntimeError::SystemLimit)?)))"#.into()
         }
@@ -100,15 +115,16 @@ pub(super) fn emit<'a>(
         representation.shapes,
     );
     write!(rust, "match {operation} {{ ").unwrap();
-    if matches!(call.operation, Read | ReadLine | Pread) {
+    if matches!(call.operation, Read | ReadLine | ReadUtf8 | Pread) {
         let eof = coerce(r#""eof""#, Type::Atom, result_type, representation.shapes);
         write!(rust, "Ok(None) => {eof}, Ok(Some(_value)) => {success}, ").unwrap();
     } else {
-        let retain = if representation.actor_context && call.operation == Open {
-            "_actor.retain_raw_file(&_value); "
-        } else {
-            ""
-        };
+        let retain =
+            if representation.actor_context && matches!(call.operation, Open | CookedDescriptor) {
+                "_actor.retain_raw_file(&_value); "
+            } else {
+                ""
+            };
         write!(rust, "Ok(_value) => {{ {retain}{success} }}, ").unwrap();
     }
     write!(

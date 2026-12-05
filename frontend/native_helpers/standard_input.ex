@@ -78,6 +78,20 @@ end
 defmodule ExNative.Native.IoRequest do
   @moduledoc false
 
+  def file(device, message) do
+    reference = Process.monitor(device)
+    send(device, {:file_request, self(), reference, message})
+
+    receive do
+      {:file_reply, ^reference, reply} ->
+        Process.demonitor(reference, [:flush])
+        reply
+
+      {:DOWN, ^reference, :process, ^device, _reason} ->
+        {:error, :terminated}
+    end
+  end
+
   def request(device, message) do
     caller = self()
 

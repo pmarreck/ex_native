@@ -746,6 +746,12 @@ impl Adapter {
             ("IO", "puts", 2) => Some(Self::Puts { device: true }),
             ("file", "write", 2) => Some(Self::StandardFileWrite),
             ("file", "open", 2) => Some(Self::FileHandle(FileHandleOp::Open)),
+            ("exnative_bif", "cooked_file_descriptor", 2) => {
+                Some(Self::FileHandle(FileHandleOp::CookedDescriptor))
+            }
+            ("exnative_bif", "cooked_file_read_utf8", 2) => {
+                Some(Self::FileHandle(FileHandleOp::ReadUtf8))
+            }
             ("exnative_bif", "raw_file_write", 2) => Some(Self::FileHandle(FileHandleOp::Write)),
             ("exnative_bif", "raw_file_check_owner", 1) => {
                 Some(Self::FileHandle(FileHandleOp::CheckOwner))
@@ -7617,12 +7623,12 @@ impl Analyzer<'_> {
             .map(|clause| &clause.body)
             .chain(after.iter().map(|(_, result)| result.as_ref()))
             .filter(|body| !body.diverges())
-            .map(|body| body.ty)
+            .map(|body| (body.ty, body.first_tuple_atom()))
             .collect::<Vec<_>>();
         let ty = if possible.is_empty() {
             Type::Atom
         } else {
-            self.shapes.union(possible)
+            self.shapes.union_with_tags(possible)
         };
         let matcher = Box::new(TypedExpr {
             id: format!("{}.clauses", expr.id),

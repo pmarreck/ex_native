@@ -1695,6 +1695,37 @@
           ' "$report"
         done
       '';
+      cookedFileActor = applicationTargetWith "actor" ./tests/stdlib/prerequisites "cooked_file_device"
+        "NativeCookedFileProtocolOracle.main/0" { actorVendor = actorBigintVendor; };
+      cookedFileEvidence = pkgs.runCommand "exnative-cooked-file-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir -p "$out/beam" "$PWD/home" "$PWD/runtime"
+        export HOME="$PWD/home" XDG_CONFIG_HOME="$PWD/home/config" XDG_DATA_HOME="$PWD/home/data"
+        export XDG_CACHE_HOME="$PWD/home/cache" XDG_STATE_HOME="$PWD/home/state" XDG_RUNTIME_DIR="$PWD/runtime"
+        ERL_FLAGS="+S 2:2 -no_dot_erlang" timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/cooked_file_device.ex}
+        for workers in 1 4; do
+          mkdir "$workers-beam" "$workers-native"
+          (cd "$workers-beam"; ERL_FLAGS="+S $workers:$workers -no_dot_erlang" timeout 120 elixir \
+            -pa "$out/beam" -e 'NativeCookedFileProtocolOracle.main()') > "$out/$workers.beam" 2> "$out/$workers.beam.stderr"
+          (cd "$workers-native"; timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" ${cookedFileActor}) \
+            > "$out/$workers.native" 2> "$out/$workers.native.stderr"
+          test "$(tail -n1 "$out/$workers.beam")" = completed
+          test ! -s "$out/$workers.beam.stderr"
+          diff -u "$out/$workers.beam" "$out/$workers.native"
+          diff -u "$out/$workers.beam.stderr" "$out/$workers.native.stderr"
+        done
+        diff -u "$out/1.native" "$out/4.native"
+        cp ${cookedFileActor.src}/reachability.json "$out/reachability.json"
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.functions | has("ExNative.Native.CookedFile.open/2") and has("ExNative.Native.IoRequest.file/2")) and
+          (.adapters | has("exnative_bif.cooked_file_descriptor/2") and has("exnative_bif.cooked_file_read_utf8/2") and
+            has("file.open/2") and has("file.close/1") and has("file.position/2") and has("file.pread/3"))
+        ' "$out/reachability.json"
+      '';
       calendarPublicShiftsEvidence = pkgs.runCommand "exnative-calendar-public-shifts-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -7446,7 +7477,7 @@
         inherit calendarDurationInputsEvidence;
         inherit calendarPublicShiftsEvidence;
         inherit calendarDateRangeEvidence;
-        inherit calendarStrftimeEvidence rawFileEvidence;
+        inherit calendarStrftimeEvidence rawFileEvidence cookedFileEvidence;
         inherit stdlibInventory elixirStdlibInventory;
         inherit processAliasEvidence;
         inherit processMonitorEvidence;
