@@ -20,7 +20,7 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 ## Independent implementation
 
 - [ ] Complete the Erlang and ERTS runtime prerequisites for the remaining Elixir standard-library APIs, following the dependency inventory in pinned source and native verification (first goal, owner direction 2026-12-02, context: docs/plan_context/elixir-stdlib-dependencies.md).
-	- [ ] Finish full integration for Unicode chardata and StringIO, including nested graphemes, `:string.next_grapheme/1`, `:string.next_codepoint/1`, `:string.length/1`, and the qualified `get_until` callbacks. Cover the remaining chardata forms, including improper tails, against pinned BEAM (context: docs/plan_context/elixir-stdlib-dependencies.md).
+	- [ ] Finish StringIO integration for the qualified `get_until` callbacks and EOF dispatch. Compare the remaining chardata forms through the device. Nested and improper Erlang Unicode traversal passed the full suite. (commit: b07002d, context: docs/plan_context/elixir-stdlib-dependencies.md, id: 01a2481c79637c4ea5089505e8a63fca)
 	- [ ] Finish Registry's unique and duplicate ETS routes, including selection, dispatch, locks, and cleanup (context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [ ] Finish native Logger startup with the default handler and translators. The reduced configuration passes startup, shutdown, filtering, supervisor registration, and configuration restoration (context: docs/plan_context/elixir-stdlib-dependencies.md, id: 01a2478cf01075248187f39fb0a103a2).
 	- [x] Finish Task batch yielding, including shared deadlines and monitor cleanup (context: docs/plan_context/elixir-stdlib-dependencies.md, done: 2026-12-05T08:23:43-05:00, commit: ce1b503).
