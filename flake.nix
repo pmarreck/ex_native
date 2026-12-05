@@ -850,7 +850,7 @@
         ERL_FLAGS = "+S 2:2";
         ERL_CRASH_DUMP_SECONDS = 0;
       } ''
-        mkdir "$out" "$out/hangul" beam
+        mkdir "$out" "$out/hangul" "$out/regional" beam
         elixir ${./tests/stdlib/unicode_grapheme/rule_corpus.exs} ${indicConjunctProperties} \
           ${beam.erlang.src}/lib/stdlib/uc_spec "$out" > "$out/corpus.tsv"
         test "$(wc -l < "$out/inputs")" = 16723
@@ -858,8 +858,11 @@
         elixir ${./tests/stdlib/unicode_grapheme/hangul_corpus.exs} \
           ${beam.erlang.src}/lib/stdlib/uc_spec/GraphemeBreakProperty.txt "$out/hangul" > "$out/hangul/corpus.tsv"
         test "$(wc -l < "$out/hangul/inputs")" = 138551
+        elixir ${./tests/stdlib/unicode_grapheme/regional_indicator_corpus.exs} \
+          ${beam.erlang.src}/lib/stdlib/uc_spec/GraphemeBreakProperty.txt "$out/regional" > "$out/regional/corpus.tsv"
+        test "$(wc -l < "$out/regional/inputs")" = 21736
         elixirc -o beam ${./tests/stdlib/unicode_grapheme/rule_conformance.ex}
-        for corpus in "$out" "$out/hangul"; do
+        for corpus in "$out" "$out/hangul" "$out/regional"; do
           timeout 120 elixir -pa beam -e 'NativeGraphemeRuleConformance.main()' -- "$corpus/inputs" \
             > "$corpus/beam.tsv" 2> "$corpus/beam.stderr" || { cat "$corpus/beam.stderr" >&2; exit 1; }
           timeout 120 env -i PATH=/unavailable ${graphemeRuleApp} "$corpus/inputs" \
