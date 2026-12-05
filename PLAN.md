@@ -20,7 +20,7 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 ## Independent implementation
 
 - [ ] Complete the Erlang and ERTS runtime prerequisites for the remaining Elixir standard-library APIs, following the dependency inventory in pinned source and native verification (first goal, owner direction 2026-12-02, context: docs/plan_context/elixir-stdlib-dependencies.md).
-	- [ ] Finish Unicode prerequisite integration and the StringIO device, then qualify remaining String and StringIO argument forms against pinned BEAM and Unicode conformance data (66 documented String arities have native witnesses at 5c66f92, context: docs/plan_context/elixir-stdlib-dependencies.md).
+	- [ ] Finish Unicode prerequisite and StringIO integration, including mixed `IO.binwrite/2` error replies, then qualify the remaining String and StringIO argument forms against pinned BEAM and Unicode conformance data (context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [ ] Finish Registry's unique and duplicate ETS routes, including selection, dispatch, locks, and cleanup (context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [ ] Finish Task batch yielding, including shared deadlines and monitor cleanup (context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [ ] Run full application environment integration for batch updates, lifecycle, persistent configuration, and literal controller deadlines, then qualify runtime-selected options and deadlines (18 focused checks passed at 8904b09, context: docs/plan_context/elixir-stdlib-dependencies.md).
@@ -75,7 +75,7 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 	- [ ] Implement remaining built-in functions reached by the corpus and upstream tests, including binary:match/2.
 	- [ ] Add singleton atom types so a case clause on a literal atom narrows the remaining alternatives, which library idioms such as `case :os.getenv(name) do false -> default; value -> List.to_string(value) end` need (context: docs/plan_context/phoenix-application.md).
 	- [ ] Support Erlang `catch` expressions, which need a native stacktrace value for errors.
-	- [ ] Lower `erlang:error/1` reasons that Elixir converts into other exceptions, such as `badarg` and `{badkey, Key}`, to those exceptions.
+	- [ ] Lower runtime-selected `erlang:error/1` reasons to their Elixir exceptions and retain the exact raw reason for `catch`, including mixed scalar and tuple replies passed through `IO.binwrite/2` (context: docs/plan_context/elixir-stdlib-dependencies.md).
 
 ## Future framework compatibility
 
