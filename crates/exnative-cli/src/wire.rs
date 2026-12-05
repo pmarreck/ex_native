@@ -56,11 +56,17 @@ pub struct Project {
 pub struct ApplicationSpec {
     pub app: String,
     pub dependencies: Vec<String>,
+    #[serde(default)]
+    pub included: Vec<String>,
     pub start: Option<ApplicationStart>,
     #[serde(default)]
     pub modules: Vec<String>,
     #[serde(default)]
     pub metadata: BTreeMap<String, Expr>,
+    #[serde(default)]
+    pub defaults: BTreeMap<String, Expr>,
+    #[serde(default)]
+    pub persisted: BTreeMap<String, Expr>,
 }
 
 #[derive(Deserialize)]

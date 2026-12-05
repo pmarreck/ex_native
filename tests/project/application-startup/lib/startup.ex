@@ -70,6 +70,15 @@ defmodule NativeAppStartup do
     IO.inspect(Process.whereis(:native_app_owner) == owner)
   end
 
+  def lifecycle do
+    :ok = Application.put_env(:native_app_startup, :enabled, true, persistent: true)
+    :ok = Application.put_env(:native_app_dep, :observe_parent, true)
+    IO.inspect(Application.unload(:native_app_startup))
+    IO.inspect(Application.ensure_all_started(:native_app_startup))
+    IO.inspect(Application.unload(:native_app_startup))
+    IO.puts("lifecycle complete")
+  end
+
   defp failed_start do
     {:error, {:native_app_startup, reason}} = Application.ensure_all_started(:native_app_startup)
     case reason do

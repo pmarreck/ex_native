@@ -545,6 +545,16 @@ impl<M, R: ExitReason> ProcessRecord<M, R> {
 }
 
 impl<M, R: ExitReason> ActorSystem<M, R> {
+    fn is_alive(&self, pid: ActorId) -> bool {
+        self.identity == pid.runtime
+            && self
+                .tasks
+                .lock()
+                .unwrap()
+                .endpoints
+                .contains_key(&pid.process)
+    }
+
     async fn shutdown(&self) -> bool {
         {
             let mut tasks = self.tasks.lock().unwrap();
@@ -805,14 +815,15 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
     }
 
     pub fn is_alive(&self, pid: ActorId) -> bool {
-        self.system.identity == pid.runtime
-            && self
-                .system
-                .tasks
-                .lock()
-                .unwrap()
-                .endpoints
-                .contains_key(&pid.process)
+        self.system.is_alive(pid)
+    }
+
+    pub fn process_liveness(&self) -> impl Fn(ActorId) -> bool + Send + 'static
+    where
+        M: Send + 'static,
+    {
+        let system = Arc::clone(&self.system);
+        move |pid| system.is_alive(pid)
     }
 
     pub fn mark_exit(&self, reason: R) {
@@ -963,6 +974,18 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
             drop(monitor);
             true
         } else {
+            #[cfg(feature = "actor-aliases")]
+            {
+                drop(tasks);
+                NonZeroU64::new(reference.value).is_some_and(|id| {
+                    self.system
+                        .aliases
+                        .lock()
+                        .unwrap()
+                        .demonitor_controller(id, self.pid())
+                })
+            }
+            #[cfg(not(feature = "actor-aliases"))]
             false
         }
     }

@@ -5,6 +5,11 @@
 //! storage. Actor programs share the application environment, and each
 //! actor owns its process dictionary.
 
+mod controller;
+mod lifecycle;
+pub(super) use controller::controlled;
+pub(super) use lifecycle::transition;
+
 use super::{Mapping, Representation, coerce, expression, type_name};
 use crate::analysis::{DictAction, EnvKey, FunctionId, Program, Type, TypedExpr};
 use crate::shapes::Shape;
@@ -19,8 +24,17 @@ pub(super) fn cells<'a>(
     representation: Representation<'_>,
     runtime_errors: bool,
 ) {
+    let writer = representation.actor_context
+        && (program
+            .reachability
+            .capabilities
+            .contains_key("application-environment-batch")
+            || !program.application_lifecycle.is_empty());
     if representation.actor_context {
         actor_dictionary(program, rust, representation);
+    }
+    if writer {
+        rust.push_str("static EXN_APPLICATION_ENV_WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());\n");
     }
     let error = if runtime_errors {
         "RuntimeError"
@@ -36,6 +50,10 @@ pub(super) fn cells<'a>(
             EnvKey::Dictionary(_) if representation.actor_context => continue,
             EnvKey::Dictionary(key) => writeln!(rust, "// Process dictionary {key:?}").unwrap(),
         }
+        let retained = program
+            .application_lifecycle
+            .iter()
+            .any(|app| app.cells.contains(&index));
         if representation.actor_context {
             writeln!(
                 rust,
@@ -49,34 +67,77 @@ pub(super) fn cells<'a>(
             )
             .unwrap();
         }
-        writeln!(
+        initializer(
+            "initial",
+            index,
+            cell.initial.as_ref(),
+            cell.layout,
+            error,
+            indices,
             rust,
-            "fn exn_env_initial_{index}() -> Result<Option<{layout}>, {error}> {{"
-        )
-        .unwrap();
-        match &cell.initial {
-            Some(initial) => {
-                let line = rust.lines().count() + 1;
-                rust.push_str("    let _initial = ");
-                expression(initial, indices, rust, line, mappings, representation);
-                let value = coerce("_initial", initial.ty, cell.layout, representation.shapes);
-                writeln!(rust, ";\n    Ok(Some({value}))\n}}").unwrap();
-            }
-            None => rust.push_str("    Ok(None)\n}\n"),
-        }
+            mappings,
+            representation,
+        );
+        let persist_write = if retained {
+            lifecycle::retained_cell(index, cell, error, indices, rust, mappings, representation);
+            format!("if _persistent {{ exn_env_persist_{index}(value.clone()); }} ")
+        } else {
+            String::new()
+        };
         if representation.actor_context {
+            let store = if writer { "store" } else { "write" };
             writeln!(
                 rust,
-                "fn exn_env_read_{index}() -> Result<Option<{layout}>, {error}> {{\n    let mut _cell = EXN_ENV_{index}.lock().unwrap_or_else(|poisoned| poisoned.into_inner());\n    if _cell.is_none() {{ *_cell = Some(exn_env_initial_{index}()?); }}\n    Ok(_cell.clone().flatten())\n}}\nfn exn_env_write_{index}(value: Option<{layout}>) {{\n    *EXN_ENV_{index}.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(value);\n}}\n"
+                "fn exn_env_read_{index}() -> Result<Option<{layout}>, {error}> {{\n    let mut _cell = EXN_ENV_{index}.lock().unwrap_or_else(|poisoned| poisoned.into_inner());\n    if _cell.is_none() {{ *_cell = Some(exn_env_initial_{index}()?); }}\n    Ok(_cell.clone().flatten())\n}}\nfn exn_env_{store}_{index}(value: Option<{layout}>, _persistent: bool) {{\n    {persist_write}*EXN_ENV_{index}.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(value);\n}}\n"
             )
             .unwrap();
+            if writer {
+                write!(
+                    rust,
+                    "fn exn_env_write_{index}(value: Option<{layout}>, persistent: bool) {{ "
+                )
+                .unwrap();
+                writer_lock(rust);
+                writeln!(rust, "exn_env_store_{index}(value, persistent); }}").unwrap();
+            }
         } else {
             writeln!(
                 rust,
-                "fn exn_env_read_{index}() -> Result<Option<{layout}>, {error}> {{\n    if let Some(_value) = EXN_ENV_{index}.with(|_cell| _cell.borrow().clone()) {{ return Ok(_value); }}\n    let _initial = exn_env_initial_{index}()?;\n    EXN_ENV_{index}.with(|_cell| *_cell.borrow_mut() = Some(_initial.clone()));\n    Ok(_initial)\n}}\nfn exn_env_write_{index}(value: Option<{layout}>) {{\n    EXN_ENV_{index}.with(|_cell| *_cell.borrow_mut() = Some(value));\n}}\n"
+                "fn exn_env_read_{index}() -> Result<Option<{layout}>, {error}> {{\n    if let Some(_value) = EXN_ENV_{index}.with(|_cell| _cell.borrow().clone()) {{ return Ok(_value); }}\n    let _initial = exn_env_initial_{index}()?;\n    EXN_ENV_{index}.with(|_cell| *_cell.borrow_mut() = Some(_initial.clone()));\n    Ok(_initial)\n}}\nfn exn_env_write_{index}(value: Option<{layout}>, _persistent: bool) {{\n    {persist_write}EXN_ENV_{index}.with(|_cell| *_cell.borrow_mut() = Some(value));\n}}\n"
             )
             .unwrap();
         }
+    }
+    lifecycle::functions(program, error, rust, representation);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn initializer<'a>(
+    name: &str,
+    index: usize,
+    value: Option<&'a TypedExpr>,
+    layout: Type,
+    error: &str,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    let layout_name = type_name(layout, representation);
+    writeln!(
+        rust,
+        "fn exn_env_{name}_{index}() -> Result<Option<{layout_name}>, {error}> {{"
+    )
+    .unwrap();
+    match value {
+        Some(value) => {
+            let line = rust.lines().count() + 1;
+            rust.push_str("    let _initial = ");
+            expression(value, indices, rust, line, mappings, representation);
+            let value = coerce("_initial", value.ty, layout, representation.shapes);
+            writeln!(rust, ";\n    Ok(Some({value}))\n}}").unwrap();
+        }
+        None => rust.push_str("    Ok(None)\n}\n"),
     }
 }
 
@@ -144,20 +205,87 @@ pub(super) fn write<'a>(
     cell: usize,
     layout: Type,
     value: Option<&'a TypedExpr>,
+    persistent: crate::analysis::EnvironmentPersistence,
     indices: &BTreeMap<&FunctionId, usize>,
     rust: &mut String,
     line: usize,
     mappings: &mut Vec<Mapping<'a>>,
     representation: Representation<'_>,
 ) {
+    let persistent = persistence(persistent);
     let Some(value) = value else {
-        write!(rust, "{{ exn_env_write_{cell}(None); \"ok\" }}").unwrap();
+        write!(
+            rust,
+            "{{ exn_env_write_{cell}(None, {persistent}); \"ok\" }}"
+        )
+        .unwrap();
         return;
     };
     rust.push_str("{ let _env_store = ");
     expression(value, indices, rust, line, mappings, representation);
     let stored = coerce("_env_store", value.ty, layout, representation.shapes);
-    write!(rust, "; exn_env_write_{cell}(Some({stored})); \"ok\" }}").unwrap();
+    write!(
+        rust,
+        "; exn_env_write_{cell}(Some({stored}), {persistent}); \"ok\" }}"
+    )
+    .unwrap();
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn batch_write<'a>(
+    cells: &[(usize, Type)],
+    values: &'a [TypedExpr],
+    persistent: crate::analysis::EnvironmentPersistence,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    let persistent = persistence(persistent);
+    if cells.is_empty() {
+        rust.push_str("\"ok\"");
+        return;
+    }
+    rust.push_str("{ ");
+    for (index, value) in values.iter().enumerate() {
+        write!(rust, "let _env_store_{index} = ").unwrap();
+        expression(value, indices, rust, line, mappings, representation);
+        rust.push_str("; ");
+    }
+    let store = if representation.actor_context {
+        writer_lock(rust);
+        "store"
+    } else {
+        "write"
+    };
+    for (index, (&(cell, layout), value)) in cells.iter().zip(values).enumerate() {
+        let stored = coerce(
+            &format!("_env_store_{index}"),
+            value.ty,
+            layout,
+            representation.shapes,
+        );
+        write!(
+            rust,
+            "exn_env_{store}_{cell}(Some({stored}), {persistent}); "
+        )
+        .unwrap();
+    }
+    rust.push_str("\"ok\" }");
+}
+
+fn persistence(value: crate::analysis::EnvironmentPersistence) -> &'static str {
+    use crate::analysis::EnvironmentPersistence::{Literal, Selected};
+    match value {
+        Literal(false) => "false",
+        Literal(true) => "true",
+        Selected => "_env_persistent",
+    }
+}
+
+fn writer_lock(rust: &mut String) {
+    rust.push_str("let _env_writer = EXN_APPLICATION_ENV_WRITER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()); ");
 }
 
 /// A process dictionary operation: evaluates its arguments, reads the cell,
@@ -200,9 +328,9 @@ pub(super) fn dictionary<'a>(
     } else {
         write!(rust, "; let _env_old = exn_env_read_{cell}()?;").unwrap();
         if let Some(stored) = stored {
-            write!(rust, " exn_env_write_{cell}(Some({stored}));").unwrap();
+            write!(rust, " exn_env_write_{cell}(Some({stored}), false);").unwrap();
         } else if matches!(action, DictAction::Erase) {
-            write!(rust, " exn_env_write_{cell}(None);").unwrap();
+            write!(rust, " exn_env_write_{cell}(None, false);").unwrap();
         }
     }
     rust.push_str(" match _env_old { ");

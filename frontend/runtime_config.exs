@@ -60,7 +60,8 @@ defmodule ExNative.Frontend.RuntimeConfig do
 
             {value} ->
               current = Application.get_env(unquote(app), unquote(key))
-              Application.put_env(unquote(app), unquote(key), deep_merge(unquote(key), current, value))
+              Application.put_env(unquote(app), unquote(key), deep_merge(unquote(key), current, value),
+                persistent: true)
           end
         end
       end

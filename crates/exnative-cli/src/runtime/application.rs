@@ -1,16 +1,20 @@
 // Starts the .app specifications ordered by the compiler. An application
 // master owns the callback's root and handles explicit rollback.
 
+#[cfg(feature = "application-environment-controller")]
+use super::application_controller::Controller;
 use super::supervisor::{self, ChildSpec, Shutdown, Signals};
 use super::{Actor, ActorId, ApplicationMode, Deadline, ExitReason};
 use std::collections::BTreeMap;
 use std::future::{Future, poll_fn};
 use std::io;
 use std::pin::pin;
+use std::sync::{Mutex, MutexGuard};
 use std::task::Poll;
-use tokio::sync::{Mutex, oneshot};
+use tokio::sync::{Mutex as AsyncMutex, oneshot};
 
 pub struct Applications {
+    starting: AsyncMutex<()>,
     running: Mutex<BTreeMap<&'static str, Option<RunningTree>>>,
 }
 
@@ -20,8 +24,14 @@ struct RunningTree {
     stopped: oneshot::Receiver<()>,
 }
 
+enum StartReadiness {
+    Running,
+    Pending(Option<RunningTree>),
+}
+
 pub struct Spec<M, R: ExitReason, D> {
     pub app: &'static str,
+    pub load_before: &'static [&'static str],
     pub tree: Option<ChildSpec<M, R, D, StartError<R>>>,
 }
 
@@ -47,7 +57,57 @@ pub struct StartFailure<R> {
 impl Applications {
     pub const fn new() -> Self {
         Self {
-            running: Mutex::const_new(BTreeMap::new()),
+            starting: AsyncMutex::const_new(()),
+            running: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    fn running(&self) -> MutexGuard<'_, BTreeMap<&'static str, Option<RunningTree>>> {
+        self.running
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn with_stopped<T>(
+        &self,
+        app: &str,
+        alive: impl FnOnce(ActorId) -> bool,
+        action: impl FnOnce() -> T,
+    ) -> Option<T> {
+        let running = self.running();
+        if running
+            .get(app)
+            .is_some_and(|tree| tree.as_ref().is_none_or(|tree| alive(tree.root)))
+        {
+            return None;
+        }
+        let result = action();
+        drop(running);
+        Some(result)
+    }
+
+    fn prepare_start(
+        &self,
+        app: &'static str,
+        load_before: &[&str],
+        alive: impl Fn(ActorId) -> bool,
+        prepare: fn(&str) -> io::Result<()>,
+    ) -> io::Result<StartReadiness> {
+        let mut running = self.running();
+        let already_running = |name: &str| {
+            running
+                .get(name)
+                .is_some_and(|tree| tree.as_ref().is_none_or(|tree| alive(tree.root)))
+        };
+        for &name in load_before {
+            if !already_running(name) {
+                prepare(name)?;
+            }
+        }
+        if already_running(app) {
+            Ok(StartReadiness::Running)
+        } else {
+            Ok(StartReadiness::Pending(running.remove(app).flatten()))
         }
     }
 
@@ -57,6 +117,8 @@ impl Applications {
         specifications: Vec<Spec<M, R, D>>,
         mode: ApplicationMode,
         signals: Signals<M, R>,
+        prepare: fn(&str) -> io::Result<()>,
+        #[cfg(feature = "application-environment-controller")] controller: &'static Controller,
     ) -> io::Result<Result<Vec<&'static str>, StartFailure<R>>>
     where
         M: Clone + Send + 'static,
@@ -66,7 +128,15 @@ impl Applications {
         let (reported, outcome) = oneshot::channel();
         actor.spawn(move |coordinator| async move {
             let result = self
-                .start_transaction(&coordinator, specifications, mode, signals)
+                .start_transaction(
+                    &coordinator,
+                    specifications,
+                    mode,
+                    signals,
+                    prepare,
+                    #[cfg(feature = "application-environment-controller")]
+                    controller,
+                )
                 .await;
             let _ = reported.send(result);
         })?;
@@ -74,68 +144,91 @@ impl Applications {
     }
 
     async fn start_transaction<M, R, D>(
-        &self,
+        &'static self,
         actor: &Actor<M, R, D>,
         specifications: Vec<Spec<M, R, D>>,
         mode: ApplicationMode,
         signals: Signals<M, R>,
+        prepare: fn(&str) -> io::Result<()>,
+        #[cfg(feature = "application-environment-controller")] controller: &'static Controller,
     ) -> io::Result<Result<Vec<&'static str>, StartFailure<R>>>
     where
         M: Clone + Send + 'static,
         R: ExitReason,
         D: Default + Send + Sync + 'static,
     {
-        // Other callers see the finished transaction. The coordinator
-        // outlives callers that exit while waiting for the result.
-        let mut running = self.running.lock().await;
+        // Serialize startup requests while leaving status queries available
+        // to application callbacks and other actors.
+        let _starting = self.starting.lock().await;
         let mut started = Vec::new();
         for specification in specifications {
             let app = specification.app;
-            if running
-                .get(app)
-                .is_some_and(|tree| tree.as_ref().is_none_or(|tree| actor.is_alive(tree.root)))
-            {
-                continue;
-            }
-            if let Some(Some(tree)) = running.remove(app) {
-                tree.stop(actor, app).await;
-            }
-            let tree = if let Some(tree) = specification.tree {
-                match start_tree(actor, app, tree, mode, signals.clone()).await {
-                    Ok(Ok(tree)) => Some(tree),
-                    failed => {
-                        for app in started.into_iter().rev() {
-                            if let Some(Some(tree)) = running.remove(app) {
-                                tree.stop(actor, app).await;
-                            }
-                        }
-                        return match failed {
-                            Ok(Err(error)) => {
-                                let fatal = match mode {
-                                    ApplicationMode::Temporary => false,
-                                    ApplicationMode::Transient => {
-                                        !error.exited || error.reason.atom_name() != Some("normal")
-                                    }
-                                    ApplicationMode::Permanent => true,
-                                };
-                                if fatal {
-                                    actor.fail_application(
-                                        "application_start_failure",
-                                        app,
-                                        error.reason.clone(),
-                                    );
-                                }
-                                Ok(Err(StartFailure { app, error }))
-                            }
-                            Err(error) => Err(error),
-                            Ok(Ok(_)) => unreachable!("successful startup handled above"),
-                        };
+            let load_before = specification.load_before;
+            #[cfg(feature = "application-environment-controller")]
+            let previous = {
+                let alive = actor.process_liveness();
+                controller
+                    .wait(move || self.prepare_start(app, load_before, alive, prepare))
+                    .await?
+            };
+            #[cfg(not(feature = "application-environment-controller"))]
+            let previous = self.prepare_start(app, load_before, |pid| actor.is_alive(pid), prepare);
+            let next = match previous {
+                Ok(StartReadiness::Running) => continue,
+                Ok(StartReadiness::Pending(previous)) => {
+                    if let Some(tree) = previous {
+                        tree.stop(actor, app).await;
+                    }
+                    match specification.tree {
+                        Some(tree) => start_tree(actor, app, tree, mode, signals.clone())
+                            .await
+                            .map(|result| result.map(Some)),
+                        None => Ok(Ok(None)),
                     }
                 }
-            } else {
-                None
+                Err(error) => Err(error),
             };
-            running.insert(app, tree);
+            let tree = match next {
+                Ok(Ok(tree)) => tree,
+                failed => {
+                    for app in started.into_iter().rev() {
+                        #[cfg(feature = "application-environment-controller")]
+                        let previous = controller.wait(move || self.running().remove(app)).await?;
+                        #[cfg(not(feature = "application-environment-controller"))]
+                        let previous = self.running().remove(app);
+                        if let Some(Some(tree)) = previous {
+                            tree.stop(actor, app).await;
+                        }
+                    }
+                    return match failed {
+                        Ok(Err(error)) => {
+                            let fatal = match mode {
+                                ApplicationMode::Temporary => false,
+                                ApplicationMode::Transient => {
+                                    !error.exited || error.reason.atom_name() != Some("normal")
+                                }
+                                ApplicationMode::Permanent => true,
+                            };
+                            if fatal {
+                                actor.fail_application(
+                                    "application_start_failure",
+                                    app,
+                                    error.reason.clone(),
+                                );
+                            }
+                            Ok(Err(StartFailure { app, error }))
+                        }
+                        Err(error) => Err(error),
+                        Ok(Ok(_)) => unreachable!("successful startup handled above"),
+                    };
+                }
+            };
+            #[cfg(feature = "application-environment-controller")]
+            controller
+                .wait(move || self.running().insert(app, tree))
+                .await?;
+            #[cfg(not(feature = "application-environment-controller"))]
+            self.running().insert(app, tree);
             started.push(app);
         }
         Ok(Ok(started))

@@ -89,7 +89,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::rc::Rc;
 
-pub use app_env::{EnvCell, EnvKey};
+pub use app_env::{
+    EnvCell, EnvKey, EnvironmentCall, EnvironmentFailures, EnvironmentOption,
+    EnvironmentPersistence,
+};
 pub use application::{ApplicationMode, ApplicationPlan};
 pub use bit_build::{BitPart, BitPartKind};
 pub use dictionary::DictAction;
@@ -846,10 +849,32 @@ impl Adapter {
             ("application", "get_env", 3) => {
                 Some(Self::ApplicationEnv(app_env::EnvOp::ErlangGetDefault))
             }
-            ("application", "set_env", 3) => Some(Self::ApplicationEnv(app_env::EnvOp::ErlangPut)),
-            ("application", "unset_env", 2) => {
-                Some(Self::ApplicationEnv(app_env::EnvOp::ErlangDelete))
+            ("application", "set_env", arity @ (3 | 4)) => {
+                Some(Self::ApplicationEnv(app_env::EnvOp::Put {
+                    erlang: true,
+                    options: arity == 4,
+                }))
             }
+            ("application", "set_env", arity @ (1 | 2)) => {
+                Some(Self::ApplicationEnv(app_env::EnvOp::Batch {
+                    erlang: true,
+                    options: arity == 2,
+                }))
+            }
+            ("application", "unset_env", arity @ (2 | 3)) => {
+                Some(Self::ApplicationEnv(app_env::EnvOp::Delete {
+                    erlang: true,
+                    options: arity == 3,
+                }))
+            }
+            ("application", "load", 1) => {
+                Some(Self::ApplicationEnv(app_env::EnvOp::Load { erlang: true }))
+            }
+            ("application", "unload", 1) => Some(Self::ApplicationEnv(app_env::EnvOp::Unload {
+                erlang: true,
+            })),
+            ("sys", "suspend", 1) => Some(Self::ApplicationEnv(app_env::EnvOp::Suspend)),
+            ("sys", "resume", 1) => Some(Self::ApplicationEnv(app_env::EnvOp::Resume)),
             ("math", name, arity) => MathFunction::resolve(name, arity).map(Self::Math),
             (module @ ("gen_tcp" | "inet"), name, arity) => {
                 TcpAdapter::resolve(module, name, arity).map(Self::Tcp)
@@ -2843,6 +2868,7 @@ pub struct Program {
     pub atom_words: atom_words::Domains,
     pub atom_inspections: BTreeMap<String, String>,
     pub application_env: Vec<EnvCell>,
+    pub application_lifecycle: Vec<app_env::ApplicationLifecycle>,
 }
 
 pub struct ActorFailures {
@@ -3058,6 +3084,18 @@ pub struct TypedExpr {
 }
 
 impl TypedExpr {
+    pub fn bad_argument_payload(&self) -> Option<&TypedExpr> {
+        match &self.kind {
+            ExprKind::Tuple(fields) if self.first_tuple_atom() == Some("badarg") => {
+                match fields.as_slice() {
+                    [_, payload] => Some(payload),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
     pub fn actor_timeout_failure_span(&self) -> Option<&Span> {
         match &self.kind {
             ExprKind::ActorWait {
@@ -3100,6 +3138,8 @@ impl TypedExpr {
             | ExprKind::ApplicationStart(_)
             | ExprKind::GenServerStart(_) => true,
             ExprKind::GenServerRequest(request) if request.call.is_some() => true,
+            ExprKind::EnvironmentCall(call) if call.queued => true,
+            ExprKind::EnvironmentSuspend(_) => true,
             ExprKind::Tcp(call) if call.operation.suspends() => true,
             ExprKind::Udp(call) if call.operation.suspends() => true,
             ExprKind::ActorSpawn {
@@ -3317,6 +3357,11 @@ impl TypedExpr {
                 present, absent, ..
             } => (from_ref(present.as_ref()), &[], absent.as_deref()),
             ExprKind::EnvWrite { value, .. } => (&[], &[], value.as_deref()),
+            ExprKind::EnvBatchWrite { values, .. } => (values, &[], None),
+            ExprKind::EnvironmentCall(call) => (&call.arguments, &[], Some(call.action.as_ref())),
+            ExprKind::EnvIfLoaded {
+                loaded, unloaded, ..
+            } => (from_ref(loaded.as_ref()), &[], Some(unloaded.as_ref())),
             ExprKind::RegexCompile { source, terms, .. } => {
                 (from_ref(source.as_ref()), &[], terms.as_deref())
             }
@@ -3707,6 +3752,9 @@ impl TypedExpr {
             | ExprKind::SupervisorArgument(_)
             | ExprKind::SupervisorStart(_)
             | ExprKind::ApplicationStart(_)
+            | ExprKind::EnvTransition { .. }
+            | ExprKind::EnvironmentArgument { .. }
+            | ExprKind::EnvironmentSuspend(_)
             | ExprKind::ActorMessage
             | ExprKind::ForeignCallback
             | ExprKind::ForeignCallbackArg(_)
@@ -3796,6 +3844,10 @@ impl TypedExpr {
             ExprKind::GenServerRequest(request) => request.call.as_ref().map(|call| &call.failure),
             _ => None,
         };
+        let environment_failures = match &self.kind {
+            ExprKind::EnvironmentCall(call) => call.failures.as_deref(),
+            _ => None,
+        };
         let stop_check = match &self.kind {
             ExprKind::GenServerRequest(request) => request
                 .call
@@ -3808,6 +3860,12 @@ impl TypedExpr {
                 nested: Some(diff), ..
             } => diff.computation.as_ref(),
             _ => None,
+        };
+        let environment_options = match &self.kind {
+            ExprKind::EnvironmentCall(call) => {
+                [call.deadline.expression(), call.persistence.as_deref()]
+            }
+            _ => [None, None],
         };
         left.iter()
             .chain(right)
@@ -3822,6 +3880,12 @@ impl TypedExpr {
                     .map(|event| &event.invocation),
             )
             .chain(server_failure)
+            .chain(
+                environment_failures
+                    .into_iter()
+                    .flat_map(EnvironmentFailures::expressions),
+            )
+            .chain(environment_options.into_iter().flatten())
             .chain(stop_check)
             .chain(offsets)
             .chain(
@@ -5008,6 +5072,30 @@ pub enum ExprKind {
         cell: usize,
         layout: Type,
         value: Option<Box<TypedExpr>>,
+        persistent: EnvironmentPersistence,
+    },
+    /// Evaluate every value before taking the application environment writer lock.
+    EnvBatchWrite {
+        cells: Vec<(usize, Type)>,
+        values: Vec<TypedExpr>,
+        persistent: EnvironmentPersistence,
+    },
+    EnvironmentCall(Box<app_env::EnvironmentCall>),
+    EnvironmentArgument {
+        index: usize,
+        shared: bool,
+    },
+    EnvironmentSuspend(bool),
+    EnvTransition {
+        app: String,
+        index: usize,
+        load: bool,
+        failure: Type,
+    },
+    EnvIfLoaded {
+        index: usize,
+        loaded: Box<TypedExpr>,
+        unloaded: Box<TypedExpr>,
     },
     /// A process dictionary read, put, or erase. The current or previous
     /// value is `EnvValue` in `present`; `absent`, evaluated first like any
@@ -5230,6 +5318,7 @@ pub fn analyze(
         .runtime_loader
         .as_ref()
         .map(|loader| FunctionId::new(loader, "load", 0));
+    let application_lifecycle = analyzer.application_lifecycle_specs();
     let mut program = Program {
         static_atoms: project.static_atoms.clone(),
         target,
@@ -5251,6 +5340,7 @@ pub fn analyze(
         atom_words: BTreeMap::new(),
         atom_inspections,
         application_env: analyzer.env.cells,
+        application_lifecycle,
     };
     if program.reachability.capabilities.contains_key("etf-worker") {
         for function in program.functions.values() {
@@ -5428,6 +5518,8 @@ fn lower_functions<'a>(
     let mut shapes = Shapes::default();
     let mut env_layouts = BTreeMap::new();
     let mut env_deletions = BTreeSet::new();
+    let mut env_lifecycle = BTreeSet::new();
+    let mut env_controller = false;
     let mut return_layouts = ReturnLayouts::new();
     let mut actor_message = None;
     let mut mailbox_exit = None;
@@ -5441,7 +5533,7 @@ fn lower_functions<'a>(
     // Some functions grow a fresh structural layout on every recursive call.
     // Bound refinement before those layouts reach native code generation.
     let mut remaining = 16;
-    loop {
+    let mut analyzer = loop {
         shapes.clear_recursive_maps();
         let mut analyzer = Analyzer {
             target,
@@ -5450,6 +5542,8 @@ fn lower_functions<'a>(
             env: app_env::EnvState::default(),
             env_layouts: env_layouts.clone(),
             env_deletions: env_deletions.clone(),
+            env_lifecycle: env_lifecycle.clone(),
+            env_controller,
             lowered: BTreeMap::new(),
             instances: BTreeMap::new(),
             next_instance: 0,
@@ -5520,7 +5614,11 @@ fn lower_functions<'a>(
         }
         // Refine the layouts and possible absence of mutated environment cells.
         let refined_env = analyzer.refined_environment();
-        if refined_env != analyzer.env_layouts || analyzer.env.deletions != env_deletions {
+        if refined_env != analyzer.env_layouts
+            || analyzer.env.deletions != env_deletions
+            || analyzer.env.lifecycle != env_lifecycle
+            || analyzer.env.controller != env_controller
+        {
             remaining -= 1;
             if remaining == 0 {
                 return Err(Diagnostic::error(
@@ -5532,6 +5630,8 @@ fn lower_functions<'a>(
             shapes = analyzer.shapes;
             env_layouts = refined_env;
             env_deletions = analyzer.env.deletions;
+            env_lifecycle = analyzer.env.lifecycle;
+            env_controller = analyzer.env.controller;
             return_layouts = ReturnLayouts::new();
             continue;
         }
@@ -5607,6 +5707,10 @@ fn lower_functions<'a>(
                     }
                     ExprKind::GenServerReply(reply) => {
                         messages.insert((reply.message, None));
+                    }
+                    ExprKind::EnvironmentCall(call) => {
+                        let reply = call.failures.as_ref().and_then(|plan| plan.late_reply);
+                        messages.extend(reply.map(|message| (message, None)));
                     }
                     ExprKind::GenServerRequest(request) => {
                         messages.insert((request.message, Some(request.kind.tag().into())));
@@ -5730,7 +5834,7 @@ fn lower_functions<'a>(
             }
         }
         if analyzer.recursive.is_empty() {
-            return Ok(analyzer);
+            break analyzer;
         }
 
         // A recursive call can be analyzed using only its base clause. Rebuild
@@ -5748,7 +5852,7 @@ fn lower_functions<'a>(
             });
         }
         let Some((target, call)) = mismatches.first_key_value() else {
-            return Ok(analyzer);
+            break analyzer;
         };
         remaining -= 1;
         if remaining == 0 {
@@ -5787,7 +5891,11 @@ fn lower_functions<'a>(
         }
         shapes = analyzer.shapes;
         return_layouts = analyzer.return_layouts;
+    };
+    if let Some(diagnostic) = analyzer.env.unknown_application.take() {
+        return Err(diagnostic);
     }
+    Ok(analyzer)
 }
 
 struct RecursiveMapReturn {
@@ -5830,6 +5938,8 @@ struct Analyzer<'a> {
     env: app_env::EnvState,
     env_layouts: BTreeMap<app_env::EnvKey, Type>,
     env_deletions: BTreeSet<app_env::EnvKey>,
+    env_lifecycle: BTreeSet<String>,
+    env_controller: bool,
     lowered: BTreeMap<FunctionId, LoweredFunction>,
     instances: BTreeMap<FunctionId, BTreeMap<InstanceKey, FunctionId>>,
     next_instance: usize,
@@ -8107,6 +8217,9 @@ impl Analyzer<'_> {
             ExprKind::RaiseException { module, .. } => Some(Ok(module.clone())),
             ExprKind::Raise(RaiseKind::Runtime, ..) => Some(Ok("RuntimeError".to_owned())),
             ExprKind::Raise(RaiseKind::Argument, ..) => Some(Ok("ArgumentError".to_owned())),
+            ExprKind::ErlangRaise { reason, .. } if reason.bad_argument_payload().is_some() => {
+                Some(Ok("ArgumentError".to_owned()))
+            }
             ExprKind::EmptyEnumeration => Some(Ok("Enum.EmptyError".to_owned())),
             ExprKind::IntegerBinary(BinaryOp::Divide | BinaryOp::Remainder, left, right)
                 if left.ty == Type::Integer && right.ty == Type::Integer =>

@@ -408,6 +408,8 @@ impl Analyzer<'_> {
             name: key.clone(),
             layout,
             initial: None,
+            defaults: None,
+            persisted: None,
         });
         self.env.index.insert(key, cell);
         cell

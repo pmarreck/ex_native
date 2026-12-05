@@ -71,6 +71,7 @@ pub struct ApplicationPlan {
 
 pub struct ApplicationTree {
     pub app: String,
+    pub load_before: Vec<String>,
     pub callback: Option<ApplicationCallback>,
 }
 
@@ -103,6 +104,7 @@ impl Analyzer<'_> {
             ty: Type::Atom,
             kind: ExprKind::Atom(name),
         };
+        let mut selected = None;
         let value = match (query, arguments.as_slice()) {
             (MetadataQuery::Owner | MetadataQuery::ErlangOwner, [module]) => {
                 let module = literal(module)?;
@@ -110,7 +112,10 @@ impl Analyzer<'_> {
                     .application_specs
                     .iter()
                     .find(|spec| spec.modules.contains(&module))
-                    .map(|spec| atom(format!("{module}.application"), spec.app.clone()))
+                    .map(|spec| {
+                        selected = Some(spec.app.as_str());
+                        atom(format!("{module}.application"), spec.app.clone())
+                    })
             }
             (MetadataQuery::Spec | MetadataQuery::ErlangSpec, [app, key]) => {
                 let app = literal(app)?;
@@ -131,7 +136,10 @@ impl Analyzer<'_> {
                     .iter()
                     .find(|spec| spec.app == app)
                 {
-                    Some(spec) => self.application_property(spec, &key, query, span)?,
+                    Some(spec) => {
+                        selected = Some(spec.app.as_str());
+                        self.application_property(spec, &key, query, span)?
+                    }
                     None => None,
                 }
             }
@@ -148,6 +156,7 @@ impl Analyzer<'_> {
                         ExprKind::Atom(if query.erlang() { "undefined" } else { "nil" }.into()),
                     ));
                 };
+                selected = Some(spec.app.as_str());
                 let mut entries = Vec::with_capacity(METADATA_KEYS.len());
                 for &key in METADATA_KEYS {
                     if key == "env" && !query.erlang() {
@@ -179,17 +188,30 @@ impl Analyzer<'_> {
             _ => unreachable!("application metadata adapter arity"),
         };
         let erlang = query.erlang();
-        Ok(match value {
+        let missing = || {
+            atom(
+                "application.metadata.absent".into(),
+                if erlang { "undefined" } else { "nil" }.into(),
+            )
+        };
+        let (ty, kind) = match value {
             Some(value) if erlang => (
                 self.shapes.tuple(vec![Type::Atom, value.ty]),
                 ExprKind::Tuple(vec![atom(format!("{}.ok", value.id), "ok".into()), value]),
             ),
             Some(value) => (value.ty, value.kind),
-            None => (
-                Type::Atom,
-                ExprKind::Atom(if erlang { "undefined" } else { "nil" }.into()),
-            ),
-        })
+            None => return Ok((Type::Atom, missing().kind)),
+        };
+        let Some(app) = selected else {
+            return Ok((ty, kind));
+        };
+        let present = TypedExpr {
+            id: format!("application.{app}.metadata"),
+            span: span.clone(),
+            ty,
+            kind,
+        };
+        Ok(self.guard_loaded_metadata(app, present, missing()))
     }
 
     fn application_property(
@@ -250,13 +272,14 @@ impl Analyzer<'_> {
             &mut BTreeSet::new(),
             &mut BTreeSet::new(),
             &mut ordered,
+            &mut Vec::new(),
         )
         .map_err(|message| self.reject("EXN-APP", message, span))?;
 
         let mut applications = Vec::with_capacity(ordered.len());
         let mut start_errors = BTreeSet::new();
         let mut callback_arguments = vec![Type::Atom];
-        for spec in ordered {
+        for (spec, load_before) in ordered {
             let callback = spec
                 .start
                 .as_ref()
@@ -293,6 +316,7 @@ impl Analyzer<'_> {
                 .transpose()?;
             applications.push(ApplicationTree {
                 app: spec.app.clone(),
+                load_before: load_before.into_iter().map(str::to_owned).collect(),
                 callback,
             });
         }
@@ -364,12 +388,15 @@ impl Analyzer<'_> {
     }
 }
 
+type OrderedApplication<'a> = (&'a ApplicationSpec, Vec<&'a str>);
+
 fn dependency_order<'a>(
     app: &str,
     specs: &'a [ApplicationSpec],
     visiting: &mut BTreeSet<String>,
     visited: &mut BTreeSet<String>,
-    ordered: &mut Vec<&'a ApplicationSpec>,
+    ordered: &mut Vec<OrderedApplication<'a>>,
+    pending_loads: &mut Vec<&'a str>,
 ) -> Result<(), String> {
     // Native runtime primitives are available at program startup.
     if matches!(app, "kernel" | "stdlib" | "elixir") || visited.contains(app) {
@@ -382,11 +409,14 @@ fn dependency_order<'a>(
         .iter()
         .find(|spec| spec.app == app)
         .ok_or_else(|| format!("missing .app specification for :{app}"))?;
+    pending_loads.push(&spec.app);
     for dependency in &spec.dependencies {
-        dependency_order(dependency, specs, visiting, visited, ordered)?;
+        dependency_order(dependency, specs, visiting, visited, ordered, pending_loads)?;
     }
     visiting.remove(app);
     visited.insert(app.to_owned());
-    ordered.push(spec);
+    // OTP makes resource data available on the way down and starts
+    // callbacks on the way back up through the dependency graph.
+    ordered.push((spec, std::mem::take(pending_loads)));
     Ok(())
 }

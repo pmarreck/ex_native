@@ -4283,7 +4283,7 @@
       taskYieldIgnoreApp = applicationTargetWith "actor" ./tests/stdlib/native "task_yield_ignore"
         "NativeTaskYieldIgnoreContract.main/0" { actorVendor = actorBigintVendor; };
       taskYieldManyApp = applicationTargetWith "actor" ./tests/stdlib/native "task_yield_many"
-        "NativeTaskYieldManyContract.main/0" { actorVendor = actorBigintVendor; };
+        "NativeTaskYieldManyContract.main/0" { actorVendor = actorBigintVendor; ryu = floatShort; };
       taskYieldIgnoreEvidence = pkgs.runCommand "exnative-task-yield-ignore-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -4291,12 +4291,19 @@
       } ''
         mkdir "$out"
         compare_yields() {
-          local label=$1 source=$2 entry=$3 program=$4
+          local label=$1 source=$2 entry=$3 program=$4 completion=''${5-}
+          mkdir -p "$out/$label-beam"
+          ERL_FLAGS="+S 1:1" timeout 120 elixirc -o "$out/$label-beam" "$source" \
+            > "$out/$label-compile.stdout" 2> "$out/$label-compile.stderr"
+          test ! -s "$out/$label-compile.stderr"
           for workers in 1 2 4; do
             prefix="$out/$label$workers"
-            ERL_FLAGS="+S $workers:$workers" timeout 120 elixir -r "$source" \
+            ERL_FLAGS="+S $workers:$workers" timeout 120 elixir -pa "$out/$label-beam" \
               -e "$entry" > "$prefix.beam" 2> "$prefix.beam.stderr"
             test ! -s "$prefix.beam.stderr"
+            if [[ -n "$completion" ]]; then
+              test "$(tail -n 1 "$prefix.beam")" = "$completion"
+            fi
             if ! timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" "$program" \
               > "$prefix.native" 2> "$prefix.native.stderr" || [[ -s "$prefix.native.stderr" ]]; then
               cat "$prefix.native.stderr" >&2
@@ -4308,7 +4315,7 @@
         compare_yields "" ${./tests/stdlib/native/task_yield_ignore.ex} \
           'NativeTaskYieldIgnoreContract.main()' ${taskYieldIgnoreApp}
         compare_yields many- ${./tests/stdlib/native/task_yield_many.ex} \
-          'NativeTaskYieldManyContract.main()' ${taskYieldManyApp}
+          'NativeTaskYieldManyContract.main()' ${taskYieldManyApp} completed
         report=${taskYieldIgnoreApp.src}/reachability.json
         jq -e '
           .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and

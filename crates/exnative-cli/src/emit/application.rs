@@ -16,7 +16,17 @@ pub(super) fn start<'a>(
     let shapes = representation.shapes;
     rust.push_str("{ use actor_runtime::{application, supervisor}; let _specs = vec![");
     for app in &plan.applications {
-        write!(rust, "application::Spec {{ app: {:?}, tree: ", app.app).unwrap();
+        let load_before = if representation.application_lifecycle {
+            app.load_before.as_slice()
+        } else {
+            &[]
+        };
+        write!(
+            rust,
+            "application::Spec {{ app: {:?}, load_before: &{load_before:?}, tree: ",
+            app.app
+        )
+        .unwrap();
         if let Some(callback) = &app.callback {
             rust.push_str("Some(");
             supervisor::emit_child(
@@ -46,7 +56,17 @@ pub(super) fn start<'a>(
         result,
         shapes,
     );
-    write!(rust, "]; match NATIVE_APPLICATIONS.ensure_started(_actor, _specs, actor_runtime::ApplicationMode::{mode}, {signals}).await? {{ Ok(started) => {success}, Err(failure) => match failure.app {{ ").unwrap();
+    let prepare = if representation.application_lifecycle {
+        "exn_app_prepare"
+    } else {
+        "|_| Ok(())"
+    };
+    let controller = if representation.environment_controller {
+        ", &APPLICATION_ENVIRONMENT_CONTROLLER"
+    } else {
+        ""
+    };
+    write!(rust, "]; match NATIVE_APPLICATIONS.ensure_started(_actor, _specs, actor_runtime::ApplicationMode::{mode}, {signals}, {prepare}{controller}).await? {{ Ok(started) => {success}, Err(failure) => match failure.app {{ ").unwrap();
     let Some(Shape::Tuple(failure)) = shapes.get(plan.failure) else {
         unreachable!()
     };

@@ -4,8 +4,18 @@
 //! .app defaults overridden by the loaded configuration. Every application
 //! and key named by a reached call becomes a typed cell. A cell's storage
 //! layout is the union of its configured value and every value a reached
-//! `Application.put_env/3` stores; the analysis driver refines these layouts
+//! environment write stores; the analysis driver refines these layouts
 //! to a fixed point the same way it refines actor message layouts.
+
+mod batch;
+mod controller;
+mod lifecycle;
+mod snapshot;
+
+pub use controller::{
+    EnvironmentCall, EnvironmentFailures, EnvironmentOption, EnvironmentPersistence,
+};
+pub use lifecycle::ApplicationLifecycle;
 
 use super::dictionary::DictionaryKey;
 use super::pattern::{CaseClause, MatchFailure};
@@ -31,11 +41,13 @@ pub enum EnvOp {
     ErlangGetAll,
     Fetch,
     FetchBang,
-    Put,
-    ErlangPut,
-    Delete,
-    ErlangDelete,
-    Load,
+    Put { erlang: bool, options: bool },
+    Batch { erlang: bool, options: bool },
+    Delete { erlang: bool, options: bool },
+    Load { erlang: bool },
+    Unload { erlang: bool },
+    Suspend,
+    Resume,
 }
 
 impl EnvOp {
@@ -46,9 +58,20 @@ impl EnvOp {
             ("get_all_env", 1) => Self::GetAll,
             ("fetch_env", 2) => Self::Fetch,
             ("fetch_env!", 2) => Self::FetchBang,
-            ("put_env", 3) => Self::Put,
-            ("delete_env", 2) => Self::Delete,
-            ("load", 1) => Self::Load,
+            ("put_env", 3 | 4) => Self::Put {
+                erlang: false,
+                options: arity == 4,
+            },
+            ("put_all_env", 1 | 2) => Self::Batch {
+                erlang: false,
+                options: arity == 2,
+            },
+            ("delete_env", 2 | 3) => Self::Delete {
+                erlang: false,
+                options: arity == 3,
+            },
+            ("load", 1) => Self::Load { erlang: false },
+            ("unload", 1) => Self::Unload { erlang: false },
             _ => return None,
         })
     }
@@ -63,11 +86,30 @@ impl EnvOp {
             Self::ErlangGetAll => "application.get_all_env/1",
             Self::Fetch => "Application.fetch_env/2",
             Self::FetchBang => "Application.fetch_env!/2",
-            Self::Put => "Application.put_env/3",
-            Self::ErlangPut => "application.set_env/3",
-            Self::Delete => "Application.delete_env/2",
-            Self::ErlangDelete => "application.unset_env/2",
-            Self::Load => "Application.load/1",
+            Self::Put { erlang, options } => match (erlang, options) {
+                (false, false) => "Application.put_env/3",
+                (false, true) => "Application.put_env/4",
+                (true, false) => "application.set_env/3",
+                (true, true) => "application.set_env/4",
+            },
+            Self::Batch { erlang, options } => match (erlang, options) {
+                (false, false) => "Application.put_all_env/1",
+                (false, true) => "Application.put_all_env/2",
+                (true, false) => "application.set_env/1",
+                (true, true) => "application.set_env/2",
+            },
+            Self::Delete { erlang, options } => match (erlang, options) {
+                (false, false) => "Application.delete_env/2",
+                (false, true) => "Application.delete_env/3",
+                (true, false) => "application.unset_env/2",
+                (true, true) => "application.unset_env/3",
+            },
+            Self::Load { erlang: false } => "Application.load/1",
+            Self::Load { erlang: true } => "application.load/1",
+            Self::Unload { erlang: false } => "Application.unload/1",
+            Self::Unload { erlang: true } => "application.unload/1",
+            Self::Suspend => "sys.suspend/1",
+            Self::Resume => "sys.resume/1",
         }
     }
 }
@@ -78,6 +120,8 @@ pub struct EnvCell {
     pub layout: Type,
     /// The configured starting value, typed by its own layout.
     pub initial: Option<TypedExpr>,
+    pub defaults: Option<TypedExpr>,
+    pub persisted: Option<TypedExpr>,
 }
 
 #[derive(Default)]
@@ -86,6 +130,9 @@ pub struct EnvState {
     pub index: BTreeMap<EnvKey, usize>,
     pub writes: BTreeMap<EnvKey, BTreeSet<Type>>,
     pub deletions: BTreeSet<EnvKey>,
+    pub unknown_application: Option<Diagnostic>,
+    pub lifecycle: BTreeSet<String>,
+    pub controller: bool,
 }
 
 impl Analyzer<'_> {
@@ -97,6 +144,12 @@ impl Analyzer<'_> {
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let mut args = args.into_iter();
         let app_arg = args.next().expect("resolved application argument");
+        if let EnvOp::Batch { .. } = op {
+            return self.lower_environment_batch(op, app_arg, args.next(), span);
+        }
+        if matches!(op, EnvOp::Suspend | EnvOp::Resume) {
+            return self.control_application_environment(op, &app_arg);
+        }
         let ExprKind::Atom(app) = &app_arg.kind else {
             return Err(self.reject(
                 "EXN-TYPE",
@@ -109,7 +162,29 @@ impl Analyzer<'_> {
             let snapshot = self.application_env_snapshot(&app, op.name(), span)?;
             return Ok((snapshot.ty, snapshot.kind));
         }
-        if !self.project.applications.contains(&app) {
+        let project_app = self.project.applications.contains(&app);
+        let unknown_application = || {
+            self.reject(
+                "EXN-CALL",
+                format!(
+                    "{} names application :{app}, which is not part of this Mix project",
+                    op.name()
+                ),
+                &app_arg.span,
+            )
+        };
+        if matches!(op, EnvOp::Load { .. } | EnvOp::Unload { .. }) {
+            return self.application_lifecycle(op, app, span);
+        }
+        let mutation = matches!(op, EnvOp::Put { .. } | EnvOp::Delete { .. });
+        if !project_app
+            && !mutation
+            && !self
+                .env_layouts
+                .keys()
+                .chain(self.env.writes.keys())
+                .any(|key| matches!(key, EnvKey::Application(name, _) if name == &app))
+        {
             if op == EnvOp::ErlangGet {
                 let key = args.next().expect("resolved key");
                 let undefined = TypedExpr {
@@ -125,19 +200,16 @@ impl Analyzer<'_> {
                 let default = args.next().expect("resolved default");
                 return Ok((default.ty, ExprKind::Block(vec![key, default])));
             }
-            return Err(self.reject(
-                "EXN-CALL",
-                format!(
-                    "{} names application :{app}, which is not part of this Mix project",
-                    op.name()
-                ),
-                &app_arg.span,
-            ));
+            // A later expression can give this app an environment. The driver
+            // reports the missing app after environment layouts stabilize.
+            if self.env.unknown_application.is_none() {
+                let diagnostic = unknown_application();
+                self.env.unknown_application = Some(diagnostic);
+            }
         }
-        if op == EnvOp::Load {
-            return Ok(self.already_loaded(app, span));
+        if project_app {
+            self.require_native_runtime_config(op.name(), span)?;
         }
-        self.require_native_runtime_config(op.name(), span)?;
         let key_arg = args.next().expect("resolved application environment key");
         let ExprKind::Atom(key) = &key_arg.kind else {
             return Err(self.reject(
@@ -160,6 +232,8 @@ impl Analyzer<'_> {
             || self.env_layouts.contains_key(&env_key);
         let stored = configured || written;
         let always_set = configured
+            && !self.env_lifecycle.contains(&app)
+            && !self.env.lifecycle.contains(&app)
             && !self.env_deletions.contains(&env_key)
             && !self.env.deletions.contains(&env_key);
         let value = TypedExpr {
@@ -175,28 +249,26 @@ impl Analyzer<'_> {
             kind: ExprKind::Atom("nil".into()),
         };
         Ok(match op {
-            EnvOp::Put | EnvOp::ErlangPut => {
+            EnvOp::Put { .. } => {
                 let value = args.next().expect("resolved application environment value");
                 self.env.writes.entry(env_key).or_default().insert(value.ty);
-                (
-                    Type::Atom,
-                    ExprKind::EnvWrite {
-                        cell,
-                        layout,
-                        value: Some(Box::new(value)),
-                    },
-                )
+                return self.lower_environment_update(
+                    op,
+                    (cell, layout),
+                    Some(value),
+                    args.next(),
+                    &key_arg,
+                );
             }
-            EnvOp::Delete | EnvOp::ErlangDelete => {
+            EnvOp::Delete { .. } => {
                 self.env.deletions.insert(env_key);
-                (
-                    Type::Atom,
-                    ExprKind::EnvWrite {
-                        cell,
-                        layout,
-                        value: None,
-                    },
-                )
+                return self.lower_environment_update(
+                    op,
+                    (cell, layout),
+                    None,
+                    args.next(),
+                    &key_arg,
+                );
             }
             EnvOp::Get | EnvOp::GetDefault | EnvOp::ErlangGetDefault => {
                 let default = match op {
@@ -324,7 +396,15 @@ impl Analyzer<'_> {
                     },
                 )
             }
-            EnvOp::Load | EnvOp::GetAll | EnvOp::ErlangGetAll => unreachable!("handled above"),
+            EnvOp::Load { .. }
+            | EnvOp::Unload { .. }
+            | EnvOp::GetAll
+            | EnvOp::ErlangGetAll
+            | EnvOp::Batch { .. }
+            | EnvOp::Suspend
+            | EnvOp::Resume => {
+                unreachable!("handled above")
+            }
         })
     }
 
@@ -346,86 +426,6 @@ impl Analyzer<'_> {
             format!("{operation} would miss values from {path}, which cannot be evaluated natively: {reason}"),
             span,
         ))
-    }
-
-    pub(super) fn application_env_snapshot(
-        &mut self,
-        app: &str,
-        operation: &str,
-        span: &Span,
-    ) -> Result<TypedExpr, Diagnostic> {
-        let keys = if self.project.applications.iter().any(|name| name == app) {
-            self.require_native_runtime_config(operation, span)?;
-            self.project
-                .application_env
-                .iter()
-                .filter(|entry| entry.app == app)
-                .map(|entry| entry.key.clone())
-                .chain(
-                    self.env_layouts
-                        .keys()
-                        .chain(self.env.writes.keys())
-                        .filter_map(|key| match key {
-                            EnvKey::Application(owner, name) if owner == app => Some(name.clone()),
-                            _ => None,
-                        }),
-                )
-                .collect::<BTreeSet<_>>()
-        } else {
-            BTreeSet::new()
-        };
-        let mut entries = Vec::with_capacity(keys.len());
-        for key in keys {
-            let cell = self.environment_cell(app.to_owned(), key.clone())?;
-            let layout = self.env.cells[cell].layout;
-            let pair = self.shapes.tuple(vec![Type::Atom, layout]);
-            entries.push((key, cell, layout, pair));
-        }
-        let element =
-            (!entries.is_empty()).then(|| self.shapes.union(entries.iter().map(|entry| entry.3)));
-        let list = self.shapes.list(element);
-        let typed = |id, ty, kind| TypedExpr {
-            id,
-            span: span.clone(),
-            ty,
-            kind,
-        };
-        let list_kind = |items| ExprKind::List { items, tail: None };
-        let mut snapshot = typed(
-            format!("application.{app}.env.end"),
-            list,
-            list_kind(Vec::new()),
-        );
-        for (key, cell, layout, pair) in entries.into_iter().rev() {
-            let id = format!("application.{app}.env.{key}");
-            let pair = typed(
-                format!("{id}.pair"),
-                pair,
-                ExprKind::Tuple(vec![
-                    typed(format!("{id}.key"), Type::Atom, ExprKind::Atom(key)),
-                    typed(format!("{id}.value"), layout, ExprKind::EnvValue),
-                ]),
-            );
-            let entry = typed(
-                id.clone(),
-                list,
-                ExprKind::EnvRead {
-                    cell,
-                    present: Box::new(typed(format!("{id}.present"), list, list_kind(vec![pair]))),
-                    absent: Some(Box::new(typed(
-                        format!("{id}.absent"),
-                        list,
-                        list_kind(Vec::new()),
-                    ))),
-                },
-            );
-            snapshot = typed(
-                format!("{id}.entries"),
-                list,
-                ExprKind::ListAppend(Box::new(entry), Box::new(snapshot)),
-            );
-        }
-        Ok(snapshot)
     }
 
     /// The cell for an application and key, created on first use with the
@@ -450,17 +450,39 @@ impl Analyzer<'_> {
             Some(entry) => Some(self.expression(&entry.value, &caller, &[])?),
             None => None,
         };
-        let layout = match (self.env_layouts.get(&env_key), &initial) {
-            (Some(&layout), _) => layout,
-            (None, Some(initial)) => initial.ty,
-            // Only stores can give this cell a value; the driver refines it.
-            (None, None) => Type::Atom,
+        let (defaults, persisted) = if self.env_lifecycle.contains(&app) {
+            let spec = project
+                .application_specs
+                .iter()
+                .find(|spec| spec.app == app)
+                .expect("lifecycle requires a bundled application resource");
+            let defaults = spec
+                .defaults
+                .get(&key)
+                .map(|value| self.expression(value, &caller, &[]))
+                .transpose()?;
+            let persisted = spec
+                .persisted
+                .get(&key)
+                .map(|value| self.expression(value, &caller, &[]))
+                .transpose()?;
+            (defaults, persisted)
+        } else {
+            (None, None)
         };
+        let layout = self
+            .env_layouts
+            .get(&env_key)
+            .copied()
+            .or_else(|| initial.as_ref().map(|initial| initial.ty))
+            .unwrap_or(Type::Atom);
         let cell = self.env.cells.len();
         self.env.cells.push(EnvCell {
             name: env_key.clone(),
             layout,
             initial,
+            defaults,
+            persisted,
         });
         self.env.index.insert(env_key, cell);
         Ok(cell)
@@ -489,15 +511,20 @@ impl Analyzer<'_> {
     /// keep their configured layout without another pass.
     pub(super) fn refined_environment(&mut self) -> BTreeMap<EnvKey, Type> {
         let mut layouts = BTreeMap::new();
-        for (key, writes) in &self.env.writes {
-            let cell = self.env.index[key];
-            let mut members: Vec<Type> = self.env.cells[cell]
+        for cell in &self.env.cells {
+            let writes = self.env.writes.get(&cell.name);
+            if writes.is_none() && cell.defaults.is_none() && cell.persisted.is_none() {
+                continue;
+            }
+            let members = cell
                 .initial
                 .iter()
+                .chain(&cell.defaults)
+                .chain(&cell.persisted)
                 .map(|initial| initial.ty)
-                .collect();
-            members.extend(writes.iter().copied());
-            layouts.insert(key.clone(), members);
+                .chain(writes.into_iter().flatten().copied())
+                .collect::<Vec<_>>();
+            layouts.insert(cell.name.clone(), members);
         }
         layouts
             .into_iter()

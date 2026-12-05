@@ -130,10 +130,19 @@ defmodule ExNative.Frontend.Exchange do
       end
 
     application_specs =
-      for {app, path, dependencies, callback, metadata} <- project.application_specs do
+      for {app, path, dependencies, callback, metadata, defaults} <- project.application_specs do
+        persisted =
+          for {^app, key, value} <- project.persistent_application_env, into: %{} do
+            {Atom.to_string(key), environment_value("persistent_application_env.#{app}.#{key}", value, file)}
+          end
+
         %{app: Atom.to_string(app), dependencies: Enum.map(dependencies, &Atom.to_string/1),
+          included: Enum.map(Keyword.get(metadata, :included_applications, []), &Atom.to_string/1),
           start: application_start(app, callback, path),
           modules: Enum.map(Keyword.get(metadata, :modules, []), &Atom.to_string/1),
+          defaults: Map.new(for {key, value} <- defaults, is_atom(key), do:
+            {Atom.to_string(key), environment_value("application_defaults.#{app}.#{key}", value, path)}),
+          persisted: persisted,
           metadata: Map.new(metadata, fn {key, value} ->
             id = "application_specs.#{app}.property.#{key}"
             {Atom.to_string(key), expression(Macro.escape(value), id, path, nil)}
@@ -175,11 +184,11 @@ defmodule ExNative.Frontend.Exchange do
   defp loader_name(module), do: module |> Atom.to_string() |> String.replace_prefix("Elixir.", "")
 
   defp environment_entry(app, key, value, file) do
-    %{app: Atom.to_string(app), key: Atom.to_string(key), value: environment_value(app, key, value, file)}
+    %{app: Atom.to_string(app), key: Atom.to_string(key),
+      value: environment_value("application_env.#{app}.#{key}", value, file)}
   end
 
-  defp environment_value(app, key, value, file) do
-    id = "application_env.#{app}.#{key}"
+  defp environment_value(id, value, file) do
     try do
       expression(Macro.escape(value), id, file, nil)
     rescue
@@ -559,8 +568,24 @@ defmodule ExNative.Frontend.Exchange do
   defp needed?(module, definitions) do
     case module do
       "String.Chars." <> target -> referenced?(definitions, module) or referenced?(definitions, target)
+      "proplists" -> referenced?(definitions, module) or application_environment_options?(definitions)
       _ -> referenced?(definitions, module)
     end
+  end
+
+  defp application_environment_options?(definitions) do
+    calls = [
+      {"Application", "put_env", 4},
+      {"Application", "put_all_env", 2},
+      {"Application", "delete_env", 3},
+      {"application", "set_env", 4},
+      {"application", "set_env", 2},
+      {"application", "unset_env", 3}
+    ]
+
+    Enum.any?(calls, fn {module, name, arity} ->
+      Enum.any?(definitions, &function_reference?(&1.implementation, module, name, arity))
+    end)
   end
 
   defp referenced?(definitions, module),

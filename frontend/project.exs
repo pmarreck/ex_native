@@ -60,11 +60,17 @@ defmodule ExNative.Frontend.Project do
           ExNative.Frontend.MacroTracer.start()
           Mix.Project.in_project(:exnative_capture, Path.expand(path), fn _project ->
             Mix.Task.run("loadconfig")
+            persistent_env = Mix.Tasks.Loadconfig.read_compile()
             arguments = ["--return-errors", "--no-listeners", "--tracer", inspect(ExNative.Frontend.MacroTracer)]
             {compilation, trace} = OriginalMacroEvidence.capture(fn -> Mix.Task.run("compile", arguments) end)
             case compilation do
               {status, diagnostics} when status in [:ok, :noop] ->
                 {modules, applications, application_specs, runtime} = modules(path, entry, trace)
+                persistent_env =
+                  for {app, env} <- persistent_env, app in applications, {key, value} <- env,
+                      is_atom(key),
+                      do: {app, key, value}
+
                 project =
                   Map.merge(
                     %{
@@ -73,6 +79,7 @@ defmodule ExNative.Frontend.Project do
                       applications: applications,
                       application_specs: application_specs,
                       application_env: environment(applications),
+                      persistent_application_env: persistent_env,
                       macros: ExNative.Frontend.MacroTracer.expansions()
                     },
                     runtime
@@ -214,7 +221,8 @@ defmodule ExNative.Frontend.Project do
           :undefined -> []
         end
 
-      {app, file, Keyword.get(properties, :applications, []), Keyword.get(properties, :mod), metadata}
+      {app, file, Keyword.get(properties, :applications, []), Keyword.get(properties, :mod),
+       metadata, Keyword.get(properties, :env, [])}
     end
   end
 
@@ -305,7 +313,7 @@ defmodule ExNative.Frontend.Project do
     root_functions =
       for module <- root_modules, {name, arity} <- Map.keys(graph[module].definitions), do: {module, name, arity}
     callbacks =
-      for {_app, _file, _dependencies, {module, _args}, _metadata} <- application_specs,
+      for {_app, _file, _dependencies, {module, _args}, _metadata, _env} <- application_specs,
           Map.has_key?(graph, module),
           mfa <- Reach.public(module, graph),
           do: mfa

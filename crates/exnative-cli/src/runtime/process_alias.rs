@@ -16,6 +16,7 @@ struct AliasRecord<M> {
 struct AliasRegistry<M> {
     records: BTreeMap<NonZeroU64, AliasRecord<M>>,
     by_owner: BTreeMap<u64, BTreeSet<NonZeroU64>>,
+    controller_monitors: BTreeMap<u64, BTreeSet<NonZeroU64>>,
 }
 
 impl<M> AliasRegistry<M> {
@@ -23,6 +24,7 @@ impl<M> AliasRegistry<M> {
         Self {
             records: BTreeMap::new(),
             by_owner: BTreeMap::new(),
+            controller_monitors: BTreeMap::new(),
         }
     }
 
@@ -84,6 +86,20 @@ impl<M> AliasRegistry<M> {
         }
     }
 
+    fn demonitor_controller(&mut self, id: NonZeroU64, actor: ActorId) -> bool {
+        let Some(monitors) = self.controller_monitors.get_mut(&actor.process) else {
+            return false;
+        };
+        if !monitors.remove(&id) {
+            return false;
+        }
+        if monitors.is_empty() {
+            self.controller_monitors.remove(&actor.process);
+        }
+        self.revoke(id, actor);
+        true
+    }
+
     fn remove(&mut self, id: NonZeroU64, owner: u64) {
         self.records.remove(&id);
         if let Some(ids) = self.by_owner.get_mut(&owner) {
@@ -101,6 +117,7 @@ impl<M> AliasRegistry<M> {
     }
 
     fn remove_owner(&mut self, owner: ActorId) {
+        self.controller_monitors.remove(&owner.process);
         if let Some(ids) = self.by_owner.remove(&owner.process) {
             for id in ids {
                 self.records.remove(&id);
@@ -134,23 +151,46 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         let Some(id) = NonZeroU64::new(reference.value) else {
             return;
         };
-        let destination = self
-            .system
-            .aliases
-            .lock()
-            .unwrap()
-            .destination(id, priority);
-        // Release the alias table before taking the destination mailbox lock.
-        // An unalias may prevent delivery until the destination admits the signal.
-        if let Some((destination, priority)) = destination {
-            destination.enqueue(|accepted| Message {
-                accepted,
-                value,
-                alias: Some(id),
-                priority,
-                monitor: None,
-            });
+        post_alias(&self.system.aliases, id, value, priority);
+    }
+
+    pub fn controller_reply_alias(
+        &self,
+    ) -> io::Result<(ActorReference, impl FnOnce(M) + Send + 'static)>
+    where
+        M: Send + 'static,
+    {
+        let reference = self.make_ref()?;
+        let id = NonZeroU64::new(reference.value).expect("actor references are nonzero");
+        let aliases = self.system.aliases.clone();
+        {
+            let mut registry = aliases.lock().unwrap();
+            registry.insert(id, self.endpoint.clone(), AliasMode::Explicit, false, None);
+            // The controller monitor survives explicit revocation of its reply alias.
+            registry
+                .controller_monitors
+                .entry(self.pid().process)
+                .or_default()
+                .insert(id);
         }
+        Ok((reference, move |value| {
+            post_alias(&aliases, id, value, false)
+        }))
+    }
+}
+
+fn post_alias<M>(aliases: &Mutex<AliasRegistry<M>>, id: NonZeroU64, value: M, priority: bool) {
+    let destination = aliases.lock().unwrap().destination(id, priority);
+    // Release the alias table before taking the destination mailbox lock.
+    // An unalias may prevent delivery until the destination admits the signal.
+    if let Some((destination, priority)) = destination {
+        destination.enqueue(|accepted| Message {
+            accepted,
+            value,
+            alias: Some(id),
+            priority,
+            monitor: None,
+        });
     }
 }
 

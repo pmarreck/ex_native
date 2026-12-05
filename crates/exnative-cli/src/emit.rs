@@ -120,6 +120,7 @@ pub(crate) const ACTOR_CAPABILITY_FEATURES: &[&str] = &[
     "tcp",
     "udp",
     "actor-aliases",
+    "application-environment-controller",
     "actor-timers",
     "actor-ets",
     "actor-raw-file",
@@ -144,6 +145,10 @@ struct Representation<'a> {
     boxed_futures: &'a BTreeSet<FunctionId>,
     asynchronous_push: bool,
     actor_context: bool,
+    application_start: bool,
+    application_lifecycle: bool,
+    environment_controller: bool,
+    inside_environment_controller: bool,
     actor_message: Option<Type>,
     ets_row: Option<Type>,
     actor_exit: Type,
@@ -562,6 +567,10 @@ pub fn package(
         boxed_futures: &program.boxed_futures,
         asynchronous_push: false,
         actor_context,
+        application_start: capabilities.contains_key("application-start"),
+        application_lifecycle: !program.application_lifecycle.is_empty(),
+        environment_controller: capabilities.contains_key("application-environment-controller"),
+        inside_environment_controller: false,
         actor_message: program.actor_message,
         ets_row: program.ets_row,
         actor_exit: program.actor_exit,
@@ -1530,6 +1539,11 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             rust.push_str(include_str!("runtime/application.rs"));
             rust.push_str("\n}\n");
         }
+        if representation.environment_controller {
+            rust.push_str("\npub mod application_controller {\n");
+            rust.push_str(include_str!("runtime/application_controller.rs"));
+            rust.push_str("\n}\n");
+        }
         if program.reachability.capabilities.contains_key("gen-server") {
             rust.push_str("\npub mod gen_server {\n");
             rust.push_str(include_str!("runtime/gen_server.rs"));
@@ -1538,6 +1552,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         rust.push_str("\n}\n");
         if application_start {
             rust.push_str("static NATIVE_APPLICATIONS: actor_runtime::application::Applications = actor_runtime::application::Applications::new();\n");
+        }
+        if representation.environment_controller {
+            rust.push_str("static APPLICATION_ENVIRONMENT_CONTROLLER: actor_runtime::application_controller::Controller = actor_runtime::application_controller::Controller::new();\n");
         }
         let await_result = if program.suspending.contains(&program.entry) {
             ".await"
@@ -1625,6 +1642,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     fs::create_dir(directory.join("src"))?;
     fs::write(directory.join("src/main.rs"), rust)?;
     let mut runtime_features = crate::runtime_alternatives::enabled_features(preference);
+    if representation.environment_controller {
+        runtime_features.push("application-environment-controller");
+    }
     if capabilities.contains_key("process-aliases") {
         runtime_features.push("actor-aliases");
     }
@@ -6472,21 +6492,23 @@ fn expression<'a>(
         ExprKind::ErlangRaise { reason, origin } => {
             rust.push_str("{ let _reason = ");
             expression(reason, indices, rust, line, mappings, representation);
+            let retained = representation
+                .match_exception_terms
+                .binary_search(&reason.ty)
+                .ok()
+                .map(|member| format!("Box::new(MatchExceptionTerm::V{member}(_reason))"));
             let error = if matches!(&reason.kind, ExprKind::Atom(name) if name == "badarith") {
                 "RuntimeError::Arithmetic".to_owned()
+            } else if let Some(payload) = reason.bad_argument_payload() {
+                let text = case::value_text("&_reason.1", payload.ty, representation);
+                let retained =
+                    retained.map_or_else(|| "None".into(), |term| format!("Some({term})"));
+                format!("RuntimeError::BadArgumentValue({text}, {retained})")
+            } else if let Some(term) = retained {
+                format!("RuntimeError::TypedErlang({term})")
             } else {
-                match representation
-                    .match_exception_terms
-                    .binary_search(&reason.ty)
-                {
-                    Ok(member) => format!(
-                        "RuntimeError::TypedErlang(Box::new(MatchExceptionTerm::V{member}(_reason)))"
-                    ),
-                    Err(_) => {
-                        let inspected = case::value_text("&_reason", reason.ty, representation);
-                        format!("RuntimeError::Erlang({inspected})")
-                    }
-                }
+                let inspected = case::value_text("&_reason", reason.ty, representation);
+                format!("RuntimeError::Erlang({inspected})")
             };
             let error = sourced_error(error, origin.as_ref(), &expr.span, representation);
             write!(rust, "; return Err({error}); }}").unwrap();
@@ -8412,16 +8434,75 @@ fn expression<'a>(
             cell,
             layout,
             value,
+            persistent,
         } => app_env::write(
             *cell,
             *layout,
             value.as_deref(),
+            *persistent,
             indices,
             rust,
             line,
             mappings,
             representation,
         ),
+        ExprKind::EnvBatchWrite {
+            cells,
+            values,
+            persistent,
+        } => app_env::batch_write(
+            cells,
+            values,
+            *persistent,
+            indices,
+            rust,
+            line,
+            mappings,
+            representation,
+        ),
+        ExprKind::EnvironmentCall(call) => {
+            app_env::controlled(call, indices, rust, line, mappings, representation)
+        }
+        ExprKind::EnvironmentArgument { index, shared } => {
+            write!(rust, "_env_arg_{index}").unwrap();
+            if *shared {
+                rust.push_str(".clone()");
+            }
+        }
+        ExprKind::EnvironmentSuspend(suspend) => {
+            write!(
+                rust,
+                "{{ APPLICATION_ENVIRONMENT_CONTROLLER.set_suspended({suspend}).await?; \"ok\" }}"
+            )
+            .unwrap();
+        }
+        ExprKind::EnvTransition {
+            app,
+            index,
+            load,
+            failure,
+        } => {
+            app_env::transition(
+                rust,
+                (app, *index, *load),
+                expr.ty,
+                *failure,
+                representation,
+            );
+        }
+        ExprKind::EnvIfLoaded {
+            index,
+            loaded,
+            unloaded,
+        } => {
+            write!(rust, "if exn_app_loaded_{index}() {{ let _metadata = ").unwrap();
+            expression(loaded, indices, rust, line, mappings, representation);
+            let present = coerce("_metadata", loaded.ty, expr.ty, representation.shapes);
+            write!(rust, "; {present} }} else {{ let _metadata = ").unwrap();
+            expression(unloaded, indices, rust, line, mappings, representation);
+            let absent = coerce("_metadata", unloaded.ty, expr.ty, representation.shapes);
+            write!(rust, "; {absent} }}").unwrap();
+        }
         ExprKind::Dictionary {
             cell,
             layout,

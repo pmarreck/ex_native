@@ -644,6 +644,12 @@ impl Proof<'_> {
             | ExprKind::ListEndpoint { .. }
             | ExprKind::EnvRead { .. }
             | ExprKind::EnvWrite { .. }
+            | ExprKind::EnvBatchWrite { .. }
+            | ExprKind::EnvTransition { .. }
+            | ExprKind::EnvIfLoaded { .. }
+            | ExprKind::EnvironmentCall(_)
+            | ExprKind::EnvironmentArgument { .. }
+            | ExprKind::EnvironmentSuspend(_)
             | ExprKind::Dictionary { .. }
             | ExprKind::TupleSet { .. }
             | ExprKind::DynamicTupleSet(_)
