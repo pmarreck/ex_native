@@ -9,6 +9,13 @@ defmodule ExNative.Native.CalendarUnix do
     universaltime()
   end
 
+  def utc_fields(unit) do
+    {:ok, {year, month, day}, {hour, minute, second}, {value, precision}} =
+      from_unix(System.os_time(unit), unit)
+
+    {year, month, day, hour, minute, second, {value, precision}}
+  end
+
   def from_unix(value, unit) when is_integer(value) do
     total = System.convert_time_unit(value, unit, :microsecond)
     min_total = -377_705_116_800_000_000

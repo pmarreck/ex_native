@@ -1360,8 +1360,47 @@ impl Adapter {
             ("exnative_bif", "calendar_valid_date", 4) => {
                 Some(Self::CalendarCallback(calendar::Callback::ValidDate))
             }
+            ("exnative_bif", "calendar_valid_time", 5) => {
+                Some(Self::CalendarCallback(calendar::Callback::ValidTime))
+            }
+            ("exnative_bif", "calendar_shift_date", 5) => {
+                Some(Self::CalendarCallback(calendar::Callback::ShiftDate))
+            }
+            ("exnative_bif", "calendar_shift_time", 6) => {
+                Some(Self::CalendarCallback(calendar::Callback::ShiftTime))
+            }
+            ("exnative_bif", "calendar_shift_naive_datetime", 9) => Some(Self::CalendarCallback(
+                calendar::Callback::ShiftNaiveDateTime,
+            )),
             ("exnative_bif", "calendar_date_to_string", 4) => {
                 Some(Self::CalendarCallback(calendar::Callback::FormatDate))
+            }
+            ("exnative_bif", "calendar_time_to_string", 5) => {
+                Some(Self::CalendarCallback(calendar::Callback::FormatTime))
+            }
+            ("exnative_bif", "calendar_day_of_week", 5) => {
+                Some(Self::CalendarCallback(calendar::Callback::DayOfWeek))
+            }
+            ("exnative_bif", "calendar_day_of_year", 4) => {
+                Some(Self::CalendarCallback(calendar::Callback::DayOfYear))
+            }
+            ("exnative_bif", "calendar_quarter_of_year", 4) => {
+                Some(Self::CalendarCallback(calendar::Callback::QuarterOfYear))
+            }
+            ("exnative_bif", "calendar_year_of_era", 4) => {
+                Some(Self::CalendarCallback(calendar::Callback::YearOfEra))
+            }
+            ("exnative_bif", "calendar_day_of_era", 4) => {
+                Some(Self::CalendarCallback(calendar::Callback::DayOfEra))
+            }
+            ("exnative_bif", "calendar_days_in_month", 3) => {
+                Some(Self::CalendarCallback(calendar::Callback::DaysInMonth))
+            }
+            ("exnative_bif", "calendar_months_in_year", 2) => {
+                Some(Self::CalendarCallback(calendar::Callback::MonthsInYear))
+            }
+            ("exnative_bif", "calendar_leap_year", 2) => {
+                Some(Self::CalendarCallback(calendar::Callback::LeapYear))
             }
             ("erlang", "binary_to_list", 1) => {
                 Some(Self::BinaryFunction("erlang.binary_to_list/1"))
@@ -12540,6 +12579,11 @@ impl Analyzer<'_> {
                     && matches!(self.shapes.get(list.ty), Some(Shape::Struct { .. }))
                 {
                     let amount = args.next().expect("resolved take amount");
+                    if matches!(self.shapes.get(list.ty), Some(Shape::Struct { module, .. }) if module == "Elixir.Date.Range")
+                    {
+                        let take = FunctionId::new("ExNative.Native.CalendarDateRange", "take", 2);
+                        return self.lower_call(take, None, vec![list, amount], span);
+                    }
                     if matches!(self.shapes.get(list.ty), Some(Shape::Struct { module, .. }) if matches!(module.as_str(), "Elixir.Stream" | "Elixir.IO.Stream"))
                     {
                         let take = FunctionId::new("ExNative.Native.EnumTake", "take", 2);

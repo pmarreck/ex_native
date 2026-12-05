@@ -19,53 +19,127 @@ defmodule ExNative.Frontend.NativeHelperSelection do
   @datetime_now [{"utc_now", 0}, {"utc_now", 1}, {"utc_now", 2},
                  {"now", 1}, {"now", 2}, {"now!", 1}, {"now!", 2}]
   @datetime_shift [{"shift_zone", 2}, {"shift_zone", 3}, {"shift_zone!", 2}, {"shift_zone!", 3}]
+  @datetime_duration_shift [{"shift", 2}, {"shift", 3}]
   @datetime_add [{"add", 2}, {"add", 3}, {"add", 4}]
-  @datetime_format [{"to_string", 1}]
+  @datetime_format [{"to_string", 1}, {"to_iso8601", 1}, {"to_iso8601", 2}, {"to_iso8601", 3}]
+  @datetime_conversion [{"convert", 2}, {"convert!", 2}]
+  @datetime_iso_in [{"from_iso8601", 1}, {"from_iso8601", 2}, {"from_iso8601", 3}]
+  @gregorian_seconds [{"from_gregorian_seconds", 1}, {"from_gregorian_seconds", 2},
+    {"from_gregorian_seconds", 3}, {"to_gregorian_seconds", 1}]
   @datetime_order [{"compare", 2}, {"before?", 2}, {"after?", 2}, {"diff", 2}, {"diff", 3}]
-  @datetime_from_naive [{"from_naive", 2}, {"from_naive", 3}]
+  @datetime_constructors [{"new", 2}, {"new", 3}, {"new", 4}, {"new!", 2}, {"new!", 3}, {"new!", 4}]
+  @datetime_from_naive @datetime_constructors ++
+    [{"from_naive", 2}, {"from_naive", 3}, {"from_naive!", 2}, {"from_naive!", 3}]
+  @datetime_projections [{"to_naive", 1}, {"to_date", 1}, {"to_time", 1}]
+  @utc_today [{"utc_today", 0}, {"utc_today", 1}]
+  @utc_now [{"utc_now", 0}, {"utc_now", 1}, {"utc_now", 2}]
   @local_time_add [{"add", 2}, {"add", 3}]
   @truncate [{"truncate", 2}]
-  @date_methods [{"new", 3}, {"new", 4}, {"new!", 3}, {"new!", 4}, {"add", 2}, {"diff", 2},
+  @iso_text [{"from_iso8601", 1}, {"from_iso8601", 2}, {"from_iso8601!", 1}, {"from_iso8601!", 2},
+    {"to_iso8601", 1}, {"to_iso8601", 2}]
+  @iso_parsers [{"parse_date", 1}, {"parse_date", 2}, {"parse_time", 1}, {"parse_time", 2},
+    {"parse_naive_datetime", 1}, {"parse_naive_datetime", 2}, {"parse_utc_datetime", 1}, {"parse_utc_datetime", 2}]
+  @iso_iodata [{"date_to_iodata", 3}, {"date_to_iodata", 4}, {"time_to_iodata", 4}, {"time_to_iodata", 5},
+    {"naive_datetime_to_iodata", 7}, {"naive_datetime_to_iodata", 8},
+    {"datetime_to_iodata", 11}, {"datetime_to_iodata", 12}]
+  @date_parts [{"day_of_week", 1}, {"day_of_week", 2}, {"day_of_year", 1}, {"quarter_of_year", 1},
+    {"year_of_era", 1}, {"day_of_era", 1}, {"days_in_month", 1}, {"months_in_year", 1},
+    {"leap_year?", 1}, {"beginning_of_month", 1}, {"end_of_month", 1}, {"beginning_of_week", 1},
+    {"beginning_of_week", 2}, {"end_of_week", 1}, {"end_of_week", 2}]
+  @iso_date_parts [{"day_of_week", 4}, {"iso_days_to_day_of_week", 2}, {"day_of_year", 3},
+    {"quarter_of_year", 3}, {"year_of_era", 1}, {"year_of_era", 3}, {"day_of_era", 3},
+    {"months_in_year", 1}, {"leap_year?", 1}]
+  @date_ranges [{"range", 2}, {"range", 3}]
+  @date_methods @utc_today ++ @date_parts ++ @date_ranges ++ [{"new", 3}, {"new", 4}, {"new!", 3}, {"new!", 4}, {"add", 2}, {"diff", 2},
     {"compare", 2}, {"before?", 2}, {"after?", 2}, {"convert", 2}, {"convert!", 2},
-    {"to_iso_days", 1}, {"to_string", 1}]
+    {"to_iso_days", 1}, {"to_string", 1}, {"from_gregorian_days", 1},
+    {"from_gregorian_days", 2}, {"to_gregorian_days", 1},
+    {"from_erl", 1}, {"from_erl", 2}, {"from_erl!", 1}, {"from_erl!", 2}, {"to_erl", 1}]
   @naive_boundaries [{"beginning_of_day", 1}, {"end_of_day", 1}]
-  @naive_time_methods @local_time_add ++ [{"convert", 2}, {"convert!", 2}, {"to_string", 1},
+  @naive_iso_in [{"from_iso8601", 1}, {"from_iso8601", 2}, {"from_iso8601!", 1}, {"from_iso8601!", 2}]
+  @naive_constructors [{"new", 2}, {"new", 6}, {"new", 7}, {"new", 8},
+    {"new!", 2}, {"new!", 6}, {"new!", 7}, {"new!", 8}]
+  @erl_datetime [{"from_erl", 1}, {"from_erl", 2}, {"from_erl", 3}, {"from_erl!", 1}, {"from_erl!", 2},
+    {"from_erl!", 3}, {"to_erl", 1}]
+  @naive_time_methods @local_time_add ++ @naive_iso_in ++ @gregorian_seconds ++ @naive_constructors ++ @erl_datetime ++ @utc_now ++
+    [{"convert", 2}, {"convert!", 2}, {"to_string", 1}, {"to_date", 1}, {"to_time", 1},
+    {"to_iso8601", 1}, {"to_iso8601", 2},
     {"compare", 2}, {"before?", 2}, {"after?", 2}, {"diff", 2}, {"diff", 3}]
   @time_units [{"diff", 2}, {"diff", 3}, {"to_seconds_after_midnight", 1}]
   @time_fractions @time_units ++ [{"compare", 2}, {"before?", 2}, {"after?", 2},
     {"convert", 2}, {"convert!", 2}, {"from_seconds_after_midnight", 1},
     {"from_seconds_after_midnight", 2}, {"from_seconds_after_midnight", 3}]
+  @time_constructors [{"new", 3}, {"new", 4}, {"new", 5}, {"new!", 3}, {"new!", 4}, {"new!", 5}]
+  @time_erl [{"from_erl", 1}, {"from_erl", 2}, {"from_erl", 3}, {"from_erl!", 1}, {"from_erl!", 2},
+    {"from_erl!", 3}, {"to_erl", 1}]
+  @time_methods @local_time_add ++ @time_fractions ++ @iso_text ++ @time_constructors ++ @time_erl ++ @utc_now ++
+    [{"to_string", 1}]
+  @iso_shifts [{"shift_date", 4}, {"shift_naive_datetime", 8}, {"shift_time", 5}]
+  @duration_shift_helpers for {module, methods} <- [
+    {"Date", [{"shift", 2}]}, {"Time", [{"shift", 2}]},
+    {"NaiveDateTime", [{"shift", 2}]}, {"DateTime", @datetime_duration_shift}
+  ], file <- ["calendar_duration.ex", "kernel_struct.ex", "calendar_iso_days.ex",
+              "calendar_iso_shift.ex", "system_time.ex"], do: {file, module, methods}
   @helpers [
     {"datetime.ex", "Calendar",
       [{"compatible_calendars?", 2}, {"get_time_zone_database", 0}, {"put_time_zone_database", 1}] ++ @truncate},
     {"calendar_iso_days.ex", "Calendar", [{"compatible_calendars?", 2}]},
-    {"datetime.ex", "DateTime", @datetime_from_naive ++ [{"convert", 2}]},
+    {"datetime.ex", "DateTime", @datetime_from_naive ++ @datetime_conversion ++ @datetime_projections},
+    {"datetime.ex", "DateTime", @datetime_duration_shift},
     {"datetime.ex", "DateTime",
-      @datetime_unix ++ @datetime_now ++ @datetime_shift ++ @datetime_order ++ @datetime_add ++ @datetime_format ++ @truncate},
+      @datetime_unix ++ @datetime_now ++ @datetime_shift ++ @datetime_order ++ @datetime_add ++ @datetime_format ++ @truncate ++ @datetime_iso_in ++ @gregorian_seconds},
     {"calendar_unix.ex", "DateTime", @datetime_from_unix ++ @datetime_now},
     {"calendar_iso_days.ex", "DateTime",
-      @datetime_unix ++ @datetime_now ++ @datetime_shift ++ @datetime_order ++ @datetime_add ++ @datetime_format},
+      @datetime_unix ++ @datetime_now ++ @datetime_shift ++ @datetime_order ++ @datetime_add ++ @datetime_format ++ @datetime_iso_in ++ @gregorian_seconds},
     {"system_time.ex", "DateTime", @datetime_unix ++ @datetime_now ++ @datetime_from_naive ++ @datetime_add ++ [{"diff", 2}, {"diff", 3}]},
     {"datetime.ex", "NaiveDateTime", @naive_time_methods ++ @naive_boundaries ++ @truncate},
     {"naive_datetime.ex", "DateTime", @datetime_from_naive},
-    {"calendar_iso_days.ex", "DateTime", @datetime_from_naive ++ [{"convert", 2}]},
+    {"date.ex", "DateTime", @datetime_constructors},
+    {"time.ex", "DateTime", @datetime_constructors},
+    {"calendar_zoned_construction.ex", "DateTime", @datetime_from_naive},
+    {"calendar_iso_days.ex", "DateTime", @datetime_from_naive ++ @datetime_conversion},
     {"calendar_iso_days.ex", "NaiveDateTime", @naive_time_methods ++ @naive_boundaries},
-    {"system_time.ex", "NaiveDateTime", @local_time_add ++ [{"diff", 2}, {"diff", 3}]},
+    {"system_time.ex", "NaiveDateTime", @local_time_add ++ @utc_now ++ [{"diff", 2}, {"diff", 3}]},
     {"datetime.ex", "Calendar.UTCOnlyTimeZoneDatabase",
       [{"time_zone_periods_from_wall_datetime", 2}, {"time_zone_period_from_utc_iso_days", 2}]},
     {"naive_datetime.ex", "NaiveDateTime", @naive_time_methods ++ @naive_boundaries ++ @truncate},
+    {"naive_datetime.ex", "NaiveDateTime", [{"shift", 2}]},
     {"datetime.ex", "Time", @truncate},
-    {"time.ex", "Time", @local_time_add ++ @time_fractions ++ @truncate},
-    {"date.ex", "Date", @date_methods},
-    {"calendar_iso_days.ex", "Date", @date_methods},
-    {"datetime.ex", "Date", @date_methods},
-    {"calendar_iso_days.ex", "Time", @local_time_add ++ @time_fractions},
-    {"system_time.ex", "Time", @local_time_add ++ @time_units},
+    {"time.ex", "Time", @time_methods ++ @truncate},
+    {"time.ex", "Time", [{"shift", 2}, {"__duration__!", 1}]},
+    {"date.ex", "Date", @date_methods ++ @iso_text},
+    {"date.ex", "Date", [{"shift", 2}, {"__duration__!", 1}]},
+    {"calendar_date_range.ex", "Date", @date_ranges},
+    {"enum_indexing.ex", "Date", @date_ranges},
+    {"calendar_date_range.ex", "Date.Range", :any},
+    {"enum_indexing.ex", "Date.Range", :any},
+    {"calendar_iso_days.ex", "Date", @date_methods ++ @iso_text},
+    {"datetime.ex", "Date", @date_methods ++ @iso_text},
+    {"calendar_iso_days.ex", "Time", @time_methods},
+    {"calendar_iso_text.ex", "Calendar.ISO", @iso_parsers ++ [{"parse_duration", 1}]},
+    {"calendar_iso_text.ex", "Duration", [{"from_iso8601", 1}, {"from_iso8601!", 1}]},
+    {"calendar_duration.ex", "Duration", [{"from_iso8601", 1}, {"from_iso8601!", 1}]},
+    {"calendar_duration.ex", "Duration", [{"new!", 1}]},
+    {"kernel_struct.ex", "Duration", [{"new!", 1}]},
+    {"calendar_duration.ex", "Calendar.ISO", [{"parse_duration", 1}]},
+    {"calendar_iso_days.ex", "Calendar.ISO", [{"parse_duration", 1}]},
+    {"calendar_iso_days.ex", "Calendar.ISO", @iso_shifts},
+    {"calendar_iso_shift.ex", "Calendar.ISO", @iso_shifts},
+    {"calendar_iso_iodata.ex", "Calendar.ISO", @iso_iodata},
+    {"calendar_iso_text.ex", "Date", @iso_text},
+    {"calendar_iso_text.ex", "Time", @iso_text},
+    {"calendar_iso_text.ex", "DateTime", @datetime_iso_in},
+    {"calendar_iso_text.ex", "NaiveDateTime", @naive_iso_in},
+    {"system_time.ex", "Time", @local_time_add ++ @time_units ++ @utc_now},
+    {"system_time.ex", "Date", @utc_today},
+    {"calendar_unix.ex", "Time", @utc_now},
+    {"calendar_unix.ex", "NaiveDateTime", @utc_now},
+    {"calendar_unix.ex", "Date", @utc_today},
     {"calendar_unix.ex", "erlang", [{"universaltime", 0}]},
     {"calendar_unix.ex", "calendar", [{"universal_time", 0}]},
     {"calendar_unix.ex", "Calendar.ISO", [{"from_unix", 2}]},
-    {"system_time.ex", "Calendar.ISO", [{"from_unix", 2}, {"iso_days_to_unit", 2}, {"shift_time_unit", 3}]},
-    {"calendar_iso_days.ex", "Calendar.ISO",
+    {"system_time.ex", "Calendar.ISO", [{"from_unix", 2}, {"iso_days_to_unit", 2}, {"shift_time_unit", 3}] ++ @iso_shifts},
+    {"calendar_iso_days.ex", "Calendar.ISO", @iso_date_parts ++
       [{"naive_datetime_to_iso_days", 7}, {"naive_datetime_from_iso_days", 1},
        {"date_to_iso_days", 3}, {"date_from_iso_days", 1}, {"days_in_month", 2},
        {"time_to_day_fraction", 4}, {"time_from_day_fraction", 1},
@@ -73,8 +147,9 @@ defmodule ExNative.Frontend.NativeHelperSelection do
        {"add_day_fraction_to_iso_days", 3}, {"shift_time_unit", 3}, {"time_unit_to_precision", 1},
        {"datetime_to_string", 11}, {"datetime_to_string", 12},
        {"naive_datetime_to_string", 7}, {"naive_datetime_to_string", 8},
+       {"time_to_string", 4}, {"time_to_string", 5}, {"valid_time?", 4},
        {"iso_days_to_beginning_of_day", 1}, {"iso_days_to_end_of_day", 1},
-       {"shift_days", 2}, {"valid_date?", 3}, {"date_to_string", 3}, {"date_to_string", 4}]},
+       {"shift_days", 2}, {"valid_date?", 3}, {"date_to_string", 3}, {"date_to_string", 4}] ++ @iso_parsers ++ @iso_iodata},
     {"kernel_struct.ex", "Kernel", [{"struct!", 1}, {"struct!", 2}]},
     {"kernel_struct.ex", "ExNative.Native.StructConstructor", [{"construct", 4}]},
     {"regex_import.ex", "Regex", [{"import", 1}]},
@@ -232,7 +307,7 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"stream_zip_pair.ex", "Stream", [{"zip", 2}, {"zip_with", 3}]},
     {"stream_zip_group.ex", "Enum", [{"zip", 1}, {"zip_with", 2}, {"zip_reduce", 3}]},
     {"stream_zip_group.ex", "Stream", [{"zip", 1}, {"zip_with", 2}]}
-  ]
+  ] ++ @duration_shift_helpers
   @modules @helpers |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
 
   def select(definitions) do

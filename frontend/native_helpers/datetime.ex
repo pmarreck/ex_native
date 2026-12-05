@@ -1,6 +1,10 @@
 defmodule ExNative.Std.DateTime do
   @moduledoc false
   @compile {:no_warn_undefined, :exnative_bif}
+  @compile {:no_warn_undefined, ExNative.Native.CalendarDurationInput}
+  @compile {:no_warn_undefined, ExNative.Native.CalendarISOFormat}
+  @compile {:no_warn_undefined, ExNative.Native.CalendarZonedConstruction}
+  alias ExNative.Native.CalendarISOFormat
   import Kernel, except: [to_string: 1]
 
   def utc_now, do: utc_now(Calendar.ISO)
@@ -42,26 +46,59 @@ defmodule ExNative.Std.DateTime do
   def from_unix(value, unit, calendar) when is_integer(value) do
     case Calendar.ISO.from_unix(value, unit) do
       {:ok, {year, month, day}, {hour, minute, second}, microsecond} ->
-        datetime = %DateTime{
-          calendar: Calendar.ISO,
-          year: year,
-          month: month,
-          day: day,
-          hour: hour,
-          minute: minute,
-          second: second,
-          microsecond: microsecond,
-          time_zone: "Etc/UTC",
-          zone_abbr: "UTC",
-          utc_offset: 0,
-          std_offset: 0
-        }
-
-        convert(datetime, calendar)
+        convert(utc_datetime(year, month, day, hour, minute, second, microsecond), calendar)
 
       {:error, reason} ->
         {:error, reason}
     end
+  end
+
+  def from_iso8601(text), do: from_iso8601(text, Calendar.ISO, :extended)
+
+  def from_iso8601(text, format) when format == :extended when format == :basic,
+    do: from_iso8601(text, Calendar.ISO, format)
+
+  def from_iso8601(text, calendar) when is_atom(calendar), do: from_iso8601(text, calendar, :extended)
+
+  def from_iso8601(text, calendar, format) do
+    case Calendar.ISO.parse_utc_datetime(text, format) do
+      {:ok, {year, month, day, hour, minute, second, {value, precision}}, offset} ->
+        datetime = utc_datetime(year, month, day, hour, minute, second, {value, precision})
+
+        case convert(datetime, calendar) do
+          {:ok, %DateTime{} = converted} -> {:ok, converted, offset}
+          {:error, :incompatible_calendars} -> {:error, :incompatible_calendars}
+        end
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp utc_datetime(year, month, day, hour, minute, second, microsecond) do
+    utc_datetime(year, month, day, hour, minute, second, microsecond, Calendar.ISO)
+  end
+
+  defp utc_datetime(year, month, day, hour, minute, second, microsecond, calendar) do
+    %DateTime{calendar: calendar, year: year, month: month, day: day,
+      hour: hour, minute: minute, second: second, microsecond: microsecond,
+      time_zone: "Etc/UTC", zone_abbr: "UTC", utc_offset: 0, std_offset: 0}
+  end
+
+  def from_gregorian_seconds(seconds), do: from_gregorian_seconds(seconds, {0, 0}, Calendar.ISO)
+
+  def from_gregorian_seconds(seconds, microsecond), do: from_gregorian_seconds(seconds, microsecond, Calendar.ISO)
+
+  def from_gregorian_seconds(seconds, {_, _} = fraction, calendar) when is_integer(seconds) do
+    {year, month, day, hour, minute, second, {value, precision}} =
+      ExNative.Native.CalendarConversion.gregorian_datetime_fields(seconds, fraction, calendar)
+
+    utc_datetime(year, month, day, hour, minute, second, {value, precision}, calendar)
+  end
+
+  def to_gregorian_seconds(%{utc_offset: utc, std_offset: std, microsecond: {microsecond, _}} = datetime) do
+    days = utc_iso_days(datetime, utc + std)
+    {ExNative.Native.CalendarConversion.gregorian_seconds(days), microsecond}
   end
 
   def from_unix!(value), do: from_unix!(value, :second, Calendar.ISO)
@@ -122,6 +159,36 @@ defmodule ExNative.Std.DateTime do
     end
   end
 
+  def shift(datetime, duration), do: shift(datetime, duration, Calendar.get_time_zone_database())
+
+  def shift(%{calendar: calendar, time_zone: "Etc/UTC"} = datetime, duration, _database) do
+    {year, month, day, hour, minute, second, fraction} = shift_wall(datetime, calendar, duration)
+
+    %DateTime{year: year, month: month, day: day, hour: hour, minute: minute,
+      second: second, microsecond: fraction, time_zone: "Etc/UTC", zone_abbr: "UTC", utc_offset: 0, std_offset: 0}
+  end
+
+  def shift(%{calendar: calendar, utc_offset: utc, std_offset: std, time_zone: zone} = datetime, duration, database) do
+    {year, month, day, hour, minute, second, {_, precision} = fraction} = shift_wall(datetime, calendar, duration)
+    days = :exnative_bif.calendar_to_iso_days(calendar, year, month, day, hour, minute, second, fraction)
+    utc_days = apply_offset(days, -(utc + std))
+
+    case shift_zone_for_utc_days(utc_days, calendar, precision, zone, database) do
+      {:ok, shifted} -> shifted
+      {:error, reason} ->
+        input = ExNative.Native.CalendarDurationInput.inspect_argument(duration)
+        message = <<"cannot shift ", inspect_calendar_input(datetime)::binary, " to ", input::binary,
+          " (with time zone database ", Kernel.inspect(database)::binary, "), reason: ", inspect_calendar_input(reason)::binary>>
+        :erlang.error(ArgumentError.exception(message))
+    end
+  end
+
+  defp shift_wall(datetime, calendar, duration) do
+    {year, month, day, hour, minute, second, fraction} = CalendarISOFormat.fields(datetime)
+    :exnative_bif.calendar_shift_naive_datetime(calendar, year, month, day, hour, minute, second,
+      fraction, Duration.new!(duration))
+  end
+
   def add(datetime, amount), do: add(datetime, amount, :second)
   def add(datetime, amount, unit), do: add(datetime, amount, unit, Calendar.get_time_zone_database())
 
@@ -168,28 +235,63 @@ defmodule ExNative.Std.DateTime do
       microsecond, zone, abbreviation, utc, std)
   end
 
+  def to_naive(%{calendar: calendar, year: year, month: month, day: day, hour: hour,
+        minute: minute, second: second, microsecond: microsecond, time_zone: _}) do
+    %NaiveDateTime{calendar: calendar, year: year, month: month, day: day,
+      hour: hour, minute: minute, second: second, microsecond: microsecond}
+  end
+
+  def to_date(%{calendar: calendar, year: year, month: month, day: day, hour: _, minute: _,
+        second: _, microsecond: _, time_zone: _}) do
+    %Date{calendar: calendar, year: year, month: month, day: day}
+  end
+
+  def to_time(%{calendar: calendar, year: _, month: _, day: _, hour: hour, minute: minute,
+        second: second, microsecond: microsecond, time_zone: _}) do
+    %Time{calendar: calendar, hour: hour, minute: minute, second: second, microsecond: microsecond}
+  end
+
+  def to_iso8601(datetime), do: to_iso8601(datetime, :extended, nil)
+  def to_iso8601(datetime, format), do: to_iso8601(datetime, format, nil)
+
+  def to_iso8601(%{calendar: Calendar.ISO} = datetime, format, offset)
+      when format == :basic when format == :extended do
+    format_iso8601(datetime, format, offset)
+  end
+
+  def to_iso8601(%{calendar: _} = datetime, format, offset)
+      when format == :basic when format == :extended do
+    format_iso8601(convert!(datetime, Calendar.ISO), format, offset)
+  end
+
+  defp format_iso8601(datetime, format, nil) do
+    %{time_zone: zone, utc_offset: utc, std_offset: std} = datetime
+    stamp = CalendarISOFormat.iso8601(CalendarISOFormat.fields(datetime), format)
+    suffix = CalendarISOFormat.offset(utc, std, zone, format)
+    <<stamp::binary, suffix::binary>>
+  end
+
+  defp format_iso8601(datetime, format, offset) when is_integer(offset) do
+    %{microsecond: {_, precision}, utc_offset: utc, std_offset: std} = datetime
+    wall = ExNative.Native.CalendarConversion.to_iso_days(datetime)
+    shifted = Calendar.ISO.add_day_fraction_to_iso_days(wall, offset - (utc + std), 86_400)
+    {year, month, day, hour, minute, second, {value, _}} = Calendar.ISO.naive_datetime_from_iso_days(shifted)
+    stamp = CalendarISOFormat.iso8601({year, month, day, hour, minute, second, {value, precision}}, format)
+    suffix = explicit_offset(datetime, format, offset)
+    <<stamp::binary, suffix::binary>>
+  end
+
+  defp format_iso8601(_datetime, _format, _offset), do: :erlang.error(:badarith)
+
+  defp explicit_offset(%{time_zone: "Etc/UTC"}, _format, 0), do: "Z"
+  defp explicit_offset(_datetime, format, offset), do: CalendarISOFormat.offset(offset, 0, nil, format)
+
   defp inspect_calendar_input(input) do
     case input do
-      %DateTime{} = datetime -> inspect_datetime(datetime)
+      %DateTime{} = datetime -> ExNative.Native.CalendarConversion.inspect_datetime(datetime)
       value -> Kernel.inspect(value, custom_options: [sort_maps: true])
     end
   end
-
-  defp inspect_datetime(%{calendar: calendar} = datetime) do
-    formatted = to_string(datetime)
-    suffix = ExNative.Native.CalendarConversion.inspect_suffix(calendar)
-
-    case utc_sigil?(datetime) do
-      true -> <<"~U[", formatted::binary, suffix::binary, "]">>
-      false -> <<"#DateTime<", formatted::binary, suffix::binary, ">">>
-    end
-  end
-
-  defp utc_sigil?(%{time_zone: "Etc/UTC", utc_offset: 0, std_offset: 0, calendar: Calendar.ISO, year: year}),
-    do: {year >= -9_999, year <= 9_999} == {true, true}
-
-  defp utc_sigil?(%{time_zone: "Etc/UTC", utc_offset: 0, std_offset: 0}), do: true
-  defp utc_sigil?(_datetime), do: false
 
   def compare(%{utc_offset: left_utc, std_offset: left_std} = left,
               %{utc_offset: right_utc, std_offset: right_std} = right) do
@@ -262,6 +364,67 @@ defmodule ExNative.Std.DateTime do
     from_naive(wall, time_zone, Calendar.get_time_zone_database())
   end
 
+  def from_naive!(wall, zone), do: from_naive!(wall, zone, Calendar.get_time_zone_database())
+
+  def from_naive!(wall, "Etc/UTC", database) do
+    {:ok, %DateTime{} = datetime} = from_naive(wall, "Etc/UTC", database)
+    datetime
+  end
+
+  def from_naive!(wall, zone, database) do
+    input = {:wall, wall}
+
+    case from_naive(wall, zone, database) do
+      {:ok, %DateTime{} = datetime} ->
+        datetime
+
+      {:error, reason} ->
+        ExNative.Native.CalendarZonedConstruction.raise_reason!(reason, input)
+
+      {kind, %DateTime{} = first, %DateTime{} = last} ->
+        ExNative.Native.CalendarZonedConstruction.raise_conflict!(kind, first, last, zone, input)
+    end
+  end
+
+  def new(date, time), do: new(date, time, "Etc/UTC")
+
+  def new(date, time, zone), do: new(date, time, zone, Calendar.get_time_zone_database())
+
+  def new(%Date{calendar: calendar, year: year, month: month, day: day},
+          %Time{calendar: calendar, hour: hour, minute: minute, second: second, microsecond: microsecond},
+          "Etc/UTC", _database) do
+    {:ok, utc_datetime(year, month, day, hour, minute, second, microsecond, calendar)}
+  end
+
+  def new(date, time, zone, database) do
+    {:ok, %NaiveDateTime{} = wall} = NaiveDateTime.new(date, time)
+    from_naive(wall, zone, database)
+  end
+
+  def new!(date, time), do: new!(date, time, "Etc/UTC")
+
+  def new!(date, time, zone), do: new!(date, time, zone, Calendar.get_time_zone_database())
+
+  def new!(date, time, "Etc/UTC", database) do
+    {:ok, %DateTime{} = datetime} = new(date, time, "Etc/UTC", database)
+    datetime
+  end
+
+  def new!(date, time, zone, database) do
+    input = {:date_and_time, date, time}
+
+    case new(date, time, zone, database) do
+      {:ok, %DateTime{} = datetime} ->
+        datetime
+
+      {:error, reason} ->
+        ExNative.Native.CalendarZonedConstruction.raise_reason!(reason, input)
+
+      {kind, %DateTime{} = first, %DateTime{} = last} ->
+        ExNative.Native.CalendarZonedConstruction.raise_conflict!(kind, first, last, zone, input)
+    end
+  end
+
   def from_naive(wall, "Etc/UTC", _database) do
     {:ok, in_period(wall, "Etc/UTC", %{std_offset: 0, utc_offset: 0, zone_abbr: "UTC"})}
   end
@@ -272,8 +435,11 @@ defmodule ExNative.Std.DateTime do
 
   def from_naive(%{calendar: calendar} = wall, time_zone, database) do
     case NaiveDateTime.convert(wall, Calendar.ISO) do
-      {:ok, iso} -> convert_result(iso_from_naive(iso, time_zone, database), calendar)
-      {:error, reason} -> {:error, reason}
+      {:ok, %NaiveDateTime{} = iso} ->
+        convert_result(iso_from_naive(iso, time_zone, database), calendar)
+
+      {:error, :incompatible_calendars} ->
+        {:error, :incompatible_calendars}
     end
   end
 
@@ -289,6 +455,20 @@ defmodule ExNative.Std.DateTime do
 
       {:error, reason} ->
         {:error, reason}
+    end
+  end
+
+  def convert!(datetime, calendar) do
+    case convert(datetime, calendar) do
+      {:ok, %DateTime{} = converted} ->
+        converted
+
+      {:error, :incompatible_calendars} ->
+        message = <<"cannot convert ", inspect_calendar_input(datetime)::binary, " to target calendar ",
+          Kernel.inspect(calendar)::binary, ", reason: ", Kernel.inspect(datetime.calendar)::binary,
+          " and ", Kernel.inspect(calendar)::binary,
+          " have different day rollover moments, making this conversion ambiguous">>
+        :erlang.error(ArgumentError.exception(message))
     end
   end
 
@@ -353,6 +533,42 @@ defmodule ExNative.Native.CalendarConversion do
 
   def inspect_suffix(Calendar.ISO), do: ""
   def inspect_suffix(calendar), do: <<" ", Kernel.inspect(calendar)::binary>>
+
+  def gregorian_day_and_seconds(seconds) do
+    days = Integer.floor_div(seconds, 86_400)
+    {days, seconds - days * 86_400}
+  end
+
+  def gregorian_datetime_fields(seconds, {microsecond, precision}, calendar) do
+    {days, seconds_in_day} = gregorian_day_and_seconds(seconds)
+    parts = seconds_in_day * 1_000_000 + microsecond
+    {year, month, day, hour, minute, second, {value, _}} =
+      :exnative_bif.calendar_from_iso_days(calendar, {days, {parts, 86_400_000_000}})
+
+    {year, month, day, hour, minute, second, {value, precision}}
+  end
+
+  def gregorian_seconds({days, {seconds, 86_400}}), do: days * 86_400 + seconds
+
+  def gregorian_seconds({days, {microseconds, 86_400_000_000}}), do: days * 86_400 + div(microseconds, 1_000_000)
+
+  def gregorian_seconds({days, {parts, width}}), do: days * 86_400 + div(parts * 86_400, width)
+
+  def inspect_datetime(%{calendar: calendar} = datetime) do
+    formatted = DateTime.to_string(datetime)
+    suffix = inspect_suffix(calendar)
+
+    case utc_sigil?(datetime) do
+      true -> <<"~U[", formatted::binary, suffix::binary, "]">>
+      false -> <<"#DateTime<", formatted::binary, suffix::binary, ">">>
+    end
+  end
+
+  defp utc_sigil?(%{time_zone: "Etc/UTC", utc_offset: 0, std_offset: 0, calendar: Calendar.ISO, year: year}),
+    do: {year >= -9_999, year <= 9_999} == {true, true}
+
+  defp utc_sigil?(%{time_zone: "Etc/UTC", utc_offset: 0, std_offset: 0}), do: true
+  defp utc_sigil?(_datetime), do: false
 
   def require_datetime_unit!(:second), do: :ok
   def require_datetime_unit!(:millisecond), do: :ok

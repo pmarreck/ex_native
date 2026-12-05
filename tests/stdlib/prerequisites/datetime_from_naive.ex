@@ -88,3 +88,85 @@ defmodule NativeDateTimeFromNaiveContract do
       value.second, value.microsecond}
   end
 end
+defmodule NativeDateTimeConstructionContract do
+  def main do
+    date = %Date{calendar: Calendar.ISO, year: 2024, month: 3, day: 1}
+    time = %Time{calendar: Calendar.ISO, hour: 0, minute: 30, second: 7, microsecond: {123_456, 4}}
+    wall = NaiveDateTime.new!(date, time)
+
+    print(:new_utc, DateTime.new(date, time))
+    show(:new_bang_utc, DateTime.new!(date, time))
+    print(:new_default_zone, DateTime.new(date, time, "Fixture/Normal"))
+    show(:wall_bang_utc, DateTime.from_naive!(wall, "Etc/UTC"))
+
+    previous = Calendar.get_time_zone_database()
+    Calendar.put_time_zone_database(NativeDateTimeProvider)
+
+    print(:new_default_database, DateTime.new(date, time, "Fixture/Normal"))
+    show(:new_bang_default_database, DateTime.new!(date, time, "Fixture/Normal"))
+    print(:wall_default_database, DateTime.from_naive(wall, "Fixture/Normal"))
+    show(:wall_bang_default_database, DateTime.from_naive!(wall, "Fixture/Normal"))
+    Calendar.put_time_zone_database(previous)
+
+    for zone <- ["Etc/UTC", "Fixture/Normal", "Fixture/Overlap", "Fixture/Gap", "Fixture/Missing"] do
+      print(zone, DateTime.new(date, time, zone, NativeDateTimeProvider))
+      print(zone, DateTime.from_naive(wall, zone, NativeDateTimeProvider))
+      observe_new_bang(date, time, zone)
+      observe_wall_bang(wall, zone)
+    end
+
+    utc_only_examples()
+    IO.puts("completed")
+  end
+
+  defp utc_only_examples do
+    own_date = %Date{calendar: NativeConstructionShapeCalendar, year: 3000, month: 13, day: 31}
+    own_time = %Time{calendar: NativeConstructionShapeCalendar, hour: 25, minute: 2, second: 3, microsecond: {42, 3}}
+
+    print(:utc_without_calendar_callbacks, DateTime.new(own_date, own_time, "Etc/UTC", NativeDateTimeProvider))
+    show(:utc_bang_without_calendar_callbacks, DateTime.new!(own_date, own_time, "Etc/UTC", NativeDateTimeProvider))
+    print(:utc_wall_without_calendar_callbacks,
+      DateTime.from_naive(NaiveDateTime.new!(own_date, own_time), "Etc/UTC", NativeDateTimeProvider))
+
+    iso_time = %Time{calendar: Calendar.ISO, hour: 25, minute: 2, second: 3, microsecond: {42, 3}}
+
+    try do
+      DateTime.new(own_date, iso_time, "Etc/UTC")
+    rescue
+      FunctionClauseError -> IO.puts("cannot join different calendars")
+    end
+  end
+
+  defp observe_new_bang(date, time, zone) do
+    show(:new_bang, DateTime.new!(date, time, zone, NativeDateTimeProvider))
+  rescue
+    error in ArgumentError -> IO.puts(error.message)
+  end
+
+  defp observe_wall_bang(wall, zone) do
+    show(:wall_bang, DateTime.from_naive!(wall, zone, NativeDateTimeProvider))
+  rescue
+    error in ArgumentError -> IO.puts(error.message)
+  end
+
+  defp print(label, {:ok, %DateTime{} = result}), do: show(label, result)
+
+  defp print(label, {:error, reason}) when is_atom(reason) do
+    IO.inspect(label)
+    IO.inspect({:error, reason})
+  end
+
+  defp print(label, {kind, %DateTime{} = first, %DateTime{} = last}) do
+    IO.inspect({label, kind})
+    show(:first, first)
+    show(:last, last)
+  end
+
+  defp show(label, %DateTime{calendar: calendar, year: year, month: month, day: day, hour: hour,
+                   minute: minute, second: second, microsecond: fraction,
+                   time_zone: zone, utc_offset: utc, std_offset: std, zone_abbr: abbr}) do
+    IO.inspect(label)
+    IO.inspect({calendar, year, month, day, hour, minute, second, fraction})
+    IO.inspect({zone, utc, std, abbr})
+  end
+end

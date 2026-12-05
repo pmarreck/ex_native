@@ -1336,7 +1336,9 @@ impl Analyzer<'_> {
                 (*ty, MatchStep::Variant(id))
             }
             _ => {
-                let output = self.shapes.union(eligible.iter().map(|(_, ty)| *ty));
+                let output = self
+                    .shapes
+                    .restrict_union(subject.ty, eligible.iter().map(|(_, ty)| *ty).collect());
                 plan.checks.push(MatchCheck::Variants {
                     value,
                     members: eligible,

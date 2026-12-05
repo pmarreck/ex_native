@@ -8,7 +8,8 @@
 //! emit/maps.rs.
 
 use super::{
-    Adapter, Analyzer, CaseClause, ExprKind, FunctionId, MatchFailure, Target, Type, TypedExpr,
+    Adapter, Analyzer, CaseClause, ExprKind, FunctionId, MatchFailure, Projection, Target, Type,
+    TypedExpr,
 };
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
@@ -235,6 +236,17 @@ impl Analyzer<'_> {
         operation: MapsOperation,
         operands: Vec<TypedExpr>,
     ) -> Result<(Type, ExprKind), Diagnostic> {
+        let removed = if operation == MapsOperation::Remove {
+            self.literal_module(&operands[0])
+        } else {
+            None
+        };
+        if let Some(field) = removed.as_deref()
+            && field != "__struct__"
+            && let Some(Shape::Struct { .. }) = self.shapes.get(operands[1].ty)
+        {
+            return Ok(self.remove_struct_field(operands, field));
+        }
         if operation == MapsOperation::List(MapPart::Entries)
             && self.map_layouts(operands[0].ty).is_none()
             && self
@@ -263,9 +275,7 @@ impl Analyzer<'_> {
         };
         let mut tuples = Vec::new();
         let mut domain = None;
-        let struct_fields = if operation == MapsOperation::Remove
-            && matches!(&operands[0].kind, ExprKind::Atom(name) if name == "__struct__")
-        {
+        let struct_fields = if removed.as_deref() == Some("__struct__") {
             self.shapes
                 .alternatives(&operands[1].ty)
                 .iter()
@@ -395,5 +405,70 @@ impl Analyzer<'_> {
                 domain,
             },
         ))
+    }
+
+    fn remove_struct_field(&mut self, operands: Vec<TypedExpr>, removed: &str) -> (Type, ExprKind) {
+        let map = &operands[1];
+        let Some(Shape::Struct {
+            module,
+            fields,
+            declaration_order,
+        }) = self.shapes.get(map.ty)
+        else {
+            unreachable!("literal struct field removal requires a struct");
+        };
+        let source = || TypedExpr {
+            id: format!("{}.remove-struct-field", map.id),
+            span: map.span.clone(),
+            ty: map.ty,
+            kind: ExprKind::CaseValue {
+                subject: 1,
+                steps: Vec::new(),
+            },
+        };
+        let body = if fields.iter().any(|(name, _)| name == removed) {
+            let declared: Vec<_> = declaration_order
+                .iter()
+                .map(|&index| &fields[index].0)
+                .filter(|name| name.as_str() != removed)
+                .cloned()
+                .collect();
+            let kept: Vec<_> = fields
+                .iter()
+                .filter(|(name, _)| name != removed)
+                .cloned()
+                .collect();
+            let values = kept
+                .iter()
+                .enumerate()
+                .map(|(index, (name, ty))| {
+                    let value = TypedExpr {
+                        id: format!("{}.remove-struct-field.{index}", map.id),
+                        span: map.span.clone(),
+                        ty: *ty,
+                        kind: ExprKind::Project {
+                            value: Box::new(source()),
+                            projection: Projection::StructField(name.clone()),
+                        },
+                    };
+                    (index, value)
+                })
+                .collect();
+            let ty = self.shapes.struct_type(module.clone(), kept, &declared);
+            TypedExpr {
+                ty,
+                kind: ExprKind::Struct(values),
+                ..source()
+            }
+        } else {
+            source()
+        };
+        let clause = CaseClause {
+            checks: Vec::new(),
+            bindings: Vec::new(),
+            guards: Vec::new(),
+            body,
+        };
+        self.case_expression(operands, vec![clause], true, MatchFailure::Unreachable)
     }
 }

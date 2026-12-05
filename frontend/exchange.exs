@@ -409,6 +409,7 @@ defmodule ExNative.Frontend.Exchange do
           {{:., _, [target, operation]}, _, [argument | _]} = node, {receivers, calls}
           when {target, operation} in [
                  {Kernel, :struct!},
+                 {:maps, :remove},
                  {:maps, :update},
                  {:exnative_bif, :calendar_wall_period},
                  {:exnative_bif, :calendar_utc_period},
@@ -422,7 +423,9 @@ defmodule ExNative.Frontend.Exchange do
                  {:exnative_bif, :calendar_iso_days_to_beginning_of_day},
                  {:exnative_bif, :calendar_iso_days_to_end_of_day},
                  {:exnative_bif, :calendar_valid_date},
-                 {:exnative_bif, :calendar_date_to_string}
+                 {:exnative_bif, :calendar_valid_time},
+                 {:exnative_bif, :calendar_date_to_string},
+                 {:exnative_bif, :calendar_time_to_string}
                ] ->
             {node, {root_versions(argument) ++ receivers, calls}}
 

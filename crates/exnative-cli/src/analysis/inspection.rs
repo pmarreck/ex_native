@@ -411,6 +411,14 @@ impl Analyzer<'_> {
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let sorted_maps = options.sorted_maps || self.ordered_map_literal(&value);
         if let Some(Shape::Struct { module, .. }) = self.shapes.get(value.ty) {
+            if module == "Elixir.Date.Range" {
+                let renderer = FunctionId::new("ExNative.Native.CalendarDateRange", "render", 1);
+                if self.definitions.contains_key(&renderer) {
+                    self.record_capability("calendar-date-range-inspection", name);
+                    let span = value.span.clone();
+                    return self.lower_call(renderer, None, vec![value], &span);
+                }
+            }
             let module = module.strip_prefix("Elixir.").unwrap_or(module);
             let implementation = FunctionId::new(&format!("Inspect.{module}"), "inspect", 2);
             if self.definitions.contains_key(&implementation) {

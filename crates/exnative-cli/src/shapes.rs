@@ -1027,6 +1027,27 @@ impl Shapes {
                 .is_none_or(|tags| tags.contains(tag))
     }
 
+    pub fn restrict_union(&mut self, source: Type, members: Vec<Type>) -> Type {
+        let source = self.recursive_actor_exit_body(source).unwrap_or(source);
+        let Type::Shape(id) = source else {
+            unreachable!("a restricted union has a shape");
+        };
+        debug_assert!(members.len() > 1);
+        debug_assert!(
+            members
+                .iter()
+                .all(|member| self.alternatives(&source).contains(member))
+        );
+        let mut layout = self.shapes[id].clone();
+        // The tags belong to this union, rather than to the members' layouts.
+        // Filtering alternatives cannot make a tagged member lose that fact.
+        layout
+            .tuple_tags
+            .retain(|member, _| members.contains(member));
+        layout.shape = Shape::Union(members);
+        self.intern_layout(layout)
+    }
+
     fn tuple_tags(&self, union: Type, member: Type) -> Option<&BTreeSet<String>> {
         let Type::Shape(id) = union else {
             return None;

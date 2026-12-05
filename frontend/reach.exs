@@ -38,7 +38,8 @@ defmodule ExNative.Frontend.Reach do
     naive_datetime_to_iso_days: 7, naive_datetime_from_iso_days: 1,
     datetime_to_string: 11, naive_datetime_to_string: 7,
     time_to_day_fraction: 4, time_from_day_fraction: 1,
-    iso_days_to_beginning_of_day: 1, iso_days_to_end_of_day: 1, valid_date?: 3, date_to_string: 3
+    iso_days_to_beginning_of_day: 1, iso_days_to_end_of_day: 1,
+    valid_date?: 3, valid_time?: 4, date_to_string: 3, time_to_string: 4
   ])
 
   # Functions in `stop` are external even when their module is captured,
