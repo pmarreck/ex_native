@@ -178,6 +178,30 @@
         elixir ${./nix/grapheme-break-data.exs} ${beam.erlang.src}/lib/stdlib/uc_spec "$out/grapheme_break.rs"
         elixir ${./nix/atom-identifiers.exs} ${elixir.src}/lib/elixir/unicode "$out/atom_identifiers.rs"
       '';
+      elixirDerivedUnicodeProperties = pkgs.fetchurl {
+        url = "https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt";
+        hash = "sha256-JMf+0RlcSC+q79XB5+uCHF7h+23gfs26pktWqZ2iLAg=";
+      };
+      unicodeCaseContextApp = applicationFor ./tests/stdlib/unicode_casing "unicode_case_contexts"
+        "NativeUnicodeCaseContexts.main/0" null;
+      unicodeCaseContextEvidence = pkgs.runCommand "exnative-unicode-case-context-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        mkdir "$out"
+        elixir ${./tests/stdlib/unicode_casing/unicode_case_context_oracle.exs} \
+          ${elixirDerivedUnicodeProperties} ${elixir.src}/lib/elixir/unicode/UnicodeData.txt "$out" > "$out/result"
+        mapfile -t inputs < "$out/inputs"
+        env -i PATH=/unavailable ${unicodeCaseContextApp} "''${inputs[@]}" \
+          > "$out/native.out" 2> "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        test ! -s "$out/native.stderr"
+        report=${unicodeCaseContextApp.src}/reachability.json
+        jq -e '.original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("String.downcase/2"))' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       compiledFrontend = pkgs.runCommand "exnative-compiled-frontend" {
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
@@ -7450,7 +7474,7 @@
         inherit unicodeCodepointEvidence;
         inherit unicodeFlatCodepointEvidence;
         inherit unicodeGraphemeEvidence;
-        inherit unicodeTitlecaseEvidence;
+        inherit unicodeTitlecaseEvidence unicodeCaseContextEvidence;
         inherit stringCapitalizeEvidence;
         inherit binaryDeviceEvidence ioWriteEvidence stringEdgesEvidence nestedCodepointEvidence erlangMatchErrorEvidence;
         inherit processDictionarySnapshotEvidence;
