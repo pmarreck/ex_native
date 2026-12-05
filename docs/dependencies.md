@@ -78,6 +78,9 @@ Unicode 17.0 release source and its database readme.
   implementation. The atom inspection tables come from the Unicode 17.0
   identifier and script properties in the same source distribution. It
   includes the Unicode data and associated notices.
+- The grapheme rules test uses Unicode 16.0 Indic conjunct properties.
+  [Pinned data](https://www.unicode.org/Public/16.0.0/ucd/DerivedCoreProperties.txt)
+  [Unicode license](https://www.unicode.org/license.txt)
 - The upstream differential extractor retains the SPDX headers from the
   Apache-2.0 Elixir test sources. The separately retained snippets use their
   [BSD 3-Clause license](../tests/snippets/LICENSE).

@@ -838,6 +838,41 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
+      indicConjunctProperties = pkgs.fetchurl {
+        url = "https://www.unicode.org/Public/16.0.0/ucd/DerivedCoreProperties.txt";
+        hash = "sha256-OdNRYfKVRJf2ngi9uecBST9Haj0wIi3iACj+2jbB2r0=";
+      };
+      graphemeRuleApp = applicationFor ./tests/stdlib/unicode_grapheme "rule_conformance"
+        "NativeGraphemeRuleConformance.main/0" bigintGraphemeVendor;
+      unicodeGraphemeRuleEvidence = pkgs.runCommand "exnative-unicode-grapheme-rule-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out" beam
+        elixir ${./tests/stdlib/unicode_grapheme/rule_corpus.exs} ${indicConjunctProperties} \
+          ${beam.erlang.src}/lib/stdlib/uc_spec "$out" > "$out/corpus.tsv"
+        test "$(wc -l < "$out/inputs")" = 16723
+        test "$(wc -l < "$out/spec-differences.tsv")" = 2579
+        elixirc -o beam ${./tests/stdlib/unicode_grapheme/rule_conformance.ex}
+        timeout 120 xargs -r -d '\n' -s 98304 elixir -pa beam \
+          -e 'NativeGraphemeRuleConformance.main()' -- < "$out/inputs" \
+          > "$out/beam.tsv" 2> "$out/beam.stderr" || { cat "$out/beam.stderr" >&2; exit 1; }
+        timeout 120 xargs -r -d '\n' -s 98304 env -i PATH=/unavailable ${graphemeRuleApp} \
+          < "$out/inputs" > "$out/native.tsv" 2> "$out/native.stderr" || { cat "$out/native.stderr" >&2; exit 1; }
+        test ! -s "$out/beam.stderr"
+        test ! -s "$out/native.stderr"
+        diff -u "$out/expected.tsv" "$out/beam.tsv"
+        diff -u "$out/expected.tsv" "$out/native.tsv"
+        report=${graphemeRuleApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.adapters | has("String.graphemes/1") and has("String.length/1") and
+            has("String.next_grapheme/1") and has("String.next_grapheme_size/1"))
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+      '';
       unicodeTitlecaseApp = applicationFor ./tests/stdlib/prerequisites "unicode_titlecase"
         "NativeUnicodeTitlecaseContract.main/0" bigintVendor;
       bareUnicodeTitlecaseApp = applicationFor ./tests/stdlib/prerequisites "unicode_titlecase"
@@ -7708,7 +7743,7 @@
         inherit jaroSimilarityEvidence;
         inherit unicodeCodepointEvidence;
         inherit unicodeFlatCodepointEvidence;
-        inherit unicodeGraphemeEvidence unicodeEmojiGraphemeEvidence;
+        inherit unicodeGraphemeEvidence unicodeEmojiGraphemeEvidence unicodeGraphemeRuleEvidence;
         inherit unicodeTitlecaseEvidence unicodeCaseContextEvidence;
         inherit stringCapitalizeEvidence;
         inherit binaryDeviceEvidence ioWriteEvidence stringEdgesEvidence nestedCodepointEvidence erlangMatchErrorEvidence;
