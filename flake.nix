@@ -3454,8 +3454,13 @@
           ${./crates/exnative-cli/src/runtime/unicode_normalization.rs} > normalize.rs
         cp ${./tests/stdlib/unicode_normalization/scalar_identity.rs} scalar_identity.rs
         rustc --edition=2024 -O -D warnings scalar_identity.rs -o scalar_identity
-        elixir ${./tests/stdlib/unicode_normalization/public_cases.exs} \
-          ${unicodeNormalizationConformance}/expected.tsv "$out"
+        published=${unicodeNormalizationConformance}/expected.tsv
+        elixir ${./tests/stdlib/unicode_normalization/ordering_corpus.exs} \
+          ${beam.erlang.src}/lib/stdlib/uc_spec/UnicodeData.txt "$published" "$out/ordering.tsv" \
+          | tee "$out/ordering.txt"
+        test "$(wc -l < "$out/ordering.tsv")" = 100757
+        cat "$published" "$out/ordering.tsv" > corpus.tsv
+        elixir ${./tests/stdlib/unicode_normalization/public_cases.exs} corpus.tsv "$out"
         env -i PATH=/unavailable ./scalar_identity < "$out/covered-scalars" | tee "$out/scalars.txt"
         elixirc -o beam ${./tests/stdlib/unicode_normalization/string_conformance.ex}
         elixir -pa beam -e '
@@ -3483,7 +3488,7 @@
         cat ${unicodeNormalizationConformance}/elixir.txt \
           ${unicodeNormalizationConformance}/native.txt > "$out/conformance.txt"
         corpus=${unicodeNormalizationPublicConformance}
-        cat "$corpus/scalars.txt" "$corpus/public.txt" >> "$out/conformance.txt"
+        cat "$corpus/scalars.txt" "$corpus/ordering.txt" "$corpus/public.txt" >> "$out/conformance.txt"
         timeout 120 xargs -r -d '\n' -s 98304 env -i PATH=/unavailable \
           ${stringNormalizationConformanceApp} < "$corpus/string.inputs" \
           > "$out/string.native" 2> "$out/string.native.stderr"
