@@ -8,6 +8,8 @@ defmodule ExNative.Native.BinaryDevice do
   @moduledoc false
   @compile {:no_warn_undefined, {:exnative_bif, :host_put_chars, 2}}
   @compile {:no_warn_undefined, {:exnative_bif, :io_input_device, 1}}
+  @compile {:no_warn_undefined, {:exnative_bif, :raw_file_write, 2}}
+  @compile {:no_warn_undefined, {:exnative_bif, :raw_file_check_owner, 1}}
   @compile {:no_warn_undefined, {IoRequest, :request, 2}}
 
   def write(data), do: write(:stdio, data)
@@ -33,6 +35,11 @@ defmodule ExNative.Native.BinaryDevice do
   end
 
   def write_file_device(_device, _data), do: {:error, :badarg}
+
+  def write_raw_device(device, data) do
+    :ok = :exnative_bif.raw_file_check_owner(device)
+    write_iodata(data, fn bytes -> :exnative_bif.raw_file_write(device, bytes) end)
+  end
 
   defp write_iodata(data, write) do
     bytes =

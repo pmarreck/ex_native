@@ -414,6 +414,8 @@ struct ProcessRecord<M, R: ExitReason> {
     tcp: super::tcp_runtime::TcpOwner,
     #[cfg(feature = "udp")]
     udp: super::udp_runtime::UdpOwner,
+    #[cfg(feature = "actor-raw-file")]
+    raw_files: super::file_handle::RawFileOwner,
 }
 
 struct ProcessSignals<R> {
@@ -725,6 +727,8 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
             tcp: super::tcp_runtime::TcpOwner::default(),
             #[cfg(feature = "udp")]
             udp: super::udp_runtime::UdpOwner::default(),
+            #[cfg(feature = "actor-raw-file")]
+            raw_files: super::file_handle::RawFileOwner::default(),
         }
     }
 
@@ -738,6 +742,12 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
     pub fn retain_udp(&self, socket: &super::udp_runtime::UdpSocket) {
         let tasks = self.system.tasks.lock().unwrap();
         tasks.endpoints[&self.pid().process].udp.retain(socket);
+    }
+
+    #[cfg(feature = "actor-raw-file")]
+    pub fn retain_raw_file(&self, file: &super::file_handle::RawFile<ActorId>) {
+        let tasks = self.system.tasks.lock().unwrap();
+        tasks.endpoints[&self.pid().process].raw_files.retain(file);
     }
 
     fn completion(&self, child: bool) -> ProcessCompletion<M, R> {
@@ -1015,7 +1025,11 @@ impl<M, R: ExitReason, D: Default> Actor<M, R, D> {
         if let Some(&owner) = tasks.names.get(name) {
             return Err(RegisterError::Taken(owner));
         }
-        tasks.endpoints.get_mut(&pid.process).expect("registered process record").name = Some(name);
+        tasks
+            .endpoints
+            .get_mut(&pid.process)
+            .expect("registered process record")
+            .name = Some(name);
         tasks.names.insert(name, pid);
         Ok(())
     }
@@ -1092,6 +1106,8 @@ impl<M, R: ExitReason> ProcessCompletion<M, R> {
         process.tcp.close_all();
         #[cfg(feature = "udp")]
         process.udp.close_all();
+        #[cfg(feature = "actor-raw-file")]
+        process.raw_files.close_all();
         if let Some(name) = process.name {
             tasks.names.remove(name);
         }

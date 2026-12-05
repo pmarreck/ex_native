@@ -43,6 +43,9 @@ pub enum Shape {
     ActorPid,
     ActorReference,
     TcpSocket,
+    RawFile {
+        binary: bool,
+    },
     UdpSocket,
     ForeignHandle(String),
     StreamIterate {
@@ -288,6 +291,7 @@ impl Shapes {
                     Shape::ActorPid
                     | Shape::ActorReference
                     | Shape::TcpSocket
+                    | Shape::RawFile { .. }
                     | Shape::UdpSocket
                     | Shape::Function { .. }
                     | Shape::List(None)
@@ -855,6 +859,7 @@ impl Shapes {
                 Shape::ActorPid
                 | Shape::ActorReference
                 | Shape::TcpSocket
+                | Shape::RawFile { .. }
                 | Shape::UdpSocket
                 | Shape::ForeignHandle(_),
             ) => false,
@@ -908,6 +913,7 @@ impl Shapes {
                 | Shape::ActorReference
                 | Shape::BinaryPatternReference
                 | Shape::TcpSocket
+                | Shape::RawFile { .. }
                 | Shape::UdpSocket,
             )
             | None => true,
@@ -1277,6 +1283,10 @@ impl Shapes {
 
     pub fn tcp_socket(&mut self) -> Type {
         self.intern(Shape::TcpSocket)
+    }
+
+    pub fn raw_file(&mut self, binary: bool) -> Type {
+        self.intern(Shape::RawFile { binary })
     }
 
     pub fn udp_socket(&mut self) -> Type {

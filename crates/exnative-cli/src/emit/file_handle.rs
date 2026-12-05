@@ -1,0 +1,117 @@
+use super::{FunctionId, Mapping, Representation, Type, coerce, expression, integer_option};
+use crate::analysis::{FileHandleCall, FileHandleOp, SeekOrigin};
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+pub(super) fn emit<'a>(
+    result_type: Type,
+    call: &'a FileHandleCall,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    use FileHandleOp::*;
+    rust.push_str("{ ");
+    for (index, argument) in call.arguments.iter().enumerate() {
+        write!(rust, "let _file_arg{index} = ").unwrap();
+        expression(argument, indices, rust, line, mappings, representation);
+        rust.push_str("; ");
+    }
+    let owner = if representation.actor_context {
+        "_actor.pid()"
+    } else {
+        "()"
+    };
+    let not_owner = r#"return Err(RuntimeError::Erlang(":not_on_controlling_process".to_owned()))"#;
+    let length = |arg| integer_option(arg, "usize", representation);
+    let operation = match call.operation {
+        Open => format!(
+            "file_handle::RawFile::open(_file_arg0.as_bytes(), {:?}, {owner})",
+            call.modes
+        ),
+        Close => format!("_file_arg0.close(&{owner})"),
+        Read => format!(
+            "({}).ok_or(file_handle::Error::File(\"badarg\")).and_then(|length| _file_arg0.read(&{owner}, length))",
+            length("_file_arg1")
+        ),
+        ReadLine => format!("_file_arg0.read_line(&{owner})"),
+        Write => format!("_file_arg0.write(&{owner}, _file_arg1.as_bytes())"),
+        CheckOwner => {
+            write!(
+                rust,
+                "if _file_arg0.check_owner(&{owner}).is_ok() {{ \"ok\" }} else {{ {not_owner} }} }}"
+            )
+            .unwrap();
+            return;
+        }
+        Pread => {
+            let offset = integer_option("_file_arg1", "u64", representation);
+            let length = length("_file_arg2");
+            format!(
+                "({offset}).zip({length}).ok_or(file_handle::Error::File(\"badarg\")).and_then(|(offset, length)| _file_arg0.pread(&{owner}, offset, length))"
+            )
+        }
+        Position => {
+            let offset = if call.arguments.len() == 2 {
+                let primitive = match call.seek.as_ref().unwrap() {
+                    SeekOrigin::Start => "u64",
+                    SeekOrigin::Current | SeekOrigin::End => "i64",
+                };
+                integer_option("_file_arg1", primitive, representation)
+            } else {
+                "Some(0)".into()
+            };
+            let base = match call.seek.as_ref().unwrap() {
+                SeekOrigin::Start => "Start",
+                SeekOrigin::Current => "Current",
+                SeekOrigin::End => "End",
+            };
+            format!(
+                "({offset}).ok_or(file_handle::Error::File(\"einval\")).and_then(|offset| _file_arg0.position(&{owner}, std::io::SeekFrom::{base}(offset)))"
+            )
+        }
+    };
+    let data = if call.binary {
+        "Binary::from_buffer(_value)"
+    } else if representation.bigint {
+        "List::from_values(_value.into_iter().map(|byte| Integer::Small(i64::from(byte))))"
+    } else {
+        "List::from_values(_value.into_iter().map(i64::from))"
+    };
+    let success = match call.operation {
+        Open => r#"ExnShared::new(("ok", _value))"#.into(),
+        Close | Write => r#""ok""#.into(),
+        Read | ReadLine | Pread => format!(r#"ExnShared::new(("ok", {data}))"#),
+        Position if representation.bigint => {
+            r#"ExnShared::new(("ok", Integer::Small(i64::try_from(_value).map_err(|_| RuntimeError::SystemLimit)?)))"#.into()
+        }
+        Position => {
+            r#"ExnShared::new(("ok", i64::try_from(_value).map_err(|_| RuntimeError::SystemLimit)?))"#.into()
+        }
+        CheckOwner => unreachable!("owner checking does not return a filesystem error"),
+    };
+    let success = coerce(&success, call.success, result_type, representation.shapes);
+    let error = coerce(
+        r#"ExnShared::new(("error", reason))"#,
+        call.error,
+        result_type,
+        representation.shapes,
+    );
+    write!(rust, "match {operation} {{ ").unwrap();
+    if matches!(call.operation, Read | ReadLine | Pread) {
+        let eof = coerce(r#""eof""#, Type::Atom, result_type, representation.shapes);
+        write!(rust, "Ok(None) => {eof}, Ok(Some(_value)) => {success}, ").unwrap();
+    } else {
+        let retain = if representation.actor_context && call.operation == Open {
+            "_actor.retain_raw_file(&_value); "
+        } else {
+            ""
+        };
+        write!(rust, "Ok(_value) => {{ {retain}{success} }}, ").unwrap();
+    }
+    write!(
+        rust, "Err(file_handle::Error::File(reason)) => {error}, Err(file_handle::Error::NotOwner) => {not_owner}, }} }}"
+    ).unwrap();
+}

@@ -57,8 +57,10 @@ mod system_info;
 pub use system_info::{
     HomeDirectory, SystemInfoCall, SystemInfoItem, SystemInfoQuery, WorkingDirectory,
 };
+mod file_handle;
 mod tail;
 mod tcp;
+pub use file_handle::{FileHandleCall, FileHandleOp, SeekOrigin};
 mod time_units;
 mod tuple_set;
 mod udp;
@@ -301,6 +303,7 @@ pub enum Adapter {
         device: bool,
     },
     StandardFileWrite,
+    FileHandle(FileHandleOp),
     StdioIsTerminal,
     StandardInput {
         count: bool,
@@ -742,6 +745,14 @@ impl Adapter {
             ("IO", "puts", 1) => Some(Self::Puts { device: false }),
             ("IO", "puts", 2) => Some(Self::Puts { device: true }),
             ("file", "write", 2) => Some(Self::StandardFileWrite),
+            ("file", "open", 2) => Some(Self::FileHandle(FileHandleOp::Open)),
+            ("exnative_bif", "raw_file_write", 2) => Some(Self::FileHandle(FileHandleOp::Write)),
+            ("exnative_bif", "raw_file_check_owner", 1) => {
+                Some(Self::FileHandle(FileHandleOp::CheckOwner))
+            }
+            ("file", "close", 1) => Some(Self::FileHandle(FileHandleOp::Close)),
+            ("file", "pread", 3) => Some(Self::FileHandle(FileHandleOp::Pread)),
+            ("file", "position", 2) => Some(Self::FileHandle(FileHandleOp::Position)),
             ("exnative_bif", "stdio_is_terminal", 1) => Some(Self::StdioIsTerminal),
             ("ExNative.Native.StandardInput", "read_line", 1) => Some(Self::StandardInput {
                 count: false,
@@ -1722,6 +1733,7 @@ impl Adapter {
             Self::Puts { device: false } => "IO.puts/1",
             Self::Puts { device: true } => "IO.puts/2",
             Self::StandardFileWrite => "file.write/2",
+            Self::FileHandle(operation) => operation.name(),
             Self::StdioIsTerminal => "exnative_bif.stdio_is_terminal/1",
             Self::StandardInput {
                 count: false,
@@ -2322,6 +2334,7 @@ impl Adapter {
     pub fn capability(self) -> &'static str {
         match self {
             Self::StandardFileWrite => "binary-standard-device-output",
+            Self::FileHandle(_) => "raw-file",
             Self::StandardInput { .. } => "standard-input",
             Self::StdioIsTerminal => "standard-io-terminal",
             Self::Puts { device: false } | Self::WriteChars { device: false, .. } => "stdout",
@@ -3090,6 +3103,9 @@ impl TypedExpr {
             | ExprKind::BinaryPart { args: items, .. }
             | ExprKind::Math(_, items)
             | ExprKind::Tcp(TcpCall { args: items, .. })
+            | ExprKind::FileHandle(FileHandleCall {
+                arguments: items, ..
+            })
             | ExprKind::Udp(UdpCall { args: items, .. })
             | ExprKind::ActorTimer(TimerCall { args: items, .. })
             | ExprKind::Filename(_, items)
@@ -4198,6 +4214,7 @@ pub enum ExprKind {
         pid: Type,
     },
     Tcp(TcpCall),
+    FileHandle(FileHandleCall),
     Udp(UdpCall),
     ActorMakeRef,
     ActorAlias(Option<Box<TypedExpr>>),
@@ -8809,6 +8826,19 @@ impl Analyzer<'_> {
             let ty = args[position].ty;
             return Ok((ty, ExprKind::Block(args)));
         }
+        // Standard devices still use the independent read definitions.
+        // The descriptor representation is only available after typing the caller.
+        if id.module == "file"
+            && let Some(operation) = match (id.name.as_str(), id.arity) {
+                ("read", 2) => Some(FileHandleOp::Read),
+                ("read_line", 1) => Some(FileHandleOp::ReadLine),
+                _ => None,
+            }
+            && matches!(self.shapes.get(args[0].ty), Some(Shape::RawFile { .. }))
+        {
+            self.record_adapter(Adapter::FileHandle(operation));
+            return self.lower_file_handle(operation, args);
+        }
         Ok(match adapter {
             Some(adapter) => self.lower_adapter(adapter, args, span)?,
             None => {
@@ -9004,10 +9034,21 @@ impl Analyzer<'_> {
             Adapter::Math(MathFunction::Libm { function, .. }) => {
                 (Type::Float, ExprKind::Math(function, args.collect()))
             }
+            Adapter::FileHandle(operation) => {
+                return self.lower_file_handle(operation, args.collect());
+            }
             Adapter::StandardFileWrite => {
-                let helper =
-                    FunctionId::new("ExNative.Native.BinaryDevice", "write_file_device", 2);
-                return self.lower_call(helper, None, args.collect(), span);
+                let args = args.collect::<Vec<_>>();
+                let helper = if matches!(self.shapes.get(args[0].ty), Some(Shape::RawFile { .. })) {
+                    if args[1].ty == Type::Binary {
+                        return self.lower_file_handle(FileHandleOp::Write, args);
+                    }
+                    "write_raw_device"
+                } else {
+                    "write_file_device"
+                };
+                let helper = FunctionId::new("ExNative.Native.BinaryDevice", helper, 2);
+                return self.lower_call(helper, None, args, span);
             }
             Adapter::StdioIsTerminal => {
                 let stream = args.next().expect("standard I/O stream");

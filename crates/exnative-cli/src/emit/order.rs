@@ -156,6 +156,7 @@ fn class(ty: Type, shapes: &Shapes) -> Option<u8> {
             Shape::ActorReference | Shape::BinaryPatternReference => Some(2),
             Shape::Function { .. } | Shape::Closure { .. } => Some(3),
             Shape::TcpSocket | Shape::UdpSocket => Some(4),
+            Shape::RawFile { .. } => Some(6),
             Shape::ActorPid => Some(5),
             Shape::Tuple(_) => Some(6),
             Shape::Map(..) | Shape::Struct { .. } | Shape::RegexProgram => Some(7),

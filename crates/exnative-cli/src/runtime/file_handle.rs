@@ -1,0 +1,294 @@
+use std::fs::{File, OpenOptions};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom, Write};
+use std::sync::{Arc, Mutex, Weak};
+
+use super::{filesystem_error, filesystem_path};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    File(&'static str),
+    NotOwner,
+}
+
+impl From<std::io::Error> for Error {
+    fn from(error: std::io::Error) -> Self {
+        Self::File(filesystem_error(error))
+    }
+}
+
+struct OpenMode {
+    read: bool,
+    write: bool,
+    append: bool,
+    exclusive: bool,
+}
+
+impl OpenMode {
+    fn from_atoms<'a>(atoms: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut mode = Self {
+            read: false,
+            write: false,
+            append: false,
+            exclusive: false,
+        };
+        for atom in atoms {
+            match atom {
+                "read" => mode.read = true,
+                "write" => mode.write = true,
+                "append" => mode.append = true,
+                "exclusive" => mode.exclusive = true,
+                _ => {}
+            }
+        }
+        mode.write |= mode.append || mode.exclusive;
+        mode.read |= !mode.write;
+        mode
+    }
+}
+
+struct FileSession {
+    file: BufReader<File>,
+    mode: OpenMode,
+}
+
+fn append_bytes(output: &mut Vec<u8>, bytes: &[u8]) -> Result<(), Error> {
+    output
+        .try_reserve(bytes.len())
+        .map_err(|_| Error::File("enomem"))?;
+    output.extend_from_slice(bytes);
+    Ok(())
+}
+
+fn read_bytes(file: &mut File, data: &mut Vec<u8>, length: usize) -> Result<(), Error> {
+    let mut buffer = [0; 8192];
+    while data.len() < length {
+        let count = buffer.len().min(length - data.len());
+        match file.read(&mut buffer[..count]) {
+            Ok(0) => break,
+            Ok(count) => append_bytes(data, &buffer[..count])?,
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
+}
+
+impl FileSession {
+    fn open<'a>(path: &[u8], modes: impl IntoIterator<Item = &'a str>) -> Result<Self, Error> {
+        let path = filesystem_path(path).map_err(Error::File)?;
+        let mode = OpenMode::from_atoms(modes);
+        let file = OpenOptions::new()
+            .read(mode.read)
+            .write(mode.write)
+            .append(mode.append)
+            .create(mode.write)
+            .create_new(mode.exclusive)
+            .truncate(mode.write && !mode.read && !mode.append && !mode.exclusive)
+            .open(path)?;
+        if file.metadata()?.is_dir() {
+            return Err(Error::File("eisdir"));
+        }
+        Ok(Self {
+            file: BufReader::new(file),
+            mode,
+        })
+    }
+
+    fn read(&mut self, length: usize) -> Result<Option<Vec<u8>>, Error> {
+        if length == 0 {
+            return Ok(Some(Vec::new()));
+        }
+        if !self.mode.read {
+            return Err(Error::File("ebadf"));
+        }
+        let mut data = Vec::new();
+        let buffered = length.min(self.file.buffer().len());
+        if buffered > 0 {
+            append_bytes(&mut data, &self.file.buffer()[..buffered])?;
+            self.file.consume(buffered);
+        }
+        read_bytes(self.file.get_mut(), &mut data, length)?;
+        Ok((!data.is_empty()).then_some(data))
+    }
+
+    fn read_line(&mut self) -> Result<Option<Vec<u8>>, Error> {
+        if !self.mode.read {
+            return Err(Error::File("ebadf"));
+        }
+        let mut line = Vec::new();
+        loop {
+            let bytes = match self.file.fill_buf() {
+                Ok([]) => break,
+                Ok(bytes) => bytes,
+                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error.into()),
+            };
+            let newline = bytes.iter().position(|&byte| byte == b'\n');
+            let used = newline.map_or(bytes.len(), |index| index + 1);
+            append_bytes(&mut line, &bytes[..used])?;
+            self.file.consume(used);
+            if newline.is_some() {
+                if line.ends_with(b"\r\n") {
+                    line.remove(line.len() - 2);
+                }
+                break;
+            }
+        }
+        Ok((!line.is_empty()).then_some(line))
+    }
+
+    fn write(&mut self, data: &[u8]) -> Result<(), Error> {
+        if data.is_empty() {
+            return Ok(());
+        }
+        if !self.mode.write {
+            return Err(Error::File("ebadf"));
+        }
+        if !self.file.buffer().is_empty() {
+            let position = self.file.stream_position()?;
+            self.file.seek(SeekFrom::Start(position))?;
+        }
+        self.file.get_mut().write_all(data)?;
+        Ok(())
+    }
+
+    fn pread(&mut self, offset: u64, length: usize) -> Result<Option<Vec<u8>>, Error> {
+        if !self.mode.read {
+            return Err(Error::File("ebadf"));
+        }
+        if length == 0 {
+            return Ok(None);
+        }
+        let raw = self.file.get_mut();
+        let original = raw.stream_position()?;
+        raw.seek(SeekFrom::Start(offset))?;
+        let mut data = Vec::new();
+        let result = read_bytes(raw, &mut data, length);
+        raw.seek(SeekFrom::Start(original))?;
+        result?;
+        Ok((!data.is_empty()).then_some(data))
+    }
+}
+
+type Descriptor = Mutex<Option<FileSession>>;
+
+#[derive(Clone)]
+pub struct RawFile<Owner> {
+    owner: Owner,
+    descriptor: Arc<Descriptor>,
+}
+
+impl<Owner> std::fmt::Debug for RawFile<Owner> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("RawFile")
+    }
+}
+
+impl<Owner> PartialEq for RawFile<Owner> {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.descriptor, &other.descriptor)
+    }
+}
+
+impl<Owner> Eq for RawFile<Owner> {}
+
+impl<Owner: Eq> RawFile<Owner> {
+    pub fn open<'a>(
+        path: &[u8],
+        modes: impl IntoIterator<Item = &'a str>,
+        owner: Owner,
+    ) -> Result<Self, Error> {
+        Ok(Self {
+            owner,
+            descriptor: Arc::new(Mutex::new(Some(FileSession::open(path, modes)?))),
+        })
+    }
+
+    pub fn check_owner(&self, owner: &Owner) -> Result<(), Error> {
+        if self.owner != *owner {
+            return Err(Error::NotOwner);
+        }
+        Ok(())
+    }
+
+    fn with_session<T>(
+        &self,
+        owner: &Owner,
+        operation: impl FnOnce(&mut FileSession) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.check_owner(owner)?;
+        match self.descriptor.lock().unwrap().as_mut() {
+            Some(session) => operation(session),
+            None => Err(Error::File("einval")),
+        }
+    }
+
+    pub fn close(&self, owner: &Owner) -> Result<(), Error> {
+        self.check_owner(owner)?;
+        if self.descriptor.lock().unwrap().take().is_none() {
+            return Err(Error::File("einval"));
+        }
+        Ok(())
+    }
+
+    pub fn read(&self, owner: &Owner, length: usize) -> Result<Option<Vec<u8>>, Error> {
+        if length == 0 {
+            self.check_owner(owner)?;
+            return Ok(Some(Vec::new()));
+        }
+        self.with_session(owner, |session| session.read(length))
+    }
+
+    pub fn read_line(&self, owner: &Owner) -> Result<Option<Vec<u8>>, Error> {
+        self.with_session(owner, FileSession::read_line)
+    }
+
+    pub fn write(&self, owner: &Owner, data: &[u8]) -> Result<(), Error> {
+        self.with_session(owner, |session| session.write(data))
+    }
+
+    pub fn position(&self, owner: &Owner, seek: SeekFrom) -> Result<u64, Error> {
+        self.with_session(owner, |session| Ok(session.file.seek(seek)?))
+    }
+
+    pub fn pread(
+        &self,
+        owner: &Owner,
+        offset: u64,
+        length: usize,
+    ) -> Result<Option<Vec<u8>>, Error> {
+        self.with_session(owner, |session| session.pread(offset, length))
+    }
+}
+
+#[derive(Default)]
+pub struct RawFileOwner {
+    descriptors: Mutex<Vec<Weak<Descriptor>>>,
+}
+
+impl RawFileOwner {
+    pub fn retain<Owner>(&self, file: &RawFile<Owner>) {
+        let mut descriptors = self.descriptors.lock().unwrap();
+        if descriptors.len() == descriptors.capacity() {
+            descriptors.retain(|entry| {
+                entry
+                    .upgrade()
+                    .is_some_and(|descriptor| descriptor.lock().unwrap().is_some())
+            });
+        }
+        descriptors.push(Arc::downgrade(&file.descriptor));
+    }
+
+    pub fn close_all(&self) {
+        let descriptors = std::mem::take(&mut *self.descriptors.lock().unwrap());
+        for descriptor in descriptors.into_iter().filter_map(|entry| entry.upgrade()) {
+            descriptor.lock().unwrap().take();
+        }
+    }
+}
+
+impl Drop for RawFileOwner {
+    fn drop(&mut self) {
+        self.close_all();
+    }
+}

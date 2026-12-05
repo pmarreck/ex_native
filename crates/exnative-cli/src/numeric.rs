@@ -629,6 +629,7 @@ impl Proof<'_> {
             | ExprKind::ListFlatten { .. }
             | ExprKind::RecursiveList(_)
             | ExprKind::Tcp(_)
+            | ExprKind::FileHandle(_)
             | ExprKind::Udp(_)
             | ExprKind::ListDuplicate(..)
             | ExprKind::ListSequence { .. }

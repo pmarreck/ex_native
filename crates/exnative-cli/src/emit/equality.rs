@@ -235,6 +235,7 @@ impl Equality {
             }
             (Some(Shape::ActorPid), Some(Shape::ActorPid))
             | (Some(Shape::TcpSocket), Some(Shape::TcpSocket))
+            | (Some(Shape::RawFile { .. }), Some(Shape::RawFile { .. }))
             | (Some(Shape::UdpSocket), Some(Shape::UdpSocket))
             | (Some(Shape::BinaryPatternReference), Some(Shape::BinaryPatternReference))
             | (Some(Shape::ActorReference), Some(Shape::ActorReference)) => {

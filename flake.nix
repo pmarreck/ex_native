@@ -1653,6 +1653,48 @@
         }
         cp "$report" "$out/reachability.json"
       '';
+      rawFileApp = applicationFor ./tests/stdlib/prerequisites "raw_file_handle"
+        "NativeRawFileHandleContract.main/0" null;
+      rawFileActor = applicationTargetWith "actor" ./tests/stdlib/prerequisites "raw_file_handle"
+        "NativeRawFileHandleContract.actor/0" { inherit actorVendor; };
+      rawFileEvidence = pkgs.runCommand "exnative-raw-file-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir -p "$out/beam" "$PWD/home" "$PWD/runtime"
+        export HOME="$PWD/home" XDG_CONFIG_HOME="$PWD/home/config" XDG_DATA_HOME="$PWD/home/data"
+        export XDG_CACHE_HOME="$PWD/home/cache" XDG_STATE_HOME="$PWD/home/state" XDG_RUNTIME_DIR="$PWD/runtime"
+        ERL_FLAGS="+S 2:2 -no_dot_erlang" timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/raw_file_handle.ex}
+        compare() {
+          local name="$1" entry="$2" workers="$3" app="$4" completion="$5"
+          mkdir "$name-beam" "$name-native"
+          (cd "$name-beam"; ERL_FLAGS="+S $workers:$workers -no_dot_erlang" timeout 120 elixir \
+            -pa "$out/beam" -e "NativeRawFileHandleContract.$entry()") > "$out/$name.beam" 2> "$out/$name.beam.stderr"
+          (cd "$name-native"; timeout 120 env -i PATH=/unavailable EXN_WORKER_THREADS="$workers" "$app") \
+            > "$out/$name.native" 2> "$out/$name.native.stderr"
+          test "$(tail -n1 "$out/$name.beam")" = "$completion"
+          test ! -s "$out/$name.beam.stderr"
+          diff -u "$out/$name.beam" "$out/$name.native"
+          diff -u "$out/$name.beam.stderr" "$out/$name.native.stderr"
+        }
+        compare native main 2 ${rawFileApp} "completed"
+        for workers in 1 4; do
+          compare "actor-$workers" actor "$workers" ${rawFileActor} "actor completed"
+        done
+        mkdir "$out/actor"
+        cp ${rawFileApp.src}/reachability.json "$out/reachability.json"
+        cp ${rawFileActor.src}/reachability.json "$out/actor/reachability.json"
+        for report in "$out/reachability.json" "$out/actor/reachability.json"; do
+          jq -e '
+            .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.adapters | has("file.open/2") and has("file.close/1") and has("file.read/2") and
+              has("file.pread/3") and has("file.write/2") and has("file.position/2") and
+              has("file.read_line/1")) and
+            (.functions | has("ExNative.Native.BinaryDevice.write_raw_device/2"))
+          ' "$report"
+        done
+      '';
       calendarPublicShiftsEvidence = pkgs.runCommand "exnative-calendar-public-shifts-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -7404,7 +7446,7 @@
         inherit calendarDurationInputsEvidence;
         inherit calendarPublicShiftsEvidence;
         inherit calendarDateRangeEvidence;
-        inherit calendarStrftimeEvidence;
+        inherit calendarStrftimeEvidence rawFileEvidence;
         inherit stdlibInventory elixirStdlibInventory;
         inherit processAliasEvidence;
         inherit processMonitorEvidence;

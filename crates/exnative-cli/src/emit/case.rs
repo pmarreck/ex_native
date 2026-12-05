@@ -1263,6 +1263,7 @@ pub(super) fn value_text(value: &str, ty: Type, representation: Representation<'
             Shape::BinaryPatternReference => "\"<binary pattern reference>\".to_owned()".into(),
             Shape::ActorPid => "\"<local PID>\".to_owned()".into(),
             Shape::TcpSocket => "\"<local TCP socket>\".to_owned()".into(),
+            Shape::RawFile { .. } => "\"<local raw file descriptor>\".to_owned()".into(),
             Shape::UdpSocket => "\"<local UDP socket>\".to_owned()".into(),
             Shape::ForeignHandle(_) => "\"<scoped C handle>\".to_owned()".into(),
             Shape::ActorReference => "\"<local reference>\".to_owned()".into(),

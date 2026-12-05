@@ -11,6 +11,7 @@ mod etf;
 mod ets;
 mod ets_projection;
 mod exception;
+mod file_handle;
 mod flat_codepoint;
 mod gen_server;
 mod inspect;
@@ -121,6 +122,7 @@ pub(crate) const ACTOR_CAPABILITY_FEATURES: &[&str] = &[
     "actor-aliases",
     "actor-timers",
     "actor-ets",
+    "actor-raw-file",
     "actor-group-leader",
 ];
 
@@ -446,6 +448,7 @@ pub fn package(
     let representation = Representation {
         map_order,
         owned_binary: chardata
+            || capabilities.contains_key("raw-file")
             || capabilities.contains_key("iodata")
             || program
                 .reachability
@@ -626,6 +629,7 @@ pub fn package(
     let binary_graphemes = checked_graphemes || capabilities.contains_key("raw-grapheme");
     let charlist_graphemes = capabilities.contains_key("raw-charlist-grapheme");
     let structured_errors = regex
+        || capabilities.contains_key("raw-file")
         || etf_worker
         || !program.foreign.is_empty()
         || !program.shared_foreign.is_empty()
@@ -729,6 +733,7 @@ pub fn package(
     let filesystem_type = capabilities.contains_key("filesystem-type");
     let read_link = capabilities.contains_key("filesystem-read-link");
     let create_link = capabilities.contains_key("filesystem-create-link");
+    let raw_file = capabilities.contains_key("raw-file");
     let rename_file = capabilities.contains_key("filesystem-rename");
     let filesystem_path = capabilities.contains_key("read-file")
         || capabilities.contains_key("list-directory")
@@ -738,7 +743,8 @@ pub fn package(
         || filesystem_type
         || read_link
         || rename_file
-        || create_link;
+        || create_link
+        || raw_file;
     if capabilities.contains_key("working-directory") || filesystem_path {
         rust.push_str(include_str!("runtime/filesystem_error.rs"));
         rust.push('\n');
@@ -750,6 +756,11 @@ pub fn package(
     if capabilities.contains_key("read-file") {
         rust.push_str(include_str!("runtime/read_file.rs"));
         rust.push('\n');
+    }
+    if raw_file {
+        rust.push_str("mod file_handle {\n");
+        rust.push_str(include_str!("runtime/file_handle.rs"));
+        rust.push_str("}\n");
     }
     if capabilities.contains_key("standard-input") {
         rust.push_str("mod standard_input {\n");
@@ -1626,6 +1637,9 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
     if capabilities.contains_key("ets") {
         runtime_features.push("actor-ets");
     }
+    if raw_file && actors {
+        runtime_features.push("actor-raw-file");
+    }
     let (manifest, lock) = runtime_package(
         &runtime_features,
         bigint,
@@ -2177,6 +2191,14 @@ impl std::ops::Deref for Shape{id} {{
         Shape::ForeignHandle(_) => writeln!(rust, "type Shape{id} = ForeignHandle;\n").unwrap(),
         Shape::ActorPid => writeln!(rust, "type Shape{id} = actor_runtime::ActorId;\n").unwrap(),
         Shape::TcpSocket => writeln!(rust, "type Shape{id} = tcp_runtime::TcpSocket;\n").unwrap(),
+        Shape::RawFile { .. } => {
+            let owner = if representation.actor_context {
+                "actor_runtime::ActorId"
+            } else {
+                "()"
+            };
+            writeln!(rust, "type Shape{id} = file_handle::RawFile<{owner}>;\n").unwrap();
+        }
         Shape::UdpSocket => writeln!(rust, "type Shape{id} = udp_runtime::UdpSocket;\n").unwrap(),
         Shape::ActorReference => {
             writeln!(rust, "type Shape{id} = actor_runtime::ActorReference;\n").unwrap()
@@ -3754,6 +3776,9 @@ fn expression<'a>(
         }
         ExprKind::Tcp(call) => {
             tcp::emit(expr.ty, call, indices, rust, line, mappings, representation)
+        }
+        ExprKind::FileHandle(call) => {
+            file_handle::emit(expr.ty, call, indices, rust, line, mappings, representation);
         }
         ExprKind::SupervisorArgument(index) => {
             write!(rust, "_start_arg{index}").unwrap();

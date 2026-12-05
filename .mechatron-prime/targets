@@ -130,6 +130,7 @@ checks.x86_64-linux.calendarDurationInputsEvidence
 checks.x86_64-linux.calendarPublicShiftsEvidence
 checks.x86_64-linux.calendarDateRangeEvidence
 checks.x86_64-linux.calendarStrftimeEvidence
+checks.x86_64-linux.rawFileEvidence
 checks.x86_64-linux.pureActorExceptionEvidence
 checks.x86_64-linux.functionMfaEvidence
 checks.x86_64-linux.stringBagDistanceEvidence
@@ -291,6 +292,7 @@ checks.x86_64-linux.preferSafe-calendarDurationInputsEvidence
 checks.x86_64-linux.preferSafe-calendarPublicShiftsEvidence
 checks.x86_64-linux.preferSafe-calendarDateRangeEvidence
 checks.x86_64-linux.preferSafe-calendarStrftimeEvidence
+checks.x86_64-linux.preferSafe-rawFileEvidence
 checks.x86_64-linux.preferSafe-pureActorExceptionEvidence
 checks.x86_64-linux.preferSafe-functionMfaEvidence
 checks.x86_64-linux.preferSafe-stringBagDistanceEvidence
