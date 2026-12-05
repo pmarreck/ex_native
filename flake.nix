@@ -850,7 +850,7 @@
         ERL_FLAGS = "+S 2:2";
         ERL_CRASH_DUMP_SECONDS = 0;
       } ''
-        mkdir "$out" "$out/hangul" "$out/regional" beam
+        mkdir "$out" "$out/hangul" "$out/regional" "$out/precedence" beam
         elixir ${./tests/stdlib/unicode_grapheme/rule_corpus.exs} ${indicConjunctProperties} \
           ${beam.erlang.src}/lib/stdlib/uc_spec "$out" > "$out/corpus.tsv"
         test "$(wc -l < "$out/inputs")" = 16723
@@ -861,8 +861,11 @@
         elixir ${./tests/stdlib/unicode_grapheme/regional_indicator_corpus.exs} \
           ${beam.erlang.src}/lib/stdlib/uc_spec/GraphemeBreakProperty.txt "$out/regional" > "$out/regional/corpus.tsv"
         test "$(wc -l < "$out/regional/inputs")" = 21736
+        elixir ${./tests/stdlib/unicode_grapheme/precedence_corpus.exs} \
+          ${beam.erlang.src}/lib/stdlib/uc_spec/GraphemeBreakProperty.txt "$out/precedence" > "$out/precedence/corpus.tsv"
+        test "$(wc -l < "$out/precedence/inputs")" = 129968
         elixirc -o beam ${./tests/stdlib/unicode_grapheme/rule_conformance.ex}
-        for corpus in "$out" "$out/hangul" "$out/regional"; do
+        for corpus in "$out" "$out/hangul" "$out/regional" "$out/precedence"; do
           timeout 120 elixir -pa beam -e 'NativeGraphemeRuleConformance.main()' -- "$corpus/inputs" \
             > "$corpus/beam.tsv" 2> "$corpus/beam.stderr" || { cat "$corpus/beam.stderr" >&2; exit 1; }
           timeout 120 env -i PATH=/unavailable ${graphemeRuleApp} "$corpus/inputs" \
