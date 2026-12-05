@@ -94,6 +94,9 @@ checks.x86_64-linux.ioStreamEvidence
 checks.x86_64-linux.binaryInputEvidence
 checks.x86_64-linux.stringEdgesEvidence
 checks.x86_64-linux.nestedCodepointEvidence
+checks.x86_64-linux.nestedGraphemeEvidence
+checks.x86_64-linux.erlangStringLengthEvidence
+checks.x86_64-linux.improperGraphemeEvidence
 checks.x86_64-linux.stringCharacterTraitsEvidence
 checks.x86_64-linux.stringPaddingEvidence
 checks.x86_64-linux.stringWhitespaceEvidence
@@ -273,6 +276,9 @@ checks.x86_64-linux.preferSafe-ioStreamEvidence
 checks.x86_64-linux.preferSafe-binaryInputEvidence
 checks.x86_64-linux.preferSafe-stringEdgesEvidence
 checks.x86_64-linux.preferSafe-nestedCodepointEvidence
+checks.x86_64-linux.preferSafe-nestedGraphemeEvidence
+checks.x86_64-linux.preferSafe-erlangStringLengthEvidence
+checks.x86_64-linux.preferSafe-improperGraphemeEvidence
 checks.x86_64-linux.preferSafe-stringCharacterTraitsEvidence
 checks.x86_64-linux.preferSafe-stringPaddingEvidence
 checks.x86_64-linux.preferSafe-stringWhitespaceEvidence

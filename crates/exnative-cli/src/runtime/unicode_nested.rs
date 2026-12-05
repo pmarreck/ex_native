@@ -9,13 +9,6 @@ enum UnicodeInput<'a, T> {
     Improper(&'a List<RecursiveItem<T>>, &'a Binary),
 }
 
-#[derive(Clone)]
-enum DeepUnicodeItem<T> {
-    Scalar(T),
-    Improper(crate::ExnShared<(List<RecursiveItem<Self>>, Binary)>),
-    Invalid,
-}
-
 enum UnicodeRemainder<T> {
     Binary(Binary),
     List(List<RecursiveItem<T>>),

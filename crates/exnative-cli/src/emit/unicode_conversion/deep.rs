@@ -144,7 +144,53 @@ fn source_leaf(value: &str, ty: Type, scalar: Type, rep: Representation<'_>) -> 
     })
 }
 
-fn packers(layout: &DeepUnicodeLayout, rep: Representation<'_>) -> String {
+pub(in crate::emit) fn chardata_input(
+    value: &str,
+    input: Type,
+    scalar: Type,
+    rep: Representation<'_>,
+) -> String {
+    references::variants(value, input, "_source", rep.shapes, |value, ty| {
+        if ty == Type::Binary {
+            format!("ChardataTail::Binary((*({value})).clone())")
+        } else if let Some(head) = source_proper(value, ty, scalar, rep) {
+            format!("ChardataTail::List({head}, None)")
+        } else {
+            let (head, tail) = improper_input(value, ty, rep, |value, ty| {
+                source_item(value, ty, scalar, rep)
+            })
+            .expect("validated improper grapheme input");
+            format!(
+                "ChardataTail::list({head}, Some(({tail}).expect(\"binary chardata tail\").clone()))"
+            )
+        }
+    })
+}
+
+pub(in crate::emit) fn project_tail(
+    value: &str,
+    layout: &DeepUnicodeLayout,
+    binary: &str,
+    proper: &str,
+    improper: &str,
+) -> String {
+    let depth = layout.levels.len() - 1;
+    format!(
+        "match {value} {{
+            ChardataTail::Binary(rest) => {{ {binary} }},
+            ChardataTail::List(items, None) => {{
+                let rest = pack_proper_{depth}(&items);
+                {proper}
+            }},
+            ChardataTail::List(items, Some(tail)) => {{
+                let rest = pack_improper_{depth}(&items, tail);
+                {improper}
+            }},
+        }}"
+    )
+}
+
+pub(in crate::emit) fn packers(layout: &DeepUnicodeLayout, rep: Representation<'_>) -> String {
     let scalar = type_name(layout.scalar, rep);
     let input = format!("List<RecursiveItem<DeepUnicodeItem<{scalar}>>>");
     let mut functions = String::new();

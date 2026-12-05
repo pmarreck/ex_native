@@ -1,3 +1,4 @@
+use super::unicode_conversion::DeepUnicodeLayout;
 use super::{Analyzer, ExprKind, Type, TypedExpr};
 use crate::diagnostic::Diagnostic;
 use crate::shapes::{Shape, Shapes};
@@ -32,9 +33,142 @@ pub struct NestedCodepointCall {
     pub improper: Type,
     pub binary_error: Type,
     pub list_error: Type,
+    pub improper_error: Option<Type>,
+    pub deep: Option<DeepUnicodeLayout>,
+}
+
+pub struct NestedGraphemeCall {
+    pub value: Box<TypedExpr>,
+    pub leaf: Type,
+    pub charlist: Type,
+    pub cluster: Type,
+    pub proper: Type,
+    pub improper: Type,
+    pub binary_error: Type,
+    pub list_error: Type,
+    pub improper_error: Option<Type>,
+    pub deep: Option<DeepUnicodeLayout>,
+}
+
+pub struct GraphemeLengthCall {
+    pub value: Box<TypedExpr>,
+    pub leaf: Type,
+    pub proper: Type,
+    pub remainder: Type,
+    pub error: Type,
+    pub deep: Option<DeepUnicodeLayout>,
 }
 
 impl Analyzer<'_> {
+    pub(super) fn erlang_string_length(
+        &mut self,
+        value: TypedExpr,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        if !chardata_value(&self.shapes, value.ty) {
+            return Err(self.reject(
+                "EXN-TYPE",
+                "native string:length requires a binary or supported typed chardata",
+                &value.span,
+            ));
+        }
+        let leaf = self.shapes.union([Type::Integer, Type::Binary]);
+        let depth = self.shapes.unicode_improper_depth(value.ty).0;
+        let deep = (depth != 0).then(|| self.grapheme_chardata_layout(depth, "string.length/1"));
+        let (proper, improper) = match &deep {
+            Some(layout) => {
+                let outer = layout.levels.last().expect("deep grapheme remainder");
+                (outer.proper, outer.improper.map(|(ty, _)| ty))
+            }
+            None => (self.shapes.recursive_list(leaf), None),
+        };
+        let remainder = self
+            .shapes
+            .union([Type::Binary, proper].into_iter().chain(improper));
+        let error = self
+            .shapes
+            .tagged_tuple(vec![Type::Atom, remainder], "badarg");
+        self.record_capability("typed-list", "string.length/1");
+        self.record_capability("nested-unicode-grapheme", "string.length/1");
+        Ok((
+            Type::Integer,
+            ExprKind::ErlangStringLength(GraphemeLengthCall {
+                value: Box::new(value),
+                leaf,
+                proper,
+                remainder,
+                error,
+                deep,
+            }),
+        ))
+    }
+
+    pub(super) fn nested_unicode_grapheme(
+        &mut self,
+        value: TypedExpr,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        if !chardata_value(&self.shapes, value.ty) {
+            return Err(self.reject(
+                "EXN-TYPE",
+                "native unicode_util:gc requires a binary or supported typed chardata",
+                &value.span,
+            ));
+        }
+        let leaf = self.shapes.union([Type::Integer, Type::Binary]);
+        let charlist = self.shapes.list(Some(Type::Integer));
+        let cluster = self.shapes.union([Type::Integer, charlist]);
+        let depth = self.shapes.unicode_improper_depth(value.ty).0;
+        let binary = self.shapes.alternatives(&value.ty).contains(&Type::Binary);
+        let deep = (depth != 0 || binary)
+            .then(|| self.grapheme_chardata_layout(depth.max(1), "unicode_util.gc/1"));
+        let (proper, improper) = match &deep {
+            Some(layout) => {
+                let outer = layout.levels.last().expect("deep grapheme result");
+                (
+                    outer.proper,
+                    outer.improper.expect("deep grapheme result tail").0,
+                )
+            }
+            None => (
+                self.shapes.recursive_list(leaf),
+                self.shapes.improper_list(cluster, Type::Binary),
+            ),
+        };
+        let binary_error = self
+            .shapes
+            .tagged_tuple(vec![Type::Atom, Type::Binary], "error");
+        let list_error = self.shapes.tagged_tuple(vec![Type::Atom, proper], "error");
+        let improper_error = deep.as_ref().map(|_| {
+            self.shapes
+                .tagged_tuple(vec![Type::Atom, improper], "error")
+        });
+        self.record_capability("typed-list", "unicode_util.gc/1");
+        self.record_capability("nested-unicode-grapheme", "unicode_util.gc/1");
+        Ok((
+            self.shapes.union(
+                [proper, improper, binary_error, list_error]
+                    .into_iter()
+                    .chain(improper_error),
+            ),
+            ExprKind::NestedUnicodeGrapheme(NestedGraphemeCall {
+                value: Box::new(value),
+                leaf,
+                charlist,
+                cluster,
+                proper,
+                improper,
+                binary_error,
+                list_error,
+                improper_error,
+                deep,
+            }),
+        ))
+    }
+
+    fn grapheme_chardata_layout(&mut self, depth: usize, caller: &str) -> DeepUnicodeLayout {
+        self.record_capability("improper-unicode-grapheme", caller);
+        self.deep_unicode_layout(depth)
+    }
+
     pub(super) fn flat_unicode_codepoint(
         &mut self,
         value: TypedExpr,
@@ -47,6 +181,10 @@ impl Analyzer<'_> {
         {
             return Ok(self.improper_unicode_codepoint(value));
         }
+        let depth = self.shapes.unicode_improper_depth(value.ty).0;
+        if depth != 0 && chardata_value(&self.shapes, value.ty) {
+            return Ok(self.nested_unicode_codepoint(value, depth));
+        }
         let is_flat = self.shapes.list_element(value.ty).is_some_and(|element| {
             element.is_none_or(|element| {
                 self.shapes
@@ -56,7 +194,7 @@ impl Analyzer<'_> {
             })
         });
         if !is_flat && proper_list(&self.shapes, value.ty) {
-            return Ok(self.nested_unicode_codepoint(value));
+            return Ok(self.nested_unicode_codepoint(value, 0));
         }
         let Some(item) = self.shapes.list_element(value.ty) else {
             return Err(self.reject(
@@ -145,19 +283,38 @@ impl Analyzer<'_> {
         )
     }
 
-    fn nested_unicode_codepoint(&mut self, value: TypedExpr) -> (Type, ExprKind) {
+    fn nested_unicode_codepoint(&mut self, value: TypedExpr, depth: usize) -> (Type, ExprKind) {
         let item = self.shapes.union([Type::Integer, Type::Binary]);
-        let proper = self.shapes.recursive_list(item);
-        let improper = self.shapes.improper_list(item, Type::Binary);
+        let deep = (depth != 0).then(|| {
+            self.record_capability("improper-unicode-codepoint", "unicode_util.cp/1");
+            self.deep_unicode_layout(depth)
+        });
+        let (proper, improper) = match &deep {
+            Some(layout) => {
+                let outer = layout.levels.last().expect("deep codepoint remainder");
+                (outer.proper, outer.improper.expect("deep codepoint tail").0)
+            }
+            None => (
+                self.shapes.recursive_list(item),
+                self.shapes.improper_list(item, Type::Binary),
+            ),
+        };
         let binary_error = self
             .shapes
             .tagged_tuple(vec![Type::Atom, Type::Binary], "error");
         let list_error = self.shapes.tagged_tuple(vec![Type::Atom, proper], "error");
+        let improper_error = deep.as_ref().map(|_| {
+            self.shapes
+                .tagged_tuple(vec![Type::Atom, improper], "error")
+        });
         self.record_capability("typed-list", "unicode_util.cp/1");
         self.record_capability("nested-unicode-codepoint", "unicode_util.cp/1");
         (
-            self.shapes
-                .union([proper, improper, binary_error, list_error]),
+            self.shapes.union(
+                [proper, improper, binary_error, list_error]
+                    .into_iter()
+                    .chain(improper_error),
+            ),
             ExprKind::NestedUnicodeCodepoint(NestedCodepointCall {
                 value: Box::new(value),
                 item,
@@ -165,6 +322,8 @@ impl Analyzer<'_> {
                 improper,
                 binary_error,
                 list_error,
+                improper_error,
+                deep,
             }),
         )
     }
@@ -185,6 +344,38 @@ fn flat_binary_tail(shapes: &Shapes, ty: Type) -> bool {
             }
             _ => !heads.is_empty() && tail == Type::Binary,
         }
+}
+
+fn chardata_value(shapes: &Shapes, ty: Type) -> bool {
+    shapes
+        .alternatives(&ty)
+        .iter()
+        .all(|&member| match shapes.get(member) {
+            Some(Shape::ImproperCons { .. } | Shape::ImproperList { .. }) => {
+                let (heads, terminal) = shapes.cons_prefix(member);
+                heads.into_iter().all(|head| chardata_item(shapes, head))
+                    && match shapes.get(terminal) {
+                        Some(Shape::ImproperList { item, terminal }) => {
+                            *terminal == Type::Binary && chardata_item(shapes, *item)
+                        }
+                        _ => terminal == Type::Binary,
+                    }
+            }
+            Some(Shape::RecursiveList(leaf)) => chardata_item(shapes, *leaf),
+            _ => {
+                member == Type::Binary
+                    || shapes.list_element(member).is_some_and(|element| {
+                        element.is_none_or(|item| chardata_item(shapes, item))
+                    })
+            }
+        })
+}
+
+fn chardata_item(shapes: &Shapes, ty: Type) -> bool {
+    shapes
+        .alternatives(&ty)
+        .iter()
+        .all(|&member| member == Type::Integer || chardata_value(shapes, member))
 }
 
 fn proper_list(shapes: &Shapes, ty: Type) -> bool {

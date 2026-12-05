@@ -1,7 +1,7 @@
 use super::{Representation, Shape, Type, coerce, recursive_list, references, typed_operand};
 use crate::analysis::UnicodeConversionCall;
 
-mod deep;
+pub(super) mod deep;
 
 const INVALID_CHARDATA: &str = r#"return Err(RuntimeError::BifArgument("  * 1st argument: not valid character data (an iodata term)\n"))"#;
 

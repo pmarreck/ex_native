@@ -69,7 +69,10 @@ mod udp;
 mod unicode_adapter;
 mod unicode_codepoint;
 mod unicode_conversion;
-pub use unicode_codepoint::{FlatCodepointCall, ImproperCodepointCall, NestedCodepointCall};
+pub use unicode_codepoint::{
+    FlatCodepointCall, GraphemeLengthCall, ImproperCodepointCall, NestedCodepointCall,
+    NestedGraphemeCall,
+};
 pub use unicode_conversion::{DeepUnicodeLayout, UnicodeConversion, UnicodeConversionCall};
 
 use crate::compare::Comparison;
@@ -413,6 +416,7 @@ pub enum Adapter {
     Grapheme(GraphemeOp),
     UnicodeCodepoint,
     UnicodeGrapheme,
+    ErlangStringLength,
     BinaryFunction(&'static str),
     Filename {
         operation: Filename,
@@ -1081,6 +1085,7 @@ impl Adapter {
             ("String", "next_codepoint", 1) => Some(Self::Grapheme(GraphemeOp::NextCodepoint)),
             ("unicode_util", "cp", 1) => Some(Self::UnicodeCodepoint),
             ("unicode_util", "gc", 1) => Some(Self::UnicodeGrapheme),
+            ("string", "length", 1) => Some(Self::ErlangStringLength),
             ("String", "length", 1) => Some(Self::Grapheme(GraphemeOp::Length)),
             ("exnative_bif", name @ ("path_absolute_name" | "filename_absolute_name"), 2) => {
                 Some(Self::Filename {
@@ -1872,6 +1877,7 @@ impl Adapter {
             Self::Grapheme(operation) => operation.name(),
             Self::UnicodeCodepoint => "unicode_util.cp/1",
             Self::UnicodeGrapheme => "unicode_util.gc/1",
+            Self::ErlangStringLength => "string.length/1",
             Self::BinaryFunction(label) => label,
             Self::Filename { operation, path } => operation.name(path),
             Self::Ets(operation) => operation.name(),
@@ -2439,6 +2445,7 @@ impl Adapter {
             Self::ListDirectory { .. } => "list-directory",
             Self::Grapheme(GraphemeOp::Codepoints | GraphemeOp::NextCodepoint) => "utf8-codepoints",
             Self::UnicodeCodepoint | Self::UnicodeGrapheme => "utf8-codepoints",
+            Self::ErlangStringLength => "nested-unicode-grapheme",
             Self::Grapheme(_) | Self::GraphemeRange(_) => "unicode-grapheme",
             Self::UnicodeNormalization(_) => "unicode-normalization",
             Self::UnicodeConversion(_) => "unicode-character-conversion",
@@ -3324,6 +3331,8 @@ impl TypedExpr {
             | ExprKind::FlatUnicodeCodepoint(FlatCodepointCall { value, .. })
             | ExprKind::ImproperUnicodeCodepoint(ImproperCodepointCall { value, .. })
             | ExprKind::NestedUnicodeCodepoint(NestedCodepointCall { value, .. })
+            | ExprKind::NestedUnicodeGrapheme(NestedGraphemeCall { value, .. })
+            | ExprKind::ErlangStringLength(GraphemeLengthCall { value, .. })
             | ExprKind::CompileBinaryPattern(value)
             | ExprKind::UnicodeNormalization { value, .. }
             | ExprKind::UnicodeConversion(UnicodeConversionCall { value, .. })
@@ -4679,6 +4688,8 @@ pub enum ExprKind {
     FlatUnicodeCodepoint(FlatCodepointCall),
     ImproperUnicodeCodepoint(ImproperCodepointCall),
     NestedUnicodeCodepoint(NestedCodepointCall),
+    NestedUnicodeGrapheme(NestedGraphemeCall),
+    ErlangStringLength(GraphemeLengthCall),
     UnicodeTitlecase {
         value: Box<TypedExpr>,
         error: Type,
@@ -10146,6 +10157,10 @@ impl Analyzer<'_> {
                 }
                 (ty, ExprKind::Grapheme(operation, Box::new(value)))
             }
+            Adapter::ErlangStringLength => {
+                let value = args.next().expect("resolved string length source");
+                return self.erlang_string_length(value);
+            }
             Adapter::UnicodeGrapheme => {
                 let value = args.next().expect("resolved Unicode grapheme source");
                 if self.shapes.list_element(value.ty) == Some(None) {
@@ -10174,11 +10189,7 @@ impl Analyzer<'_> {
                     ));
                 }
                 if value.ty != Type::Binary {
-                    return Err(self.reject(
-                        "EXN-TYPE",
-                        "native unicode_util:gc requires a binary or an integer list",
-                        &value.span,
-                    ));
+                    return self.nested_unicode_grapheme(value);
                 }
                 self.record_capability("typed-list", adapter.name());
                 self.record_capability("raw-grapheme", adapter.name());
@@ -14623,6 +14634,7 @@ fn bad_boolean_term(kind: &ExprKind) -> Option<Type> {
 fn erlang_error_term(kind: &ExprKind) -> Option<Type> {
     match kind {
         ExprKind::ErlangRaise { reason, .. } => Some(reason.ty),
+        ExprKind::ErlangStringLength(call) => Some(call.error),
         ExprKind::JaroSimilarity { error, .. } | ExprKind::UnicodeTitlecase { error, .. } => {
             Some(*error)
         }

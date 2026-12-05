@@ -3,6 +3,14 @@ enum NestedPointInput<'a> {
     Binary(&'a Binary),
 }
 
+enum ChardataFault<R> {
+    Encoding(R),
+    Integer { continuation: bool },
+    BadArgument,
+}
+
+type ChardataRead<R> = Result<Option<(u32, R)>, ChardataFault<R>>;
+
 enum NestedPoint<T> {
     Proper(List<RecursiveItem<T>>),
     Improper(List<T>, Binary),

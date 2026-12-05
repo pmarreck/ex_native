@@ -24,6 +24,7 @@ mod map_replacement;
 mod maps;
 mod moves;
 mod nested_codepoint;
+mod nested_grapheme;
 mod order;
 mod path_chardata;
 mod portable_term_hash;
@@ -460,9 +461,13 @@ pub fn package(
     let warning_callers = capabilities
         .contains_key("time-unit-warning")
         .then(|| time_warnings::collect(program));
+    let nested_graphemes = capabilities.contains_key("nested-unicode-grapheme");
+    let improper_codepoints = capabilities.contains_key("improper-unicode-codepoint");
     let representation = Representation {
         map_order,
         owned_binary: chardata
+            || nested_graphemes
+            || improper_codepoints
             || capabilities.contains_key("raw-file")
             || capabilities.contains_key("iodata")
             || program
@@ -679,6 +684,7 @@ pub fn package(
         || capabilities.contains_key("native-wait")
         || binary_graphemes
         || charlist_graphemes
+        || nested_graphemes
         || posix_calendar
         || binary_titlecase
         || list_titlecase
@@ -1049,7 +1055,13 @@ pub fn package(
         rust.push_str(include_str!("runtime/portable_term_hash.rs"));
         rust.push('\n');
     }
-    if capabilities.contains_key("nested-unicode-character-conversion") {
+    let nested_unicode = capabilities.contains_key("nested-unicode-character-conversion");
+    let improper_graphemes = capabilities.contains_key("improper-unicode-grapheme");
+    if nested_unicode || improper_graphemes || improper_codepoints {
+        rust.push_str(include_str!("runtime/deep_chardata.rs"));
+        rust.push('\n');
+    }
+    if nested_unicode {
         rust.push_str(include_str!("runtime/unicode_nested.rs"));
         rust.push('\n');
     }
@@ -1093,7 +1105,7 @@ pub fn package(
         rust.push_str(include_str!("runtime/codepoints.rs"));
         rust.push('\n');
     }
-    if codepoints || binary_graphemes || binary_titlecase || utf8_traits {
+    if codepoints || binary_graphemes || nested_graphemes || binary_titlecase || utf8_traits {
         rust.push_str(include_str!("runtime/first_codepoint.rs"));
         rust.push('\n');
     }
@@ -1105,11 +1117,15 @@ pub fn package(
         rust.push_str(include_str!("runtime/flat_codepoint.rs"));
         rust.push('\n');
     }
-    if capabilities.contains_key("nested-unicode-codepoint") {
+    if nested_graphemes || capabilities.contains_key("nested-unicode-codepoint") {
         rust.push_str(include_str!("runtime/nested_codepoint.rs"));
         rust.push('\n');
     }
-    if binary_graphemes || charlist_graphemes {
+    if improper_graphemes || improper_codepoints {
+        rust.push_str(include_str!("runtime/improper_codepoint.rs"));
+        rust.push('\n');
+    }
+    if binary_graphemes || charlist_graphemes || nested_graphemes {
         rust.push_str(include_str!("runtime/grapheme_state.rs"));
         rust.push_str(include_str!(concat!(
             env!("EXN_UNICODE_CASE_DATA"),
@@ -1123,6 +1139,14 @@ pub fn package(
     }
     if charlist_graphemes {
         rust.push_str(include_str!("runtime/raw_charlist_grapheme.rs"));
+        rust.push('\n');
+    }
+    if nested_graphemes {
+        rust.push_str(include_str!("runtime/nested_grapheme.rs"));
+        rust.push('\n');
+    }
+    if improper_graphemes {
+        rust.push_str(include_str!("runtime/improper_grapheme.rs"));
         rust.push('\n');
     }
     if binary_titlecase || list_titlecase {
@@ -4597,6 +4621,18 @@ fn expression<'a>(
             rust.push_str("{ let _input = ");
             expression(&call.value, indices, rust, line, mappings, representation);
             let outcome = nested_codepoint::outcome(call, expr.ty, representation);
+            write!(rust, "; {outcome} }}").unwrap();
+        }
+        ExprKind::NestedUnicodeGrapheme(call) => {
+            rust.push_str("{ let _input = ");
+            expression(&call.value, indices, rust, line, mappings, representation);
+            let outcome = nested_grapheme::outcome(call, expr.ty, representation);
+            write!(rust, "; {outcome} }}").unwrap();
+        }
+        ExprKind::ErlangStringLength(call) => {
+            rust.push_str("{ let _input = ");
+            expression(&call.value, indices, rust, line, mappings, representation);
+            let outcome = nested_grapheme::length(call, representation);
             write!(rust, "; {outcome} }}").unwrap();
         }
         ExprKind::UnicodeCodepoint {

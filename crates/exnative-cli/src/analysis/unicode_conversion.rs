@@ -245,7 +245,7 @@ impl Analyzer<'_> {
         ))
     }
 
-    fn deep_unicode_layout(&mut self, depth: usize) -> DeepUnicodeLayout {
+    pub(super) fn deep_unicode_layout(&mut self, depth: usize) -> DeepUnicodeLayout {
         let scalar = self.shapes.union([Type::Integer, Type::Binary]);
         let mut levels = vec![UnicodeRemainderLevel {
             proper: self.shapes.recursive_list(scalar),

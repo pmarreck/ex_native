@@ -2869,6 +2869,123 @@
         ' "$report"
         cp "$report" "$out/reachability.json"
       '';
+      nestedGraphemeApp = applicationFor ./tests/stdlib/prerequisites "unicode_nested_grapheme"
+        "NativeNestedGraphemeContract.main/0" bigintVendor;
+      nestedGraphemeBare = applicationFor ./tests/stdlib/prerequisites "unicode_nested_grapheme"
+        "NativeNestedGraphemeContract.bare/0" null;
+      nestedGraphemeEvidence = pkgs.runCommand "exnative-nested-grapheme-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out" beam
+        timeout 120 elixirc -o beam ${./tests/stdlib/prerequisites/unicode_nested_grapheme.ex}
+        timeout 120 elixir -pa beam -e 'NativeNestedGraphemeContract.main()' \
+          > "$out/beam.out" 2>"$out/beam.stderr"
+        test ! -s "$out/beam.stderr"
+        test "$(wc -l < "$out/beam.out")" = 809
+        test "$(tail -n 1 "$out/beam.out")" = complete
+        timeout 120 env -i PATH=/unavailable ${nestedGraphemeApp} \
+          > "$out/native.out" 2> "$out/native.stderr"
+        test ! -s "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        timeout 120 env -i PATH=/unavailable ${nestedGraphemeBare} \
+          > "$out/bare.out" 2> "$out/bare.stderr"
+        test ! -s "$out/bare.out"
+        test ! -s "$out/bare.stderr"
+        for report in ${nestedGraphemeApp.src}/reachability.json ${nestedGraphemeBare.src}/reachability.json; do
+          jq -e '
+            .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.capabilities | has("nested-unicode-grapheme")) and (.adapters | has("unicode_util.gc/1")) and
+            (.functions | has("string.next_grapheme/1"))
+          ' "$report"
+        done
+        jq -e '(.functions | has("string.next_codepoint/1")) and (.adapters | has("unicode_util.cp/1"))' \
+          ${nestedGraphemeApp.src}/reachability.json
+        cp ${nestedGraphemeApp.src}/reachability.json "$out/reachability.json"
+      '';
+      erlangStringLengthApp = applicationFor ./tests/stdlib/prerequisites "erlang_string_length"
+        "NativeErlangStringLengthContract.main/0" bigintVendor;
+      erlangStringLengthBare = applicationFor ./tests/stdlib/prerequisites "erlang_string_length"
+        "NativeErlangStringLengthContract.bare/0" null;
+      erlangStringLengthEvidence = pkgs.runCommand "exnative-erlang-string-length-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out" beam
+        timeout 120 elixirc -o beam ${./tests/stdlib/prerequisites/erlang_string_length.ex}
+        for mode in binary nested; do
+          timeout 120 elixir -pa beam -e 'NativeErlangStringLengthContract.main()' -- "$mode" \
+            > "$out/beam-$mode.out" 2>"$out/beam-$mode.stderr"
+          test ! -s "$out/beam-$mode.stderr"
+          test "$(tail -n 1 "$out/beam-$mode.out")" = complete
+          timeout 120 env -i PATH=/unavailable ${erlangStringLengthApp} "$mode" \
+            > "$out/native-$mode.out" 2>"$out/native-$mode.stderr"
+          test ! -s "$out/native-$mode.stderr"
+          diff -u "$out/beam-$mode.out" "$out/native-$mode.out"
+        done
+        timeout 120 env -i PATH=/unavailable ${erlangStringLengthBare} \
+          > "$out/bare.out" 2>"$out/bare.stderr"
+        test ! -s "$out/bare.out"
+        test ! -s "$out/bare.stderr"
+        for report in ${erlangStringLengthApp.src}/reachability.json ${erlangStringLengthBare.src}/reachability.json; do
+          jq -e '
+            .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.adapters | has("string.length/1"))
+          ' "$report"
+        done
+        cp ${erlangStringLengthApp.src}/reachability.json "$out/reachability.json"
+      '';
+      improperGraphemeApp = applicationFor ./tests/stdlib/prerequisites "unicode_improper_grapheme"
+        "NativeImproperGraphemeContract.main/0" bigintVendor;
+      bareImproperLength = applicationFor ./tests/stdlib/prerequisites "unicode_improper_grapheme"
+        "NativeImproperGraphemeContract.bare_length/0" null;
+      bareImproperGrapheme = applicationFor ./tests/stdlib/prerequisites "unicode_improper_grapheme"
+        "NativeImproperGraphemeContract.bare_grapheme/0" null;
+      bareImproperCodepoint = applicationFor ./tests/stdlib/prerequisites "unicode_improper_grapheme"
+        "NativeImproperGraphemeContract.bare_codepoint/0" null;
+      improperGraphemeEvidence = pkgs.runCommand "exnative-improper-grapheme-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2 +fnu";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out" beam
+        timeout 120 elixirc -o beam ${./tests/stdlib/prerequisites/unicode_improper_grapheme.ex}
+        timeout 120 elixir -pa beam -e 'NativeImproperGraphemeContract.main()' \
+          > "$out/beam.out" 2> "$out/beam.stderr"
+        test ! -s "$out/beam.stderr"
+        test "$(wc -l < "$out/beam.out")" = 776
+        test "$(tail -n 1 "$out/beam.out")" = complete
+        timeout 120 env -i PATH=/unavailable ${improperGraphemeApp} \
+          > "$out/native.out" 2> "$out/native.stderr"
+        test ! -s "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        for application in ${bareImproperLength} ${bareImproperGrapheme} ${bareImproperCodepoint}; do
+          test_name=$(basename "$application")
+          timeout 120 env -i PATH=/unavailable "$application" \
+            > "$out/$test_name.stdout" 2> "$out/$test_name.stderr"
+          test ! -s "$out/$test_name.stdout"
+          test ! -s "$out/$test_name.stderr"
+        done
+        for report in ${improperGraphemeApp.src}/reachability.json ${bareImproperLength.src}/reachability.json ${bareImproperGrapheme.src}/reachability.json; do
+          jq -e '
+            .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+            (.capabilities | has("improper-unicode-grapheme"))
+          ' "$report"
+        done
+        jq -e '(.original == {}) and (.original_macro_expansions == {}) and
+          (.unmeasured_macro_functions == []) and
+          (.capabilities | has("improper-unicode-codepoint")) and
+          (.functions | has("string.next_codepoint/1"))' ${bareImproperCodepoint.src}/reachability.json
+        jq -e '(.adapters | has("unicode_util.gc/1") and has("unicode_util.cp/1") and
+          has("string.length/1")) and (.functions | has("string.next_grapheme/1") and
+          has("string.next_codepoint/1"))' ${improperGraphemeApp.src}/reachability.json
+        cp ${improperGraphemeApp.src}/reachability.json "$out/reachability.json"
+      '';
       stringCharacterTraitsApp = applicationFor ./tests/stdlib/prerequisites "string_character_traits"
         "NativeStringCharacterTraitsContract.main/0" bigintVendor;
       stringBagDistanceApp = applicationFor ./tests/stdlib/prerequisites "string_bag_distance"
@@ -8120,7 +8237,7 @@
         inherit unicodeGraphemeEvidence unicodeEmojiGraphemeEvidence unicodeGraphemeRuleEvidence;
         inherit unicodeTitlecaseEvidence unicodeCaseContextEvidence;
         inherit stringCapitalizeEvidence;
-        inherit binaryDeviceEvidence ioWriteEvidence stringEdgesEvidence nestedCodepointEvidence erlangMatchErrorEvidence;
+        inherit binaryDeviceEvidence ioWriteEvidence stringEdgesEvidence nestedCodepointEvidence nestedGraphemeEvidence erlangStringLengthEvidence improperGraphemeEvidence erlangMatchErrorEvidence;
         inherit processDictionarySnapshotEvidence;
         inherit stringCharacterTraitsEvidence stringPaddingEvidence stringBagDistanceEvidence stringWhitespaceEvidence stringCaseModesEvidence stringRegexIntegerEvidence;
         inherit regexPatternInspectionEvidence mapIteratorEvidence dynamicStructEvidence pureActorExceptionEvidence functionMfaEvidence;

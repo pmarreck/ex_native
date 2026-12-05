@@ -579,6 +579,8 @@ impl Proof<'_> {
             | ExprKind::FlatUnicodeCodepoint(..)
             | ExprKind::ImproperUnicodeCodepoint(..)
             | ExprKind::NestedUnicodeCodepoint(..)
+            | ExprKind::NestedUnicodeGrapheme(..)
+            | ExprKind::ErlangStringLength(..)
             | ExprKind::UnicodeTitlecase { .. }
             | ExprKind::UnicodeListTitlecase(..)
             | ExprKind::CharlistGrapheme { .. }
