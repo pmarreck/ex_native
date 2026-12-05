@@ -20,10 +20,10 @@ Worktree inventory paths are relative to the primary checkout, the parent of Git
 ## Independent implementation
 
 - [ ] Complete the Erlang and ERTS runtime prerequisites for the remaining Elixir standard-library APIs, following the dependency inventory in pinned source and native verification (first goal, owner direction 2026-12-02, context: docs/plan_context/elixir-stdlib-dependencies.md).
-	- [ ] Finish full integration for Unicode chardata and StringIO, including the qualified `get_until` callbacks, and compare remaining argument forms against pinned BEAM. Public normalization checks passed in e674ac1 (context: docs/plan_context/elixir-stdlib-dependencies.md).
+	- [ ] Finish full integration for Unicode chardata and StringIO, including the qualified `get_until` callbacks, and compare remaining argument forms against pinned BEAM. Public normalization and Emoji 16.0 grapheme checks landed in e674ac1 and b9eb315 (context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [ ] Finish Registry's unique and duplicate ETS routes, including selection, dispatch, locks, and cleanup (context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [ ] Finish Task batch yielding, including shared deadlines and monitor cleanup (context: docs/plan_context/elixir-stdlib-dependencies.md).
-	- [ ] Finish application environment integration for batch updates, lifecycle, and persistent configuration, including invalid runtime-selected controller deadlines and whether the call was submitted (context: docs/plan_context/elixir-stdlib-dependencies.md).
+	- [ ] Finish full application environment integration for batch updates, lifecycle, persistent configuration, and runtime-selected controller deadlines. All 18 focused checks passed including late reply and monitor cleanup (context: docs/plan_context/elixir-stdlib-dependencies.md).
 	- [x] Qualify the Calendar raw clock and formatter across Date, Time, NaiveDateTime, and DateTime (context: docs/plan_context/elixir-stdlib-dependencies.md, commit: c4ed093, id: 01a243e7d2db7ea4b21c8a5f279cd5ac, done: 2026-12-04T20:53:16.075861006-05:00)
 	- [ ] Finish file mode coverage and integrate File.Stream after public File.open and File.close landed at aede20f (context: docs/plan_context/elixir-stdlib-dependencies.md, id: 01a24354669f7ad7959d51e32e7549c6).
 	- [x] Qualify IO.stream and IO.binstream on standard streams and local process devices, including enumeration, collection, and typed stream errors (229 Nix and five host checks passed in 24m27s, done 2026-12-04 15:48 EST, commit 2261dc4).
