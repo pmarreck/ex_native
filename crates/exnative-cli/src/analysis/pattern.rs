@@ -74,9 +74,16 @@ fn case_root_versions(pattern: &Pattern, versions: &mut Vec<u32>) {
 fn case_pattern_covers(pattern: &Pattern, ty: Type, shapes: &Shapes) -> bool {
     match &pattern.node {
         PatternNode::Variable { .. } | PatternNode::Wildcard => true,
-        PatternNode::Fields { entries } => {
-            entries.is_empty() && TypePredicate::Map.result_for(ty, shapes) == Some(true)
-        }
+        PatternNode::Fields { entries } => match entries.as_slice() {
+            [] => TypePredicate::Map.result_for(ty, shapes) == Some(true),
+            [(key, tag)] if pattern_atom(key) == Some("__struct__") => {
+                matches!(
+                    shapes.get(ty),
+                    Some(Shape::Struct { module, .. }) if pattern_atom(tag) == Some(module.as_str())
+                )
+            }
+            _ => false,
+        },
         PatternNode::Alias { left, right } => {
             case_pattern_covers(left, ty, shapes) && case_pattern_covers(right, ty, shapes)
         }

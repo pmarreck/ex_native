@@ -75,6 +75,7 @@ defmodule ExNative.Frontend.NativeHelperSelection do
   @time_methods @local_time_add ++ @time_fractions ++ @iso_text ++ @time_constructors ++ @time_erl ++ @utc_now ++
     [{"to_string", 1}]
   @iso_shifts [{"shift_date", 4}, {"shift_naive_datetime", 8}, {"shift_time", 5}]
+  @strftime [{"strftime", 2}, {"strftime", 3}]
   @duration_shift_helpers for {module, methods} <- [
     {"Date", [{"shift", 2}]}, {"Time", [{"shift", 2}]},
     {"NaiveDateTime", [{"shift", 2}]}, {"DateTime", @datetime_duration_shift}
@@ -83,6 +84,14 @@ defmodule ExNative.Frontend.NativeHelperSelection do
   @helpers [
     {"datetime.ex", "Calendar",
       [{"compatible_calendars?", 2}, {"get_time_zone_database", 0}, {"put_time_zone_database", 1}] ++ @truncate},
+    {"datetime.ex", "Calendar", @strftime},
+    {"calendar_strftime.ex", "Calendar", @strftime},
+    {"function_clause_error.ex", "Calendar", @strftime},
+    {"function_clause_error.ex", "FunctionClauseError", [{"message", 1}]},
+    {"date.ex", "Calendar", @strftime},
+    {"naive_datetime.ex", "Calendar", @strftime},
+    {"calendar_iso_days.ex", "Calendar", @strftime},
+    {"system_time.ex", "Calendar", @strftime},
     {"calendar_iso_days.ex", "Calendar", [{"compatible_calendars?", 2}]},
     {"datetime.ex", "DateTime", @datetime_from_naive ++ @datetime_conversion ++ @datetime_projections},
     {"datetime.ex", "DateTime", @datetime_duration_shift},

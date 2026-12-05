@@ -2,7 +2,7 @@
 //! analysis/exception.rs), their rescue bindings, and the atom keys
 //! KeyError.blame/2 suggests from.
 
-use super::{Representation, case};
+use super::{Representation, case, coerce};
 use crate::analysis::FunctionId;
 use crate::analysis::Type;
 use crate::shapes::Shape;
@@ -198,5 +198,33 @@ pub(super) fn rescued(ty: Type, representation: Representation<'_>) -> String {
             "{{ let _raised: &dyn std::any::Any = {raised}; {}.expect(\"the raised layout\").clone() }}",
             take(ty)
         ),
+    }
+}
+
+pub(super) fn rescued_function_clause(
+    ty: Type,
+    native: Type,
+    includes_raised: bool,
+    representation: Representation<'_>,
+) -> String {
+    let arity = if representation.bigint {
+        "Integer::Small(_function.arity)"
+    } else {
+        "_function.arity"
+    };
+    let normalized = format!(
+        "crate::ExnShared::new((\"true\", \"nil\", {arity}, \"nil\", _function.name, \"nil\", _function.module))"
+    );
+    let value = coerce(&normalized, native, ty, representation.shapes);
+    let native = format!(
+        "{{ let Some(_function) = _try_error.function_clause_info() else {{ return Err(_try_error); }}; {value} }}"
+    );
+    if includes_raised {
+        let raised = rescued(ty, representation);
+        format!(
+            "if matches!(_try_error.source_error(), RuntimeError::Exception(_)) {{ {raised} }} else {{ {native} }}"
+        )
+    } else {
+        native
     }
 }

@@ -3941,7 +3941,10 @@ pub enum RescueMessage {
         args: Type,
     },
     CondClause,
-    FunctionClause,
+    FunctionClause {
+        native: Type,
+        includes_raised: bool,
+    },
     UndefinedFunction,
 }
 
@@ -7820,199 +7823,170 @@ impl Analyzer<'_> {
                         }
                         _ => None,
                     };
-                    let (ty, source, capability, class) = if let (Some(ty), Some([class])) =
-                        (raised, classes)
-                    {
-                        (
-                            ty,
-                            RescueMessage::ExceptionStruct,
-                            "rescue-exception-struct",
-                            class,
-                        )
-                    } else {
-                        match classes {
-                            Some([class]) if class == "RuntimeError" => (
-                                self.exception_shape(class),
-                                RescueMessage::Raised,
-                                "rescue-runtime-error",
-                                class,
-                            ),
-                            Some([class]) if class == "ArithmeticError" => (
-                                self.exception_shape(class),
-                                RescueMessage::Arithmetic,
-                                "rescue-arithmetic-error",
-                                class,
-                            ),
-                            Some([class]) if class == "Enum.EmptyError" => (
-                                self.exception_shape(class),
-                                RescueMessage::EmptyEnumeration,
-                                "rescue-empty-enumeration",
-                                class,
-                            ),
-                            Some([class]) if class == "ArgumentError" => (
-                                self.exception_shape(class),
-                                RescueMessage::Argument,
-                                "rescue-argument-error",
-                                class,
-                            ),
-                            Some([class]) if class == "SystemLimitError" => (
-                                self.exception_shape(class),
-                                RescueMessage::SystemLimit,
-                                "rescue-system-limit-error",
-                                class,
-                            ),
-                            Some([class]) if class == "Regex.CompileError" => (
-                                self.exception_shape(class),
-                                RescueMessage::RegexCompile,
-                                "rescue-regex-compile-error",
-                                class,
-                            ),
-                            Some([class]) if class == "CondClauseError" => (
-                                self.exception_fields_shape(class, []),
-                                RescueMessage::CondClause,
-                                "rescue-cond-clause-error",
-                                class,
-                            ),
-                            Some([class]) if class == "FunctionClauseError" => {
-                                let unknown = self.caught_type(&body, |kind| {
-                                    matches!(
-                                        kind,
-                                        ExprKind::Case {
-                                            failure: MatchFailure::Function(_, _, None),
-                                            exhaustive: false,
-                                            ..
-                                        }
-                                    )
-                                    .then_some(Type::Atom)
-                                })?;
-                                if unknown.is_some() {
-                                    return Err(self.reject(
-                                        "EXN-TYPE",
-                                        "rescue bindings require a known function clause identity",
-                                        &rescue.body.span,
-                                    ));
-                                }
-                                let ty = self.exception_fields_shape(
+                    let (ty, source, capability, class) =
+                        if let (Some((ty, message)), Some([class])) = (raised, classes) {
+                            (ty, message, "rescue-exception-struct", class)
+                        } else {
+                            match classes {
+                                Some([class]) if class == "RuntimeError" => (
+                                    self.exception_shape(class),
+                                    RescueMessage::Raised,
+                                    "rescue-runtime-error",
                                     class,
-                                    [
-                                        ("module", Type::Atom),
-                                        ("function", Type::Atom),
-                                        ("arity", Type::Integer),
-                                        ("kind", Type::Atom),
-                                        ("args", Type::Atom),
-                                        ("clauses", Type::Atom),
-                                    ],
-                                );
-                                (
-                                    ty,
-                                    RescueMessage::FunctionClause,
-                                    "rescue-function-clause-error",
-                                    class,
-                                )
-                            }
-                            Some([class]) if class == "UndefinedFunctionError" => (
-                                self.exception_fields_shape(
-                                    class,
-                                    [
-                                        ("arity", Type::Integer),
-                                        ("function", Type::Atom),
-                                        ("message", Type::Atom),
-                                        ("module", Type::Atom),
-                                        ("reason", Type::Atom),
-                                    ],
                                 ),
-                                RescueMessage::UndefinedFunction,
-                                "rescue-undefined-function-error",
-                                class,
-                            ),
-                            Some([class]) if class == "BadBooleanError" => {
-                                let Some(term) = self.caught_type(&body, bad_boolean_term)? else {
-                                    continue;
-                                };
-                                if !can_retain_exception_term(&self.shapes, self.target, term) {
-                                    return Err(self.reject(
+                                Some([class]) if class == "ArithmeticError" => (
+                                    self.exception_shape(class),
+                                    RescueMessage::Arithmetic,
+                                    "rescue-arithmetic-error",
+                                    class,
+                                ),
+                                Some([class]) if class == "Enum.EmptyError" => (
+                                    self.exception_shape(class),
+                                    RescueMessage::EmptyEnumeration,
+                                    "rescue-empty-enumeration",
+                                    class,
+                                ),
+                                Some([class]) if class == "ArgumentError" => (
+                                    self.exception_shape(class),
+                                    RescueMessage::Argument,
+                                    "rescue-argument-error",
+                                    class,
+                                ),
+                                Some([class]) if class == "SystemLimitError" => (
+                                    self.exception_shape(class),
+                                    RescueMessage::SystemLimit,
+                                    "rescue-system-limit-error",
+                                    class,
+                                ),
+                                Some([class]) if class == "Regex.CompileError" => (
+                                    self.exception_shape(class),
+                                    RescueMessage::RegexCompile,
+                                    "rescue-regex-compile-error",
+                                    class,
+                                ),
+                                Some([class]) if class == "CondClauseError" => (
+                                    self.exception_fields_shape(class, []),
+                                    RescueMessage::CondClause,
+                                    "rescue-cond-clause-error",
+                                    class,
+                                ),
+                                Some([class]) if class == "FunctionClauseError" => {
+                                    let ty = self
+                                        .function_clause_binding_shape(&body, &rescue.body.span)?;
+                                    (
+                                        ty,
+                                        RescueMessage::FunctionClause {
+                                            native: ty,
+                                            includes_raised: false,
+                                        },
+                                        "rescue-function-clause-error",
+                                        class,
+                                    )
+                                }
+                                Some([class]) if class == "UndefinedFunctionError" => (
+                                    self.exception_fields_shape(
+                                        class,
+                                        [
+                                            ("arity", Type::Integer),
+                                            ("function", Type::Atom),
+                                            ("message", Type::Atom),
+                                            ("module", Type::Atom),
+                                            ("reason", Type::Atom),
+                                        ],
+                                    ),
+                                    RescueMessage::UndefinedFunction,
+                                    "rescue-undefined-function-error",
+                                    class,
+                                ),
+                                Some([class]) if class == "BadBooleanError" => {
+                                    let Some(term) = self.caught_type(&body, bad_boolean_term)?
+                                    else {
+                                        continue;
+                                    };
+                                    if !can_retain_exception_term(&self.shapes, self.target, term) {
+                                        return Err(self.reject(
                                     "EXN-TYPE",
                                     "the BadBooleanError term cannot cross this rescue boundary",
                                     &rescue.body.span,
                                 ));
+                                    }
+                                    let ty = self.exception_fields_shape(
+                                        class,
+                                        [("term", term), ("operator", Type::Atom)],
+                                    );
+                                    (
+                                        ty,
+                                        RescueMessage::BadBoolean(term),
+                                        "rescue-bad-boolean-error",
+                                        class,
+                                    )
                                 }
-                                let ty = self.exception_fields_shape(
-                                    class,
-                                    [("term", term), ("operator", Type::Atom)],
-                                );
-                                (
-                                    ty,
-                                    RescueMessage::BadBoolean(term),
-                                    "rescue-bad-boolean-error",
-                                    class,
-                                )
-                            }
-                            Some([class]) if class == "KeyError" => {
-                                let Some((ty, message)) =
-                                    self.key_error_binding(&body, &rescue.body.span)?
-                                else {
-                                    continue;
-                                };
-                                (ty, message, MatchException::Key.binding_capability(), class)
-                            }
-                            Some([class])
-                                if let Some(exception) = MatchException::from_class(class) =>
-                            {
-                                let Some(term) = self.caught_type(&body, |kind| {
-                                    match_exception_terms(kind)
-                                        .find(|(source, _)| *source == exception)
-                                        .map(|(_, ty)| ty)
-                                })?
-                                else {
-                                    continue;
-                                };
-                                if !can_retain_exception_term(&self.shapes, self.target, term) {
+                                Some([class]) if class == "KeyError" => {
+                                    let Some((ty, message)) =
+                                        self.key_error_binding(&body, &rescue.body.span)?
+                                    else {
+                                        continue;
+                                    };
+                                    (ty, message, MatchException::Key.binding_capability(), class)
+                                }
+                                Some([class])
+                                    if let Some(exception) = MatchException::from_class(class) =>
+                                {
+                                    let Some(term) = self.caught_type(&body, |kind| {
+                                        match_exception_terms(kind)
+                                            .find(|(source, _)| *source == exception)
+                                            .map(|(_, ty)| ty)
+                                    })?
+                                    else {
+                                        continue;
+                                    };
+                                    if !can_retain_exception_term(&self.shapes, self.target, term) {
+                                        return Err(self.reject(
+                                            "EXN-TYPE",
+                                            format!(
+                                                "the {class} term cannot cross this rescue boundary"
+                                            ),
+                                            &rescue.body.span,
+                                        ));
+                                    }
+                                    let (ty, message) = if exception == MatchException::BadArity {
+                                        let (function, args) = self.bad_arity_fields(term);
+                                        let exception = self.exception_fields_shape(
+                                            class,
+                                            [("function", function), ("args", args)],
+                                        );
+                                        (
+                                            exception,
+                                            RescueMessage::BadArity {
+                                                term,
+                                                function,
+                                                args,
+                                            },
+                                        )
+                                    } else {
+                                        (
+                                            self.exception_field_shape(class, "term", term),
+                                            RescueMessage::MatchException(term),
+                                        )
+                                    };
+                                    (ty, message, exception.binding_capability(), class)
+                                }
+                                Some([class]) => {
                                     return Err(self.reject(
-                                        "EXN-TYPE",
-                                        format!(
-                                            "the {class} term cannot cross this rescue boundary"
-                                        ),
+                                        "EXN-UNSUPPORTED",
+                                        format!("rescue bindings do not support {class}"),
                                         &rescue.body.span,
                                     ));
                                 }
-                                let (ty, message) = if exception == MatchException::BadArity {
-                                    let (function, args) = self.bad_arity_fields(term);
-                                    let exception = self.exception_fields_shape(
-                                        class,
-                                        [("function", function), ("args", args)],
-                                    );
-                                    (
-                                        exception,
-                                        RescueMessage::BadArity {
-                                            term,
-                                            function,
-                                            args,
-                                        },
-                                    )
-                                } else {
-                                    (
-                                        self.exception_field_shape(class, "term", term),
-                                        RescueMessage::MatchException(term),
-                                    )
-                                };
-                                (ty, message, exception.binding_capability(), class)
+                                _ => {
+                                    return Err(self.reject(
+                                        "EXN-UNSUPPORTED",
+                                        "rescue bindings require named exception classes",
+                                        &rescue.body.span,
+                                    ));
+                                }
                             }
-                            Some([class]) => {
-                                return Err(self.reject(
-                                    "EXN-UNSUPPORTED",
-                                    format!("rescue bindings do not support {class}"),
-                                    &rescue.body.span,
-                                ));
-                            }
-                            _ => {
-                                return Err(self.reject(
-                                    "EXN-UNSUPPORTED",
-                                    "rescue bindings require named exception classes",
-                                    &rescue.body.span,
-                                ));
-                            }
-                        }
-                    };
+                        };
                     self.record_capability(capability, &format!("{class} rescue binding"));
                     Some(RescueBinding {
                         version,

@@ -1619,6 +1619,40 @@
         "NativeCalendarDurationInputsContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
       calendarPublicShiftsApp = applicationWith ./tests/stdlib/prerequisites "calendar_public_shifts"
         "NativeCalendarPublicShiftsContract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+      calendarStrftimeApp = applicationFor ./tests/stdlib/prerequisites "calendar_strftime"
+        "NativeCalendarStrftimeContract.main/0" bigintGraphemeVendor;
+      calendarStrftimeEvidence = pkgs.runCommand "exnative-calendar-strftime-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir -p "$out/beam"
+        timeout 120 elixirc -o "$out/beam" ${./tests/stdlib/prerequisites/calendar_strftime.ex}
+        timeout 120 elixir -pa "$out/beam" -e 'NativeCalendarStrftimeContract.main()' \
+          > "$out/beam.out" 2> "$out/beam.stderr"
+        test "$(tail -n 1 "$out/beam.out")" = completed
+        test ! -s "$out/beam.stderr"
+        timeout 120 env -i PATH=/unavailable ${calendarStrftimeApp} \
+          > "$out/native.out" 2> "$out/native.stderr"
+        diff -u "$out/beam.out" "$out/native.out"
+        diff -u "$out/beam.stderr" "$out/native.stderr"
+        report=${calendarStrftimeApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.functions | has("Calendar.strftime/2") and has("Calendar.strftime/3") and
+            has("Date.day_of_week/1") and has("Date.day_of_year/1") and has("Date.quarter_of_year/1") and
+            has("DateTime.shift_zone!/2") and has("NaiveDateTime.diff/2") and
+            has("FunctionClauseError.message/1")) and
+          (.adapters | has("String.next_grapheme/1") and
+            has("erlang.convert_time_unit/3") and has("erlang.universaltime_to_posixtime/1")) and
+          (.adapters["Integer.to_string/1"] | (type == "array") and
+            (index("ExNative.Native.CalendarStrftime.render/6") != null))' "$report" || {
+          jq '{original, original_macro_expansions, unmeasured_macro_functions, adapters}' "$report" >&2
+          exit 1
+        }
+        cp "$report" "$out/reachability.json"
+      '';
       calendarPublicShiftsEvidence = pkgs.runCommand "exnative-calendar-public-shifts-evidence" {
         nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
         LANG = "C.UTF-8";
@@ -7370,6 +7404,7 @@
         inherit calendarDurationInputsEvidence;
         inherit calendarPublicShiftsEvidence;
         inherit calendarDateRangeEvidence;
+        inherit calendarStrftimeEvidence;
         inherit stdlibInventory elixirStdlibInventory;
         inherit processAliasEvidence;
         inherit processMonitorEvidence;

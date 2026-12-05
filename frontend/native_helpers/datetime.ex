@@ -620,6 +620,10 @@ end
 defmodule ExNative.Std.Calendar do
   @moduledoc false
   @compile {:no_warn_undefined, :exnative_bif}
+  @compile {:no_warn_undefined, ExNative.Native.CalendarStrftime}
+
+  def strftime(value, pattern), do: ExNative.Native.CalendarStrftime.format(value, pattern)
+  def strftime(value, pattern, options), do: ExNative.Native.CalendarStrftime.format(value, pattern, options)
 
   def truncate(fraction, :microsecond), do: fraction
   def truncate({microsecond, precision}, :millisecond), do: {div(microsecond, 1_000) * 1_000, min(precision, 3)}

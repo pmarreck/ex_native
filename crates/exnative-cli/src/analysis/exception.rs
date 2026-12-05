@@ -15,7 +15,7 @@
 //! rejected until supported.
 
 use super::pattern::{CaseClause, MatchCheck, MatchFailure, MatchStep};
-use super::{Analyzer, ExprKind, FunctionId, Shape, Target, Type, TypedExpr};
+use super::{Analyzer, ExprKind, FunctionId, RescueMessage, Shape, Target, Type, TypedExpr};
 use crate::diagnostic::{Diagnostic, Span};
 use std::collections::BTreeSet;
 
@@ -313,17 +313,16 @@ impl Analyzer<'_> {
             })
     }
 
-    /// The binding type of a rescue of `class` when the protected body raises
-    /// exception structs of that class: the union of their layouts. A class
-    /// the runtime also raises natively in the same body is rejected, since a
-    /// binding takes one representation.
+    /// The layouts carried by explicit exception structs in the protected
+    /// body. Function-clause errors can also bind their normalized native
+    /// layout when the class has both sources.
     pub(super) fn raised_struct_binding(
         &mut self,
         body: &TypedExpr,
         class: &str,
         span: &Span,
-    ) -> Result<Option<Type>, Diagnostic> {
-        const NATIVE_CLASSES: [&str; 18] = [
+    ) -> Result<Option<(Type, RescueMessage)>, Diagnostic> {
+        const NATIVE_CLASSES: [&str; 17] = [
             "ArgumentError",
             "ArithmeticError",
             "BadArityError",
@@ -334,7 +333,6 @@ impl Analyzer<'_> {
             "CondClauseError",
             "Enum.EmptyError",
             "ErlangError",
-            "FunctionClauseError",
             "MatchError",
             "Protocol.UndefinedError",
             "Regex.CompileError",
@@ -352,6 +350,17 @@ impl Analyzer<'_> {
         })?;
         if raised.is_empty() {
             return Ok(None);
+        }
+        if class == "FunctionClauseError" {
+            let native = self.function_clause_binding_shape(body, span)?;
+            let ty = self.shapes.union(raised.into_iter().chain([native]));
+            return Ok(Some((
+                ty,
+                RescueMessage::FunctionClause {
+                    native,
+                    includes_raised: true,
+                },
+            )));
         }
         let native = if class == "KeyError" {
             self.key_error_binding(body, span)?.is_some()
@@ -391,8 +400,45 @@ impl Analyzer<'_> {
                 span,
             ));
         }
-        Ok(Some(
+        Ok(Some((
             self.shapes.union(raised.into_iter().collect::<Vec<_>>()),
+            RescueMessage::ExceptionStruct,
+        )))
+    }
+
+    pub(super) fn function_clause_binding_shape(
+        &mut self,
+        body: &TypedExpr,
+        span: &Span,
+    ) -> Result<Type, Diagnostic> {
+        let unknown = self.caught_type(body, |kind| {
+            matches!(
+                kind,
+                ExprKind::Case {
+                    failure: MatchFailure::Function(_, _, None),
+                    exhaustive: false,
+                    ..
+                }
+            )
+            .then_some(Type::Atom)
+        })?;
+        if unknown.is_some() {
+            return Err(self.reject(
+                "EXN-TYPE",
+                "rescue bindings require a known function clause identity",
+                span,
+            ));
+        }
+        Ok(self.exception_fields_shape(
+            "FunctionClauseError",
+            [
+                ("module", Type::Atom),
+                ("function", Type::Atom),
+                ("arity", Type::Integer),
+                ("kind", Type::Atom),
+                ("args", Type::Atom),
+                ("clauses", Type::Atom),
+            ],
         ))
     }
 

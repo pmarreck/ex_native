@@ -241,7 +241,7 @@ defmodule ExNative.Std.NaiveDateTime do
   def before?(left, right), do: compare(left, right) == :lt
   def after?(left, right), do: compare(left, right) == :gt
 
-  def diff(left, right), do: diff(left, right, :second)
+  def diff(left, right), do: diff_in_unit(left, right, :second)
   def diff(left, right, :day), do: div(diff_in_unit(left, right, :second), 86_400)
   def diff(left, right, :hour), do: div(diff_in_unit(left, right, :second), 3_600)
   def diff(left, right, :minute), do: div(diff_in_unit(left, right, :second), 60)

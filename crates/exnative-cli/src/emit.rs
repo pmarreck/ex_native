@@ -8022,13 +8022,18 @@ fn expression<'a>(
                             rust.push_str("{ ");
                             ""
                         }
-                        RescueMessage::FunctionClause => {
-                            rust.push_str("{ let Some(_function) = _try_error.function_clause_info() else { return Err(_try_error); }; ");
-                            if representation.bigint {
-                                "\"nil\", Integer::Small(_function.arity), \"nil\", _function.name, \"nil\", _function.module"
-                            } else {
-                                "\"nil\", _function.arity, \"nil\", _function.name, \"nil\", _function.module"
-                            }
+                        RescueMessage::FunctionClause {
+                            native,
+                            includes_raised,
+                        } => {
+                            let value = exception::rescued_function_clause(
+                                binding.ty,
+                                native,
+                                includes_raised,
+                                representation,
+                            );
+                            write!(rust, "{{ let v{}: {ty} = {value}; ", binding.version).unwrap();
+                            ""
                         }
                         RescueMessage::UndefinedFunction => {
                             rust.push_str("{ let Some((_module, _name, _arity)) = _try_error.undefined_function_info() else { return Err(_try_error); }; ");
@@ -8104,7 +8109,10 @@ fn expression<'a>(
                             fields
                         }
                     };
-                    if !matches!(binding.message, RescueMessage::ExceptionStruct) {
+                    if !matches!(
+                        binding.message,
+                        RescueMessage::ExceptionStruct | RescueMessage::FunctionClause { .. }
+                    ) {
                         write!(
                             rust,
                             "let v{}: {ty} = crate::ExnShared::new((\"true\", {message})); ",
