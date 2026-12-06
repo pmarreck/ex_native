@@ -296,3 +296,8 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [Independent implementation › Complete the Erlang and ERTS runtime prerequisites for the r…] Qualify String.upcase/1,2 and String.downcase/1,2 for runtime-selected casing modes, including malformed bytes and invalid modes (223 Nix and five host checks passed in 22m19s, done 2026-12-04 12:09 EST, commit d11c29d).
 - [x] [Independent implementation › Complete the Erlang and ERTS runtime prerequisites for the r…] Qualify :io.put_chars/1,2 for native local actors through PID, registered-name, and group-leader devices, including converted chardata and failure replies (223 Nix and five host checks passed in 22m19s, done 2026-12-04 12:31 EST, commit aafcb61).
 - [x] [Independent implementation › Complete the Erlang and ERTS runtime prerequisites for the r…] Qualify raw :erlang.binary_to_list/1,3 for byte-aligned and unaligned binary layouts, inclusive bounds, and argument errors (223 Nix and five host checks passed in 23m12s, done 2026-12-04 12:54 EST, commit 9462ef1).
+
+## Retired 2026-12-05
+
+- [x] [Independent implementation › Complete the Erlang and ERTS runtime prerequisites for the r…] Qualify String.capitalize/1,2 for runtime-selected casing modes and invalid modes at different input lengths (223 Nix and five host checks passed in 22m42s, done 2026-12-04 13:40 EST, commit 368447c).
+- [x] [Independent implementation › Complete the Erlang and ERTS runtime prerequisites for the r…] Qualify public IO.write/1,2 for native local actor devices and standard streams (223 Nix and five host checks passed in 23m31s, done 2026-12-04 13:17 EST, commit 6256f23).

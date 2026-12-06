@@ -522,3 +522,27 @@ The thermostat experiment kept promotion at 17 entries and lowered demotion from
 The follow-up kept the ordinary hash index at 17 entries in every mode and moved only the threshold for sharing entry storage. Delaying sharing until 33 entries cut the warmed median for building a 17-entry map and making one shared replacement from 34.027 to 29.328 ms. With promotion fixed at 33, lowering demotion from 32 to 16 cut the 32↔33 oscillation from 83.072 to 16.739 ms and reduced 128 conversions to one over 64 cycles. Both comparisons favored the delay in all nine pairs. At 66 entries, repeated shared replacements favored chunks by 39.900 versus 47.426 ms, while dense storage still favored wide reads and unique updates. The distinct thresholds are experimentally useful. Size alone still fails to select the profitable cases. All 810 launches verified warmup and timed checksums on one pinned CPU with the correctness suite sharing the host. [Reproduction and results](../local/elixir-stdlib-prerequisites/runtime-performance/map-path-indexed-only/promotion-study/reproduce.md) [Sample summary](../local/elixir-stdlib-prerequisites/runtime-performance/map-path-indexed-only/promotion-study/comparison-summary.json)
 
 A reuse sweep charged growth and conversion for each fresh 66-entry map, then made between zero and 64 existing-key replacements from the same shared snapshot. At eight replacements the timings overlapped in both CPU configurations. Sixteen was the first sampled count at which chunks won all nine pairs in both configurations. The one-CPU medians were 83.198 ms with chunks and 87.574 ms with dense storage. The twelve-CPU medians were 83.241 and 88.245 ms. The same executable ran both storage policies. All 432 launches verified warmup and timed checksums, including the precompiled BEAM control. At 64 replacements, BEAM beat both native storage policies. These results give an amortization range for this update pattern. A production policy still needs to identify repeated copying and qualify mixed workloads. [Reuse sweep and reproduction](../local/elixir-stdlib-prerequisites/runtime-performance/map-path-indexed-only/promotion-study/amortization.ZJwFTQ/README.md)
+
+## In-place reuse of uniquely owned values (owner discussion, 2026-12-05)
+
+Improper lists cannot carry a deferred reversal: `[a | b]` is an observable
+term that `is_list/1`, `length/1`, patterns, equality, term order, inspection,
+and ETF all see. A lazy "reverse of" node is legal because immutable values
+make the deferral unobservable, but the first read still walks the whole
+singly linked list and every read pays a branch, so it saves little.
+
+The cheaper semantic-preserving gain is in-place reuse when a value's
+reference count is one, as in Perceus (Koka), Lean 4, Roc, and Swift:
+
+- Reverse a uniquely owned list spine by flipping its links without allocating.
+  Copy from the first shared cell on: every later cell is reachable from
+  another owner even when its own count is one.
+- Update a uniquely owned tuple or map in place for `put_elem/3` and
+  `Map.put/3` instead of copying it.
+
+A hybrid list representation (Bagwell's VList: a list as a view into a shared
+buffer that grows at its end) offers cache locality, chunked indexing, and
+cheap reversal of unique lists, but prepending onto a shared tail that is not
+at the buffer's growth end needs a new chunk, and every list operation pays a
+representation check. Like the map representation experiments, it needs matched
+benchmarks across workloads before adoption.

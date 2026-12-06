@@ -1,0 +1,47 @@
+# Closed-world modules
+
+ExNative compiles a closed world. Every module a program can call is
+compiled into the executable at build time. A native executable has no code
+loader, so it cannot load a module at run time as a BEAM node can. This is a
+deliberate difference from standard Elixir (owner decision, 2026-12-05).
+
+`Kernel.apply/3` and `:erlang.apply/3` with a module chosen at run time, such
+as a Logger handler module taken from configuration, dispatch among the public
+definitions of that name and arity compiled into the program and the matching
+Erlang built-in function. Any other module raises `UndefinedFunctionError`
+with the same module, function, and arity as BEAM. A call that could reach
+`Code` or `Module` evaluation is rejected with `EXN-RUNTIME-CODE`, following
+the owner's choice of diagnostics for runtime code loading and evaluation.
+A call whose module and argument list are both unknown at build time is
+rejected with `EXN-TYPE-UNRESOLVED`.
+
+A module named in configuration must resolve at build time to a module
+compiled into the executable. Otherwise the build fails, so the omission is
+reported when the program is built rather than when it runs. The error names
+the module and the configuration entry, explains why the module cannot be
+loaded later, and lists the ways to fix the build:
+
+```
+error[EXN-CONFIG-MODULE]: configuration names module MyApp.Handler
+(config :my_app, :handler), which is not compiled into this executable
+
+  ExNative compiles a closed world: every module a program can call is built
+  into the executable when you compile it. A native executable has no code
+  loader, so it cannot load a module at run time the way a BEAM node can.
+  This is a deliberate difference from standard Elixir.
+
+  To fix it, do one of these:
+  * add MyApp.Handler to the project or to a dependency the build includes;
+  * correct the module name in the configuration;
+  * if the module is chosen at run time (config/runtime.exs or an
+    environment variable), limit the choice to modules compiled into the
+    executable, and name them in build-time configuration.
+
+  See docs/decisions/0011-closed-world-modules.md.
+```
+
+Status (2026-12-05): runtime dispatch among compiled modules is implemented
+and tested (`tests/stdlib/native/static_apply.ex`,
+`tests/project/dynamic-module-apply/fixture.ex`). The build-time check for
+configuration-named modules and its diagnostic are open work in PLAN.md; their
+test must assert the code and the complete guidance text.
