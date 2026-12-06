@@ -7470,6 +7470,38 @@
         root = ./tests/upstream;
         fileset = pkgs.lib.fileset.unions [ ./tests/upstream/extract.exs ./tests/upstream/selection.exs ];
       };
+      # Pinned Elixir's parser output for every .ex and .exs file of the parser
+      # corpus, the oracle that ExNative's own parser is compared with
+      # (docs/plan_context/native-frontend.md). Tests only; nothing ships.
+      parserCorpusFrontend = pkgs.lib.fileset.toSource {
+        root = ./frontend;
+        fileset = pkgs.lib.fileset.fileFilter (file: file.hasExt "ex" || file.hasExt "exs") ./frontend;
+      };
+      parserCorpusTests = pkgs.lib.fileset.toSource {
+        root = ./tests;
+        fileset = pkgs.lib.fileset.fileFilter (file: file.hasExt "ex" || file.hasExt "exs") ./tests;
+      };
+      parserOracle = pkgs.runCommand "exnative-parser-oracle" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        ERL_FLAGS = "+S 2:2";
+        LANG = "C.UTF-8";
+      } ''
+        elixir ${./tests/parser/oracle.exs} "$out" \
+          elixir=${elixir.src}/lib \
+          frontend=${parserCorpusFrontend} \
+          phoenix=${phoenixAcceptance.dependencies} \
+          tests=${parserCorpusTests}
+        # Both option sets cover every file, and Elixir fails on exactly the
+        # files the repository expects it to.
+        jq -e '.files > 0 and ([.option_sets[] | .ok + .error == $files] | all)' \
+          --argjson files "$(jq .files "$out/summary.json")" "$out/summary.json" > /dev/null
+        cmp "$out/tokens.errors" "$out/plain.errors"
+        if ! cmp -s "$out/tokens.errors" ${./tests/parser/expected-errors.txt}; then
+          diff -u ${./tests/parser/expected-errors.txt} "$out/tokens.errors" >&2 || true
+          echo "parser oracle: the corpus files Elixir fails to parse changed" >&2
+          exit 1
+        fi
+      '';
       upstreamFixtures = pkgs.runCommand "exnative-upstream-fixtures" {
         nativeBuildInputs = [ elixir beam.erlang ];
         ERL_FLAGS = "+S 2:2";
@@ -8478,6 +8510,7 @@
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference;
         phoenixBeam = phoenixAcceptance.beamCheck;
+        inherit parserOracle;
         inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;
