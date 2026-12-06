@@ -26,6 +26,13 @@ atom through a data structure.
 - **Library idioms** such as `case :os.getenv(name) do false -> ...; value ->
   ... end`, where a case clause on a literal atom should remove that
   alternative.
+- **Registry match specifications built at run time** for `select/2`,
+  `count_select/2` and `unregister_match/4`. A runtime body such as
+  `[:"$1"]` types as a list of atoms, so the result projection cannot be
+  inferred from it.
+- **Arithmetic in `update_in(struct.field, fun)`.** The key inside
+  `Map.update!/3` is an opaque atom, so the value passed to `fun` widens to
+  every field's type.
 
 ## Representation
 
