@@ -5,6 +5,9 @@
 /bin/.exn-build.*/
 /bin/exn
 
+# Crash dumps emitted by Erlang/OTP.
+erl_crash.dump
+
 # Session handoff documents are private and ephemeral.
 HANDOFF*
 
