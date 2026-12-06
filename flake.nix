@@ -5658,6 +5658,7 @@
         timer = applicationWith ./tests/stdlib/native "timer" "NativeStdlibTimer.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         list_subtract = applicationWith ./tests/stdlib/native "list_subtract" "NativeListSubtract.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         term_order = applicationWith ./tests/stdlib/native "term_order" "NativeTermOrder.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
+        access_paths = applicationFor ./tests/stdlib/native "access_paths" "NativeAccessPaths.main/0" bigintVendor;
         map = applicationWith ./tests/stdlib/native "map" "NativeStdlibMap.main/0" { cargoVendor = bigintVendor; ryu = floatShort; };
         map_path = applicationFor ./tests/stdlib/native "map_path" "MapPathContract.main/0" bigintVendor;
         map_path_independent = applicationFor independentMapPathFixture "map_path" "MapPathContract.main/0" bigintVendor;
@@ -6013,6 +6014,14 @@
         elixir -r ${./tests/stdlib/native/term_order.ex} -e "NativeTermOrder.main()" > order-beam.out
         ${stdlibNativeApplications.term_order} > order-native.out
         diff -u order-beam.out order-native.out
+        elixir -r ${./tests/stdlib/native/access_paths.ex} -e "NativeAccessPaths.main()" > access-paths-beam.out
+        ${stdlibNativeApplications.access_paths} > access-paths-native.out
+        diff -u access-paths-beam.out access-paths-native.out
+        jq -e '.original == {} and
+          ([.original_macro_expansions | keys[] | select(startswith("ExNative.Native.Access") or startswith("ExNative.Native.KernelPaths"))] == []) and
+          (.adapters | has("Access.get/2") and has("Access.get_and_update/3") and has("Kernel.get_in/2") and
+            has("Kernel.put_in/3") and has("Kernel.update_in/3") and has("Kernel.get_and_update_in/3"))' \
+          ${stdlibNativeApplications.access_paths.src}/reachability.json > /dev/null
         elixir -r ${./tests/stdlib/native/module_info.ex} -e "NativeModuleInfo.main()" > info-beam.out
         ${stdlibNativeApplications.module_info} > info-native.out
         diff -u info-beam.out info-native.out

@@ -1,5 +1,9 @@
+Code.require_file("../kernel_conditionals.exs", __DIR__)
+
 defmodule ExNative.Std.Config do
   @moduledoc false
+  import Kernel, except: [if: 2, and: 2]
+  import ExNative.Frontend.KernelConditionals, only: [if: 2, and: 2]
   # ExNative's own Config (decision 0010), written from Elixir's documented
   # behavior and observed results, and verified against Elixir's Config on
   # BEAM. The frontend exports it as Config. Configuration files run with

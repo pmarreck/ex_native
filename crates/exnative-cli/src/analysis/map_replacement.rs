@@ -19,6 +19,9 @@ pub(crate) enum ReplacementOrigin {
     MapsUpdate,
     StructField,
     Syntax,
+    /// The caller has matched the key, so the replacement cannot miss it and
+    /// raises no KeyError of its own.
+    Present,
 }
 
 pub(crate) enum Replacement {
@@ -51,6 +54,16 @@ impl Analyzer<'_> {
             ReplacementOrigin::MapsUpdate
         };
         self.map_replacement(operands, origin)
+    }
+
+    pub(super) fn lower_present_replacement(
+        &mut self,
+        arguments: Vec<TypedExpr>,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let Ok(operands): Result<[TypedExpr; 3], _> = arguments.try_into() else {
+            unreachable!("resolved present replacement arity");
+        };
+        self.map_replacement(operands, ReplacementOrigin::Present)
     }
 
     pub(super) fn strict_map_update(
@@ -160,7 +173,7 @@ impl Analyzer<'_> {
         if has_map {
             self.require_map_key(key.ty, "map replacement keys", &key.span)?;
         }
-        let missing = has_map.then(|| match origin {
+        let missing = (has_map && origin != ReplacementOrigin::Present).then(|| match origin {
             ReplacementOrigin::Syntax => key.ty,
             _ => self.shapes.tuple(vec![key.ty, map.ty]),
         });

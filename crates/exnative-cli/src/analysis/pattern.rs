@@ -101,7 +101,37 @@ fn case_pattern_covers(pattern: &Pattern, ty: Type, shapes: &Shapes) -> bool {
         PatternNode::Alias { left, right } => {
             case_pattern_covers(left, ty, shapes) && case_pattern_covers(right, ty, shapes)
         }
+        // A tuple of patterns that each take every value of their field takes
+        // every tuple of that size, unless a repeated variable demands equal
+        // fields.
+        PatternNode::Tuple { items } => match shapes.get(ty) {
+            Some(Shape::Tuple(fields)) if fields.len() == items.len() => {
+                distinct_variables(pattern, &mut BTreeSet::new())
+                    && items.iter().zip(fields).all(|(item, &field)| {
+                        shapes
+                            .alternatives(&field)
+                            .iter()
+                            .all(|&alternative| case_pattern_covers(item, alternative, shapes))
+                    })
+            }
+            _ => false,
+        },
         _ => false,
+    }
+}
+
+/// Whether no variable occurs twice in a tuple pattern, so that it puts no
+/// equality constraint between its fields.
+fn distinct_variables(pattern: &Pattern, seen: &mut BTreeSet<u32>) -> bool {
+    match &pattern.node {
+        PatternNode::Variable {
+            version: Some(version),
+        } => seen.insert(*version),
+        PatternNode::Tuple { items } => items.iter().all(|item| distinct_variables(item, seen)),
+        PatternNode::Alias { left, right } => {
+            distinct_variables(left, seen) && distinct_variables(right, seen)
+        }
+        _ => true,
     }
 }
 
@@ -1274,7 +1304,10 @@ impl Analyzer<'_> {
                 return self.bit_pattern(segments, span, subject, plan, scope);
             }
             PatternNode::List { items, tail } => {
-                if (!items.is_empty() || tail.is_some())
+                // A recursive list's items have no fixed count to match, but
+                // [head | tail] reads its first items and the rest of it.
+                if !items.is_empty()
+                    && tail.is_none()
                     && self
                         .shapes
                         .alternatives(&subject.ty)
@@ -1283,7 +1316,7 @@ impl Analyzer<'_> {
                 {
                     return Err(self.reject(
                         "EXN-PATTERN",
-                        "direct matching of recursive list items requires a finite child layout",
+                        "matching a fixed number of recursive list items requires a finite child layout; match [head | tail] instead",
                         span,
                     ));
                 }
@@ -1755,10 +1788,15 @@ impl Analyzer<'_> {
         scope: PatternScope<'_>,
     ) -> Result<bool, Diagnostic> {
         if let Some(tail) = tail
+            && !items.is_empty()
             && self.shapes.alternatives(&subject.ty).iter().any(|&member| {
                 matches!(
                     self.shapes.get(member),
-                    Some(Shape::ImproperCons { .. } | Shape::ImproperList { .. })
+                    Some(
+                        Shape::ImproperCons { .. }
+                            | Shape::ImproperList { .. }
+                            | Shape::RecursiveList(_)
+                    )
                 )
             })
         {
@@ -1895,6 +1933,10 @@ impl Analyzer<'_> {
                 let items = vec![*item; count];
                 let tail = self.shapes.union([layout, *terminal]);
                 (items, tail)
+            } else if let Some(&Shape::RecursiveList(leaf)) = self.shapes.get(layout) {
+                // Each item is a leaf or a nested list of the same layout.
+                let item = self.shapes.union([leaf, layout]);
+                (vec![item; count], layout)
             } else {
                 let mut tail = layout;
                 let mut heads = Vec::new();

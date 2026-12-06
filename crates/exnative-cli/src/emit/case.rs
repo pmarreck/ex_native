@@ -1610,7 +1610,13 @@ fn emit_match_check<'a>(
                     Some(Shape::ImproperList { terminal, .. }) => Some(*terminal),
                     _ => None,
                 };
-                let list = improper.is_some() || shapes.list_element(member.layout).is_some();
+                let recursive = match shapes.get(member.layout) {
+                    Some(Shape::RecursiveList(leaf)) => Some(*leaf),
+                    _ => None,
+                };
+                let list = improper.is_some()
+                    || recursive.is_some()
+                    || shapes.list_element(member.layout).is_some();
                 if list {
                     let prefix = if improper.is_some() {
                         "_list.0"
@@ -1626,6 +1632,16 @@ fn emit_match_check<'a>(
                     rust.push_str("Some((");
                 }
                 for (index, (&head, &target)) in member.heads.iter().zip(output).enumerate() {
+                    if let Some(leaf) = recursive {
+                        let leaf = coerce("_leaf.clone()", leaf, target, shapes);
+                        let branch = coerce("_branch.clone()", member.layout, target, shapes);
+                        write!(
+                            rust,
+                            "match _items[{index}] {{ RecursiveItem::Leaf(_leaf) => {leaf}, RecursiveItem::Branch(_branch) => {branch}, }}, "
+                        )
+                        .unwrap();
+                        continue;
+                    }
                     let field = if list {
                         format!("(*_items[{index}]).clone()")
                     } else {

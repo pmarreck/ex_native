@@ -386,6 +386,13 @@ impl Shapes {
             Some(Shape::List(element)) => {
                 element.is_none_or(|element| self.orderable(element, seen))
             }
+            Some(Shape::Map(entries, _)) => entries.is_none_or(|(key, value)| {
+                self.orderable(key, seen) && self.orderable(value, seen)
+            }),
+            Some(Shape::Struct { fields, .. }) => {
+                fields.iter().all(|&(_, field)| self.orderable(field, seen))
+            }
+            Some(Shape::ActorPid) => true,
             _ => false,
         }
     }

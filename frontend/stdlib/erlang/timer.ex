@@ -1,5 +1,9 @@
+Code.require_file("../../kernel_conditionals.exs", __DIR__)
+
 defmodule ExNative.Std.Erlang.Timer do
   @moduledoc false
+  import Kernel, except: [if: 2, and: 2, or: 2]
+  import ExNative.Frontend.KernelConditionals, only: [if: 2, and: 2, or: 2]
   # ExNative's own timer (decision 0010), written from Erlang's documented
   # behavior and observed results, and verified against OTP's timer on BEAM.
   # The frontend exports it as :timer.
@@ -11,8 +15,9 @@ defmodule ExNative.Std.Erlang.Timer do
   # cancelling an unknown or finished timer answers {ok, cancel}, as OTP's
   # does. Interval timers end when the process that started them exits.
 
-  # The longest timeout a receive accepts.
-  @max_receive_after 0xFFFFFFFF
+  # The longest timeout a receive accepts is 0xFFFFFFFF milliseconds; it is
+  # written out where it is used, as module attributes read in function
+  # bodies would expand Elixir's own macro.
 
   def start, do: :ok
 
@@ -27,10 +32,10 @@ defmodule ExNative.Std.Erlang.Timer do
     do: ((mega2 - mega1) * 1_000_000 + (seconds2 - seconds1)) * 1_000_000 + (micro2 - micro1)
 
   # A timeout beyond what one receive accepts waits in several.
-  def sleep(time) when is_integer(time) and time > @max_receive_after do
+  def sleep(time) when is_integer(time) and time > 0xFFFFFFFF do
     receive do
     after
-      @max_receive_after -> sleep(time - @max_receive_after)
+      0xFFFFFFFF -> sleep(time - 0xFFFFFFFF)
     end
   end
 
@@ -83,7 +88,7 @@ defmodule ExNative.Std.Erlang.Timer do
   end
 
   def send_after(time, destination, message) when is_integer(time) and time > 0 and is_pid(destination) and
-                                                     node(destination) == node() and time <= @max_receive_after,
+                                                     node(destination) == node() and time <= 0xFFFFFFFF,
       do: {:ok, {:send_local, :erlang.send_after(time, destination, message)}}
 
   def send_after(time, destination, message) do
@@ -148,7 +153,9 @@ defmodule ExNative.Std.Erlang.Timer do
   # Exiting
 
   def exit_after(time, reason), do: exit_after(time, self(), reason)
-  def exit_after(time, target, reason), do: apply_after(time, :erlang, :exit, [target, reason])
+  # OTP applies erlang:exit/2 in a new process; a closure does the same
+  # without a runtime-selected module and argument list.
+  def exit_after(time, target, reason), do: apply_after(time, fn -> :erlang.exit(target, reason) end)
 
   def kill_after(time), do: exit_after(time, self(), :kill)
   def kill_after(time, target), do: exit_after(time, target, :kill)
@@ -162,7 +169,7 @@ defmodule ExNative.Std.Erlang.Timer do
     {:ok, :cancel}
   end
 
-  def cancel({kind, ref}) when kind in [:once, :interval] and is_reference(ref) do
+  def cancel({kind, ref}) when (kind === :once or kind === :interval) and is_reference(ref) do
     send(ref, {__MODULE__, :cancel})
     {:ok, :cancel}
   end
@@ -231,14 +238,15 @@ defmodule ExNative.Std.Erlang.Timer do
 
       :stop ->
         :erlang.unalias(alias)
+        :ok
     end
   end
 
   # Waits out the delay, in several receives when it is longer than one
   # accepts, unless the timer is cancelled or its owner exits first.
-  defp wait(time, owner) when time > @max_receive_after do
-    case wait(@max_receive_after, owner) do
-      :timeout -> wait(time - @max_receive_after, owner)
+  defp wait(time, owner) when time > 0xFFFFFFFF do
+    case wait(0xFFFFFFFF, owner) do
+      :timeout -> wait(time - 0xFFFFFFFF, owner)
       :stop -> :stop
     end
   end

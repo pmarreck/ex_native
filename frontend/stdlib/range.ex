@@ -10,8 +10,7 @@ defmodule ExNative.Std.Range do
 
   def new(first, last) when is_integer(first) and is_integer(last) do
     IO.puts(:stderr,
-      "warning: Range.new/2 and first..last default to a step of -1 when last < first. " <>
-        "Use Range.new(first, last, -1) or first..last//-1, or pass 1 if that was your intention")
+      "warning: Range.new/2 and first..last default to a step of -1 when last < first. Use Range.new(first, last, -1) or first..last//-1, or pass 1 if that was your intention")
     new(first, last, -1)
   end
 

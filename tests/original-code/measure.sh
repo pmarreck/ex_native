@@ -63,3 +63,12 @@ jq -r '
     (.sources[:15][] | "  \(.source): \(.functions) in \(.programs) programs"),
     "Macro expansions in reached functions: \(.macro_expansions) observed, \(.unmeasured_macro_functions) functions lack an expansion trace",
     "The Phoenix probe is outside this report."' "$out/summary.json" | tee "$out/report.txt"
+# Library functions and adapted adapters have reached zero across the
+# project corpus, so a program that reaches either fails the suite. Injected
+# definitions and macro expansions have not reached zero yet.
+jq -e '.library_functions == 0 and .adapted_adapters == 0' "$out/summary.json" > /dev/null || {
+    jq -r '.sources[] | select((.source | startswith("library:")) or (.source | startswith("adapted:")))
+        | "  \(.source): \(.functions) in \(.programs) programs"' "$out/summary.json" >&2
+    printf 'original library functions or adapted adapters rose above zero\n' >&2
+    exit 1
+}

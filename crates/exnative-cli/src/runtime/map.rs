@@ -11,11 +11,14 @@
 // choose keys that collide. Every key type goes through the same keyed PRF: the
 // index never shows its order, but it must still resist flooding.
 //
-// Removal shifts the later entries down, which keeps insertion order, and
-// rebuilds the index, so it costs time linear in the map's size, as copying a
-// shared map before updating it already does. Leaving a tombstone in the array
-// and compacting it when tombstones outnumber live entries would make removal
-// from a uniquely owned map amortized constant time (PLAN).
+// Removal from an indexed map leaves a tombstone in the array, which keeps
+// every other entry's position and so the index, and compacts the array and
+// rebuilds the index once tombstones outnumber live entries. Each compaction
+// costs time linear in the array, which the removals since the last one have
+// paid for, so removal from a uniquely owned map is amortized constant time,
+// and iteration never walks more than twice the live entries. A map below the
+// index's size shifts its later entries down instead and never holds a
+// tombstone. A removed key inserted again goes to the end in both cases.
 //
 // Copying: a shared map that is updated is copied whole (Rc::make_mut), which
 // costs time linear in its size. Updating a uniquely owned map does not copy.
@@ -65,7 +68,9 @@ fn key_hash<Q: Hash + ?Sized>(key: &Q) -> u64 {
 
 #[derive(Clone)]
 pub struct Map<K, V> {
-    entries: Vec<(K, V)>,
+    // A removed entry of an indexed map is None until the next compaction.
+    entries: Vec<Option<(K, V)>>,
+    live: usize,
     index: Option<Index>,
 }
 
@@ -115,7 +120,14 @@ impl Index {
         }
     }
 
-    fn find<K, V, Q: Eq + ?Sized>(&self, entries: &[(K, V)], hash: u64, key: &Q) -> Option<usize>
+    // A slot whose entry was removed still points at its tombstone, so probes
+    // continue past it and it never matches.
+    fn find<K, V, Q: Eq + ?Sized>(
+        &self,
+        entries: &[Option<(K, V)>],
+        hash: u64,
+        key: &Q,
+    ) -> Option<usize>
     where
         K: Borrow<Q>,
     {
@@ -127,7 +139,9 @@ impl Index {
                 return None;
             }
             let position = slot as usize - 1;
-            if self.hashes[position] == hash && entries[position].0.borrow() == key {
+            if self.hashes[position] == hash
+                && matches!(&entries[position], Some((candidate, _)) if candidate.borrow() == key)
+            {
                 return Some(position);
             }
             at = (at + 1) & mask;
@@ -143,20 +157,23 @@ impl<K, V> Map<K, V> {
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             entries: Vec::with_capacity(capacity),
+            live: 0,
             index: None,
         }
     }
 
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.live
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.live == 0
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
-        self.entries.iter().map(|(key, value)| (key, value))
+        self.entries
+            .iter()
+            .filter_map(|entry| entry.as_ref().map(|(key, value)| (key, value)))
     }
 
     fn position<Q: Eq + Hash + ?Sized>(&self, key: &Q) -> Option<usize>
@@ -164,10 +181,9 @@ impl<K, V> Map<K, V> {
         K: Borrow<Q>,
     {
         match &self.index {
-            None => self
-                .entries
-                .iter()
-                .position(|(candidate, _)| candidate.borrow() == key),
+            None => self.entries.iter().position(
+                |entry| matches!(entry, Some((candidate, _)) if candidate.borrow() == key),
+            ),
             Some(index) => index.find(&self.entries, key_hash(key), key),
         }
     }
@@ -176,7 +192,8 @@ impl<K, V> Map<K, V> {
     where
         K: Borrow<Q>,
     {
-        self.position(key).map(|position| &self.entries[position].1)
+        let position = self.position(key)?;
+        self.entries[position].as_ref().map(|(_, value)| value)
     }
 }
 
@@ -187,26 +204,30 @@ impl<K: Clone + Eq + Hash, V: Clone> Map<K, V> {
                 if let Some((_, stored)) = self
                     .entries
                     .iter_mut()
+                    .flatten()
                     .find(|(candidate, _)| *candidate == key)
                 {
                     return Some(std::mem::replace(stored, value));
                 }
-                self.entries.push((key, value));
+                self.entries.push(Some((key, value)));
+                self.live += 1;
+                // Without an index the array holds no tombstones.
                 if self.entries.len() > SCAN_LIMIT {
-                    let hashes = self.entries.iter().map(|(key, _)| key_hash(key)).collect();
-                    self.index = Some(Index::with_entries(hashes));
+                    self.index = Some(Index::with_entries(self.hashes()));
                 }
                 return None;
             }
             Some(index) => {
                 let hash = key_hash(&key);
                 if let Some(position) = index.find(&self.entries, hash, &key) {
-                    return Some(std::mem::replace(&mut self.entries[position].1, value));
+                    let (_, stored) = self.entries[position].as_mut()?;
+                    return Some(std::mem::replace(stored, value));
                 }
                 hash
             }
         };
-        self.entries.push((key, value));
+        self.entries.push(Some((key, value)));
+        self.live += 1;
         if let Some(index) = &mut self.index {
             index.push(hash);
         }
@@ -218,7 +239,7 @@ impl<K: Clone + Eq + Hash, V: Clone> Map<K, V> {
         K: Borrow<Q>,
     {
         let position = self.position(key)?;
-        Some(&mut self.entries[position].1)
+        self.entries[position].as_mut().map(|(_, value)| value)
     }
 
     pub fn remove<Q: Eq + Hash + ?Sized>(&mut self, key: &Q) -> Option<V>
@@ -226,11 +247,28 @@ impl<K: Clone + Eq + Hash, V: Clone> Map<K, V> {
         K: Borrow<Q>,
     {
         let position = self.position(key)?;
-        let (_, value) = self.entries.remove(position);
-        self.index = (self.entries.len() > SCAN_LIMIT).then(|| {
-            Index::with_entries(self.entries.iter().map(|(key, _)| key_hash(key)).collect())
-        });
+        let (_, value) = self.entries[position].take()?;
+        self.live -= 1;
+        if self.index.is_none() {
+            self.entries.remove(position);
+        } else if self.entries.len() - self.live > self.live {
+            self.compact();
+        }
         Some(value)
+    }
+
+    // Drops the tombstones and rebuilds the index for the live entries, or
+    // drops it when they fit below the scan limit.
+    fn compact(&mut self) {
+        self.entries.retain(Option::is_some);
+        self.index = (self.entries.len() > SCAN_LIMIT).then(|| Index::with_entries(self.hashes()));
+    }
+
+    fn hashes(&self) -> Vec<u64> {
+        self.entries
+            .iter()
+            .map(|entry| entry.as_ref().map_or(0, |(key, _)| key_hash(key)))
+            .collect()
     }
 }
 
@@ -328,6 +366,78 @@ mod tests {
             assert_eq!(map.insert(1, 11), None);
             assert_eq!(keys(&map).last(), Some(&1));
             assert_eq!(map.get(&1), Some(&11));
+        }
+    }
+
+    #[test]
+    fn removal_from_an_indexed_map_keeps_the_array_and_index_until_compaction() {
+        let size = 64usize;
+        let mut map: Map<usize, usize> = (0..size).map(|n| (n, n * 10)).collect();
+        let slots = map.index.as_ref().unwrap().slots.as_ptr();
+        // Removing up to half the entries rebuilds nothing: the array keeps
+        // its length and the index its table.
+        for key in (0..size).step_by(2) {
+            assert_eq!(map.remove(&key), Some(key * 10));
+            assert_eq!(map.remove(&key), None);
+        }
+        assert_eq!(map.entries.len(), size);
+        assert_eq!(map.index.as_ref().unwrap().slots.as_ptr(), slots);
+        let odd: Vec<_> = (1..size).step_by(2).collect();
+        assert_eq!(keys(&map), odd);
+        assert_eq!(map.len(), size / 2);
+        for key in 0..size {
+            let expected = (key % 2 == 1).then_some(key * 10);
+            assert_eq!(map.get(&key).copied(), expected);
+        }
+        // Replacing a live value and inserting a removed key past tombstones.
+        assert_eq!(map.insert(3, 33), Some(30));
+        assert_eq!(map.insert(4, 44), None);
+        assert_eq!(keys(&map).last(), Some(&4));
+        assert_eq!(map.get(&4), Some(&44));
+        // 32 tombstones and 33 live entries: one more removal compacts.
+        assert_eq!(map.remove(&1), Some(10));
+        assert_eq!(map.entries.len(), map.len());
+        assert!(map.entries.iter().all(Option::is_some));
+        assert_eq!(map.remove(&4), Some(44));
+        assert_eq!(map.entries.len(), map.len() + 1);
+        let rest: Vec<_> = (5..size).step_by(2).chain([3]).collect();
+        let mut sorted = keys(&map);
+        sorted.sort_unstable();
+        let mut expected = rest.clone();
+        expected.sort_unstable();
+        assert_eq!(sorted, expected);
+        for &key in &rest {
+            assert!(map.get(&key).is_some(), "key {key}");
+        }
+    }
+
+    #[test]
+    fn tombstones_never_outnumber_live_entries() {
+        for size in [17usize, 40, 1000] {
+            let mut map: Map<usize, usize> = (0..size).map(|n| (n, n)).collect();
+            // Scrambled removal order, so compactions happen at many shapes.
+            let order: Vec<usize> = (0..size).map(|n| (n * 7919) % size).collect();
+            for (removed, &key) in order.iter().enumerate() {
+                assert_eq!(map.remove(&key), Some(key), "size {size}");
+                assert_eq!(map.len(), size - removed - 1);
+                let tombstones = map.entries.iter().filter(|entry| entry.is_none()).count();
+                assert!(
+                    tombstones <= map.len(),
+                    "size {size}: {tombstones} tombstones"
+                );
+                assert_eq!(map.index.is_none(), map.entries.len() <= SCAN_LIMIT);
+                if map.index.is_none() {
+                    assert_eq!(tombstones, 0);
+                }
+            }
+            assert!(map.is_empty());
+            assert_eq!(map.iter().count(), 0);
+            assert!(map.index.is_none());
+            // The emptied map works as a new one.
+            for n in 0..size {
+                assert_eq!(map.insert(n, n + 1), None);
+            }
+            assert_eq!(keys(&map), (0..size).collect::<Vec<_>>());
         }
     }
 

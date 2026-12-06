@@ -42,6 +42,8 @@
      "parse/2",
      "to_string/2",
      "gcd/2",
+     "digits/2",
+     "undigits/2",
      :doctests
    ]},
   {"regex", NativeUpstreamRegex,
@@ -234,20 +236,9 @@
      "merge/2 and merge/3 behave exactly the same way",
      "validate/2 raises on invalid arguments",
      "split_with/2",
-     # Held back until the native features named in PLAN exist: Enum in
-     # single-file programs and arithmetic over a closure argument that may
-     # be nil.
-     {:doctests,
-      except: [
-        "Keyword.new/2 (12)",
-        "Keyword.validate/2 (13)",
-        "Keyword.validate/2 (14)",
-        "Keyword.validate/2 (15)",
-        "Keyword.validate/2 (16)",
-        "Keyword.validate!/2 (19)",
-        "Keyword.validate!/2 (20)",
-        "Keyword.get_and_update/3 (28)"
-      ]}
+     # Held back until arithmetic over a closure argument that may be nil is
+     # native (PLAN).
+     {:doctests, except: ["Keyword.get_and_update/3 (28)"]}
    ]},
   {"inspect", NativeUpstreamInspect,
    [

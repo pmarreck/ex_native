@@ -82,6 +82,8 @@ pub(super) fn replace<'a>(
 
         let missing = if syntax {
             missing_key_error(expr, key, representation)
+        } else if replacement.origin == ReplacementOrigin::Present {
+            "(|| -> RuntimeError { unreachable!(\"the replaced key was matched\") })()".to_owned()
         } else {
             let pair = replacement.missing.expect("missing key layout recorded");
             raise(maps::missing_key(

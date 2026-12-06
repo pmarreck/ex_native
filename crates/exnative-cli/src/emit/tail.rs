@@ -138,8 +138,17 @@ pub(super) fn transfer<'a>(
             rust.push_str(") = (");
         }
     }
-    for arg in args {
-        expression(arg, indices, rust, line, mappings, representation);
+    for (position, arg) in args.iter().enumerate() {
+        super::call_argument(
+            arg,
+            target,
+            position,
+            indices,
+            rust,
+            line,
+            mappings,
+            representation,
+        );
         rust.push_str(", ");
     }
     if representation.actor_context && matches!(mechanism, TailMechanism::Become) {

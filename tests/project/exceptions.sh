@@ -38,7 +38,7 @@ run 0 env -i PATH=/unavailable "$work/reuse-build/erl-built/target/x86_64-unknow
 expect_bytes "$stdout" "$built_expected"
 mkdir -p "$out" && cp "$work/reuse-bind.tsv" "$out/reuse-bind.tsv" || exit
 
-for entry in missing_key near_keyword near_map overdrawn overdrawn_message overdrawn_struct keyword_match; do
+for entry in missing_key near_keyword near_map overdrawn overdrawn_message overdrawn_struct odd_message keyword_match; do
     erl_build "raise-$entry" --entry "Raising.$entry/0"
     run 1 env -i PATH=/unavailable "$work/raise-$entry/target/x86_64-unknown-linux-musl/release/exnative-application"
     error_report > "$work/raise-$entry.native.err" || exit
@@ -60,15 +60,43 @@ pushd "$erlangdep" >/dev/null || exit
 run 0 mix run --no-start --no-compile -e 'Raising.rescues()'
 expect_bytes "$stdout" "$rescues_expected"
 popd >/dev/null || exit
-# A map that may be an exception, a catch :error clause that may catch an
-# exception struct, and a rescue binding of a class the body also raises
-# natively are rejected rather than handled differently from BEAM.
+# A rescue binding of KeyError that the body raises both natively (a missing
+# map field) and as a struct (Keyword.fetch!/2) takes either layout.
+mixed_expected=$'{{:b, "key :b not found in:\\n\\n    %{a: 1}\\n"},\n {:c, "key :c not found in:\\n\\n    [a: 1]\\n"}}\n'
+erl_build erl-mixed --entry Raising.mixed_rescue/0
+run 0 env -i PATH=/unavailable "$work/erl-mixed/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$mixed_expected"
+pushd "$erlangdep" >/dev/null || exit
+run 0 mix run --no-start --no-compile -e 'Raising.mixed_rescue()'
+expect_bytes "$stdout" "$mixed_expected"
+popd >/dev/null || exit
+
+# A message/1 result that is not a binary is described as Exception.message/1
+# describes it (the report of odd_message above shows the same text).
+odd_expected=$'"got :not_a_string while retrieving Exception.message/1 for %OddMessage{kind: :atom} (expected a string)"\n"got 42 while retrieving Exception.message/1 for %OddMessage{kind: :number} (expected a string)"\n"a string"\n'
+erl_build erl-odd --entry Raising.odd_messages/0
+run 0 env -i PATH=/unavailable "$work/erl-odd/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$odd_expected"
+pushd "$erlangdep" >/dev/null || exit
+run 0 mix run --no-start --no-compile -e 'Raising.odd_messages()'
+expect_bytes "$stdout" "$odd_expected"
+popd >/dev/null || exit
+
+# catch :error catches a raised exception struct as the struct itself, and
+# clauses choose between it and a native error's raw reason.
+caught_expected=$'%KeyError{key: :b, term: [a: 1], message: nil}\n%Overdrawn{amount: 3, message: "overdrawn"}\n{:badkey, :b}\n{:struct, :c}\n'
+erl_build erl-caught --entry Raising.caught_error/0
+run 0 env -i PATH=/unavailable "$work/erl-caught/target/x86_64-unknown-linux-musl/release/exnative-application"
+expect_bytes "$stdout" "$caught_expected"
+pushd "$erlangdep" >/dev/null || exit
+run 0 mix run --no-start --no-compile -e 'Raising.caught_error()'
+expect_bytes "$stdout" "$caught_expected"
+popd >/dev/null || exit
+
+# A map that may be an exception is rejected rather than reported
+# differently from BEAM.
 run 1 exnative check "$erlangdep" --native --entry Raising.map_reason/0 --diagnostics json
 check_json 'any(.[]; .code == "EXN-UNSUPPORTED" and (.message | contains("may be an exception struct")))'
-run 1 exnative check "$erlangdep" --native --entry Raising.caught_error/0 --diagnostics json
-check_json 'any(.[]; .code == "EXN-UNSUPPORTED" and (.message | contains("catch :error clauses that may catch KeyError")))'
-run 1 exnative check "$erlangdep" --native --entry Raising.mixed_rescue/0 --diagnostics json
-check_json 'any(.[]; .code == "EXN-UNSUPPORTED" and (.message | contains("both as a struct and natively")))'
 
 # Code after an expression that always raises is not typed.
 unreachable_expected=$'[mode: :serial, type: :temporary]\n[mode: :serial, type: :permanent]\n'

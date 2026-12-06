@@ -42,7 +42,13 @@ missing trace evidence from counting as an observed zero.
 `tests/original-code/measure.sh` summarizes all four measures and the
 unmeasured definitions for every program the project check emits. New
 project fixtures enter the summary automatically. The script fails if
-a report lacks any required evidence field. The Phoenix probe remains
+a report lacks any required evidence field, and when a measure that has
+reached zero across the corpus rises: any library function or adapted
+adapter in any program. Injected definitions, observed macro expansions
+and untraced functions have not reached zero, so they are reported but not
+yet enforced. Controls in `tests/suite/project-artifacts.sh` show the
+summary rejecting a library function and an adapted adapter and accepting an
+injected definition. The Phoenix probe remains
 outside the project summary.
 
 The r479 project report covers 32 programs. It records zero library

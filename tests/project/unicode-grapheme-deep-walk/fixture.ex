@@ -48,15 +48,15 @@ defmodule NativeUnicodeGraphemeDeepWalk do
     end
   end
 
-  # The handler stays outside the recursion, and hd/tl replace a
-  # [cluster | rest] pattern as in the native :string.slice/2,3 helper. Both
-  # avoid separate compiler limitations (EXN-TYPE-UNRESOLVED, EXN-PATTERN).
+  # The handler stays outside the recursion: a recursive call under its own
+  # handler reports EXN-TYPE-UNRESOLVED. [cluster | rest] matches the deep
+  # recursive result directly.
   defp next(input) do
     try do
       case :unicode_util.gc(input) do
         [] -> :done
         {:error, rest} -> {:error, rest}
-        result when is_list(result) -> {:cluster, hd(result), tl(result)}
+        [cluster | rest] -> {:cluster, cluster, rest}
       end
     catch
       :error, reason -> {:raised, reason}

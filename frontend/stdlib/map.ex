@@ -111,7 +111,7 @@ defmodule ExNative.Std.Map do
 
   def replace_lazy(map, key, fun) when is_map(map) and is_function(fun, 1) do
     case map do
-      %{^key => value} -> :maps.put(key, fun.(value), map)
+      %{^key => value} -> :exnative_bif.replace_present_key(key, fun.(value), map)
       %{} -> map
     end
   end
@@ -128,9 +128,11 @@ defmodule ExNative.Std.Map do
     :exnative_bif.map_update(map, key, fun, &update_lookup!/3)
   end
 
+  # The key was matched, so the replacement keeps a struct's layout and
+  # cannot raise KeyError itself.
   defp update_lookup!(map, key, fun) do
     case map do
-      %{^key => value} -> :maps.put(key, fun.(value), map)
+      %{^key => value} -> :exnative_bif.replace_present_key(key, fun.(value), map)
       %{} -> :erlang.error(%KeyError{key: key, term: map})
       other -> :erlang.error({:badmap, other}, [map, key, fun])
     end

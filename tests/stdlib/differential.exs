@@ -39,6 +39,7 @@ defmodule :exnative_bif do
 
   def keysort_first(list, fallback), do: fallback.(list)
   def map_update(map, key, callback, fallback), do: fallback.(map, key, callback)
+  def replace_present_key(key, value, map), do: :maps.update(key, value, map)
 
   def enumerable_count(source, map, range), do: enumerable_call(source, :count, [], map, range)
   def enumerable_member(source, value, map, range), do: enumerable_call(source, :member?, [value], map, range)

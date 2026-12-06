@@ -1,8 +1,8 @@
 Code.require_file("../kernel_conditionals.exs", __DIR__)
 
 defmodule ExNative.Std.List do
-  import Kernel, except: [if: 2, and: 2]
-  import ExNative.Frontend.KernelConditionals, only: [if: 2, and: 2]
+  import Kernel, except: [if: 2, and: 2, or: 2]
+  import ExNative.Frontend.KernelConditionals, only: [if: 2, and: 2, or: 2]
 
   @moduledoc false
   @compile {:no_warn_undefined, :exnative_bif}
@@ -13,14 +13,14 @@ defmodule ExNative.Std.List do
   def first([], default), do: default
 
   def first!([head | _]), do: head
-  def first!([]), do: raise(ArgumentError, "attempted to get the first element of an empty list")
+  def first!([]), do: :erlang.error(ArgumentError.exception("attempted to get the first element of an empty list"))
 
   def last(list), do: last(list, nil)
   def last([], default), do: default
   def last([head], _default), do: head
   def last([_ | rest], default), do: last(rest, default)
 
-  def last!([]), do: raise(ArgumentError, "attempted to get the last element of an empty list")
+  def last!([]), do: :erlang.error(ArgumentError.exception("attempted to get the last element of an empty list"))
   def last!([head]), do: head
   def last!([_ | rest]), do: last!(rest)
 
@@ -321,7 +321,7 @@ defmodule ExNative.Std.List do
   # to the following equal run. Process the script from the right so
   # overlapping opportunities retain the rightmost match.
   defp finish_edits([{:ins, same}, {:eq, same}, {tag, earlier} | rest], [{:eq, next} | result])
-       when tag in [:ins, :del, :diff] do
+       when tag === :ins or tag === :del or tag === :diff do
     match = [{:eq, :lists.reverse(same, next)} | result]
 
     case tag do

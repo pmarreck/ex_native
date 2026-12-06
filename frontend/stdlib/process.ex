@@ -1,5 +1,9 @@
+Code.require_file("../kernel_conditionals.exs", __DIR__)
+
 defmodule ExNative.Std.Process do
   @moduledoc false
+  import Kernel, except: [if: 2, and: 2]
+  import ExNative.Frontend.KernelConditionals, only: [if: 2, and: 2]
   # ExNative's own Process (decision 0010), written from Elixir's documented
   # behavior and observed results, and verified against Elixir's Process on
   # BEAM. The frontend exports it as Process. Most functions are Erlang
@@ -84,16 +88,19 @@ defmodule ExNative.Std.Process do
 
   def read_timer(timer_ref), do: :erlang.read_timer(timer_ref)
 
-  @not_registered "because it is not alive, the name is already taken, or it has already been given another name"
 
-  def register(pid_or_port, name) when is_atom(name) and name not in [nil, false, true, :undefined] do
+  def register(pid_or_port, name)
+      when is_atom(name) and name !== nil and name !== false and name !== true and name !== :undefined do
     :erlang.register(name, pid_or_port)
   rescue
     ArgumentError ->
       if is_pid(pid_or_port) and node(pid_or_port) != node() do
-        raise ArgumentError, "could not register #{inspect(pid_or_port)} because it belongs to another node"
+        :erlang.error(ArgumentError.exception(<<"could not register ", inspect(pid_or_port)::binary,
+          " because it belongs to another node">>))
       else
-        raise ArgumentError, "could not register #{inspect(pid_or_port)} with name #{inspect(name)} #{@not_registered}"
+        :erlang.error(ArgumentError.exception(<<"could not register ", inspect(pid_or_port)::binary, " with name ",
+          inspect(name)::binary, " because it is not alive, the name is already taken, or it has already been ",
+          "given another name">>))
       end
   end
 

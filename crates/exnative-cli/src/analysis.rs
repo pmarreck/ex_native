@@ -462,6 +462,8 @@ pub enum Adapter {
         path: bool,
     },
     Ets(EtsOperation),
+    AccessFunction(&'static str),
+    KernelPathFunction(&'static str),
     StringUnicodeFunction(&'static str),
     StringUtf8(StringUtf8Operation),
     StringSplitter {
@@ -613,6 +615,7 @@ pub enum Adapter {
     MapReplace {
         preserve_struct_tag: bool,
     },
+    MapReplacePresent,
     ValidateStructResult,
     MapFetchRequired,
     AccessGet {
@@ -1196,6 +1199,15 @@ impl Adapter {
                 Filename::resolve(function, arity, path)
                     .map(|operation| Self::Filename { operation, path })
             }
+            ("Kernel", "get_in", 2) => Some(Self::KernelPathFunction("Kernel.get_in/2")),
+            ("Kernel", "put_in", 3) => Some(Self::KernelPathFunction("Kernel.put_in/3")),
+            ("Kernel", "update_in", 3) => Some(Self::KernelPathFunction("Kernel.update_in/3")),
+            ("Kernel", "get_and_update_in", 3) => {
+                Some(Self::KernelPathFunction("Kernel.get_and_update_in/3"))
+            }
+            ("Access", "get_and_update", 3) => {
+                Some(Self::AccessFunction("Access.get_and_update/3"))
+            }
             ("String", "count", 2) => Some(Self::StringUnicodeFunction("String.count/2")),
             ("String", "bag_distance", 2) => {
                 Some(Self::StringUnicodeFunction("String.bag_distance/2"))
@@ -1739,6 +1751,7 @@ impl Adapter {
             ("exnative_bif", "update_struct_field", 3) => Some(Self::MapReplace {
                 preserve_struct_tag: true,
             }),
+            ("exnative_bif", "replace_present_key", 3) => Some(Self::MapReplacePresent),
             ("exnative_bif", "validate_struct_result", 2) => Some(Self::ValidateStructResult),
             ("erlang", "map_get", 2) => Some(Self::MapGetRequired { erlang: true }),
             ("Map", "fetch!", 2) => Some(Self::MapFetchRequired),
@@ -2011,6 +2024,8 @@ impl Adapter {
             Self::BinaryFunction(label) => label,
             Self::Filename { operation, path } => operation.name(path),
             Self::Ets(operation) => operation.name(),
+            Self::AccessFunction(label) => label,
+            Self::KernelPathFunction(label) => label,
             Self::StringUnicodeFunction(label) => label,
             Self::StringUtf8(operation) => operation.name(),
             Self::StringSplitter { options: false } => "String.splitter/2",
@@ -2471,6 +2486,7 @@ impl Adapter {
             Self::MapReplace {
                 preserve_struct_tag: true,
             } => "exnative_bif.update_struct_field/3",
+            Self::MapReplacePresent => "exnative_bif.replace_present_key/3",
             Self::ValidateStructResult => "exnative_bif.validate_struct_result/2",
             Self::MapFetchRequired => "Map.fetch!/2",
             Self::AccessGet { default: false } => "Access.get/2",
@@ -2607,6 +2623,8 @@ impl Adapter {
             Self::UnicodeConversion(_) => "unicode-character-conversion",
             Self::BinaryFunction(_) => "binary-library-function",
             Self::Filename { .. } => "filename",
+            Self::AccessFunction(_) => "access-function",
+            Self::KernelPathFunction(_) => "access-key-path",
             Self::StringUnicodeFunction(_) => "string-unicode-function",
             Self::StringUtf8(operation) => operation.capability(),
             Self::StringSplitter { .. } => "string-splitter",
@@ -2759,6 +2777,7 @@ impl Adapter {
             | Self::MapGetDefaultRaw
             | Self::MapGetRequired { .. }
             | Self::MapReplace { .. }
+            | Self::MapReplacePresent
             | Self::ValidateStructResult
             | Self::MapFetchRequired
             | Self::AccessGet { .. }
@@ -4310,6 +4329,10 @@ pub enum RescueMessage {
         term: Type,
         update_keys: Option<Type>,
         missing_pairs: Option<Type>,
+        /// The native KeyError's layout, which is the binding's type unless
+        /// the body also raises KeyError structs.
+        native: Type,
+        includes_raised: bool,
     },
     BadBoolean(Type),
     BadArity {
@@ -4360,7 +4383,8 @@ pub struct CatchErrorLayout {
 pub enum RawErrorKind {
     Raised(RaiseKind),
     UnicodeConversion(ChardataMode),
-    RaisedUnicode(Type),
+    /// An exception struct passed to erlang:error/1, caught as the struct.
+    RaisedStruct(Type),
     Match(MatchException, Type),
     BadBoolean(Type),
     /// An erlang:error/1 reason, caught as the term itself.
@@ -5055,6 +5079,9 @@ pub enum ExprKind {
     RaiseException {
         module: String,
         message: FunctionId,
+        /// What message/1 returns; a result that is not a binary is
+        /// described as Exception.message/1 describes it.
+        message_type: Type,
         exception: Box<TypedExpr>,
         origin: Option<FunctionId>,
     },
@@ -6805,7 +6832,40 @@ impl Analyzer<'_> {
                 .check_arguments(id, inputs, call, &self.shapes)
                 .map_err(with_call_path)?;
         }
-        let args: Vec<_> = inputs.iter().map(|argument| argument.ty).collect();
+        let mut args: Vec<_> = inputs.iter().map(|argument| argument.ty).collect();
+        // A recursive call that extends an improper-list argument would make a
+        // new instance at every depth. Widen the argument to the improper list
+        // of its items, as returns are widened; the call converts its value.
+        let active: Vec<Vec<Type>> = self
+            .instances
+            .get(id)
+            .map(|instances| {
+                instances
+                    .iter()
+                    .filter(|(_, instance)| self.active.contains_key(*instance))
+                    .map(|((layouts, _), _)| layouts.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (position, arg) in args.iter_mut().enumerate() {
+            // The argument extends the parameter when some tail of its cons
+            // chain is the parameter's layout in an active instance.
+            let mut extends = false;
+            let mut rest = *arg;
+            while let Some(Shape::ImproperCons { tail, .. }) = self.shapes.get(rest) {
+                rest = *tail;
+                if active
+                    .iter()
+                    .any(|layouts| layouts.get(position) == Some(&rest))
+                {
+                    extends = true;
+                    break;
+                }
+            }
+            if extends {
+                *arg = widen_improper_return(&mut self.shapes, *arg);
+            }
+        }
         // Preserve literals that affect named calls, lifted captures, or
         // atom patterns in function heads.
         let capture_count = match &function.implementation {
@@ -8286,9 +8346,6 @@ impl Analyzer<'_> {
         ];
         let span = &expression.span;
         let body = self.expression(body, caller, params)?;
-        if !errors.is_empty() {
-            self.reject_caught_exception_structs(&body, span)?;
-        }
         let mut caught = Vec::new();
         for (transfer, clauses) in catches
             .into_iter()
@@ -8698,7 +8755,7 @@ impl Analyzer<'_> {
         Ok((!reasons.is_empty()).then(|| self.shapes.union(reasons)))
     }
 
-    fn key_error_binding(
+    pub(super) fn key_error_binding(
         &mut self,
         body: &TypedExpr,
         span: &Span,
@@ -8750,6 +8807,8 @@ impl Analyzer<'_> {
                 term,
                 update_keys,
                 missing_pairs,
+                native: exception,
+                includes_raised: false,
             },
         )))
     }
@@ -8791,10 +8850,9 @@ impl Analyzer<'_> {
         let sources = self.caught_layouts(body, |kind| {
             let special = match kind {
                 ExprKind::Raise(kind, _, _) => Some(RawErrorKind::Raised(*kind)),
-                ExprKind::RaiseException {
-                    module, exception, ..
-                } if module == exception::UNICODE_CONVERSION_ERROR => {
-                    Some(RawErrorKind::RaisedUnicode(exception.ty))
+                ExprKind::RaiseException { exception, .. }
+                | ExprKind::RaiseKeyError { exception, .. } => {
+                    Some(RawErrorKind::RaisedStruct(exception.ty))
                 }
                 _ => exception::unicode_conversion_mode(kind)
                     .map(RawErrorKind::UnicodeConversion)
@@ -8823,7 +8881,7 @@ impl Analyzer<'_> {
                 RawErrorKind::UnicodeConversion(mode) => {
                     (self.unicode_conversion_shape(mode), None)
                 }
-                RawErrorKind::RaisedUnicode(term) => (term, None),
+                RawErrorKind::RaisedStruct(term) => (term, None),
                 RawErrorKind::Match(exception, term) => {
                     if !can_retain_exception_term(&self.shapes, self.target, term) {
                         return Err(self.reject(
@@ -10284,6 +10342,22 @@ impl Analyzer<'_> {
                 return self.lower_call(helper, None, args.collect(), span);
             }
             Adapter::Filename { operation, path } => self.lower_filename(operation, path, args)?,
+            Adapter::KernelPathFunction(label) => {
+                let (name, _) = label["Kernel.".len()..]
+                    .split_once('/')
+                    .expect("registered Kernel path adapter arity");
+                let helper = FunctionId::new("ExNative.Native.KernelPaths", name, args.len());
+                return self.lower_call(helper, None, args.collect(), span);
+            }
+            Adapter::AccessFunction(label) => {
+                let (name, _) = label["Access.".len()..]
+                    .split_once('/')
+                    .expect("registered Access adapter arity");
+                let args: Vec<_> = args.collect();
+                self.reject_struct_access(&args[0], label)?;
+                let helper = FunctionId::new("ExNative.Native.Access", name, args.len());
+                return self.lower_call(helper, None, args, span);
+            }
             Adapter::StringUnicodeFunction(label) => {
                 let (name, _) = label["String.".len()..]
                     .split_once('/')
@@ -12732,7 +12806,7 @@ impl Analyzer<'_> {
                         if !self.shapes.is_orderable(operand.ty) {
                             return Err(self.reject(
                                 "EXN-TYPE",
-                                "ordered comparison operands currently require numbers, atoms, bitstrings, tuples, proper lists, or unions of them",
+                                "ordered comparison operands currently require numbers, atoms, bitstrings, tuples, proper lists, maps, structs, pids, or unions of them",
                                 &operand.span,
                             ));
                         }
@@ -12804,6 +12878,24 @@ impl Analyzer<'_> {
                         && self.shapes.is_list_domain(map.ty))
                 {
                     return self.keyword_get(map, key, default);
+                }
+                // A container that may be a map or a list is read as Access
+                // reads it, choosing by its value.
+                if matches!(adapter, Adapter::AccessGet { .. })
+                    && self.map_layouts(map.ty).is_none()
+                {
+                    self.reject_struct_access(&map, adapter.name())?;
+                    let helper = FunctionId::new("ExNative.Native.Access", "get", 3);
+                    let default = default.map_or_else(
+                        || TypedExpr {
+                            id: format!("{}.default", map.id),
+                            span: span.clone(),
+                            ty: Type::Atom,
+                            kind: ExprKind::Atom("nil".into()),
+                        },
+                        |value| *value,
+                    );
+                    return self.lower_call(helper, None, vec![map, key, default], span);
                 }
                 if matches!(adapter, Adapter::MapGet | Adapter::MapGetDefault)
                     && self.map_layouts(map.ty).is_none()
@@ -12926,6 +13018,7 @@ impl Analyzer<'_> {
             } => {
                 return self.lower_maps_update(args.collect(), preserve_struct_tag);
             }
+            Adapter::MapReplacePresent => return self.lower_present_replacement(args.collect()),
             Adapter::ValidateStructResult => return self.lower_struct_result(args.collect()),
             Adapter::MapSize => {
                 return self.lower_map_size(args.next().expect("resolved map_size arity"));
@@ -14212,6 +14305,28 @@ impl Analyzer<'_> {
                 require_present,
             },
         ))
+    }
+
+    /// Access serves a struct through its module's own callbacks, which a
+    /// struct value's module cannot select natively yet.
+    fn reject_struct_access(
+        &self,
+        container: &TypedExpr,
+        function: &str,
+    ) -> Result<(), Diagnostic> {
+        let structs = self
+            .shapes
+            .alternatives(&container.ty)
+            .iter()
+            .any(|&ty| matches!(self.shapes.get(ty), Some(Shape::Struct { .. })));
+        if structs {
+            return Err(self.reject(
+                "EXN-UNSUPPORTED",
+                format!("{function} on a struct calls the struct module's own Access callback, which native programs cannot select yet"),
+                &container.span,
+            ));
+        }
+        Ok(())
     }
 
     fn map_members(&self, value: &TypedExpr) -> Result<Vec<Option<(Type, Type)>>, Diagnostic> {

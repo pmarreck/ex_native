@@ -16,7 +16,61 @@ defmodule NativeProcessTimerContract do
     IO.inspect(invalid_read_reference())
     IO.inspect(invalid_read_options())
     IO.inspect(invalid_cancel_options())
+    timer_module()
   end
+
+  # ExNative's own :timer, compared with OTP's: each part waits for its own
+  # messages, so leftover interval ticks cannot change what is printed.
+  defp timer_module do
+    parent = self()
+    IO.inspect(elem(:timer.send_after(0, :instant), 0))
+    receive do :instant -> IO.inspect(:instant) end
+    {:ok, sent} = :timer.send_after(5, parent, :delayed)
+    receive do :delayed -> IO.inspect(:delayed) end
+    IO.inspect(:timer.cancel(sent))
+    {:ok, pending} = :timer.send_after(pending_delay(), :never)
+    IO.inspect(:timer.cancel(pending))
+    IO.inspect(:timer.cancel(:not_a_timer))
+    {:ok, ticking} = :timer.send_interval(5, :tick)
+    receive do :tick -> :ok end
+    receive do :tick -> IO.inspect(:ticked_twice) end
+    IO.inspect(:timer.cancel(ticking))
+    {:ok, to_parent} = :timer.send_interval(5, parent, :tock)
+    receive do :tock -> IO.inspect(:tocked) end
+    IO.inspect(:timer.cancel(to_parent))
+    {:ok, _} = :timer.apply_after(5, fn -> send(parent, :applied) end)
+    receive do :applied -> IO.inspect(:applied) end
+    {:ok, _} = :timer.apply_after(5, fn tag -> send(parent, tag) end, [:applied_with])
+    receive do :applied_with -> IO.inspect(:applied_with) end
+    {:ok, repeating} = :timer.apply_interval(5, fn -> send(parent, :interval_applied) end)
+    receive do :interval_applied -> IO.inspect(:interval_applied) end
+    IO.inspect(:timer.cancel(repeating))
+    {:ok, sequential} = :timer.apply_repeatedly(5, fn -> send(parent, :repeated) end)
+    receive do :repeated -> IO.inspect(:repeated) end
+    IO.inspect(:timer.cancel(sequential))
+    IO.inspect(ended_by(fn pid -> :timer.exit_after(5, pid, :bye) end))
+    IO.inspect(ended_by(fn pid -> :timer.kill_after(5, pid) end))
+    IO.inspect(ended_by_itself(fn -> :timer.exit_after(5, :own_reason) end))
+    IO.inspect(ended_by_itself(fn -> :timer.kill_after(5) end))
+  end
+
+  defp ended_by(start) do
+    pid = spawn(fn -> receive do :never -> :ok end end)
+    ref = Process.monitor(pid)
+    {:ok, _} = start.(pid)
+    receive do {:DOWN, ^ref, :process, ^pid, reason} -> exit_reason(reason) end
+  end
+
+  defp ended_by_itself(start) do
+    {pid, ref} = spawn_monitor(fn ->
+      {:ok, _} = start.()
+      receive do :never -> :ok end
+    end)
+    receive do {:DOWN, ^ref, :process, ^pid, reason} -> exit_reason(reason) end
+  end
+
+  defp exit_reason(reason) when is_atom(reason), do: reason
+  defp exit_reason(_reason), do: :other
 
   defp immediate do
     timer = :erlang.start_timer(0, self(), :relative)

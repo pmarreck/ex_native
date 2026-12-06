@@ -473,11 +473,16 @@ Each order has a runtime template with the same interface and its own tests:
 * `Insertion` (`runtime/map.rs`): a dense entry array in insertion order plus,
   above sixteen entries, an open-addressing index of positions with the keyed
   SipHash-1-3 hashes stored beside the entries. Replacing a value keeps the
-  key's position. There is no removal yet; when there is, tombstones with
-  compaction when they outnumber live entries are the plan, to be measured
-  against shifting. A shared map that is updated is copied whole (linear in
-  its size); a uniquely owned one is updated in place. This replaced the
-  persistent hash trie, which copied only a path.
+  key's position. Removal from an indexed map leaves a tombstone, which keeps
+  every other position and so the index, and compacts once tombstones
+  outnumber live entries, so removal from a uniquely owned map is amortized
+  constant time; a map of at most sixteen entries shifts instead. Deleting
+  50,000 keys in insertion order took 43.0 s instead of 70.4 s with shifting
+  (folds and lookups over 200,000 entries unchanged), against 21 ms in BEAM:
+  the generated code clones the map it deletes from, so every deletion still
+  copies it (the in-place update item). A shared map that is updated is
+  copied whole (linear in its size); a uniquely owned one is updated in
+  place. This replaced the persistent hash trie, which copied only a path.
 * `Hash` (`runtime/map_hashed.rs`): iteration in ascending keyed-hash order
   at every size, an ordered tree on (hash, collision counter). Different from
   run to run, same within a run and for equal key sets regardless of

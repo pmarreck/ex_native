@@ -168,6 +168,9 @@ struct Representation<'a> {
     warning_callers: Option<&'a time_warnings::Callers>,
     native_float_multiply: &'a actor_frames::FloatMultiplySites<'a>,
     optional_guard_bindings: Option<&'a BTreeMap<u32, usize>>,
+    /// Each function's parameter layouts, which a recursive call can widen
+    /// beyond its argument's layout.
+    parameters: &'a BTreeMap<FunctionId, Vec<Type>>,
 }
 
 #[derive(Serialize)]
@@ -474,6 +477,16 @@ pub fn package(
         .then(|| time_warnings::collect(program));
     let nested_graphemes = capabilities.contains_key("nested-unicode-grapheme");
     let improper_codepoints = capabilities.contains_key("improper-unicode-codepoint");
+    let parameters: BTreeMap<FunctionId, Vec<Type>> = program
+        .functions
+        .iter()
+        .map(|(id, function)| {
+            (
+                id.clone(),
+                function.params.iter().map(|(_, ty)| *ty).collect(),
+            )
+        })
+        .collect();
     let representation = Representation {
         map_order,
         owned_binary: chardata
@@ -607,6 +620,7 @@ pub fn package(
         warning_callers: warning_callers.as_ref(),
         native_float_multiply: &native_float_multiply,
         optional_guard_bindings: None,
+        parameters: &parameters,
     };
     let equality = Equality::collect(program, representation);
     let order = order::Order::collect(program, representation);
@@ -2409,6 +2423,93 @@ fn emit_product(
         write!(rust, "{}, ", type_name(ty, representation)).unwrap();
     }
     rust.push_str(")>;\n\n");
+}
+
+/// Emits a call argument in its callee's parameter layout. A recursive call
+/// that extends an improper list passes an improper cons chain to a parameter
+/// widened to the improper list of its items.
+#[allow(clippy::too_many_arguments)]
+fn call_argument<'a>(
+    arg: &'a TypedExpr,
+    callee: &FunctionId,
+    position: usize,
+    indices: &BTreeMap<&FunctionId, usize>,
+    rust: &mut String,
+    line: usize,
+    mappings: &mut Vec<Mapping<'a>>,
+    representation: Representation<'_>,
+) {
+    let parameter = representation
+        .parameters
+        .get(callee)
+        .and_then(|parameters| parameters.get(position))
+        .copied();
+    match parameter {
+        Some(parameter) if parameter != arg.ty => {
+            let mut value = String::new();
+            expression(arg, indices, &mut value, line, mappings, representation);
+            rust.push_str(&widened_argument(
+                &value,
+                arg.ty,
+                parameter,
+                representation.shapes,
+            ));
+        }
+        _ => expression(arg, indices, rust, line, mappings, representation),
+    }
+}
+
+fn widened_argument(value: &str, source: Type, target: Type, shapes: &Shapes) -> String {
+    if source == target {
+        return value.into();
+    }
+    if let (Type::Shape(id), Some(Shape::Union(members))) = (source, shapes.get(source)) {
+        let mut arms = String::new();
+        for (index, member) in members.iter().enumerate() {
+            let converted = widened_argument("_member", *member, target, shapes);
+            write!(arms, "Shape{id}::V{index}(_member) => {converted}, ").unwrap();
+        }
+        return format!("match {value} {{ {arms} }}");
+    }
+    if let (Some(Shape::ImproperCons { .. }), Some(Shape::ImproperList { item, terminal })) =
+        (shapes.get(source), shapes.get(target))
+    {
+        let (heads, tail) = shapes.cons_prefix(source);
+        assert_eq!(
+            tail, *terminal,
+            "a widened improper list keeps its terminal"
+        );
+        let mut code = format!(
+            "{{ let _cons0 = {value}; let mut _items = Vec::with_capacity({}); ",
+            heads.len()
+        );
+        for (index, head) in heads.iter().enumerate() {
+            let pushed = coerce(&format!("_cons{index}.0.clone()"), *head, *item, shapes);
+            write!(
+                code,
+                "_items.push({pushed}); let _cons{} = _cons{index}.1.clone(); ",
+                index + 1
+            )
+            .unwrap();
+        }
+        write!(
+            code,
+            "crate::ExnShared::new((List::from_values(_items.into_iter()), _cons{})) }}",
+            heads.len()
+        )
+        .unwrap();
+        return code;
+    }
+    if let (Type::Shape(id), Some(Shape::Union(members))) = (target, shapes.get(target))
+        && !members.contains(&source)
+        && let Some(index) = members
+            .iter()
+            .position(|member| matches!(shapes.get(*member), Some(Shape::ImproperList { .. })))
+    {
+        let converted = widened_argument(value, source, members[index], shapes);
+        return format!("Shape{id}::V{index}({converted})");
+    }
+    coerce(value, source, target, shapes)
 }
 
 fn coerce(value: &str, source: Type, destination: Type, shapes: &Shapes) -> String {
@@ -6836,12 +6937,19 @@ fn expression<'a>(
         ExprKind::RaiseException {
             module,
             message,
+            message_type,
             exception,
             origin,
         } => {
             rust.push_str("{ let _exception = ");
             expression(exception, indices, rust, line, mappings, representation);
-            let error = exception::raised(module, message, exception.ty, indices, representation);
+            let error = exception::raised(
+                module,
+                (message, *message_type),
+                exception.ty,
+                indices,
+                representation,
+            );
             let error = sourced_error(error, origin.as_ref(), &expr.span, representation);
             write!(rust, "; return Err({error}); }}").unwrap();
         }
@@ -8532,7 +8640,15 @@ fn expression<'a>(
                             term,
                             update_keys,
                             missing_pairs,
+                            native,
+                            includes_raised,
                         } => {
+                            // A body that also raises KeyError structs binds
+                            // the raised value as it was raised.
+                            if includes_raised {
+                                let raised = exception::rescued(binding.ty, representation);
+                                write!(rust, "{{ let v{}: {ty} = if matches!(_try_error.source_error(), RuntimeError::KeyStruct(_)) {{ {raised} }} else {{ ", binding.version).unwrap();
+                            }
                             rust.push_str(
                                 "{ let (_key, _term) = match _try_error.source_error() { ",
                             );
@@ -8560,7 +8676,18 @@ fn expression<'a>(
                                 write!(rust, "RuntimeError::MapKey {{ payload: Some(_term), .. }} | RuntimeError::MapLookup {{ payload: Some(_term), .. }} => {{ let _product = &({value}); ({key}, {term}) }}, ").unwrap();
                             }
                             rust.push_str("_ => return Err(_try_error), }; ");
-                            "_key, \"nil\", _term"
+                            if includes_raised {
+                                let value = coerce(
+                                    "crate::ExnShared::new((\"true\", _key, \"nil\", _term))",
+                                    native,
+                                    binding.ty,
+                                    representation.shapes,
+                                );
+                                write!(rust, "{value} }} }}; ").unwrap();
+                                ""
+                            } else {
+                                "_key, \"nil\", _term"
+                            }
                         }
                         RescueMessage::MatchException(term) | RescueMessage::BadBoolean(term) => {
                             let (pattern, fields) = match binding.message {
@@ -8580,6 +8707,10 @@ fn expression<'a>(
                         RescueMessage::ExceptionStruct
                             | RescueMessage::FunctionClause { .. }
                             | RescueMessage::UnicodeConversion { .. }
+                            | RescueMessage::KeyError {
+                                includes_raised: true,
+                                ..
+                            }
                     ) {
                         write!(
                             rust,
@@ -8657,7 +8788,16 @@ fn expression<'a>(
                 {
                     rust.push_str(caller);
                 } else {
-                    expression(arg, indices, rust, line, mappings, representation);
+                    call_argument(
+                        arg,
+                        id,
+                        index,
+                        indices,
+                        rust,
+                        line,
+                        mappings,
+                        representation,
+                    );
                 }
                 rust.push_str(", ");
             }
@@ -8748,9 +8888,20 @@ fn expression<'a>(
             rust.push_str("; match { let _try_value = _exception.clone(); ");
             emit_protected(call, indices, rust, line, mappings, representation);
             let inspected = case::value_text("&_exception", exception.ty, representation);
+            // A result that is not a binary is described as Exception.message/1
+            // describes it.
+            let message = if call.ty == Type::Binary {
+                "_message".to_owned()
+            } else {
+                let bytes = exception::binary_of("&_message", call.ty, representation);
+                let result = case::value_text("&_message", call.ty, representation);
+                format!(
+                    "match {bytes} {{ Some(_bytes) => Binary::from_buffer(_bytes), None => Binary::from_buffer(format!(\"got {{}} while retrieving Exception.message/1 for {{}} (expected a string)\", {result}, {inspected}).into_bytes()) }}"
+                )
+            };
             write!(
                 rust,
-                " }} {{ Ok(_message) => _message, Err(_error) => Binary::from_buffer(ExceptionMessageFailure::from(_error).describe(&({inspected})).into_bytes()) }} }}"
+                " }} {{ Ok(_message) => {message}, Err(_error) => Binary::from_buffer(ExceptionMessageFailure::from(_error).describe(&({inspected})).into_bytes()) }} }}"
             ).unwrap();
         }
         ExprKind::MatchExceptionMessage(exception, value) => {
@@ -10621,7 +10772,7 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
     let mut arities = String::new();
     let mut booleans = String::new();
     let mut terms = String::new();
-    let mut raised_unicode = String::new();
+    let mut raised_structs = String::new();
     let mut map_keys = String::new();
     let mut map_lookups = String::new();
     let mut explicit_map_keys = String::new();
@@ -10651,11 +10802,11 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
                 );
                 write!(reason, "{pattern} => Some({payload}), ").unwrap();
             }
-            RawErrorKind::RaisedUnicode(term) => {
+            RawErrorKind::RaisedStruct(term) => {
                 let ty = type_name(term, representation);
                 let payload = coerce_reason("_value.clone()", source);
                 write!(
-                    raised_unicode,
+                    raised_structs,
                     "if let Some(_value) = _raised.value.downcast_ref::<{ty}>() {{ Some({payload}) }} else "
                 ).unwrap();
             }
@@ -10738,10 +10889,12 @@ fn catch_error_reason(layout: &CatchErrorLayout, representation: Representation<
         )
         .unwrap();
     }
-    if !raised_unicode.is_empty() {
+    // A raised struct is caught as the value it was raised with, taken back
+    // as one of the layouts the protected body raises.
+    if !raised_structs.is_empty() {
         write!(
             reason,
-            "RuntimeError::Exception(_raised) if _raised.module == \"UnicodeConversionError\" => {{ {raised_unicode} {{ None }} }}, "
+            "RuntimeError::Exception(_raised) => {{ {raised_structs} {{ None }} }}, RuntimeError::KeyStruct(_raised) => {{ {raised_structs} {{ None }} }}, "
         )
         .unwrap();
     }

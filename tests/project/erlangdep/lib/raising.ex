@@ -2,6 +2,17 @@ defmodule Overdrawn do
   defexception [:amount, message: "overdrawn"]
 end
 
+# message/1 returns a non-binary for some kinds, which Exception.message/1
+# describes instead of returning.
+defmodule OddMessage do
+  defexception [:kind]
+
+  @impl true
+  def message(%{kind: :atom}), do: :not_a_string
+  def message(%{kind: :number}), do: 42
+  def message(%{kind: _}), do: "a string"
+end
+
 defmodule Point do
   @enforce_keys [:x]
   defstruct [:x, y: 0]
@@ -27,6 +38,14 @@ defmodule Raising do
   def overdrawn, do: raise(Overdrawn, amount: 5)
   def overdrawn_message, do: raise(Overdrawn, "custom")
   def overdrawn_struct, do: raise(%Overdrawn{amount: 9})
+  def odd_message, do: raise(OddMessage, kind: :number)
+
+  def odd_messages do
+    for kind <- [:atom, :number, :text] do
+      IO.inspect(Exception.message(%OddMessage{kind: kind}))
+    end
+  end
+
   def keyword_match do
     Process.put(:fixture_key, :a)
     matched(Process.get(:fixture_key))
@@ -46,22 +65,55 @@ defmodule Raising do
     IO.inspect(rescue_struct())
   end
 
+  # catch :error catches a raised exception struct as the struct itself and
+  # a native error as its raw reason.
   def caught_error do
+    IO.inspect(
+      try do
+        Keyword.fetch!([a: 1], :b)
+      catch
+        :error, reason -> reason
+      end
+    )
+
+    IO.inspect(
+      try do
+        raise Overdrawn, amount: 3
+      catch
+        :error, reason -> reason
+      end
+    )
+
+    Process.put(:caught_map, %{a: 1})
+    IO.inspect(caught_mixed(Process.get(:caught_map)))
+    Process.put(:caught_map, %{a: 1, b: 2})
+    IO.inspect(caught_mixed(Process.get(:caught_map)))
+  end
+
+  defp caught_mixed(map) do
     try do
-      Keyword.fetch!([a: 1], :b)
+      {map.b, Keyword.fetch!([a: 1], :c)}
     catch
-      :error, reason -> reason
+      :error, {:badkey, key, _map} -> {:badkey, key}
+      :error, %KeyError{key: key} -> {:struct, key}
     end
   end
 
+  # The body raises KeyError natively (a missing map field) and as a struct
+  # (our Keyword.fetch!/2), so the binding takes either layout.
   def mixed_rescue do
     Process.put(:mixed_map, %{a: 1})
-    map = Process.get(:mixed_map)
+    native = mixed_key(Process.get(:mixed_map), :b)
+    Process.put(:mixed_map, %{a: 1, b: 2})
+    raised = mixed_key(Process.get(:mixed_map), :c)
+    IO.inspect({native, raised})
+  end
 
+  defp mixed_key(map, key) do
     try do
-      {map.b, Keyword.fetch!([a: 1], :b)}
+      {map.b, Keyword.fetch!([a: 1], key)}
     rescue
-      error in KeyError -> error.key
+      error in KeyError -> {error.key, Exception.message(error)}
     end
   end
 

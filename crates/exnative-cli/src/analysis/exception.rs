@@ -10,9 +10,9 @@
 //! when the error is reported, as Exception.message/1 runs it.
 //!
 //! In actor builds, a raised struct can also be a process's exit reason.
-//! Modules with their own blame/2, reasons that may be exceptions without a
-//! known module, and `catch :error` clauses that could catch one are
-//! rejected until supported.
+//! A `catch :error` clause catches the struct itself, as BEAM does. Modules
+//! with their own blame/2 and reasons that may be exceptions without a known
+//! module are rejected until supported.
 
 use super::pattern::{CaseClause, MatchCheck, MatchFailure, MatchStep};
 use super::{
@@ -36,12 +36,17 @@ pub(super) fn unicode_conversion_mode(kind: &ExprKind) -> Option<ChardataMode> {
 }
 
 impl Analyzer<'_> {
-    pub(super) fn exception_message_variants(
+    /// Exception.message/1 for a union of one module's exception layouts.
+    /// KeyError layouts take the native KeyError message, as a single
+    /// KeyError struct does, since KeyError.message/1 returns its message
+    /// field, typed as any atom; other modules call their message/1.
+    fn exception_message_variants(
         &mut self,
         module: &str,
         value: TypedExpr,
         members: &[Type],
         span: &Span,
+        adapter_name: &'static str,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let subject = |ty, steps| TypedExpr {
             id: format!("{}.exception_variant", value.id),
@@ -52,7 +57,11 @@ impl Analyzer<'_> {
         let mut clauses = Vec::with_capacity(members.len());
         for (member, &ty) in members.iter().enumerate() {
             let projected = subject(ty, vec![MatchStep::Variant(0)]);
-            let (ty, kind) = self.exception_message_call(module, projected, span)?;
+            let (ty, kind) = if module == "Elixir.KeyError" {
+                self.exception_message_adapter(projected, span, adapter_name)?
+            } else {
+                self.exception_message_call(module, projected, span)?
+            };
             clauses.push(CaseClause {
                 checks: vec![MatchCheck::Variant {
                     value: subject(value.ty, Vec::new()),
@@ -103,7 +112,7 @@ impl Analyzer<'_> {
             }
             let module = module.clone();
             let members = members.clone();
-            return self.exception_message_variants(&module, value, &members, span);
+            return self.exception_message_variants(&module, value, &members, span, adapter_name);
         }
         let Some(Shape::Struct { module, fields, .. }) = self.shapes.get(value.ty) else {
             return Err(unsupported());
@@ -262,14 +271,9 @@ impl Analyzer<'_> {
         let nonraising = self.lowered.get(&target).is_some_and(|function| {
             self.nonraising_document(&function.body, &mut BTreeSet::from([target.clone()]))
         });
-        if ty != Type::Binary {
-            return Err(self.reject(
-                "EXN-TYPE",
-                format!("native Exception.message/1 needs a binary result from {name}.message/1"),
-                span,
-            ));
-        }
-        if nonraising {
+        // A result that may not be a binary is described as Exception.message/1
+        // describes it, which needs the exception value a second time.
+        if nonraising && ty == Type::Binary {
             return Ok((ty, ExprKind::Call(target, args)));
         }
         let [exception] =
@@ -287,7 +291,7 @@ impl Analyzer<'_> {
             kind: ExprKind::Call(target, vec![argument]),
         };
         Ok((
-            ty,
+            Type::Binary,
             ExprKind::ExceptionMessage {
                 exception: Box::new(exception),
                 call: Box::new(call),
@@ -459,13 +463,6 @@ impl Analyzer<'_> {
         let ExprKind::Call(instance, _) = kind else {
             unreachable!("message/1 is a source definition");
         };
-        if ty != Type::Binary {
-            return Err(self.reject(
-                "EXN-TYPE",
-                format!("{message} must return a binary for a native exception report"),
-                span,
-            ));
-        }
         // Actor builds evaluate a pure message callback while its actor is
         // available. Both success and failure are stored for later reporting.
         if self.target == Target::Actor
@@ -490,6 +487,7 @@ impl Analyzer<'_> {
             ExprKind::RaiseException {
                 module: name,
                 message: instance,
+                message_type: ty,
                 exception: Box::new(reason),
                 origin: self.source_origin(),
             },
@@ -573,9 +571,35 @@ impl Analyzer<'_> {
                 },
             )));
         }
-        let native = if class == "KeyError" {
-            self.key_error_binding(body, span)?.is_some()
-        } else if class == "UndefinedFunctionError" {
+        if class == "KeyError"
+            && let Some((
+                native,
+                RescueMessage::KeyError {
+                    key,
+                    term,
+                    update_keys,
+                    missing_pairs,
+                    ..
+                },
+            )) = self.key_error_binding(body, span)?
+        {
+            // The binding takes either source: a raised struct is taken back
+            // by its layout, a native KeyError builds the native layout.
+            self.record_capability(MatchException::Key.binding_capability(), class);
+            let ty = self.shapes.union(raised.into_iter().chain([native]));
+            return Ok(Some((
+                ty,
+                RescueMessage::KeyError {
+                    key,
+                    term,
+                    update_keys,
+                    missing_pairs,
+                    native,
+                    includes_raised: true,
+                },
+            )));
+        }
+        let native = if class == "UndefinedFunctionError" {
             !self
                 .caught_layouts(body, |kind| match kind {
                     ExprKind::UndefinedMfa { .. } | ExprKind::UndefinedExternalCall { .. } => {
@@ -681,30 +705,6 @@ impl Analyzer<'_> {
                 ("clauses", Type::Atom),
             ],
         ))
-    }
-
-    /// Rejects a try whose `catch :error` clauses could catch an unsupported
-    /// exception struct raised in its body.
-    pub(super) fn reject_caught_exception_structs(
-        &self,
-        body: &TypedExpr,
-        span: &Span,
-    ) -> Result<(), Diagnostic> {
-        let raised = self.caught_layouts(body, |kind| match kind {
-            ExprKind::RaiseKeyError { .. } => Some("KeyError".to_owned()),
-            ExprKind::RaiseException { module, .. } if module != UNICODE_CONVERSION_ERROR => {
-                Some(module.clone())
-            }
-            _ => None,
-        })?;
-        if let Some(module) = raised.into_iter().next() {
-            return Err(self.reject(
-                "EXN-UNSUPPORTED",
-                format!("catch :error clauses that may catch {module} raised from an exception struct are not supported natively yet"),
-                span,
-            ));
-        }
-        Ok(())
     }
 }
 

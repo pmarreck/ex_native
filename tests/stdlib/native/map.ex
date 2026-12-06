@@ -77,6 +77,26 @@ defmodule NativeStdlibMap do
   defp list_key_tail(:filled), do: [:tail]
   defp list_key(index, mode), do: [index | list_key_tail(mode)]
 
+  # Deleting from a map above sixteen entries leaves tombstones, compacted
+  # once they outnumber live entries, and the rest keep their order and
+  # lookups. BEAM keeps maps of up to 32 keys sorted, as the ascending
+  # insertion here does; the larger map is compared through sorted keys.
+  defp indexed_deletes do
+    map = Map.new(:lists.seq(1, 30), fn i -> {i, i * 10} end)
+    half = Enum.reduce(:lists.seq(1, 29, 2), map, fn i, acc -> Map.delete(acc, i) end)
+    IO.inspect(Map.to_list(half))
+    IO.inspect({map_size(half), Map.get(half, 2), Map.get(half, 3), Map.has_key?(half, 29)})
+    {popped, rest} = Map.pop(half, 30)
+    IO.inspect({popped, Map.keys(rest), Map.get(rest, 28)})
+    few = Map.drop(rest, :lists.seq(2, 24, 2))
+    IO.inspect(Map.to_list(few))
+    large = Map.new(:lists.seq(1, 100), fn i -> {i, i} end)
+    kept = Enum.reduce(:lists.seq(1, 70), large, fn i, acc -> Map.delete(acc, i) end)
+    IO.inspect({map_size(kept), Enum.sort(Map.keys(kept)), Map.get(kept, 71), Map.get(kept, 70)})
+    again = Map.put(kept, 5, 500)
+    IO.inspect({map_size(again), Map.get(again, 5), Enum.sum(Map.values(again))})
+  end
+
   defp list_keys do
     map = %{[] => :empty, [1] => :integer, [1.0] => :float, [1, :tail] => :mixed, ["a"] => :binary}
     shorter = list_key(1, :empty)
@@ -220,6 +240,7 @@ defmodule NativeStdlibMap do
     batch_updates()
     update_snapshots()
     list_keys()
+    indexed_deletes()
     composite_keys()
     map = %{a: 1, b: 2, c: 3}
     other = %{b: 20, d: 40}

@@ -1,5 +1,9 @@
+Code.require_file("../kernel_conditionals.exs", __DIR__)
+
 defmodule ExNative.Std.Keyword do
   @moduledoc false
+  import Kernel, except: [if: 2, and: 2, or: 2]
+  import ExNative.Frontend.KernelConditionals, only: [if: 2, and: 2, or: 2]
   # ExNative's own Keyword (decision 0010), written from Elixir's documented
   # behavior and observed results, and verified against Elixir's Keyword on
   # BEAM and Elixir's own test suite. The frontend exports it as Keyword.
@@ -40,7 +44,7 @@ defmodule ExNative.Std.Keyword do
   def fetch!(keywords, key) when is_list(keywords) and is_atom(key) do
     case :lists.keyfind(key, 1, keywords) do
       {^key, value} -> value
-      false -> raise KeyError, key: key, term: keywords
+      false -> :erlang.error(KeyError.exception(key: key, term: keywords))
     end
   end
 
@@ -77,7 +81,7 @@ defmodule ExNative.Std.Keyword do
   defp pairs_for([key | rest], value) when is_atom(key), do: [{key, value} | pairs_for(rest, value)]
 
   defp pairs_for([key | _rest], _value),
-    do: raise(ArgumentError, "expected a list of atoms as keys, got: " <> inspect(key))
+    do: :erlang.error(ArgumentError.exception(<<"expected a list of atoms as keys, got: ", inspect(key)::binary>>))
 
   # Updates
 
@@ -120,7 +124,7 @@ defmodule ExNative.Std.Keyword do
   def replace!(keywords, key, value) when is_list(keywords) and is_atom(key) do
     case rewrite_first(keywords, key, fn _old -> value end, []) do
       {:ok, rewritten} -> rewritten
-      :error -> raise KeyError, key: key, term: keywords
+      :error -> :erlang.error(KeyError.exception(key: key, term: keywords))
     end
   end
 
@@ -141,7 +145,7 @@ defmodule ExNative.Std.Keyword do
   def update!(keywords, key, fun) when is_list(keywords) and is_atom(key) and is_function(fun, 1) do
     case rewrite_first(keywords, key, fun, []) do
       {:ok, rewritten} -> rewritten
-      :error -> raise KeyError, key: key, term: keywords
+      :error -> :erlang.error(KeyError.exception(key: key, term: keywords))
     end
   end
 
@@ -165,7 +169,7 @@ defmodule ExNative.Std.Keyword do
   def get_and_update!(keywords, key, fun) when is_list(keywords) and is_function(fun, 1) do
     case take_first(keywords, key, []) do
       {:ok, value, seen, rest} -> get_and_update_found(key, value, seen, rest, fun)
-      {:error, seen} -> raise KeyError, key: key, term: seen
+      {:error, seen} -> :erlang.error(KeyError.exception(key: key, term: seen))
     end
   end
 
@@ -180,7 +184,7 @@ defmodule ExNative.Std.Keyword do
     case fun.(value) do
       {get, new_value} -> {get, :lists.reverse(seen, [{key, new_value} | delete(rest, key)])}
       :pop -> {value, :lists.reverse(seen, rest)}
-      other -> raise RuntimeError, "the given function must return a two-element tuple or :pop, got: " <> inspect(other)
+      other -> :erlang.error(RuntimeError.exception(<<"the given function must return a two-element tuple or :pop, got: ", inspect(other)::binary>>))
     end
   end
 
@@ -188,7 +192,7 @@ defmodule ExNative.Std.Keyword do
     case fun.(nil) do
       {get, new_value} -> {get, [{key, new_value} | keywords]}
       :pop -> {nil, keywords}
-      other -> raise RuntimeError, "the given function must return a two-element tuple or :pop, got: " <> inspect(other)
+      other -> :erlang.error(RuntimeError.exception(<<"the given function must return a two-element tuple or :pop, got: ", inspect(other)::binary>>))
     end
   end
 
@@ -204,7 +208,7 @@ defmodule ExNative.Std.Keyword do
   def pop!(keywords, key) when is_list(keywords) and is_atom(key) do
     case :lists.keyfind(key, 1, keywords) do
       {^key, value} -> {value, without(keywords, key)}
-      false -> raise KeyError, key: key, term: keywords
+      false -> :erlang.error(KeyError.exception(key: key, term: keywords))
     end
   end
 
@@ -309,7 +313,10 @@ defmodule ExNative.Std.Keyword do
 
   # A copy of a keyword list, or :error for anything else. merge/2 builds on
   # the copy, so the native analysis never extends a list it has not
-  # checked, such as an improper one.
+  # checked. Recursive calls widen an improper argument with one scalar
+  # terminal, but a second list that may be any of several improper lists
+  # with different terminals (Elixir's merge tests pass [11 | 12] and
+  # [:x | :y]) would still exceed the layout limit without the copy.
   defp copy_keywords([], copied), do: {:ok, :lists.reverse(copied, [])}
   defp copy_keywords([{key, _value} = pair | rest], copied) when is_atom(key), do: copy_keywords(rest, [pair | copied])
   defp copy_keywords(_other, _copied), do: :error
@@ -324,7 +331,7 @@ defmodule ExNative.Std.Keyword do
   end
 
   defp bad_merge_argument(position, term) do
-    raise ArgumentError, "expected a keyword list as the #{position} argument, got: " <> inspect(term)
+    :erlang.error(ArgumentError.exception(<<"expected a keyword list as the ", position::binary, " argument, got: ", inspect(term)::binary>>))
   end
 
   # Each entry of the second list takes the next unused entry of the first
@@ -360,12 +367,11 @@ defmodule ExNative.Std.Keyword do
     case for({:unknown, key} <- errors, do: key) do
       [] ->
         duplicates = for {:duplicate, key} <- errors, do: key
-        raise ArgumentError, "duplicate keys #{inspect(duplicates)} in #{inspect(keywords)}"
+        :erlang.error(ArgumentError.exception(<<"duplicate keys ", inspect(duplicates)::binary, " in ", inspect(keywords)::binary>>))
 
       unknown ->
-        raise ArgumentError,
-              "unknown keys #{inspect(unknown)} in #{inspect(keywords)}, " <>
-                "the allowed keys are: #{inspect(allowed)}"
+        :erlang.error(ArgumentError.exception(<<"unknown keys ", inspect(unknown)::binary, " in ", inspect(keywords)::binary,
+          ", the allowed keys are: ", inspect(allowed)::binary>>))
     end
   end
 
@@ -394,7 +400,7 @@ defmodule ExNative.Std.Keyword do
   # Before any error is recorded, an invalid entry raises ArgumentError;
   # afterwards it matches no clause, as Elixir's own does.
   defp validate_keys([entry | _rest], _values, _front, _back, []) do
-    raise ArgumentError, "expected a keyword list as first argument, got invalid entry: " <> inspect(entry)
+    :erlang.error(ArgumentError.exception(<<"expected a keyword list as first argument, got invalid entry: ", inspect(entry)::binary>>))
   end
 
   defp find_entry([key | rest], key, skipped), do: {rest, skipped}
@@ -409,7 +415,7 @@ defmodule ExNative.Std.Keyword do
   defp add_defaults([{key, default} | rest], acc) when is_atom(key), do: add_defaults(rest, [{key, default} | acc])
 
   defp add_defaults([other | _rest], _acc) do
-    raise ArgumentError, "expected the second argument to be a list of atoms or tuples, got: " <> inspect(other)
+    :erlang.error(ArgumentError.exception(<<"expected the second argument to be a list of atoms or tuples, got: ", inspect(other)::binary>>))
   end
 
   defp allowed_keys([]), do: []
@@ -420,10 +426,10 @@ defmodule ExNative.Std.Keyword do
   defp allowed_key(key) when is_atom(key), do: key
   defp allowed_key({key, _default}), do: key
   defp allowed_key(tuple) when is_tuple(tuple) and tuple_size(tuple) > 0, do: elem(tuple, 0)
-  defp allowed_key({}), do: raise(ArgumentError, elem_error("1st argument: out of range"))
-  defp allowed_key(_other), do: raise(ArgumentError, elem_error("2nd argument: not a tuple"))
+  defp allowed_key({}), do: :erlang.error(ArgumentError.exception(elem_error("1st argument: out of range")))
+  defp allowed_key(_other), do: :erlang.error(ArgumentError.exception(elem_error("2nd argument: not a tuple")))
 
-  defp elem_error(detail), do: "errors were found at the given arguments:\n\n  * " <> detail <> "\n"
+  defp elem_error(detail), do: <<"errors were found at the given arguments:\n\n  * ", detail::binary, "\n">>
 
   # Helpers. Each walks only two-element tuples, so a malformed list raises a
   # FunctionClauseError, as Elixir's own functions do.
@@ -432,9 +438,8 @@ defmodule ExNative.Std.Keyword do
   defp keys_of([{key, _value} | rest]) when is_atom(key), do: [key | keys_of(rest)]
 
   defp keys_of([entry | _rest]) do
-    raise ArgumentError,
-          "expected a keyword list, but an entry in the list is not a two-element tuple " <>
-            "with an atom as its first element, got: " <> inspect(entry)
+    :erlang.error(ArgumentError.exception(<<"expected a keyword list, but an entry in the list is not a two-element tuple ",
+      "with an atom as its first element, got: ", inspect(entry)::binary>>))
   end
 
   defp all_values([]), do: []
@@ -512,7 +517,9 @@ defmodule ExNative.Std.Keyword do
 
   # Lists and maps are converted directly; other enumerables go through
   # Enum until ExNative's own Enum replaces it.
-  defp enumerable_to_list(map) when is_map(map) and not is_struct(map), do: :maps.to_list(map)
+  defp enumerable_to_list(map)
+       when is_map(map) and not (:erlang.is_map_key(:__struct__, map) and is_atom(:erlang.map_get(:__struct__, map))),
+       do: :maps.to_list(map)
   defp enumerable_to_list(enumerable), do: Enum.to_list(enumerable)
 
   # A merge sort in term order, for equal?/2.

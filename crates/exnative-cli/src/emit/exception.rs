@@ -38,25 +38,39 @@ pub(super) fn key_struct(ty: Type, representation: Representation<'_>) -> String
 /// whose report calls the message/1 instance `message`.
 pub(super) fn raised(
     module: &str,
-    message: &FunctionId,
+    (message, message_type): (&FunctionId, Type),
     ty: Type,
     indices: &std::collections::BTreeMap<&FunctionId, usize>,
     representation: Representation<'_>,
 ) -> String {
-    let bytes = if representation.owned_binary {
-        "_message.as_bytes().to_vec()"
-    } else {
-        "_message.to_vec()"
+    // A message/1 result that is not a binary is described as
+    // Exception.message/1 describes it, with the exception named `value`.
+    let bytes = |value: &str| {
+        if message_type == Type::Binary {
+            return if representation.owned_binary {
+                "_message.as_bytes().to_vec()".to_owned()
+            } else {
+                "_message.to_vec()".to_owned()
+            };
+        }
+        let binary = binary_of("&_message", message_type, representation);
+        let result = case::value_text("&_message", message_type, representation);
+        let exception = case::value_text(&format!("&{value}"), ty, representation);
+        format!(
+            "match {binary} {{ Some(_bytes) => _bytes, None => format!(\"got {{}} while retrieving Exception.message/1 for {{}} (expected a string)\", {result}, {exception}).into_bytes() }}"
+        )
     };
     let inspected = case::value_text("&_exception", ty, representation);
     let index = indices[&message];
     // A pure actor callback's failure is part of the eventual report,
     // not the error observed by a rescue of the original exception.
     let message = if representation.actor_context {
+        let bytes = bytes("_exception");
         format!(
             "{{ let _message = exn_{index}(_exception.clone(), _actor).map(|_message| {bytes}).map_err(ExceptionMessageFailure::from); Box::new(move || _message.clone()) }}"
         )
     } else {
+        let bytes = bytes("_raised");
         format!(
             "{{ let _raised = _exception.clone(); Box::new(move || exn_{index}(_raised.clone()).map(|_message| {bytes}).map_err(ExceptionMessageFailure::from)) }}"
         )

@@ -24,5 +24,15 @@ defmodule NativeStdlibProcessActor do
     end
 
     IO.inspect(Process.alive?(pid))
+    pid_order()
+  end
+
+  # Local pids order by creation, as BEAM numbers them.
+  defp pid_order do
+    first = spawn(fn -> :ok end)
+    second = spawn(fn -> :ok end)
+    IO.inspect({self() < first, first < second, second > first, first <= first, first >= second})
+    IO.inspect(Enum.sort([second, self(), first]) == [self(), first, second])
+    IO.inspect({first < :atom, first > {}, first < %{}, {first, 1} < {second, 0}})
   end
 end

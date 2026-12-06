@@ -73,7 +73,9 @@ ELIXIR
         (( packet == size - 14 - files )) || die 'bad exchange section lengths'
     done
     cmp -s first.frame second.frame || die 'source exchange bytes changed between invocations'
-    tail -c +11 first.frame | head -c "$files" >files.json || exit
+    # The writer stops after the table and the reader drains to EOF, so no
+    # stage can fail on a closed pipe however the writes are split.
+    head -c $((10 + files)) first.frame | tail -c "$files" >files.json || exit
     tail -c +$((15 + files)) first.frame >packet.json || exit
     check_json files.json --arg path "$work/wire.ex" '.[0] == $path'
     # Spans leave out unknown end positions instead of writing null.

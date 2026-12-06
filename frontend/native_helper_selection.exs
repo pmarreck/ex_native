@@ -425,6 +425,8 @@ defmodule ExNative.Frontend.NativeHelperSelection do
       {"max_by", 2}, {"max_by", 3}, {"max_by", 4}, {"min_by", 2}, {"min_by", 3}, {"min_by", 4},
       {"min_max", 1}, {"min_max", 2}, {"min_max", 3}, {"min_max_by", 2}, {"min_max_by", 3}, {"min_max_by", 4}
     ]},
+    {"access.ex", "Access", [{"get", 2}, {"get", 3}, {"get_and_update", 3}]},
+    {"kernel_paths.ex", "Kernel", [{"get_in", 2}, {"put_in", 3}, {"update_in", 3}, {"get_and_update_in", 3}]},
     {"map_set.ex", "MapSet", :any},
     {"map_set.ex", "Enum", [{"into", 2}, {"into", 3}]},
     {"map_set.ex", "Stream", [{"into", 2}, {"into", 3}]},
@@ -461,6 +463,7 @@ defmodule ExNative.Frontend.NativeHelperSelection do
           do: file
 
     dependencies = [{"io_chardata.ex", "unicode_error.ex"},
+                    {"kernel_paths.ex", "access.ex"},
                     {"io_warning.ex", "exception_text.ex"},
                     {"io_warning.ex", "io_ansi_sequences.ex"},
                     {"logger_formatter_configuration.ex", "io_ansi_sequences.ex"},

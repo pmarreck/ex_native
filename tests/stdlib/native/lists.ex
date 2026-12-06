@@ -58,6 +58,11 @@ defmodule NativeStdlibLists do
     IO.inspect(:lists.prefix([3, 1], ints))
     IO.inspect(:lists.reverse(ints))
     IO.inspect(:lists.reverse(ints, [9]))
+    # Reversing onto an improper tail: the accumulator widens to an improper
+    # list once instead of growing a new layout at every step.
+    IO.inspect(:lists.reverse(ints, :tail))
+    IO.inspect(:lists.reverse(ints, [4 | :tail]))
+    IO.inspect(:lists.reverse([], :tail))
     IO.inspect(:lists.search(fn x -> x < 3 end, ints))
     IO.inspect(:lists.seq(1, 5))
     IO.inspect(:lists.seq(10, 1, -3))

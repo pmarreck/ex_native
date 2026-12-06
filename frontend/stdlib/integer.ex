@@ -1,5 +1,9 @@
+Code.require_file("../kernel_conditionals.exs", __DIR__)
+
 defmodule ExNative.Std.Integer do
   @moduledoc false
+  import Kernel, except: [if: 2, and: 2, or: 2]
+  import ExNative.Frontend.KernelConditionals, only: [if: 2, and: 2, or: 2]
   # ExNative's own Integer (decision 0010), written from Elixir's documented
   # behavior and observed results, and verified against Elixir's Integer on
   # BEAM and Elixir's own test suite. The frontend exports it as Integer. It
@@ -115,13 +119,14 @@ defmodule ExNative.Std.Integer do
   defp undigits([], _base, acc), do: acc
 
   defp undigits([digit | _rest], base, _acc) when is_integer(digit) and (digit >= base or digit <= -base),
-    do: raise(ArgumentError, "invalid digit #{digit} in base #{base}")
+    do: :erlang.error(ArgumentError.exception(<<"invalid digit ", :erlang.integer_to_binary(digit)::binary,
+          " in base ", :erlang.integer_to_binary(base)::binary>>))
 
   defp undigits([digit | rest], base, acc) when is_integer(digit), do: undigits(rest, base, acc * base + digit)
 
   def parse(binary), do: parse(binary, 10)
 
-  def parse(binary, base) when is_binary(binary) and is_integer(base) and base in 2..36 do
+  def parse(binary, base) when is_binary(binary) and is_integer(base) and base >= 2 and base <= 36 do
     case binary do
       <<?-, rest::binary>> -> negate(parse_digits(rest, base))
       <<?+, rest::binary>> -> parse_digits(rest, base)
@@ -129,7 +134,8 @@ defmodule ExNative.Std.Integer do
     end
   end
 
-  def parse(binary, base) when is_binary(binary), do: raise(ArgumentError, "invalid base #{inspect(base)}")
+  def parse(binary, base) when is_binary(binary),
+    do: :erlang.error(ArgumentError.exception(<<"invalid base ", inspect(base)::binary>>))
 
   defp negate({value, rest}), do: {-value, rest}
   defp negate(:error), do: :error
