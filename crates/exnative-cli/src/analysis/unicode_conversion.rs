@@ -125,7 +125,12 @@ impl Analyzer<'_> {
             })
             .max();
         if let Some(depth) = deep {
-            if latin1_output && !supports_deep_latin1(&self.shapes, value.ty) {
+            // Invalid leaf terms and improper terminals keep their values, so an
+            // error remainder reports them exactly; the walk raises badarg when it
+            // reaches one. Other layouts keep the earlier untyped acceptance.
+            let mut leaves = vec![Type::Integer, Type::Binary];
+            let typed = deep_unicode_leaf_types(&self.shapes, value.ty, &mut leaves);
+            if latin1_output && !typed && !supports_deep_latin1(&self.shapes, value.ty) {
                 return Err(self.reject(
                     "EXN-UNICODE-UNSUPPORTED",
                     "native Latin-1 conversion requires typed binary tails in nested improper chardata",
@@ -133,7 +138,15 @@ impl Analyzer<'_> {
                 ));
             }
             let output = if charlist { integers } else { Type::Binary };
-            let layout = self.deep_unicode_layout(depth);
+            let layout = if typed {
+                let scalar = self.shapes.union(leaves.iter().copied());
+                let terminal = self
+                    .shapes
+                    .union(leaves.iter().copied().filter(|&leaf| leaf != Type::Integer));
+                self.deep_unicode_layout_with(depth, scalar, terminal)
+            } else {
+                self.deep_unicode_layout(depth)
+            };
             let level = layout.levels.last().expect("deep Unicode remainder levels");
             let improper = level.improper.expect("deep Unicode improper remainder").0;
             let remainder = self.shapes.union(

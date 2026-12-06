@@ -1,10 +1,10 @@
-impl<T: Clone> UnicodeCursor<'_, T> {
+impl<T: Clone, E: UnicodeEnd> UnicodeCursor<'_, T, E> {
     fn latin1_chunks(
         &self,
         chunks: &List<Binary>,
         binary_leaf: &impl Fn(Binary) -> T,
-        improper_leaf: &impl Fn(List<RecursiveItem<T>>, Binary) -> T,
-    ) -> UnicodeRemainder<T> {
+        improper_leaf: &impl Fn(List<RecursiveItem<T>>, E) -> T,
+    ) -> UnicodeRemainder<T, E> {
         let ancestors = self.frames.len() - 1;
         let frame = &self.frames[ancestors];
         let chunks = chunks
@@ -26,8 +26,8 @@ impl<T: Clone> UnicodeCursor<'_, T> {
         &self,
         pending: Option<Binary>,
         binary_leaf: &impl Fn(Binary) -> T,
-        improper_leaf: &impl Fn(List<RecursiveItem<T>>, Binary) -> T,
-    ) -> UnicodeRemainder<T> {
+        improper_leaf: &impl Fn(List<RecursiveItem<T>>, E) -> T,
+    ) -> UnicodeRemainder<T, E> {
         let ancestors = self.frames.len() - 1;
         let frame = &self.frames[ancestors];
         let original = frame.rest(frame.visited - 1);
@@ -42,16 +42,16 @@ impl<T: Clone> UnicodeCursor<'_, T> {
     }
 }
 
-type Latin1NestedResult<T> = (Binary, Option<(&'static str, UnicodeRemainder<T>)>);
+type Latin1NestedResult<T, E = Binary> = (Binary, Option<(&'static str, UnicodeRemainder<T, E>)>);
 
-fn unicode_nested_to_latin1<T: Clone>(
+fn unicode_nested_to_latin1<T: Clone, E: UnicodeEnd>(
     source: &List<RecursiveItem<T>>,
-    tail: Option<&Binary>,
+    tail: Option<&E>,
     latin1_input: bool,
-    fragment: impl for<'a> Fn(&'a T) -> UnicodeInput<'a, T>,
+    fragment: impl for<'a> Fn(&'a T) -> UnicodeInput<'a, T, E>,
     binary_leaf: impl Fn(Binary) -> T,
-    improper_leaf: impl Fn(List<RecursiveItem<T>>, Binary) -> T,
-) -> Result<Latin1NestedResult<T>, RuntimeError> {
+    improper_leaf: impl Fn(List<RecursiveItem<T>>, E) -> T,
+) -> Result<Latin1NestedResult<T, E>, RuntimeError> {
     let mut cursor = UnicodeCursor::new(source, tail);
     let mut output = Latin1Output::default();
     while let Some(part) = cursor.next(&fragment) {

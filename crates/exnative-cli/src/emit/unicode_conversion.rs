@@ -225,7 +225,8 @@ fn nested_conversion(
     } else {
         (
             recursive_list(&format!("&{input}"), input_type, *leaf, false, rep.shapes),
-            "None".into(),
+            // Nested lists without improper tails end in binaries, if anywhere.
+            "None::<&Binary>".into(),
         )
     };
     let fragment = references::variants("_part", *leaf, "_member", rep.shapes, |value, ty| {

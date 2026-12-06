@@ -18,14 +18,26 @@ pub(super) fn conversion(
     let layout = call.deep_remainder.as_ref().expect("deep Unicode layout");
     let (input, input_type) = source;
     let input = format!("&({input})");
-    let (head, tail) = if let Some(head) = source_proper(&input, input_type, layout, rep) {
-        (head, "None".to_owned())
+    let typed = layout.terminal != Type::Binary;
+    let (head, tail, tail_setup) = if let Some(head) =
+        source_proper(&input, input_type, layout, rep)
+    {
+        (head, "None".to_owned(), String::new())
+    } else if typed && let Some((head, end)) = improper_source(&input, input_type, layout, rep) {
+        // A typed terminal may be an invalid term, which raises badarg when
+        // the walk reaches it and otherwise stays in an error remainder.
+        (
+            head,
+            "_source_end.as_ref()".to_owned(),
+            format!("let _source_end = Some(({end}).ok_or(INVALID_UNICODE_CHARDATA)?);"),
+        )
     } else if let Some((head, tail)) = improper_input(&input, input_type, rep, |value, ty| {
         source_item(value, ty, layout, rep)
     }) {
         (
             head,
             format!("Some(({tail}).ok_or(INVALID_UNICODE_CHARDATA)?)"),
+            String::new(),
         )
     } else {
         return INVALID_CHARDATA.into();
@@ -33,11 +45,20 @@ pub(super) fn conversion(
     let fragment = references::variants("part", layout.scalar, "_leaf", rep.shapes, |value, ty| {
         if ty == Type::Binary {
             format!("UnicodeFragment::Binary({value})")
-        } else {
+        } else if ty == Type::Integer {
             integer_fragment(value, rep.bigint, latin1.1)
+        } else {
+            // An invalid leaf term the layout carries: badarg when reached.
+            "UnicodeFragment::Invalid".to_owned()
         }
     });
     let binary = coerce("bytes", Type::Binary, layout.scalar, rep.shapes);
+    let leaf_type = type_name(layout.scalar, rep);
+    let source_type = if typed {
+        format!("List<RecursiveItem<DeepUnicodeItem<{leaf_type}, ChardataTerm<{leaf_type}>>>>")
+    } else {
+        format!("List<RecursiveItem<DeepUnicodeItem<{leaf_type}>>>")
+    };
     let packers = packers(layout, rep);
     let depth = layout.levels.len() - 1;
     let top = &layout.levels[depth];
@@ -51,7 +72,8 @@ pub(super) fn conversion(
     let (runtime, encodings, converted) = nested_runtime(latin1, true, call.output, scalar);
     format!(
         "{{ {packers}
-            let _source = {head};
+            let _source: {source_type} = {head};
+            {tail_setup}
             let (_prefix, _failure) = {runtime}(
                 &_source, {tail}, {encodings},
                 |item| match item {{
