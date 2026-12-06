@@ -301,3 +301,9 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 
 - [x] [Independent implementation › Complete the Erlang and ERTS runtime prerequisites for the r…] Qualify String.capitalize/1,2 for runtime-selected casing modes and invalid modes at different input lengths (223 Nix and five host checks passed in 22m42s, done 2026-12-04 13:40 EST, commit 368447c).
 - [x] [Independent implementation › Complete the Erlang and ERTS runtime prerequisites for the r…] Qualify public IO.write/1,2 for native local actor devices and standard streams (223 Nix and five host checks passed in 23m31s, done 2026-12-04 13:17 EST, commit 6256f23).
+
+## Retired 2026-12-06
+
+- [x] [Independent implementation › Complete the Erlang and ERTS runtime prerequisites for the r…] Qualify native Task.await_many/1,2 and recursive reasons containing both received and new exit variants 227 Nix and five host checks passed in 23m21s (done: 2026-12-04T14:35:00-05:00, commit: 182861d, id: 01a2428d82a0700080070135a0f61eca)
+- [x] [Independent implementation › Complete the Erlang and ERTS runtime prerequisites for the r…] Qualify PID and reference map keys in actor programs, including duplicate references and composite tuple keys 227 Nix and five host checks passed in 22m43s (done: 2026-12-04T14:12:00-05:00, commit: 565c89f, id: 01a242787400700080191cecefb9fa7e)
+- [x] [Independent implementation › Complete the Erlang and ERTS runtime prerequisites for the r…] Qualify String.match?/2 and String.to_integer/2 and index the existing byte-slice differential 225 Nix and five host checks passed in 8m54s (done: 2026-12-04T13:52:00-05:00, commit: 5c66f92, id: 01a24266248070008019e4313dd5e3fc)
