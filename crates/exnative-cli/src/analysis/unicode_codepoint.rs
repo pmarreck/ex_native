@@ -1,4 +1,4 @@
-use super::unicode_conversion::DeepUnicodeLayout;
+use super::unicode_conversion::{DeepUnicodeLayout, deep_unicode_leaf_types};
 use super::{Analyzer, ExprKind, Type, TypedExpr};
 use crate::diagnostic::Diagnostic;
 use crate::shapes::{Shape, Shapes};
@@ -106,20 +106,44 @@ impl Analyzer<'_> {
         &mut self,
         value: TypedExpr,
     ) -> Result<(Type, ExprKind), Diagnostic> {
-        if !chardata_value(&self.shapes, value.ty) {
+        let depth = self.shapes.unicode_improper_depth(value.ty).0;
+        let binary = self.shapes.alternatives(&value.ty).contains(&Type::Binary);
+        let mut leaves = vec![Type::Integer, Type::Binary];
+        // The deep walker keeps invalid leaf terms in its layout's scalar and
+        // terminal, so a remainder fed back into gc, as :string.slice/2,3 does,
+        // retains them exactly. Its lookahead also reproduces BEAM's remainder
+        // shapes, such as [97, 98 | :invalid] for [[?a], ?b, :invalid], so every
+        // input with invalid leaves takes it; pure chardata lists keep the nested
+        // walker.
+        let (supported, deep_input) = if depth != 0 || binary {
+            (
+                deep_unicode_leaf_types(&self.shapes, value.ty, &mut leaves),
+                true,
+            )
+        } else if chardata_value(&self.shapes, value.ty) {
+            (true, false)
+        } else {
+            let supported = self.shapes.is_elixir_list(value.ty)
+                && deep_unicode_leaf_types(&self.shapes, value.ty, &mut leaves);
+            (supported, supported)
+        };
+        if !supported {
             return Err(self.reject(
                 "EXN-TYPE",
                 "native unicode_util:gc requires a binary or supported typed chardata",
                 &value.span,
             ));
         }
-        let leaf = self.shapes.union([Type::Integer, Type::Binary]);
+        let leaf = self.shapes.union(leaves.iter().copied());
+        let terminal = self
+            .shapes
+            .union(leaves.iter().copied().filter(|&leaf| leaf != Type::Integer));
         let charlist = self.shapes.list(Some(Type::Integer));
         let cluster = self.shapes.union([Type::Integer, charlist]);
-        let depth = self.shapes.unicode_improper_depth(value.ty).0;
-        let binary = self.shapes.alternatives(&value.ty).contains(&Type::Binary);
-        let deep = (depth != 0 || binary)
-            .then(|| self.grapheme_chardata_layout(depth.max(1), "unicode_util.gc/1"));
+        let deep = deep_input.then(|| {
+            self.record_capability("improper-unicode-grapheme", "unicode_util.gc/1");
+            self.deep_unicode_layout_with(depth.max(1), leaf, terminal)
+        });
         let (proper, improper) = match &deep {
             Some(layout) => {
                 let outer = layout.levels.last().expect("deep grapheme result");

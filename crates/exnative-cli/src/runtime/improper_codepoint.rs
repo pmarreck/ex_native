@@ -1,31 +1,94 @@
-type ChardataItem<T> = RecursiveItem<DeepUnicodeItem<T>>;
+type ChardataItem<T, E> = RecursiveItem<DeepUnicodeItem<T, E>>;
 
-#[derive(Clone)]
-enum ChardataTail<T> {
-    Binary(Binary),
-    List(List<ChardataItem<T>>, Option<Binary>),
+trait ChardataEnd<T>: Clone {
+    fn binary(value: Binary) -> Self;
+    /// An end holding an invalid term, when this end type can carry one.
+    fn invalid(value: T) -> Option<Self>;
+    fn as_binary(&self) -> Option<&Binary>;
+    fn into_leaf(self, binary: &impl Fn(Binary) -> T) -> T;
 }
 
-enum ChardataFocus<T> {
+impl<T> ChardataEnd<T> for Binary {
+    fn binary(value: Binary) -> Self {
+        value
+    }
+
+    fn invalid(_value: T) -> Option<Self> {
+        None
+    }
+
+    fn as_binary(&self) -> Option<&Binary> {
+        Some(self)
+    }
+
+    fn into_leaf(self, binary: &impl Fn(Binary) -> T) -> T {
+        binary(self)
+    }
+}
+
+#[derive(Clone)]
+enum ChardataTerm<T> {
+    Binary(Binary),
+    Invalid(T),
+}
+
+impl<T: Clone> ChardataEnd<T> for ChardataTerm<T> {
+    fn binary(value: Binary) -> Self {
+        Self::Binary(value)
+    }
+
+    fn invalid(value: T) -> Option<Self> {
+        Some(Self::Invalid(value))
+    }
+
+    fn as_binary(&self) -> Option<&Binary> {
+        match self {
+            Self::Binary(value) => Some(value),
+            Self::Invalid(_) => None,
+        }
+    }
+
+    fn into_leaf(self, binary: &impl Fn(Binary) -> T) -> T {
+        match self {
+            Self::Binary(value) => binary(value),
+            Self::Invalid(value) => value,
+        }
+    }
+}
+
+#[derive(Clone)]
+enum ChardataTail<T, E = Binary> {
+    End(E),
+    List(List<ChardataItem<T, E>>, Option<E>),
+}
+
+enum ChardataFocus<T, E> {
     Empty,
-    Binary(Binary, Option<ChardataTail<T>>),
+    Binary(Binary, Option<ChardataTail<T, E>>),
     Integer {
         value: T,
         valid: bool,
-        tail: ChardataTail<T>,
-        pending: Option<ChardataTail<T>>,
+        tail: ChardataTail<T, E>,
+        pending: Option<ChardataTail<T, E>>,
     },
     Invalid {
         continuation: bool,
+        // The remaining input from the invalid item on, with the pending
+        // continuation attached, so a later remainder keeps the exact term.
+        rest: ChardataTail<T, E>,
     },
 }
 
-impl<T: Clone> ChardataTail<T> {
-    fn list(items: List<ChardataItem<T>>, terminal: Option<Binary>) -> Self {
+impl<T: Clone, E: ChardataEnd<T>> ChardataTail<T, E> {
+    fn list(items: List<ChardataItem<T, E>>, terminal: Option<E>) -> Self {
         match terminal {
-            Some(tail) if items.len() == 0 => Self::Binary(tail),
+            Some(tail) if items.len() == 0 => Self::End(tail),
             tail => Self::List(items, tail),
         }
+    }
+
+    fn binary(value: Binary) -> Self {
+        Self::End(E::binary(value))
     }
 
     fn empty() -> Self {
@@ -38,17 +101,17 @@ impl<T: Clone> ChardataTail<T> {
 
     fn prepend(
         self,
-        items: impl ExactSizeIterator<Item = ChardataItem<T>> + DoubleEndedIterator,
+        items: impl ExactSizeIterator<Item = ChardataItem<T, E>> + DoubleEndedIterator,
     ) -> Self {
         match self {
-            Self::Binary(tail) => Self::list(List::from_values(items), Some(tail)),
+            Self::End(tail) => Self::list(List::from_values(items), Some(tail)),
             Self::List(tail, terminal) => Self::List(tail.prepend(items), terminal),
         }
     }
 
-    fn item(self, binary: &impl Fn(Binary) -> T) -> ChardataItem<T> {
+    fn item(self, binary: &impl Fn(Binary) -> T) -> ChardataItem<T, E> {
         match self {
-            Self::Binary(tail) => RecursiveItem::Leaf(DeepUnicodeItem::Scalar(binary(tail))),
+            Self::End(tail) => RecursiveItem::Leaf(DeepUnicodeItem::Scalar(tail.into_leaf(binary))),
             Self::List(tail, None) => RecursiveItem::Branch(tail),
             Self::List(head, Some(tail)) => RecursiveItem::Leaf(DeepUnicodeItem::Improper(
                 crate::ExnShared::new((head, tail)),
@@ -69,11 +132,19 @@ impl<T: Clone> ChardataTail<T> {
         mut pending: Option<Self>,
         classify: &impl for<'a> Fn(&'a T) -> NestedPointInput<'a>,
         binary: &impl Fn(Binary) -> T,
-    ) -> ChardataFocus<T> {
+    ) -> ChardataFocus<T, E> {
         loop {
             let (items, terminal) = match self {
                 Self::List(items, terminal) => (items, terminal),
-                Self::Binary(bytes) => return ChardataFocus::Binary(bytes, pending),
+                Self::End(end) => {
+                    return match end.as_binary() {
+                        Some(bytes) => ChardataFocus::Binary(bytes.clone(), pending),
+                        None => ChardataFocus::Invalid {
+                            continuation: pending.is_some(),
+                            rest: Self::End(end).attach(pending, binary),
+                        },
+                    };
+                }
             };
             let Some(item) = items.first() else {
                 let Some(next) = pending.take() else {
@@ -96,7 +167,21 @@ impl<T: Clone> ChardataTail<T> {
                             pending,
                         };
                     }
-                    NestedPointInput::Binary(bytes) => Self::Binary(bytes.clone()),
+                    NestedPointInput::Binary(bytes) => Self::binary(bytes.clone()),
+                    // Like a binary, an invalid term becomes the focused end, so a
+                    // trailing singleton is unwrapped into the remainder's tail
+                    // ([98, :invalid] continues as [98 | :invalid]) as on BEAM.
+                    NestedPointInput::Invalid => match E::invalid(value.clone()) {
+                        Some(end) => Self::End(end),
+                        None => {
+                            return ChardataFocus::Invalid {
+                                continuation: pending.is_some() || !tail.is_nil(),
+                                rest: tail
+                                    .prepend(std::iter::once(item.clone()))
+                                    .attach(pending, binary),
+                            };
+                        }
+                    },
                 },
                 RecursiveItem::Branch(branch) => Self::List(branch.clone(), None),
                 RecursiveItem::Leaf(DeepUnicodeItem::Improper(list)) => {
@@ -105,6 +190,9 @@ impl<T: Clone> ChardataTail<T> {
                 RecursiveItem::Leaf(DeepUnicodeItem::Invalid) => {
                     return ChardataFocus::Invalid {
                         continuation: pending.is_some() || !tail.is_nil(),
+                        rest: tail
+                            .prepend(std::iter::once(item.clone()))
+                            .attach(pending, binary),
                     };
                 }
             };
@@ -142,15 +230,10 @@ impl<T: Clone> ChardataTail<T> {
                     pending = next;
                 }
                 ChardataFocus::Binary(bytes, next) => {
-                    break Self::Binary(bytes).attach(next, binary);
+                    break Self::binary(bytes).attach(next, binary);
                 }
                 ChardataFocus::Empty => break Self::empty(),
-                ChardataFocus::Invalid { .. } => {
-                    break Self::List(
-                        List::from_array([RecursiveItem::Leaf(DeepUnicodeItem::Invalid)]),
-                        None,
-                    );
-                }
+                ChardataFocus::Invalid { rest, .. } => break rest,
             }
         };
         rest.prepend(prefix.into_iter())
@@ -189,18 +272,18 @@ impl<T: Clone> ChardataTail<T> {
                 ChardataFocus::Binary(bytes, pending) => {
                     let data = bytes.as_bytes();
                     if let Some((point, width)) = first_utf8_codepoint(data) {
-                        let tail = Self::Binary(bytes.byte_slice(width, data.len() - width));
+                        let tail = Self::binary(bytes.byte_slice(width, data.len() - width));
                         return Ok(Some((point, tail.attach(pending, binary))));
                     }
                     if !data.is_empty() {
                         return Err(ChardataFault::Encoding(
-                            Self::Binary(bytes).attach(pending, binary),
+                            Self::binary(bytes).attach(pending, binary),
                         ));
                     }
                     let Some(next) = pending else { return Ok(None) };
                     input = next;
                 }
-                ChardataFocus::Invalid { continuation } => {
+                ChardataFocus::Invalid { continuation, .. } => {
                     return Err(ChardataFault::Integer { continuation });
                 }
             }

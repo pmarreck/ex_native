@@ -1,4 +1,4 @@
-use super::{INVALID_CHARDATA, improper_input, integer_fragment, nested_runtime};
+use super::{INVALID_CHARDATA, improper_input, improper_parts, integer_fragment, nested_runtime};
 use crate::analysis::{DeepUnicodeLayout, UnicodeConversionCall};
 use crate::emit::{Representation, Shape, Type, coerce, references, type_name};
 use std::fmt::Write;
@@ -18,10 +18,10 @@ pub(super) fn conversion(
     let layout = call.deep_remainder.as_ref().expect("deep Unicode layout");
     let (input, input_type) = source;
     let input = format!("&({input})");
-    let (head, tail) = if let Some(head) = source_proper(&input, input_type, layout.scalar, rep) {
+    let (head, tail) = if let Some(head) = source_proper(&input, input_type, layout, rep) {
         (head, "None".to_owned())
     } else if let Some((head, tail)) = improper_input(&input, input_type, rep, |value, ty| {
-        source_item(value, ty, layout.scalar, rep)
+        source_item(value, ty, layout, rep)
     }) {
         (
             head,
@@ -86,14 +86,19 @@ pub(super) fn conversion(
     )
 }
 
-fn source_proper(value: &str, ty: Type, scalar: Type, rep: Representation<'_>) -> Option<String> {
+fn source_proper(
+    value: &str,
+    ty: Type,
+    layout: &DeepUnicodeLayout,
+    rep: Representation<'_>,
+) -> Option<String> {
     if let Some(Shape::RecursiveList(leaf)) = rep.shapes.get(ty) {
-        let element = source_leaf("_item", *leaf, scalar, rep);
+        let element = source_leaf("_item", *leaf, layout, rep);
         return Some(format!("map_recursive_list({value}, &|_item| {element})"));
     }
     Some(match rep.shapes.list_element(ty)? {
         Some(element) => {
-            let item = source_item("_item", element, scalar, rep);
+            let item = source_item("_item", element, layout, rep);
             format!(
                 "List::from_values(({value}).iter().map(|_item| {item}).collect::<Vec<_>>().into_iter())"
             )
@@ -102,29 +107,41 @@ fn source_proper(value: &str, ty: Type, scalar: Type, rep: Representation<'_>) -
     })
 }
 
-fn source_item(value: &str, ty: Type, scalar: Type, rep: Representation<'_>) -> String {
+fn source_item(
+    value: &str,
+    ty: Type,
+    layout: &DeepUnicodeLayout,
+    rep: Representation<'_>,
+) -> String {
     references::variants(value, ty, "_item", rep.shapes, |item, ty| {
-        if let Some(list) = source_proper(item, ty, scalar, rep) {
+        if let Some(list) = source_proper(item, ty, layout, rep) {
             format!("RecursiveItem::Branch({list})")
         } else {
-            let leaf = source_leaf(item, ty, scalar, rep);
+            let leaf = source_leaf(item, ty, layout, rep);
             format!("RecursiveItem::Leaf({leaf})")
         }
     })
 }
 
-fn source_leaf(value: &str, ty: Type, scalar: Type, rep: Representation<'_>) -> String {
+fn source_leaf(
+    value: &str,
+    ty: Type,
+    layout: &DeepUnicodeLayout,
+    rep: Representation<'_>,
+) -> String {
+    let scalar = layout.scalar;
+    let scalars = rep.shapes.alternatives(&scalar);
     references::variants(value, ty, "_leaf", rep.shapes, |leaf, ty| {
-        if matches!(ty, Type::Binary | Type::Integer) {
+        // Integers, binaries, and invalid leaf terms that the layout's scalar
+        // carries keep their value; the walker classifies the latter as invalid.
+        if matches!(ty, Type::Binary | Type::Integer) || scalars.contains(&ty) {
             let value = coerce(&format!("(*({leaf})).clone()"), ty, scalar, rep.shapes);
             return format!("DeepUnicodeItem::Scalar({value})");
         }
-        if let Some((head, tail)) = improper_input(leaf, ty, rep, |value, ty| {
-            source_item(value, ty, scalar, rep)
-        }) {
+        if let Some((head, end)) = improper_source(leaf, ty, layout, rep) {
             return format!(
-                "match {tail} {{
-                    Some(tail) => DeepUnicodeItem::Improper(crate::ExnShared::new(({head}, tail.clone()))),
+                "match {end} {{
+                    Some(tail) => DeepUnicodeItem::Improper(crate::ExnShared::new(({head}, tail))),
                     None => DeepUnicodeItem::Invalid,
                 }}"
             );
@@ -133,24 +150,90 @@ fn source_leaf(value: &str, ty: Type, scalar: Type, rep: Representation<'_>) -> 
     })
 }
 
+/// The items and terminal of an improper list value for the walker. The
+/// terminal is an `Option` of the layout's end type: the binary for an untyped
+/// layout, or a `ChardataTerm` that also carries an invalid terminal term.
+fn improper_source(
+    value: &str,
+    ty: Type,
+    layout: &DeepUnicodeLayout,
+    rep: Representation<'_>,
+) -> Option<(String, String)> {
+    if layout.terminal == Type::Binary {
+        let (head, tail) = improper_input(value, ty, rep, |value, ty| {
+            source_item(value, ty, layout, rep)
+        })?;
+        return Some((head, format!("({tail}).cloned()")));
+    }
+    if !matches!(
+        rep.shapes.get(ty),
+        Some(Shape::ImproperCons { .. } | Shape::ImproperList { .. })
+    ) {
+        return None;
+    }
+    let (head, part, terminal) = improper_parts(value, ty, rep, |value, ty| {
+        source_item(value, ty, layout, rep)
+    });
+    let scalar = layout.scalar;
+    let scalars = rep.shapes.alternatives(&scalar);
+    let end = type_name(scalar, rep);
+    let tail = references::variants(
+        &format!("&({part})"),
+        terminal,
+        "_end",
+        rep.shapes,
+        |end_value, end_type| {
+            if end_type == Type::Binary {
+                format!("Some(ChardataTerm::Binary((*({end_value})).clone()))")
+            } else if scalars.contains(&end_type) {
+                let term = coerce(
+                    &format!("(*({end_value})).clone()"),
+                    end_type,
+                    scalar,
+                    rep.shapes,
+                );
+                format!("Some(ChardataTerm::Invalid({term}))")
+            } else {
+                format!("None::<ChardataTerm<{end}>>")
+            }
+        },
+    );
+    Some((head, tail))
+}
+
 pub(in crate::emit) fn chardata_input(
     value: &str,
     input: Type,
-    scalar: Type,
+    layout: &DeepUnicodeLayout,
     rep: Representation<'_>,
 ) -> String {
+    let typed = layout.terminal != Type::Binary;
+    let terminals = rep.shapes.alternatives(&layout.terminal);
     references::variants(value, input, "_source", rep.shapes, |value, ty| {
-        if ty == Type::Binary {
-            format!("ChardataTail::Binary((*({value})).clone())")
-        } else if let Some(head) = source_proper(value, ty, scalar, rep) {
+        if typed && ty != Type::Binary && terminals.contains(&ty) {
+            // The input is itself an invalid term, such as the tail of an
+            // improper remainder; the walker raises function_clause for it.
+            let term = coerce(
+                &format!("(*({value})).clone()"),
+                ty,
+                layout.scalar,
+                rep.shapes,
+            );
+            format!("ChardataTail::End(ChardataTerm::Invalid({term}))")
+        } else if ty == Type::Binary {
+            let bytes = format!("(*({value})).clone()");
+            if typed {
+                format!("ChardataTail::End(ChardataTerm::Binary({bytes}))")
+            } else {
+                format!("ChardataTail::End({bytes})")
+            }
+        } else if let Some(head) = source_proper(value, ty, layout, rep) {
             format!("ChardataTail::List({head}, None)")
         } else {
-            let (head, tail) = improper_input(value, ty, rep, |value, ty| {
-                source_item(value, ty, scalar, rep)
-            })
-            .expect("validated improper grapheme input");
+            let (head, end) =
+                improper_source(value, ty, layout, rep).expect("validated improper grapheme input");
             format!(
-                "ChardataTail::list({head}, Some(({tail}).expect(\"binary chardata tail\").clone()))"
+                "ChardataTail::list({head}, Some(({end}).expect(\"validated chardata terminal\")))"
             )
         }
     })
@@ -164,9 +247,21 @@ pub(in crate::emit) fn project_tail(
     improper: &str,
 ) -> String {
     let depth = layout.levels.len() - 1;
+    // A remainder is a list or starts with a binary: success prepends the
+    // grapheme, and an encoding fault starts at its malformed binary. So only
+    // an improper list, never the bare remainder, ends in an invalid term.
+    let binary_end = if layout.terminal == Type::Binary {
+        format!("ChardataTail::End(rest) => {{ {binary} }},")
+    } else {
+        format!(
+            "ChardataTail::End(ChardataTerm::Binary(rest)) => {{ {binary} }},
+            ChardataTail::End(ChardataTerm::Invalid(_)) =>
+                unreachable!(\"a chardata remainder ending in an invalid term is a list\"),"
+        )
+    };
     format!(
         "match {value} {{
-            ChardataTail::Binary(rest) => {{ {binary} }},
+            {binary_end}
             ChardataTail::List(items, None) => {{
                 let rest = pack_proper_{depth}(&items);
                 {proper}
@@ -181,7 +276,19 @@ pub(in crate::emit) fn project_tail(
 
 pub(in crate::emit) fn packers(layout: &DeepUnicodeLayout, rep: Representation<'_>) -> String {
     let scalar = type_name(layout.scalar, rep);
-    let input = format!("List<RecursiveItem<DeepUnicodeItem<{scalar}>>>");
+    let typed = layout.terminal != Type::Binary;
+    let (input, end) = if typed {
+        (
+            format!("List<RecursiveItem<DeepUnicodeItem<{scalar}, ChardataTerm<{scalar}>>>>"),
+            format!("ChardataTerm<{scalar}>"),
+        )
+    } else {
+        (
+            format!("List<RecursiveItem<DeepUnicodeItem<{scalar}>>>"),
+            "Binary".to_owned(),
+        )
+    };
+    let terminal = terminal_projection(layout, rep);
     let mut functions = String::new();
     for (depth, level) in layout.levels.iter().enumerate() {
         let output = type_name(level.proper, rep);
@@ -233,18 +340,39 @@ pub(in crate::emit) fn packers(layout: &DeepUnicodeLayout, rep: Representation<'
             let output = type_name(output, rep);
             write!(
                 functions,
-                "fn pack_improper_{depth}(list: &{input}, tail: Binary) -> {output} {{
+                "fn pack_improper_{depth}(list: &{input}, tail: {end}) -> {output} {{
                     let head = list.iter().map(|item| match item {{
                         RecursiveItem::Branch(list) => {branch},
                         RecursiveItem::Leaf(DeepUnicodeItem::Scalar(value)) => {scalar},
                         RecursiveItem::Leaf(DeepUnicodeItem::Improper(list)) => {nested},
                         RecursiveItem::Leaf(DeepUnicodeItem::Invalid) => {INVALID},
                     }}).collect::<Vec<_>>();
-                    crate::ExnShared::new((List::from_values(head.into_iter()), tail))
+                    crate::ExnShared::new((List::from_values(head.into_iter()), {terminal}))
                 }}"
             )
             .unwrap();
         }
     }
     functions
+}
+
+/// Converts `tail`, the walker's end value, to the layout's terminal type: the
+/// binary itself when untyped, otherwise the binary or invalid term it holds.
+fn terminal_projection(layout: &DeepUnicodeLayout, rep: Representation<'_>) -> String {
+    let terminal = layout.terminal;
+    if terminal == Type::Binary {
+        return "tail".into();
+    }
+    let ends = rep.shapes.alternatives(&terminal);
+    let binary = coerce("value", Type::Binary, terminal, rep.shapes);
+    let term = references::variants("&value", layout.scalar, "_term", rep.shapes, |value, ty| {
+        if ty != Type::Binary && ends.contains(&ty) {
+            coerce(&format!("(*({value})).clone()"), ty, terminal, rep.shapes)
+        } else {
+            "unreachable!(\"a chardata terminal term comes from an invalid input terminal\")".into()
+        }
+    });
+    format!(
+        "match tail {{ ChardataTerm::Binary(value) => {binary}, ChardataTerm::Invalid(value) => {term} }}"
+    )
 }

@@ -10,8 +10,7 @@ pub(super) fn outcome(
     rep: Representation<'_>,
 ) -> String {
     let shapes = rep.shapes;
-    let input =
-        unicode_conversion::deep::chardata_input("&_input", call.value.ty, layout.scalar, rep);
+    let input = unicode_conversion::deep::chardata_input("&_input", call.value.ty, layout, rep);
     let (classifier, decoder, binary) = scalar_projections(layout.scalar, rep);
     let packers = unicode_conversion::deep::packers(layout, rep);
     let point = point_value(rep);
@@ -69,8 +68,7 @@ pub(super) fn length(
     layout: &DeepUnicodeLayout,
     rep: Representation<'_>,
 ) -> String {
-    let input =
-        unicode_conversion::deep::chardata_input("&_input", call.value.ty, layout.scalar, rep);
+    let input = unicode_conversion::deep::chardata_input("&_input", call.value.ty, layout, rep);
     let (classifier, decoder, binary) = scalar_projections(layout.scalar, rep);
     let packers = unicode_conversion::deep::packers(layout, rep);
     let improper = layout

@@ -1,6 +1,7 @@
 enum NestedPointInput<'a> {
     Integer { valid: bool },
     Binary(&'a Binary),
+    Invalid,
 }
 
 enum ChardataFault<R> {
@@ -68,7 +69,7 @@ fn nested_codepoint<T: Clone>(
             None => cursor.resume(),
             Some(RecursiveItem::Branch(branch)) => cursor.descend(branch),
             Some(RecursiveItem::Leaf(leaf)) => match classify(&leaf) {
-                NestedPointInput::Integer { valid: false } => {
+                NestedPointInput::Integer { valid: false } | NestedPointInput::Invalid => {
                     return NestedPoint::InvalidInteger {
                         continuation: cursor.pending.len() != 0 || cursor.current.len() > 1,
                     };
@@ -148,6 +149,11 @@ fn collect_codepoint_prefix<T: Clone>(
                         }
                         break cursor.current;
                     }
+                    break cursor
+                        .after_head()
+                        .prepend(std::iter::once(RecursiveItem::Leaf(leaf)));
+                }
+                NestedPointInput::Invalid => {
                     break cursor
                         .after_head()
                         .prepend(std::iter::once(RecursiveItem::Leaf(leaf)));

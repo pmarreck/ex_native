@@ -72,6 +72,9 @@ pub struct ImproperUnicodeLayout {
 
 pub struct DeepUnicodeLayout {
     pub scalar: Type,
+    /// The terminal of improper remainders: a binary, or also any invalid leaf
+    /// term, which BEAM's lookahead can leave as a tail (typed terminals).
+    pub terminal: Type,
     pub levels: Vec<UnicodeRemainderLevel>,
 }
 
@@ -285,6 +288,18 @@ impl Analyzer<'_> {
 
     pub(super) fn deep_unicode_layout(&mut self, depth: usize) -> DeepUnicodeLayout {
         let scalar = self.shapes.union([Type::Integer, Type::Binary]);
+        self.deep_unicode_layout_with(depth, scalar, Type::Binary)
+    }
+
+    /// A deep layout whose leaves are `scalar`: integers and binaries, plus any
+    /// invalid leaf terms that the walker reports without changing. Improper
+    /// remainders end in `terminal`, which includes `Binary`.
+    pub(super) fn deep_unicode_layout_with(
+        &mut self,
+        depth: usize,
+        scalar: Type,
+        terminal: Type,
+    ) -> DeepUnicodeLayout {
         let mut levels = vec![UnicodeRemainderLevel {
             proper: self.shapes.recursive_list(scalar),
             proper_item: scalar,
@@ -297,7 +312,7 @@ impl Analyzer<'_> {
                     .into_iter()
                     .chain(prior.improper.map(|(improper, _)| improper)),
             );
-            let improper = self.shapes.improper_list(item, Type::Binary);
+            let improper = self.shapes.improper_list(item, terminal);
             let proper_item = self.shapes.union([scalar, improper]);
             levels.push(UnicodeRemainderLevel {
                 proper: self.shapes.recursive_list(proper_item),
@@ -305,7 +320,11 @@ impl Analyzer<'_> {
                 improper: Some((improper, item)),
             });
         }
-        DeepUnicodeLayout { scalar, levels }
+        DeepUnicodeLayout {
+            scalar,
+            terminal,
+            levels,
+        }
     }
 }
 
@@ -345,7 +364,7 @@ impl Shapes {
     }
 }
 
-fn unicode_leaf_types(shapes: &Shapes, ty: Type, invalid: &mut Vec<Type>) -> bool {
+pub(super) fn unicode_leaf_types(shapes: &Shapes, ty: Type, invalid: &mut Vec<Type>) -> bool {
     shapes.alternatives(&ty).iter().all(|&member| {
         match (member, shapes.list_element(member), shapes.get(member)) {
             (Type::Binary | Type::Integer, _, _) | (_, Some(None), _) => true,
@@ -360,6 +379,82 @@ fn unicode_leaf_types(shapes: &Shapes, ty: Type, invalid: &mut Vec<Type>) -> boo
             _ => false,
         }
     })
+}
+
+/// Like `unicode_leaf_types`, for chardata that may also contain improper lists
+/// at any depth. Collects invalid leaf types (atoms, floats, tuples and maps)
+/// into `invalid`. An improper list may end in a binary or an invalid term, and a
+/// top-level value may be a binary, a list, or an invalid term: any invalid term
+/// can also become the tail of a remainder.
+pub(super) fn deep_unicode_leaf_types(shapes: &Shapes, ty: Type, invalid: &mut Vec<Type>) -> bool {
+    shapes.alternatives(&ty).iter().all(|&member| {
+        let list = shapes.list_element(member).is_some()
+            || matches!(
+                shapes.get(member),
+                Some(
+                    Shape::RecursiveList(_)
+                        | Shape::ImproperCons { .. }
+                        | Shape::ImproperList { .. }
+                )
+            );
+        if !list && invalid_leaf(shapes, member) {
+            // A remainder can be the invalid terminal itself, as in the tail of
+            // [?\n | :invalid]; gc raises function_clause for it as on BEAM.
+            collect(invalid, member);
+            return true;
+        }
+        member == Type::Binary || (list && deep_unicode_leaf(shapes, member, invalid))
+    })
+}
+
+fn deep_unicode_leaf(shapes: &Shapes, member: Type, invalid: &mut Vec<Type>) -> bool {
+    let items = |shapes: &Shapes, ty: Type, invalid: &mut Vec<Type>| {
+        shapes
+            .alternatives(&ty)
+            .iter()
+            .all(|&member| deep_unicode_leaf(shapes, member, invalid))
+    };
+    match (member, shapes.list_element(member), shapes.get(member)) {
+        (Type::Binary | Type::Integer, _, _) | (_, Some(None), _) => true,
+        (_, Some(Some(element)), _) => items(shapes, element, invalid),
+        (_, _, Some(Shape::RecursiveList(element))) => items(shapes, *element, invalid),
+        (_, _, Some(Shape::ImproperCons { .. } | Shape::ImproperList { .. })) => {
+            let (mut heads, terminal) = shapes.cons_prefix(member);
+            let terminal = match shapes.get(terminal) {
+                Some(Shape::ImproperList { item, terminal }) => {
+                    heads.push(*item);
+                    *terminal
+                }
+                _ => terminal,
+            };
+            let ends = shapes.alternatives(&terminal).iter().all(|&end| {
+                end == Type::Binary || {
+                    let term = invalid_leaf(shapes, end);
+                    if term {
+                        collect(invalid, end);
+                    }
+                    term
+                }
+            });
+            ends && heads.into_iter().all(|head| items(shapes, head, invalid))
+        }
+        _ if invalid_leaf(shapes, member) => {
+            collect(invalid, member);
+            true
+        }
+        _ => false,
+    }
+}
+
+fn invalid_leaf(shapes: &Shapes, ty: Type) -> bool {
+    matches!(ty, Type::Atom | Type::Float)
+        || matches!(shapes.get(ty), Some(Shape::Tuple(_) | Shape::Map(..)))
+}
+
+fn collect(types: &mut Vec<Type>, ty: Type) {
+    if !types.contains(&ty) {
+        types.push(ty);
+    }
 }
 
 fn supports_deep_latin1(shapes: &Shapes, ty: Type) -> bool {

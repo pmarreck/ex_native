@@ -1,10 +1,10 @@
-fn improper_grapheme<T: Clone>(
-    input: ChardataTail<T>,
+fn improper_grapheme<T: Clone, E: ChardataEnd<T>>(
+    input: ChardataTail<T, E>,
     classify: &impl for<'a> Fn(&'a T) -> NestedPointInput<'a>,
     decode: &impl Fn(&T) -> Option<u32>,
     binary: &impl Fn(Binary) -> T,
     visit: impl FnMut(u32),
-) -> Result<Option<ChardataTail<T>>, ChardataFault<ChardataTail<T>>> {
+) -> Result<Option<ChardataTail<T, E>>, ChardataFault<ChardataTail<T, E>>> {
     let Some((first, mut rest)) = input.read(classify, decode, binary)? else {
         return Ok(None);
     };
@@ -42,12 +42,12 @@ fn improper_grapheme<T: Clone>(
     .map(Some)
 }
 
-fn count_improper_graphemes<T: Clone>(
-    mut rest: ChardataTail<T>,
+fn count_improper_graphemes<T: Clone, E: ChardataEnd<T>>(
+    mut rest: ChardataTail<T, E>,
     classify: impl for<'a> Fn(&'a T) -> NestedPointInput<'a>,
     decode: impl Fn(&T) -> Option<u32>,
     binary: impl Fn(Binary) -> T,
-) -> Result<usize, ChardataFault<ChardataTail<T>>> {
+) -> Result<usize, ChardataFault<ChardataTail<T, E>>> {
     let mut count = 0;
     while let Some(next) = improper_grapheme(rest, &classify, &decode, &binary, |_| {})? {
         count += 1;

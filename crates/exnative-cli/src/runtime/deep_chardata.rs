@@ -1,6 +1,6 @@
 #[derive(Clone)]
-enum DeepUnicodeItem<T> {
+enum DeepUnicodeItem<T, End = Binary> {
     Scalar(T),
-    Improper(crate::ExnShared<(List<RecursiveItem<Self>>, Binary)>),
+    Improper(crate::ExnShared<(List<RecursiveItem<Self>>, End)>),
     Invalid,
 }

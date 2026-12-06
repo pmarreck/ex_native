@@ -230,7 +230,7 @@ defmodule ExNative.Frontend.NativeHelperSelection do
                                        {"fold", 3}, {"foreach", 2}, {"to_list", 1}, {"get", 3},
                                        {"map", 2}, {"filter", 2}, {"filtermap", 2}]},
     {"erlang_map_iterator.ex", "Map", [{"to_list", 1}]},
-    {"erlang_string.ex", "string", [{"next_codepoint", 1}, {"next_grapheme", 1}]},
+    {"erlang_string.ex", "string", [{"next_codepoint", 1}, {"next_grapheme", 1}, {"slice", 2}, {"slice", 3}]},
     {"erlang_binary.ex", "binary", [
       {"at", 2}, {"bin_to_list", 1}, {"bin_to_list", 2},
       {"bin_to_list", 3}, {"decode_hex", 1}, {"decode_unsigned", 1},

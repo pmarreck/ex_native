@@ -312,6 +312,24 @@ fn improper_input(
     rep: Representation<'_>,
     item: impl Fn(&str, Type) -> String,
 ) -> Option<(String, String)> {
+    let (list, part, ty) = improper_parts(input, ty, rep, item);
+    rep.shapes
+        .alternatives(&ty)
+        .contains(&Type::Binary)
+        .then(|| {
+            let tail = typed_operand(&format!("&({part})"), ty, Type::Binary, rep);
+            (list, tail)
+        })
+}
+
+/// The converted items of an improper list, the expression of its terminal and
+/// the terminal's type.
+fn improper_parts(
+    input: &str,
+    ty: Type,
+    rep: Representation<'_>,
+    item: impl Fn(&str, Type) -> String,
+) -> (String, String, Type) {
     let mut part = input.to_owned();
     let mut ty = ty;
     let mut prefix = Vec::new();
@@ -336,13 +354,7 @@ fn improper_input(
     } else {
         format!("List::from_array([{prefix}])")
     };
-    rep.shapes
-        .alternatives(&ty)
-        .contains(&Type::Binary)
-        .then(|| {
-            let tail = typed_operand(&format!("&({part})"), ty, Type::Binary, rep);
-            (list, tail)
-        })
+    (list, part, ty)
 }
 
 fn improper_failure(

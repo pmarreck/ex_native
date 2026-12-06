@@ -3,4 +3,97 @@ defmodule ExNative.Std.Erlang.String do
 
   def next_codepoint(chardata), do: :unicode_util.cp(chardata)
   def next_grapheme(chardata), do: :unicode_util.gc(chardata)
+
+  def slice(data, start) when :erlang.andalso(is_integer(start), start >= 0),
+    do: keep_original_empty_kind(data, discard_clusters(data, start))
+
+  def slice(data, _start, 0) when is_binary(data), do: <<>>
+  def slice(_data, _start, 0), do: []
+
+  def slice(data, start, :infinity) when :erlang.andalso(is_integer(start), start >= 0),
+    do: slice(data, start)
+
+  def slice(data, start, count)
+      when :erlang.andalso(:erlang.andalso(is_integer(start), start >= 0),
+                          :erlang.andalso(is_integer(count), count > 0)) do
+    suffix = slice(data, start)
+    case suffix do
+      bytes when is_binary(bytes) ->
+        remaining = unconsumed_bytes(bytes, count)
+        :erlang.binary_part(bytes, 0, byte_size(bytes) - remaining)
+      chars when is_list(chars) ->
+        collect_clusters(chars, count)
+    end
+  end
+
+  defp keep_original_empty_kind(data, []) when is_binary(data), do: <<>>
+  defp keep_original_empty_kind(_data, suffix), do: suffix
+
+  defp discard_clusters(data, 0), do: data
+
+  defp discard_clusters(data, count) when :erlang.orelse(is_list(data), is_binary(data)) do
+    case next_grapheme(data) do
+      [] -> []
+      {:error, rest} -> :erlang.error({:badarg, rest})
+      cluster_and_rest when is_list(cluster_and_rest) ->
+        discard_clusters(:erlang.tl(cluster_and_rest), count - 1)
+    end
+  end
+
+  defp collect_clusters(_data, 0), do: []
+
+  defp collect_clusters(data, count) do
+    case next_grapheme(data) do
+      [] -> []
+      {:error, rest} -> :erlang.error({:badarg, rest})
+      cluster_and_rest when is_list(cluster_and_rest) ->
+        suffix = collect_clusters(:erlang.tl(cluster_and_rest), count - 1)
+        case :erlang.hd(cluster_and_rest) do
+          point when is_integer(point) -> [point | suffix]
+          points when is_list(points) -> prepend_cluster(points, suffix)
+        end
+    end
+  end
+
+  defp prepend_cluster([], suffix), do: suffix
+
+  defp prepend_cluster(points, suffix) do
+    case :erlang.hd(points) do
+      point when is_integer(point) -> [point | prepend_cluster(:erlang.tl(points), suffix)]
+    end
+  end
+
+  defp unconsumed_bytes(bytes, 0), do: byte_size(bytes)
+  defp unconsumed_bytes(<<>>, _count), do: 0
+
+  defp unconsumed_bytes(<<leading::utf8, rest::binary>>, count) do
+    case rest do
+      <<next::utf8, _::binary>>
+        when :erlang.andalso(leading < 256, :erlang.andalso(leading != ?\r, next < 256)) ->
+        unconsumed_bytes(rest, count - 1)
+      _ ->
+        continue_from_grapheme(next_grapheme([leading | rest]), count)
+    end
+  end
+
+  defp unconsumed_bytes(invalid, _count), do: :erlang.error({:badarg, invalid})
+
+  defp continue_from_grapheme([], _count), do: :erlang.error({:badmatch, []})
+
+  defp continue_from_grapheme(cluster_and_rest, count) when is_list(cluster_and_rest) do
+    case :erlang.tl(cluster_and_rest) do
+      [] -> 0
+      bytes when is_binary(bytes) -> continue_from_byte_boundary(bytes, count)
+    end
+  end
+
+  defp continue_from_grapheme(failure, _count), do: :erlang.error({:badmatch, failure})
+
+  defp continue_from_byte_boundary(bytes, count) do
+    case next_codepoint(bytes) do
+      [] -> 0
+      {:error, tail} -> :erlang.error({:badarg, tail})
+      point_and_rest when is_list(point_and_rest) -> unconsumed_bytes(bytes, count - 1)
+    end
+  end
 end

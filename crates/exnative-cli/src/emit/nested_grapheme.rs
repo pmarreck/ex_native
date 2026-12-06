@@ -21,7 +21,8 @@ pub(super) fn scalar_projections(leaf: Type, rep: Representation<'_>) -> (String
             "NestedPointInput::Integer {{ valid: ({}).is_some() }}",
             decode(value)
         ),
-        _ => format!("NestedPointInput::Binary({value})"),
+        Type::Binary => format!("NestedPointInput::Binary({value})"),
+        _ => "NestedPointInput::Invalid".into(),
     });
     let decoder = references::variants("_item", leaf, "_value", shapes, |value, ty| {
         if ty == Type::Integer {

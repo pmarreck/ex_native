@@ -1274,11 +1274,12 @@ impl Analyzer<'_> {
                 return self.bit_pattern(segments, span, subject, plan, scope);
             }
             PatternNode::List { items, tail } => {
-                if self
-                    .shapes
-                    .alternatives(&subject.ty)
-                    .iter()
-                    .any(|&ty| matches!(self.shapes.get(ty), Some(Shape::RecursiveList(_))))
+                if (!items.is_empty() || tail.is_some())
+                    && self
+                        .shapes
+                        .alternatives(&subject.ty)
+                        .iter()
+                        .any(|&ty| matches!(self.shapes.get(ty), Some(Shape::RecursiveList(_))))
                 {
                     return Err(self.reject(
                         "EXN-PATTERN",
@@ -1770,7 +1771,13 @@ impl Analyzer<'_> {
             .copied()
             .enumerate()
             .filter_map(|(index, ty)| {
-                let element = self.shapes.list_element(ty)?;
+                let element = if items.is_empty()
+                    && matches!(self.shapes.get(ty), Some(Shape::RecursiveList(_)))
+                {
+                    None
+                } else {
+                    self.shapes.list_element(ty)?
+                };
                 (items.is_empty() || element.is_some()).then_some((index, ty, element))
             })
             .collect();

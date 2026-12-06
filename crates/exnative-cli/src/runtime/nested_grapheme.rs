@@ -101,7 +101,7 @@ fn nested_latin1_tail<T: Clone>(
             None => cursor.resume(),
             Some(RecursiveItem::Branch(branch)) => cursor.descend(branch),
             Some(RecursiveItem::Leaf(leaf)) => match classify(&leaf) {
-                NestedPointInput::Binary(_) => return None,
+                NestedPointInput::Binary(_) | NestedPointInput::Invalid => return None,
                 NestedPointInput::Integer { .. } if cursor.pending.len() == 0 => {
                     return Some(NestedGraphemeTail::Proper(cursor.current));
                 }

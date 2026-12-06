@@ -70,7 +70,7 @@ fn improper_outcome(
     use super::unicode_conversion::deep::{chardata_input, packers, project_tail};
 
     let shapes = rep.shapes;
-    let input = chardata_input("&_input", call.value.ty, layout.scalar, rep);
+    let input = chardata_input("&_input", call.value.ty, layout, rep);
     let (classifier, decoder, binary) = scalar_projections(layout.scalar, rep);
     let integer = coerce(point_value(rep), Type::Integer, layout.scalar, shapes);
     let packers = packers(layout, rep);
