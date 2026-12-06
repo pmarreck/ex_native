@@ -1,3 +1,4 @@
+mod metadata;
 mod startup;
 
 use super::supervisor::SupervisorChild;
@@ -102,6 +103,7 @@ impl StartCall {
 pub struct ApplicationPlan {
     pub applications: Vec<ApplicationTree>,
     pub mode: ApplicationMode,
+    pub concurrent: bool,
     pub exit_message: Type,
     pub down_message: Type,
     pub start_errors: BTreeSet<Type>,
@@ -162,6 +164,15 @@ impl Analyzer<'_> {
                     found,
                 },
             ));
+        }
+        if let [value, tail @ ..] = arguments.as_slice()
+            && value.ty == Type::Atom
+            && !matches!(value.kind, ExprKind::Atom(_))
+            && tail
+                .iter()
+                .all(|argument| matches!(argument.kind, ExprKind::Atom(_)))
+        {
+            return self.runtime_application_metadata(query, arguments, span);
         }
         let literal = |argument: &TypedExpr| match &argument.kind {
             ExprKind::Atom(name) => Ok(name.clone()),

@@ -2,6 +2,7 @@ defmodule ExNative.Std.Erlang.Logger do
   @moduledoc false
   @compile {:no_warn_undefined, :exnative_bif}
   @compile {:no_warn_undefined, ExNative.Native.LoggerEvents}
+  @compile {:no_warn_undefined, ExNative.Native.LoggerReports}
 
   def get_process_metadata, do: :erlang.get(:"$logger_metadata$")
 
@@ -31,6 +32,9 @@ defmodule ExNative.Std.Erlang.Logger do
   def get_handler_ids, do: ExNative.Native.LoggerHandlerController.ids()
   def remove_handler(id), do: ExNative.Native.LoggerHandlerController.remove(id)
 
+  def format_report(report), do: ExNative.Native.LoggerReports.report(report)
+  def format_otp_report(report), do: ExNative.Native.LoggerReports.otp_report(report)
+
   def add_handler(id, _module, _options) when :erlang.not(is_atom(id)),
     do: {:error, {:invalid_id, id}}
 
@@ -59,9 +63,29 @@ defmodule ExNative.Std.Erlang.Logger do
   defp validate_handler_entry(:level, value), do: validate_entry(:level, value)
   defp validate_handler_entry(:filters, value), do: validate_entry(:filters, value)
   defp validate_handler_entry(:filter_default, value), do: validate_entry(:filter_default, value)
-  defp validate_handler_entry(:formatter, {module, config}) when :erlang.andalso(is_atom(module), is_map(config)), do: :ok
+  defp validate_handler_entry(:formatter, {module, config}) when is_atom(module) do
+    case :erlang.function_exported(module, :check_config, 1) do
+      true -> validate_formatter_config(module, config)
+      false -> :ok
+    end
+  end
+
+  defp validate_handler_entry(:formatter, {module, _config}), do: {:error, {:invalid_module, module}}
   defp validate_handler_entry(:formatter, value), do: {:error, {:invalid_formatter, value}}
   defp validate_handler_entry(_key, _value), do: :ok
+
+  defp validate_formatter_config(module, config) do
+    try do
+      :erlang.apply(module, :check_config, [config])
+    catch
+      kind, reason ->
+        frames = :exnative_bif.caught_stack_prefix(__MODULE__, __STACKTRACE__)
+        {:error, {:callback_crashed, {kind, reason, frames}}}
+    else
+      :ok -> :ok
+      {:error, _reason} = error -> error
+    end
+  end
 
   def get_primary_config do
     {level, metadata, filter_default, filters} = read_primary()
@@ -69,6 +93,16 @@ defmodule ExNative.Std.Erlang.Logger do
   end
 
   defp read_primary, do: :exnative_bif.logger_primary_read(defaults())
+
+  for level <- [:emergency, :alert, :critical, :error, :warning, :notice, :info, :debug] do
+    def unquote(level)(message), do: log(unquote(level), message)
+
+    def unquote(level)(message_or_format, metadata_or_arguments),
+      do: log(unquote(level), message_or_format, metadata_or_arguments)
+
+    def unquote(level)(format, arguments, metadata),
+      do: log(unquote(level), format, arguments, metadata)
+  end
 
   def log(level, message), do: log(level, message, %{})
 
@@ -548,7 +582,8 @@ defmodule ExNative.Native.LoggerHandlerController do
     {:ok, :ready}
   end
 
-  def handle_call(mutation, _from, state), do: {:reply, mutation.(), state}
+  def handle_call(mutation, _from, state) when is_function(mutation, 0),
+    do: {:reply, mutation.(), state}
 
   defp install(id, module, config, add, remove, log, filter) do
     case invoke(add, config, {:ok, config}) do

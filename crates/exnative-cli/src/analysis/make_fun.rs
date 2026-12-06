@@ -1,8 +1,33 @@
+use super::pattern::{CaseClause, MatchCheck, MatchFailure};
 use super::{Adapter, Analyzer, ExprKind, FunctionId, Type, TypedExpr};
+use crate::compare::Comparison;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::shapes::Shape;
+use std::collections::BTreeSet;
 
 impl Analyzer<'_> {
+    pub(super) fn literal_external_equality(
+        &self,
+        left: &TypedExpr,
+        right: &TypedExpr,
+    ) -> Option<bool> {
+        let external = |operand: &TypedExpr| {
+            // Calling a function to obtain the operand can have effects,
+            // even when its resulting function identity is known.
+            if !matches!(operand.kind, ExprKind::Variable(_) | ExprKind::FunctionRef) {
+                return None;
+            }
+            match self.shapes.get(operand.ty) {
+                Some(Shape::Function { remote, .. }) => Some(*remote),
+                Some(Shape::Closure { .. }) => Some(false),
+                _ => None,
+            }
+        };
+        let left_remote = external(left)?;
+        let right_remote = external(right)?;
+        (left_remote || right_remote).then_some(left.ty == right.ty)
+    }
+
     pub(super) fn lower_make_fun(
         &mut self,
         arguments: Vec<TypedExpr>,
@@ -97,12 +122,16 @@ impl Analyzer<'_> {
             if !(-SMALL_LIMIT..SMALL_LIMIT).contains(&arity) {
                 self.bad_capture_argument(span)?
             } else {
-                let module = self
-                    .literal_module(module)
-                    .ok_or_else(|| unresolved("module", &module.span))?;
                 let name = self
                     .literal_module(name)
                     .ok_or_else(|| unresolved("function", &name.span))?;
+                let module = match self.literal_module(module) {
+                    Some(module) => module,
+                    None if module.ty == Type::Atom => {
+                        return Ok(self.runtime_function_exported(arguments, &name, arity));
+                    }
+                    None => return Err(unresolved("module", &module.span)),
+                };
                 let exported = u8::try_from(arity).is_ok_and(|arity| {
                     let id = FunctionId::new(
                         module.strip_prefix("Elixir.").unwrap_or(&module),
@@ -125,6 +154,67 @@ impl Analyzer<'_> {
             ty,
             ExprKind::Block(arguments.into_iter().chain([result]).collect()),
         ))
+    }
+
+    fn runtime_function_exported(
+        &mut self,
+        arguments: Vec<TypedExpr>,
+        function: &str,
+        arity: i64,
+    ) -> (Type, ExprKind) {
+        let mut modules = BTreeSet::new();
+        if let Ok(arity) = u8::try_from(arity) {
+            let arity = usize::from(arity);
+            modules.extend(
+                self.definitions
+                    .iter()
+                    .filter(|(id, def)| id.name == function && id.arity == arity && def.public)
+                    .map(|(id, def)| def.module_atom.clone().unwrap_or_else(|| id.module.clone())),
+            );
+
+            let erlang = FunctionId::new("erlang", function, arity);
+            if Adapter::from_call(&erlang).is_some() {
+                modules.insert("erlang".into());
+            }
+        }
+
+        let make = |label: &str, kind| TypedExpr {
+            id: format!("{}.function_exported.{label}", arguments[0].id),
+            span: arguments[0].span.clone(),
+            ty: Type::Atom,
+            kind,
+        };
+
+        let mut cases = Vec::with_capacity(modules.len() + 1);
+        for name in modules {
+            let receiver = make(
+                "module",
+                ExprKind::CaseValue {
+                    subject: 0,
+                    steps: Vec::new(),
+                },
+            );
+            let expected = make(&name, ExprKind::Atom(name.clone()));
+            let equal = ExprKind::Compare(
+                Comparison::ExactEqual,
+                Box::new(receiver),
+                Box::new(expected),
+            );
+            cases.push(CaseClause {
+                checks: vec![MatchCheck::Predicate(make("matches", equal))],
+                bindings: Vec::new(),
+                guards: Vec::new(),
+                body: make(&name, ExprKind::Atom("true".into())),
+            });
+        }
+
+        cases.push(CaseClause {
+            checks: Vec::new(),
+            bindings: Vec::new(),
+            guards: Vec::new(),
+            body: make("missing", ExprKind::Atom("false".into())),
+        });
+        self.case_expression(arguments, cases, true, MatchFailure::Unreachable)
     }
 
     fn invalid_capture_argument(&self, argument: &TypedExpr, domain: Type) -> bool {

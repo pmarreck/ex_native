@@ -143,7 +143,8 @@ pub(super) fn start<'a>(
     } else {
         ""
     };
-    write!(rust, "]; match NATIVE_APPLICATIONS.ensure_started(_actor, _specs, actor_runtime::ApplicationMode::{mode}, {signals}, {prepare}{controller}).await? {{ Ok(started) => {success}, Err(application::StartFailure::MissingDependency(dependency)) => {missing_dependency}, Err(application::StartFailure::Callback {{ app, error }}) => match app {{ ").unwrap();
+    write!(rust, "]; match NATIVE_APPLICATIONS.ensure_started(_actor, _specs, actor_runtime::ApplicationMode::{mode}, {}, {signals}, {prepare}{controller}).await? {{ Ok(started) => {success}, Err(application::StartFailure::MissingDependency(dependency)) => {missing_dependency}, Err(application::StartFailure::Callback {{ app, error }}) => match app {{ ", plan.concurrent).unwrap();
+
     let Some(Shape::Tuple(failed)) = shapes.get(plan.callback_error) else {
         unreachable!()
     };

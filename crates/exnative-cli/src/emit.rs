@@ -71,7 +71,8 @@ use crate::analysis::{
     cond_failure_span, puts_types,
 };
 use crate::analysis::{
-    CatchErrorLayout, CatchReason, FailureLayout, RawErrorKind, SystemEnvOp, UdpCall, UdpOperation,
+    ActorIdentityKind, AtomSpelling, CatchErrorLayout, CatchReason, FailureLayout, RawErrorKind,
+    SystemEnvOp, UdpCall, UdpOperation,
 };
 use crate::compare::Comparison;
 use crate::diagnostic::Span;
@@ -322,6 +323,7 @@ pub fn package(
         .contains_key("trim-pattern");
     let capabilities = &program.reachability.capabilities;
     let posix_calendar = capabilities.contains_key("posix-calendar");
+    let local_calendar = program.uses_local_calendar();
     let binary_jaro = capabilities.contains_key("binary-jaro");
     let binary_titlecase = capabilities.contains_key("binary-titlecase");
     let list_titlecase = capabilities.contains_key("list-titlecase");
@@ -758,8 +760,12 @@ pub fn package(
         rust.push_str(include_str!("runtime/working_directory.rs"));
         rust.push('\n');
     }
-    if posix_calendar {
+    if posix_calendar || local_calendar {
         rust.push_str(include_str!("runtime/posix_time.rs"));
+        rust.push('\n');
+    }
+    if local_calendar {
+        rust.push_str(include_str!("runtime/local_time.rs"));
         rust.push('\n');
     }
     if capabilities.contains_key("home-directory") {
@@ -1255,6 +1261,10 @@ pub fn package(
             "        _ => Binary::from_buffer(inspect_atom(atom).into_bytes()),\n    }\n}\n",
         );
     }
+    if capabilities.contains_key("mfa-text") {
+        rust.push_str(include_str!("runtime/mfa_text.rs"));
+        rust.push('\n');
+    }
     if program
         .reachability
         .capabilities
@@ -1601,6 +1611,7 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
             rust.push_str("\n}\n");
             rust.push_str("\npub mod application {\n");
             rust.push_str(include_str!("runtime/application.rs"));
+            rust.push_str(include_str!("runtime/application_parallel.rs"));
             rust.push_str("\n}\n");
         }
         if representation.environment_controller {
@@ -1737,9 +1748,10 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
         actors,
         small_allocator,
         math,
-        NetworkFeatures {
+        PlatformDependencies {
             tcp: program.uses_tcp(),
             udp: program.uses_udp(),
+            local_calendar,
         },
     );
     let manifest = if profile == ApplicationProfile::Fast {
@@ -1948,11 +1960,12 @@ fn emit_runtime_template(rust: &mut String, source: &str, fragments: &[(&str, &s
     }
 }
 
-/// The network features that a program's reached code needs.
+/// Host services reached by the program.
 #[derive(Clone, Copy)]
-struct NetworkFeatures {
+struct PlatformDependencies {
     tcp: bool,
     udp: bool,
+    local_calendar: bool,
 }
 
 fn runtime_package(
@@ -1962,7 +1975,11 @@ fn runtime_package(
     actors: bool,
     small_allocator: bool,
     math: bool,
-    NetworkFeatures { tcp, udp }: NetworkFeatures,
+    PlatformDependencies {
+        tcp,
+        udp,
+        local_calendar,
+    }: PlatformDependencies,
 ) -> (String, String) {
     const NETWORK_LOCK: &str = include_str!("runtime/Cargo.net.lock");
     let network = tcp || udp;
@@ -1989,7 +2006,11 @@ fn runtime_package(
         )),
         network.then_some(("tokio", TOKIO_NET_DEPENDENCY, NETWORK_LOCK)),
         network.then_some(("socket2", SOCKET2_DEPENDENCY, NETWORK_LOCK)),
-        udp.then_some(("libc", LIBC_DEPENDENCY, NETWORK_LOCK)),
+        (udp || local_calendar).then_some((
+            "libc",
+            LIBC_DEPENDENCY,
+            include_str!("runtime/Cargo.libc.lock"),
+        )),
         graphemes.then_some((
             "unicode-segmentation",
             GRAPHEME_DEPENDENCY,
@@ -4050,7 +4071,7 @@ fn expression<'a>(
             };
             write!(rust, "; return Err(RuntimeError::UndefinedMfa {{ module: {module:?}, function: {function:?}, arity: {arity} }}); }}").unwrap();
         }
-        ExprKind::UndefinedCalendarCallback {
+        ExprKind::UndefinedExternalCall {
             module,
             function,
             arity,
@@ -4093,6 +4114,43 @@ fn expression<'a>(
             write!(rust, "; return Err({error}); }}").unwrap();
         }
         ExprKind::ActorMakeRef => rust.push_str("_actor.make_ref()?"),
+        ExprKind::ActorIdentityText(kind, identity) => {
+            rust.push_str("{ let _identity = ");
+            expression(identity, indices, rust, line, mappings, representation);
+            let message = match kind {
+                ActorIdentityKind::Pid => "  * 1st argument: not a pid\n",
+                ActorIdentityKind::Reference => "  * 1st argument: not a reference\n",
+            };
+            let error = sourced_error(
+                format!("RuntimeError::BifArgument({message:?})"),
+                representation
+                    .actor_frames
+                    .get(&actor_frames::site(expr))
+                    .copied(),
+                &expr.span,
+                representation,
+            );
+            let text = references::variants(
+                "&_identity",
+                identity.ty,
+                "_actor_identity",
+                representation.shapes,
+                |value, ty| match (kind, representation.shapes.get(ty)) {
+                    (ActorIdentityKind::Pid, Some(Shape::ActorPid))
+                    | (ActorIdentityKind::Reference, Some(Shape::ActorReference)) => {
+                        format!("format!(\"{{:#}}\", {value})")
+                    }
+                    _ => format!("return Err({error})"),
+                },
+            );
+            let point = if representation.bigint {
+                "Integer::Small(i64::from(point))"
+            } else {
+                "i64::from(point)"
+            };
+            write!(rust, "; let _text: String = {text}; List::from_values(_text.bytes().map(|point| {point})) }}")
+                .unwrap();
+        }
         ExprKind::ActorAlias(None) => {
             rust.push_str("_actor.alias(actor_runtime::AliasMode::Explicit, false)?")
         }
@@ -5852,6 +5910,35 @@ fn expression<'a>(
             } else {
                 ", |point| i64::from(point as u32))?"
             });
+        }
+        ExprKind::AtomSpelling(mode, value) => {
+            let function = match mode {
+                AtomSpelling::Literal => "inspect_atom",
+                AtomSpelling::Key => "atom_key",
+                AtomSpelling::RemoteCall => "atom_function_name",
+            };
+            let key = *mode == AtomSpelling::Key;
+            let binding = if key { "mut _spelling" } else { "_spelling" };
+            write!(rust, "{{ let {binding} = {function}(").unwrap();
+            expression(value, indices, rust, line, mappings, representation);
+            rust.push_str("); ");
+            if key {
+                rust.push_str("_spelling.push(':'); ");
+            }
+            rust.push_str("Binary::from_buffer(_spelling.into_bytes()) }");
+        }
+        ExprKind::MfaText {
+            module,
+            function,
+            suffix,
+        } => {
+            rust.push_str("Binary::from_buffer(format_mfa_text(");
+            expression(module, indices, rust, line, mappings, representation);
+            rust.push_str(", ");
+            expression(function, indices, rust, line, mappings, representation);
+            rust.push_str(", (");
+            expression(suffix, indices, rust, line, mappings, representation);
+            rust.push_str(").as_bytes()))");
         }
         ExprKind::StringChars(value) => {
             rust.push_str("{ let _item = ");

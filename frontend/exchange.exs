@@ -38,6 +38,7 @@ defmodule ExNative.Frontend.Exchange do
         {:ok, %{modules: modules, script_entry: entry} = project} ->
           packet = %{status: "ok", functions: definitions(modules, source_path), diagnostics: diagnostics}
           packet = add_project(packet, project, source_path)
+          packet = add_bootstrap_application_metadata(packet, source_path)
           packet = add_atom_seeds(packet)
 
           case entry do
@@ -143,10 +144,7 @@ defmodule ExNative.Frontend.Exchange do
           defaults: Map.new(for {key, value} <- defaults, is_atom(key), do:
             {Atom.to_string(key), environment_value("application_defaults.#{app}.#{key}", value, path)}),
           persisted: persisted,
-          metadata: Map.new(metadata, fn {key, value} ->
-            id = "application_specs.#{app}.property.#{key}"
-            {Atom.to_string(key), expression(Macro.escape(value), id, path, nil)}
-          end)}
+          metadata: application_metadata(app, metadata, path)}
       end
 
     Map.merge(packet, %{
@@ -171,6 +169,61 @@ defmodule ExNative.Frontend.Exchange do
       applications: Enum.map(Keyword.keys(defaults), &Atom.to_string/1),
       application_env: environment
     })
+  end
+
+  defp add_bootstrap_application_metadata(packet, source_path) do
+    existing = Map.get(packet, :application_specs, [])
+
+    case bootstrap_application_metadata(packet, existing, source_path) do
+      [] ->
+        packet
+
+      bootstrap ->
+        Map.merge(packet, %{
+          application_specs: existing ++ bootstrap,
+          applications: Enum.uniq(packet.applications ++ Enum.map(bootstrap, & &1.app))
+        })
+    end
+  end
+
+  defp bootstrap_application_metadata(packet, existing, source_path) do
+    queries = [
+      {"Application", "get_application", 1},
+      {"Application", "spec", 1},
+      {"Application", "spec", 2},
+      {"application", "get_application", 1},
+      {"application", "get_key", 2},
+      {"application", "get_all_key", 1}
+    ]
+
+    if Enum.any?(packet.functions, fn %{implementation: implementation} ->
+         Enum.any?(queries, fn {module, name, arity} ->
+           function_reference?(implementation, module, name, arity)
+         end)
+       end) do
+      for app <- [:kernel, :stdlib, :elixir],
+          name = Atom.to_string(app),
+          not Enum.any?(existing, &(&1.app == name)),
+          {:ok, metadata} <- [:application.get_all_key(app)] do
+        %{
+          app: name,
+          dependencies: Enum.map(Keyword.fetch!(metadata, :applications), &Atom.to_string/1),
+          included: Enum.map(Keyword.fetch!(metadata, :included_applications), &Atom.to_string/1),
+          start: nil,
+          modules: Enum.map(Keyword.fetch!(metadata, :modules), &Atom.to_string/1),
+          metadata: application_metadata(app, Keyword.delete(metadata, :env), source_path)
+        }
+      end
+    else
+      []
+    end
+  end
+
+  defp application_metadata(app, metadata, file) do
+    Map.new(metadata, fn {key, value} ->
+      id = "application_specs.#{app}.property.#{key}"
+      {Atom.to_string(key), expression(Macro.escape(value), id, file, nil)}
+    end)
   end
 
   defp application_start(app, {module, argument}, file) do

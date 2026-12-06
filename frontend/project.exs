@@ -234,9 +234,39 @@ defmodule ExNative.Frontend.Project do
     # Capture its resource before separately resolving any reachable code.
     for app <- [:logger],
         not Keyword.has_key?(applications, app),
-        path when is_list(path) <- [:code.lib_dir(app, :ebin)],
-        do: Path.join(List.to_string(path), Atom.to_string(app) <> ".app")
+        path when is_list(path) <- [:code.lib_dir(app)],
+        do: Path.join([List.to_string(path), "ebin", Atom.to_string(app) <> ".app"])
   end
+
+  defp native_application_callbacks(application_specs, graph, state) do
+    for {:logger, _, _, {Logger.App, _}, _, _} <- application_specs,
+        not Map.has_key?(graph, Logger.App),
+        application_start_reached?(state),
+        logger_referenced?(state, application_specs),
+        binary = Stdlib.binary(Logger.App),
+        is_binary(binary),
+        {Logger.App, info} <- debug_info(binary),
+        into: %{} do
+      {Logger.App, {binary, info}}
+    end
+  end
+
+  defp logger_referenced?(state, application_specs) do
+    MapSet.member?(state.names, :logger) or MapSet.member?(state.values, :logger) or
+      Enum.any?(application_specs, fn {_, _, dependencies, _, _, _} -> :logger in dependencies end)
+  end
+
+  defp application_start_reached?(state) do
+    Enum.any?(state.external, fn
+      {{module, name, arity}, _} when module in [Application, :application] -> startup_entry?(name, arity)
+      {{:erlang, :apply, 3}, _} -> true
+      _ -> false
+    end) or Enum.any?(state.dynamic, fn %{function: {name, arity}} -> startup_entry?(name, arity) end)
+  end
+
+  defp startup_entry?(name, arity) when name in [:start, :ensure_started], do: arity in [1, 2]
+  defp startup_entry?(:ensure_all_started, arity), do: arity in [1, 2, 3]
+  defp startup_entry?(_, _), do: false
 
   # The module that evaluates config/runtime.exs, compiled as part of the
   # root application so its load/0 is reachable. When the script cannot be
@@ -342,8 +372,7 @@ defmodule ExNative.Frontend.Project do
         [] -> root_functions ++ callbacks ++ configured_callbacks
         entry_functions -> entry_functions ++ callbacks ++ loader_functions ++ configured_callbacks
       end
-    {graph, library, stop} = library_waves(graph, roots)
-    state = Reach.walk(graph, roots, stop)
+    {state, library} = library_waves(graph, roots, application_specs)
     {MapSet.union(state.modules, MapSet.new(root_modules)), state.seen, library}
   end
 
@@ -357,14 +386,14 @@ defmodule ExNative.Frontend.Project do
   # calls its adapters implement, loads the modules behind the others, and
   # walks again, until no new module is needed. Without the compiler's
   # query, as when the frontend runs on its own, library calls stay external.
-  defp library_waves(graph, roots) do
+  defp library_waves(graph, roots, application_specs) do
     case System.get_env("EXN_ADAPTER_QUERY") do
-      nil -> {graph, %{}, MapSet.new()}
-      query -> library_waves(graph, roots, query, %{}, MapSet.new(), MapSet.new(), [])
+      nil -> {Reach.walk(graph, roots), %{}}
+      query -> library_waves(graph, roots, query, %{}, MapSet.new(), MapSet.new(), [], application_specs)
     end
   end
 
-  defp library_waves(graph, roots, query, library, stop, asked, pending) do
+  defp library_waves(graph, roots, query, library, stop, asked, pending, application_specs) do
     state = Reach.walk(graph, roots, stop)
     candidates = Enum.uniq(pending ++ Map.keys(state.external)) |> Enum.reject(&MapSet.member?(asked, &1))
     adapted = adapted(query, candidates)
@@ -380,14 +409,17 @@ defmodule ExNative.Frontend.Project do
           do: module
 
     found = for module <- modules, entry = library_module(module), entry != nil, into: %{}, do: {module, entry}
+    callbacks = native_application_callbacks(application_specs, graph, state)
+    found = Map.merge(found, callbacks)
 
     if found == %{} do
-      {graph, library, stop}
+      {Reach.walk(graph, roots, stop), library}
     else
       graph = Enum.reduce(found, graph, fn {module, {_binary, info}}, graph -> Map.put(graph, module, graph_entry(info)) end)
+      roots = roots ++ Enum.flat_map(Map.keys(callbacks), &Reach.public(&1, graph))
       # Local calls within a loaded module may also have adapters.
       pending = for {module, {_binary, info}} <- found, {{name, arity}, _, _, _} <- info.definitions, do: {module, name, arity}
-      library_waves(graph, roots, query, Map.merge(library, found), stop, asked, pending)
+      library_waves(graph, roots, query, Map.merge(library, found), stop, asked, pending, application_specs)
     end
   end
 

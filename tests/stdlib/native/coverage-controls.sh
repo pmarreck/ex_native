@@ -5,7 +5,8 @@ frontend=$2
 pending=$3
 keyword_report=$4
 timer_report=$5
-shift 5
+logger_report=$6
+shift 6
 reports=("$@")
 
 check() {
@@ -38,6 +39,8 @@ without_report "$keyword_report"
 must_reject 'not native and not pending: Keyword.size/1' "$pending" "${remaining[@]}"
 without_report "$timer_report"
 must_reject 'missing native comparison Stream.timer/1' "$pending" "${remaining[@]}"
+without_report "$logger_report"
+must_reject 'not native and not pending: Logger.App.stop/0' "$pending" "${remaining[@]}"
 
 add_pending() {
     printf 'Map.put((\n' && cat "$pending" && printf '\n), "%s", "coverage control")\n' "$1"

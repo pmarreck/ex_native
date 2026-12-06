@@ -15,8 +15,6 @@
   "Process.get_keys/0" => "no native definition or adapter for erlang.get_keys/0",
   "Process.get_keys/1" => "no native definition or adapter for erlang.get_keys/1",
   "Process.get_label/1" => "actor: erlang.get/1 needs a per-process dictionary, which actor builds do not have yet",
-  "Process.group_leader/0" => "no native definition or adapter for erlang.group_leader/0",
-  "Process.group_leader/2" => "actor: no native definition or adapter for erlang.group_leader/0",
   "Process.hibernate/3" => "no native definition or adapter for erlang.hibernate/3",
   "Process.info/1" => "actor: no native definition or adapter for erlang.process_info/1",
   "timer.apply_after/2" => "actor: no native definition or adapter for erlang.alias/0",

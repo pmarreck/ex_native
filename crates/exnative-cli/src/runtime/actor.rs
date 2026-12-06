@@ -1375,7 +1375,8 @@ pub struct ActorId {
 
 impl std::fmt::Display for ActorId {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "#PID<0.{}.0>", self.process)
+        let prefix = if formatter.alternate() { "" } else { "#PID" };
+        write!(formatter, "{prefix}<0.{}.0>", self.process)
     }
 }
 
@@ -1394,7 +1395,12 @@ pub struct ActorReference {
 
 impl std::fmt::Display for ActorReference {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "#Reference<0.0.{}.{}>", self.runtime, self.value)
+        let prefix = if formatter.alternate() {
+            "#Ref"
+        } else {
+            "#Reference"
+        };
+        write!(formatter, "{prefix}<0.0.{}.{}>", self.runtime, self.value)
     }
 }
 

@@ -24,7 +24,12 @@ pub(super) fn emit<'a>(
     } else {
         "()"
     };
-    let not_owner = r#"return Err(RuntimeError::Erlang(":not_on_controlling_process".to_owned()))"#;
+    let not_owner = r#"return Err(RuntimeError::ErlangAtom {
+        reason: "not_on_controlling_process",
+        function: &FunctionClauseInfo {
+            module: "prim_file", name: "get_fd_data", arity: 1, formatted: "prim_file.get_fd_data/1",
+        },
+    })"#;
     let length = |arg| integer_option(arg, "usize", representation);
     let operation = match call.operation {
         Open => format!(
@@ -43,6 +48,7 @@ pub(super) fn emit<'a>(
             )
         }
         Close => format!("_file_arg0.close(&{owner})"),
+        Sync { data_only } => format!("_file_arg0.sync(&{owner}, {data_only})"),
         Read => format!(
             "({}).ok_or(file_handle::Error::File(\"badarg\")).and_then(|length| _file_arg0.read(&{owner}, length))",
             length("_file_arg1")
@@ -108,7 +114,7 @@ pub(super) fn emit<'a>(
     };
     let success = match call.operation {
         Open | CookedDescriptor | ListDescriptor => r#"ExnShared::new(("ok", _value))"#.into(),
-        Close | Write => r#""ok""#.into(),
+        Close | Sync { .. } | Write => r#""ok""#.into(),
         Read | ReadLine | ReadUtf8 | Pread => format!(r#"ExnShared::new(("ok", {data}))"#),
         Position if representation.bigint => {
             r#"ExnShared::new(("ok", Integer::Small(i64::try_from(_value).map_err(|_| RuntimeError::SystemLimit)?)))"#.into()

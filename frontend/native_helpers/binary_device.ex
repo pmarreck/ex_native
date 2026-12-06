@@ -77,6 +77,10 @@ defmodule ExNative.Native.BinaryDevice do
 end
 
 defmodule ExNative.Std.IO do
+  @compile {:no_warn_undefined, ExNative.Native.IOWarning}
+
+  def warn(message, info), do: ExNative.Native.IOWarning.warn(message, info)
+
   import Kernel, except: [and: 2, or: 2]
   import ExNative.Frontend.KernelConditionals, only: [and: 2, or: 2]
   import ExNative.Native.BinaryDevice, only: [chardata: 1, standard_device: 1]

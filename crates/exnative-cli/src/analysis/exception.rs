@@ -409,7 +409,7 @@ impl Analyzer<'_> {
         } else if class == "UndefinedFunctionError" {
             !self
                 .caught_layouts(body, |kind| match kind {
-                    ExprKind::UndefinedMfa { .. } | ExprKind::UndefinedCalendarCallback { .. } => {
+                    ExprKind::UndefinedMfa { .. } | ExprKind::UndefinedExternalCall { .. } => {
                         Some(())
                     }
                     ExprKind::ErlangAtomRaise { reason, .. }

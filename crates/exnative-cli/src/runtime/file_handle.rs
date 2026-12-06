@@ -303,6 +303,18 @@ impl<Owner: Eq> RawFile<Owner> {
         self.with_session(owner, |session| session.write(data))
     }
 
+    pub fn sync(&self, owner: &Owner, data_only: bool) -> Result<(), Error> {
+        self.with_session(owner, |session| {
+            let file = session.file.get_ref();
+            if data_only {
+                file.sync_data()?;
+            } else {
+                file.sync_all()?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn position(&self, owner: &Owner, seek: SeekFrom) -> Result<u64, Error> {
         self.with_session(owner, |session| Ok(session.file.seek(seek)?))
     }

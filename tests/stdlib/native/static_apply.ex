@@ -7,13 +7,17 @@ defmodule NativeStaticApplyContract do
     IO.inspect(dispatch(__MODULE__, :increment, [1 | :invalid]))
     {elapsed, value} = :timer.tc(__MODULE__, :increment, [41], :microsecond)
     IO.inspect({elapsed >= 0, value})
+    # A module selected at run time dispatches among the compiled definitions.
+    names = ["Elixir.NativeStaticApplyContract", "Elixir.Enum", "erlang"]
+    IO.inspect(Enum.map(names, &runtime_increment/1))
   end
 
   def increment(value), do: value + 1
+  # A runtime module with a runtime argument list cannot be resolved.
   def unresolved do
-    [name] = System.argv()
+    [name | extra] = System.argv()
     target = List.to_existing_atom(String.to_charlist(name))
-    :erlang.apply(target, :increment, [41])
+    :erlang.apply(target, :increment, [41 | extra])
   end
 
   def format_pair(number, word), do: {number, word}
@@ -21,6 +25,12 @@ defmodule NativeStaticApplyContract do
   def choose(a, b), do: {a, b}
 
   defp args(size), do: :lists.duplicate(size, 7)
+
+  defp runtime_increment(name) do
+    :erlang.apply(String.to_atom(name), :increment, [41])
+  rescue
+    error in UndefinedFunctionError -> {:undefined, error.module, error.function, error.arity}
+  end
 
   defp dispatch(module, function, args) do
     :erlang.apply(module, function, args)

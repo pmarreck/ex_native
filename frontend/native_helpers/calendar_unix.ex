@@ -13,6 +13,11 @@ defmodule ExNative.Native.CalendarUnix do
     utc_datetime(:erlang.convert_time_unit(value, unit, :second))
   end
 
+  def system_time_to_local_time(value, unit) do
+    utc = system_time_to_universal_time(value, unit)
+    :erlang.universaltime_to_localtime(utc)
+  end
+
   defp utc_datetime(seconds) when seconds >= -62_167_219_200 do
     # Reuse the ERTS conversion within one Gregorian cycle. The calendar
     # API also accepts Gregorian years beyond the ERTS primitive's range.

@@ -1,5 +1,5 @@
 { pkgs, rust, allocatorSource }:
-{ src, release ? true, dynamic ? false, wasi ? false, windows ? null, cargoVendor ? null, actorVendor ? null, mathVendor ? null, actorWorkers ? null, pcre2 ? null, ryu ? null, smallSysroot ? null, fastAllocator ? null, smallAllocatorVendor ? null, cArchives ? [] }:
+{ src, release ? true, dynamic ? false, wasi ? false, windows ? null, cargoVendor ? null, actorVendor ? null, mathVendor ? null, libcVendor ? null, actorWorkers ? null, pcre2 ? null, ryu ? null, smallSysroot ? null, fastAllocator ? null, smallAllocatorVendor ? null, cArchives ? [] }:
 assert smallSysroot == null || release;
 assert fastAllocator == null || (release && smallSysroot == null);
 assert smallAllocatorVendor == null || smallSysroot != null;
@@ -52,7 +52,7 @@ let
     then "-Clinker=${gnuLinker} -Ctarget-feature=-crt-static"
     else "-Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes";
   releasePanic = if actorVendor != null then "unwind" else "abort";
-  vendors = builtins.filter (vendor: vendor != null) [ cargoVendor actorVendor mathVendor smallAllocatorVendor ];
+  vendors = builtins.filter (vendor: vendor != null) [ cargoVendor actorVendor mathVendor libcVendor smallAllocatorVendor ];
   vendor =
     if vendors == [ ] then null
     else if builtins.length vendors == 1 then builtins.head vendors

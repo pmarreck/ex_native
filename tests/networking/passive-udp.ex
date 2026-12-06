@@ -3,6 +3,8 @@ defmodule NativePassiveUdp do
     ip = {127, 0, 0, 1}
     {:ok, sender} = :gen_udp.open(0, [:binary, active: false, ip: ip])
     {:ok, receiver} = :gen_udp.open(0, [:binary, active: false, ip: ip])
+    true = :erlang.is_port(sender)
+    true = :erlang.is_port(receiver)
     {:ok, sender_port} = :inet.port(sender)
     {:ok, receiver_port} = :inet.port(receiver)
 

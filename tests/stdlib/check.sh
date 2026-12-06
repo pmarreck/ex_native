@@ -12,7 +12,7 @@ frontend=$3
 otp_suite=$4
 setup stdlib-differential
 test_timeout=600s
-modules=(Base Config Enumerable Keyword Integer List Map MapSet OptionParser OptionParser.ParseError Process Range Version
+modules=(Base Config Enumerable Keyword Integer List Logger.App Map MapSet OptionParser OptionParser.ParseError Process Range Version
     Version.InvalidVersionError Version.InvalidRequirementError String.Chars.Version String.Chars.Version.Requirement
     :base64 :lists :orddict :ordsets :proplists :queue :timer)
 
@@ -31,8 +31,11 @@ grep -Eq "^stdlib: ${#modules[@]} modules, 0 API differences, 0 behavior differe
 for module in "${modules[@]}"; do
     grep -Eq "^api $module: [0-9]+ functions, 0 missing, 0 extra$" differential.out ||
         { cat differential.out >&2; die "the API of $module was not compared"; }
-    # At least 100 calls, so a generator that produced almost none fails.
-    grep -Eq "^behavior $module: [0-9]{3,} calls, 0 differences$" differential.out ||
+    case $module in
+        Logger.App) expected=2 ;; # Its public stop function observes both application states.
+        *) expected='[0-9]{3,}' ;;
+    esac
+    grep -Eq "^behavior $module: $expected calls, 0 differences$" differential.out ||
         { cat differential.out >&2; die "the behavior of $module was not compared"; }
 done
 

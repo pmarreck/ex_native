@@ -54,6 +54,7 @@ pub(crate) mod map_update;
 mod maps;
 mod math;
 mod mfa_apply;
+mod optional_string_chars;
 mod pattern;
 mod registry;
 mod runtime_code;
@@ -243,6 +244,19 @@ pub enum RandomAlgorithm {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ActorIdentityKind {
+    Pid,
+    Reference,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum AtomSpelling {
+    Literal,
+    Key,
+    RemoteCall,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Adapter {
     Tcp(TcpAdapter),
     Udp(UdpAdapter),
@@ -268,6 +282,7 @@ pub enum Adapter {
         elixir: bool,
     },
     ActorMakeRef,
+    ActorIdentityText(ActorIdentityKind),
     ActorAlias {
         options: bool,
     },
@@ -492,6 +507,9 @@ pub enum Adapter {
     },
     BinaryContains,
     StringChars,
+    OptionalStringChars,
+    AtomSpelling,
+    MfaText,
     AtomToBinary,
     // erlang:atom_to_list/1, to which Elixir's compiler inlines
     // Atom.to_charlist/1: the atom's name as a charlist.
@@ -798,6 +816,10 @@ impl Adapter {
                 Some(Self::FileHandle(FileHandleOp::CheckOwner))
             }
             ("file", "close", 1) => Some(Self::FileHandle(FileHandleOp::Close)),
+            ("file", "sync", 1) => Some(Self::FileHandle(FileHandleOp::Sync { data_only: false })),
+            ("file", "datasync", 1) => {
+                Some(Self::FileHandle(FileHandleOp::Sync { data_only: true }))
+            }
             ("file", "pread", 3) => Some(Self::FileHandle(FileHandleOp::Pread)),
             ("file", "position", 2) => Some(Self::FileHandle(FileHandleOp::Position)),
             ("exnative_bif", "stdio_is_terminal", 1) => Some(Self::StdioIsTerminal),
@@ -962,6 +984,10 @@ impl Adapter {
             }
             ("erlang", "is_alive", 0) | ("Node", "alive?", 0) => Some(Self::NodeAlive),
             ("erlang" | "Kernel", "make_ref", 0) => Some(Self::ActorMakeRef),
+            ("erlang", "pid_to_list", 1) => Some(Self::ActorIdentityText(ActorIdentityKind::Pid)),
+            ("erlang", "ref_to_list", 1) => {
+                Some(Self::ActorIdentityText(ActorIdentityKind::Reference))
+            }
             ("erlang", "alias", arity @ (0 | 1)) => Some(Self::ActorAlias {
                 options: arity == 1,
             }),
@@ -1234,6 +1260,9 @@ impl Adapter {
             ("erlang", "universaltime_to_posixtime", 1) => {
                 Some(Self::PosixCalendar(PosixCalendar::FromUtc))
             }
+            ("erlang", "universaltime_to_localtime", 1) => {
+                Some(Self::PosixCalendar(PosixCalendar::ToLocal))
+            }
             ("erlang", "universaltime", 0) => {
                 Some(Self::CalendarUnixFunction("erlang.universaltime/0"))
             }
@@ -1242,6 +1271,9 @@ impl Adapter {
             }
             ("calendar", "system_time_to_universal_time", 2) => Some(Self::CalendarUnixFunction(
                 "calendar.system_time_to_universal_time/2",
+            )),
+            ("calendar", "system_time_to_local_time", 2) => Some(Self::CalendarUnixFunction(
+                "calendar.system_time_to_local_time/2",
             )),
             ("Calendar.ISO", "from_unix", 2) => {
                 Some(Self::CalendarUnixFunction("Calendar.ISO.from_unix/2"))
@@ -1429,6 +1461,9 @@ impl Adapter {
             ("erlang" | "Kernel", "hd", 1) => Some(Self::ListAccess(ListAccess::Head)),
             ("erlang" | "Kernel", "tl", 1) => Some(Self::ListAccess(ListAccess::Tail)),
             ("String.Chars", "to_string", 1) => Some(Self::StringChars),
+            ("exnative_bif", "string_chars_if_defined", 1) => Some(Self::OptionalStringChars),
+            ("exnative_bif", "atom_spelling", 2) => Some(Self::AtomSpelling),
+            ("exnative_bif", "mfa_text", 3) => Some(Self::MfaText),
             ("Atom", "to_string", 1) | ("erlang", "atom_to_binary", 1) => Some(Self::AtomToBinary),
             ("Atom", "to_charlist", 1) | ("erlang", "atom_to_list", 1) => {
                 Some(Self::AtomToCharlist)
@@ -1965,6 +2000,7 @@ impl Adapter {
             Self::UnicodeTitlecase => "string.titlecase/1",
             Self::PosixCalendar(PosixCalendar::ToUtc) => "erlang.posixtime_to_universaltime/1",
             Self::PosixCalendar(PosixCalendar::FromUtc) => "erlang.universaltime_to_posixtime/1",
+            Self::PosixCalendar(PosixCalendar::ToLocal) => "erlang.universaltime_to_localtime/1",
             Self::CalendarUnixFunction(label) => label,
             Self::JaroSimilarity { public: true } => "String.jaro_distance/2",
             Self::JaroSimilarity { public: false } => "string.jaro_similarity/2",
@@ -2011,6 +2047,9 @@ impl Adapter {
                 (true, true) => "Regex.compile!/2",
             },
             Self::StringChars => "String.Chars.to_string/1",
+            Self::OptionalStringChars => "exnative_bif.string_chars_if_defined/1",
+            Self::AtomSpelling => "exnative_bif.atom_spelling/2",
+            Self::MfaText => "exnative_bif.mfa_text/3",
             Self::AtomToBinary => "erlang.atom_to_binary/1",
             Self::AtomToCharlist => "erlang.atom_to_list/1",
             Self::FloatParse => "Float.parse/1",
@@ -2157,6 +2196,8 @@ impl Adapter {
             Self::Tcp(adapter) => adapter.name,
             Self::Udp(adapter) => adapter.name,
             Self::ActorMakeRef => "erlang.make_ref/0",
+            Self::ActorIdentityText(ActorIdentityKind::Pid) => "erlang.pid_to_list/1",
+            Self::ActorIdentityText(ActorIdentityKind::Reference) => "erlang.ref_to_list/1",
             Self::ActorAlias { options: false } => "erlang.alias/0",
             Self::ActorAlias { options: true } => "erlang.alias/1",
             Self::ActorUnalias => "erlang.unalias/1",
@@ -2495,7 +2536,8 @@ impl Adapter {
             }
             Self::IoInspect { .. } | Self::IoInspectDevice => "io-inspection",
             Self::KeywordGet { .. } => "keyword-lookup",
-            Self::Inspect { .. } => "scalar-inspection",
+            Self::Inspect { .. } | Self::AtomSpelling => "scalar-inspection",
+            Self::MfaText => "mfa-text",
             Self::InspectConcat
             | Self::InspectBreak { .. }
             | Self::InspectGroup
@@ -2551,7 +2593,7 @@ impl Adapter {
             | Self::RegexLoaded => "regex",
             Self::RegexEscape => "regex-escape",
             Self::CompileRegex { .. } => "regex-compile",
-            Self::StringChars => "string-interpolation",
+            Self::StringChars | Self::OptionalStringChars => "string-interpolation",
             Self::AtomToBinary | Self::AtomToCharlist => "atom-to-binary",
             Self::FloatParse => "float-parsing",
             Self::Round => "round",
@@ -2565,6 +2607,7 @@ impl Adapter {
             Self::SplitPattern { .. } => "split-pattern",
             Self::TrimWhitespace(_) => "trim-whitespace",
             Self::StringCase { .. } | Self::UnicodeTitlecase => "string-case-conversion",
+            Self::PosixCalendar(PosixCalendar::ToLocal) => "local-calendar",
             Self::PosixCalendar(_) => "posix-calendar",
             Self::CalendarUnixFunction(_) => "stdlib-calendar-unix",
             Self::TrimPattern(_) => "trim-pattern",
@@ -2607,6 +2650,7 @@ impl Adapter {
             | Self::ActorExitSignal
             | Self::ActorSend { .. }
             | Self::ActorMakeRef
+            | Self::ActorIdentityText(_)
             | Self::ActorAlias { .. }
             | Self::ActorUnalias
             | Self::ActorAlive
@@ -2745,6 +2789,7 @@ pub enum StringCaseTransform {
 pub enum PosixCalendar {
     ToUtc,
     FromUtc,
+    ToLocal,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -3149,6 +3194,12 @@ impl Program {
         self.reachability.capabilities.contains_key("portable-math")
     }
 
+    pub fn uses_local_calendar(&self) -> bool {
+        self.reachability
+            .capabilities
+            .contains_key("local-calendar")
+    }
+
     pub fn uses_tcp(&self) -> bool {
         self.reachability.capabilities.contains_key("tcp")
     }
@@ -3366,6 +3417,7 @@ impl TypedExpr {
             ExprKind::Puts(value, _, _)
             | ExprKind::DeprecatedTimeUnit { caller: value, .. }
             | ExprKind::ActorAlive(value)
+            | ExprKind::ActorIdentityText(_, value)
             | ExprKind::ActorUnregister(value)
             | ExprKind::ActorWhereis { name: value, .. }
             | ExprKind::ActorUnalias {
@@ -3425,6 +3477,7 @@ impl TypedExpr {
             | ExprKind::ListAccess(_, value)
             | ExprKind::Iodata { value, .. }
             | ExprKind::StringChars(value)
+            | ExprKind::AtomSpelling(_, value)
             | ExprKind::AtomToBinary { value, .. }
             | ExprKind::FloatParse { value, .. }
             | ExprKind::RoundFloat(value)
@@ -3451,7 +3504,7 @@ impl TypedExpr {
             | ExprKind::UndefinedMfa {
                 arguments: value, ..
             }
-            | ExprKind::UndefinedCalendarCallback { module: value, .. }
+            | ExprKind::UndefinedExternalCall { module: value, .. }
             | ExprKind::BadFunction(value)
             | ExprKind::BifArgumentError {
                 details: BifArgumentDetails::Computed(value),
@@ -3797,6 +3850,15 @@ impl TypedExpr {
                 from_ref(prefix.as_ref()),
                 Some(replacement.as_ref()),
             ),
+            ExprKind::MfaText {
+                module,
+                function,
+                suffix,
+            } => (
+                from_ref(module.as_ref()),
+                from_ref(function.as_ref()),
+                Some(suffix.as_ref()),
+            ),
             ExprKind::ForReduce {
                 source,
                 initial,
@@ -4105,7 +4167,7 @@ impl TypedExpr {
             | ExprKind::BadMap { .. }
             | ExprKind::BadArity { .. }
             | ExprKind::UndefinedMfa { .. }
-            | ExprKind::UndefinedCalendarCallback { .. }
+            | ExprKind::UndefinedExternalCall { .. }
             | ExprKind::BadFunction(_)
             | ExprKind::TailCall { .. }
             | ExprKind::Raise(..)
@@ -4425,9 +4487,9 @@ pub enum ExprKind {
         function: String,
         arguments: Box<TypedExpr>,
     },
-    UndefinedCalendarCallback {
+    UndefinedExternalCall {
         module: Box<TypedExpr>,
-        function: &'static str,
+        function: String,
         arity: usize,
     },
     ProcessInfo(ProcessInfoCall),
@@ -4482,6 +4544,7 @@ pub enum ExprKind {
     FileHandle(FileHandleCall),
     Udp(UdpCall),
     ActorMakeRef,
+    ActorIdentityText(ActorIdentityKind, Box<TypedExpr>),
     ActorAlias(Option<Box<TypedExpr>>),
     ActorUnalias {
         reference: Box<TypedExpr>,
@@ -4806,6 +4869,12 @@ pub enum ExprKind {
     TrimPattern(TrimOp, Box<TypedExpr>, Box<TypedExpr>),
     ListAccess(ListAccess, Box<TypedExpr>),
     StringChars(Box<TypedExpr>),
+    AtomSpelling(AtomSpelling, Box<TypedExpr>),
+    MfaText {
+        module: Box<TypedExpr>,
+        function: Box<TypedExpr>,
+        suffix: Box<TypedExpr>,
+    },
     AtomToBinary {
         value: Box<TypedExpr>,
         actor_arguments: Option<Type>,
@@ -5698,7 +5767,7 @@ pub fn analyze(
     if program.uses_network() {
         program.reachability.dependencies.push("socket2".to_owned());
     }
-    if program.uses_udp() {
+    if program.uses_udp() || program.uses_local_calendar() {
         program.reachability.dependencies.push("libc".to_owned());
     }
     Ok(program)
@@ -6165,6 +6234,11 @@ struct Analyzer<'a> {
     ansi_inspections: BTreeMap<String, String>,
 }
 
+enum StringCharsMode {
+    Required,
+    IfDefined,
+}
+
 impl Analyzer<'_> {
     fn actor_failures(&mut self) -> Option<ActorFailures> {
         let mut pending = Vec::new();
@@ -6222,6 +6296,11 @@ impl Analyzer<'_> {
                     ..
                 } => {
                     has_badarg = true;
+                }
+                ExprKind::FileHandle(call)
+                    if self.target == Target::Actor && call.operation.can_report_wrong_owner() =>
+                {
+                    has_erlang_atom = true;
                 }
                 ExprKind::ErlangAtomRaise { .. } => {
                     has_erlang_atom = true;
@@ -10161,7 +10240,7 @@ impl Analyzer<'_> {
             Adapter::PosixCalendar(operation) => {
                 let value = args.next().expect("resolved calendar time input");
                 let ty = match operation {
-                    PosixCalendar::ToUtc => {
+                    PosixCalendar::ToUtc | PosixCalendar::ToLocal => {
                         let triple = self.shapes.tuple(vec![Type::Integer; 3]);
                         self.shapes.tuple(vec![triple, triple])
                     }
@@ -10733,6 +10812,55 @@ impl Analyzer<'_> {
             Adapter::StringChars => {
                 let value = args.next().expect("resolved String.Chars arity");
                 return self.string_chars(value);
+            }
+            Adapter::OptionalStringChars => {
+                let value = args.next().expect("resolved optional String.Chars arity");
+                return self.optional_string_chars(value);
+            }
+            Adapter::AtomSpelling => {
+                let context = args.next().expect("resolved atom spelling context");
+                let atom = args.next().expect("resolved atom spelling argument");
+                let mode = match self.literal_module(&context).as_deref() {
+                    Some("literal") => AtomSpelling::Literal,
+                    Some("key") => AtomSpelling::Key,
+                    Some("remote_call") => AtomSpelling::RemoteCall,
+                    _ => {
+                        return Err(self.reject(
+                            "EXN-TYPE",
+                            "native atom spelling requires a literal source format",
+                            &context.span,
+                        ));
+                    }
+                };
+                if atom.ty != Type::Atom {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "native atom spelling requires an atom",
+                        &atom.span,
+                    ));
+                }
+                (Type::Binary, ExprKind::AtomSpelling(mode, Box::new(atom)))
+            }
+            Adapter::MfaText => {
+                let module = args.next().expect("resolved MFA module");
+                let function = args.next().expect("resolved MFA function");
+                let suffix = args.next().expect("resolved MFA suffix");
+                if [module.ty, function.ty, suffix.ty] != [Type::Atom, Type::Atom, Type::Binary] {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "native MFA formatting requires two atoms and a binary suffix",
+                        span,
+                    ));
+                }
+                self.record_capability("scalar-inspection", adapter.name());
+                (
+                    Type::Binary,
+                    ExprKind::MfaText {
+                        module: Box::new(module),
+                        function: Box::new(function),
+                        suffix: Box::new(suffix),
+                    },
+                )
             }
             Adapter::FloatParse => {
                 let value = args.next().expect("resolved Float.parse arity");
@@ -11891,6 +12019,25 @@ impl Analyzer<'_> {
                 return self.gen_server_start(module, argument, options, linked, span);
             }
             Adapter::ActorMakeRef => (self.shapes.actor_reference(), ExprKind::ActorMakeRef),
+            Adapter::ActorIdentityText(kind) => {
+                let value = args.next().expect("resolved actor identity text argument");
+                if kind == ActorIdentityKind::Reference
+                    && self.shapes.alternatives(&value.ty).iter().any(|&member| {
+                        matches!(self.shapes.get(member), Some(Shape::BinaryPatternReference))
+                    })
+                {
+                    return Err(self.reject(
+                        "EXN-TYPE",
+                        "erlang.ref_to_list/1 cannot print the identity of a compiled binary pattern",
+                        &value.span,
+                    ));
+                }
+                self.record_capability("typed-list", adapter.name());
+                (
+                    self.shapes.list(Some(Type::Integer)),
+                    ExprKind::ActorIdentityText(kind, Box::new(value)),
+                )
+            }
             Adapter::ActorAlias { options } => {
                 self.record_capability("process-aliases", adapter.name());
                 let options =
@@ -12633,6 +12780,14 @@ impl Analyzer<'_> {
             Adapter::Compare(operation) => {
                 let left = args.next().expect("resolved comparison arity");
                 let right = args.next().expect("resolved comparison arity");
+                if operation.equality()
+                    && let Some(equal) = self.literal_external_equality(&left, &right)
+                {
+                    return Ok((
+                        Type::Atom,
+                        ExprKind::Atom((equal != operation.negated()).to_string()),
+                    ));
+                }
                 if !operation.equality() {
                     for operand in [&left, &right] {
                         if !self.shapes.is_orderable(operand.ty) {
@@ -13621,7 +13776,11 @@ impl Analyzer<'_> {
                     .iter()
                     .any(|ty| matches!(self.shapes.get(*ty), Some(Shape::Struct { .. }))) =>
             {
-                return self.string_chars_variants(value, members.clone());
+                return self.string_chars_variants(
+                    value,
+                    members.clone(),
+                    StringCharsMode::Required,
+                );
             }
             _ => {}
         }
@@ -13653,6 +13812,7 @@ impl Analyzer<'_> {
         &mut self,
         value: TypedExpr,
         members: Vec<Type>,
+        mode: StringCharsMode,
     ) -> Result<(Type, ExprKind), Diagnostic> {
         let mut clauses = Vec::with_capacity(members.len());
         for (member, ty) in members.into_iter().enumerate() {
@@ -13662,8 +13822,11 @@ impl Analyzer<'_> {
                 ty,
                 kind: ExprKind::CaseValue { subject: 0, steps },
             };
-            let (ty, kind) =
-                self.string_chars(projected(ty, vec![MatchStep::Variant(member)], "value"))?;
+            let input = projected(ty, vec![MatchStep::Variant(member)], "value");
+            let (ty, kind) = match mode {
+                StringCharsMode::Required => self.string_chars(input)?,
+                StringCharsMode::IfDefined => self.optional_string_chars(input)?,
+            };
             clauses.push(CaseClause {
                 checks: vec![MatchCheck::Variant {
                     value: projected(value.ty, Vec::new(), "subject"),

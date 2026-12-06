@@ -2,6 +2,9 @@ defmodule NativePassiveTcp do
   def main do
     ip = {127, 0, 0, 1}
     {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, packet: :raw, ip: ip])
+    true = :erlang.is_port(listener)
+    false = :erlang.is_port(self())
+    false = :erlang.is_port(make_ref())
     {:ok, port} = :inet.port(listener)
     report("ephemeral port", port > 0 and port <= 65_535)
     report_socket_error("duplicate bind", :gen_tcp.listen(port, [:binary, active: false, packet: :raw, ip: ip]))
@@ -13,6 +16,8 @@ defmodule NativePassiveTcp do
 
     {:ok, client} = :gen_tcp.connect(ip, port, [:binary, active: false, packet: :raw], 500)
     {:ok, server} = :gen_tcp.accept(listener, 0)
+    true = :erlang.is_port(client)
+    true = :erlang.is_port(server)
     report("accepted port", :inet.port(server) == {:ok, port})
     {:ok, local_port} = :inet.port(client)
     report("client port", local_port > 0 and local_port <= 65_535 and local_port != port)

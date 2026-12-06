@@ -23,7 +23,7 @@ replace-with = "vendored"
 directory = "$vendor"
 TOML
 test_env+=(CARGO_HOME="$work/cargo"
-    "CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS=-Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes")
+    "CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS=-Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes${EXN_PROJECT_RYU_LIB_DIR:+ -Lnative=$EXN_PROJECT_RYU_LIB_DIR}")
 
 check_json() {
     jq -e -s "$1" "$stderr" >/dev/null || { cat "$stderr" >&2; die 'unexpected project diagnostic'; }

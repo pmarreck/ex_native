@@ -6,7 +6,7 @@ defmodule ExNative.Frontend.NativeHelperSelection do
   @file_change_bangs [{"mkdir!", 1}, {"rmdir!", 1}, {"rm!", 1}]
   @file_mutations @file_changes ++ @file_change_bangs
   @file_writes [{"write", 2}, {"write", 3}, {"write!", 2}, {"write!", 3}]
-  @file_devices [{"open", 2}, {"close", 1}, {"position", 2}, {"pread", 3}]
+  @file_devices [{"open", 2}, {"close", 1}, {"position", 2}, {"pread", 3}, {"sync", 1}, {"datasync", 1}]
   @file_open [{"open", 1}, {"open", 2}, {"open", 3}, {"open!", 1}, {"open!", 2}, {"open!", 3}, {"close", 1}]
   @file_links [{"read_link", 1}, {"read_link!", 1}, {"ln", 2}, {"ln!", 2}, {"ln_s", 2}, {"ln_s!", 2}]
   @file_cd [{"cd", 1}, {"cd!", 1}, {"cd!", 2}]
@@ -15,6 +15,10 @@ defmodule ExNative.Frontend.NativeHelperSelection do
   @file_rename [{"rename", 2}, {"rename!", 2}]
   @io_stream_methods [{"stream", 0}, {"stream", 1}, {"stream", 2}, {"binstream", 0}, {"binstream", 1}, {"binstream", 2}]
   @io_character_writes [{"write", 1}, {"write", 2}, {"puts", 1}, {"puts", 2}, {"inspect", 3}]
+  @logger_level_calls for name <- ~w(emergency alert critical error warning notice info debug),
+                         arity <- 1..3,
+                         do: {name, arity}
+  @logger_report_calls [{"format_report", 1}, {"format_otp_report", 1}]
   @datetime_from_unix [{"from_unix", 1}, {"from_unix", 2}, {"from_unix", 3},
                        {"from_unix!", 1}, {"from_unix!", 2}, {"from_unix!", 3}]
   @datetime_unix @datetime_from_unix ++ [{"to_unix", 1}, {"to_unix", 2}]
@@ -84,11 +88,26 @@ defmodule ExNative.Frontend.NativeHelperSelection do
   ], file <- ["calendar_duration.ex", "kernel_struct.ex", "calendar_iso_days.ex",
               "calendar_iso_shift.ex", "system_time.ex"], do: {file, module, methods}
   @helpers [
+    {"io_lib_printable.ex", "io_lib",
+      [{"printable_unicode_list", 1}, {"printable_latin1_list", 1}, {"scan_format", 2},
+       {"char_list", 1}, {"latin1_char_list", 1}, {"deep_char_list", 1},
+       {"deep_latin1_char_list", 1}, {"deep_unicode_char_list", 1}]},
+    {"io_lib_scan.ex", "io_lib", [{"scan_format", 2}]},
+    {"erlang_binary.ex", "io_lib", [{"scan_format", 2}]},
+    {"io_ansi_sequences.ex", "IO.ANSI", :any},
+    {"io_warning.ex", "IO", [{"warn", 2}]},
+    {"binary_device.ex", "IO", [{"warn", 2}]},
+    {"logger_standard_device.ex", "ExNative.Native.LoggerStandardDevice",
+      [{"start", 2}, {"write", 2}, {"sync", 1}, {"stop", 1}]},
+    {"logger_standard_handler.ex", "logger_std_h", :any},
     {"task.ex", "logger", [{"add_handler", 3}, {"remove_handler", 1}]},
     {"logger_metadata.ex", "logger",
       [{"get_handler_config", 0}, {"get_handler_config", 1}, {"get_handler_ids", 0},
        {"add_handler", 3}, {"remove_handler", 1},
-       {"log", 2}, {"log", 3}, {"log", 4}]},
+       {"log", 2}, {"log", 3}, {"log", 4}] ++ @logger_level_calls},
+    {"logger_metadata.ex", "logger", @logger_report_calls},
+    {"logger_reports.ex", "logger", @logger_report_calls},
+    {"io_lib_printable.ex", "logger", @logger_report_calls},
     {"logger_metadata.ex", "logger",
       [{"get_primary_config", 0}, {"set_primary_config", 1}, {"set_primary_config", 2},
        {"update_primary_config", 1}, {"add_primary_filter", 2}, {"remove_primary_filter", 1},
@@ -100,8 +119,27 @@ defmodule ExNative.Frontend.NativeHelperSelection do
       [{"levels", 0}, {"get_process_level", 1}, {"delete_process_level", 1},
        {"put_module_level", 2}, {"get_module_level", 1}, {"delete_module_level", 1},
        {"delete_all_module_levels", 0}]},
-    {"logger_utils.ex", "Logger.Utils", [{"process_level", 2}]},
-    {"logger_formatter_clock.ex", "Logger.Formatter", [{"format_date", 1}, {"format_time", 1}]},
+    {"logger_utils.ex", "Logger.Utils", [{"process_level", 2}, {"translator", 2}, {"truncate_n", 2}]},
+    {"logger_filters.ex", "logger_filters",
+      [{"domain", 2}, {"level", 2}, {"progress", 2}, {"remote_gl", 2}]},
+    {"macro_atom.ex", "Macro", [{"inspect_atom", 2}]},
+    {"exception_text.ex", "Exception",
+      [{"format_mfa", 3}, {"format_file_line", 2}, {"format_file_line", 3},
+       {"format_file_line_column", 3}, {"format_file_line_column", 4}, {"format_fa", 2},
+       {"format_stacktrace_entry", 1}, {"format_stacktrace", 1}]},
+    {"logger_formatter.ex", "Logger.Formatter",
+      [{"format_date", 1}, {"format_time", 1}, {"prune", 1}, {"truncate", 2}, {"format_event", 2}, {"new", 0}, {"format", 5},
+       {"system_time_to_date_time_ms", 1}, {"system_time_to_date_time_ms", 2}]},
+    {"logger_formatter_metadata.ex", "Logger.Formatter", [{"format", 5}]},
+    {"exception_text.ex", "Logger.Formatter", [{"format", 5}]},
+    {"logger_metadata.ex", "Logger.Formatter", [{"format_event", 2}]},
+    {"logger_reports.ex", "Logger.Formatter", [{"format_event", 2}]},
+    {"io_lib_printable.ex", "Logger.Formatter", [{"format_event", 2}]},
+    {"logger_format_pattern.ex", "ExNative.Native.LoggerFormatPattern", [{"parse", 1}]},
+    {"logger_formatter_configuration.ex", "ExNative.Native.LoggerFormatterConfiguration", [{"build", 1}]},
+    {"logger_format_pattern.ex", "ExNative.Native.LoggerFormatterConfiguration", [{"build", 1}]},
+    {"logger_formatter_configuration.ex", "Logger.Formatter", [{"new", 0}]},
+    {"logger_format_pattern.ex", "Logger.Formatter", [{"new", 0}]},
     {"logger_metadata.ex", "logger",
       [{"get_process_metadata", 0}, {"set_process_metadata", 1},
        {"update_process_metadata", 1}, {"unset_process_metadata", 0}]},
@@ -170,7 +208,8 @@ defmodule ExNative.Frontend.NativeHelperSelection do
     {"calendar_unix.ex", "NaiveDateTime", @utc_now},
     {"calendar_unix.ex", "Date", @utc_today},
     {"calendar_unix.ex", "erlang", [{"universaltime", 0}]},
-    {"calendar_unix.ex", "calendar", [{"universal_time", 0}, {"system_time_to_universal_time", 2}]},
+    {"calendar_unix.ex", "calendar",
+      [{"universal_time", 0}, {"system_time_to_universal_time", 2}, {"system_time_to_local_time", 2}]},
     {"calendar_unix.ex", "Calendar.ISO", [{"from_unix", 2}]},
     {"system_time.ex", "Calendar.ISO", [{"from_unix", 2}, {"iso_days_to_unit", 2}, {"shift_time_unit", 3}] ++ @iso_shifts},
     {"calendar_iso_days.ex", "Calendar.ISO", @iso_date_parts ++
@@ -401,8 +440,16 @@ defmodule ExNative.Frontend.NativeHelperSelection do
           do: file
 
     dependencies = [{"io_chardata.ex", "unicode_error.ex"},
+                    {"io_warning.ex", "exception_text.ex"},
+                    {"io_warning.ex", "io_ansi_sequences.ex"},
+                    {"logger_formatter_configuration.ex", "io_ansi_sequences.ex"},
+                    {"logger_formatter.ex", "logger_utils.ex"},
                     {"logger_utils.ex", "logger_metadata.ex"},
-                    {"logger_metadata.ex", "logger_events.ex"}]
+                    {"logger_filters.ex", "logger_metadata.ex"},
+                    {"logger_metadata.ex", "logger_events.ex"},
+                    {"logger_metadata.ex", "logger_standard_handler.ex"},
+                    {"logger_standard_handler.ex", "logger_standard_device.ex"},
+                    {"logger_standard_handler.ex", "filename_absolute.ex"}]
     Enum.reduce(dependencies, files, fn {owner, helper}, selected ->
       case owner in selected and helper not in selected do
         true -> selected ++ [helper]

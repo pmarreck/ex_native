@@ -403,6 +403,21 @@ fn run(args: &[String], application: Option<&[OsString]>, json: bool) -> Result<
     {
         program.enable_float_diagnostic_text();
     }
+    if program.uses_local_calendar() {
+        let unsupported = match options.link_target {
+            LinkTarget::Cross(CrossTarget::Wasi) => Some("WASI does not expose the host time zone"),
+            LinkTarget::Cross(CrossTarget::WindowsAmd64 | CrossTarget::WindowsArm64) => {
+                Some("Windows local time conversion requires a native time zone adapter")
+            }
+            LinkTarget::Host | LinkTarget::Dynamic if cfg!(windows) => {
+                Some("Windows local time conversion requires a native time zone adapter")
+            }
+            LinkTarget::Host | LinkTarget::Dynamic => None,
+        };
+        if let Some(message) = unsupported {
+            return Err((1, Diagnostic::error("EXN-TARGET", message)));
+        }
+    }
     if let LinkTarget::Cross(target) = options.link_target {
         if !(program.foreign.is_empty() && program.shared_foreign.is_empty()) {
             return Err((
@@ -1116,6 +1131,15 @@ fn build(
             "--arg",
             "network",
             if program.uses_network() {
+                "true"
+            } else {
+                "false"
+            },
+        ])
+        .args([
+            "--arg",
+            "libcRuntime",
+            if program.uses_local_calendar() {
                 "true"
             } else {
                 "false"

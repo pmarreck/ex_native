@@ -73,6 +73,12 @@ defmodule ExNative.Native.CookedFile do
 
   def close(_), do: {:error, :badarg}
 
+  def sync(device) when is_pid(device), do: IoRequest.file(device, :sync)
+  def sync(_), do: {:error, :badarg}
+
+  def datasync(device) when is_pid(device), do: IoRequest.file(device, :datasync)
+  def datasync(_), do: {:error, :badarg}
+
   def position(device, at) when is_pid(device), do: IoRequest.file(device, {:position, at})
   def position(_, _), do: {:error, :badarg}
 
@@ -182,6 +188,12 @@ defmodule ExNative.Native.CookedFile do
         {:reply, error, mode, encoding}
     end
   end
+
+  defp file(:sync, handle, mode, encoding),
+    do: {:reply, :file.sync(handle), mode, encoding}
+
+  defp file(:datasync, handle, mode, encoding),
+    do: {:reply, :file.datasync(handle), mode, encoding}
 
   defp file(_request, _handle, mode, encoding), do: {:reply, {:error, :badarg}, mode, encoding}
 

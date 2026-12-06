@@ -8,6 +8,7 @@ pub enum FileHandleOp {
     CookedDescriptor,
     ListDescriptor,
     Close,
+    Sync { data_only: bool },
     Read,
     ReadLine,
     ReadUtf8,
@@ -18,12 +19,21 @@ pub enum FileHandleOp {
 }
 
 impl FileHandleOp {
+    pub(super) fn can_report_wrong_owner(self) -> bool {
+        !matches!(
+            self,
+            Self::Open | Self::CookedDescriptor | Self::ListDescriptor
+        )
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Open => "file.open/2",
             Self::CookedDescriptor => "exnative_bif.cooked_file_descriptor/2",
             Self::ListDescriptor => "exnative_bif.raw_list_file_descriptor/2",
             Self::Close => "file.close/1",
+            Self::Sync { data_only: false } => "file.sync/1",
+            Self::Sync { data_only: true } => "file.datasync/1",
             Self::Read => "file.read/2",
             Self::ReadLine => "file.read_line/1",
             Self::ReadUtf8 => "exnative_bif.cooked_file_read_utf8/2",
@@ -140,7 +150,7 @@ impl Analyzer<'_> {
         }
         if matches!(
             operation,
-            Close | Read | ReadLine | Write | Position | Pread
+            Close | Sync { .. } | Read | ReadLine | Write | Position | Pread
         ) {
             let alternatives = self.shapes.alternatives(&arguments[0].ty);
             let raw = alternatives
@@ -181,6 +191,8 @@ impl Analyzer<'_> {
                 }
                 let name = match operation {
                     Close => "close",
+                    Sync { data_only: false } => "sync",
+                    Sync { data_only: true } => "datasync",
                     Position => "position",
                     Pread => "pread",
                     _ => unreachable!(),
@@ -230,7 +242,15 @@ impl Analyzer<'_> {
                 let descriptor = self.shapes.raw_file(binary);
                 self.shapes.tagged_tuple(vec![Type::Atom, descriptor], "ok")
             }
-            Close | Read | ReadLine | ReadUtf8 | Write | Pread | Position | CheckOwner => {
+            Close
+            | Sync { .. }
+            | Read
+            | ReadLine
+            | ReadUtf8
+            | Write
+            | Pread
+            | Position
+            | CheckOwner => {
                 let Some(Shape::RawFile { binary: format }) = self.shapes.get(arguments[0].ty)
                 else {
                     return Err(self.reject(
@@ -273,7 +293,7 @@ impl Analyzer<'_> {
                         self.shapes
                             .tagged_tuple(vec![Type::Atom, Type::Integer], "ok")
                     }
-                    Close | Write | CheckOwner => Type::Atom,
+                    Close | Sync { .. } | Write | CheckOwner => Type::Atom,
                     Open | CookedDescriptor | ListDescriptor => {
                         unreachable!("handle creation was already checked")
                     }

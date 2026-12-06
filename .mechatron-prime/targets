@@ -107,6 +107,7 @@ checks.x86_64-linux.mapIteratorEvidence
 checks.x86_64-linux.dynamicStructEvidence
 checks.x86_64-linux.posixTimeEvidence
 checks.x86_64-linux.calendarUnixEvidence
+checks.x86_64-linux.localCalendarEvidence
 checks.x86_64-linux.systemTimeNormalizationEvidence
 checks.x86_64-linux.erlangTimeOffsetEvidence
 checks.x86_64-linux.erlangClockArgumentsEvidence
@@ -289,6 +290,7 @@ checks.x86_64-linux.preferSafe-mapIteratorEvidence
 checks.x86_64-linux.preferSafe-dynamicStructEvidence
 checks.x86_64-linux.preferSafe-posixTimeEvidence
 checks.x86_64-linux.preferSafe-calendarUnixEvidence
+checks.x86_64-linux.preferSafe-localCalendarEvidence
 checks.x86_64-linux.preferSafe-systemTimeNormalizationEvidence
 checks.x86_64-linux.preferSafe-erlangTimeOffsetEvidence
 checks.x86_64-linux.preferSafe-erlangClockArgumentsEvidence

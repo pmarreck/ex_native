@@ -1,5 +1,4 @@
-use super::pattern::{CaseClause, MatchCheck, MatchFailure};
-use super::{Analyzer, Comparison, ExprKind, Type, TypedExpr};
+use super::{Analyzer, ExprKind, Type, TypedExpr};
 use crate::diagnostic::{Diagnostic, Span};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -114,18 +113,6 @@ impl Analyzer<'_> {
             ));
         }
 
-        // All branches refer to the same evaluated arguments. Only the
-        // selected, compiled callback runs.
-        let input = |subject: usize| TypedExpr {
-            id: format!("{}.calendar.operand.{subject}", receiver.id),
-            span: operands[subject].span.clone(),
-            ty: operands[subject].ty,
-            kind: ExprKind::CaseValue {
-                subject,
-                steps: Vec::new(),
-            },
-        };
-        let id = |suffix: &str| format!("{}.calendar.{suffix}", receiver.id);
         let literal = self.literal_module(receiver);
         let candidates: Vec<_> = self
             .definitions
@@ -136,57 +123,11 @@ impl Analyzer<'_> {
                     && target.name == name
                     && target.arity == arity
                     && literal.as_ref().is_none_or(|literal| literal == atom))
-                .then(|| (atom.clone(), target.clone()))
+                .then(|| (atom.clone(), target.clone(), None))
             })
             .collect();
 
-        let mut clauses = Vec::with_capacity(candidates.len() + 1);
-        for (atom, target) in candidates {
-            let arguments = (1..operands.len()).map(input).collect();
-            let (ty, kind) = self.lower_call(target, None, arguments, span)?;
-            let check = TypedExpr {
-                id: id("matches"),
-                span: span.clone(),
-                ty: Type::Atom,
-                kind: ExprKind::Compare(
-                    Comparison::ExactEqual,
-                    Box::new(input(0)),
-                    Box::new(TypedExpr {
-                        id: id("provider"),
-                        span: span.clone(),
-                        ty: Type::Atom,
-                        kind: ExprKind::Atom(atom),
-                    }),
-                ),
-            };
-            clauses.push(CaseClause {
-                checks: vec![MatchCheck::Predicate(check)],
-                bindings: Vec::new(),
-                guards: Vec::new(),
-                body: TypedExpr {
-                    id: id("callback"),
-                    span: span.clone(),
-                    ty,
-                    kind,
-                },
-            });
-        }
-
-        clauses.push(CaseClause {
-            checks: Vec::new(),
-            bindings: Vec::new(),
-            guards: Vec::new(),
-            body: TypedExpr {
-                id: id("undefined"),
-                span: span.clone(),
-                ty: Type::Atom,
-                kind: ExprKind::UndefinedCalendarCallback {
-                    module: Box::new(input(0)),
-                    function: name,
-                    arity,
-                },
-            },
-        });
+        let call = self.dispatch_external_call(operands, 1, name, candidates, span)?;
         match callback {
             Callback::WallPeriod | Callback::UtcPeriod => {
                 self.record_capability(
@@ -245,6 +186,6 @@ impl Analyzer<'_> {
             }
         }
         self.record_capability("function-apply", "undefined calendar callback");
-        Ok(self.case_expression(operands, clauses, true, MatchFailure::Unreachable))
+        Ok(call)
     }
 }

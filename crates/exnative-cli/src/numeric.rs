@@ -575,6 +575,8 @@ impl Proof<'_> {
             | ExprKind::TrimPattern(..)
             | ExprKind::ListAccess(..)
             | ExprKind::StringChars(_)
+            | ExprKind::AtomSpelling(_, _)
+            | ExprKind::MfaText { .. }
             | ExprKind::AtomToBinary { .. }
             | ExprKind::Grapheme(..)
             | ExprKind::UnicodeCodepoint { .. }
@@ -729,9 +731,10 @@ impl Proof<'_> {
             | ExprKind::UndefinedMfa {
                 arguments: value, ..
             }
-            | ExprKind::UndefinedCalendarCallback { module: value, .. }
+            | ExprKind::UndefinedExternalCall { module: value, .. }
             | ExprKind::BadFunction(value)
             | ExprKind::ActorAlive(value)
+            | ExprKind::ActorIdentityText(_, value)
             | ExprKind::ActorUnregister(value)
             | ExprKind::ActorWhereis { name: value, .. }
             | ExprKind::ActorLink { pid: value, .. }

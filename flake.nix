@@ -110,6 +110,9 @@
       mathVendor = pkgs.rustPlatform.importCargoLock {
         lockFile = ./crates/exnative-cli/src/runtime/Cargo.math.lock;
       };
+      libcVendor = pkgs.rustPlatform.importCargoLock {
+        lockFile = ./crates/exnative-cli/src/runtime/Cargo.libc.lock;
+      };
       bigintGraphemeVendor = pkgs.symlinkJoin {
         name = "exnative-bigint-grapheme-vendor";
         paths = [ bigintVendor graphemeVendor ];
@@ -127,7 +130,7 @@
         cmakeFlags = (old.cmakeFlags or [ ]) ++ [ "-DMI_OVERRIDE=OFF" ];
       });
       appBuilder = pkgs.writeText "exnative-build.nix" ''
-        { srcDir, release, bigint, graphemes ? false, regex ? false, floatText ? false, math ? false, actors ? false, network ? false, actorWorkers ? null, small ? false, smallAllocator ? false, fast ? false, dynamic ? false, wasi ? false, windows ? null, cArchivesJson ? "[]" }:
+        { srcDir, release, bigint, graphemes ? false, regex ? false, floatText ? false, math ? false, actors ? false, network ? false, libcRuntime ? false, actorWorkers ? null, small ? false, smallAllocator ? false, fast ? false, dynamic ? false, wasi ? false, windows ? null, cArchivesJson ? "[]" }:
         let
           pkgs = import ${nixpkgs} { system = "${system}"; };
           cRuntime = import ${./nix/c-runtime.nix} { inherit pkgs; erlang = pkgs.beam28Packages.erlang; };
@@ -153,6 +156,7 @@
             else if actors then builtins.storePath "${actorVendor}"
             else null;
           mathVendor = if math then builtins.storePath "${mathVendor}" else null;
+          libcVendor = if libcRuntime && !network then builtins.storePath "${libcVendor}" else null;
           cArchives = map (archive: builtins.path {
             path = /. + archive;
             name = "exnative-foreign.a";
@@ -1156,6 +1160,55 @@
            has("erlang.universaltime/0") and has("calendar.universal_time/0"))
         ' "$report"
         cp "$report" "$out/reachability.json"
+      '';
+      localCalendarApp = applicationWith ./tests/stdlib/prerequisites "local_calendar"
+        "NativeLocalCalendarContract.main/0" { cargoVendor = bigintVendor; inherit libcVendor; };
+      localCalendarEvidence = pkgs.runCommand "exnative-local-calendar-evidence" {
+        nativeBuildInputs = [ elixir beam.erlang pkgs.jq ];
+        LANG = "C.UTF-8";
+        ERL_FLAGS = "+S 2:2";
+        ERL_CRASH_DUMP_SECONDS = 0;
+      } ''
+        mkdir "$out"
+        for zone in 'UTC0' 'EST5EDT,M3.2.0/2,M11.1.0/2'; do
+          prefix="$out/''${zone:0:3}"
+          TZ="$zone" timeout 120 elixir -r ${./tests/stdlib/prerequisites/local_calendar.ex} \
+            -e 'NativeLocalCalendarContract.main()' > "$prefix.beam.out" 2> "$prefix.beam.stderr"
+          timeout 120 env -i PATH=/unavailable TZ="$zone" ${localCalendarApp} \
+            > "$prefix.native.out" 2> "$prefix.native.stderr"
+          test ! -s "$prefix.beam.stderr"
+          test ! -s "$prefix.native.stderr"
+          test "$(tail -n 1 "$prefix.beam.out")" = completed
+          diff -u "$prefix.beam.out" "$prefix.native.out"
+        done
+        report=${localCalendarApp.src}/reachability.json
+        jq -e '
+          .original == {} and .original_macro_expansions == {} and .unmeasured_macro_functions == [] and
+          (.functions | has("Logger.Formatter.system_time_to_date_time_ms/1") and
+            has("Logger.Formatter.system_time_to_date_time_ms/2")) and
+          (.adapters | has("erlang.universaltime_to_localtime/1") and has("calendar.system_time_to_local_time/2")) and
+          (.dependencies | index("libc") != null)
+        ' "$report"
+        cp "$report" "$out/reachability.json"
+        status=0
+        timeout 120 ${compiler}/bin/exn check ${./tests/stdlib/prerequisites/local_calendar.ex} \
+          --entry NativeLocalCalendarContract.main/0 --native --platform wasm32-wasip1 --diagnostics json \
+          > "$out/wasi.stdout" 2> "$out/wasi.stderr" || status=$?
+        test "$status" = 1
+        test ! -s "$out/wasi.stdout"
+        jq -es 'any(.[]; .code == "EXN-TARGET" and .message == "WASI does not expose the host time zone")' \
+          "$out/wasi.stderr"
+        for target in mswin-amd64 mswin-arm64; do
+          status=0
+          timeout 120 ${compiler}/bin/exn check ${./tests/stdlib/prerequisites/local_calendar.ex} \
+            --entry NativeLocalCalendarContract.main/0 --native --platform "$target" --diagnostics json \
+            > "$out/$target.stdout" 2> "$out/$target.stderr" || status=$?
+          test "$status" = 1
+          test ! -s "$out/$target.stdout"
+          jq -es 'any(.[]; .code == "EXN-TARGET" and
+            .message == "Windows local time conversion requires a native time zone adapter")' \
+            "$out/$target.stderr"
+        done
       '';
       dateTimeConstructionApp = applicationFor ./tests/stdlib/prerequisites "datetime_from_naive"
         "NativeDateTimeConstructionContract.main/0" bigintVendor;
@@ -5358,10 +5411,11 @@
           -o "$out/reuse.so" -ldl -pthread
       '';
       projectLoadingPart = part: pkgs.runCommand "exnative-project-loading-${part}" {
+        EXN_PROJECT_RYU_LIB_DIR = "${floatShort}/lib";
         nativeBuildInputs = tools ++ [ compiler ];
       } ''
         start=$SECONDS
-        bash ${./tests/project + "/${part}.sh"} ${./tests/cli-helpers.sh} ${./tests/project} "$out" ${bigintVendor} ${./frontend} ${actorBigintVendor}${pkgs.lib.optionalString (part == "exceptions") " ${mixPortReuseCheck}/reuse.so"}
+        bash ${./tests/project + "/${part}.sh"} ${./tests/cli-helpers.sh} ${./tests/project} "$out" ${bigintVendor} ${./frontend} ${if part == "logger-standard-device" then actorBigintGraphemeVendor else actorBigintVendor}${pkgs.lib.optionalString (part == "exceptions") " ${mixPortReuseCheck}/reuse.so"}
         printf 'project-loading ${part}: %ds wall time\n' "$((SECONDS - start))"
       '';
       # Discover every part, so adding a section cannot omit it from the gate.
@@ -5948,10 +6002,12 @@
         test -e ${stdlibNative}
         test -e ${upstream}
         test -e ${snippets}
+        logger_report=${projectLoadingPart "logger-app-disabled-default"}/programs/actor/reachability.json
         bash ${./tests/stdlib/native/coverage-controls.sh} \
           ${./tests/stdlib/native}/coverage.exs ${./frontend} ${./tests/stdlib/native/pending.exs} \
           ${stdlibNativeApplications.keyword.src}/reachability.json \
           ${stdlibNativeApplications.stream_cycle_timers.src}/reachability.json \
+          "$logger_report" \
           ${reachabilityReports stdlibNativeApplications} ${reachabilityReports upstreamApplications} \
           ${binaryBasicsEvidence}/reachability.json ${binaryStringEvidence}/reachability.json \
           ${unicodeNormalizationEvidence}/reachability.json \
@@ -5960,7 +6016,8 @@
           ${filenameEvidence}/reachability.json ${etsTablesEvidence}/reachability.json \
           ${processSpawnEvidence}/reachability.json ${uniqueIntegerEvidence}/reachability.json \
           ${tupleUpdateEvidence}/reachability.json ${staticApplyEvidence}/reachability.json \
-          ${stringSplitOptionsEvidence}/reachability.json ${processInfoEvidence}/reachability.json
+          ${stringSplitOptionsEvidence}/reachability.json ${processInfoEvidence}/reachability.json \
+          ${processInfoEvidence}/group-leader/reachability.json "$logger_report"
         bash ${./tests/stdlib/native/collection-provenance-controls.sh} \
           ${./tests/stdlib/native}/coverage.exs \
           ${stdlibNativeApplications.map_path.src}/reachability.json \
@@ -6940,6 +6997,10 @@
       actorBigintVendor = pkgs.symlinkJoin {
         name = "exnative-actor-bigint-vendor";
         paths = [ actorVendor bigintVendor ];
+      };
+      actorBigintGraphemeVendor = pkgs.symlinkJoin {
+        name = "exnative-actor-bigint-grapheme-vendor";
+        paths = [ actorBigintVendor graphemeVendor ];
       };
       networkVendor = pkgs.rustPlatform.importCargoLock {
         lockFile = ./crates/exnative-cli/src/runtime/Cargo.net.lock;
@@ -8242,7 +8303,7 @@
         inherit processDictionarySnapshotEvidence;
         inherit stringCharacterTraitsEvidence stringPaddingEvidence stringBagDistanceEvidence stringWhitespaceEvidence stringCaseModesEvidence stringRegexIntegerEvidence;
         inherit regexPatternInspectionEvidence mapIteratorEvidence dynamicStructEvidence pureActorExceptionEvidence functionMfaEvidence;
-        inherit posixTimeEvidence calendarUnixEvidence systemTimeNormalizationEvidence erlangTimeOffsetEvidence;
+        inherit posixTimeEvidence calendarUnixEvidence localCalendarEvidence systemTimeNormalizationEvidence erlangTimeOffsetEvidence;
         inherit erlangClockArgumentsEvidence;
         inherit dateTimeFromNaiveEvidence dateTimeConstructionEvidence;
         inherit calendarConfigurationEvidence;

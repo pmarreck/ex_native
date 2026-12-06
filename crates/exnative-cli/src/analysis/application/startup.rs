@@ -29,7 +29,8 @@ impl Analyzer<'_> {
                 .collect::<Result<Vec<_>, _>>()?,
             _ => vec![self.application_name(requested)?],
         };
-        let restart = self.application_start_options(options, dependencies && !erlang)?;
+        let (restart, concurrent) =
+            self.application_start_options(options, dependencies && !erlang)?;
         let mut ordered = Vec::new();
         if dependencies {
             let mut visited = BTreeSet::new();
@@ -105,7 +106,7 @@ impl Analyzer<'_> {
             applications.push(ApplicationTree {
                 app: spec.app.clone(),
                 load_before: load_before.into_iter().map(str::to_owned).collect(),
-                required_running: if call == StartCall::Dependencies {
+                required_running: if dependencies && !concurrent {
                     Vec::new()
                 } else {
                     spec.dependencies
@@ -160,6 +161,7 @@ impl Analyzer<'_> {
             ExprKind::ApplicationStart(Box::new(ApplicationPlan {
                 applications,
                 mode: restart,
+                concurrent,
                 exit_message,
                 down_message,
                 start_errors,
@@ -189,19 +191,19 @@ impl Analyzer<'_> {
         &self,
         options: &[TypedExpr],
         keywords: bool,
-    ) -> Result<ApplicationMode, Diagnostic> {
+    ) -> Result<(ApplicationMode, bool), Diagnostic> {
         match options {
-            [] => Ok(ApplicationMode::Temporary),
+            [] => Ok((ApplicationMode::Temporary, false)),
             [option] => match &option.kind {
                 ExprKind::List { items, tail: None } if keywords => {
                     self.application_start_keywords(items)
                 }
-                _ => self.application_restart_type(option),
+                _ => Ok((self.application_restart_type(option)?, false)),
             },
-            [restart, mode] => {
-                self.require_serial_startup(mode)?;
-                self.application_restart_type(restart)
-            }
+            [restart, mode] => Ok((
+                self.application_restart_type(restart)?,
+                self.concurrent_startup(mode)?,
+            )),
             _ => unreachable!("application adapter arity"),
         }
     }
@@ -209,8 +211,9 @@ impl Analyzer<'_> {
     fn application_start_keywords(
         &self,
         items: &[TypedExpr],
-    ) -> Result<ApplicationMode, Diagnostic> {
+    ) -> Result<(ApplicationMode, bool), Diagnostic> {
         let mut restart = ApplicationMode::Temporary;
+        let mut concurrent = false;
         let mut seen = BTreeSet::new();
         for item in items {
             let ExprKind::Tuple(fields) = &item.kind else {
@@ -229,7 +232,7 @@ impl Analyzer<'_> {
             }
             match name {
                 "type" => restart = self.application_restart_type(value)?,
-                "mode" => self.require_serial_startup(value)?,
+                "mode" => concurrent = self.concurrent_startup(value)?,
                 _ => {
                     return Err(self.reject(
                         "EXN-APP",
@@ -239,18 +242,18 @@ impl Analyzer<'_> {
                 }
             }
         }
-        Ok(restart)
+        Ok((restart, concurrent))
     }
 
-    fn require_serial_startup(&self, mode: &TypedExpr) -> Result<(), Diagnostic> {
-        if matches!(&mode.kind, ExprKind::Atom(value) if value == "serial") {
-            Ok(())
-        } else {
-            Err(self.reject(
+    fn concurrent_startup(&self, mode: &TypedExpr) -> Result<bool, Diagnostic> {
+        match &mode.kind {
+            ExprKind::Atom(value) if value == "serial" => Ok(false),
+            ExprKind::Atom(value) if value == "concurrent" => Ok(true),
+            _ => Err(self.reject(
                 "EXN-APP",
-                "native application startup requires serial mode",
+                "expected a literal serial or concurrent application startup mode",
                 &mode.span,
-            ))
+            )),
         }
     }
 

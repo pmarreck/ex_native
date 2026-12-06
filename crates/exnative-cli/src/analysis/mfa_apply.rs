@@ -1,6 +1,6 @@
 use super::{
-    Adapter, Analyzer, CaseClause, ExprKind, FunctionId, MatchCheck, MatchFailure, MatchStep,
-    Shape, Type, TypedExpr,
+    Adapter, Analyzer, CaseClause, Comparison, ExprKind, FunctionId, MatchCheck, MatchFailure,
+    MatchStep, Shape, Type, TypedExpr,
 };
 use crate::diagnostic::{Diagnostic, Span};
 
@@ -19,12 +19,20 @@ impl Analyzer<'_> {
                 span,
             )
         };
-        let public_module = self
-            .literal_module(&module)
-            .ok_or_else(|| unavailable("module", &module.span))?;
         let name = self
             .literal_module(&function)
             .ok_or_else(|| unavailable("function", &function.span))?;
+        let public_module = match self.literal_module(&module) {
+            Some(module) => module,
+            None => {
+                if module.ty == Type::Atom
+                    && let ExprKind::List { items, tail: None } = arguments.kind
+                {
+                    return self.apply_runtime_module(module, function, &name, items, span);
+                }
+                return Err(unavailable("module", &module.span));
+            }
+        };
         let module_name = public_module
             .strip_prefix("Elixir.")
             .unwrap_or(&public_module);
@@ -202,5 +210,127 @@ impl Analyzer<'_> {
             vec![module, function, arguments]
         };
         Ok(self.case_expression(subjects, clauses, false, MatchFailure::Unreachable))
+    }
+
+    fn apply_runtime_module(
+        &mut self,
+        module: TypedExpr,
+        function: TypedExpr,
+        name: &str,
+        arguments: Vec<TypedExpr>,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let arity = arguments.len();
+        for module in ["Code", "Module", "code"] {
+            let target = FunctionId::new(module, name, arity);
+            if super::runtime_code::needs_runtime_code(&target) {
+                return Err(self.reject(
+                    "EXN-RUNTIME-CODE",
+                    format!("runtime-selected apply/3 could call {target}, which requires runtime code evaluation or loading"),
+                    span,
+                ));
+            }
+        }
+        let mut candidates: Vec<_> = self
+            .definitions
+            .iter()
+            .filter(|(id, definition)| id.name == name && id.arity == arity && definition.public)
+            .map(|(id, definition)| {
+                let atom = definition.module_atom.as_ref().unwrap_or(&id.module);
+                (atom.clone(), id.clone())
+            })
+            .collect();
+        let bif = FunctionId::new("erlang", name, arity);
+        if !candidates.iter().any(|(atom, _)| atom == "erlang")
+            && Adapter::from_call(&bif).is_some()
+        {
+            candidates.push(("erlang".into(), bif));
+        }
+        let candidates = candidates
+            .into_iter()
+            .map(|(atom, target)| {
+                let adapter = self.resolve_call(&target, true, span)?;
+                Ok((atom, target, adapter))
+            })
+            .collect::<Result<_, Diagnostic>>()?;
+        let operands = [module, function].into_iter().chain(arguments).collect();
+        self.dispatch_external_call(operands, 2, name, candidates, span)
+    }
+
+    pub(super) fn dispatch_external_call(
+        &mut self,
+        operands: Vec<TypedExpr>,
+        first_argument: usize,
+        name: &str,
+        candidates: Vec<(String, FunctionId, Option<Adapter>)>,
+        span: &Span,
+    ) -> Result<(Type, ExprKind), Diagnostic> {
+        let id = |suffix: &str| format!("{}.external.{suffix}", operands[0].id);
+        let input = |subject: usize| TypedExpr {
+            id: id(&format!("operand.{subject}")),
+            span: operands[subject].span.clone(),
+            ty: operands[subject].ty,
+            kind: ExprKind::CaseValue {
+                subject,
+                steps: Vec::new(),
+            },
+        };
+        let arity = operands.len() - first_argument;
+        let mut clauses = Vec::with_capacity(candidates.len() + 1);
+        // Evaluate operands once before entering any candidate branch.
+        for (atom, target, adapter) in candidates {
+            let arguments = (first_argument..operands.len())
+                .map(|subject| {
+                    let mut projected = input(subject);
+                    if let Some(atom) = self.literal_module(&operands[subject]) {
+                        projected.kind = ExprKind::Atom(atom);
+                    }
+                    projected
+                })
+                .collect();
+            let (ty, kind) = self.lower_call(target, adapter, arguments, span)?;
+            let check = TypedExpr {
+                id: id("matches"),
+                span: span.clone(),
+                ty: Type::Atom,
+                kind: ExprKind::Compare(
+                    Comparison::ExactEqual,
+                    Box::new(input(0)),
+                    Box::new(TypedExpr {
+                        id: id("provider"),
+                        span: span.clone(),
+                        ty: Type::Atom,
+                        kind: ExprKind::Atom(atom),
+                    }),
+                ),
+            };
+            clauses.push(CaseClause {
+                checks: vec![MatchCheck::Predicate(check)],
+                bindings: Vec::new(),
+                guards: Vec::new(),
+                body: TypedExpr {
+                    id: id("call"),
+                    span: span.clone(),
+                    ty,
+                    kind,
+                },
+            });
+        }
+        clauses.push(CaseClause {
+            checks: Vec::new(),
+            bindings: Vec::new(),
+            guards: Vec::new(),
+            body: TypedExpr {
+                id: id("undefined"),
+                span: span.clone(),
+                ty: Type::Atom,
+                kind: ExprKind::UndefinedExternalCall {
+                    module: Box::new(input(0)),
+                    function: name.into(),
+                    arity,
+                },
+            },
+        });
+        Ok(self.case_expression(operands, clauses, true, MatchFailure::Unreachable))
     }
 }
