@@ -47,8 +47,15 @@ lattice rules:
 - an atom set is a subtype of `Type::Atom`;
 - a match on a literal atom narrows an atom set to the remaining names and
   leaves `Type::Atom` unchanged;
-- sets wider than a fixed bound widen to `Type::Atom`, so loops that build
-  atoms stabilize.
+- sets wider than a fixed bound (64 names to start) widen first to a named
+  kind when every member belongs to it, and only then to `Type::Atom`, so
+  loops that build atoms stabilize without discarding what the members share.
+
+Kinds sit between atom sets and `Type::Atom`. Examples: a module compiled into
+the executable, a compiled module exporting a given function, and a boolean.
+The closed world makes the first two finite and checkable. Which atoms a value
+can be belongs in the type; where an atom was written belongs in the alias fact
+table of the [native frontend](native-frontend.md), beside the types.
 
 ## Migration
 
@@ -59,12 +66,14 @@ the new kind everywhere at once would change most of them. A staged path:
    comparisons with it mechanically. Widen atom sets to `Type::Atom` at every
    join, so behavior is unchanged and the suite stays green.
 2. Keep atom sets through tuple elements, map fields, and function returns,
-   and widen them only at joins that exceed the bound.
+   and widen them only at joins that exceed the bound, through kinds.
 3. Use the sets where they pay off: restrict closed-world dispatch candidates
    for `apply/2,3` and `function_exported/3`; narrow case clauses on literal
    atoms (replacing `known_atoms`); and trace application environment cells to
    dispatch sites for EXN-CONFIG-MODULE.
 
-Each stage is verified by the full suite. Stage 3's dispatch restriction has
+The owner approved this staged plan on 2026-12-06: stage 1 proceeds alongside
+the native parser, and stages 2 and 3 use the parser's alias fact table once it
+exists. Each stage is verified by the full suite. Stage 3's dispatch restriction has
 a direct control: the Logger default-handler comparison drafted with the
 startup code, which fails today with the typing error above.

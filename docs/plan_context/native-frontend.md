@@ -1,0 +1,66 @@
+# ExNative's own frontend
+
+[Decision 0010](../decisions/0010-independent-implementation.md) calls for a
+frontend written in Rust: tokenizer, parser, a macro expander with our own
+`Kernel`, and a compile-time evaluator for the macros of user code and
+dependencies. The owner direction of 2026-12-06 makes it the main line of
+work, with correctness before Phoenix: no framework qualification is
+attempted until the language and OTP behavior below it are verified.
+
+## Why it matters beyond independence
+
+The current frontend runs Elixir's compiler and receives definitions after
+Elixir has expanded them. By then an alias such as `Logger.Formatter` has
+become a plain atom, so the analysis no longer knows that the source wrote it
+as a module name. Our parser keeps that information, and later stages can use
+it.
+
+## Steps
+
+1. **Parser oracle harness (tests only).** For each corpus file, record what
+   `Code.string_to_quoted/2` returns, with columns and token metadata, in a
+   canonical serialized form. The corpus is Elixir's own library sources at the
+   pinned version, our standard library, the test fixtures, and the pinned
+   packages already among the build inputs, such as Phoenix and Plug. A Nix
+   check compares our parser's output with the recording and reports each
+   mismatch by file, line, and first differing node. Pinned Elixir runs only
+   in tests and never ships.
+2. **Tokenizer and parser.** Reproduce those trees exactly, including the
+   metadata that macros can observe. Behavior comes from Elixir's syntax
+   documentation, its test suites, and the oracle. Elixir's parser source may
+   be read for optimization ideas only, as decision 0010 requires.
+3. **Alias fact table.** See below.
+4. **Expansion.** The macro expander, our own `Kernel`, and the compile-time
+   evaluator follow as a separate milestone. Until they land, Elixir still
+   expands programs.
+
+## Alias fact table
+
+Every alias names one atom across the whole program, and the program is
+closed, so each alias atom can carry one record of facts gathered from every
+file:
+
+- where `defmodule` (or `defprotocol` and `defimpl`) defines it;
+- where it is used as a module: a remote call target, a struct, a behaviour,
+  or the target of `use`, `import`, `require`, or `alias`;
+- where it is used as a name: a `name:` option, a `{:via, ...}` or
+  `{:global, ...}` tuple, a Registry key, or a child specification `id:`;
+- where it appears in `config.exs` or `runtime.exs`, with its key path.
+
+Record facts for the expanded atom: resolve lexical `alias` directives,
+`as:`, multi-alias forms, and `__MODULE__` first. Key each fact by source
+span. Before our expander exists, the facts join with the current frontend's
+expanded nodes by span, which the exchange already carries for every node.
+
+Facts classify atoms and explain diagnostics. They do not by themselves fail a
+build. Alias syntax does not prove a module: Phoenix configuration routinely
+writes registered names in alias syntax, such as `pubsub_server:
+MyApp.PubSub`, and a configuration value can be an alias used only in
+comparisons. A build error such as EXN-CONFIG-MODULE needs proof that the value
+reaches a use as a module, which the value flow of
+[singleton atom types](singleton-atoms.md) provides. A heuristic alone produces
+a warning that names the source line.
+
+Provenance stays beside the types, not in them. Two identical atoms must have
+equal types so that joins and interning stay simple. The fact table answers
+where an atom was written; the type answers which atoms a value can be.
