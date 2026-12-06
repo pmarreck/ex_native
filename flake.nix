@@ -7284,6 +7284,25 @@
       } ''
         bash ${./tests/m8/transfers.sh} ${./tests/cli-helpers.sh} ${executable} ${profile} > "$out" && cat "$out"
       '';
+      # Updates that reach a uniquely owned map change it in place: the
+      # allocation count of the in-place program grows far slower than its
+      # number of updates (tests/in-place/check.sh).
+      inPlaceSource = pkgs.runCommand "exnative-generated-in-place-measurement" {
+        nativeBuildInputs = [ compiler ];
+        ERL_FLAGS = "+S 2:2";
+      } ''
+        exnative emit-rust ${./tests/in-place/map-updates.ex} --entry NativeInPlaceUpdates.main/0 --native --out-dir "$out"
+        substituteInPlace "$out/src/main.rs" --replace-fail 'fn main() ->' 'fn measured_main() ->'
+        cat ${./tests/m8/allocations.rs} >> "$out/src/main.rs"
+      '';
+      inPlaceUpdates = let
+        executable = builder {
+          src = inPlaceSource;
+          cargoVendor = bigintVendor;
+        };
+      in pkgs.runCommand "exnative-in-place-updates" { } ''
+        bash ${./tests/in-place/check.sh} ${./tests/cli-helpers.sh} ${executable} > "$out" && cat "$out"
+      '';
       m8ActorTransfers = pkgs.runCommand "exnative-m8-actor-transfers" { } ''
         mkdir "$out"
         cp ${actorTransferCheck false} "$out/debug"
@@ -8459,7 +8478,7 @@
         inherit stdlibBase stdlibMapSet stdlibOptionParser stdlibRange stdlibVersion;
         inherit suiteOrchestration projectLoading erlangTranslation erlangNative stdlibDifferential stdlibNative stdlibNativeCoverage cliPreference;
         phoenixBeam = phoenixAcceptance.beamCheck;
-        inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
+        inherit m0 m1 m2Numeric m2Values m2Math m3Case m4Tail m5FixedSegments m6Comprehensions m7Pruning m8Mailbox m8Actors m8ActorTransfers inPlaceUpdates m9Processes m10Supervision etf ffi snippets upstream portableBuilds crossApplications arm64CompilerProbe sdkLinuxAmd64 actorNetworking wasiCompilerProbe;
         windowsCompiler = windowsAmd64WineCheck "compiler" windowsAmd64Compiler;
         windowsFrontend = windowsAmd64WineCheck "frontend" windowsAmd64Frontend;
         windowsSdk = windowsAmd64WineCheck "sdk-actors" windowsAmd64Sdk;

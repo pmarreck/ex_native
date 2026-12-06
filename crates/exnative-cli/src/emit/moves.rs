@@ -12,9 +12,17 @@
 //!   binding. A clause without guards that reached its bindings has passed its
 //!   checks, and the parameter is reassigned by the tail call or dead after
 //!   the clause.
+//! * A function parameter that the body reads exactly once in straight-line
+//!   code is moved at that read. A self tail call that loops reassigns every
+//!   parameter before the next iteration.
+//! * A reduction's accumulator that its update reads exactly once in
+//!   straight-line code is moved at that read: the update reassigns it. The
+//!   update must be reached from the reduction through expressions that emit
+//!   no Rust closure, because a closure that moves the accumulator and
+//!   reassigns it captures it by value, and the reduction reads it afterwards.
 
-use crate::analysis::{CaseClause, ExprKind, MatchFailure, TypedExpr};
-use std::cell::RefCell;
+use crate::analysis::{CaseClause, ExprKind, MatchFailure, Type, TypedExpr};
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 thread_local! {
@@ -22,6 +30,110 @@ thread_local! {
     // One map per enclosing case, innermost last: subject index to the name
     // of the parameter variable that is moved out instead of cloned.
     static SUBJECTS: RefCell<Vec<BTreeMap<usize, String>>> = const { RefCell::new(Vec::new()) };
+    // Whether the innermost reduction's accumulator is moved at its read.
+    static ACCUMULATOR: Cell<bool> = const { Cell::new(false) };
+    // One set per enclosing reduction, innermost last: the addresses of the
+    // updates of its accumulator that no emitted closure separates from it.
+    static UPDATES: RefCell<Vec<BTreeSet<usize>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Opens a reduction's set of closure-free accumulator updates until dropped.
+pub(super) struct ReductionScope;
+
+impl ReductionScope {
+    pub(super) fn enter(body: &TypedExpr) -> Self {
+        let mut updates = BTreeSet::new();
+        closure_free_updates(body, &mut updates);
+        UPDATES.with(|stack| stack.borrow_mut().push(updates));
+        Self
+    }
+}
+
+impl Drop for ReductionScope {
+    fn drop(&mut self) {
+        UPDATES.with(|stack| {
+            stack.borrow_mut().pop();
+        });
+    }
+}
+
+/// Whether an accumulator update may move the accumulator: the innermost
+/// reduction reaches it without an emitted closure in between, and the
+/// update reads the accumulator exactly once in straight-line code.
+pub(super) fn accumulator_movable(update: &TypedExpr, value: &TypedExpr) -> bool {
+    let address = std::ptr::from_ref(update) as usize;
+    UPDATES.with(|stack| {
+        stack
+            .borrow()
+            .last()
+            .is_some_and(|set| set.contains(&address))
+    }) && single_accumulator_read(value)
+}
+
+// The updates reached from a reduction body through expressions whose emitted
+// code runs the listed children in the enclosing Rust scope. Any other
+// expression may wrap its children in a closure, so updates below it clone.
+// A nested reduction declares its own accumulator and is not entered.
+fn closure_free_updates(expr: &TypedExpr, updates: &mut BTreeSet<usize>) {
+    match &expr.kind {
+        ExprKind::ForUpdate { .. } => {
+            updates.insert(std::ptr::from_ref(expr) as usize);
+        }
+        ExprKind::Block(items) => {
+            for item in items {
+                closure_free_updates(item, updates);
+            }
+        }
+        ExprKind::ForLoop { body, .. }
+        | ExprKind::ForFilter { body, .. }
+        | ExprKind::ForEnumerable { body, .. } => closure_free_updates(body, updates),
+        // Guards run in a closure of their own; clause bodies do not.
+        ExprKind::Case { clauses, .. } => {
+            for clause in clauses {
+                closure_free_updates(&clause.body, updates);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(super) fn accumulator_moved() -> bool {
+    ACCUMULATOR.with(Cell::get)
+}
+
+/// Sets whether the innermost reduction's accumulator is moved, until
+/// dropped. A nested reduction enters `false` for its own accumulator.
+pub(super) struct AccumulatorScope(bool);
+
+impl AccumulatorScope {
+    pub(super) fn enter(moved: bool) -> Self {
+        Self(ACCUMULATOR.with(|cell| cell.replace(moved)))
+    }
+}
+
+impl Drop for AccumulatorScope {
+    fn drop(&mut self) {
+        ACCUMULATOR.with(|cell| cell.set(self.0));
+    }
+}
+
+/// Whether an accumulator update reads the accumulator exactly once, in
+/// straight-line code.
+pub(super) fn single_accumulator_read(value: &TypedExpr) -> bool {
+    fn walk(expr: &TypedExpr, straight: bool, reads: &mut usize, all_straight: &mut bool) {
+        if matches!(expr.kind, ExprKind::ForAccumulator) {
+            *reads += 1;
+            *all_straight &= straight;
+        }
+        let inner = straight && straight_line(expr);
+        for child in expr.children() {
+            walk(child, inner, reads, all_straight);
+        }
+    }
+    let mut reads = 0;
+    let mut all_straight = true;
+    walk(value, true, &mut reads, &mut all_straight);
+    reads == 1 && all_straight
 }
 
 pub(super) fn is_moved(binding: u32) -> bool {
@@ -94,6 +206,8 @@ fn straight_line(expr: &TypedExpr) -> bool {
                 | ExprKind::List { .. }
                 | ExprKind::ListAppend(..)
                 | ExprKind::ListLength { .. }
+                // Each operand is evaluated once, before the operation.
+                | ExprKind::Maps { .. }
         )
 }
 
@@ -183,6 +297,20 @@ pub(super) fn single_use_bindings(clause: &CaseClause) -> BTreeSet<u32> {
         .filter_map(|(binding, _)| {
             let (uses, straight) = counts.get(binding).copied()?;
             (uses == 1 && straight).then_some(*binding)
+        })
+        .collect()
+}
+
+/// The parameters that a function body reads exactly once in straight-line
+/// code.
+pub(super) fn single_use_parameters(body: &TypedExpr, parameters: &[(u32, Type)]) -> BTreeSet<u32> {
+    let mut counts = BTreeMap::new();
+    count_uses(body, true, &mut counts);
+    parameters
+        .iter()
+        .filter_map(|&(parameter, _)| {
+            let (uses, straight) = counts.get(&parameter).copied()?;
+            (uses == 1 && straight).then_some(parameter)
         })
         .collect()
 }

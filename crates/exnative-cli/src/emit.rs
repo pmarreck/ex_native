@@ -1574,6 +1574,10 @@ fn checked_float(value: f64) -> Result<f64, RuntimeError> {
                 } else {
                     "    Ok("
                 });
+                let _moved = moves::ClauseScope::enter(moves::single_use_parameters(
+                    &function.body,
+                    &function.params,
+                ));
                 expression(
                     &function.body,
                     indices,
@@ -7146,7 +7150,11 @@ fn expression<'a>(
             if accumulator.is_none() {
                 rust.push_str("let _ = ");
             }
-            expression(body, indices, rust, line, mappings, representation);
+            {
+                let _accumulator = moves::AccumulatorScope::enter(false);
+                let _reduction = moves::ReductionScope::enter(body);
+                expression(body, indices, rust, line, mappings, representation);
+            }
             if accumulator.is_none() {
                 rust.push_str("; _for_accumulator");
             }
@@ -7180,13 +7188,19 @@ fn expression<'a>(
                 type_name(value.ty, representation)
             )
             .unwrap();
-            expression(value, indices, rust, line, mappings, representation);
+            {
+                // The update reassigns the accumulator, so a single read
+                // moves it and leaves the value uniquely owned.
+                let _accumulator =
+                    moves::AccumulatorScope::enter(moves::accumulator_movable(expr, value));
+                expression(value, indices, rust, line, mappings, representation);
+            }
             let next = coerce("_next", value.ty, *destination, representation.shapes);
             write!(rust, "; _for_accumulator = {next}; \"nil\" }}").unwrap();
         }
         ExprKind::ForAccumulator => {
             rust.push_str("_for_accumulator");
-            if needs_clone(expr.ty, representation) {
+            if needs_clone(expr.ty, representation) && !moves::accumulator_moved() {
                 rust.push_str(".clone()");
             }
         }

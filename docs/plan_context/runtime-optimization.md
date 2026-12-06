@@ -476,13 +476,18 @@ Each order has a runtime template with the same interface and its own tests:
   key's position. Removal from an indexed map leaves a tombstone, which keeps
   every other position and so the index, and compacts once tombstones
   outnumber live entries, so removal from a uniquely owned map is amortized
-  constant time; a map of at most sixteen entries shifts instead. Deleting
-  50,000 keys in insertion order took 43.0 s instead of 70.4 s with shifting
-  (folds and lookups over 200,000 entries unchanged), against 21 ms in BEAM:
-  the generated code clones the map it deletes from, so every deletion still
-  copies it (the in-place update item). A shared map that is updated is
-  copied whole (linear in its size); a uniquely owned one is updated in
-  place. This replaced the persistent hash trie, which copied only a path.
+  constant time; a map of at most sixteen entries shifts instead. The
+  emitter moves a function parameter or a reduction accumulator at its only
+  read (`emit/moves.rs`), so an update reaches a uniquely owned map. Deleting
+  50,000 keys in insertion order took 70.4 s with shifting and a copy per
+  deletion, 43.0 s with tombstones alone, and 5 ms with both, against 21 ms
+  in BEAM; building a 20,000-entry map with `Enum.reduce/3` and `Map.put/3`
+  took 6.6 s before the moves and 1 ms after, against 6 ms in BEAM. Folds and
+  lookups over 200,000 entries are unchanged. `inPlaceUpdates` counts
+  allocations at two sizes and fails if updates copy the map. A shared map
+  that is updated is copied whole (linear in its size); a uniquely owned one
+  is updated in place. This replaced the persistent hash trie, which copied
+  only a path.
 * `Hash` (`runtime/map_hashed.rs`): iteration in ascending keyed-hash order
   at every size, an ordered tree on (hash, collision counter). Different from
   run to run, same within a run and for equal key sets regardless of
